@@ -1,0 +1,416 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import IconSmithCore
+
+@Suite("Cross-Platform Compilers Tests")
+struct CrossPlatformCompilersTests {
+    // MARK: - Android Adaptive Icon Compiler
+
+    @Test("AndroidAdaptiveCompiler generates all 5 densities, safe-zone layers, monochrome silhouette, and valid XML")
+    func androidAdaptiveEndToEnd() throws {
+        let dir = try makeTempDirectory(prefix: "android")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = try makeTestSource()
+        let report = try CrossPlatformExporter.export(target: .android, source: source, outputDirectory: dir)
+
+        #expect(report.target == .android)
+        // 5 densities * 4 PNGs + 2 XML descriptors = 22 files
+        #expect(report.generatedFiles.count == 22)
+        #expect(report.totalBytes > 0)
+
+        let expectedDensities: [(String, Int, Int)] = [
+            ("mdpi", 108, 48),
+            ("hdpi", 162, 72),
+            ("xhdpi", 216, 96),
+            ("xxhdpi", 324, 144),
+            ("xxxhdpi", 432, 192),
+        ]
+
+        for (bucket, adaptivePx, legacyPx) in expectedDensities {
+            let fgURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_foreground.png")
+            let bgURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_background.png")
+            let monoURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_monochrome.png")
+            let legacyURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher.png")
+
+            try expectPNGDimensions(at: fgURL, width: adaptivePx, height: adaptivePx)
+            try expectPNGDimensions(at: bgURL, width: adaptivePx, height: adaptivePx)
+            try expectPNGDimensions(at: monoURL, width: adaptivePx, height: adaptivePx)
+            try expectPNGDimensions(at: legacyURL, width: legacyPx, height: legacyPx)
+        }
+
+        // Verify foreground has transparent corner (safe-zone inset) and opaque center
+        let xxxFg = try decodePNG(at: dir.appendingPathComponent("res/mipmap-xxxhdpi/ic_launcher_foreground.png"))
+        let fgCorner = try pixelRGBA(in: xxxFg, x: 2, y: 2)
+        let fgCenter = try pixelRGBA(in: xxxFg, x: xxxFg.width / 2, y: xxxFg.height / 2)
+        #expect(fgCorner.a == 0)
+        #expect(fgCenter.a == 255)
+
+        // Verify background is full-bleed opaque at corners
+        let xxxBg = try decodePNG(at: dir.appendingPathComponent("res/mipmap-xxxhdpi/ic_launcher_background.png"))
+        let bgCorner = try pixelRGBA(in: xxxBg, x: 2, y: 2)
+        #expect(bgCorner.a == 255)
+
+        // Verify monochrome has transparent corner and black silhouette at center
+        let xxxMono = try decodePNG(at: dir.appendingPathComponent("res/mipmap-xxxhdpi/ic_launcher_monochrome.png"))
+        let monoCorner = try pixelRGBA(in: xxxMono, x: 2, y: 2)
+        let monoCenter = try pixelRGBA(in: xxxMono, x: xxxMono.width / 2, y: xxxMono.height / 2)
+        #expect(monoCorner.a == 0)
+        #expect(monoCenter.a == 255)
+        #expect(monoCenter.r == 0 && monoCenter.g == 0 && monoCenter.b == 0)
+
+        // Verify both XML manifests parse validly and reference all three drawables
+        for xmlName in ["ic_launcher.xml", "ic_launcher_round.xml"] {
+            let xmlURL = dir.appendingPathComponent("res/mipmap-anydpi-v26/\(xmlName)")
+            let xmlData = try Data(contentsOf: xmlURL)
+            let xmlString = try #require(String(data: xmlData, encoding: .utf8))
+            #expect(xmlString.contains("<adaptive-icon"))
+            #expect(xmlString.contains("@mipmap/ic_launcher_background"))
+            #expect(xmlString.contains("@mipmap/ic_launcher_foreground"))
+            #expect(xmlString.contains("@mipmap/ic_launcher_monochrome"))
+
+            let parser = XMLParser(data: xmlData)
+            #expect(parser.parse() == true)
+            #expect(parser.parserError == nil)
+        }
+    }
+
+    // MARK: - Windows Icon Compiler
+
+    @Test("WindowsIconCompiler generates valid 7-frame app.ico and all MSIX/Fluent PNG assets")
+    func windowsIconEndToEnd() throws {
+        let dir = try makeTempDirectory(prefix: "windows")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = try makeTestSource()
+        let report = try CrossPlatformExporter.export(target: .windows, source: source, outputDirectory: dir)
+
+        #expect(report.target == .windows)
+        // app.ico + 3 MSIX tiles + 5 targetsize PNGs = 9 files
+        #expect(report.generatedFiles.count == 9)
+
+        // Inspect app.ico binary format
+        let icoData = try Data(contentsOf: dir.appendingPathComponent("app.ico"))
+        let parsedFrames = try parseICO(icoData)
+        #expect(parsedFrames.map(\.width) == [16, 24, 32, 48, 64, 128, 256])
+        #expect(parsedFrames.map(\.height) == [16, 24, 32, 48, 64, 128, 256])
+
+        // Verify MSIX & targetsize PNG dimensions
+        try expectPNGDimensions(at: dir.appendingPathComponent("Square44x44Logo.png"), width: 44, height: 44)
+        try expectPNGDimensions(at: dir.appendingPathComponent("Square150x150Logo.png"), width: 150, height: 150)
+        try expectPNGDimensions(at: dir.appendingPathComponent("StoreLogo.png"), width: 50, height: 50)
+        for size in [16, 24, 32, 48, 256] {
+            try expectPNGDimensions(
+                at: dir.appendingPathComponent("Square44x44Logo.targetsize-\(size).png"),
+                width: size,
+                height: size
+            )
+        }
+    }
+
+    // MARK: - Linux Freedesktop Compiler
+
+    @Test("LinuxFreedesktopCompiler generates all 8 hicolor sizes and rejects path traversal appIds")
+    func linuxFreedesktopEndToEnd() throws {
+        let dir = try makeTempDirectory(prefix: "linux")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = try makeTestSource(appId: "com.xiaolai.iconsmith")
+        let report = try CrossPlatformExporter.export(target: .linux, source: source, outputDirectory: dir)
+
+        #expect(report.target == .linux)
+        #expect(report.generatedFiles.count == 8)
+
+        for size in [16, 24, 32, 48, 64, 128, 256, 512] {
+            let iconURL = dir.appendingPathComponent("hicolor/\(size)x\(size)/apps/com.xiaolai.iconsmith.png")
+            try expectPNGDimensions(at: iconURL, width: size, height: size)
+        }
+
+        // Unsafe appId must throw
+        let badSource = try makeTestSource(appId: "../escape")
+        #expect(throws: CrossPlatformExporterError.invalidAppIdentifier("../escape")) {
+            _ = try LinuxFreedesktopCompiler.compile(source: badSource, outputDirectory: dir)
+        }
+    }
+
+    // MARK: - HarmonyOS NEXT Compiler
+
+    @Test("HarmonyOSCompiler generates 1024x1024 foreground/background PNGs and valid layered_image.json")
+    func harmonyOSEndToEnd() throws {
+        let dir = try makeTempDirectory(prefix: "harmony")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = try makeTestSource()
+        let report = try CrossPlatformExporter.export(target: .harmony, source: source, outputDirectory: dir)
+
+        #expect(report.target == .harmony)
+        #expect(report.generatedFiles == ["background.png", "foreground.png", "layered_image.json"])
+
+        let fgURL = dir.appendingPathComponent("foreground.png")
+        let bgURL = dir.appendingPathComponent("background.png")
+        try expectPNGDimensions(at: fgURL, width: 1024, height: 1024)
+        try expectPNGDimensions(at: bgURL, width: 1024, height: 1024)
+
+        let fgImage = try decodePNG(at: fgURL)
+        let bgImage = try decodePNG(at: bgURL)
+        #expect(try pixelRGBA(in: fgImage, x: 4, y: 4).a == 0)
+        #expect(try pixelRGBA(in: bgImage, x: 4, y: 4).a == 255)
+
+        let jsonData = try Data(contentsOf: dir.appendingPathComponent("layered_image.json"))
+        let decoded = try JSONDecoder().decode(HarmonyOSCompiler.LayeredImageManifest.self, from: jsonData)
+        #expect(decoded.layeredImage.background == "$media:background")
+        #expect(decoded.layeredImage.foreground == "$media:foreground")
+    }
+
+    // MARK: - Web / PWA Compiler
+
+    @Test("WebPWACompiler generates 3-frame favicon.ico, apple-touch-icon, PWA icons, maskable icon, and site.webmanifest")
+    func webPWAEndToEnd() throws {
+        let dir = try makeTempDirectory(prefix: "web")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = try makeTestSource(appName: "Icon Smith", themeColorHex: "#111827", backgroundColorHex: "#F5F4EE")
+        let report = try CrossPlatformExporter.export(target: .web, source: source, outputDirectory: dir)
+
+        #expect(report.target == .web)
+        #expect(report.generatedFiles == [
+            "apple-touch-icon.png",
+            "favicon.ico",
+            "icon-192.png",
+            "icon-512.png",
+            "icon-maskable-512.png",
+            "site.webmanifest",
+        ])
+
+        // favicon.ico must have 3 frames: 16, 32, 48
+        let faviconData = try Data(contentsOf: dir.appendingPathComponent("favicon.ico"))
+        let faviconFrames = try parseICO(faviconData)
+        #expect(faviconFrames.map(\.width) == [16, 32, 48])
+        #expect(faviconFrames.map(\.height) == [16, 32, 48])
+
+        // Exact PNG dimensions
+        try expectPNGDimensions(at: dir.appendingPathComponent("apple-touch-icon.png"), width: 180, height: 180)
+        try expectPNGDimensions(at: dir.appendingPathComponent("icon-192.png"), width: 192, height: 192)
+        try expectPNGDimensions(at: dir.appendingPathComponent("icon-512.png"), width: 512, height: 512)
+        try expectPNGDimensions(at: dir.appendingPathComponent("icon-maskable-512.png"), width: 512, height: 512)
+
+        // Maskable icon corner must be opaque background (red=240, green=240, blue=240), center must be blue foreground
+        let maskable = try decodePNG(at: dir.appendingPathComponent("icon-maskable-512.png"))
+        let maskCorner = try pixelRGBA(in: maskable, x: 4, y: 4)
+        let maskCenter = try pixelRGBA(in: maskable, x: 256, y: 256)
+        #expect(maskCorner.a == 255)
+        #expect(maskCorner.r > 200 && maskCorner.g > 200 && maskCorner.b > 200)
+        #expect(maskCenter.b > 200 && maskCenter.r < 60)
+
+        // site.webmanifest JSON validation
+        let manifestData = try Data(contentsOf: dir.appendingPathComponent("site.webmanifest"))
+        let manifest = try JSONDecoder().decode(WebPWACompiler.WebManifest.self, from: manifestData)
+        #expect(manifest.name == "Icon Smith")
+        #expect(manifest.shortName == "Icon Smith")
+        #expect(manifest.themeColor == "#111827")
+        #expect(manifest.backgroundColor == "#F5F4EE")
+        #expect(manifest.display == "standalone")
+        #expect(manifest.icons.count == 3)
+        #expect(manifest.icons.contains { $0.src == "icon-192.png" && $0.sizes == "192x192" && $0.purpose == "any" })
+        #expect(manifest.icons.contains { $0.src == "icon-512.png" && $0.sizes == "512x512" && $0.purpose == "any" })
+        #expect(manifest.icons.contains { $0.src == "icon-maskable-512.png" && $0.sizes == "512x512" && $0.purpose == "maskable" })
+    }
+
+    // MARK: - Unified Multi-Target Export & ICO Codec Validation
+
+    @Test("CrossPlatformExporter compiles all 5 targets from an IconProject with Assets directory")
+    func multiTargetExportFromIconProject() throws {
+        let rootDir = try makeTempDirectory(prefix: "project-export")
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let assetsDir = rootDir.appendingPathComponent("Assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+
+        let fgImage = try makeTestForegroundImage(size: 512)
+        let fgData = try CrossPlatformImageCodec.encodePNG(fgImage)
+        try fgData.write(to: assetsDir.appendingPathComponent("fg_mark.png"))
+
+        let project = IconProject(
+            name: "Icon Smith",
+            bundleIdentifier: "com.xiaolai.icon-smith",
+            background: .proceduralMaterial(.obsidian),
+            foregroundLayers: [
+                ForegroundLayer(name: "Mark", assetPath: "fg_mark.png", scale: 0.78),
+            ]
+        )
+
+        let source = try IconExportSource(project: project, assetsDirectory: assetsDir, canvasSize: 512)
+        let outDir = rootDir.appendingPathComponent("out", isDirectory: true)
+        let reports = try CrossPlatformExporter.export(targets: ExportTarget.allCases, source: source, outputDirectory: outDir)
+
+        #expect(reports.count == 5)
+        #expect(Set(reports.map(\.target)) == Set(ExportTarget.allCases))
+        for report in reports {
+            #expect(!report.generatedFiles.isEmpty)
+            #expect(report.totalBytes > 0)
+            for relPath in report.generatedFiles {
+                let fullURL = report.outputDirectory.appendingPathComponent(relPath)
+                #expect(FileManager.default.fileExists(atPath: fullURL.path))
+            }
+        }
+    }
+
+    @Test("ICO encoder rejects empty frames and oversized >256px frames")
+    func icoEncoderValidationErrors() throws {
+        #expect(throws: CrossPlatformExporterError.emptyICOFrames) {
+            _ = try CrossPlatformImageCodec.encodeICO(frames: [])
+        }
+
+        let oversized = try MaterialPresets.generateSolidImage(color: .obsidianBase, canvasSize: 512)
+        #expect(throws: CrossPlatformExporterError.invalidICOFrameSize(width: 512, height: 512)) {
+            _ = try CrossPlatformImageCodec.encodeICO(frames: [oversized])
+        }
+    }
+
+    // MARK: - Test Helpers
+
+    private struct ParsedICOFrame {
+        let width: Int
+        let height: Int
+        let payloadSize: Int
+    }
+
+    private func parseICO(_ data: Data) throws -> [ParsedICOFrame] {
+        #expect(data.count >= 6)
+        // Magic bytes: 00 00 01 00
+        #expect(data[0] == 0x00)
+        #expect(data[1] == 0x00)
+        #expect(data[2] == 0x01)
+        #expect(data[3] == 0x00)
+
+        let frameCount = Int(readUInt16LE(data, offset: 4))
+        #expect(frameCount > 0)
+        #expect(data.count >= 6 + frameCount * 16)
+
+        let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        var frames: [ParsedICOFrame] = []
+
+        for index in 0..<frameCount {
+            let entryOffset = 6 + index * 16
+            let rawW = Int(data[entryOffset])
+            let rawH = Int(data[entryOffset + 1])
+            let expectedW = rawW == 0 ? 256 : rawW
+            let expectedH = rawH == 0 ? 256 : rawH
+            let byteCount = Int(readUInt32LE(data, offset: entryOffset + 8))
+            let imageOffset = Int(readUInt32LE(data, offset: entryOffset + 12))
+
+            #expect(imageOffset >= 6 + frameCount * 16)
+            #expect(imageOffset + byteCount <= data.count)
+
+            let payload = data.subdata(in: imageOffset..<(imageOffset + byteCount))
+            #expect(Array(payload.prefix(8)) == pngSignature)
+
+            let dims = try #require(LayerNormalizer.rasterDimensions(from: payload))
+            #expect(Int(dims.width) == expectedW)
+            #expect(Int(dims.height) == expectedH)
+
+            frames.append(ParsedICOFrame(width: expectedW, height: expectedH, payloadSize: byteCount))
+        }
+
+        return frames
+    }
+
+    private func readUInt16LE(_ data: Data, offset: Int) -> UInt16 {
+        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+    }
+
+    private func readUInt32LE(_ data: Data, offset: Int) -> UInt32 {
+        UInt32(data[offset])
+            | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16)
+            | (UInt32(data[offset + 3]) << 24)
+    }
+
+    private func makeTestSource(
+        appName: String = "TestApp",
+        appId: String = "com.example.testapp",
+        themeColorHex: String = "#102030",
+        backgroundColorHex: String = "#F0F0F0"
+    ) throws -> IconExportSource {
+        let bg = try MaterialPresets.generateSolidImage(
+            color: SRGBColor(red: 240.0 / 255.0, green: 240.0 / 255.0, blue: 240.0 / 255.0, alpha: 1.0),
+            canvasSize: 512
+        )
+        let fg = try makeTestForegroundImage(size: 512)
+        return IconExportSource(
+            appName: appName,
+            appId: appId,
+            foreground: fg,
+            background: bg,
+            foregroundScale: 0.78,
+            themeColorHex: themeColorHex,
+            backgroundColorHex: backgroundColorHex
+        )
+    }
+
+    private func makeTestForegroundImage(size: Int) throws -> CGImage {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw CrossPlatformExporterError.contextCreationFailed
+        }
+
+        ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
+        // Solid royal-blue centered square covering 80% of foreground canvas
+        let inset = CGFloat(size) * 0.1
+        ctx.setFillColor(red: 0.08, green: 0.35, blue: 0.92, alpha: 1.0)
+        ctx.fill(CGRect(x: inset, y: inset, width: CGFloat(size) - inset * 2, height: CGFloat(size) - inset * 2))
+
+        guard let image = ctx.makeImage() else {
+            throw CrossPlatformExporterError.imageCreationFailed
+        }
+        return image
+    }
+
+    private func makeTempDirectory(prefix: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("icon-smith-\(prefix)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func expectPNGDimensions(at url: URL, width: Int, height: Int) throws {
+        #expect(FileManager.default.fileExists(atPath: url.path), "Missing expected file at \(url.path)")
+        let data = try Data(contentsOf: url)
+        let dims = try #require(LayerNormalizer.rasterDimensions(from: data))
+        #expect(Int(dims.width) == width)
+        #expect(Int(dims.height) == height)
+    }
+
+    private func decodePNG(at url: URL) throws -> CGImage {
+        let data = try Data(contentsOf: url)
+        return try LayerNormalizer.cgImage(from: data)
+    }
+
+    private func pixelRGBA(in image: CGImage, x: Int, y: Int) throws -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: image.width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw CrossPlatformExporterError.contextCreationFailed
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let idx = (y * image.width + x) * 4
+        return (pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3])
+    }
+}
