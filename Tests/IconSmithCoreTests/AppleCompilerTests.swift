@@ -1,0 +1,319 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import IconSmithCore
+
+@Suite("AppleCompiler & IconCompositor Tests")
+struct AppleCompilerTests {
+    // MARK: - Helpers
+
+    /// Creates a solid colored square mark centered inside a transparent canvas for testing foreground compositing.
+    private func makeTestForegroundPNG(
+        canvasSize: Int = 512,
+        r: CGFloat = 0.85,
+        g: CGFloat = 0.20,
+        b: CGFloat = 0.18
+    ) throws -> Data {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(
+            data: nil,
+            width: canvasSize,
+            height: canvasSize,
+            bitsPerComponent: 8,
+            bytesPerRow: canvasSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        )!
+        ctx.clear(CGRect(x: 0, y: 0, width: canvasSize, height: canvasSize))
+        ctx.setFillColor(red: r, green: g, blue: b, alpha: 1.0)
+        let inset = CGFloat(canvasSize) * 0.15
+        ctx.fillEllipse(in: CGRect(x: inset, y: inset, width: CGFloat(canvasSize) - inset * 2, height: CGFloat(canvasSize) - inset * 2))
+        let image = ctx.makeImage()!
+        return try LayerNormalizer.pngData(from: image)
+    }
+
+    /// Reads an RGBA pixel `(r, g, b, a)` at `(x, y)` in top-left image coordinates.
+    private func readPixel(_ image: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let width = image.width
+        let height = image.height
+        let bytesPerRow = width * 4
+        var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        )!
+        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let offset = y * bytesPerRow + x * 4
+        return (pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3])
+    }
+
+    private func makeSampleProject() throws -> (IconProject, [String: Data]) {
+        let fgData = try makeTestForegroundPNG(canvasSize: 512, r: 0.86, g: 0.22, b: 0.18)
+        let layer = ForegroundLayer(
+            name: "Mark",
+            assetPath: "fg_mark.png",
+            scale: 0.72,
+            offsetX: 0.0,
+            offsetY: 0.0,
+            rotationDegrees: 0.0,
+            opacity: 1.0,
+            glass: true,
+            specular: true,
+            contactShadow: .defaultContact
+        )
+        let project = IconProject(
+            name: "IconSmithTest",
+            bundleIdentifier: "dev.iconsmith.test",
+            canvasSize: 1024,
+            background: .proceduralMaterial(.editorialPaper),
+            foregroundLayers: [layer]
+        )
+        return (project, ["fg_mark.png": fgData])
+    }
+
+    private func makeTempDirectory(prefix: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    // MARK: - IconCompositor Tests
+
+    @Test("Full-bleed 1024x1024 is opaque edge-to-edge while macOS Dock 824x824 squircle has transparent corners and opaque center")
+    func fullBleedVsMacOSDockSquircleComposite() throws {
+        let (project, assets) = try makeSampleProject()
+
+        let fullBleed = try IconCompositor.renderFullBleed(project: project, assets: assets)
+        #expect(fullBleed.width == 1024)
+        #expect(fullBleed.height == 1024)
+        #expect(fullBleed.alphaInfo == .noneSkipLast)
+
+        let fbCorner = readPixel(fullBleed, x: 4, y: 4)
+        let fbCenter = readPixel(fullBleed, x: 512, y: 512)
+        #expect(fbCorner.a == 255)
+        #expect(fbCenter.a == 255)
+        // Reddish foreground mark dominates center pixel over warm paper background.
+        #expect(fbCenter.r > fbCenter.b + 80)
+
+        let dockImage = try IconCompositor.renderMacOSDockComposite(project: project, assets: assets)
+        #expect(dockImage.width == 1024)
+        #expect(dockImage.height == 1024)
+        #expect(dockImage.alphaInfo == .premultipliedLast)
+
+        // All four outer corners MUST be strictly transparent (alpha == 0).
+        let corners = [(0, 0), (1023, 0), (0, 1023), (1023, 1023), (12, 12), (1011, 12)]
+        for (x, y) in corners {
+            let p = readPixel(dockImage, x: x, y: y)
+            #expect(p.a == 0, "Expected corner (\(x), \(y)) to have alpha 0, got \(p.a)")
+        }
+
+        // Center of the 824x824 squircle MUST be fully opaque.
+        let dockCenter = readPixel(dockImage, x: 512, y: 512)
+        #expect(dockCenter.a == 255)
+        #expect(dockCenter.r > dockCenter.b + 80)
+    }
+
+    @Test("Compositor supports all 4 IconAppearance modes plus layer scale, offset, rotation, opacity, and contactShadow")
+    func appearanceAndLayerTransforms() throws {
+        let fgData = try makeTestForegroundPNG(canvasSize: 256, r: 0.15, g: 0.65, b: 0.35)
+        let transformedLayer = ForegroundLayer(
+            name: "ShiftedMark",
+            assetPath: "fg_shifted.png",
+            scale: 0.55,
+            offsetX: 60.0,
+            offsetY: -40.0,
+            rotationDegrees: 25.0,
+            opacity: 0.85,
+            glass: true,
+            specular: true,
+            contactShadow: ShadowSpec(kind: .chromatic, opacity: 0.35)
+        )
+        let project = IconProject(
+            name: "TransformTest",
+            canvasSize: 512,
+            background: .solid(.crispWhiteBase),
+            foregroundLayers: [transformedLayer]
+        )
+        let assets = ["fg_shifted.png": fgData]
+
+        let light = try IconCompositor.renderFullBleed(project: project, assets: assets, appearance: .defaultLight)
+        let dark = try IconCompositor.renderFullBleed(project: project, assets: assets, appearance: .dark)
+        let clear = try IconCompositor.renderFullBleed(project: project, assets: assets, appearance: .clear)
+        let tinted = try IconCompositor.renderFullBleed(project: project, assets: assets, appearance: .tinted)
+
+        #expect(light.width == 512 && light.height == 512)
+        #expect(dark.width == 512 && dark.height == 512)
+        #expect(clear.width == 512 && clear.height == 512)
+        #expect(tinted.width == 512 && tinted.height == 512)
+
+        // Corner background should be bright in defaultLight and significantly darker in dark mode.
+        let lightCorner = readPixel(light, x: 10, y: 10)
+        let darkCorner = readPixel(dark, x: 10, y: 10)
+        let lightLuma = Int(lightCorner.r) + Int(lightCorner.g) + Int(lightCorner.b)
+        let darkLuma = Int(darkCorner.r) + Int(darkCorner.g) + Int(darkCorner.b)
+        #expect(lightLuma > darkLuma + 200)
+    }
+
+    // MARK: - End-to-End AppleIconCompiler Tests
+
+    @Test("End-to-end compileIconBundle + compileAssetsCar produces non-empty Assets.car")
+    func compileIconBundleAndAssetsCar() throws {
+        let tmpDir = try makeTempDirectory(prefix: "iconsmith-actool")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let (project, assets) = try makeSampleProject()
+        let bundleURL = tmpDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+        let bundle = try AppleIconCompiler.compileIconBundle(project: project, assets: assets, to: bundleURL)
+
+        #expect(bundle.manifest.groups.count == 2)
+        #expect(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("icon.json").path))
+
+        let carOutDir = tmpDir.appendingPathComponent("compiled", isDirectory: true)
+        let result = try AppleIconCompiler.compileAssetsCar(
+            iconBundleURL: bundleURL,
+            outputDir: carOutDir,
+            appIconName: "AppIcon",
+            minimumDeploymentTarget: "26.0"
+        )
+
+        #expect(FileManager.default.fileExists(atPath: result.assetsCarURL.path))
+        #expect(result.fileSize > 0)
+        #expect(FileManager.default.fileExists(atPath: result.partialInfoPlistURL.path))
+    }
+
+    @Test("renderWithIctool renders valid PNG via ictool (when installed) and gracefully falls back when absent")
+    func renderWithIctoolAndFallback() throws {
+        let tmpDir = try makeTempDirectory(prefix: "iconsmith-ictool")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let (project, assets) = try makeSampleProject()
+        let bundleURL = tmpDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+        try AppleIconCompiler.compileIconBundle(project: project, assets: assets, to: bundleURL)
+
+        // 1. Default auto-discovery path (uses real ictool if Icon Composer.app is installed).
+        let autoPNG = tmpDir.appendingPathComponent("preview_auto.png", isDirectory: false)
+        let autoResult = try AppleIconCompiler.renderWithIctool(
+            iconBundleURL: bundleURL,
+            appearance: .defaultLight,
+            outputPNG: autoPNG,
+            width: 256,
+            height: 256,
+            scale: 1
+        )
+        #expect(FileManager.default.fileExists(atPath: autoResult.outputPNGURL.path))
+        #expect(autoResult.fileSize > 0)
+        #expect(autoResult.rendition == "Default")
+        if AppleIconCompiler.findIctool() != nil {
+            #expect(autoResult.usedIctool == true)
+        }
+
+        // 2. Explicit nonexistent ictoolPath exercises graceful CoreGraphics fallback.
+        let fallbackPNG = tmpDir.appendingPathComponent("preview_fallback.png", isDirectory: false)
+        let fallbackResult = try AppleIconCompiler.renderWithIctool(
+            iconBundleURL: bundleURL,
+            appearance: .dark,
+            outputPNG: fallbackPNG,
+            width: 256,
+            height: 256,
+            scale: 1,
+            ictoolPath: "/nonexistent/path/to/ictool"
+        )
+        #expect(fallbackResult.usedIctool == false)
+        #expect(fallbackResult.rendition == "Dark")
+        #expect(fallbackResult.fileSize > 0)
+
+        let decoded = try LayerNormalizer.cgImage(from: Data(contentsOf: fallbackPNG))
+        #expect(decoded.width == 256)
+        #expect(decoded.height == 256)
+        #expect(readPixel(decoded, x: 0, y: 0).a == 0)
+        #expect(readPixel(decoded, x: 128, y: 128).a == 255)
+    }
+
+    @Test("exportLegacyMacICNS emits valid .icns file with 'icns' magic header")
+    func exportLegacyMacICNS() throws {
+        let tmpDir = try makeTempDirectory(prefix: "iconsmith-icns")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let (project, assets) = try makeSampleProject()
+        let icnsURL = tmpDir.appendingPathComponent("AppIcon.icns", isDirectory: false)
+        let emittedURL = try AppleIconCompiler.exportLegacyMacICNS(
+            project: project,
+            assets: assets,
+            to: icnsURL
+        )
+
+        #expect(emittedURL == icnsURL)
+        let data = try Data(contentsOf: icnsURL)
+        #expect(data.count > 1024)
+        #expect(Data(data.prefix(4)) == Data("icns".utf8))
+    }
+
+    @Test("exportAppIconSet emits valid Contents.json and PNGs for macOS, iOS, iPadOS, and watchOS")
+    func exportAppIconSet() throws {
+        let tmpDir = try makeTempDirectory(prefix: "iconsmith-appiconset")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let (project, assets) = try makeSampleProject()
+        let appIconSetURL = tmpDir.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+        let result = try AppleIconCompiler.exportAppIconSet(
+            project: project,
+            assets: assets,
+            platforms: AppleIconPlatform.allCases,
+            to: appIconSetURL
+        )
+
+        #expect(FileManager.default.fileExists(atPath: result.contentsJSONURL.path))
+        #expect(!result.generatedFiles.isEmpty)
+
+        // Verify Contents.json structure and every referenced file exists as a valid PNG.
+        let rawJSON = try Data(contentsOf: result.contentsJSONURL)
+        let parsed = try JSONSerialization.jsonObject(with: rawJSON) as? [String: Any]
+        let info = parsed?["info"] as? [String: Any]
+        let images = parsed?["images"] as? [[String: Any]] ?? []
+
+        #expect(info?["author"] as? String == "icon-smith")
+        #expect(info?["version"] as? Int == 1)
+        #expect(images.count >= 20)
+
+        for entry in images {
+            let filename = try #require(entry["filename"] as? String)
+            let fileURL = appIconSetURL.appendingPathComponent(filename, isDirectory: false)
+            #expect(FileManager.default.fileExists(atPath: fileURL.path), "Missing PNG \(filename)")
+            let dims = LayerNormalizer.rasterDimensions(from: try Data(contentsOf: fileURL))
+            #expect(dims != nil)
+            #expect(dims!.width > 0 && dims!.width == dims!.height)
+        }
+
+        // Verify macOS 1024 slot has transparent corners while iOS 1024 slot is full-bleed opaque.
+        let mac1024 = try LayerNormalizer.cgImage(
+            from: Data(contentsOf: appIconSetURL.appendingPathComponent("icon_mac_512x512@2x.png"))
+        )
+        #expect(mac1024.width == 1024 && mac1024.height == 1024)
+        #expect(readPixel(mac1024, x: 0, y: 0).a == 0)
+        #expect(readPixel(mac1024, x: 512, y: 512).a == 255)
+
+        let ios1024 = try LayerNormalizer.cgImage(
+            from: Data(contentsOf: appIconSetURL.appendingPathComponent("icon_ios_1024x1024.png"))
+        )
+        #expect(ios1024.width == 1024 && ios1024.height == 1024)
+        #expect(readPixel(ios1024, x: 0, y: 0).a == 255)
+
+        // Empty platforms list must throw.
+        #expect(throws: AppleIconCompilerError.emptyPlatforms) {
+            try AppleIconCompiler.exportAppIconSet(
+                project: project,
+                assets: assets,
+                platforms: [],
+                to: tmpDir.appendingPathComponent("Empty.appiconset", isDirectory: true)
+            )
+        }
+    }
+}
