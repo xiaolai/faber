@@ -5,8 +5,8 @@ Icon Smith is structured as three strictly separated layers so that the macOS St
 ```text
 +-------------------------------------------------------------------+
 | Layer 3: Surfaces                                                 |
-|  - IconSmithApp (macOS 26/27 SwiftUI + AppKit Studio)             |
-|    3-column inspector, real-time Dock tile preview, Context Wall  |
+|  - IconSmithApp (Pure SwiftUI macOS 26/27 Studio — Decision #210) |
+|    NavigationSplitView + Inspector, live Dock tile, Context Wall  |
 |  - IconSmithCLI (`icon-smith` headless CLI for CI & agents)       |
 +-------------------------------------------------------------------+
                                  |
