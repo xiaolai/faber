@@ -5,6 +5,8 @@ import Foundation
 ///
 /// Generates:
 /// - `app.ico` (multi-resolution ICO embedding PNG frames for `16, 24, 32, 48, 64, 128, 256`)
+/// - `tray.ico` (multi-resolution system tray ICO embedding PNG frames for `16, 24, 32`)
+/// - `tray-{16,24,32}.png`
 /// - `Square44x44Logo.png` (`44×44`)
 /// - `Square150x150Logo.png` (`150×150`)
 /// - `StoreLogo.png` (`50×50`)
@@ -12,6 +14,9 @@ import Foundation
 public enum WindowsIconCompiler {
     /// Standard multi-resolution frame sizes embedded inside `app.ico`.
     public static let icoSizes: [Int] = [16, 24, 32, 48, 64, 128, 256]
+
+    /// Standard multi-resolution frame sizes embedded inside `tray.ico` and `tray-{size}.png`.
+    public static let traySizes: [Int] = [16, 24, 32]
 
     /// Standard MSIX/Fluent targetsize PNG variants.
     public static let targetSizes: [Int] = [16, 24, 32, 48, 256]
@@ -68,6 +73,29 @@ public enum WindowsIconCompiler {
             )
             generatedFiles.append(filename)
         }
+
+        // 4. Multi-resolution System Tray `tray.ico` (`16, 24, 32`) + `tray-{size}.png`
+        var trayFrames: [CGImage] = []
+        trayFrames.reserveCapacity(traySizes.count)
+        for size in traySizes {
+            let trayImage = try source.resolvedTrayImage(size: size)
+            trayFrames.append(trayImage)
+            let filename = "tray-\(size).png"
+            let pngData = try CrossPlatformImageCodec.encodePNG(trayImage)
+            totalBytes += try CrossPlatformImageCodec.writeFile(
+                data: pngData,
+                relativePath: filename,
+                rootDirectory: outputDirectory
+            )
+            generatedFiles.append(filename)
+        }
+        let trayICOData = try CrossPlatformImageCodec.encodeICO(frames: trayFrames)
+        totalBytes += try CrossPlatformImageCodec.writeFile(
+            data: trayICOData,
+            relativePath: "tray.ico",
+            rootDirectory: outputDirectory
+        )
+        generatedFiles.append("tray.ico")
 
         return ExportReport(
             target: .windows,

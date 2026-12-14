@@ -5,6 +5,7 @@ import Foundation
 ///
 /// Generates:
 /// - `favicon.ico` (multi-resolution ICO embedding `16, 32, 48` PNG frames)
+/// - `favicon.svg` (scalable `512×512` viewBox SVG favicon)
 /// - `apple-touch-icon.png` (`180×180`, opaque)
 /// - `icon-192.png` (`192×192`, opaque)
 /// - `icon-512.png` (`512×512`, opaque)
@@ -84,6 +85,16 @@ public enum WebPWACompiler {
             rootDirectory: outputDirectory
         )
         generatedFiles.append("favicon.ico")
+
+        // 1b. `favicon.svg` (scalable 512×512 viewBox SVG)
+        let faviconMaster = try source.flattenedImage(size: 512)
+        let faviconSVGData = try TrayIconRenderer.encodeSymbolicSVG(image: faviconMaster, viewBoxSize: 512)
+        totalBytes += try CrossPlatformImageCodec.writeFile(
+            data: faviconSVGData,
+            relativePath: "favicon.svg",
+            rootDirectory: outputDirectory
+        )
+        generatedFiles.append("favicon.svg")
 
         // 2. `apple-touch-icon.png` (180×180), `icon-192.png` (192×192), `icon-512.png` (512×512)
         let standardPNGs: [(filename: String, size: Int)] = [

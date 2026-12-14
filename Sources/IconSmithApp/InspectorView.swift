@@ -13,6 +13,7 @@ struct InspectorView: View {
                     projectSection
                     layerTransformSection
                     materialSection
+                    trayInspectorSection
                 }
                 .padding(.top, StudioMetrics.spaceLG)
                 .padding(.horizontal, StudioMetrics.spaceLG)
@@ -229,6 +230,109 @@ struct InspectorView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    // MARK: - Tray / Menu Bar Section
+
+    private var trayInspectorSection: some View {
+        let traySpec = viewModel.project.trayIcon
+        return VStack(alignment: .leading, spacing: StudioMetrics.spaceMD) {
+            sectionHeader("Tray / Menu Bar")
+
+            HStack(spacing: StudioMetrics.spaceSM) {
+                inspectorTraySwatch(
+                    image: viewModel.trayPreviewLight,
+                    size: StudioMetrics.trayPreview18Size,
+                    isDark: false,
+                    label: "18 pt"
+                )
+                inspectorTraySwatch(
+                    image: viewModel.trayPreviewDark,
+                    size: StudioMetrics.trayPreview22Size,
+                    isDark: true,
+                    label: "22 px"
+                )
+                Spacer()
+            }
+
+            Picker(
+                "Tray Mode",
+                selection: Binding(
+                    get: { traySpec.renderingMode },
+                    set: { mode in
+                        viewModel.updateTraySpec { $0.renderingMode = mode }
+                    }
+                )
+            ) {
+                ForEach(TrayRenderingMode.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            sliderRow(
+                title: "Tray Scale",
+                valueLabel: "\(Int((traySpec.scale * 100).rounded()))%",
+                value: Binding(
+                    get: { traySpec.scale },
+                    set: { newValue in
+                        viewModel.updateTraySpec { $0.scale = newValue }
+                    }
+                ),
+                range: StudioMetrics.trayScaleRange
+            )
+
+            if traySpec.renderingMode == .templateMonochrome {
+                sliderRow(
+                    title: "Alpha Threshold",
+                    valueLabel: "\(Int((traySpec.alphaThreshold * 100).rounded()))%",
+                    value: Binding(
+                        get: { traySpec.alphaThreshold },
+                        set: { newValue in
+                            viewModel.updateTraySpec { $0.alphaThreshold = newValue }
+                        }
+                    ),
+                    range: StudioMetrics.trayAlphaThresholdRange
+                )
+            }
+        }
+    }
+
+    private func inspectorTraySwatch(
+        image: CGImage?,
+        size: CGFloat,
+        isDark: Bool,
+        label: String
+    ) -> some View {
+        VStack(spacing: StudioMetrics.spaceXS) {
+            Group {
+                if let image {
+                    Image(decorative: image, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: size, height: size)
+                } else {
+                    Image(systemName: "menubar.rectangle")
+                        .foregroundStyle(isDark ? Color.white : Color.primary)
+                }
+            }
+            .frame(width: StudioMetrics.trayLoupeSize, height: StudioMetrics.trayLoupeSize)
+            .background(
+                isDark ? Color.black.opacity(0.84) : Color(nsColor: .textBackgroundColor),
+                in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+                    .strokeBorder(.separator, lineWidth: 0.5)
+            )
+
+            Text(label)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
         }
     }
 

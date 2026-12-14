@@ -70,10 +70,28 @@ enum StudioMetrics {
     // MARK: - Optical Sizes Ladder
     static let opticalSmallSizes: [Int] = [16, 32, 64, 128]
     static let opticalLargeSizes: [Int] = [256, 512]
+    static let trayOpticalSizes: [Int] = [16, 18, 22, 24, 32]
     static let opticalTileMinWidth: CGFloat = 76
+    static let trayOpticalTileMinWidth: CGFloat = 68
     static let opticalLargeDisplay256: CGFloat = 184
     static let opticalLargeDisplay512: CGFloat = 248
     static let opticalLargeThreshold: Int = 512
+
+    // MARK: - Tray / Menu Bar Sizing & Preview
+    static let trayPreview18Size: CGFloat = 18
+    static let trayPreview22Size: CGFloat = 22
+    static let trayLoupeSize: CGFloat = 36
+    static let trayPillWidth: CGFloat = 38
+    static let trayPillHeight: CGFloat = 28
+    static let trayRenderPixels: Int = 72
+    static let trayScaleRange: ClosedRange<Double> = 0.50...1.0
+    static let trayAlphaThresholdRange: ClosedRange<Double> = 0.0...0.9
+
+    // MARK: - Context Navigator & Viewport Sizing
+    static let contextNavPillHorizontalPadding: CGFloat = 10
+    static let contextNavPillVerticalPadding: CGFloat = 5
+    static let contextViewportMaxWidth: CGFloat = 740
+    static let contextViewportHeight: CGFloat = 440
 
     // MARK: - Swatches & Thumbnails
     static let presetSwatchSize: CGFloat = 22

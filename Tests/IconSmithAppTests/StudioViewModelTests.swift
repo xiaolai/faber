@@ -18,6 +18,11 @@ struct StudioViewModelTests {
         #expect(vm.selectedLayer != nil)
         #expect(vm.previewImage != nil)
         #expect(vm.fullBleedPreviewImage != nil)
+        #expect(vm.trayPreviewLight != nil)
+        #expect(vm.trayPreviewDark != nil)
+        #expect(vm.trayPreviewColor != nil)
+        #expect(vm.contextMode == .studio)
+        #expect(ContextMode.allCases.count == 8)
         #expect(dockImages.count == 1)
 
         // Verify Dock icon is a calibrated squircle at exact (100..923) inside 1024×1024 — NEVER oversized.
@@ -98,15 +103,38 @@ struct StudioViewModelTests {
             .appendingPathComponent("iconsmith-app-export-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let targets: Set<PlatformTarget> = [.apple, .web, .windows]
+        let targets: Set<PlatformTarget> = [.apple, .web, .windows, .linux]
         let summary = try await vm.exportPlatforms(targets, to: tempDir, revealInFinder: false)
 
-        #expect(summary.exportedPlatforms.count == 3)
-        #expect(summary.totalFiles > 10)
+        #expect(summary.exportedPlatforms.count == 4)
+        #expect(summary.totalFiles > 20)
         #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("apple/AppIcon.icon/icon.json").path))
         #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("apple/AppIcon.icns").path))
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("apple/MenuBarIcon.imageset/Contents.json").path))
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("apple/MenuBarIcon.imageset/MenuBarIconTemplate.pdf").path))
         #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("web/site.webmanifest").path))
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("web/favicon.svg").path))
         #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("windows/app.ico").path))
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("windows/tray.ico").path))
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("linux/hicolor/22x22/status/com.iconsmith.app-symbolic.png").path))
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("linux/hicolor/scalable/status/com.iconsmith.app-symbolic.svg").path))
+    }
+
+    @Test("Tray spec updates refresh live tray previews cleanly")
+    @MainActor
+    func traySpecMutationsRefreshPreviews() {
+        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        #expect(vm.project.trayIcon.renderingMode == .templateMonochrome)
+
+        vm.updateTraySpec { spec in
+            spec.renderingMode = .fullColor
+            spec.scale = 0.92
+            spec.alphaThreshold = 0.25
+        }
+        #expect(vm.project.trayIcon.renderingMode == .fullColor)
+        #expect(vm.project.trayIcon.scale == 0.92)
+        #expect(vm.trayPreviewLight != nil)
+        #expect(vm.trayPreviewDark != nil)
     }
 
     private func alphaAt(x: Int, y: Int, in image: CGImage) -> UInt8 {

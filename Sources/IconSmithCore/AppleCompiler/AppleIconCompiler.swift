@@ -85,6 +85,21 @@ public struct AppIconSetExportResult: Equatable, Sendable {
     }
 }
 
+/// Result of exporting a macOS `MenuBarIcon.imageset` directory (`@1x/@2x/@3x` PNGs + `18×18pt` PDF + `Contents.json`).
+public struct MenuBarTemplateSetExportResult: Equatable, Sendable {
+    public let imagesetURL: URL
+    public let contentsJSONURL: URL
+    public let pdfURL: URL
+    public let generatedFiles: [URL]
+
+    public init(imagesetURL: URL, contentsJSONURL: URL, pdfURL: URL, generatedFiles: [URL]) {
+        self.imagesetURL = imagesetURL
+        self.contentsJSONURL = contentsJSONURL
+        self.pdfURL = pdfURL
+        self.generatedFiles = generatedFiles
+    }
+}
+
 /// End-to-end Apple icon compiler bridging `IconProject` to:
 /// - Native macOS 26/27 `.icon` bundles (`AppleIconBundleCodec`)
 /// - Compiled `Assets.car` via `xcrun actool`
@@ -491,6 +506,73 @@ public enum AppleIconCompiler {
         )
     }
 
+    /// Emits a macOS `MenuBarIcon.imageset` directory containing `@1x` (`18×18`), `@2x` (`36×36`), `@3x` (`54×54`)
+    /// PNGs, an `18×18pt` vector-wrapped PDF (`MenuBarIconTemplate.pdf`), and `Contents.json` with
+    /// `"template-rendering-intent": "template"` (or `"original"` for full-color tray mode).
+    @discardableResult
+    public static func exportMenuBarTemplateSet(
+        project: IconProject,
+        assets: [String: Data] = [:],
+        to imagesetURL: URL
+    ) throws -> MenuBarTemplateSetExportResult {
+        let fm = FileManager.default
+        try fm.createDirectory(at: imagesetURL, withIntermediateDirectories: true)
+
+        let slots: [(filename: String, scale: String, pixels: Int)] = [
+            ("MenuBarIconTemplate.png", "1x", 18),
+            ("MenuBarIconTemplate@2x.png", "2x", 36),
+            ("MenuBarIconTemplate@3x.png", "3x", 54),
+        ]
+
+        var generatedFiles: [URL] = []
+        var imageEntries: [MenuBarContentsImage] = []
+
+        for slot in slots {
+            let rendered = try TrayIconRenderer.renderTrayImage(
+                project: project,
+                assets: assets,
+                size: slot.pixels,
+                tintColor: TrayIconRenderer.blackTint
+            )
+            let pngData = try LayerNormalizer.pngData(from: rendered)
+            let fileURL = imagesetURL.appendingPathComponent(slot.filename, isDirectory: false)
+            try pngData.write(to: fileURL, options: .atomic)
+            generatedFiles.append(fileURL)
+            imageEntries.append(MenuBarContentsImage(filename: slot.filename, idiom: "mac", scale: slot.scale))
+        }
+
+        // Vector PDF at 18×18pt backed by crisp @3x (54px) master
+        let pdfSource = try TrayIconRenderer.renderTrayImage(
+            project: project,
+            assets: assets,
+            size: 54,
+            tintColor: TrayIconRenderer.blackTint
+        )
+        let pdfData = try TrayIconRenderer.encodeTemplatePDF(image: pdfSource, pointSize: 18.0)
+        let pdfURL = imagesetURL.appendingPathComponent("MenuBarIconTemplate.pdf", isDirectory: false)
+        try pdfData.write(to: pdfURL, options: .atomic)
+        generatedFiles.append(pdfURL)
+
+        let renderingIntent = (project.trayIcon.renderingMode == .templateMonochrome) ? "template" : "original"
+        let contents = MenuBarImagesetContents(
+            images: imageEntries,
+            info: AppIconContentsInfo(author: "icon-smith", version: 1),
+            properties: MenuBarImagesetProperties(templateRenderingIntent: renderingIntent)
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let jsonData = try encoder.encode(contents)
+        let contentsURL = imagesetURL.appendingPathComponent("Contents.json", isDirectory: false)
+        try jsonData.write(to: contentsURL, options: .atomic)
+
+        return MenuBarTemplateSetExportResult(
+            imagesetURL: imagesetURL,
+            contentsJSONURL: contentsURL,
+            pdfURL: pdfURL,
+            generatedFiles: generatedFiles
+        )
+    }
+
     // MARK: - Internal Helpers
 
     private static func ictoolRendition(for appearance: IconAppearance) -> String {
@@ -616,4 +698,26 @@ private struct AppIconContentsImage: Codable {
 private struct AppIconContentsInfo: Codable {
     let author: String
     let version: Int
+}
+
+// MARK: - MenuBarIcon.imageset Contents.json Schema
+
+private struct MenuBarImagesetContents: Codable {
+    let images: [MenuBarContentsImage]
+    let info: AppIconContentsInfo
+    let properties: MenuBarImagesetProperties
+}
+
+private struct MenuBarContentsImage: Codable {
+    let filename: String
+    let idiom: String
+    let scale: String
+}
+
+private struct MenuBarImagesetProperties: Codable {
+    let templateRenderingIntent: String
+
+    enum CodingKeys: String, CodingKey {
+        case templateRenderingIntent = "template-rendering-intent"
+    }
 }

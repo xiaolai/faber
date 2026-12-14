@@ -87,14 +87,23 @@ struct CrossPlatformCompilersTests {
         let report = try CrossPlatformExporter.export(target: .windows, source: source, outputDirectory: dir)
 
         #expect(report.target == .windows)
-        // app.ico + 3 MSIX tiles + 5 targetsize PNGs = 9 files
-        #expect(report.generatedFiles.count == 9)
+        // app.ico + tray.ico + 3 tray PNGs + 3 MSIX tiles + 5 targetsize PNGs = 13 files
+        #expect(report.generatedFiles.count == 13)
 
         // Inspect app.ico binary format
         let icoData = try Data(contentsOf: dir.appendingPathComponent("app.ico"))
         let parsedFrames = try parseICO(icoData)
         #expect(parsedFrames.map(\.width) == [16, 24, 32, 48, 64, 128, 256])
         #expect(parsedFrames.map(\.height) == [16, 24, 32, 48, 64, 128, 256])
+
+        // Inspect tray.ico binary format (16, 24, 32) + tray-{size}.png
+        let trayICOData = try Data(contentsOf: dir.appendingPathComponent("tray.ico"))
+        let trayFrames = try parseICO(trayICOData)
+        #expect(trayFrames.map(\.width) == [16, 24, 32])
+        #expect(trayFrames.map(\.height) == [16, 24, 32])
+        for size in [16, 24, 32] {
+            try expectPNGDimensions(at: dir.appendingPathComponent("tray-\(size).png"), width: size, height: size)
+        }
 
         // Verify MSIX & targetsize PNG dimensions
         try expectPNGDimensions(at: dir.appendingPathComponent("Square44x44Logo.png"), width: 44, height: 44)
@@ -120,12 +129,29 @@ struct CrossPlatformCompilersTests {
         let report = try CrossPlatformExporter.export(target: .linux, source: source, outputDirectory: dir)
 
         #expect(report.target == .linux)
-        #expect(report.generatedFiles.count == 8)
+        // 8 app sizes + 22x22/44x44 status symbolic PNGs + scalable symbolic SVG = 11 files
+        #expect(report.generatedFiles.count == 11)
 
         for size in [16, 24, 32, 48, 64, 128, 256, 512] {
             let iconURL = dir.appendingPathComponent("hicolor/\(size)x\(size)/apps/com.xiaolai.iconsmith.png")
             try expectPNGDimensions(at: iconURL, width: size, height: size)
         }
+
+        // Verify symbolic status PNGs + scalable SVG
+        try expectPNGDimensions(
+            at: dir.appendingPathComponent("hicolor/22x22/status/com.xiaolai.iconsmith-symbolic.png"),
+            width: 22,
+            height: 22
+        )
+        try expectPNGDimensions(
+            at: dir.appendingPathComponent("hicolor/44x44/status/com.xiaolai.iconsmith-symbolic.png"),
+            width: 44,
+            height: 44
+        )
+        let symbolicSVGData = try Data(contentsOf: dir.appendingPathComponent("hicolor/scalable/status/com.xiaolai.iconsmith-symbolic.svg"))
+        let symbolicSVG = try #require(String(data: symbolicSVGData, encoding: .utf8))
+        #expect(symbolicSVG.contains("<svg"))
+        #expect(symbolicSVG.contains("viewBox=\"0 0 22 22\""))
 
         // Unsafe appId must throw
         let badSource = try makeTestSource(appId: "../escape")
@@ -177,11 +203,18 @@ struct CrossPlatformCompilersTests {
         #expect(report.generatedFiles == [
             "apple-touch-icon.png",
             "favicon.ico",
+            "favicon.svg",
             "icon-192.png",
             "icon-512.png",
             "icon-maskable-512.png",
             "site.webmanifest",
         ])
+
+        // favicon.svg must be valid SVG with 512x512 viewBox
+        let faviconSVGData = try Data(contentsOf: dir.appendingPathComponent("favicon.svg"))
+        let faviconSVG = try #require(String(data: faviconSVGData, encoding: .utf8))
+        #expect(faviconSVG.contains("<svg"))
+        #expect(faviconSVG.contains("viewBox=\"0 0 512 512\""))
 
         // favicon.ico must have 3 frames: 16, 32, 48
         let faviconData = try Data(contentsOf: dir.appendingPathComponent("favicon.ico"))

@@ -232,6 +232,58 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
     }
 }
 
+/// Source artwork for Tray / Menu Bar icon generation.
+public enum TrayIconSource: Codable, Equatable, Hashable, Sendable {
+    case autoFromForeground
+    case customAsset(assetPath: String)
+}
+
+/// Rendering mode for Tray / Menu Bar icons.
+public enum TrayRenderingMode: String, Codable, CaseIterable, Sendable, Hashable {
+    case templateMonochrome = "template-monochrome"
+    case fullColor = "full-color"
+
+    public var displayName: String {
+        switch self {
+        case .templateMonochrome: return "Template"
+        case .fullColor: return "Full Color"
+        }
+    }
+}
+
+/// First-class Tray / Menu Bar / Symbolic icon configuration for an `IconProject`.
+public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
+    public static let validScaleRange: ClosedRange<Double> = 0.50...1.0
+    public static let validAlphaThresholdRange: ClosedRange<Double> = 0.0...0.9
+
+    public var source: TrayIconSource
+    /// Optical scale within the tray canvas (`0.50...1.0`, default `0.84`).
+    public var scale: Double
+    /// Alpha threshold cutoff for crisp monochrome template edges (`0.0...0.9`, default `0.15`).
+    public var alphaThreshold: Double
+    /// Template monochrome silhouette vs full-color tray icon.
+    public var renderingMode: TrayRenderingMode
+
+    public init(
+        source: TrayIconSource = .autoFromForeground,
+        scale: Double = 0.84,
+        alphaThreshold: Double = 0.15,
+        renderingMode: TrayRenderingMode = .templateMonochrome
+    ) {
+        self.source = source
+        self.scale = min(max(scale, Self.validScaleRange.lowerBound), Self.validScaleRange.upperBound)
+        self.alphaThreshold = min(max(alphaThreshold, Self.validAlphaThresholdRange.lowerBound), Self.validAlphaThresholdRange.upperBound)
+        self.renderingMode = renderingMode
+    }
+
+    public static let `default` = TrayIconSpec(
+        source: .autoFromForeground,
+        scale: 0.84,
+        alphaThreshold: 0.15,
+        renderingMode: .templateMonochrome
+    )
+}
+
 /// Unified layer union representing either a foreground artwork layer or the full-bleed background.
 public enum IconLayer: Codable, Equatable, Hashable, Sendable {
     case foreground(ForegroundLayer)
@@ -254,6 +306,8 @@ public struct IconProject: Codable, Equatable, Sendable {
     /// Optional per-appearance background overrides (`dark`, `clear`, `tinted`).
     public var appearanceBackgrounds: [IconAppearance: BackgroundSpec]
     public var targets: [PlatformTarget]
+    /// First-class Tray / Menu Bar / Symbolic icon configuration.
+    public var trayIcon: TrayIconSpec
 
     public init(
         schemaVersion: Int = IconProject.currentSchemaVersion,
@@ -263,7 +317,8 @@ public struct IconProject: Codable, Equatable, Sendable {
         background: BackgroundSpec = .proceduralMaterial(.editorialPaper),
         foregroundLayers: [ForegroundLayer] = [],
         appearanceBackgrounds: [IconAppearance: BackgroundSpec] = [:],
-        targets: [PlatformTarget] = PlatformTarget.allCases
+        targets: [PlatformTarget] = PlatformTarget.allCases,
+        trayIcon: TrayIconSpec = .default
     ) {
         self.schemaVersion = schemaVersion
         self.name = name
@@ -273,6 +328,32 @@ public struct IconProject: Codable, Equatable, Sendable {
         self.foregroundLayers = foregroundLayers
         self.appearanceBackgrounds = appearanceBackgrounds
         self.targets = targets
+        self.trayIcon = trayIcon
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case name
+        case bundleIdentifier
+        case canvasSize
+        case background
+        case foregroundLayers
+        case appearanceBackgrounds
+        case targets
+        case trayIcon
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.bundleIdentifier = try container.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        self.canvasSize = try container.decode(Int.self, forKey: .canvasSize)
+        self.background = try container.decode(BackgroundSpec.self, forKey: .background)
+        self.foregroundLayers = try container.decode([ForegroundLayer].self, forKey: .foregroundLayers)
+        self.appearanceBackgrounds = try container.decode([IconAppearance: BackgroundSpec].self, forKey: .appearanceBackgrounds)
+        self.targets = try container.decode([PlatformTarget].self, forKey: .targets)
+        self.trayIcon = try container.decodeIfPresent(TrayIconSpec.self, forKey: .trayIcon) ?? .default
     }
 
     /// Ordered top-to-bottom stack: all foreground layers (`0` = frontmost) followed by the background last.
@@ -315,6 +396,17 @@ public struct IconProject: Codable, Equatable, Sendable {
             if !(0.0...1.0).contains(layer.opacity) || !layer.opacity.isFinite {
                 issues.append("foregroundLayers[\(index)].opacity (\(layer.opacity)) must be in 0.0...1.0")
             }
+        }
+        if case .customAsset(let trayAssetPath) = trayIcon.source {
+            if !AppleIconBundleCodec.isSafeAssetName(trayAssetPath) {
+                issues.append("trayIcon.source assetPath '\(trayAssetPath)' is invalid or contains path traversal")
+            }
+        }
+        if !TrayIconSpec.validScaleRange.contains(trayIcon.scale) || !trayIcon.scale.isFinite {
+            issues.append("trayIcon.scale (\(trayIcon.scale)) must be in \(TrayIconSpec.validScaleRange)")
+        }
+        if !TrayIconSpec.validAlphaThresholdRange.contains(trayIcon.alphaThreshold) || !trayIcon.alphaThreshold.isFinite {
+            issues.append("trayIcon.alphaThreshold (\(trayIcon.alphaThreshold)) must be in \(TrayIconSpec.validAlphaThresholdRange)")
         }
         return issues
     }

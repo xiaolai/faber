@@ -43,25 +43,12 @@ struct IconSmithApp: App {
             }
 
             CommandGroup(after: .toolbar) {
-                Button("Canvas") {
-                    viewModel.contextMode = .canvas
+                ForEach(ContextMode.allCases) { mode in
+                    Button(mode.displayName) {
+                        viewModel.contextMode = mode
+                    }
+                    .keyboardShortcut(mode.shortcutDigit, modifiers: .command)
                 }
-                .keyboardShortcut("1", modifiers: .command)
-
-                Button("macOS Dock") {
-                    viewModel.contextMode = .macOSDock
-                }
-                .keyboardShortcut("2", modifiers: .command)
-
-                Button("iOS Home") {
-                    viewModel.contextMode = .iOSHome
-                }
-                .keyboardShortcut("3", modifiers: .command)
-
-                Button("Optical Sizes") {
-                    viewModel.contextMode = .opticalSizes
-                }
-                .keyboardShortcut("4", modifiers: .command)
 
                 Divider()
 
@@ -118,6 +105,20 @@ struct StudioWorkspaceView: View {
             case .success(let urls):
                 if let url = urls.first {
                     viewModel.sampleBackground(from: url)
+                }
+            case .failure(let error):
+                viewModel.errorMessage = error.localizedDescription
+            }
+        }
+        .fileImporter(
+            isPresented: $viewModel.isImportingCustomTray,
+            allowedContentTypes: [.image],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    viewModel.importCustomTray(from: url)
                 }
             case .failure(let error):
                 viewModel.errorMessage = error.localizedDescription

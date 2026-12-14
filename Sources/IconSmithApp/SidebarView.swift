@@ -14,6 +14,7 @@ struct SidebarView: View {
                 appearanceSection
                 backgroundSection
                 foregroundLayersSection
+                trayMenuBarSection
             }
             .padding(.top, StudioMetrics.trafficLightClearance)
             .padding(.horizontal, StudioMetrics.spaceLG)
@@ -165,6 +166,79 @@ struct SidebarView: View {
                 .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
                 .padding(.top, StudioMetrics.spaceXS)
         }
+    }
+
+    // MARK: - Tray / Menu Bar Source
+
+    private var trayMenuBarSection: some View {
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+            sectionHeader("Tray / Menu Bar")
+
+            HStack(spacing: StudioMetrics.spaceSM) {
+                trayPreviewPill(image: viewModel.trayPreviewLight, isDark: false)
+                trayPreviewPill(image: viewModel.trayPreviewDark, isDark: true)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(isCustomTraySource ? (viewModel.customTrayAssetName ?? "Custom Glyph") : "Auto Foreground")
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    Text("18 pt • 22 px")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: StudioMetrics.spaceSM) {
+                Button {
+                    viewModel.isImportingCustomTray = true
+                } label: {
+                    Label("Custom Glyph…", systemImage: "menubar.rectangle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                if isCustomTraySource {
+                    Button("Auto") {
+                        viewModel.resetTrayToAutoFromForeground()
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private var isCustomTraySource: Bool {
+        if case .customAsset = viewModel.project.trayIcon.source {
+            return true
+        }
+        return false
+    }
+
+    private func trayPreviewPill(image: CGImage?, isDark: Bool) -> some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: StudioMetrics.trayPreview18Size, height: StudioMetrics.trayPreview18Size)
+            } else {
+                Image(systemName: "menubar.rectangle")
+                    .font(.caption)
+                    .foregroundStyle(isDark ? Color.white : Color.primary)
+            }
+        }
+        .frame(width: StudioMetrics.trayPillWidth, height: StudioMetrics.trayPillHeight)
+        .background(
+            isDark ? Color.black.opacity(0.84) : Color(nsColor: .textBackgroundColor),
+            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+                .strokeBorder(.separator, lineWidth: 0.5)
+        )
     }
 
     private func layerRow(_ layer: ForegroundLayer) -> some View {

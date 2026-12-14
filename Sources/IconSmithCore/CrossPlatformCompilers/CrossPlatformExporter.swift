@@ -107,6 +107,10 @@ public struct IconExportSource: @unchecked Sendable {
     public var themeColorHex: String
     /// Web manifest background color (hex string, e.g. `"#FFFFFF"`).
     public var backgroundColorHex: String
+    /// Optional resolved tray/menu-bar source image (auto-derived from foreground when `nil`).
+    public var trayIcon: CGImage?
+    /// Tray/menu-bar rendering configuration.
+    public var traySpec: TrayIconSpec
 
     public init(
         appName: String,
@@ -115,7 +119,9 @@ public struct IconExportSource: @unchecked Sendable {
         background: CGImage,
         foregroundScale: Double = 0.78,
         themeColorHex: String = "#FFFFFF",
-        backgroundColorHex: String = "#FFFFFF"
+        backgroundColorHex: String = "#FFFFFF",
+        trayIcon: CGImage? = nil,
+        traySpec: TrayIconSpec = .default
     ) {
         self.appName = appName
         self.appId = appId
@@ -124,6 +130,8 @@ public struct IconExportSource: @unchecked Sendable {
         self.foregroundScale = foregroundScale
         self.themeColorHex = themeColorHex
         self.backgroundColorHex = backgroundColorHex
+        self.trayIcon = trayIcon
+        self.traySpec = traySpec
     }
 
     /// Resolves an `IconProject` (and optional `Assets/` directory) into an `IconExportSource`.
@@ -172,6 +180,22 @@ public struct IconExportSource: @unchecked Sendable {
             derivedAppId = slug.isEmpty ? "app" : slug
         }
 
+        let resolvedTraySource: CGImage
+        switch project.trayIcon.source {
+        case .autoFromForeground:
+            resolvedTraySource = resolvedForeground
+        case .customAsset(let assetPath):
+            guard let assetsDir = assetsDirectory else {
+                throw CrossPlatformExporterError.missingAsset(assetPath)
+            }
+            let assetURL = assetsDir.appendingPathComponent(assetPath)
+            guard FileManager.default.fileExists(atPath: assetURL.path) else {
+                throw CrossPlatformExporterError.missingAsset(assetPath)
+            }
+            let data = try Data(contentsOf: assetURL)
+            resolvedTraySource = try LayerNormalizer.cgImage(from: data)
+        }
+
         self.init(
             appName: project.name,
             appId: derivedAppId,
@@ -179,7 +203,9 @@ public struct IconExportSource: @unchecked Sendable {
             background: resolvedBackground,
             foregroundScale: 1.0,
             themeColorHex: bgHex,
-            backgroundColorHex: bgHex
+            backgroundColorHex: bgHex,
+            trayIcon: resolvedTraySource,
+            traySpec: project.trayIcon
         )
     }
 
@@ -191,6 +217,21 @@ public struct IconExportSource: @unchecked Sendable {
             size: size,
             foregroundScale: foregroundScale,
             opaque: true
+        )
+    }
+
+    /// Renders a tray/status/symbolic `CGImage` at `size×size` using `trayIcon` (or `foreground` fallback)
+    /// and `traySpec`.
+    public func resolvedTrayImage(
+        size: Int,
+        tintColor: SRGBColor = TrayIconRenderer.blackTint
+    ) throws -> CGImage {
+        let base = trayIcon ?? foreground
+        return try TrayIconRenderer.renderTrayImage(
+            from: base,
+            spec: traySpec,
+            size: size,
+            tintColor: tintColor
         )
     }
 }

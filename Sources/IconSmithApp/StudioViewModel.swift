@@ -5,30 +5,55 @@ import IconSmithCore
 import Observation
 import SwiftUI
 
-/// Context Wall display modes in the center stage.
+/// Context Wall display modes in the center stage (`⌘1`–`⌘8`).
 enum ContextMode: String, CaseIterable, Identifiable, Sendable {
-    case canvas
-    case macOSDock
-    case iOSHome
-    case opticalSizes
+    case studio
+    case macOS
+    case windows
+    case linux
+    case iOS
+    case android
+    case web
+    case optical
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .canvas: return "Canvas"
-        case .macOSDock: return "macOS Dock"
-        case .iOSHome: return "iOS Home"
-        case .opticalSizes: return "Optical Sizes"
+        case .studio: return "Studio"
+        case .macOS: return "macOS"
+        case .windows: return "Windows"
+        case .linux: return "Linux"
+        case .iOS: return "iOS"
+        case .android: return "Android"
+        case .web: return "Web"
+        case .optical: return "Optical"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .canvas: return "square.dashed"
-        case .macOSDock: return "dock.rectangle"
-        case .iOSHome: return "iphone"
-        case .opticalSizes: return "square.grid.3x3"
+        case .studio: return "square.dashed"
+        case .macOS: return "dock.rectangle"
+        case .windows: return "desktopcomputer"
+        case .linux: return "terminal"
+        case .iOS: return "iphone"
+        case .android: return "iphone.gen3"
+        case .web: return "globe"
+        case .optical: return "square.grid.3x3"
+        }
+    }
+
+    var shortcutDigit: KeyEquivalent {
+        switch self {
+        case .studio: return "1"
+        case .macOS: return "2"
+        case .windows: return "3"
+        case .linux: return "4"
+        case .iOS: return "5"
+        case .android: return "6"
+        case .web: return "7"
+        case .optical: return "8"
         }
     }
 }
@@ -69,12 +94,12 @@ extension PlatformTarget {
 
     var outputDescription: String {
         switch self {
-        case .apple: return "AppIcon.icon, Assets.car, AppIcon.appiconset, AppIcon.icns"
+        case .apple: return "AppIcon.icon, Assets.car, AppIcon.appiconset, MenuBarIcon.imageset, AppIcon.icns"
         case .android: return "Adaptive foreground/background mipmaps + monochrome + XML"
-        case .windows: return "Multi-resolution app.ico + MSIX Store tiles"
-        case .linux: return "hicolor PNG sizes (16–512px) + SVG + .desktop entry"
+        case .windows: return "Multi-resolution app.ico + tray.ico + MSIX Store tiles"
+        case .linux: return "hicolor PNG sizes (16–512px) + status symbolic PNG/SVG"
         case .harmony: return "HarmonyOS layered foreground/background PNGs + manifest"
-        case .web: return "favicon.ico, apple-touch-icon, maskable PNGs, manifest.webmanifest"
+        case .web: return "favicon.ico, favicon.svg, apple-touch-icon, maskable PNGs, site.webmanifest"
         }
     }
 
@@ -117,19 +142,23 @@ final class StudioViewModel {
             }
         }
     }
-    var contextMode: ContextMode = .canvas
+    var contextMode: ContextMode = .studio
     var dockWallpaperDark: Bool = true
     var iosWallpaperDark: Bool = false
     var showKeylineGrid: Bool = false
     var showIOSBadge: Bool = true
 
-    // MARK: - Background UI State
+    // MARK: - Background & Tray UI State
     var customBackgroundColor: Color = Color(red: 0.96, green: 0.96, blue: 0.93)
     var sampledTextureName: String?
+    var customTrayAssetName: String?
 
     // MARK: - Preview & Sync Telemetry
     private(set) var previewImage: CGImage?
     private(set) var fullBleedPreviewImage: CGImage?
+    private(set) var trayPreviewLight: CGImage?
+    private(set) var trayPreviewDark: CGImage?
+    private(set) var trayPreviewColor: CGImage?
     private(set) var isIctoolSynced: Bool = false
     private(set) var usedNativeIctool: Bool = false
     private(set) var isSyncingIctool: Bool = false
@@ -139,6 +168,7 @@ final class StudioViewModel {
     // MARK: - Sheet / Importer Presentation State
     var isImportingForeground: Bool = false
     var isSamplingBackground: Bool = false
+    var isImportingCustomTray: Bool = false
     var isShowingExportSheet: Bool = false
     var isExporting: Bool = false
     var lastExportSummary: StudioExportSummary?
@@ -395,6 +425,54 @@ final class StudioViewModel {
         }
     }
 
+    // MARK: - Tray / Menu Bar Controls
+
+    func updateTraySpec(_ transform: (inout TrayIconSpec) -> Void) {
+        transform(&project.trayIcon)
+        scheduleLiveRender()
+    }
+
+    func resetTrayToAutoFromForeground() {
+        project.trayIcon.source = .autoFromForeground
+        customTrayAssetName = nil
+        statusMessage = "Tray icon synced from foreground layers"
+        scheduleLiveRender()
+    }
+
+    func importCustomTray(from url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        statusMessage = "Importing custom tray glyph…"
+        errorMessage = nil
+
+        Task {
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let result: (assetName: String, pngData: Data, displayName: String) = try await Task.detached(priority: .userInitiated) {
+                    let data = try Data(contentsOf: url)
+                    let source = try LayerNormalizer.cgImage(from: data)
+                    let cutout = try SubjectCutoutEngine.extractForeground(
+                        from: source,
+                        canvasSize: 256
+                    )
+                    let png = try LayerNormalizer.pngData(from: cutout.image)
+                    let uniqueName = "tray_\(UUID().uuidString.prefix(8).lowercased()).png"
+                    return (uniqueName, png, url.deletingPathExtension().lastPathComponent)
+                }.value
+
+                assets[result.assetName] = result.pngData
+                project.trayIcon.source = .customAsset(assetPath: result.assetName)
+                customTrayAssetName = result.displayName
+                statusMessage = "Loaded custom tray glyph: \(result.displayName)"
+                scheduleLiveRender()
+            } catch {
+                errorMessage = "Custom tray import failed: \(error.localizedDescription)"
+                statusMessage = nil
+            }
+        }
+    }
+
     // MARK: - Always-Synced Live Preview + Debounced ictool Pipeline
 
     func scheduleLiveRender() {
@@ -424,6 +502,26 @@ final class StudioViewModel {
             )
             fullBleedPreviewImage = fullBleed
             previewImage = fittedDock
+            trayPreviewLight = try? TrayIconRenderer.renderTrayImage(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.blackTint
+            )
+            trayPreviewDark = try? TrayIconRenderer.renderTrayImage(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.whiteTint
+            )
+            var colorProject = snapshotProject
+            colorProject.trayIcon.renderingMode = .fullColor
+            trayPreviewColor = try? TrayIconRenderer.renderTrayImage(
+                project: colorProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.blackTint
+            )
             dockIconUpdater(fittedDock)
             errorMessage = nil
         } catch {
@@ -565,6 +663,14 @@ final class StudioViewModel {
                     appearance: snapshotAppearance
                 )
                 totalFiles += 1
+
+                let menuBarURL = appleDir.appendingPathComponent("MenuBarIcon.imageset", isDirectory: true)
+                let menuBarResult = try AppleIconCompiler.exportMenuBarTemplateSet(
+                    project: snapshotProject,
+                    assets: snapshotAssets,
+                    to: menuBarURL
+                )
+                totalFiles += menuBarResult.generatedFiles.count + 1
             }
 
             let crossTargets = orderedTargets.compactMap(ExportTarget.init(platformTarget:))
