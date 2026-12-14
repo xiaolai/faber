@@ -1,0 +1,483 @@
+import CoreGraphics
+import Foundation
+
+/// Errors thrown during CoreGraphics icon compositing.
+public enum IconCompositorError: Error, Equatable, LocalizedError, Sendable {
+    case invalidCanvasSize(Int)
+    case missingAsset(String)
+    case contextCreationFailed
+    case imageCreationFailed
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidCanvasSize(let size):
+            return "Canvas size must be positive (got \(size))."
+        case .missingAsset(let name):
+            return "Foreground or background asset '\(name)' is missing from the provided assets map."
+        case .contextCreationFailed:
+            return "Failed to allocate CoreGraphics bitmap context."
+        case .imageCreationFailed:
+            return "Failed to materialize composited CGImage."
+        }
+    }
+}
+
+/// Pure CoreGraphics compositor rendering any `IconProject` into:
+/// - Full-bleed opaque `1024×1024` RGB `CGImage` (for macOS 26+ `.icon` / iOS / watchOS).
+/// - Calibrated macOS Dock/legacy `1024×1024` transparent RGBA `CGImage` with Apple continuous
+///   squircle at `(100, 100, 824, 824)`, subtle Liquid Glass top rim, and HIG Dock drop shadow.
+public enum IconCompositor {
+    /// Canonical macOS canvas dimension (`1024×1024`).
+    public static let canonicalCanvasSize: Int = IconProject.defaultCanvasSize
+    /// Canonical macOS HIG Dock squircle inset (`100` pt on a `1024` canvas).
+    public static let macOSSquircleInset: CGFloat = 100.0
+    /// Canonical macOS HIG Dock squircle bounding box size (`824` pt on a `1024` canvas).
+    public static let macOSSquircleSize: CGFloat = 824.0
+    /// Default tint accent color for `.tinted` appearance previews.
+    public static let defaultTintColor = SRGBColor(red: 0.24, green: 0.48, blue: 0.92, alpha: 1.0)
+
+    /// Renders a full-bleed opaque `canvasSize × canvasSize` RGB `CGImage` (`noneSkipLast`).
+    public static func renderFullBleed(
+        project: IconProject,
+        assets: [String: Data] = [:],
+        appearance: IconAppearance = .defaultLight,
+        canvasSize: Int? = nil,
+        tintColor: SRGBColor = defaultTintColor
+    ) throws -> CGImage {
+        let size = canvasSize ?? project.canvasSize
+        guard size > 0 else {
+            throw IconCompositorError.invalidCanvasSize(size)
+        }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw IconCompositorError.contextCreationFailed
+        }
+
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size))
+        context.interpolationQuality = .high
+
+        // 1. Render full-bleed background (honoring appearance override when present).
+        let explicitAppearanceBG = project.appearanceBackgrounds[appearance]
+        let effectiveBackground = explicitAppearanceBG ?? project.background
+        let bgImage = try renderBackgroundImage(
+            spec: effectiveBackground,
+            assets: assets,
+            canvasSize: size
+        )
+        context.draw(bgImage, in: bounds)
+
+        // 2. Apply appearance-specific treatment if no explicit override was provided.
+        if explicitAppearanceBG == nil {
+            applyBackgroundAppearanceTreatment(
+                appearance: appearance,
+                tintColor: tintColor,
+                in: context,
+                bounds: bounds,
+                colorSpace: colorSpace
+            )
+        }
+
+        // 3. Composite foreground layers back-to-front (index 0 is frontmost).
+        let scaleRatio = CGFloat(size) / CGFloat(canonicalCanvasSize)
+        for layer in project.foregroundLayers.reversed() {
+            if let allowed = layer.appearances, !allowed.contains(appearance) {
+                continue
+            }
+            guard let rawData = assets[layer.assetPath] else {
+                throw IconCompositorError.missingAsset(layer.assetPath)
+            }
+            let fgImage = try LayerNormalizer.cgImage(from: rawData)
+            drawForegroundLayer(
+                fgImage,
+                layer: layer,
+                appearance: appearance,
+                tintColor: tintColor,
+                canvasSize: CGFloat(size),
+                scaleRatio: scaleRatio,
+                in: context,
+                colorSpace: colorSpace
+            )
+        }
+
+        guard let result = context.makeImage() else {
+            throw IconCompositorError.imageCreationFailed
+        }
+        return result
+    }
+
+    /// Renders a calibrated macOS Dock/legacy `canvasSize × canvasSize` transparent RGBA `CGImage`
+    /// with Apple's continuous squircle at `(100, 100, 824, 824)` (scaled proportionally),
+    /// subtle Liquid Glass top rim, and HIG Dock drop shadow.
+    ///
+    /// Suitable for legacy `.icns` export and live `NSApp.applicationIconImage` Dock preview.
+    public static func renderMacOSDockComposite(
+        project: IconProject,
+        assets: [String: Data] = [:],
+        appearance: IconAppearance = .defaultLight,
+        canvasSize: Int = IconCompositor.canonicalCanvasSize,
+        tintColor: SRGBColor = defaultTintColor
+    ) throws -> CGImage {
+        guard canvasSize > 0 else {
+            throw IconCompositorError.invalidCanvasSize(canvasSize)
+        }
+
+        let fullBleed = try renderFullBleed(
+            project: project,
+            assets: assets,
+            appearance: appearance,
+            canvasSize: canvasSize,
+            tintColor: tintColor
+        )
+
+        return try applyMacOSDockSquircleFrame(
+            to: fullBleed,
+            appearance: appearance,
+            canvasSize: canvasSize
+        )
+    }
+
+    /// Wraps any full-bleed `CGImage` inside Apple's calibrated `(100, 100, 824, 824)` continuous
+    /// squircle frame with HIG Dock drop shadow and subtle Liquid Glass top rim.
+    public static func applyMacOSDockSquircleFrame(
+        to fullBleedImage: CGImage,
+        appearance: IconAppearance = .defaultLight,
+        canvasSize: Int = IconCompositor.canonicalCanvasSize
+    ) throws -> CGImage {
+        guard canvasSize > 0 else {
+            throw IconCompositorError.invalidCanvasSize(canvasSize)
+        }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: canvasSize,
+            height: canvasSize,
+            bitsPerComponent: 8,
+            bytesPerRow: canvasSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw IconCompositorError.contextCreationFailed
+        }
+
+        let size = CGFloat(canvasSize)
+        let bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        context.clear(bounds)
+        context.interpolationQuality = .high
+
+        let scaleFactor = size / CGFloat(canonicalCanvasSize)
+        let inset = macOSSquircleInset * scaleFactor
+        let boxSize = macOSSquircleSize * scaleFactor
+        let squircleRect = CGRect(x: inset, y: inset, width: boxSize, height: boxSize)
+        let squirclePath = makeAppleSquirclePath(in: squircleRect)
+
+        // 1. HIG Dock drop shadow (stays well within the 100px margin so outer corners have alpha == 0).
+        context.saveGState()
+        let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.30])
+            ?? CGColor(gray: 0.0, alpha: 0.30)
+        context.setShadow(
+            offset: CGSize(width: 0.0, height: -14.0 * scaleFactor),
+            blur: 22.0 * scaleFactor,
+            color: shadowColor
+        )
+        context.addPath(squirclePath)
+        context.setFillColor(CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 1.0])!)
+        context.fillPath()
+        context.restoreGState()
+
+        // 2. Clipped full-bleed artwork inside the continuous squircle.
+        context.saveGState()
+        context.addPath(squirclePath)
+        context.clip()
+        context.draw(fullBleedImage, in: squircleRect)
+
+        // 3. Subtle Liquid Glass top sheen & specular rim along the squircle edge.
+        let topSheenAlpha: CGFloat = (appearance == .clear) ? 0.24 : 0.14
+        let sheenColors = [
+            CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, topSheenAlpha])!,
+            CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, 0.0])!,
+        ] as CFArray
+        if let topSheen = CGGradient(colorsSpace: colorSpace, colors: sheenColors, locations: [0.0, 1.0]) {
+            context.drawLinearGradient(
+                topSheen,
+                start: CGPoint(x: squircleRect.midX, y: squircleRect.maxY),
+                end: CGPoint(x: squircleRect.midX, y: squircleRect.maxY - squircleRect.height * 0.22),
+                options: []
+            )
+        }
+
+        // Inner top specular rim stroke.
+        let rimWidth = max(1.0, 2.5 * scaleFactor)
+        let rimAlpha: CGFloat = (appearance == .dark) ? 0.28 : 0.38
+        context.setLineWidth(rimWidth)
+        context.setStrokeColor(CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, rimAlpha])!)
+        context.addPath(squirclePath)
+        context.strokePath()
+        context.restoreGState()
+
+        guard let result = context.makeImage() else {
+            throw IconCompositorError.imageCreationFailed
+        }
+        return result
+    }
+
+    /// Generates an Apple continuous-corner squircle `CGPath` inside `rect` using a
+    /// superellipse (`|x/a|^n + |y/b|^n = 1`, `n = 4.8`), matching macOS Dock icon curvature.
+    public static func makeAppleSquirclePath(in rect: CGRect, segments: Int = 128) -> CGPath {
+        let path = CGMutablePath()
+        let count = max(32, segments)
+        let a = rect.width * 0.5
+        let b = rect.height * 0.5
+        let cx = rect.midX
+        let cy = rect.midY
+        let exponent: CGFloat = 2.0 / 4.8
+
+        for i in 0..<count {
+            let theta = (CGFloat(i) / CGFloat(count)) * (.pi * 2.0)
+            let cosT = cos(theta)
+            let sinT = sin(theta)
+            let x = cx + a * (cosT >= 0 ? 1.0 : -1.0) * pow(abs(cosT), exponent)
+            let y = cy + b * (sinT >= 0 ? 1.0 : -1.0) * pow(abs(sinT), exponent)
+            let point = CGPoint(x: x, y: y)
+            if i == 0 {
+                path.move(to: point)
+            } else {
+                path.addLine(to: point)
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// Resizes a `CGImage` to a square `targetSize × targetSize` image using high-quality interpolation.
+    public static func resize(
+        _ image: CGImage,
+        to targetSize: Int,
+        opaque: Bool = false
+    ) throws -> CGImage {
+        guard targetSize > 0 else {
+            throw IconCompositorError.invalidCanvasSize(targetSize)
+        }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let alphaInfo: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
+        guard let context = CGContext(
+            data: nil,
+            width: targetSize,
+            height: targetSize,
+            bitsPerComponent: 8,
+            bytesPerRow: targetSize * 4,
+            space: colorSpace,
+            bitmapInfo: alphaInfo.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw IconCompositorError.contextCreationFailed
+        }
+
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(targetSize), height: CGFloat(targetSize))
+        if !opaque {
+            context.clear(bounds)
+        }
+        context.interpolationQuality = .high
+        context.draw(image, in: bounds)
+
+        guard let resized = context.makeImage() else {
+            throw IconCompositorError.imageCreationFailed
+        }
+        return resized
+    }
+
+    // MARK: - Internal Helpers
+
+    private static func renderBackgroundImage(
+        spec: BackgroundSpec,
+        assets: [String: Data],
+        canvasSize: Int
+    ) throws -> CGImage {
+        switch spec {
+        case .solid(let color):
+            return try MaterialPresets.generateSolidImage(color: color, canvasSize: canvasSize)
+        case .gradient(let gradientSpec):
+            return try MaterialPresets.generateGradientImage(spec: gradientSpec, canvasSize: canvasSize)
+        case .proceduralMaterial(let preset):
+            return try MaterialPresets.generateImage(preset: preset, canvasSize: canvasSize)
+        case .fullBleedImage(let assetPath):
+            guard let data = assets[assetPath] else {
+                throw IconCompositorError.missingAsset(assetPath)
+            }
+            let decoded = try LayerNormalizer.cgImage(from: data)
+            return try LayerNormalizer.normalizeFullBleedBackground(cgImage: decoded, canvasSize: canvasSize)
+        }
+    }
+
+    private static func applyBackgroundAppearanceTreatment(
+        appearance: IconAppearance,
+        tintColor: SRGBColor,
+        in context: CGContext,
+        bounds: CGRect,
+        colorSpace: CGColorSpace
+    ) {
+        switch appearance {
+        case .defaultLight:
+            return
+        case .dark:
+            // Deep obsidian satin wash for dark-mode icons lacking an explicit dark override.
+            context.saveGState()
+            let colors = [
+                CGColor(colorSpace: colorSpace, components: [0.09, 0.10, 0.13, 0.72])!,
+                CGColor(colorSpace: colorSpace, components: [0.04, 0.045, 0.06, 0.82])!,
+            ] as CFArray
+            if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.0, 1.0]) {
+                context.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: bounds.midX, y: bounds.maxY),
+                    end: CGPoint(x: bounds.midX, y: bounds.minY),
+                    options: []
+                )
+            }
+            context.restoreGState()
+        case .clear:
+            // Cool frosted glass lift for Liquid Glass Clear appearance.
+            context.saveGState()
+            let colors = [
+                CGColor(colorSpace: colorSpace, components: [0.92, 0.95, 0.99, 0.56])!,
+                CGColor(colorSpace: colorSpace, components: [0.76, 0.82, 0.90, 0.42])!,
+            ] as CFArray
+            if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.0, 1.0]) {
+                context.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: bounds.minX, y: bounds.maxY),
+                    end: CGPoint(x: bounds.maxX, y: bounds.minY),
+                    options: []
+                )
+            }
+            context.restoreGState()
+        case .tinted:
+            // Subtle desaturated dark slate base blended with accent tint.
+            context.saveGState()
+            context.setBlendMode(.saturation)
+            context.setFillColor(CGColor(colorSpace: colorSpace, components: [0.5, 0.5, 0.5, 1.0])!)
+            context.fill(bounds)
+            context.setBlendMode(.normal)
+            context.setFillColor(
+                CGColor(
+                    colorSpace: colorSpace,
+                    components: [
+                        CGFloat(tintColor.red) * 0.35,
+                        CGFloat(tintColor.green) * 0.35,
+                        CGFloat(tintColor.blue) * 0.35,
+                        0.68,
+                    ]
+                )!
+            )
+            context.fill(bounds)
+            context.restoreGState()
+        }
+    }
+
+    private static func drawForegroundLayer(
+        _ image: CGImage,
+        layer: ForegroundLayer,
+        appearance: IconAppearance,
+        tintColor: SRGBColor,
+        canvasSize: CGFloat,
+        scaleRatio: CGFloat,
+        in context: CGContext,
+        colorSpace: CGColorSpace
+    ) {
+        let clampedOpacity = CGFloat(min(max(layer.opacity, 0.0), 1.0))
+        guard clampedOpacity > 0.0, layer.scale > 0.0 else {
+            return
+        }
+
+        context.saveGState()
+        context.setAlpha(clampedOpacity)
+
+        // Contact shadow cast onto underlying layers.
+        if layer.contactShadow.kind != .none && layer.contactShadow.opacity > 0.0 {
+            let shadowAlpha = CGFloat(min(max(layer.contactShadow.opacity, 0.0), 1.0))
+            let shadowColor: CGColor
+            switch layer.contactShadow.kind {
+            case .none:
+                shadowColor = CGColor(gray: 0.0, alpha: 0.0)
+            case .neutral:
+                shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, shadowAlpha])!
+            case .chromatic:
+                shadowColor = CGColor(
+                    colorSpace: colorSpace,
+                    components: [
+                        CGFloat(tintColor.red) * 0.4,
+                        CGFloat(tintColor.green) * 0.4,
+                        CGFloat(tintColor.blue) * 0.4,
+                        shadowAlpha,
+                    ]
+                )!
+            }
+            context.setShadow(
+                offset: CGSize(width: 0.0, height: -8.0 * scaleRatio),
+                blur: 18.0 * scaleRatio,
+                color: shadowColor
+            )
+        }
+
+        // Transform about canvas center; UI +Y is downward, CoreGraphics +Y is upward.
+        let centerX = canvasSize * 0.5 + CGFloat(layer.offsetX) * scaleRatio
+        let centerY = canvasSize * 0.5 - CGFloat(layer.offsetY) * scaleRatio
+        context.translateBy(x: centerX, y: centerY)
+
+        if layer.rotationDegrees != 0.0 {
+            let radians = -CGFloat(layer.rotationDegrees) * .pi / 180.0
+            context.rotate(by: radians)
+        }
+
+        let drawDimension = canvasSize * CGFloat(layer.scale)
+        let aspect = CGFloat(image.width) / max(1.0, CGFloat(image.height))
+        let drawWidth: CGFloat
+        let drawHeight: CGFloat
+        if aspect >= 1.0 {
+            drawWidth = drawDimension
+            drawHeight = drawDimension / aspect
+        } else {
+            drawHeight = drawDimension
+            drawWidth = drawDimension * aspect
+        }
+
+        let drawRect = CGRect(
+            x: -drawWidth * 0.5,
+            y: -drawHeight * 0.5,
+            width: drawWidth,
+            height: drawHeight
+        )
+
+        if appearance == .tinted {
+            // Render tinted silhouette accent while preserving alpha & contact shadow.
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            context.draw(image, in: drawRect)
+            context.setBlendMode(.sourceAtop)
+            context.setFillColor(
+                CGColor(
+                    colorSpace: colorSpace,
+                    components: [
+                        CGFloat(tintColor.red),
+                        CGFloat(tintColor.green),
+                        CGFloat(tintColor.blue),
+                        0.75,
+                    ]
+                )!
+            )
+            context.fill(drawRect)
+            context.endTransparencyLayer()
+        } else {
+            context.draw(image, in: drawRect)
+        }
+
+        context.restoreGState()
+    }
+}
