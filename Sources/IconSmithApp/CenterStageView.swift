@@ -12,11 +12,11 @@ struct CenterStageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            stageHeader
             stageBody
-            Divider()
             statusFooter
         }
-        .background(.background)
+        .background(Color(nsColor: .textBackgroundColor))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
@@ -29,6 +29,41 @@ struct CenterStageView: View {
                     .allowsHitTesting(false)
             }
         }
+    }
+
+    // MARK: - Stage Header
+
+    private var stageHeader: some View {
+        ZStack {
+            Picker("Context Mode", selection: $viewModel.contextMode) {
+                ForEach(ContextMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: StudioMetrics.toolbarPickerWidth)
+
+            HStack {
+                Spacer()
+                if viewModel.contextMode == .canvas {
+                    Button {
+                        viewModel.showKeylineGrid.toggle()
+                    } label: {
+                        Label(
+                            "Grid",
+                            systemImage: viewModel.showKeylineGrid ? "grid.circle.fill" : "grid.circle"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Toggle Apple Keyline / Safe-Zone Grid (⌘G)")
+                }
+            }
+        }
+        .padding(.top, StudioMetrics.spaceMD)
+        .padding(.horizontal, StudioMetrics.spaceXL)
+        .padding(.bottom, StudioMetrics.spaceSM)
     }
 
     // MARK: - Stage Body
@@ -480,8 +515,7 @@ struct CenterStageView: View {
             }
         }
         .padding(.horizontal, StudioMetrics.spaceLG)
-        .padding(.vertical, StudioMetrics.spaceSM)
-        .background(.bar)
+        .padding(.vertical, StudioMetrics.spaceMD)
     }
 
     // MARK: - Drop Helper

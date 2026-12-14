@@ -1,58 +1,86 @@
 import IconSmithCore
 import SwiftUI
 
-/// Right column of the permanent 3-column Studio dashboard:
-/// Project metadata, Foreground Geometry sliders, Depth & Liquid Glass toggles, and pinned Export footer.
+/// Right column of the permanent full-height 3-column Studio dashboard:
+/// Project metadata, Foreground Geometry sliders, Depth & Liquid Glass toggles, and clean Export footer.
 struct InspectorView: View {
     @Bindable var viewModel: StudioViewModel
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
-                projectSection
-                layerTransformSection
-                materialSection
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: StudioMetrics.sectionSpacing) {
+                    projectSection
+                    layerTransformSection
+                    materialSection
+                }
+                .padding(.top, StudioMetrics.spaceLG)
+                .padding(.horizontal, StudioMetrics.spaceLG)
+                .padding(.bottom, StudioMetrics.spaceLG)
             }
-            .formStyle(.grouped)
             .controlSize(.small)
 
-            Divider()
-
             exportFooter
-                .background(.bar)
         }
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    // MARK: - Section Header
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .textCase(.uppercase)
+            .foregroundStyle(.secondary)
     }
 
     // MARK: - Project Section
 
     private var projectSection: some View {
-        Section("Project") {
-            TextField(
-                "App Name",
-                text: Binding(
-                    get: { viewModel.project.name },
-                    set: { viewModel.project.name = $0 }
-                )
-            )
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+            sectionHeader("Project")
 
-            TextField(
-                "Bundle ID",
-                text: Binding(
-                    get: { viewModel.project.bundleIdentifier ?? "" },
-                    set: { viewModel.project.bundleIdentifier = $0.isEmpty ? nil : $0 }
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                Text("App Name")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(
+                    "App Name",
+                    text: Binding(
+                        get: { viewModel.project.name },
+                        set: { viewModel.project.name = $0 }
+                    )
                 )
-            )
+                .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                Text("Bundle ID")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(
+                    "Bundle ID",
+                    text: Binding(
+                        get: { viewModel.project.bundleIdentifier ?? "" },
+                        set: { viewModel.project.bundleIdentifier = $0.isEmpty ? nil : $0 }
+                    )
+                )
+                .textFieldStyle(.roundedBorder)
+            }
         }
     }
 
     // MARK: - Layer Transform Section
 
     private var layerTransformSection: some View {
-        Section("Foreground Geometry") {
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceMD) {
+            sectionHeader("Foreground Geometry")
+
             if let layer = viewModel.selectedLayer {
                 VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
                     HStack {
                         Text("Scale")
+                            .font(.callout)
                         Spacer()
                         Text("\(Int((layer.scale * 100).rounded()))%")
                             .font(.callout)
@@ -85,85 +113,53 @@ struct InspectorView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("Offset X")
-                        Spacer()
-                        Text("\(Int(layer.offsetX.rounded())) pt")
-                            .font(.callout)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { layer.offsetX },
-                            set: { newValue in
-                                viewModel.updateSelectedLayer { $0.offsetX = newValue }
-                            }
-                        ),
-                        in: StudioMetrics.offsetRange
-                    )
-                }
+                sliderRow(
+                    title: "Offset X",
+                    valueLabel: "\(Int(layer.offsetX.rounded())) pt",
+                    value: Binding(
+                        get: { layer.offsetX },
+                        set: { newValue in
+                            viewModel.updateSelectedLayer { $0.offsetX = newValue }
+                        }
+                    ),
+                    range: StudioMetrics.offsetRange
+                )
 
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("Offset Y")
-                        Spacer()
-                        Text("\(Int(layer.offsetY.rounded())) pt")
-                            .font(.callout)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { layer.offsetY },
-                            set: { newValue in
-                                viewModel.updateSelectedLayer { $0.offsetY = newValue }
-                            }
-                        ),
-                        in: StudioMetrics.offsetRange
-                    )
-                }
+                sliderRow(
+                    title: "Offset Y",
+                    valueLabel: "\(Int(layer.offsetY.rounded())) pt",
+                    value: Binding(
+                        get: { layer.offsetY },
+                        set: { newValue in
+                            viewModel.updateSelectedLayer { $0.offsetY = newValue }
+                        }
+                    ),
+                    range: StudioMetrics.offsetRange
+                )
 
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("Rotation")
-                        Spacer()
-                        Text("\(Int(layer.rotationDegrees.rounded()))°")
-                            .font(.callout)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { layer.rotationDegrees },
-                            set: { newValue in
-                                viewModel.updateSelectedLayer { $0.rotationDegrees = newValue }
-                            }
-                        ),
-                        in: StudioMetrics.rotationRange
-                    )
-                }
+                sliderRow(
+                    title: "Rotation",
+                    valueLabel: "\(Int(layer.rotationDegrees.rounded()))°",
+                    value: Binding(
+                        get: { layer.rotationDegrees },
+                        set: { newValue in
+                            viewModel.updateSelectedLayer { $0.rotationDegrees = newValue }
+                        }
+                    ),
+                    range: StudioMetrics.rotationRange
+                )
 
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("Opacity")
-                        Spacer()
-                        Text("\(Int((layer.opacity * 100).rounded()))%")
-                            .font(.callout)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { layer.opacity },
-                            set: { newValue in
-                                viewModel.updateSelectedLayer { $0.opacity = newValue }
-                            }
-                        ),
-                        in: StudioMetrics.opacityRange
-                    )
-                }
+                sliderRow(
+                    title: "Opacity",
+                    valueLabel: "\(Int((layer.opacity * 100).rounded()))%",
+                    value: Binding(
+                        get: { layer.opacity },
+                        set: { newValue in
+                            viewModel.updateSelectedLayer { $0.opacity = newValue }
+                        }
+                    ),
+                    range: StudioMetrics.opacityRange
+                )
             } else {
                 Text("Select a foreground layer to edit scale, position, rotation, and opacity.")
                     .font(.callout)
@@ -175,10 +171,12 @@ struct InspectorView: View {
     // MARK: - Material & Shadow Section
 
     private var materialSection: some View {
-        Section("Depth & Liquid Glass") {
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceMD) {
+            sectionHeader("Depth & Liquid Glass")
+
             if let layer = viewModel.selectedLayer {
-                Toggle(
-                    "Contact Shadow",
+                toggleRow(
+                    title: "Contact Shadow",
                     isOn: Binding(
                         get: { layer.contactShadow.kind != .none },
                         set: { enabled in
@@ -192,31 +190,23 @@ struct InspectorView: View {
                 )
 
                 if layer.contactShadow.kind != .none {
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack {
-                            Text("Shadow Opacity")
-                            Spacer()
-                            Text("\(Int((layer.contactShadow.opacity * 100).rounded()))%")
-                                .font(.callout)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(
-                            value: Binding(
-                                get: { layer.contactShadow.opacity },
-                                set: { newValue in
-                                    viewModel.updateSelectedLayer {
-                                        $0.contactShadow = ShadowSpec(kind: .neutral, opacity: newValue)
-                                    }
+                    sliderRow(
+                        title: "Shadow Opacity",
+                        valueLabel: "\(Int((layer.contactShadow.opacity * 100).rounded()))%",
+                        value: Binding(
+                            get: { layer.contactShadow.opacity },
+                            set: { newValue in
+                                viewModel.updateSelectedLayer {
+                                    $0.contactShadow = ShadowSpec(kind: .neutral, opacity: newValue)
                                 }
-                            ),
-                            in: StudioMetrics.shadowOpacityRange
-                        )
-                    }
+                            }
+                        ),
+                        range: StudioMetrics.shadowOpacityRange
+                    )
                 }
 
-                Toggle(
-                    "Liquid Glass Layer",
+                toggleRow(
+                    title: "Liquid Glass Layer",
                     isOn: Binding(
                         get: { layer.glass },
                         set: { enabled in
@@ -225,8 +215,8 @@ struct InspectorView: View {
                     )
                 )
 
-                Toggle(
-                    "Specular Rim",
+                toggleRow(
+                    title: "Specular Rim",
                     isOn: Binding(
                         get: { layer.specular },
                         set: { enabled in
@@ -239,6 +229,39 @@ struct InspectorView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    // MARK: - Control Helpers
+
+    private func sliderRow(
+        title: String,
+        valueLabel: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(title)
+                    .font(.callout)
+                Spacer()
+                Text(valueLabel)
+                    .font(.callout)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range)
+        }
+    }
+
+    private func toggleRow(title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+                .font(.callout)
+            Spacer()
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
         }
     }
 
@@ -269,6 +292,6 @@ struct InspectorView: View {
                 .buttonStyle(.link)
             }
         }
-        .padding(StudioMetrics.spaceMD)
+        .padding(StudioMetrics.spaceLG)
     }
 }

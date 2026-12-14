@@ -2,28 +2,44 @@ import IconSmithCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Left column of the permanent 3-column Studio dashboard:
+/// Left column of the permanent full-height 3-column Studio dashboard:
 /// Appearance switcher, Background Presets + Texture Sampler, and Foreground Layers stack.
 struct SidebarView: View {
     @Bindable var viewModel: StudioViewModel
     @State private var isDropTargeted = false
 
     var body: some View {
-        List {
-            appearanceSection
-            backgroundSection
-            foregroundLayersSection
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: StudioMetrics.sectionSpacing) {
+                appearanceSection
+                backgroundSection
+                foregroundLayersSection
+            }
+            .padding(.top, StudioMetrics.trafficLightClearance)
+            .padding(.horizontal, StudioMetrics.spaceLG)
+            .padding(.bottom, StudioMetrics.spaceLG)
         }
-        .listStyle(.sidebar)
+        .background(Color(nsColor: .textBackgroundColor))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
     }
 
+    // MARK: - Section Header
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .textCase(.uppercase)
+            .foregroundStyle(.secondary)
+    }
+
     // MARK: - Appearance Switcher
 
     private var appearanceSection: some View {
-        Section("Appearance") {
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+            sectionHeader("Appearance")
+
             Picker("Appearance", selection: $viewModel.selectedAppearance) {
                 ForEach(IconAppearance.allCases, id: \.self) { appearance in
                     Text(appearance.displayName)
@@ -39,25 +55,37 @@ struct SidebarView: View {
     // MARK: - Background Presets & Texture Sampler
 
     private var backgroundSection: some View {
-        Section("Background") {
-            ForEach(MaterialPresetID.allCases, id: \.self) { preset in
-                Button {
-                    viewModel.selectPreset(preset)
-                } label: {
-                    HStack(spacing: StudioMetrics.spaceSM) {
-                        presetSwatch(for: preset)
-                        Text(preset.displayName)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if isPresetSelected(preset) {
-                            Image(systemName: "checkmark")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+            sectionHeader("Background")
+
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                ForEach(MaterialPresetID.allCases, id: \.self) { preset in
+                    let selected = isPresetSelected(preset)
+                    Button {
+                        viewModel.selectPreset(preset)
+                    } label: {
+                        HStack(spacing: StudioMetrics.spaceSM) {
+                            presetSwatch(for: preset)
+                            Text(preset.displayName)
+                                .font(.callout.weight(selected ? .medium : .regular))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
                         }
+                        .padding(.vertical, StudioMetrics.spaceXS)
+                        .padding(.horizontal, StudioMetrics.spaceXS)
+                        .background(
+                            selected ? Color.accentColor.opacity(0.10) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+                        )
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
 
             ColorPicker(
@@ -68,6 +96,8 @@ struct SidebarView: View {
                 ),
                 supportsOpacity: false
             )
+            .font(.callout)
+            .padding(.top, StudioMetrics.spaceXS)
 
             Button {
                 viewModel.isSamplingBackground = true
@@ -79,14 +109,18 @@ struct SidebarView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.top, StudioMetrics.spaceXS)
         }
     }
 
     // MARK: - Foreground Layers
 
     private var foregroundLayersSection: some View {
-        Section("Foreground Layers") {
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+            sectionHeader("Foreground Layers")
+
             if viewModel.project.foregroundLayers.isEmpty {
                 VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
                     Text("No foreground layers")
@@ -100,11 +134,10 @@ struct SidebarView: View {
                 }
                 .padding(.vertical, StudioMetrics.spaceXS)
             } else {
-                ForEach(viewModel.project.foregroundLayers) { layer in
-                    layerRow(layer)
-                }
-                .onMove { source, destination in
-                    viewModel.moveLayers(from: source, to: destination)
+                VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                    ForEach(viewModel.project.foregroundLayers) { layer in
+                        layerRow(layer)
+                    }
                 }
             }
 
@@ -130,7 +163,7 @@ struct SidebarView: View {
             Label("Drop PNG or JPG to auto-cutout", systemImage: "arrow.down.doc")
                 .font(.caption)
                 .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
-                .padding(.vertical, StudioMetrics.spaceXS)
+                .padding(.top, StudioMetrics.spaceXS)
         }
     }
 
@@ -193,7 +226,7 @@ struct SidebarView: View {
         .padding(.horizontal, StudioMetrics.spaceXS)
         .background(
             isSelected
-                ? Color.accentColor.opacity(0.14)
+                ? Color.accentColor.opacity(0.12)
                 : Color.clear,
             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
         )

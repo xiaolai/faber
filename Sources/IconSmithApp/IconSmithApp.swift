@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Pure declarative SwiftUI macOS 26+ Icon Smith Studio dashboard.
-/// Permanent 3-column layout with native macOS unified toolbar and zero sidebar/inspector toggles.
+/// Permanent full-height 3-column layout on a unified clean surface with zero horizontal lines.
 @main
 struct IconSmithApp: App {
     @State private var viewModel = StudioViewModel()
@@ -16,7 +16,8 @@ struct IconSmithApp: App {
                     minHeight: StudioMetrics.windowMinHeight
                 )
         }
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
         .defaultSize(
             width: StudioMetrics.windowDefaultWidth,
             height: StudioMetrics.windowDefaultHeight
@@ -71,7 +72,7 @@ struct IconSmithApp: App {
     }
 }
 
-/// Always-open 3-column Studio dashboard: Left Sidebar (`240pt`) + Center Stage + Right Inspector (`272pt`).
+/// Always-open full-height 3-column Studio dashboard: Left Sidebar (`240pt`) + Center Stage + Right Inspector (`272pt`).
 struct StudioWorkspaceView: View {
     @Bindable var viewModel: StudioViewModel
 
@@ -79,52 +80,21 @@ struct StudioWorkspaceView: View {
         HStack(spacing: 0) {
             SidebarView(viewModel: viewModel)
                 .frame(width: StudioMetrics.sidebarWidth)
+                .frame(maxHeight: .infinity)
 
-            Divider()
+            columnSeparator
 
             CenterStageView(viewModel: viewModel)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider()
+            columnSeparator
 
             InspectorView(viewModel: viewModel)
                 .frame(width: StudioMetrics.inspectorWidth)
+                .frame(maxHeight: .infinity)
         }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Context Mode", selection: $viewModel.contextMode) {
-                    ForEach(ContextMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: StudioMetrics.toolbarPickerWidth)
-            }
-
-            ToolbarItem(placement: .primaryAction) {
-                if viewModel.contextMode == .canvas {
-                    Button {
-                        viewModel.showKeylineGrid.toggle()
-                    } label: {
-                        Label(
-                            "Keyline Grid",
-                            systemImage: viewModel.showKeylineGrid ? "grid.circle.fill" : "grid.circle"
-                        )
-                    }
-                    .help("Toggle Apple Keyline / Safe-Zone Grid (⌘G)")
-                }
-            }
-
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    viewModel.isShowingExportSheet = true
-                } label: {
-                    Label("Export", systemImage: "square.and.arrow.up")
-                }
-                .help("Export All Platforms (⌘E)")
-            }
-        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .ignoresSafeArea(.container, edges: .top)
         .fileImporter(
             isPresented: $viewModel.isImportingForeground,
             allowedContentTypes: [.image],
@@ -156,5 +126,12 @@ struct StudioWorkspaceView: View {
         .sheet(isPresented: $viewModel.isShowingExportSheet) {
             ExportSheetView(viewModel: viewModel)
         }
+    }
+
+    private var columnSeparator: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(StudioMetrics.columnSeparatorOpacity))
+            .frame(width: 1)
+            .ignoresSafeArea(.container, edges: .top)
     }
 }

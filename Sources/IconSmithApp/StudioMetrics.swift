@@ -12,6 +12,9 @@ enum StudioMetrics {
 
     static let sidebarWidth: CGFloat = 240
     static let inspectorWidth: CGFloat = 272
+    static let trafficLightClearance: CGFloat = 36
+    static let sectionSpacing: CGFloat = 18
+    static let columnSeparatorOpacity: Double = 0.08
 
     // MARK: - Export Sheet Dimensions
     static let exportSheetMinWidth: CGFloat = 480
