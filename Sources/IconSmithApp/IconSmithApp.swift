@@ -2,8 +2,8 @@ import IconSmithCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Pure declarative SwiftUI macOS 26/27 Icon Smith Studio (`Decision #210`).
-/// Zero hand-written AppKit window chrome; native `NavigationSplitView`, `.inspector`, `.toolbar`, and `.sheet`.
+/// Pure declarative SwiftUI macOS 26+ Icon Smith Studio dashboard.
+/// Permanent 3-column layout with native macOS unified toolbar and zero sidebar/inspector toggles.
 @main
 struct IconSmithApp: App {
     @State private var viewModel = StudioViewModel()
@@ -16,6 +16,7 @@ struct IconSmithApp: App {
                     minHeight: StudioMetrics.windowMinHeight
                 )
         }
+        .windowToolbarStyle(.unified)
         .defaultSize(
             width: StudioMetrics.windowDefaultWidth,
             height: StudioMetrics.windowDefaultHeight
@@ -41,6 +42,28 @@ struct IconSmithApp: App {
             }
 
             CommandGroup(after: .toolbar) {
+                Button("Canvas") {
+                    viewModel.contextMode = .canvas
+                }
+                .keyboardShortcut("1", modifiers: .command)
+
+                Button("macOS Dock") {
+                    viewModel.contextMode = .macOSDock
+                }
+                .keyboardShortcut("2", modifiers: .command)
+
+                Button("iOS Home") {
+                    viewModel.contextMode = .iOSHome
+                }
+                .keyboardShortcut("3", modifiers: .command)
+
+                Button("Optical Sizes") {
+                    viewModel.contextMode = .opticalSizes
+                }
+                .keyboardShortcut("4", modifiers: .command)
+
+                Divider()
+
                 Toggle("Show Apple Keyline Grid", isOn: $viewModel.showKeylineGrid)
                     .keyboardShortcut("g", modifiers: .command)
             }
@@ -48,39 +71,49 @@ struct IconSmithApp: App {
     }
 }
 
-/// 3-column Studio shell: Sidebar (Presets & Layers) + Center Stage (Context Wall) + Trailing Inspector.
+/// Always-open 3-column Studio dashboard: Left Sidebar (`240pt`) + Center Stage + Right Inspector (`272pt`).
 struct StudioWorkspaceView: View {
     @Bindable var viewModel: StudioViewModel
 
     var body: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             SidebarView(viewModel: viewModel)
-        } detail: {
+                .frame(width: StudioMetrics.sidebarWidth)
+
+            Divider()
+
             CenterStageView(viewModel: viewModel)
-        }
-        .inspector(isPresented: $viewModel.isInspectorPresented) {
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
             InspectorView(viewModel: viewModel)
+                .frame(width: StudioMetrics.inspectorWidth)
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    viewModel.isImportingForeground = true
-                } label: {
-                    Label("Import Foreground", systemImage: "plus.square.on.square")
+            ToolbarItem(placement: .principal) {
+                Picker("Context Mode", selection: $viewModel.contextMode) {
+                    ForEach(ContextMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
                 }
-                .help("Import Foreground Artwork (⌘I)")
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: StudioMetrics.toolbarPickerWidth)
             }
 
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    viewModel.showKeylineGrid.toggle()
-                } label: {
-                    Label(
-                        "Keyline Grid",
-                        systemImage: viewModel.showKeylineGrid ? "grid.circle.fill" : "grid.circle"
-                    )
+                if viewModel.contextMode == .canvas {
+                    Button {
+                        viewModel.showKeylineGrid.toggle()
+                    } label: {
+                        Label(
+                            "Keyline Grid",
+                            systemImage: viewModel.showKeylineGrid ? "grid.circle.fill" : "grid.circle"
+                        )
+                    }
+                    .help("Toggle Apple Keyline / Safe-Zone Grid (⌘G)")
                 }
-                .help("Toggle Apple Keyline / Safe-Zone Grid (⌘G)")
             }
 
             ToolbarItem(placement: .primaryAction) {
@@ -90,15 +123,6 @@ struct StudioWorkspaceView: View {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }
                 .help("Export All Platforms (⌘E)")
-            }
-
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    viewModel.isInspectorPresented.toggle()
-                } label: {
-                    Label("Inspector", systemImage: "sidebar.trailing")
-                }
-                .help("Toggle Inspector")
             }
         }
         .fileImporter(

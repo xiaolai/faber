@@ -1,8 +1,8 @@
 import IconSmithCore
 import SwiftUI
 
-/// Trailing `.inspector` column with calibrated layer geometry, material toggles,
-/// project metadata, and universal all-platform export CTA.
+/// Right column of the permanent 3-column Studio dashboard:
+/// Project metadata, Foreground Geometry sliders, Depth & Liquid Glass toggles, and pinned Export footer.
 struct InspectorView: View {
     @Bindable var viewModel: StudioViewModel
 
@@ -14,16 +14,13 @@ struct InspectorView: View {
                 materialSection
             }
             .formStyle(.grouped)
+            .controlSize(.small)
 
             Divider()
 
             exportFooter
+                .background(.bar)
         }
-        .inspectorColumnWidth(
-            min: StudioMetrics.inspectorMinWidth,
-            ideal: StudioMetrics.inspectorIdealWidth,
-            max: StudioMetrics.inspectorMaxWidth
-        )
     }
 
     // MARK: - Project Section
@@ -53,7 +50,7 @@ struct InspectorView: View {
     private var layerTransformSection: some View {
         Section("Foreground Geometry") {
             if let layer = viewModel.selectedLayer {
-                VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+                VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
                     HStack {
                         Text("Scale")
                         Spacer()
@@ -73,24 +70,22 @@ struct InspectorView: View {
                         in: StudioMetrics.scaleRange
                     )
 
-                    HStack(spacing: StudioMetrics.spaceSM) {
+                    HStack(spacing: StudioMetrics.spaceXS) {
                         ForEach(StudioMetrics.scalePresets, id: \.self) { preset in
                             Button("\(Int((preset * 100).rounded()))%") {
                                 viewModel.updateSelectedLayer { $0.scale = preset }
                             }
-                            .controlSize(.small)
                             .buttonStyle(.bordered)
                         }
                         Spacer()
                         Button("Reset") {
                             viewModel.resetSelectedLayerTransform()
                         }
-                        .controlSize(.small)
                         .buttonStyle(.borderless)
                     }
                 }
 
-                VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("Offset X")
                         Spacer()
@@ -110,7 +105,7 @@ struct InspectorView: View {
                     )
                 }
 
-                VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("Offset Y")
                         Spacer()
@@ -130,7 +125,7 @@ struct InspectorView: View {
                     )
                 }
 
-                VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("Rotation")
                         Spacer()
@@ -150,7 +145,7 @@ struct InspectorView: View {
                     )
                 }
 
-                VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("Opacity")
                         Spacer()
@@ -197,7 +192,7 @@ struct InspectorView: View {
                 )
 
                 if layer.contactShadow.kind != .none {
-                    VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                    VStack(alignment: .leading, spacing: 0) {
                         HStack {
                             Text("Shadow Opacity")
                             Spacer()
@@ -258,7 +253,7 @@ struct InspectorView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .controlSize(.regular)
 
             if let summary = viewModel.lastExportSummary {
                 Button {
@@ -274,6 +269,6 @@ struct InspectorView: View {
                 .buttonStyle(.link)
             }
         }
-        .padding(StudioMetrics.spaceLG)
+        .padding(StudioMetrics.spaceMD)
     }
 }

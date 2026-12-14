@@ -5,18 +5,13 @@ import Foundation
 /// Keeping all numeric constants here enforces zero hand-rolled magic numbers across SwiftUI views.
 enum StudioMetrics {
     // MARK: - Window & Pane Dimensions
-    static let windowDefaultWidth: CGFloat = 1120
-    static let windowDefaultHeight: CGFloat = 740
-    static let windowMinWidth: CGFloat = 920
-    static let windowMinHeight: CGFloat = 600
+    static let windowDefaultWidth: CGFloat = 1180
+    static let windowDefaultHeight: CGFloat = 800
+    static let windowMinWidth: CGFloat = 960
+    static let windowMinHeight: CGFloat = 640
 
-    static let sidebarMinWidth: CGFloat = 248
-    static let sidebarIdealWidth: CGFloat = 272
-    static let sidebarMaxWidth: CGFloat = 320
-
-    static let inspectorMinWidth: CGFloat = 264
-    static let inspectorIdealWidth: CGFloat = 288
-    static let inspectorMaxWidth: CGFloat = 340
+    static let sidebarWidth: CGFloat = 240
+    static let inspectorWidth: CGFloat = 272
 
     // MARK: - Export Sheet Dimensions
     static let exportSheetMinWidth: CGFloat = 480
@@ -37,7 +32,7 @@ enum StudioMetrics {
     static let radiusMD: CGFloat = 10
     static let radiusLG: CGFloat = 14
     static let radiusXL: CGFloat = 20
-    static let radiusDockTray: CGFloat = 22
+    static let radiusDockTray: CGFloat = 20
     static let radiusIOSIconRatio: CGFloat = 0.2237
 
     // MARK: - Canvas & Stage Sizing
@@ -51,11 +46,14 @@ enum StudioMetrics {
 
     // MARK: - Dock & iOS Context Wall Sizing
     static let dockWallpaperHeight: CGFloat = 320
-    static let dockWallpaperMaxWidth: CGFloat = 640
-    static let dockIconSize: CGFloat = 68
-    static let dockIconSpacing: CGFloat = 10
+    static let dockWallpaperMaxWidth: CGFloat = 620
+    /// Visible squircle dimension for every icon in the simulated macOS Dock (52×52 pt).
+    static let dockIconSize: CGFloat = 52
+    /// Outer 1024-equivalent frame size so an 824/1024 Dock-fitted image renders at exact 52×52 pt.
+    static let dockTileFrameSize: CGFloat = dockIconSize / canvasSquircleBoxRatio
+    static let dockIconSpacing: CGFloat = 4
     static let dockDotSize: CGFloat = 4
-    static let dockTrayHorizontalPadding: CGFloat = 16
+    static let dockTrayHorizontalPadding: CGFloat = 14
     static let dockTrayVerticalPadding: CGFloat = 10
 
     static let iosScreenWidth: CGFloat = 320
@@ -67,16 +65,20 @@ enum StudioMetrics {
     static let iosIconLabelSize: CGFloat = 11
 
     // MARK: - Optical Sizes Ladder
-    static let opticalSizes: [Int] = [16, 32, 64, 128, 256, 512]
-    static let opticalTileMaxDisplay: CGFloat = 256
+    static let opticalSmallSizes: [Int] = [16, 32, 64, 128]
+    static let opticalLargeSizes: [Int] = [256, 512]
+    static let opticalTileMinWidth: CGFloat = 76
+    static let opticalLargeDisplay256: CGFloat = 184
+    static let opticalLargeDisplay512: CGFloat = 248
+    static let opticalLargeThreshold: Int = 512
 
     // MARK: - Swatches & Thumbnails
-    static let presetSwatchSize: CGFloat = 26
-    static let layerThumbSize: CGFloat = 30
-    static let controlIconWidth: CGFloat = 22
+    static let presetSwatchSize: CGFloat = 22
+    static let layerThumbSize: CGFloat = 28
+    static let controlIconWidth: CGFloat = 20
     static let statusDotSize: CGFloat = 8
-    static let dropZoneMinHeight: CGFloat = 56
-    static let contextPickerWidth: CGFloat = 360
+    static let dropZoneMinHeight: CGFloat = 48
+    static let toolbarPickerWidth: CGFloat = 340
 
     // MARK: - Slider Ranges & Presets
     static let defaultLayerScale: Double = 0.74
@@ -92,7 +94,7 @@ enum StudioMetrics {
 
     // MARK: - Starter & Render Sizes
     static let livePreviewCanvasSize: Int = 512
-    static let dockIconCanvasSize: Int = 512
+    static let dockIconCanvasSize: Int = 1024
     static let ictoolRenderSize: Int = 1024
     static let dockAppIconPoints: CGFloat = 128
 }

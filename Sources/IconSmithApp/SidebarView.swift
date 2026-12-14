@@ -2,7 +2,7 @@ import IconSmithCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Left column of the 3-column NavigationSplitView:
+/// Left column of the permanent 3-column Studio dashboard:
 /// Appearance switcher, Background Presets + Texture Sampler, and Foreground Layers stack.
 struct SidebarView: View {
     @Bindable var viewModel: StudioViewModel
@@ -15,11 +15,9 @@ struct SidebarView: View {
             foregroundLayersSection
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(
-            min: StudioMetrics.sidebarMinWidth,
-            ideal: StudioMetrics.sidebarIdealWidth,
-            max: StudioMetrics.sidebarMaxWidth
-        )
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDroppedProviders(providers)
+        }
     }
 
     // MARK: - Appearance Switcher
@@ -34,6 +32,7 @@ struct SidebarView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .controlSize(.small)
         }
     }
 
@@ -45,7 +44,7 @@ struct SidebarView: View {
                 Button {
                     viewModel.selectPreset(preset)
                 } label: {
-                    HStack(spacing: StudioMetrics.spaceMD) {
+                    HStack(spacing: StudioMetrics.spaceSM) {
                         presetSwatch(for: preset)
                         Text(preset.displayName)
                             .foregroundStyle(.primary)
@@ -74,7 +73,7 @@ struct SidebarView: View {
                 viewModel.isSamplingBackground = true
             } label: {
                 Label(
-                    viewModel.sampledTextureName.map { "Sampled: \($0)" } ?? "Sample Texture from Image…",
+                    viewModel.sampledTextureName.map { "Sampled: \($0)" } ?? "Sample Texture…",
                     systemImage: "eyedropper.halffull"
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -87,7 +86,7 @@ struct SidebarView: View {
     // MARK: - Foreground Layers
 
     private var foregroundLayersSection: some View {
-        Section {
+        Section("Foreground Layers") {
             if viewModel.project.foregroundLayers.isEmpty {
                 VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
                     Text("No foreground layers")
@@ -96,6 +95,7 @@ struct SidebarView: View {
                     Button("Add Starter Emblem") {
                         viewModel.addStarterEmblem()
                     }
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
                 .padding(.vertical, StudioMetrics.spaceXS)
@@ -114,6 +114,7 @@ struct SidebarView: View {
                 } label: {
                     Label("Import…", systemImage: "plus")
                 }
+                .buttonStyle(.bordered)
                 .controlSize(.small)
 
                 Button {
@@ -121,13 +122,15 @@ struct SidebarView: View {
                 } label: {
                     Label("Emblem", systemImage: "hexagon.fill")
                 }
+                .buttonStyle(.bordered)
                 .controlSize(.small)
             }
             .padding(.top, StudioMetrics.spaceXS)
 
-            dropTargetCard
-        } header: {
-            Text("Foreground Layers")
+            Label("Drop PNG or JPG to auto-cutout", systemImage: "arrow.down.doc")
+                .font(.caption)
+                .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
+                .padding(.vertical, StudioMetrics.spaceXS)
         }
     }
 
@@ -159,7 +162,7 @@ struct SidebarView: View {
                 }
             }
             .frame(width: StudioMetrics.layerThumbSize, height: StudioMetrics.layerThumbSize)
-            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM))
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM))
             .opacity(isVisible ? 1.0 : 0.4)
 
             VStack(alignment: .leading, spacing: 0) {
@@ -200,33 +203,6 @@ struct SidebarView: View {
         }
     }
 
-    private var dropTargetCard: some View {
-        VStack(spacing: StudioMetrics.spaceXS) {
-            Image(systemName: "arrow.down.doc")
-                .font(.callout)
-                .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
-            Text("Drop PNG / JPG for Vision Cutout")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, minHeight: StudioMetrics.dropZoneMinHeight)
-        .padding(StudioMetrics.spaceSM)
-        .background(
-            RoundedRectangle(cornerRadius: StudioMetrics.radiusMD)
-                .strokeBorder(
-                    isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.35),
-                    style: StrokeStyle(
-                        lineWidth: isDropTargeted ? 2 : 1,
-                        dash: [StudioMetrics.keylineDashLength, StudioMetrics.keylineDashGap]
-                    )
-                )
-        )
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
-        }
-    }
-
     // MARK: - Helpers
 
     private func isPresetSelected(_ preset: MaterialPresetID) -> Bool {
@@ -243,7 +219,7 @@ struct SidebarView: View {
             .fill(baseColor.gradient)
             .overlay(
                 RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
-                    .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                    .strokeBorder(.separator, lineWidth: 0.5)
             )
             .frame(width: StudioMetrics.presetSwatchSize, height: StudioMetrics.presetSwatchSize)
     }

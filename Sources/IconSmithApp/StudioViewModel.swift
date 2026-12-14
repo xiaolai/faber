@@ -140,7 +140,6 @@ final class StudioViewModel {
     var isImportingForeground: Bool = false
     var isSamplingBackground: Bool = false
     var isShowingExportSheet: Bool = false
-    var isInspectorPresented: Bool = true
     var isExporting: Bool = false
     var lastExportSummary: StudioExportSummary?
 
@@ -237,11 +236,11 @@ final class StudioViewModel {
 
     func applyCustomSolidColor(_ color: Color) {
         customBackgroundColor = color
-        let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor.white
+        let resolved = color.resolve(in: EnvironmentValues())
         let srgb = SRGBColor(
-            red: Double(nsColor.redComponent),
-            green: Double(nsColor.greenComponent),
-            blue: Double(nsColor.blueComponent),
+            red: Double(resolved.red),
+            green: Double(resolved.green),
+            blue: Double(resolved.blue),
             alpha: 1.0
         )
         project.background = .solid(srgb)
@@ -419,9 +418,13 @@ final class StudioViewModel {
                 appearance: snapshotAppearance,
                 canvasSize: StudioMetrics.dockIconCanvasSize
             )
+            let fittedDock = try IconCompositor.fitForMacDockTile(
+                dockComposite,
+                canvasSize: StudioMetrics.dockIconCanvasSize
+            )
             fullBleedPreviewImage = fullBleed
-            previewImage = dockComposite
-            dockIconUpdater(dockComposite)
+            previewImage = fittedDock
+            dockIconUpdater(fittedDock)
             errorMessage = nil
         } catch {
             errorMessage = "Preview render failed: \(error.localizedDescription)"
@@ -470,8 +473,12 @@ final class StudioViewModel {
                         scale: 1
                     )
                     let pngBytes = try Data(contentsOf: result.outputPNGURL)
-                    let cgImage = try LayerNormalizer.cgImage(from: pngBytes)
-                    return (cgImage, result.usedIctool)
+                    let rawImage = try LayerNormalizer.cgImage(from: pngBytes)
+                    let fittedDock = try IconCompositor.fitForMacDockTile(
+                        rawImage,
+                        canvasSize: StudioMetrics.dockIconCanvasSize
+                    )
+                    return (fittedDock, result.usedIctool)
                 } catch {
                     return nil
                 }

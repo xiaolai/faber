@@ -20,12 +20,20 @@ struct StudioViewModelTests {
         #expect(vm.fullBleedPreviewImage != nil)
         #expect(dockImages.count == 1)
 
-        // Verify Dock icon is a calibrated squircle (transparent outer corner, opaque center) — NEVER a sharp square.
+        // Verify Dock icon is a calibrated squircle at exact (100..923) inside 1024×1024 — NEVER oversized.
         if let dockImage = dockImages.first {
             #expect(dockImage.width == StudioMetrics.dockIconCanvasSize)
             #expect(dockImage.height == StudioMetrics.dockIconCanvasSize)
             #expect(alphaAt(x: 2, y: 2, in: dockImage) == 0)
             #expect(alphaAt(x: dockImage.width / 2, y: dockImage.height / 2, in: dockImage) == 255)
+            let bounds = IconCompositor.opaqueBounds(of: dockImage, alphaThreshold: 128)
+            #expect(bounds != nil)
+            if let bounds {
+                #expect(abs(bounds.minX - 100) <= 1)
+                #expect(abs(bounds.minY - 100) <= 1)
+                #expect(abs(bounds.maxX - 924) <= 1)
+                #expect(abs(bounds.maxY - 924) <= 1)
+            }
         }
     }
 

@@ -230,6 +230,131 @@ public enum IconCompositor {
         return result
     }
 
+    /// Computes the tight pixel bounding box of pixels with `alpha >= alphaThreshold`
+    /// in top-left image coordinates (matching `CGImage.cropping(to:)`).
+    public static func opaqueBounds(
+        of image: CGImage,
+        alphaThreshold: UInt8 = 128
+    ) -> CGRect? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return nil
+        }
+
+        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+
+        for y in 0..<height {
+            let rowOffset = y * width * 4
+            for x in 0..<width {
+                let alpha = pixels[rowOffset + x * 4 + 3]
+                if alpha >= alphaThreshold {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+
+        guard maxX >= minX, maxY >= minY else { return nil }
+        return CGRect(
+            x: minX,
+            y: minY,
+            width: maxX - minX + 1,
+            height: maxY - minY + 1
+        )
+    }
+
+    /// Guarantees that any icon image (whether CoreGraphics-composited or raw edge-to-edge `ictool` output)
+    /// is normalized onto a transparent `canvasSize × canvasSize` macOS Dock canvas with its opaque squircle
+    /// body positioned at exact `(100, 100, 824, 824)` (scaled proportionally) plus subtle HIG Dock drop shadow.
+    ///
+    /// Prevents oversized icons when passing `ictool` output to `NSApplication.shared.applicationIconImage`.
+    public static func fitForMacDockTile(
+        _ image: CGImage,
+        canvasSize: Int = IconCompositor.canonicalCanvasSize
+    ) throws -> CGImage {
+        guard canvasSize > 0 else {
+            throw IconCompositorError.invalidCanvasSize(canvasSize)
+        }
+
+        let size = CGFloat(canvasSize)
+        let scaleFactor = size / CGFloat(canonicalCanvasSize)
+        let inset = (macOSSquircleInset * scaleFactor).rounded()
+        let boxSize = (macOSSquircleSize * scaleFactor).rounded()
+        let targetRect = CGRect(x: inset, y: inset, width: boxSize, height: boxSize)
+
+        let bounds = opaqueBounds(of: image, alphaThreshold: 128)
+        if image.width == canvasSize,
+           image.height == canvasSize,
+           let bounds,
+           abs(bounds.minX - inset) <= 2,
+           abs(bounds.minY - inset) <= 2,
+           abs(bounds.width - boxSize) <= 4,
+           abs(bounds.height - boxSize) <= 4 {
+            return image
+        }
+
+        let cropped: CGImage
+        if let bounds, let subImage = image.cropping(to: bounds) {
+            cropped = subImage
+        } else {
+            cropped = image
+        }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: canvasSize,
+            height: canvasSize,
+            bitsPerComponent: 8,
+            bytesPerRow: canvasSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw IconCompositorError.contextCreationFailed
+        }
+
+        context.clear(CGRect(x: 0, y: 0, width: size, height: size))
+        context.interpolationQuality = .high
+
+        // Subtle macOS HIG Dock drop shadow (alpha 0.30 stays well below opaque threshold).
+        context.saveGState()
+        let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.30])
+            ?? CGColor(gray: 0.0, alpha: 0.30)
+        context.setShadow(
+            offset: CGSize(width: 0.0, height: -14.0 * scaleFactor),
+            blur: 22.0 * scaleFactor,
+            color: shadowColor
+        )
+        context.draw(cropped, in: targetRect)
+        context.restoreGState()
+
+        guard let fitted = context.makeImage() else {
+            throw IconCompositorError.imageCreationFailed
+        }
+        return fitted
+    }
+
     /// Generates an Apple continuous-corner squircle `CGPath` inside `rect` using a
     /// superellipse (`|x/a|^n + |y/b|^n = 1`, `n = 4.8`), matching macOS Dock icon curvature.
     public static func makeAppleSquirclePath(in rect: CGRect, segments: Int = 128) -> CGPath {

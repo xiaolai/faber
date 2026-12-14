@@ -316,4 +316,63 @@ struct AppleCompilerTests {
             )
         }
     }
+
+    @Test("fitForMacDockTile guarantees exact (100..923) opaque bounds for both CoreGraphics and ictool outputs")
+    func fitForMacDockTileBoundsInvariant() throws {
+        let tmpDir = try makeTempDirectory(prefix: "iconsmith-dockfit")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let (project, assets) = try makeSampleProject()
+
+        // 1. CoreGraphics renderMacOSDockComposite output.
+        let cgDock = try IconCompositor.renderMacOSDockComposite(
+            project: project,
+            assets: assets,
+            appearance: .defaultLight,
+            canvasSize: 1024
+        )
+        let cgFitted = try IconCompositor.fitForMacDockTile(cgDock, canvasSize: 1024)
+        let cgBounds = try #require(IconCompositor.opaqueBounds(of: cgFitted, alphaThreshold: 128))
+        #expect(abs(cgBounds.minX - 100) <= 1)
+        #expect(abs(cgBounds.minY - 100) <= 1)
+        #expect(abs(cgBounds.maxX - 924) <= 1)
+        #expect(abs(cgBounds.maxY - 924) <= 1)
+        #expect(readPixel(cgFitted, x: 2, y: 2).a == 0)
+
+        // 2. Edge-to-edge 1024x1024 image (simulating raw ictool edge-to-edge squircle).
+        let fullBleed = try IconCompositor.renderFullBleed(
+            project: project,
+            assets: assets,
+            appearance: .defaultLight,
+            canvasSize: 1024
+        )
+        let edgeFitted = try IconCompositor.fitForMacDockTile(fullBleed, canvasSize: 1024)
+        let edgeBounds = try #require(IconCompositor.opaqueBounds(of: edgeFitted, alphaThreshold: 128))
+        #expect(abs(edgeBounds.minX - 100) <= 1)
+        #expect(abs(edgeBounds.minY - 100) <= 1)
+        #expect(abs(edgeBounds.maxX - 924) <= 1)
+        #expect(abs(edgeBounds.maxY - 924) <= 1)
+        #expect(readPixel(edgeFitted, x: 2, y: 2).a == 0)
+
+        // 3. Real Apple ictool output (when installed).
+        let bundleURL = tmpDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+        try AppleIconCompiler.compileIconBundle(project: project, assets: assets, to: bundleURL)
+        let ictoolPNG = tmpDir.appendingPathComponent("ictool_1024.png", isDirectory: false)
+        let ictoolResult = try AppleIconCompiler.renderWithIctool(
+            iconBundleURL: bundleURL,
+            appearance: .defaultLight,
+            outputPNG: ictoolPNG,
+            width: 1024,
+            height: 1024,
+            scale: 1
+        )
+        let rawIctool = try LayerNormalizer.cgImage(from: Data(contentsOf: ictoolResult.outputPNGURL))
+        let ictoolFitted = try IconCompositor.fitForMacDockTile(rawIctool, canvasSize: 1024)
+        let ictoolBounds = try #require(IconCompositor.opaqueBounds(of: ictoolFitted, alphaThreshold: 128))
+        #expect(abs(ictoolBounds.minX - 100) <= 1)
+        #expect(abs(ictoolBounds.minY - 100) <= 1)
+        #expect(abs(ictoolBounds.maxX - 924) <= 1)
+        #expect(abs(ictoolBounds.maxY - 924) <= 1)
+        #expect(readPixel(ictoolFitted, x: 2, y: 2).a == 0)
+    }
 }

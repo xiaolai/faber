@@ -2,20 +2,21 @@ import IconSmithCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Center workspace displaying the Context Wall (`Canvas`, `macOS Dock`, `iOS Home`, `Optical Sizes`),
-/// Apple Keyline / Safe-Zone Grid overlay, and live `ictool` Liquid Glass sync badge.
+/// Center stage of the permanent 3-column Studio dashboard:
+/// Context Wall (`Canvas`, `macOS Dock`, `iOS Home`, `Optical Sizes`),
+/// Apple Keyline / Safe-Zone Grid overlay, and clean status footer.
 struct CenterStageView: View {
     @Bindable var viewModel: StudioViewModel
     @State private var isDropTargeted = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         VStack(spacing: 0) {
-            stageHeader
-            Divider()
             stageBody
+            Divider()
             statusFooter
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(.background)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
@@ -28,41 +29,6 @@ struct CenterStageView: View {
                     .allowsHitTesting(false)
             }
         }
-    }
-
-    // MARK: - Stage Header
-
-    private var stageHeader: some View {
-        HStack(spacing: StudioMetrics.spaceMD) {
-            Picker("Context Mode", selection: $viewModel.contextMode) {
-                ForEach(ContextMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: StudioMetrics.contextPickerWidth)
-
-            Spacer()
-
-            syncStatusBadge
-        }
-        .padding(.horizontal, StudioMetrics.spaceLG)
-        .padding(.vertical, StudioMetrics.spaceMD)
-    }
-
-    private var syncStatusBadge: some View {
-        HStack(spacing: StudioMetrics.spaceSM) {
-            Circle()
-                .fill(viewModel.isIctoolSynced ? Color.green : Color.orange)
-                .frame(width: StudioMetrics.statusDotSize, height: StudioMetrics.statusDotSize)
-            Text(viewModel.syncBadgeTitle)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, StudioMetrics.spaceMD)
-        .padding(.vertical, StudioMetrics.spaceXS)
-        .background(.quaternary.opacity(0.6), in: Capsule())
     }
 
     // MARK: - Stage Body
@@ -96,7 +62,7 @@ struct CenterStageView: View {
                         .frame(width: StudioMetrics.canvasHeroSize, height: StudioMetrics.canvasHeroSize)
                 } else {
                     RoundedRectangle(cornerRadius: StudioMetrics.radiusXL)
-                        .fill(Color.secondary.opacity(0.12))
+                        .fill(.quaternary)
                         .frame(width: StudioMetrics.canvasHeroSize, height: StudioMetrics.canvasHeroSize)
                 }
 
@@ -108,7 +74,7 @@ struct CenterStageView: View {
             }
 
             HStack(spacing: StudioMetrics.spaceMD) {
-                Label("Canvas & Live Dock 100% Synced", systemImage: "arrow.triangle.2.circlepath")
+                Label("Canvas & Live Dock Synced", systemImage: "arrow.triangle.2.circlepath")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -131,13 +97,16 @@ struct CenterStageView: View {
 
     private var macOSDockStage: some View {
         VStack(spacing: StudioMetrics.spaceLG) {
+            Spacer()
+
             HStack {
                 Toggle("Dark Wallpaper", isOn: $viewModel.dockWallpaperDark)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                 Spacer()
-                Text("1:1 macOS Dock Scale")
+                Text("1:1 macOS Dock Scale (52 pt)")
                     .font(.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: StudioMetrics.dockWallpaperMaxWidth)
@@ -147,7 +116,7 @@ struct CenterStageView: View {
                     .fill(dockWallpaperGradient)
                     .overlay(
                         RoundedRectangle(cornerRadius: StudioMetrics.radiusXL, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                            .strokeBorder(.separator, lineWidth: 1)
                     )
                     .frame(
                         maxWidth: StudioMetrics.dockWallpaperMaxWidth,
@@ -155,41 +124,86 @@ struct CenterStageView: View {
                         maxHeight: StudioMetrics.dockWallpaperHeight
                     )
 
-                HStack(spacing: StudioMetrics.dockIconSpacing) {
-                    dockNeighborTile(symbol: "face.smiling", topColor: .blue, bottomColor: .cyan)
-                    dockNeighborTile(symbol: "safari.fill", topColor: .cyan, bottomColor: .blue)
-                    dockNeighborTile(symbol: "message.fill", topColor: .green, bottomColor: .mint)
-
-                    VStack(spacing: StudioMetrics.spaceXS) {
-                        if let cgImage = viewModel.previewImage {
-                            Image(decorative: cgImage, scale: 1.0)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: StudioMetrics.dockIconSize, height: StudioMetrics.dockIconSize)
-                        }
-                        Circle()
-                            .fill(viewModel.dockWallpaperDark ? Color.white.opacity(0.85) : Color.black.opacity(0.65))
-                            .frame(width: StudioMetrics.dockDotSize, height: StudioMetrics.dockDotSize)
-                    }
-
-                    dockNeighborTile(symbol: "note.text", topColor: .yellow, bottomColor: .orange)
-                    dockNeighborTile(symbol: "gearshape.fill", topColor: .gray, bottomColor: .secondary)
-                }
-                .padding(.horizontal, StudioMetrics.dockTrayHorizontalPadding)
-                .padding(.vertical, StudioMetrics.dockTrayVerticalPadding)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: StudioMetrics.radiusDockTray, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: StudioMetrics.radiusDockTray, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
-                )
-                .padding(.bottom, StudioMetrics.spaceXL)
+                dockTray
+                    .padding(.bottom, StudioMetrics.spaceXL)
             }
 
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(StudioMetrics.spaceXL)
+    }
+
+    @ViewBuilder
+    private var dockTray: some View {
+        let iconsRow = HStack(spacing: StudioMetrics.dockIconSpacing) {
+            dockNeighborTile(symbol: "face.smiling", topColor: .blue, bottomColor: .cyan)
+            dockNeighborTile(symbol: "safari.fill", topColor: .cyan, bottomColor: .blue)
+            dockNeighborTile(symbol: "message.fill", topColor: .green, bottomColor: .mint)
+            dockLiveAppTile
+            dockNeighborTile(symbol: "note.text", topColor: .yellow, bottomColor: .orange)
+            dockNeighborTile(symbol: "gearshape.fill", topColor: .gray, bottomColor: .secondary)
+        }
+        .padding(.horizontal, StudioMetrics.dockTrayHorizontalPadding)
+        .padding(.vertical, StudioMetrics.dockTrayVerticalPadding)
+
+        if #available(macOS 26, *), !reduceTransparency {
+            iconsRow
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: StudioMetrics.radiusDockTray, style: .continuous))
+        } else {
+            iconsRow
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: StudioMetrics.radiusDockTray, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: StudioMetrics.radiusDockTray, style: .continuous)
+                        .strokeBorder(.separator, lineWidth: 1)
+                )
+        }
+    }
+
+    private var dockLiveAppTile: some View {
+        VStack(spacing: StudioMetrics.spaceXS) {
+            Group {
+                if let cgImage = viewModel.previewImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    RoundedRectangle(
+                        cornerRadius: StudioMetrics.dockIconSize * StudioMetrics.radiusIOSIconRatio,
+                        style: .continuous
+                    )
+                    .fill(.quaternary)
+                    .frame(width: StudioMetrics.dockIconSize, height: StudioMetrics.dockIconSize)
+                }
+            }
+            .frame(width: StudioMetrics.dockTileFrameSize, height: StudioMetrics.dockTileFrameSize)
+
+            Circle()
+                .fill(viewModel.dockWallpaperDark ? Color.white.opacity(0.85) : Color.black.opacity(0.65))
+                .frame(width: StudioMetrics.dockDotSize, height: StudioMetrics.dockDotSize)
+        }
+    }
+
+    private func dockNeighborTile(symbol: String, topColor: Color, bottomColor: Color) -> some View {
+        let squircleSize = StudioMetrics.dockIconSize
+        let cornerRadius = squircleSize * StudioMetrics.radiusIOSIconRatio
+        return VStack(spacing: StudioMetrics.spaceXS) {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .top, endPoint: .bottom))
+                    .frame(width: squircleSize, height: squircleSize)
+                    .shadow(color: Color.black.opacity(0.22), radius: StudioMetrics.spaceXS, y: StudioMetrics.spaceXS)
+                Image(systemName: symbol)
+                    .font(.title3)
+                    .foregroundStyle(.white)
+            }
+            .frame(width: StudioMetrics.dockTileFrameSize, height: StudioMetrics.dockTileFrameSize)
+
+            Circle()
+                .fill(Color.clear)
+                .frame(width: StudioMetrics.dockDotSize, height: StudioMetrics.dockDotSize)
+        }
     }
 
     private var dockWallpaperGradient: LinearGradient {
@@ -216,31 +230,12 @@ struct CenterStageView: View {
         }
     }
 
-    private func dockNeighborTile(symbol: String, topColor: Color, bottomColor: Color) -> some View {
-        let insetSize = StudioMetrics.dockIconSize * StudioMetrics.canvasSquircleBoxRatio
-        let cornerRadius = insetSize * StudioMetrics.radiusIOSIconRatio
-        return VStack(spacing: StudioMetrics.spaceXS) {
-            ZStack {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .top, endPoint: .bottom))
-                    .frame(width: insetSize, height: insetSize)
-                    .shadow(color: Color.black.opacity(0.22), radius: StudioMetrics.spaceXS, y: StudioMetrics.spaceXS)
-                Image(systemName: symbol)
-                    .font(.title2)
-                    .foregroundStyle(.white)
-            }
-            .frame(width: StudioMetrics.dockIconSize, height: StudioMetrics.dockIconSize)
-
-            Circle()
-                .fill(Color.clear)
-                .frame(width: StudioMetrics.dockDotSize, height: StudioMetrics.dockDotSize)
-        }
-    }
-
     // MARK: - 3. iOS Home Screen Context Wall
 
     private var iOSHomeStage: some View {
         VStack(spacing: StudioMetrics.spaceLG) {
+            Spacer()
+
             HStack(spacing: StudioMetrics.spaceLG) {
                 Toggle("Dark Wallpaper", isOn: $viewModel.iosWallpaperDark)
                     .toggleStyle(.switch)
@@ -249,7 +244,7 @@ struct CenterStageView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                 Spacer()
-                Text("iOS 26/27 Home Grid")
+                Text("iOS 26+ Home Grid")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -260,7 +255,7 @@ struct CenterStageView: View {
                     .fill(iosWallpaperGradient)
                     .overlay(
                         RoundedRectangle(cornerRadius: StudioMetrics.radiusXL, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                            .strokeBorder(.separator, lineWidth: 1)
                     )
                     .frame(width: StudioMetrics.iosScreenWidth, height: StudioMetrics.iosScreenHeight)
 
@@ -375,79 +370,118 @@ struct CenterStageView: View {
         }
     }
 
-    // MARK: - 4. Optical Sizes Ladder
+    // MARK: - 4. Optical Sizes Ladder (Zero Overlap Responsive 2-Row Layout)
 
     private var opticalSizesStage: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: StudioMetrics.spaceXL) {
-                Text("Optical Legibility Ladder (16px – 512px)")
-                    .font(.headline)
+        ScrollView(.vertical) {
+            VStack(alignment: .center, spacing: StudioMetrics.spaceXXL) {
+                HStack {
+                    Text("Optical Legibility Ladder (16px – 512px)")
+                        .font(.headline)
+                    Spacer()
+                }
 
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: StudioMetrics.dockIconSize + StudioMetrics.spaceXXL), spacing: StudioMetrics.spaceXL)],
-                    alignment: .center,
-                    spacing: StudioMetrics.spaceXL
-                ) {
-                    ForEach(StudioMetrics.opticalSizes, id: \.self) { px in
-                        let displayDimension = min(CGFloat(px), StudioMetrics.opticalTileMaxDisplay)
-                        VStack(spacing: StudioMetrics.spaceSM) {
-                            if let cgImage = viewModel.previewImage {
-                                Image(decorative: cgImage, scale: 1.0)
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(width: displayDimension, height: displayDimension)
-                            }
-                            Text("\(px)×\(px) px")
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(StudioMetrics.spaceMD)
-                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: StudioMetrics.radiusMD))
+                // Row 1: 16, 32, 64, 128 px
+                HStack(alignment: .bottom, spacing: StudioMetrics.spaceXXL) {
+                    ForEach(StudioMetrics.opticalSmallSizes, id: \.self) { px in
+                        opticalSizeTile(pixelSize: px, displaySize: CGFloat(px))
                     }
                 }
+                .frame(maxWidth: .infinity)
+
+                // Row 2: 256 and 512 px — side-by-side when space allows, stacked cleanly if narrowed.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .bottom, spacing: StudioMetrics.spaceXXL) {
+                        ForEach(StudioMetrics.opticalLargeSizes, id: \.self) { px in
+                            opticalSizeTile(
+                                pixelSize: px,
+                                displaySize: px >= StudioMetrics.opticalLargeThreshold
+                                    ? StudioMetrics.opticalLargeDisplay512
+                                    : StudioMetrics.opticalLargeDisplay256
+                            )
+                        }
+                    }
+
+                    VStack(spacing: StudioMetrics.spaceXXL) {
+                        ForEach(StudioMetrics.opticalLargeSizes, id: \.self) { px in
+                            opticalSizeTile(
+                                pixelSize: px,
+                                displaySize: px >= StudioMetrics.opticalLargeThreshold
+                                    ? StudioMetrics.opticalLargeDisplay512
+                                    : StudioMetrics.opticalLargeDisplay256
+                            )
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
             }
-            .padding(StudioMetrics.spaceXL)
+            .padding(StudioMetrics.spaceXXL)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func opticalSizeTile(pixelSize: Int, displaySize: CGFloat) -> some View {
+        VStack(spacing: StudioMetrics.spaceSM) {
+            if let cgImage = viewModel.previewImage {
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: displaySize, height: displaySize)
+            } else {
+                RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+                    .fill(.quaternary)
+                    .frame(width: displaySize, height: displaySize)
+            }
+
+            Text("\(pixelSize)×\(pixelSize) px")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .frame(minWidth: StudioMetrics.opticalTileMinWidth)
+        .padding(StudioMetrics.spaceMD)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: StudioMetrics.radiusMD))
+    }
+
     // MARK: - Footer Status Bar
 
-    @ViewBuilder
     private var statusFooter: some View {
-        if let error = viewModel.errorMessage {
-            Divider()
-            HStack(spacing: StudioMetrics.spaceSM) {
+        HStack(spacing: StudioMetrics.spaceSM) {
+            if let error = viewModel.errorMessage {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                 Text(error)
                     .font(.caption)
-                    .lineLimit(2)
-                Spacer()
+                    .lineLimit(1)
                 Button("Dismiss") {
                     viewModel.errorMessage = nil
                 }
                 .controlSize(.small)
                 .buttonStyle(.borderless)
-            }
-            .padding(.horizontal, StudioMetrics.spaceLG)
-            .padding(.vertical, StudioMetrics.spaceSM)
-        } else if let status = viewModel.statusMessage {
-            Divider()
-            HStack(spacing: StudioMetrics.spaceSM) {
+            } else if let status = viewModel.statusMessage {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.secondary)
                 Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Spacer()
             }
-            .padding(.horizontal, StudioMetrics.spaceLG)
-            .padding(.vertical, StudioMetrics.spaceSM)
+
+            Spacer()
+
+            HStack(spacing: StudioMetrics.spaceSM) {
+                Circle()
+                    .fill(viewModel.isIctoolSynced ? Color.green : Color.orange)
+                    .frame(width: StudioMetrics.statusDotSize, height: StudioMetrics.statusDotSize)
+                Text(viewModel.syncBadgeTitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
+        .padding(.horizontal, StudioMetrics.spaceLG)
+        .padding(.vertical, StudioMetrics.spaceSM)
+        .background(.bar)
     }
 
     // MARK: - Drop Helper
