@@ -31,5 +31,10 @@ let package = Package(
             dependencies: ["IconSmithCore"],
             path: "Tests/IconSmithCoreTests"
         ),
+        .testTarget(
+            name: "IconSmithCLITests",
+            dependencies: ["IconSmithCore", "IconSmithCLI"],
+            path: "Tests/IconSmithCLITests"
+        ),
     ]
 )

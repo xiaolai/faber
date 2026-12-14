@@ -1,30 +1,17 @@
 import Foundation
-import IconSmithCore
 
 @main
 struct IconSmithCLI {
     static func main() {
-        let args = Array(CommandLine.arguments.dropFirst())
-        if args.contains("--help") || args.contains("-h") || args.isEmpty {
-            let targets = PlatformTarget.allCases.map(\.rawValue).joined(separator: ",")
-            print("""
-            icon-smith — Universal All-Platform Icon Factory
-            Targets: \(targets)
-            Usage:
-              icon-smith --help
-              icon-smith targets
-            """)
-            return
+        let output = CLIRunner.run(arguments: Array(CommandLine.arguments.dropFirst()))
+        if !output.stdout.isEmpty {
+            fputs(output.stdout, stdout)
         }
-
-        if args.first == "targets" {
-            for target in PlatformTarget.allCases {
-                print(target.rawValue)
-            }
-            return
+        if !output.stderr.isEmpty {
+            fputs(output.stderr, stderr)
         }
-
-        fputs("icon-smith: unknown command '\(args.first ?? "")'\n", stderr)
-        exit(2)
+        if output.exitCode != 0 {
+            exit(output.exitCode)
+        }
     }
 }
