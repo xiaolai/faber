@@ -256,7 +256,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             startedAt: session.startedAt,
             metadata: updatedMeta
         )
-        upsertSession(updatedSession)
+        updateExistingSession(updatedSession)
 
         return receipt
     }
@@ -287,7 +287,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                 startedAt: session.startedAt,
                 metadata: updatedMeta
             )
-            upsertSession(updated)
+            updateExistingSession(updated)
         }
 
         return receipt
@@ -335,7 +335,12 @@ public final class LiveSessionManager: @unchecked Sendable {
                 for theme in resolvedThemes {
                     let safeRoute = RuntimeInputSanitizer.sanitizeFilenameComponent(route.id)
                     let fixtureSuffix = fixture.map { "-\(RuntimeInputSanitizer.sanitizeFilenameComponent($0.lowercased()))" } ?? ""
-                    let fileName = "\(safeRoute)-\(platform.rawValue)-\(theme.rawValue)\(fixtureSuffix).png"
+                    let candidateName = "\(safeRoute)-\(platform.rawValue)-\(theme.rawValue)\(fixtureSuffix).png"
+                    let fileName = RuntimeInputSanitizer.boundedFilename(
+                        candidate: candidateName,
+                        canonicalRawComponents: [route.id, platform.rawValue, theme.rawValue, fixture?.lowercased() ?? ""],
+                        fileExtension: "png"
+                    )
                     let outFile = outputDirectory.appendingPathComponent(fileName, isDirectory: false)
 
                     do {
@@ -427,7 +432,12 @@ public final class LiveSessionManager: @unchecked Sendable {
 
                 let safeFlow = RuntimeInputSanitizer.sanitizeFilenameComponent(flow.id)
                 let safeToRoute = RuntimeInputSanitizer.sanitizeFilenameComponent(step.toRoute)
-                let shotName = String(format: "%@-step-%02d-%@.png", safeFlow, idx + 1, safeToRoute)
+                let candidateShot = String(format: "%@-step-%02d-%@.png", safeFlow, idx + 1, safeToRoute)
+                let shotName = RuntimeInputSanitizer.boundedFilename(
+                    candidate: candidateShot,
+                    canonicalRawComponents: [flow.id, String(format: "%02d", idx + 1), step.toRoute],
+                    fileExtension: "png"
+                )
                 let shotURL = outputDirectory.appendingPathComponent(shotName, isDirectory: false)
                 let session = try effectiveSession(for: platform, host: host, device: device)
                 let cap = try adapter.capture(outputPath: shotURL.path, session: session)
@@ -541,9 +551,19 @@ public final class LiveSessionManager: @unchecked Sendable {
         try saveSessionsUnlocked(updated)
     }
 
-    private func upsertSession(_ session: LiveSession) {
+    /// Updates a persisted session strictly by `sessionId` so concurrent `start()` replacements
+    /// are never overwritten and concurrently stopped sessions are never resurrected.
+    private func updateExistingSession(_ session: LiveSession) {
         try? mutateSessions { current in
-            current.filter { $0.platform != session.platform } + [session]
+            if let idx = current.firstIndex(where: { $0.sessionId == session.sessionId }) {
+                var next = current
+                next[idx] = session
+                return next
+            }
+            if session.status == "ephemeral", !current.contains(where: { $0.platform == session.platform }) {
+                return current + [session]
+            }
+            return current
         }
     }
 }

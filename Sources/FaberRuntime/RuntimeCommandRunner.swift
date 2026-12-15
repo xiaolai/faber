@@ -267,6 +267,23 @@ public enum RuntimeInputSanitizer {
         let range = NSRange(value.startIndex..<value.endIndex, in: value)
         return regex.firstMatch(in: value, options: [], range: range) != nil
     }
+
+    /// Bounds a complete filename (with extension) to <= 255 UTF-8 bytes without collisions.
+    /// When `candidate` fits within 255 bytes, returns `candidate`; otherwise returns a deterministic
+    /// 72-byte `_fn_<sha256>.<ext>` name keyed on `canonicalRawComponents` joined by NUL.
+    public static func boundedFilename(
+        candidate: String,
+        canonicalRawComponents: [String],
+        fileExtension: String
+    ) -> String {
+        if candidate.utf8.count <= 255 {
+            return candidate
+        }
+        let joined = canonicalRawComponents.joined(separator: "\u{0000}")
+        let digest = SHA256.hash(data: Data(joined.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "_fn_\(hex).\(fileExtension)"
+    }
 }
 
 /// Safely wraps any `RuntimeCommandSpec` for execution on a remote SSH host via `ssh -o BatchMode=yes`.

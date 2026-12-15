@@ -419,6 +419,25 @@ struct LiveAdaptersAndManagerTests {
         #expect(RuntimeInputSanitizer.sanitizeFilenameComponent("") == "_empty_")
         #expect(RuntimeInputSanitizer.sanitizeFilenameComponent(String(repeating: "a", count: 200)).hasPrefix("_h_"))
 
+        // Combined long route + fixture filename is bounded to <= 255 UTF-8 bytes without collisions
+        let longRoute = String(repeating: "_", count: 80) + "a"
+        let longFixture = String(repeating: "_", count: 80) + "b"
+        let combinedCandidate = "\(RuntimeInputSanitizer.sanitizeFilenameComponent(longRoute))-android-light-\(RuntimeInputSanitizer.sanitizeFilenameComponent(longFixture)).png"
+        #expect(combinedCandidate.utf8.count > 255)
+        let bounded1 = RuntimeInputSanitizer.boundedFilename(
+            candidate: combinedCandidate,
+            canonicalRawComponents: [longRoute, "android", "light", longFixture],
+            fileExtension: "png"
+        )
+        let bounded2 = RuntimeInputSanitizer.boundedFilename(
+            candidate: combinedCandidate,
+            canonicalRawComponents: [longRoute, "android", "dark", longFixture],
+            fileExtension: "png"
+        )
+        #expect(bounded1.utf8.count <= 255)
+        #expect(bounded1.hasPrefix("_fn_") && bounded1.hasSuffix(".png"))
+        #expect(bounded1 != bounded2)
+
         // Capture matrix with both chat.detail and chat_detail writes two distinct PNG files
         let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         let capMock = MockCommandExecutor { spec in
@@ -474,6 +493,22 @@ struct LiveAdaptersAndManagerTests {
         #expect(interleavedManager.activeSession(for: .android)?.sessionId == replacementSessionId)
         #expect(interleavedManager.activeSession(for: .web) != nil)
 
+        // Concurrent stop() during navigate() must not resurrect the stopped session
+        let navRaceFile = tmpDir.appendingPathComponent("nav-race-sessions.json")
+        var navRaceManagerRef: LiveSessionManager?
+        let navRaceMock = MockCommandExecutor { spec in
+            if spec.executable == "adb" && spec.arguments.contains("start") {
+                _ = try? navRaceManagerRef?.stop(platform: .android)
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let navRaceManager = LiveSessionManager(executor: navRaceMock, sessionsFileURL: navRaceFile)
+        navRaceManagerRef = navRaceManager
+        _ = try navRaceManager.start(platform: .android)
+        let navRaceManifest = RouteManifest.starter(app: "NavRace", deepLinkScheme: "nr")
+        _ = try navRaceManager.navigate(manifest: navRaceManifest, routeId: "home", platform: .android)
+        #expect(navRaceManager.activeSession(for: .android) == nil)
+
         // WebLiveAdapter Playwright script honors swipe durationMs via pre-step deadline pacing with zero post-endpoint dwell
         let web = WebLiveAdapter(executor: mock)
         let swipeCmd = try web.buildPlaywrightActionCommand(
@@ -494,56 +529,62 @@ struct LiveAdaptersAndManagerTests {
             outputPath: nil,
             host: nil
         )
+        #expect(swipeCmd.arguments[1].contains("act.durationMs ?? 250"))
+        #expect(swipeCmd.arguments[1].contains("const startTime = Date.now()"))
 
-        // Behavioral Node execution using an in-memory mock playwright module (no browser required)
-        let harness = """
-        const Module = require('module');
-        const events = [];
-        let fakeNow = 1000;
-        Date.now = () => fakeNow;
-        const origLoad = Module._load;
-        Module._load = function(req, parent, isMain) {
-          if (req === 'playwright') {
-            return {
-              chromium: {
-                launch: async () => ({
-                  newContext: async () => ({
-                    newPage: async () => ({
-                      goto: async () => {},
-                      waitForTimeout: async (ms) => { events.push({ t: 'wait', ms }); fakeNow += ms; },
-                      mouse: {
-                        move: async (x, y) => { events.push({ t: 'move', x, y, now: fakeNow }); },
-                        down: async () => { events.push({ t: 'down', now: fakeNow }); },
-                        up: async () => { events.push({ t: 'up', now: fakeNow }); }
-                      }
-                    })
-                  }),
-                  close: async () => { console.log(JSON.stringify(events)); }
-                })
-              }
-            };
-          }
-          return origLoad.apply(this, arguments);
-        };
-        """ + "\n" + swipeCmd.arguments[1]
-
+        #if !FABER_APP_STORE
+        // Behavioral Node execution using an in-memory mock playwright module (gated on local node availability)
         let realExec = ProcessCommandExecutor()
-        let nodeOut = try realExec.execute(RuntimeCommandSpec(executable: "node", arguments: ["-e", harness, swipeCmd.arguments[2]]))
-        #expect(nodeOut.exitCode == 0)
-        let events = try JSONSerialization.jsonObject(with: nodeOut.stdout) as? [[String: Any]] ?? []
-        #expect(events.count >= 10)
-        // Sequence: move(start), down, [wait, move] * 4, up — zero wait after final move!
-        #expect(events.last?["t"] as? String == "up")
-        #expect(events[events.count - 2]["t"] as? String == "move")
-        #expect((events[events.count - 2]["x"] as? Double) == 200.0)
-        #expect((events.last?["now"] as? Double) == (events[events.count - 2]["now"] as? Double))
-        #expect((events.last?["now"] as? Double) == 1064.0)
+        if ToolProber(executor: realExec).probeTool("node", versionArgs: ["--version"]).available {
+            let harness = """
+            const Module = require('module');
+            const events = [];
+            let fakeNow = 1000;
+            Date.now = () => fakeNow;
+            const origLoad = Module._load;
+            Module._load = function(req, parent, isMain) {
+              if (req === 'playwright') {
+                return {
+                  chromium: {
+                    launch: async () => ({
+                      newContext: async () => ({
+                        newPage: async () => ({
+                          goto: async () => {},
+                          waitForTimeout: async (ms) => { events.push({ t: 'wait', ms }); fakeNow += ms; },
+                          mouse: {
+                            move: async (x, y) => { events.push({ t: 'move', x, y, now: fakeNow }); },
+                            down: async () => { events.push({ t: 'down', now: fakeNow }); },
+                            up: async () => { events.push({ t: 'up', now: fakeNow }); }
+                          }
+                        })
+                      }),
+                      close: async () => { console.log(JSON.stringify(events)); }
+                    })
+                  }
+                };
+              }
+              return origLoad.apply(this, arguments);
+            };
+            """ + "\n" + swipeCmd.arguments[1]
 
-        // durationMs: "0" must perform zero waits (no 0 || 250 fallback)
-        let zeroOut = try realExec.execute(RuntimeCommandSpec(executable: "node", arguments: ["-e", harness, zeroSwipeCmd.arguments[2]]))
-        #expect(zeroOut.exitCode == 0)
-        let zeroEvents = try JSONSerialization.jsonObject(with: zeroOut.stdout) as? [[String: Any]] ?? []
-        #expect(!zeroEvents.contains { ($0["t"] as? String) == "wait" })
-        #expect(zeroEvents.last?["t"] as? String == "up")
+            let nodeOut = try realExec.execute(RuntimeCommandSpec(executable: "node", arguments: ["-e", harness, swipeCmd.arguments[2]]))
+            try #require(nodeOut.exitCode == 0)
+            let events = try #require(JSONSerialization.jsonObject(with: nodeOut.stdout) as? [[String: Any]])
+            try #require(events.count >= 10)
+            // Sequence: move(start), down, [wait, move] * 4, up — zero wait after final move!
+            #expect(events.last?["t"] as? String == "up")
+            #expect(events[events.count - 2]["t"] as? String == "move")
+            #expect((events[events.count - 2]["x"] as? Double) == 200.0)
+            #expect((events.last?["now"] as? Double) == (events[events.count - 2]["now"] as? Double))
+            #expect((events.last?["now"] as? Double) == 1064.0)
+
+            // durationMs: "0" must perform zero waits (no 0 || 250 fallback)
+            let zeroOut = try realExec.execute(RuntimeCommandSpec(executable: "node", arguments: ["-e", harness, zeroSwipeCmd.arguments[2]]))
+            try #require(zeroOut.exitCode == 0)
+            let zeroEvents = try #require(JSONSerialization.jsonObject(with: zeroOut.stdout) as? [[String: Any]])
+            #expect(!zeroEvents.contains { ($0["t"] as? String) == "wait" })
+            #expect(zeroEvents.last?["t"] as? String == "up")
+        }
+        #endif
     }
 }
