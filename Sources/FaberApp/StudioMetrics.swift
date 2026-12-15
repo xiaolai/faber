@@ -11,7 +11,11 @@ enum StudioMetrics {
     static let windowMinHeight: CGFloat = 640
 
     static let sidebarWidth: CGFloat = 240
+    static let sidebarMinWidth: CGFloat = 210
+    static let sidebarMaxWidth: CGFloat = 300
     static let inspectorWidth: CGFloat = 272
+    static let inspectorMinWidth: CGFloat = 240
+    static let inspectorMaxWidth: CGFloat = 340
     static let trafficLightClearance: CGFloat = 36
     static let sectionSpacing: CGFloat = 18
     static let columnSeparatorOpacity: Double = 0.08

@@ -15,8 +15,9 @@ public enum WebPWACompiler {
     /// Standard favicon ICO frame sizes.
     public static let faviconSizes: [Int] = [16, 32, 48]
 
-    /// W3C Maskable Icon safe-zone inset ratio (`<= 0.80` diameter; `0.72` adds comfortable visual breathing room).
-    public static let maskableSafeZoneScale: Double = 0.72
+    /// W3C Maskable Icon safe-zone inset ratio (`<= 0.80 / sqrt(2) ≈ 0.5656` so even square foreground
+    /// corners stay strictly inside the guaranteed 80%-diameter / 40%-radius circular safe zone).
+    public static let maskableSafeZoneScale: Double = 0.56
 
     public struct WebManifest: Codable, Equatable, Sendable {
         public struct IconEntry: Codable, Equatable, Sendable {

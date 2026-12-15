@@ -121,6 +121,21 @@ struct StudioExportSummary: Equatable, Sendable {
     let exportedPlatforms: [PlatformTarget]
     let totalFiles: Int
     let warnings: [String]
+    let assetsCarCompiled: Bool
+
+    init(
+        outputDirectory: URL,
+        exportedPlatforms: [PlatformTarget],
+        totalFiles: Int,
+        warnings: [String],
+        assetsCarCompiled: Bool = false
+    ) {
+        self.outputDirectory = outputDirectory
+        self.exportedPlatforms = exportedPlatforms
+        self.totalFiles = totalFiles
+        self.warnings = warnings
+        self.assetsCarCompiled = assetsCarCompiled
+    }
 }
 
 /// Central `@Observable` studio state driving the 3-column SwiftUI workspace,
@@ -547,6 +562,13 @@ final class StudioViewModel {
             }
             guard !Task.isCancelled else { return }
 
+            // Skip overwriting the immediate CoreGraphics preview if an appearance-specific
+            // background override is active (not representable in single-manifest icon.json).
+            if snapshotProject.appearanceBackgrounds[snapshotAppearance] != nil {
+                self?.isSyncingIctool = false
+                return
+            }
+
             let rendered: (cgImage: CGImage, usedIctool: Bool)? = await Task.detached(priority: .utility) {
                 let fm = FileManager.default
                 let tempDir = fm.temporaryDirectory
@@ -621,72 +643,92 @@ final class StudioViewModel {
 
             var totalFiles = 0
             var warnings: [String] = []
+            var assetsCarCompiled = false
 
             if targets.contains(.apple) {
                 let appleDir = outputDirectory.appendingPathComponent("apple", isDirectory: true)
-                try fm.createDirectory(at: appleDir, withIntermediateDirectories: true)
+                let stageDir = fm.temporaryDirectory
+                    .appendingPathComponent("faber-apple-stage-\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
+                defer { try? fm.removeItem(at: stageDir) }
 
-                let iconBundleURL = appleDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+                let stagedIconBundle = stageDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
                 _ = try AppleIconCompiler.compileIconBundle(
                     project: snapshotProject,
                     assets: snapshotAssets,
-                    to: iconBundleURL
+                    to: stagedIconBundle
                 )
                 totalFiles += 1
 
                 do {
                     _ = try AppleIconCompiler.compileAssetsCar(
-                        iconBundleURL: iconBundleURL,
-                        outputDir: appleDir,
+                        iconBundleURL: stagedIconBundle,
+                        outputDir: stageDir,
                         appIconName: "AppIcon"
                     )
+                    assetsCarCompiled = true
                     totalFiles += 1
                 } catch {
+                    assetsCarCompiled = false
                     warnings.append("Assets.car compilation skipped: \(error.localizedDescription)")
                 }
 
-                let appIconSetURL = appleDir.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+                let stagedAppIconSet = stageDir.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
                 let iconSetResult = try AppleIconCompiler.exportAppIconSet(
                     project: snapshotProject,
                     assets: snapshotAssets,
                     platforms: AppleIconPlatform.allCases,
-                    to: appIconSetURL,
+                    to: stagedAppIconSet,
                     appearance: snapshotAppearance
                 )
                 totalFiles += iconSetResult.generatedFiles.count + 1
 
-                let icnsURL = appleDir.appendingPathComponent("AppIcon.icns", isDirectory: false)
+                let stagedIcns = stageDir.appendingPathComponent("AppIcon.icns", isDirectory: false)
                 _ = try AppleIconCompiler.exportLegacyMacICNS(
                     project: snapshotProject,
                     assets: snapshotAssets,
-                    to: icnsURL,
+                    to: stagedIcns,
                     appearance: snapshotAppearance
                 )
                 totalFiles += 1
 
-                let menuBarURL = appleDir.appendingPathComponent("MenuBarIcon.imageset", isDirectory: true)
+                let stagedMenuBar = stageDir.appendingPathComponent("MenuBarIcon.imageset", isDirectory: true)
                 let menuBarResult = try AppleIconCompiler.exportMenuBarTemplateSet(
                     project: snapshotProject,
                     assets: snapshotAssets,
-                    to: menuBarURL
+                    to: stagedMenuBar
                 )
                 totalFiles += menuBarResult.generatedFiles.count + 1
+
+                // Publish staged Apple outputs cleanly so a failed actool run never leaves a stale Assets.car.
+                try fm.createDirectory(at: appleDir, withIntermediateDirectories: true)
+                let publishItems = [
+                    "AppIcon.icon",
+                    "Assets.car",
+                    "AppIcon.appiconset",
+                    "AppIcon.icns",
+                    "MenuBarIcon.imageset",
+                ]
+                for item in publishItems {
+                    let dst = appleDir.appendingPathComponent(item)
+                    if fm.fileExists(atPath: dst.path) {
+                        try fm.removeItem(at: dst)
+                    }
+                    let src = stageDir.appendingPathComponent(item)
+                    if fm.fileExists(atPath: src.path) {
+                        try fm.copyItem(at: src, to: dst)
+                    }
+                }
             }
 
             let crossTargets = orderedTargets.compactMap(ExportTarget.init(platformTarget:))
             if !crossTargets.isEmpty {
-                let tempAssetsDir = fm.temporaryDirectory
-                    .appendingPathComponent("faber-export-assets-\(UUID().uuidString)", isDirectory: true)
-                try fm.createDirectory(at: tempAssetsDir, withIntermediateDirectories: true)
-                defer { try? fm.removeItem(at: tempAssetsDir) }
-
-                for (name, data) in snapshotAssets {
-                    try data.write(to: tempAssetsDir.appendingPathComponent(name), options: .atomic)
-                }
-
+                let needsTray = crossTargets.contains(.windows) || crossTargets.contains(.linux)
                 let exportSource = try IconExportSource(
                     project: snapshotProject,
-                    assetsDirectory: tempAssetsDir
+                    assets: snapshotAssets,
+                    canvasSize: snapshotProject.canvasSize,
+                    resolveTrayAsset: needsTray
                 )
                 let reports = try CrossPlatformExporter.export(
                     targets: crossTargets,
@@ -703,7 +745,8 @@ final class StudioViewModel {
                 outputDirectory: outputDirectory,
                 exportedPlatforms: orderedTargets,
                 totalFiles: totalFiles,
-                warnings: warnings
+                warnings: warnings,
+                assetsCarCompiled: assetsCarCompiled
             )
         }.value
 

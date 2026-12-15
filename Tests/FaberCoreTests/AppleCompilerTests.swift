@@ -353,6 +353,8 @@ struct AppleCompilerTests {
         #expect(abs(edgeBounds.maxX - 924) <= 1)
         #expect(abs(edgeBounds.maxY - 924) <= 1)
         #expect(readPixel(edgeFitted, x: 2, y: 2).a == 0)
+        // Corner inside the 824x824 inset rect but outside the Apple squircle MUST be transparent (not sharp square).
+        #expect(readPixel(edgeFitted, x: 104, y: 104).a < 128)
 
         // 3. Real Apple ictool output (when installed).
         let bundleURL = tmpDir.appendingPathComponent("AppIcon.icon", isDirectory: true)

@@ -60,14 +60,31 @@ struct FaberCLITests {
         process.standardError = stderrPipe
 
         try process.run()
-        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+
+        final class DataBox: @unchecked Sendable {
+            var data = Data()
+        }
+        let stdoutBox = DataBox()
+        let stderrBox = DataBox()
+        let group = DispatchGroup()
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stdoutBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stderrBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.wait()
         process.waitUntilExit()
 
         return CLIResult(
             exitCode: process.terminationStatus,
-            stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-            stderr: String(data: stderrData, encoding: .utf8) ?? ""
+            stdout: String(data: stdoutBox.data, encoding: .utf8) ?? "",
+            stderr: String(data: stderrBox.data, encoding: .utf8) ?? ""
         )
     }
 
@@ -359,5 +376,54 @@ struct FaberCLITests {
         #expect(buildBundleRes.exitCode == 0, "stderr: \(buildBundleRes.stderr)")
         #expect(fm.fileExists(atPath: bundleOutDir.appendingPathComponent("web/site.webmanifest").path))
         #expect(fm.fileExists(atPath: bundleOutDir.appendingPathComponent("windows/app.ico").path))
+    }
+
+    @Test("Security & CLI hardening: missing option values, init no-overwrite, symlink escape, invalid SVG, oversized canvas")
+    func securityAndCLIHardening() throws {
+        let tmp = try makeTempDirectory(prefix: "hardening")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        // 1. Missing option value before another flag returns usage error (exit 2) before I/O.
+        let missingVal = try runCLI(["build", "nonexistent.json", "--out", "--json"])
+        #expect(missingVal.exitCode == 2)
+
+        // 2. Running init twice refuses to overwrite without --force; succeeds with --force.
+        let projDir = tmp.appendingPathComponent("proj", isDirectory: true)
+        let init1 = try runCLI(["init", projDir.path, "--name", "SafeApp", "--json"])
+        #expect(init1.exitCode == 0)
+
+        let init2 = try runCLI(["init", projDir.path, "--name", "SafeApp", "--json"])
+        #expect(init2.exitCode != 0)
+        #expect(init2.stderr.contains("--force"))
+
+        let initForce = try runCLI(["init", projDir.path, "--name", "SafeApp", "--force", "--json"])
+        #expect(initForce.exitCode == 0)
+
+        // 3. Symlinked asset inside Assets/ is rejected by validate.
+        let outsideFile = tmp.appendingPathComponent("outside.png")
+        try Data(contentsOf: projDir.appendingPathComponent("Assets/fg_mark.png")).write(to: outsideFile)
+        let symAsset = projDir.appendingPathComponent("Assets/fg_mark.png")
+        try fm.removeItem(at: symAsset)
+        try fm.createSymbolicLink(at: symAsset, withDestinationURL: outsideFile)
+
+        let symVal = try runCLI(["validate", projDir.appendingPathComponent("faber.json").path, "--json"])
+        #expect(symVal.exitCode == 1)
+
+        // 4. Invalid SVG payload is rejected by validate.
+        let badSVGDir = tmp.appendingPathComponent("badsvg", isDirectory: true)
+        let initSvg = try runCLI(["init", badSVGDir.path, "--name", "BadSVG"])
+        #expect(initSvg.exitCode == 0)
+        try Data("<svg broken".utf8).write(to: badSVGDir.appendingPathComponent("Assets/bad.svg"))
+        let jsonURL = badSVGDir.appendingPathComponent("faber.json")
+        let rawJSON = try String(contentsOf: jsonURL, encoding: .utf8)
+            .replacingOccurrences(of: "fg_mark.png", with: "bad.svg")
+        try rawJSON.write(to: jsonURL, atomically: true, encoding: .utf8)
+        let svgVal = try runCLI(["validate", jsonURL.path, "--json"])
+        #expect(svgVal.exitCode == 1)
+
+        // 5. Oversized --size is rejected with usage error (exit 2).
+        let bigSize = try runCLI(["import-foreground", outsideFile.path, "--out", tmp.appendingPathComponent("out.png").path, "--size", "999999999"])
+        #expect(bigSize.exitCode == 2)
     }
 }

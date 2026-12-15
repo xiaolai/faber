@@ -16,8 +16,8 @@ struct CrossPlatformCompilersTests {
         let report = try CrossPlatformExporter.export(target: .android, source: source, outputDirectory: dir)
 
         #expect(report.target == .android)
-        // 5 densities * 4 PNGs + 2 XML descriptors = 22 files
-        #expect(report.generatedFiles.count == 22)
+        // 5 densities * 5 PNGs (incl. ic_launcher_round.png) + 2 XML descriptors = 27 files
+        #expect(report.generatedFiles.count == 27)
         #expect(report.totalBytes > 0)
 
         let expectedDensities: [(String, Int, Int)] = [
@@ -33,11 +33,13 @@ struct CrossPlatformCompilersTests {
             let bgURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_background.png")
             let monoURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_monochrome.png")
             let legacyURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher.png")
+            let roundURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_round.png")
 
             try expectPNGDimensions(at: fgURL, width: adaptivePx, height: adaptivePx)
             try expectPNGDimensions(at: bgURL, width: adaptivePx, height: adaptivePx)
             try expectPNGDimensions(at: monoURL, width: adaptivePx, height: adaptivePx)
             try expectPNGDimensions(at: legacyURL, width: legacyPx, height: legacyPx)
+            try expectPNGDimensions(at: roundURL, width: legacyPx, height: legacyPx)
         }
 
         // Verify foreground has transparent corner (safe-zone inset) and opaque center

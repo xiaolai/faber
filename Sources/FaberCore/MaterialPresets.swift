@@ -9,7 +9,7 @@ public enum MaterialPresets {
         preset: MaterialPresetID,
         canvasSize: Int = IconProject.defaultCanvasSize
     ) throws -> CGImage {
-        guard canvasSize > 0 else {
+        guard let bytesPerRow = Self.checkedBytesPerRow(canvasSize: canvasSize) else {
             throw LayerNormalizerError.invalidCanvasSize(canvasSize)
         }
 
@@ -19,7 +19,7 @@ public enum MaterialPresets {
             width: canvasSize,
             height: canvasSize,
             bitsPerComponent: 8,
-            bytesPerRow: canvasSize * 4,
+            bytesPerRow: bytesPerRow,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ) else {
@@ -62,7 +62,7 @@ public enum MaterialPresets {
         spec: GradientSpec,
         canvasSize: Int = IconProject.defaultCanvasSize
     ) throws -> CGImage {
-        guard canvasSize > 0 else {
+        guard let bytesPerRow = Self.checkedBytesPerRow(canvasSize: canvasSize) else {
             throw LayerNormalizerError.invalidCanvasSize(canvasSize)
         }
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -71,7 +71,7 @@ public enum MaterialPresets {
             width: canvasSize,
             height: canvasSize,
             bitsPerComponent: 8,
-            bytesPerRow: canvasSize * 4,
+            bytesPerRow: bytesPerRow,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ) else {
@@ -110,7 +110,7 @@ public enum MaterialPresets {
         color: SRGBColor,
         canvasSize: Int = IconProject.defaultCanvasSize
     ) throws -> CGImage {
-        guard canvasSize > 0 else {
+        guard let bytesPerRow = Self.checkedBytesPerRow(canvasSize: canvasSize) else {
             throw LayerNormalizerError.invalidCanvasSize(canvasSize)
         }
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -119,7 +119,7 @@ public enum MaterialPresets {
             width: canvasSize,
             height: canvasSize,
             bitsPerComponent: 8,
-            bytesPerRow: canvasSize * 4,
+            bytesPerRow: bytesPerRow,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ) else {
@@ -315,10 +315,20 @@ public enum MaterialPresets {
         ctx.restoreGState()
     }
 
+    private static func checkedBytesPerRow(canvasSize: Int) -> Int? {
+        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else { return nil }
+        let (rowBytes, rowOverflow) = canvasSize.multipliedReportingOverflow(by: 4)
+        guard !rowOverflow else { return nil }
+        let (_, totalOverflow) = rowBytes.multipliedReportingOverflow(by: canvasSize)
+        guard !totalOverflow else { return nil }
+        return rowBytes
+    }
+
     private static func cgColor(_ color: SRGBColor, space: CGColorSpace) -> CGColor {
-        CGColor(
+        let c = color.clamped
+        return CGColor(
             colorSpace: space,
-            components: [CGFloat(color.red), CGFloat(color.green), CGFloat(color.blue), CGFloat(color.alpha)]
+            components: [CGFloat(c.red), CGFloat(c.green), CGFloat(c.blue), CGFloat(c.alpha)]
         ) ?? CGColor(gray: 1.0, alpha: 1.0)
     }
 }

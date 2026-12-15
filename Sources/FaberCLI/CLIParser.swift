@@ -39,6 +39,7 @@ enum CLICommand: Equatable, Sendable {
         name: String?,
         material: MaterialPresetID,
         appId: String?,
+        force: Bool,
         json: Bool
     )
     case importForeground(
@@ -119,6 +120,7 @@ enum CLIParser {
         var name: String?
         var material: MaterialPresetID = .editorialPaper
         var appId: String?
+        var force = false
         var json = false
 
         var i = 0
@@ -128,6 +130,9 @@ enum CLIParser {
                 return .help(subcommand: "init")
             } else if arg == "--json" {
                 json = true
+                i += 1
+            } else if arg == "--force" || arg == "-f" {
+                force = true
                 i += 1
             } else if let (flag, inlineValue) = splitFlag(arg) {
                 switch flag {
@@ -152,7 +157,7 @@ enum CLIParser {
         guard let dir = directory, !dir.isEmpty else {
             throw CLIError.usage("Missing required <dir> argument for 'init'.")
         }
-        return .initProject(directory: dir, name: name, material: material, appId: appId, json: json)
+        return .initProject(directory: dir, name: name, material: material, appId: appId, force: force, json: json)
     }
 
     private static func parseImportForeground(_ args: [String]) throws -> CLICommand {
@@ -179,8 +184,8 @@ enum CLIParser {
                     outputPNG = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
                 case "--size":
                     let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
-                    guard let parsed = Int(raw), parsed > 0 else {
-                        throw CLIError.usage("Invalid --size value '\(raw)': expected a positive integer.")
+                    guard let parsed = Int(raw), parsed > 0, parsed <= IconProject.maxCanvasSize else {
+                        throw CLIError.usage("Invalid --size value '\(raw)': expected an integer in 1...\(IconProject.maxCanvasSize).")
                     }
                     canvasSize = parsed
                 default:
@@ -231,8 +236,8 @@ enum CLIParser {
                     outputPNG = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
                 case "--size":
                     let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
-                    guard let parsed = Int(raw), parsed > 0 else {
-                        throw CLIError.usage("Invalid --size value '\(raw)': expected a positive integer.")
+                    guard let parsed = Int(raw), parsed > 0, parsed <= IconProject.maxCanvasSize else {
+                        throw CLIError.usage("Invalid --size value '\(raw)': expected an integer in 1...\(IconProject.maxCanvasSize).")
                     }
                     canvasSize = parsed
                 case "--grain":
@@ -372,6 +377,9 @@ enum CLIParser {
             throw CLIError.usage("Option '\(flag)' requires a value.")
         }
         let value = args[index + 1]
+        guard !value.isEmpty, !(value.hasPrefix("-") && value != "-") else {
+            throw CLIError.usage("Option '\(flag)' requires a value (got '\(value)'). Use '\(flag)=<value>' for values starting with '-'.")
+        }
         index += 2
         return value
     }

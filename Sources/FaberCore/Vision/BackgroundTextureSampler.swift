@@ -96,20 +96,28 @@ public enum BackgroundTextureSampler {
         var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
-        guard let context = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        ) else {
+        let drewOK: Bool = pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                  )
+            else {
+                return false
+            }
+
+            context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drewOK else {
             throw BackgroundTextureSamplerError.contextCreationFailed
         }
-
-        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
 
         let minDim = min(width, height)
         // Outer 10% ring stays clear of centered foreground silhouettes.
@@ -223,12 +231,16 @@ public enum BackgroundTextureSampler {
         canvasSize: Int = IconProject.defaultCanvasSize,
         grainStrength: Double = 1.0
     ) throws -> CGImage {
-        guard canvasSize > 0 else {
+        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else {
             throw BackgroundTextureSamplerError.invalidCanvasSize(canvasSize)
         }
 
-        let bytesPerRow = canvasSize * 4
-        var pixels = [UInt8](repeating: 255, count: canvasSize * bytesPerRow)
+        let (bytesPerRow, rowOverflow) = canvasSize.multipliedReportingOverflow(by: 4)
+        let (totalBytes, totalOverflow) = canvasSize.multipliedReportingOverflow(by: bytesPerRow)
+        guard !rowOverflow, !totalOverflow else {
+            throw BackgroundTextureSamplerError.invalidCanvasSize(canvasSize)
+        }
+        var pixels = [UInt8](repeating: 255, count: totalBytes)
 
         let clampedStrength = max(0.0, grainStrength)
         // Subtle paper/studio micro-grain; zero when grainStrength == 0.
@@ -268,15 +280,23 @@ public enum BackgroundTextureSampler {
         }
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(
-            data: &pixels,
-            width: canvasSize,
-            height: canvasSize,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        ), let result = context.makeImage() else {
+        let result: CGImage? = pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: canvasSize,
+                      height: canvasSize,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                  )
+            else {
+                return nil
+            }
+            return context.makeImage()
+        }
+        guard let result else {
             throw BackgroundTextureSamplerError.imageCreationFailed
         }
 

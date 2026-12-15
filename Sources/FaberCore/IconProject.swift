@@ -58,7 +58,22 @@ public struct SRGBColor: Codable, Equatable, Hashable, Sendable {
     }
 
     private static func clamp(_ value: Double) -> Double {
-        min(max(value, 0.0), 1.0)
+        guard value.isFinite else { return 0.0 }
+        return min(max(value, 0.0), 1.0)
+    }
+
+    /// Returns `true` when all four channels are finite and within `0.0...1.0`.
+    public var isValid: Bool {
+        red.isFinite && green.isFinite && blue.isFinite && alpha.isFinite
+            && (0.0...1.0).contains(red)
+            && (0.0...1.0).contains(green)
+            && (0.0...1.0).contains(blue)
+            && (0.0...1.0).contains(alpha)
+    }
+
+    /// Returns a copy with all channels clamped to `0.0...1.0` (non-finite values become `0.0`).
+    public var clamped: SRGBColor {
+        SRGBColor(red: red, green: green, blue: blue, alpha: alpha)
     }
 
     public static let editorialPaperBase = SRGBColor(red: 0.96078, green: 0.95686, blue: 0.93333, alpha: 1.0)
@@ -294,6 +309,8 @@ public enum IconLayer: Codable, Equatable, Hashable, Sendable {
 public struct IconProject: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
     public static let defaultCanvasSize = 1024
+    /// Maximum supported square canvas dimension (4096×4096 RGBA = 64 MiB).
+    public static let maxCanvasSize = 4096
 
     public var schemaVersion: Int
     public var name: String
@@ -372,16 +389,15 @@ public struct IconProject: Codable, Equatable, Sendable {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append("name must not be empty")
         }
-        if canvasSize <= 0 {
-            issues.append("canvasSize must be > 0")
+        if canvasSize <= 0 || canvasSize > IconProject.maxCanvasSize {
+            issues.append("canvasSize (\(canvasSize)) must be in 1...\(IconProject.maxCanvasSize)")
         }
         if targets.isEmpty {
             issues.append("at least one platform target is required")
         }
-        if case .fullBleedImage(let bgPath) = background {
-            if !AppleIconBundleCodec.isSafeAssetName(bgPath) {
-                issues.append("background assetPath '\(bgPath)' is invalid or contains path traversal")
-            }
+        Self.validateBackground(background, label: "background", issues: &issues)
+        for (appearance, bgSpec) in appearanceBackgrounds.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            Self.validateBackground(bgSpec, label: "appearanceBackgrounds.\(appearance.rawValue)", issues: &issues)
         }
         for (index, layer) in foregroundLayers.enumerated() {
             if layer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -409,5 +425,30 @@ public struct IconProject: Codable, Equatable, Sendable {
             issues.append("trayIcon.alphaThreshold (\(trayIcon.alphaThreshold)) must be in \(TrayIconSpec.validAlphaThresholdRange)")
         }
         return issues
+    }
+
+    private static func validateBackground(_ spec: BackgroundSpec, label: String, issues: inout [String]) {
+        switch spec {
+        case .solid(let color):
+            if !color.isValid {
+                issues.append("\(label) solid color channels must be finite and within 0.0...1.0")
+            }
+        case .gradient(let grad):
+            if !grad.startColor.isValid {
+                issues.append("\(label) gradient startColor channels must be finite and within 0.0...1.0")
+            }
+            if !grad.endColor.isValid {
+                issues.append("\(label) gradient endColor channels must be finite and within 0.0...1.0")
+            }
+            if !grad.angleDegrees.isFinite {
+                issues.append("\(label) gradient angleDegrees must be finite")
+            }
+        case .proceduralMaterial:
+            break
+        case .fullBleedImage(let bgPath):
+            if !AppleIconBundleCodec.isSafeAssetName(bgPath) {
+                issues.append("\(label) assetPath '\(bgPath)' is invalid or contains path traversal")
+            }
+        }
     }
 }

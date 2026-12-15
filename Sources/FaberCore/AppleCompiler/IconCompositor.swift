@@ -242,46 +242,51 @@ public enum IconCompositor {
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        guard let ctx = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        ) else {
-            return nil
-        }
+        return pixels.withUnsafeMutableBytes { rawBuffer -> CGRect? in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let ctx = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: width * 4,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                  )
+            else {
+                return nil
+            }
 
-        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        var minX = width
-        var minY = height
-        var maxX = -1
-        var maxY = -1
+            var minX = width
+            var minY = height
+            var maxX = -1
+            var maxY = -1
 
-        for y in 0..<height {
-            let rowOffset = y * width * 4
-            for x in 0..<width {
-                let alpha = pixels[rowOffset + x * 4 + 3]
-                if alpha >= alphaThreshold {
-                    if x < minX { minX = x }
-                    if x > maxX { maxX = x }
-                    if y < minY { minY = y }
-                    if y > maxY { maxY = y }
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            for y in 0..<height {
+                let rowOffset = y * width * 4
+                for x in 0..<width {
+                    let alpha = bytes[rowOffset + x * 4 + 3]
+                    if alpha >= alphaThreshold {
+                        if x < minX { minX = x }
+                        if x > maxX { maxX = x }
+                        if y < minY { minY = y }
+                        if y > maxY { maxY = y }
+                    }
                 }
             }
-        }
 
-        guard maxX >= minX, maxY >= minY else { return nil }
-        return CGRect(
-            x: minX,
-            y: minY,
-            width: maxX - minX + 1,
-            height: maxY - minY + 1
-        )
+            guard maxX >= minX, maxY >= minY else { return nil }
+            return CGRect(
+                x: minX,
+                y: minY,
+                width: maxX - minX + 1,
+                height: maxY - minY + 1
+            )
+        }
     }
 
     /// Guarantees that any icon image (whether CoreGraphics-composited or raw edge-to-edge `ictool` output)
@@ -293,7 +298,7 @@ public enum IconCompositor {
         _ image: CGImage,
         canvasSize: Int = IconCompositor.canonicalCanvasSize
     ) throws -> CGImage {
-        guard canvasSize > 0 else {
+        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else {
             throw IconCompositorError.invalidCanvasSize(canvasSize)
         }
 
@@ -310,7 +315,8 @@ public enum IconCompositor {
            abs(bounds.minX - inset) <= 2,
            abs(bounds.minY - inset) <= 2,
            abs(bounds.width - boxSize) <= 4,
-           abs(bounds.height - boxSize) <= 4 {
+           abs(bounds.height - boxSize) <= 4,
+           hasTransparentSquircleCorners(image, insetRect: targetRect) {
             return image
         }
 
@@ -337,7 +343,9 @@ public enum IconCompositor {
         context.clear(CGRect(x: 0, y: 0, width: size, height: size))
         context.interpolationQuality = .high
 
-        // Subtle macOS HIG Dock drop shadow (alpha 0.30 stays well below opaque threshold).
+        let squirclePath = makeAppleSquirclePath(in: targetRect)
+
+        // Subtle macOS HIG Dock drop shadow cast by the continuous-corner squircle.
         context.saveGState()
         let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.30])
             ?? CGColor(gray: 0.0, alpha: 0.30)
@@ -346,6 +354,15 @@ public enum IconCompositor {
             blur: 22.0 * scaleFactor,
             color: shadowColor
         )
+        context.addPath(squirclePath)
+        context.setFillColor(CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 1.0]) ?? CGColor(gray: 0.0, alpha: 1.0))
+        context.fillPath()
+        context.restoreGState()
+
+        // Clip artwork to Apple's continuous-corner squircle mask so unmasked square inputs never leak sharp corners.
+        context.saveGState()
+        context.addPath(squirclePath)
+        context.clip()
         context.draw(cropped, in: targetRect)
         context.restoreGState()
 
@@ -353,6 +370,46 @@ public enum IconCompositor {
             throw IconCompositorError.imageCreationFailed
         }
         return fitted
+    }
+
+    private static func hasTransparentSquircleCorners(_ image: CGImage, insetRect: CGRect) -> Bool {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return false }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        return pixels.withUnsafeMutableBytes { rawBuffer -> Bool in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let ctx = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: width * 4,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                  )
+            else {
+                return false
+            }
+            ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            let pad = max(2, Int((insetRect.width * 0.015).rounded()))
+            let samplePoints: [(Int, Int)] = [
+                (Int(insetRect.minX) + pad, Int(insetRect.minY) + pad),
+                (Int(insetRect.maxX) - 1 - pad, Int(insetRect.minY) + pad),
+                (Int(insetRect.minX) + pad, Int(insetRect.maxY) - 1 - pad),
+                (Int(insetRect.maxX) - 1 - pad, Int(insetRect.maxY) - 1 - pad),
+            ]
+            for (x, y) in samplePoints where x >= 0 && x < width && y >= 0 && y < height {
+                let alpha = bytes[(y * width + x) * 4 + 3]
+                if alpha >= 128 {
+                    return false
+                }
+            }
+            return true
+        }
     }
 
     /// Generates an Apple continuous-corner squircle `CGPath` inside `rect` using a

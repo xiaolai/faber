@@ -171,6 +171,7 @@ public enum AppleIconBundleError: Error, Equatable, LocalizedError, Sendable {
     case unsafeAssetName(String)
     case missingAsset(String)
     case emptyAssetData(String)
+    case invalidAssetPayload(String)
     case invalidSize(assetName: String, width: Int, height: Int)
     case nonSquareAsset(assetName: String, width: Int, height: Int)
     case invalidPosition(layerName: String, reason: String)
@@ -190,6 +191,8 @@ public enum AppleIconBundleError: Error, Equatable, LocalizedError, Sendable {
             return "Referenced asset '\(name)' is missing from Assets/."
         case .emptyAssetData(let name):
             return "Asset '\(name)' contains zero bytes."
+        case .invalidAssetPayload(let name):
+            return "Asset '\(name)' is neither a valid raster image nor a valid SVG document."
         case .invalidSize(let name, let width, let height):
             return "Asset '\(name)' has non-positive dimensions (\(width)×\(height))."
         case .nonSquareAsset(let name, let width, let height):
@@ -277,6 +280,8 @@ public enum AppleIconBundleCodec {
                     }
                     if let rasterSize = LayerNormalizer.rasterDimensions(from: data) {
                         try validateSquareSize(rasterSize, assetName: layer.imageName)
+                    } else if !SafeFileIO.isValidSVGData(data) {
+                        throw AppleIconBundleError.invalidAssetPayload(layer.imageName)
                     }
                 }
             }
@@ -323,12 +328,28 @@ public enum AppleIconBundleCodec {
 
         var resolvedAssets = assets
         var groups: [AppleIconGroup] = []
+        let foregroundAssetNames = Set(project.foregroundLayers.map(\.assetPath))
 
         // Foreground groups first: groups[0] is frontmost.
-        for fg in project.foregroundLayers {
+        for (index, fg) in project.foregroundLayers.enumerated() {
+            var layerImageName = fg.assetPath
+            // Bake rotationDegrees into a bundle-local rotated PNG since Apple icon.json has no rotation field.
+            if abs(fg.rotationDegrees) > 0.001,
+               let sourceData = resolvedAssets[fg.assetPath],
+               let sourceImage = try? LayerNormalizer.cgImage(from: sourceData),
+               let rotatedImage = try? renderRotatedSquare(sourceImage, degrees: fg.rotationDegrees),
+               let rotatedPNG = try? LayerNormalizer.pngData(from: rotatedImage) {
+                let uniqueName = Self.uniqueAssetName(
+                    preferred: "__faber_rot_\(index)_\(fg.assetPath)",
+                    avoiding: Set(resolvedAssets.keys)
+                )
+                resolvedAssets[uniqueName] = rotatedPNG
+                layerImageName = uniqueName
+            }
+
             let layer = AppleIconLayer(
                 name: fg.name,
-                imageName: fg.assetPath,
+                imageName: layerImageName,
                 glass: fg.glass,
                 position: AppleIconPosition(
                     scale: fg.scale,
@@ -348,11 +369,15 @@ public enum AppleIconBundleCodec {
         }
 
         // Full-bleed background group ALWAYS last.
+        // Never allow a colliding foreground asset name to replace a generated background.
         let backgroundGroup: AppleIconGroup
         switch project.background {
         case .proceduralMaterial(let preset):
-            let assetName = preset.defaultAssetName
-            if resolvedAssets[assetName] == nil {
+            let preferredName = preset.defaultAssetName
+            let assetName = foregroundAssetNames.contains(preferredName)
+                ? Self.uniqueAssetName(preferred: "__faber_\(preferredName)", avoiding: Set(resolvedAssets.keys))
+                : preferredName
+            if resolvedAssets[assetName] == nil || foregroundAssetNames.contains(preferredName) {
                 resolvedAssets[assetName] = try MaterialPresets.generatePNGData(
                     preset: preset,
                     canvasSize: project.canvasSize
@@ -369,14 +394,15 @@ public enum AppleIconBundleCodec {
             )
 
         case .gradient(let gradientSpec):
-            let assetName = "bg_gradient.png"
-            if resolvedAssets[assetName] == nil {
-                let image = try MaterialPresets.generateGradientImage(
-                    spec: gradientSpec,
-                    canvasSize: project.canvasSize
-                )
-                resolvedAssets[assetName] = try LayerNormalizer.pngData(from: image)
-            }
+            let preferredName = "bg_gradient.png"
+            let assetName = (foregroundAssetNames.contains(preferredName) || resolvedAssets[preferredName] != nil)
+                ? Self.uniqueAssetName(preferred: "__faber_bg_gradient.png", avoiding: Set(resolvedAssets.keys))
+                : preferredName
+            let image = try MaterialPresets.generateGradientImage(
+                spec: gradientSpec,
+                canvasSize: project.canvasSize
+            )
+            resolvedAssets[assetName] = try LayerNormalizer.pngData(from: image)
             backgroundGroup = AppleIconGroup(
                 name: "Background",
                 layers: [
@@ -388,14 +414,15 @@ public enum AppleIconBundleCodec {
             )
 
         case .solid(let color):
-            let assetName = "bg_solid.png"
-            if resolvedAssets[assetName] == nil {
-                let image = try MaterialPresets.generateSolidImage(
-                    color: color,
-                    canvasSize: project.canvasSize
-                )
-                resolvedAssets[assetName] = try LayerNormalizer.pngData(from: image)
-            }
+            let preferredName = "bg_solid.png"
+            let assetName = (foregroundAssetNames.contains(preferredName) || resolvedAssets[preferredName] != nil)
+                ? Self.uniqueAssetName(preferred: "__faber_bg_solid.png", avoiding: Set(resolvedAssets.keys))
+                : preferredName
+            let image = try MaterialPresets.generateSolidImage(
+                color: color,
+                canvasSize: project.canvasSize
+            )
+            resolvedAssets[assetName] = try LayerNormalizer.pngData(from: image)
             backgroundGroup = AppleIconGroup(
                 name: "Background",
                 layers: [
@@ -429,42 +456,38 @@ public enum AppleIconBundleCodec {
         return bundle
     }
 
-    /// Writes a validated `.icon` bundle directory (`icon.json` + `Assets/<file>`) atomically.
+    /// Writes a validated `.icon` bundle directory (`icon.json` + `Assets/<file>`) safely without following symlinks.
     public static func write(_ bundle: AppleIconBundle, to bundleURL: URL) throws {
         try validate(bundle)
 
-        let fm = FileManager.default
-        let assetsURL = bundleURL.appendingPathComponent(assetsDirectoryName, isDirectory: true)
-        try fm.createDirectory(at: assetsURL, withIntermediateDirectories: true)
-
         let manifestData = try encodeManifest(bundle.manifest)
-        let manifestURL = bundleURL.appendingPathComponent(manifestFilename, isDirectory: false)
-        try manifestData.write(to: manifestURL, options: .atomic)
+        _ = try SafeFileIO.writeFile(manifestData, relativePath: manifestFilename, under: bundleURL)
 
         for name in bundle.assets.keys.sorted() {
             guard isSafeAssetName(name), let data = bundle.assets[name] else {
                 throw AppleIconBundleError.unsafeAssetName(name)
             }
-            let assetURL = assetsURL.appendingPathComponent(name, isDirectory: false)
-            try data.write(to: assetURL, options: .atomic)
+            _ = try SafeFileIO.writeFile(data, relativePath: "\(assetsDirectoryName)/\(name)", under: bundleURL)
         }
     }
 
-    /// Reads and validates an Apple `.icon` bundle directory (`icon.json` + `Assets/`).
+    /// Reads and validates an Apple `.icon` bundle directory (`icon.json` + `Assets/`) without following symlinks.
     public static func read(from bundleURL: URL) throws -> AppleIconBundle {
-        let fm = FileManager.default
         let manifestURL = bundleURL.appendingPathComponent(manifestFilename, isDirectory: false)
-        guard fm.fileExists(atPath: manifestURL.path) else {
-            throw AppleIconBundleError.missingManifest(manifestURL.path)
+        let manifestData: Data
+        do {
+            manifestData = try SafeFileIO.readRegularFile(relativePath: manifestFilename, under: bundleURL)
+        } catch let error as SafeFileIOError {
+            if case .ioFailed = error {
+                throw AppleIconBundleError.missingManifest(manifestURL.path)
+            }
+            throw error
         }
-
-        let manifestData = try Data(contentsOf: manifestURL)
         let manifest = try decodeManifest(from: manifestData)
 
         // Pre-validate manifest structure & asset name safety BEFORE touching filesystem paths.
         try validate(manifest: manifest, assets: nil)
 
-        let assetsURL = bundleURL.appendingPathComponent(assetsDirectoryName, isDirectory: true)
         var loadedAssets: [String: Data] = [:]
 
         for group in manifest.groups {
@@ -475,17 +498,136 @@ public enum AppleIconBundleCodec {
                 }
                 if loadedAssets[assetName] != nil { continue }
 
-                let assetURL = assetsURL.appendingPathComponent(assetName, isDirectory: false)
-                guard fm.fileExists(atPath: assetURL.path) else {
-                    throw AppleIconBundleError.missingAsset(assetName)
+                do {
+                    loadedAssets[assetName] = try SafeFileIO.readRegularFile(
+                        relativePath: "\(assetsDirectoryName)/\(assetName)",
+                        under: bundleURL
+                    )
+                } catch let error as SafeFileIOError {
+                    if case .ioFailed = error {
+                        throw AppleIconBundleError.missingAsset(assetName)
+                    }
+                    throw error
                 }
-                loadedAssets[assetName] = try Data(contentsOf: assetURL)
             }
         }
 
         let bundle = AppleIconBundle(manifest: manifest, assets: loadedAssets)
         try validate(bundle)
         return bundle
+    }
+
+    /// Reconstructs an `IconProject` from a validated `AppleIconBundle` while preserving
+    /// top-level manifest fill and ordered layer stack. Promotes the final group to a
+    /// full-bleed background only when it is unambiguously a single-layer background group.
+    public static func reconstructProject(
+        from bundle: AppleIconBundle,
+        name: String = "Icon",
+        canvasSize: Int = IconProject.defaultCanvasSize
+    ) -> IconProject {
+        let groups = bundle.manifest.groups
+        let fallbackColor = bundle.manifest.fill?.solid.flatMap(SRGBColor.init(appleSRGBString:)) ?? .crispWhiteBase
+
+        let backgroundSpec: BackgroundSpec
+        let foregroundGroups: ArraySlice<AppleIconGroup>
+        if let lastGroup = groups.last,
+           lastGroup.layers.count == 1,
+           let bgLayer = lastGroup.layers.first,
+           Self.isExplicitBackgroundGroup(lastGroup, totalGroupCount: groups.count) {
+            backgroundSpec = .fullBleedImage(assetPath: bgLayer.imageName)
+            foregroundGroups = groups.dropLast()
+        } else {
+            backgroundSpec = .solid(fallbackColor)
+            foregroundGroups = groups[...]
+        }
+
+        var foregroundLayers: [ForegroundLayer] = []
+        for group in foregroundGroups {
+            for layer in group.layers {
+                let tx = (layer.position?.translationInPoints.count ?? 0) >= 1 ? layer.position!.translationInPoints[0] : 0.0
+                let ty = (layer.position?.translationInPoints.count ?? 0) >= 2 ? layer.position!.translationInPoints[1] : 0.0
+                foregroundLayers.append(
+                    ForegroundLayer(
+                        name: layer.name,
+                        assetPath: layer.imageName,
+                        scale: layer.position?.scale ?? 1.0,
+                        offsetX: tx,
+                        offsetY: ty,
+                        rotationDegrees: 0.0,
+                        opacity: layer.opacity ?? 1.0,
+                        glass: layer.glass,
+                        specular: group.specular,
+                        translucency: TranslucencySpec(enabled: group.translucency.enabled, value: group.translucency.value),
+                        contactShadow: ShadowSpec(kind: group.shadow.kind, opacity: group.shadow.opacity)
+                    )
+                )
+            }
+        }
+
+        return IconProject(
+            name: name,
+            canvasSize: canvasSize,
+            background: backgroundSpec,
+            foregroundLayers: foregroundLayers
+        )
+    }
+
+    private static func isExplicitBackgroundGroup(_ group: AppleIconGroup, totalGroupCount: Int) -> Bool {
+        guard group.layers.count == 1, let layer = group.layers.first else { return false }
+        let nameLower = group.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let layerLower = layer.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if nameLower == "background" || layerLower.contains("background") {
+            return true
+        }
+        // Only infer an unnamed trailing background when there are foreground groups above it
+        // AND the trailing layer has no foreground transform, glass, or specular styling.
+        return totalGroupCount > 1 && layer.position == nil && !layer.glass && !group.specular
+    }
+
+    private static func uniqueAssetName(preferred: String, avoiding existing: Set<String>) -> String {
+        if !existing.contains(preferred) { return preferred }
+        let ns = preferred as NSString
+        let ext = ns.pathExtension
+        let stem = ns.deletingPathExtension
+        var counter = 2
+        while true {
+            let candidate = ext.isEmpty ? "\(stem)_\(counter)" : "\(stem)_\(counter).\(ext)"
+            if !existing.contains(candidate) {
+                return candidate
+            }
+            counter += 1
+        }
+    }
+
+    private static func renderRotatedSquare(_ image: CGImage, degrees: Double) throws -> CGImage {
+        let size = max(image.width, image.height)
+        guard size > 0, size <= IconProject.maxCanvasSize else {
+            throw LayerNormalizerError.invalidCanvasSize(size)
+        }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw LayerNormalizerError.contextCreationFailed
+        }
+        let s = CGFloat(size)
+        context.clear(CGRect(x: 0, y: 0, width: s, height: s))
+        context.interpolationQuality = .high
+        context.translateBy(x: s * 0.5, y: s * 0.5)
+        context.rotate(by: -CGFloat(degrees) * .pi / 180.0)
+        let drawW = CGFloat(image.width)
+        let drawH = CGFloat(image.height)
+        context.draw(image, in: CGRect(x: -drawW * 0.5, y: -drawH * 0.5, width: drawW, height: drawH))
+        guard let result = context.makeImage() else {
+            throw LayerNormalizerError.imageCreationFailed
+        }
+        return result
     }
 
     private static func validateSquareSize(_ size: CGSize, assetName: String) throws {

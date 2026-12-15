@@ -134,12 +134,37 @@ public struct IconExportSource: @unchecked Sendable {
         self.traySpec = traySpec
     }
 
-    /// Resolves an `IconProject` (and optional `Assets/` directory) into an `IconExportSource`.
+    /// Resolves an `IconProject` (and optional pre-validated `assets` map or `Assets/` directory) into an `IconExportSource`.
     public init(
         project: IconProject,
         assetsDirectory: URL? = nil,
-        canvasSize: Int = IconProject.defaultCanvasSize
+        assets: [String: Data]? = nil,
+        canvasSize: Int = IconProject.defaultCanvasSize,
+        resolveTrayAsset: Bool = true
     ) throws {
+        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else {
+            throw CrossPlatformExporterError.invalidDimensions(width: canvasSize, height: canvasSize)
+        }
+        let loadAsset: (String) throws -> Data = { assetPath in
+            if let preloaded = assets?[assetPath] {
+                return preloaded
+            }
+            guard let assetsDir = assetsDirectory else {
+                throw CrossPlatformExporterError.missingAsset(assetPath)
+            }
+            guard AppleIconBundleCodec.isSafeAssetName(assetPath) else {
+                throw SafeFileIOError.unsafePath(assetPath)
+            }
+            do {
+                return try SafeFileIO.readRegularFile(relativePath: assetPath, under: assetsDir)
+            } catch let error as SafeFileIOError {
+                if case .ioFailed = error {
+                    throw CrossPlatformExporterError.missingAsset(assetPath)
+                }
+                throw error
+            }
+        }
+
         let resolvedBackground: CGImage
         switch project.background {
         case .solid(let color):
@@ -149,14 +174,7 @@ public struct IconExportSource: @unchecked Sendable {
         case .proceduralMaterial(let preset):
             resolvedBackground = try MaterialPresets.generateImage(preset: preset, canvasSize: canvasSize)
         case .fullBleedImage(let assetPath):
-            guard let assetsDir = assetsDirectory else {
-                throw CrossPlatformExporterError.missingAsset(assetPath)
-            }
-            let assetURL = assetsDir.appendingPathComponent(assetPath)
-            guard FileManager.default.fileExists(atPath: assetURL.path) else {
-                throw CrossPlatformExporterError.missingAsset(assetPath)
-            }
-            let data = try Data(contentsOf: assetURL)
+            let data = try loadAsset(assetPath)
             let decoded = try LayerNormalizer.cgImage(from: data)
             resolvedBackground = try LayerNormalizer.normalizeFullBleedBackground(cgImage: decoded, canvasSize: canvasSize)
         }
@@ -164,6 +182,7 @@ public struct IconExportSource: @unchecked Sendable {
         let resolvedForeground = try CrossPlatformImageCodec.renderForegroundStack(
             layers: project.foregroundLayers,
             assetsDirectory: assetsDirectory,
+            assets: assets,
             canvasSize: canvasSize
         )
 
@@ -180,20 +199,17 @@ public struct IconExportSource: @unchecked Sendable {
             derivedAppId = slug.isEmpty ? "app" : slug
         }
 
-        let resolvedTraySource: CGImage
+        let resolvedTraySource: CGImage?
         switch project.trayIcon.source {
         case .autoFromForeground:
             resolvedTraySource = resolvedForeground
         case .customAsset(let assetPath):
-            guard let assetsDir = assetsDirectory else {
-                throw CrossPlatformExporterError.missingAsset(assetPath)
+            if resolveTrayAsset {
+                let data = try loadAsset(assetPath)
+                resolvedTraySource = try LayerNormalizer.cgImage(from: data)
+            } else {
+                resolvedTraySource = nil
             }
-            let assetURL = assetsDir.appendingPathComponent(assetPath)
-            guard FileManager.default.fileExists(atPath: assetURL.path) else {
-                throw CrossPlatformExporterError.missingAsset(assetPath)
-            }
-            let data = try Data(contentsOf: assetURL)
-            resolvedTraySource = try LayerNormalizer.cgImage(from: data)
         }
 
         self.init(
@@ -501,53 +517,60 @@ public enum CrossPlatformImageCodec {
         var pixels = [UInt8](repeating: 0, count: size * bytesPerRow)
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
 
-        guard let context = CGContext(
-            data: &pixels,
-            width: size,
-            height: size,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: sRGBColorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            throw CrossPlatformExporterError.contextCreationFailed
-        }
-
-        let fullRect = CGRect(x: 0, y: 0, width: size, height: size)
-        context.clear(fullRect)
-        context.draw(scaled, in: fullRect)
-
-        let tintR = tintColor.red
-        let tintG = tintColor.green
-        let tintB = tintColor.blue
-
-        for offset in stride(from: 0, to: pixels.count, by: 4) {
-            let alphaByte = pixels[offset + 3]
-            if alphaByte == 0 {
-                pixels[offset] = 0
-                pixels[offset + 1] = 0
-                pixels[offset + 2] = 0
-            } else {
-                let a = Double(alphaByte)
-                pixels[offset] = UInt8(min(255.0, max(0.0, (tintR * a).rounded())))
-                pixels[offset + 1] = UInt8(min(255.0, max(0.0, (tintG * a).rounded())))
-                pixels[offset + 2] = UInt8(min(255.0, max(0.0, (tintB * a).rounded())))
+        return try pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: size,
+                      height: size,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: sRGBColorSpace,
+                      bitmapInfo: bitmapInfo
+                  )
+            else {
+                throw CrossPlatformExporterError.contextCreationFailed
             }
-        }
 
-        guard let result = context.makeImage() else {
-            throw CrossPlatformExporterError.imageCreationFailed
+            let fullRect = CGRect(x: 0, y: 0, width: size, height: size)
+            context.clear(fullRect)
+            context.draw(scaled, in: fullRect)
+
+            let c = tintColor.clamped
+            let tintR = c.red
+            let tintG = c.green
+            let tintB = c.blue
+
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            for offset in stride(from: 0, to: bytes.count, by: 4) {
+                let alphaByte = bytes[offset + 3]
+                if alphaByte == 0 {
+                    bytes[offset] = 0
+                    bytes[offset + 1] = 0
+                    bytes[offset + 2] = 0
+                } else {
+                    let a = Double(alphaByte)
+                    bytes[offset] = UInt8(min(255.0, max(0.0, (tintR * a).rounded())))
+                    bytes[offset + 1] = UInt8(min(255.0, max(0.0, (tintG * a).rounded())))
+                    bytes[offset + 2] = UInt8(min(255.0, max(0.0, (tintB * a).rounded())))
+                }
+            }
+
+            guard let result = context.makeImage() else {
+                throw CrossPlatformExporterError.imageCreationFailed
+            }
+            return result
         }
-        return result
     }
 
     /// Renders an ordered list of `ForegroundLayer` items (index 0 = frontmost) onto a transparent square canvas.
     public static func renderForegroundStack(
         layers: [ForegroundLayer],
         assetsDirectory: URL?,
+        assets: [String: Data]? = nil,
         canvasSize: Int
     ) throws -> CGImage {
-        guard canvasSize > 0 else {
+        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else {
             throw CrossPlatformExporterError.invalidDimensions(width: canvasSize, height: canvasSize)
         }
 
@@ -570,14 +593,25 @@ public enum CrossPlatformImageCodec {
 
         // Draw back-to-front so index 0 ends up on top.
         for layer in layers.reversed() {
-            guard let assetsDir = assetsDirectory else {
-                throw CrossPlatformExporterError.missingAsset(layer.assetPath)
+            let data: Data
+            if let preloaded = assets?[layer.assetPath] {
+                data = preloaded
+            } else {
+                guard let assetsDir = assetsDirectory else {
+                    throw CrossPlatformExporterError.missingAsset(layer.assetPath)
+                }
+                guard AppleIconBundleCodec.isSafeAssetName(layer.assetPath) else {
+                    throw SafeFileIOError.unsafePath(layer.assetPath)
+                }
+                do {
+                    data = try SafeFileIO.readRegularFile(relativePath: layer.assetPath, under: assetsDir)
+                } catch let error as SafeFileIOError {
+                    if case .ioFailed = error {
+                        throw CrossPlatformExporterError.missingAsset(layer.assetPath)
+                    }
+                    throw error
+                }
             }
-            let assetURL = assetsDir.appendingPathComponent(layer.assetPath)
-            guard FileManager.default.fileExists(atPath: assetURL.path) else {
-                throw CrossPlatformExporterError.missingAsset(layer.assetPath)
-            }
-            let data = try Data(contentsOf: assetURL)
             let cgImage = try LayerNormalizer.cgImage(from: data)
 
             context.saveGState()
@@ -614,25 +648,23 @@ public enum CrossPlatformImageCodec {
         return result
     }
 
-    /// Writes `data` to `rootDirectory/<relativePath>`, creating intermediate directories as needed.
+    /// Writes `data` to `rootDirectory/<relativePath>` without following symlinks or escaping `rootDirectory`.
     @discardableResult
     public static func writeFile(
         data: Data,
         relativePath: String,
         rootDirectory: URL
     ) throws -> Int {
-        let destination = rootDirectory.appendingPathComponent(relativePath, isDirectory: false)
-        let parent = destination.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        try data.write(to: destination, options: .atomic)
+        _ = try SafeFileIO.writeFile(data, relativePath: relativePath, under: rootDirectory)
         return data.count
     }
 
-    /// Formats an `SRGBColor` as an uppercase `#RRGGBB` hex string.
+    /// Formats an `SRGBColor` as an uppercase `#RRGGBB` hex string (safely clamping out-of-range/non-finite channels).
     public static func hexString(for color: SRGBColor) -> String {
-        let r = Int((color.red * 255.0).rounded())
-        let g = Int((color.green * 255.0).rounded())
-        let b = Int((color.blue * 255.0).rounded())
+        let c = color.clamped
+        let r = Int((c.red * 255.0).rounded())
+        let g = Int((c.green * 255.0).rounded())
+        let b = Int((c.blue * 255.0).rounded())
         return String(format: "#%02X%02X%02X", r, g, b)
     }
 

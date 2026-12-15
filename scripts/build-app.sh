@@ -266,17 +266,25 @@ for spec in \
 done
 iconutil -c icns "${ICONSET_DIR}" -o "${COMPILED_DIR}/AppIcon.icns"
 
-echo "==> Assembling ${APP_BUNDLE}..."
+echo "==> Staging ${APP_BUNDLE} on destination volume..."
 mkdir -p "${INSTALL_DIR}"
-rm -rf "${APP_BUNDLE}"
-mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
+STAGE_DIR="$(mktemp -d "${INSTALL_DIR}/.faber-stage.XXXXXX")"
+STAGED_BUNDLE="${STAGE_DIR}/${APP_NAME}"
+BACKUP_BUNDLE=""
 
-cp "${EXECUTABLE}" "${APP_BUNDLE}/Contents/MacOS/FaberApp"
-chmod +x "${APP_BUNDLE}/Contents/MacOS/FaberApp"
-cp "${COMPILED_DIR}/Assets.car" "${APP_BUNDLE}/Contents/Resources/Assets.car"
-cp "${COMPILED_DIR}/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+cleanup() {
+    rm -rf "${TMP_DIR}" "${STAGE_DIR}"
+}
+trap cleanup EXIT
 
-cat > "${APP_BUNDLE}/Contents/Info.plist" <<'PLIST'
+mkdir -p "${STAGED_BUNDLE}/Contents/MacOS" "${STAGED_BUNDLE}/Contents/Resources"
+
+cp "${EXECUTABLE}" "${STAGED_BUNDLE}/Contents/MacOS/FaberApp"
+chmod +x "${STAGED_BUNDLE}/Contents/MacOS/FaberApp"
+cp "${COMPILED_DIR}/Assets.car" "${STAGED_BUNDLE}/Contents/Resources/Assets.car"
+cp "${COMPILED_DIR}/AppIcon.icns" "${STAGED_BUNDLE}/Contents/Resources/AppIcon.icns"
+
+cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -313,8 +321,24 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "==> Ad-hoc signing and verifying ${APP_BUNDLE}..."
-codesign --force --deep --sign - "${APP_BUNDLE}"
+echo "==> Ad-hoc signing and verifying staged bundle..."
+codesign --force --deep --sign - "${STAGED_BUNDLE}"
+codesign --verify --deep --strict "${STAGED_BUNDLE}"
+
+echo "==> Publishing ${APP_BUNDLE} atomically..."
+if [[ -e "${APP_BUNDLE}" ]]; then
+    BACKUP_BUNDLE="${STAGE_DIR}/${APP_NAME}.backup"
+    mv "${APP_BUNDLE}" "${BACKUP_BUNDLE}"
+fi
+
+if ! mv "${STAGED_BUNDLE}" "${APP_BUNDLE}"; then
+    if [[ -n "${BACKUP_BUNDLE}" && -e "${BACKUP_BUNDLE}" ]]; then
+        mv "${BACKUP_BUNDLE}" "${APP_BUNDLE}" || true
+    fi
+    echo "ERROR: Failed to publish ${APP_BUNDLE}; previous installation restored." >&2
+    exit 1
+fi
+
 codesign --verify --deep --strict "${APP_BUNDLE}"
 
 echo "OK: Built and verified ${APP_BUNDLE}"

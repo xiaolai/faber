@@ -44,7 +44,7 @@ public enum LayerNormalizer {
         alphaThreshold: UInt8 = 8,
         canvasSize: Int = IconProject.defaultCanvasSize
     ) throws -> CGImage {
-        guard canvasSize > 0 else {
+        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else {
             throw LayerNormalizerError.invalidCanvasSize(canvasSize)
         }
         let srcWidth = cgImage.width
@@ -55,54 +55,65 @@ public enum LayerNormalizer {
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let bytesPerPixel = 4
-        let bytesPerRow = srcWidth * bytesPerPixel
-        var pixels = [UInt8](repeating: 0, count: srcHeight * bytesPerRow)
-
-        guard let readContext = CGContext(
-            data: &pixels,
-            width: srcWidth,
-            height: srcHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        ) else {
-            throw LayerNormalizerError.contextCreationFailed
+        let (bytesPerRow, rowOverflow) = srcWidth.multipliedReportingOverflow(by: bytesPerPixel)
+        let (totalBytes, totalOverflow) = srcHeight.multipliedReportingOverflow(by: bytesPerRow)
+        guard !rowOverflow, !totalOverflow else {
+            throw LayerNormalizerError.invalidSourceImage
         }
+        var pixels = [UInt8](repeating: 0, count: totalBytes)
 
-        readContext.clear(CGRect(x: 0, y: 0, width: srcWidth, height: srcHeight))
-        readContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: srcWidth, height: srcHeight))
+        let (cropRect, normalizedSource): (CGRect, CGImage) = try pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let readContext = CGContext(
+                      data: baseAddress,
+                      width: srcWidth,
+                      height: srcHeight,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                  )
+            else {
+                throw LayerNormalizerError.contextCreationFailed
+            }
 
-        var minX = srcWidth
-        var minY = srcHeight
-        var maxX = -1
-        var maxY = -1
+            readContext.clear(CGRect(x: 0, y: 0, width: srcWidth, height: srcHeight))
+            readContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: srcWidth, height: srcHeight))
 
-        for y in 0..<srcHeight {
-            let rowOffset = y * bytesPerRow
-            for x in 0..<srcWidth {
-                let alpha = pixels[rowOffset + x * bytesPerPixel + 3]
-                if alpha > alphaThreshold {
-                    if x < minX { minX = x }
-                    if x > maxX { maxX = x }
-                    if y < minY { minY = y }
-                    if y > maxY { maxY = y }
+            var minX = srcWidth
+            var minY = srcHeight
+            var maxX = -1
+            var maxY = -1
+
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            for y in 0..<srcHeight {
+                let rowOffset = y * bytesPerRow
+                for x in 0..<srcWidth {
+                    let alpha = bytes[rowOffset + x * bytesPerPixel + 3]
+                    if alpha > alphaThreshold {
+                        if x < minX { minX = x }
+                        if x > maxX { maxX = x }
+                        if y < minY { minY = y }
+                        if y > maxY { maxY = y }
+                    }
                 }
             }
+
+            guard maxX >= minX, maxY >= minY else {
+                throw LayerNormalizerError.emptyForeground
+            }
+
+            let rect = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+            guard let img = readContext.makeImage() else {
+                throw LayerNormalizerError.imageCreationFailed
+            }
+            return (rect, img)
         }
 
-        guard maxX >= minX, maxY >= minY else {
-            throw LayerNormalizerError.emptyForeground
-        }
+        let cropWidth = Int(cropRect.width)
+        let cropHeight = Int(cropRect.height)
 
-        let cropWidth = maxX - minX + 1
-        let cropHeight = maxY - minY + 1
-        let cropRect = CGRect(x: minX, y: minY, width: cropWidth, height: cropHeight)
-
-        // Materialize from the normalized RGBA readContext so pixel coordinates match cropRect 1:1.
-        guard let normalizedSource = readContext.makeImage(),
-              let cropped = normalizedSource.cropping(to: cropRect)
-        else {
+        guard let cropped = normalizedSource.cropping(to: cropRect) else {
             throw LayerNormalizerError.imageCreationFailed
         }
 

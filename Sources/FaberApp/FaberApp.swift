@@ -3,21 +3,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Pure declarative SwiftUI macOS 26+ Faber Studio dashboard.
-/// Permanent full-height 3-column layout on a unified clean surface with zero horizontal lines.
+/// Native NavigationSplitView + Inspector workspace with zero hand-rolled AppKit window chrome.
 @main
 struct FaberApp: App {
     @State private var viewModel = StudioViewModel()
+    @State private var isInspectorPresented = true
 
     var body: some Scene {
         WindowGroup("Faber") {
-            StudioWorkspaceView(viewModel: viewModel)
-                .frame(
-                    minWidth: StudioMetrics.windowMinWidth,
-                    minHeight: StudioMetrics.windowMinHeight
-                )
+            StudioWorkspaceView(
+                viewModel: viewModel,
+                isInspectorPresented: $isInspectorPresented
+            )
+            .frame(
+                minWidth: StudioMetrics.windowMinWidth,
+                minHeight: StudioMetrics.windowMinHeight
+            )
         }
-        .windowStyle(.hiddenTitleBar)
-        .windowBackgroundDragBehavior(.enabled)
         .defaultSize(
             width: StudioMetrics.windowDefaultWidth,
             height: StudioMetrics.windowDefaultHeight
@@ -54,34 +56,41 @@ struct FaberApp: App {
 
                 Toggle("Show Apple Keyline Grid", isOn: $viewModel.showKeylineGrid)
                     .keyboardShortcut("g", modifiers: .command)
+
+                Toggle("Show Inspector", isOn: $isInspectorPresented)
+                    .keyboardShortcut("i", modifiers: [.command, .option])
             }
         }
     }
 }
 
-/// Always-open full-height 3-column Studio dashboard: Left Sidebar (`240pt`) + Center Stage + Right Inspector (`272pt`).
+/// Native 3-column Studio dashboard: NavigationSplitView (Sidebar + Center Stage) + native Inspector.
 struct StudioWorkspaceView: View {
     @Bindable var viewModel: StudioViewModel
+    @Binding var isInspectorPresented: Bool
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(viewModel: viewModel)
-                .frame(width: StudioMetrics.sidebarWidth)
-                .frame(maxHeight: .infinity)
-
-            columnSeparator
-
+                .navigationSplitViewColumnWidth(
+                    min: StudioMetrics.sidebarMinWidth,
+                    ideal: StudioMetrics.sidebarWidth,
+                    max: StudioMetrics.sidebarMaxWidth
+                )
+        } detail: {
             CenterStageView(viewModel: viewModel)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            columnSeparator
-
-            InspectorView(viewModel: viewModel)
-                .frame(width: StudioMetrics.inspectorWidth)
-                .frame(maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor))
         }
-        .background(Color(nsColor: .textBackgroundColor))
-        .ignoresSafeArea(.container, edges: .top)
+        .inspector(isPresented: $isInspectorPresented) {
+            InspectorView(viewModel: viewModel)
+                .inspectorColumnWidth(
+                    min: StudioMetrics.inspectorMinWidth,
+                    ideal: StudioMetrics.inspectorWidth,
+                    max: StudioMetrics.inspectorMaxWidth
+                )
+        }
         .fileImporter(
             isPresented: $viewModel.isImportingForeground,
             allowedContentTypes: [.image],
@@ -127,12 +136,5 @@ struct StudioWorkspaceView: View {
         .sheet(isPresented: $viewModel.isShowingExportSheet) {
             ExportSheetView(viewModel: viewModel)
         }
-    }
-
-    private var columnSeparator: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(StudioMetrics.columnSeparatorOpacity))
-            .frame(width: 1)
-            .ignoresSafeArea(.container, edges: .top)
     }
 }

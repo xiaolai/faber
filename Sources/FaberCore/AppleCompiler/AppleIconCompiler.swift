@@ -585,48 +585,7 @@ public enum AppleIconCompiler {
     }
 
     private static func reconstructProject(from bundle: AppleIconBundle, canvasSize: Int) -> IconProject {
-        let groups = bundle.manifest.groups
-        let fallbackColor = bundle.manifest.fill?.solid.flatMap(SRGBColor.init(appleSRGBString:)) ?? .crispWhiteBase
-
-        let backgroundSpec: BackgroundSpec
-        let foregroundGroups: ArraySlice<AppleIconGroup>
-        if let lastGroup = groups.last, let bgLayer = lastGroup.layers.first {
-            backgroundSpec = .fullBleedImage(assetPath: bgLayer.imageName)
-            foregroundGroups = groups.dropLast()
-        } else {
-            backgroundSpec = .solid(fallbackColor)
-            foregroundGroups = groups[...]
-        }
-
-        var foregroundLayers: [ForegroundLayer] = []
-        for group in foregroundGroups {
-            for layer in group.layers {
-                let tx = (layer.position?.translationInPoints.count ?? 0) >= 1 ? layer.position!.translationInPoints[0] : 0.0
-                let ty = (layer.position?.translationInPoints.count ?? 0) >= 2 ? layer.position!.translationInPoints[1] : 0.0
-                foregroundLayers.append(
-                    ForegroundLayer(
-                        name: layer.name,
-                        assetPath: layer.imageName,
-                        scale: layer.position?.scale ?? 1.0,
-                        offsetX: tx,
-                        offsetY: ty,
-                        rotationDegrees: 0.0,
-                        opacity: layer.opacity ?? 1.0,
-                        glass: layer.glass,
-                        specular: group.specular,
-                        translucency: TranslucencySpec(enabled: group.translucency.enabled, value: group.translucency.value),
-                        contactShadow: ShadowSpec(kind: group.shadow.kind, opacity: group.shadow.opacity)
-                    )
-                )
-            }
-        }
-
-        return IconProject(
-            name: "FallbackIcon",
-            canvasSize: canvasSize,
-            background: backgroundSpec,
-            foregroundLayers: foregroundLayers
-        )
+        AppleIconBundleCodec.reconstructProject(from: bundle, name: "FallbackIcon", canvasSize: canvasSize)
     }
 
     private struct ProcessOutput {
@@ -649,12 +608,32 @@ public enum AppleIconCompiler {
         process.standardError = stderrPipe
 
         try process.run()
-        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+
+        // Drain stdout and stderr concurrently to prevent pipe buffer deadlocks.
+        final class DataBox: @unchecked Sendable {
+            var data = Data()
+        }
+        let stdoutBox = DataBox()
+        let stderrBox = DataBox()
+        let group = DispatchGroup()
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stdoutBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stderrBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        group.wait()
         process.waitUntilExit()
 
-        let stdout = String(data: stdoutData, encoding: .utf8) ?? ""
-        let stderr = String(data: stderrData, encoding: .utf8) ?? ""
+        let stdout = String(data: stdoutBox.data, encoding: .utf8) ?? ""
+        let stderr = String(data: stderrBox.data, encoding: .utf8) ?? ""
 
         guard process.terminationStatus == 0 else {
             throw AppleIconCompilerError.processFailed(

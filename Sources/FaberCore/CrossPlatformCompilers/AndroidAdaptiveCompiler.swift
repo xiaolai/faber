@@ -101,6 +101,16 @@ public enum AndroidAdaptiveCompiler {
                 rootDirectory: outputDirectory
             )
             generatedFiles.append(legacyPath)
+
+            // 4b. Legacy circularly masked round launcher icon (Android 7.1 `android:roundIcon` fallback)
+            let roundImage = try renderCircularMask(legacyImage, size: density.legacySize)
+            let roundPath = "\(dir)/ic_launcher_round.png"
+            totalBytes += try CrossPlatformImageCodec.writeFile(
+                data: try CrossPlatformImageCodec.encodePNG(roundImage),
+                relativePath: roundPath,
+                rootDirectory: outputDirectory
+            )
+            generatedFiles.append(roundPath)
         }
 
         // 5. Adaptive XML descriptors (`mipmap-anydpi-v26`)
@@ -132,5 +142,30 @@ public enum AndroidAdaptiveCompiler {
             generatedFiles: generatedFiles,
             totalBytes: totalBytes
         )
+    }
+
+    private static func renderCircularMask(_ image: CGImage, size: Int) throws -> CGImage {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw CrossPlatformExporterError.contextCreationFailed
+        }
+        let rect = CGRect(x: 0, y: 0, width: size, height: size)
+        context.clear(rect)
+        context.addEllipse(in: rect)
+        context.clip()
+        context.interpolationQuality = .high
+        context.draw(image, in: rect)
+        guard let result = context.makeImage() else {
+            throw CrossPlatformExporterError.imageCreationFailed
+        }
+        return result
     }
 }

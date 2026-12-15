@@ -90,8 +90,8 @@ enum CLIRunner {
             case .targets(let json):
                 return try runTargets(json: json)
 
-            case .initProject(let directory, let name, let material, let appId, let json):
-                return try runInit(directory: directory, name: name, material: material, appId: appId, json: json)
+            case .initProject(let directory, let name, let material, let appId, let force, let json):
+                return try runInit(directory: directory, name: name, material: material, appId: appId, force: force, json: json)
 
             case .importForeground(let inputImage, let outputPNG, let canvasSize, let preferVision, let json):
                 return try runImportForeground(
@@ -156,12 +156,27 @@ enum CLIRunner {
         name: String?,
         material: MaterialPresetID,
         appId: String?,
+        force: Bool,
         json: Bool
     ) throws -> CLIOutput {
         let fm = FileManager.default
         let projectDir = URL(fileURLWithPath: directory).standardizedFileURL
         let assetsDir = projectDir.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
-        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        let fgAssetName = "fg_mark.png"
+        let bgAssetName = material.defaultAssetName
+
+        let existingTargets: [String] = [
+            ProjectLoader.projectFilename,
+            "\(AppleIconBundleCodec.assetsDirectoryName)/\(fgAssetName)",
+            "\(AppleIconBundleCodec.assetsDirectoryName)/\(bgAssetName)",
+        ].filter { rel in
+            fm.fileExists(atPath: projectDir.appendingPathComponent(rel, isDirectory: false).path)
+        }
+        if !force && !existingTargets.isEmpty {
+            throw CLIError.runtime(
+                "Refusing to overwrite existing project file(s): \(existingTargets.joined(separator: ", ")). Pass --force to overwrite."
+            )
+        }
 
         let derivedName: String
         if let provided = name?.trimmingCharacters(in: .whitespacesAndNewlines), !provided.isEmpty {
@@ -182,17 +197,9 @@ enum CLIRunner {
             derivedAppId = "com.example.\(slug.isEmpty ? "app" : slug)"
         }
 
-        // Generate starter foreground mark (1024x1024 transparent, edge-to-edge trimmed).
-        let fgAssetName = "fg_mark.png"
+        // Generate all payloads in memory BEFORE touching disk so partial failures never corrupt existing files.
         let fgPNGData = try generateStarterForegroundPNG(material: material, canvasSize: IconProject.defaultCanvasSize)
-        let fgURL = assetsDir.appendingPathComponent(fgAssetName, isDirectory: false)
-        try fgPNGData.write(to: fgURL, options: .atomic)
-
-        // Generate starter full-bleed background PNG (1024x1024 opaque).
-        let bgAssetName = material.defaultAssetName
         let bgPNGData = try MaterialPresets.generatePNGData(preset: material, canvasSize: IconProject.defaultCanvasSize)
-        let bgURL = assetsDir.appendingPathComponent(bgAssetName, isDirectory: false)
-        try bgPNGData.write(to: bgURL, options: .atomic)
 
         let project = IconProject(
             name: derivedName,
@@ -215,10 +222,23 @@ enum CLIRunner {
             ],
             targets: PlatformTarget.allCases
         )
-
-        let projectURL = projectDir.appendingPathComponent(ProjectLoader.projectFilename, isDirectory: false)
         let projectData = try encodeJSONData(project)
-        try projectData.write(to: projectURL, options: .atomic)
+
+        _ = try SafeFileIO.writeFile(
+            fgPNGData,
+            relativePath: "\(AppleIconBundleCodec.assetsDirectoryName)/\(fgAssetName)",
+            under: projectDir
+        )
+        _ = try SafeFileIO.writeFile(
+            bgPNGData,
+            relativePath: "\(AppleIconBundleCodec.assetsDirectoryName)/\(bgAssetName)",
+            under: projectDir
+        )
+        let projectURL = try SafeFileIO.writeFile(
+            projectData,
+            relativePath: ProjectLoader.projectFilename,
+            under: projectDir
+        )
 
         let generatedFiles = [
             ProjectLoader.projectFilename,
@@ -434,10 +454,13 @@ enum CLIRunner {
         let crossTargets = targets.compactMap(ExportTarget.init(platformTarget:))
         var resolvedAppId = project.bundleIdentifier ?? deriveAppId(from: project.name)
         if !crossTargets.isEmpty {
+            let needsTray = crossTargets.contains(.windows) || crossTargets.contains(.linux)
             var exportSource = try IconExportSource(
                 project: project,
                 assetsDirectory: loaded.assetsDirectory,
-                canvasSize: project.canvasSize
+                assets: loaded.assets,
+                canvasSize: project.canvasSize,
+                resolveTrayAsset: needsTray
             )
             if let appIdOverride {
                 exportSource.appId = try CrossPlatformImageCodec.validateSafeIdentifier(appIdOverride)

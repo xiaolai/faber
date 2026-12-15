@@ -266,46 +266,52 @@ public enum TrayIconRenderer {
         var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
 
-        guard let context = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: sRGBColorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            throw TrayIconRendererError.contextCreationFailed
-        }
-
-        let rect = CGRect(x: 0, y: 0, width: width, height: height)
-        context.clear(rect)
-        context.draw(image, in: rect)
-
-        let clampedThreshold = min(max(alphaThreshold, TrayIconSpec.validAlphaThresholdRange.lowerBound), TrayIconSpec.validAlphaThresholdRange.upperBound)
-        let thresholdByte = UInt8((clampedThreshold * 255.0).rounded())
-        let tintR = tintColor.red
-        let tintG = tintColor.green
-        let tintB = tintColor.blue
-
-        for offset in stride(from: 0, to: pixels.count, by: 4) {
-            let alphaByte = pixels[offset + 3]
-            if alphaByte == 0 || alphaByte < thresholdByte {
-                pixels[offset] = 0
-                pixels[offset + 1] = 0
-                pixels[offset + 2] = 0
-                pixels[offset + 3] = 0
-            } else {
-                let a = Double(alphaByte)
-                pixels[offset] = UInt8(min(255.0, max(0.0, (tintR * a).rounded())))
-                pixels[offset + 1] = UInt8(min(255.0, max(0.0, (tintG * a).rounded())))
-                pixels[offset + 2] = UInt8(min(255.0, max(0.0, (tintB * a).rounded())))
+        return try pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: sRGBColorSpace,
+                      bitmapInfo: bitmapInfo
+                  )
+            else {
+                throw TrayIconRendererError.contextCreationFailed
             }
-        }
 
-        guard let result = context.makeImage() else {
-            throw TrayIconRendererError.imageCreationFailed
+            let rect = CGRect(x: 0, y: 0, width: width, height: height)
+            context.clear(rect)
+            context.draw(image, in: rect)
+
+            let clampedThreshold = min(max(alphaThreshold, TrayIconSpec.validAlphaThresholdRange.lowerBound), TrayIconSpec.validAlphaThresholdRange.upperBound)
+            let thresholdByte = UInt8((clampedThreshold * 255.0).rounded())
+            let c = tintColor.clamped
+            let tintR = c.red
+            let tintG = c.green
+            let tintB = c.blue
+
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            for offset in stride(from: 0, to: bytes.count, by: 4) {
+                let alphaByte = bytes[offset + 3]
+                if alphaByte == 0 || alphaByte < thresholdByte {
+                    bytes[offset] = 0
+                    bytes[offset + 1] = 0
+                    bytes[offset + 2] = 0
+                    bytes[offset + 3] = 0
+                } else {
+                    let a = Double(alphaByte)
+                    bytes[offset] = UInt8(min(255.0, max(0.0, (tintR * a).rounded())))
+                    bytes[offset + 1] = UInt8(min(255.0, max(0.0, (tintG * a).rounded())))
+                    bytes[offset + 2] = UInt8(min(255.0, max(0.0, (tintB * a).rounded())))
+                }
+            }
+
+            guard let result = context.makeImage() else {
+                throw TrayIconRendererError.imageCreationFailed
+            }
+            return result
         }
-        return result
     }
 }

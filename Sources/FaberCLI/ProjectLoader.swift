@@ -99,8 +99,10 @@ enum ProjectLoader {
                 registerAsset(bgPath)
             }
         }
+        if case .customAsset(let trayPath) = project.trayIcon.source {
+            registerAsset(trayPath)
+        }
 
-        let fm = FileManager.default
         for assetName in referencedAssets {
             // Unsafe names are already reported by project.validate(); skip filesystem access for safety.
             guard AppleIconBundleCodec.isSafeAssetName(assetName) else {
@@ -108,13 +110,8 @@ enum ProjectLoader {
             }
 
             let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
-            guard fm.fileExists(atPath: assetURL.path) else {
-                issues.append("Referenced asset '\(assetName)' not found at '\(assetURL.path)'")
-                continue
-            }
-
             do {
-                let assetData = try Data(contentsOf: assetURL)
+                let assetData = try SafeFileIO.readRegularFile(relativePath: assetName, under: assetsDir)
                 if assetData.isEmpty {
                     issues.append("Referenced asset '\(assetName)' is empty (0 bytes)")
                     continue
@@ -124,6 +121,17 @@ enum ProjectLoader {
                     continue
                 }
                 loadedAssets[assetName] = assetData
+            } catch let error as SafeFileIOError {
+                switch error {
+                case .symlinkDisallowed:
+                    issues.append("Referenced asset '\(assetName)' traverses or is a symbolic link (disallowed)")
+                case .notRegularFile:
+                    issues.append("Referenced asset '\(assetName)' is not a regular file")
+                case .unsafePath:
+                    issues.append("Referenced asset '\(assetName)' is invalid or contains path traversal")
+                case .ioFailed:
+                    issues.append("Referenced asset '\(assetName)' not found or unreadable at '\(assetURL.path)'")
+                }
             } catch {
                 issues.append("Failed to read asset '\(assetName)': \(error.localizedDescription)")
             }
@@ -177,64 +185,18 @@ enum ProjectLoader {
     }
 
     private static func reconstructProject(from bundle: AppleIconBundle, bundleURL: URL) -> IconProject {
-        let groups = bundle.manifest.groups
-        let fallbackColor = bundle.manifest.fill?.solid.flatMap(SRGBColor.init(appleSRGBString:)) ?? .crispWhiteBase
-
-        let backgroundSpec: BackgroundSpec
-        let foregroundGroups: ArraySlice<AppleIconGroup>
-        if let lastGroup = groups.last, let bgLayer = lastGroup.layers.first {
-            backgroundSpec = .fullBleedImage(assetPath: bgLayer.imageName)
-            foregroundGroups = groups.dropLast()
-        } else {
-            backgroundSpec = .solid(fallbackColor)
-            foregroundGroups = groups[...]
-        }
-
-        var foregroundLayers: [ForegroundLayer] = []
-        for group in foregroundGroups {
-            for layer in group.layers {
-                let tx = (layer.position?.translationInPoints.count ?? 0) >= 1 ? layer.position!.translationInPoints[0] : 0.0
-                let ty = (layer.position?.translationInPoints.count ?? 0) >= 2 ? layer.position!.translationInPoints[1] : 0.0
-                foregroundLayers.append(
-                    ForegroundLayer(
-                        name: layer.name,
-                        assetPath: layer.imageName,
-                        scale: layer.position?.scale ?? 1.0,
-                        offsetX: tx,
-                        offsetY: ty,
-                        rotationDegrees: 0.0,
-                        opacity: layer.opacity ?? 1.0,
-                        glass: layer.glass,
-                        specular: group.specular,
-                        translucency: TranslucencySpec(
-                            enabled: group.translucency.enabled,
-                            value: group.translucency.value
-                        ),
-                        contactShadow: ShadowSpec(
-                            kind: group.shadow.kind,
-                            opacity: group.shadow.opacity
-                        )
-                    )
-                )
-            }
-        }
-
         let rawName = bundleURL.deletingPathExtension().lastPathComponent
         let projectName = rawName.isEmpty ? "AppIcon" : rawName
-
-        return IconProject(
+        return AppleIconBundleCodec.reconstructProject(
+            from: bundle,
             name: projectName,
-            bundleIdentifier: nil,
-            canvasSize: IconProject.defaultCanvasSize,
-            background: backgroundSpec,
-            foregroundLayers: foregroundLayers,
-            targets: PlatformTarget.allCases
+            canvasSize: IconProject.defaultCanvasSize
         )
     }
 
     private static func validateAssetPayload(data: Data, assetName: String) -> String? {
         if assetName.lowercased().hasSuffix(".svg") {
-            guard let text = String(data: data, encoding: .utf8), text.contains("<svg") else {
+            guard SafeFileIO.isValidSVGData(data) else {
                 return "Asset '\(assetName)' is not a valid SVG document"
             }
             return nil
