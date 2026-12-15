@@ -470,47 +470,45 @@ struct IOSContextView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
 
-                ZStack {
+                VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                    HStack(spacing: StudioMetrics.spaceSM) {
+                        userIconImage(size: MobileWebMetrics.iosNotificationIconSize)
+
+                        Text(viewModel.project.name.uppercased())
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        Spacer()
+
+                        Text("now")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    Text("Export bundle compiled for iOS 26 & iPadOS with Liquid Glass layers.")
+                        .font(.callout)
+                        .lineLimit(2)
+                }
+                .padding(StudioMetrics.spaceMD)
+                .background(
+                    .regularMaterial,
+                    in: RoundedRectangle(cornerRadius: StudioMetrics.radiusLG, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: StudioMetrics.radiusLG, style: .continuous)
+                        .strokeBorder(
+                            Color.white.opacity(MobileWebMetrics.iosClearPlateOpacity),
+                            lineWidth: MobileWebMetrics.hairlineStroke
+                        )
+                )
+                .padding(MobileWebMetrics.compactPadding)
+                .background {
                     if let cgImage = WallpaperProvider.shared.image(for: activeWallpaperKind) {
                         Image(decorative: cgImage, scale: 1.0)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .blur(radius: MobileWebMetrics.iosNotificationWallpaperBlur)
-                            .clipped()
                     }
-
-                    VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
-                        HStack(spacing: StudioMetrics.spaceSM) {
-                            userIconImage(size: MobileWebMetrics.iosNotificationIconSize)
-
-                            Text(viewModel.project.name.uppercased())
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-
-                            Spacer()
-
-                            Text("now")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-
-                        Text("Export bundle compiled for iOS 26 & iPadOS with Liquid Glass layers.")
-                            .font(.callout)
-                            .lineLimit(2)
-                    }
-                    .padding(StudioMetrics.spaceMD)
-                    .background(
-                        .regularMaterial,
-                        in: RoundedRectangle(cornerRadius: StudioMetrics.radiusLG, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: StudioMetrics.radiusLG, style: .continuous)
-                            .strokeBorder(
-                                Color.white.opacity(MobileWebMetrics.iosClearPlateOpacity),
-                                lineWidth: MobileWebMetrics.hairlineStroke
-                            )
-                    )
-                    .padding(MobileWebMetrics.compactPadding)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: StudioMetrics.radiusLG, style: .continuous))
             }
