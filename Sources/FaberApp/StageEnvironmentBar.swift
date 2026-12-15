@@ -29,11 +29,26 @@ struct StageEnvironmentBar: View {
         .frame(minHeight: StudioMetrics.stageEnvironmentBarHeight)
         .padding(.horizontal, StudioMetrics.spaceLG)
         .padding(.vertical, StudioMetrics.spaceXS)
-        .background(Color(nsColor: .textBackgroundColor))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(StudioMetrics.stageEnvironmentSeparatorOpacity))
-                .frame(height: 0.5)
+        .background {
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .opacity(StudioMetrics.topChromeMaskOpacity)
+                Rectangle()
+                    .fill(Color(nsColor: .textBackgroundColor).opacity(StudioMetrics.topChromeTintOpacity))
+            }
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: StudioMetrics.topChromeMaskSolidStop),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .ignoresSafeArea(.container, edges: .top)
         }
     }
 

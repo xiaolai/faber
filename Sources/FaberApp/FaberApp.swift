@@ -133,6 +133,7 @@ struct FaberStudioRootView: View {
 /// Permanent full-height all-white 3-column Studio dashboard: Left Sidebar + Center Stage + Right Inspector.
 struct StudioWorkspaceView: View {
     @Bindable var viewModel: StudioViewModel
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         HStack(spacing: 0) {
@@ -153,9 +154,12 @@ struct StudioWorkspaceView: View {
                 .frame(maxHeight: .infinity)
         }
         .background(Color(nsColor: .textBackgroundColor))
+        .overlay(alignment: .top) {
+            topTranslucentChromeMask
+        }
         .ignoresSafeArea(.container, edges: .top)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Platform Context", selection: $viewModel.contextMode) {
@@ -190,7 +194,7 @@ struct StudioWorkspaceView: View {
             switch result {
             case .success(let urls):
                 if let url = urls.first {
-                    viewModel.sampleBackground(from: url)
+                    viewModel.sampleBackground(from: url, undoManager: undoManager)
                 }
             case .failure(let error):
                 viewModel.errorMessage = error.localizedDescription
@@ -213,6 +217,30 @@ struct StudioWorkspaceView: View {
         .sheet(isPresented: $viewModel.isShowingExportSheet) {
             ExportSheetView(viewModel: viewModel)
         }
+    }
+
+    private var topTranslucentChromeMask: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .opacity(StudioMetrics.topChromeMaskOpacity)
+            Rectangle()
+                .fill(Color(nsColor: .textBackgroundColor).opacity(StudioMetrics.topChromeTintOpacity))
+        }
+        .frame(height: StudioMetrics.topChromeMaskHeight)
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: StudioMetrics.topChromeMaskSolidStop),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .allowsHitTesting(false)
     }
 
     private var columnSeparator: some View {

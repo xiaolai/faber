@@ -16,12 +16,12 @@ struct InspectorView: View {
                     trayInspectorSection
                     craftAuditSection
                 }
-                .padding(.top, StudioMetrics.inspectorTopPadding)
+                .padding(.top, StudioMetrics.trafficLightClearance)
                 .padding(.horizontal, StudioMetrics.spaceLG)
                 .padding(.bottom, StudioMetrics.inspectorScrollBottomPadding)
             }
             .controlSize(.small)
-            .scrollEdgeEffectStyle(.none, for: .top)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectStyle(.none, for: .bottom)
 
             exportFooter

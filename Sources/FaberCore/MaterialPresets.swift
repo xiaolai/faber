@@ -40,6 +40,8 @@ public enum MaterialPresets {
             drawEmeraldGlow(in: context, bounds: bounds, colorSpace: colorSpace)
         case .crispWhite:
             drawCrispWhite(in: context, bounds: bounds, colorSpace: colorSpace)
+        case .brushedTitanium:
+            drawBrushedTitanium(in: context, bounds: bounds, colorSpace: colorSpace)
         }
 
         guard let image = context.makeImage() else {
@@ -80,23 +82,35 @@ public enum MaterialPresets {
 
         let size = CGFloat(canvasSize)
         let center = CGPoint(x: size * 0.5, y: size * 0.5)
-        let radians = CGFloat(spec.angleDegrees) * .pi / 180.0
-        let dx = sin(radians) * size * 0.5
-        let dy = cos(radians) * size * 0.5
-        let start = CGPoint(x: center.x - dx, y: center.y + dy)
-        let end = CGPoint(x: center.x + dx, y: center.y - dy)
-
         let colors = [
             cgColor(spec.startColor, space: colorSpace),
             cgColor(spec.endColor, space: colorSpace),
         ] as CFArray
+
         if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.0, 1.0]) {
-            context.drawLinearGradient(
-                gradient,
-                start: start,
-                end: end,
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-            )
+            switch spec.kind {
+            case .linear:
+                let radians = CGFloat(spec.angleDegrees) * .pi / 180.0
+                let dx = sin(radians) * size * 0.5
+                let dy = cos(radians) * size * 0.5
+                let start = CGPoint(x: center.x - dx, y: center.y + dy)
+                let end = CGPoint(x: center.x + dx, y: center.y - dy)
+                context.drawLinearGradient(
+                    gradient,
+                    start: start,
+                    end: end,
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            case .radial:
+                context.drawRadialGradient(
+                    gradient,
+                    startCenter: center,
+                    startRadius: 0,
+                    endCenter: center,
+                    endRadius: size * 0.72,
+                    options: [.drawsAfterEndLocation]
+                )
+            }
         }
 
         guard let image = context.makeImage() else {
@@ -285,6 +299,57 @@ public enum MaterialPresets {
                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             )
         }
+    }
+
+    private static func drawBrushedTitanium(in ctx: CGContext, bounds: CGRect, colorSpace: CGColorSpace) {
+        let baseColors = [
+            CGColor(colorSpace: colorSpace, components: [0.835, 0.851, 0.875, 1.0])!,
+            CGColor(colorSpace: colorSpace, components: [0.710, 0.729, 0.761, 1.0])!,
+            CGColor(colorSpace: colorSpace, components: [0.588, 0.612, 0.647, 1.0])!,
+        ] as CFArray
+        if let linear = CGGradient(colorsSpace: colorSpace, colors: baseColors, locations: [0.0, 0.52, 1.0]) {
+            ctx.drawLinearGradient(
+                linear,
+                start: CGPoint(x: 0, y: bounds.height),
+                end: CGPoint(x: bounds.width, y: 0),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        }
+
+        // Subtle satin metallic highlight band
+        let sheenColors = [
+            CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, 0.32])!,
+            CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, 0.0])!,
+        ] as CFArray
+        if let sheen = CGGradient(colorsSpace: colorSpace, colors: sheenColors, locations: [0.0, 1.0]) {
+            let center = CGPoint(x: bounds.width * 0.36, y: bounds.height * 0.74)
+            ctx.drawRadialGradient(
+                sheen,
+                startCenter: center,
+                startRadius: 0,
+                endCenter: center,
+                endRadius: bounds.width * 0.68,
+                options: []
+            )
+        }
+
+        // Deterministic horizontal brushed-metal micro-streaks
+        var state: UInt64 = 0x717A_4100_2026
+        let height = Int(bounds.height)
+        let rowStep = max(1, Int(bounds.height / 256))
+        ctx.saveGState()
+        for y in Swift.stride(from: 0, to: height, by: rowStep) {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let bucket = (state >> 56) & 0xFF
+            if bucket < 72 {
+                ctx.setFillColor(red: 0.28, green: 0.30, blue: 0.34, alpha: 0.038)
+                ctx.fill(CGRect(x: 0, y: y, width: Int(bounds.width), height: rowStep))
+            } else if bucket > 184 {
+                ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.045)
+                ctx.fill(CGRect(x: 0, y: y, width: Int(bounds.width), height: rowStep))
+            }
+        }
+        ctx.restoreGState()
     }
 
     private static func drawDeterministicGrain(

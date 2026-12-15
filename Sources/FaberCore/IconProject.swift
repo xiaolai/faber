@@ -82,17 +82,46 @@ public struct SRGBColor: Codable, Equatable, Hashable, Sendable {
     public static let emeraldBase = SRGBColor(red: 0.02353, green: 0.30588, blue: 0.23137, alpha: 1.0)
 }
 
-/// Linear gradient specification for icon backgrounds.
+/// Fill geometry for icon background gradients.
+public enum GradientKind: String, Codable, CaseIterable, Sendable, Hashable {
+    case linear
+    case radial
+}
+
+/// Gradient specification for icon backgrounds (linear or radial).
 public struct GradientSpec: Codable, Equatable, Hashable, Sendable {
     public var startColor: SRGBColor
     public var endColor: SRGBColor
-    /// Angle in degrees (`0` = top-to-bottom, `90` = left-to-right, `135` = top-left to bottom-right).
+    /// Angle in degrees (`0` = top-to-bottom, `45` = top-left to bottom-right, `90` = left-to-right).
     public var angleDegrees: Double
+    /// Linear vs radial gradient geometry (defaults to `.linear` for backward compatibility).
+    public var kind: GradientKind
 
-    public init(startColor: SRGBColor, endColor: SRGBColor, angleDegrees: Double = 180.0) {
+    public init(
+        startColor: SRGBColor,
+        endColor: SRGBColor,
+        angleDegrees: Double = 180.0,
+        kind: GradientKind = .linear
+    ) {
         self.startColor = startColor
         self.endColor = endColor
         self.angleDegrees = angleDegrees
+        self.kind = kind
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case startColor
+        case endColor
+        case angleDegrees
+        case kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.startColor = try container.decode(SRGBColor.self, forKey: .startColor)
+        self.endColor = try container.decode(SRGBColor.self, forKey: .endColor)
+        self.angleDegrees = try container.decode(Double.self, forKey: .angleDegrees)
+        self.kind = try container.decodeIfPresent(GradientKind.self, forKey: .kind) ?? .linear
     }
 }
 
@@ -103,6 +132,7 @@ public enum MaterialPresetID: String, Codable, CaseIterable, Sendable, Hashable 
     case obsidian
     case emeraldGlow = "emerald-glow"
     case crispWhite = "crisp-white"
+    case brushedTitanium = "brushed-titanium"
 
     public var displayName: String {
         switch self {
@@ -111,6 +141,7 @@ public enum MaterialPresetID: String, Codable, CaseIterable, Sendable, Hashable 
         case .obsidian: return "Obsidian"
         case .emeraldGlow: return "Emerald Glow"
         case .crispWhite: return "Crisp White"
+        case .brushedTitanium: return "Brushed Titanium"
         }
     }
 
@@ -122,6 +153,7 @@ public enum MaterialPresetID: String, Codable, CaseIterable, Sendable, Hashable 
         case .obsidian: return .obsidianBase
         case .emeraldGlow: return .emeraldBase
         case .crispWhite: return .crispWhiteBase
+        case .brushedTitanium: return SRGBColor(red: 0.72549, green: 0.74510, blue: 0.77647, alpha: 1.0)
         }
     }
 

@@ -304,7 +304,13 @@ final class StudioViewModel {
     var webBrowserTheme: WebBrowserTheme = .light
 
     // MARK: - Background & Tray UI State
-    var customBackgroundColor: Color = Color(red: 0.96, green: 0.96, blue: 0.93)
+    var backgroundFillMode: BackgroundFillMode = .solid
+    var customBackgroundColor: Color = BackgroundFillPalette.defaultSolidSwatch.color
+    var gradientStartColor: Color = BackgroundFillPalette.defaultGradientSwatch.startColor
+    var gradientEndColor: Color = BackgroundFillPalette.defaultGradientSwatch.endColor
+    var gradientDirection: GradientDirectionPreset = BackgroundFillPalette.defaultGradientSwatch.direction
+    var lastTexturePreset: MaterialPresetID = BackgroundFillPalette.defaultTexturePreset
+    private var lastSampledTextureAssetPath: String?
     var sampledTextureName: String?
     var customTrayAssetName: String?
 
@@ -414,7 +420,7 @@ final class StudioViewModel {
         self.project = IconProject(
             name: "Faber",
             bundleIdentifier: "com.lixiaolai.faber.macOS",
-            background: .proceduralMaterial(.editorialPaper),
+            background: .solid(BackgroundFillPalette.defaultSolidSwatch.srgb),
             foregroundLayers: starterLayers
         )
         self.selectedLayerID = starterLayers.first?.id
@@ -472,29 +478,171 @@ final class StudioViewModel {
 
     // MARK: - Background Controls
 
-    func selectPreset(_ preset: MaterialPresetID) {
-        project.background = .proceduralMaterial(preset)
-        sampledTextureName = nil
-        errorMessage = nil
-        scheduleLiveRender()
+    func setBackgroundFillMode(_ mode: BackgroundFillMode, undoManager: UndoManager? = nil) {
+        guard mode != backgroundFillMode else { return }
+        switch mode {
+        case .solid:
+            let srgb = BackgroundFillPalette.srgb(from: customBackgroundColor)
+            applyBackgroundTransition(
+                to: .solid(srgb),
+                fillMode: .solid,
+                sampledName: nil,
+                undoManager: undoManager,
+                actionName: "Switch Background to Solid"
+            )
+        case .gradient:
+            let spec = currentGradientSpec
+            applyBackgroundTransition(
+                to: .gradient(spec),
+                fillMode: .gradient,
+                sampledName: nil,
+                undoManager: undoManager,
+                actionName: "Switch Background to Gradient"
+            )
+        case .texture:
+            if let assetPath = lastSampledTextureAssetPath, assets[assetPath] != nil {
+                applyBackgroundTransition(
+                    to: .fullBleedImage(assetPath: assetPath),
+                    fillMode: .texture,
+                    sampledName: sampledTextureName,
+                    undoManager: undoManager,
+                    actionName: "Switch Background to Texture"
+                )
+            } else {
+                applyBackgroundTransition(
+                    to: .proceduralMaterial(lastTexturePreset),
+                    fillMode: .texture,
+                    sampledName: nil,
+                    undoManager: undoManager,
+                    actionName: "Switch Background to Texture"
+                )
+            }
+        }
     }
 
-    func applyCustomSolidColor(_ color: Color) {
-        customBackgroundColor = color
-        let resolved = color.resolve(in: EnvironmentValues())
-        let srgb = SRGBColor(
-            red: Double(resolved.red),
-            green: Double(resolved.green),
-            blue: Double(resolved.blue),
-            alpha: 1.0
+    func selectSolidSwatch(_ swatch: SolidSwatchPreset, undoManager: UndoManager? = nil) {
+        customBackgroundColor = swatch.color
+        applyBackgroundTransition(
+            to: .solid(swatch.srgb),
+            fillMode: .solid,
+            sampledName: nil,
+            undoManager: undoManager,
+            actionName: "Set Solid Background"
         )
-        project.background = .solid(srgb)
-        sampledTextureName = nil
+    }
+
+    func applyCustomSolidColor(_ color: Color, undoManager: UndoManager? = nil) {
+        customBackgroundColor = color
+        let srgb = BackgroundFillPalette.srgb(from: color)
+        applyBackgroundTransition(
+            to: .solid(srgb),
+            fillMode: .solid,
+            sampledName: nil,
+            undoManager: undoManager,
+            actionName: "Set Custom Solid Background"
+        )
+    }
+
+    func selectGradientSwatch(_ swatch: GradientSwatchPreset, undoManager: UndoManager? = nil) {
+        gradientStartColor = swatch.startColor
+        gradientEndColor = swatch.endColor
+        gradientDirection = swatch.direction
+        applyBackgroundTransition(
+            to: .gradient(swatch.spec),
+            fillMode: .gradient,
+            sampledName: nil,
+            undoManager: undoManager,
+            actionName: "Set Gradient Background"
+        )
+    }
+
+    func applyCustomGradient(
+        startColor: Color? = nil,
+        endColor: Color? = nil,
+        direction: GradientDirectionPreset? = nil,
+        undoManager: UndoManager? = nil
+    ) {
+        if let startColor { gradientStartColor = startColor }
+        if let endColor { gradientEndColor = endColor }
+        if let direction { gradientDirection = direction }
+        applyBackgroundTransition(
+            to: .gradient(currentGradientSpec),
+            fillMode: .gradient,
+            sampledName: nil,
+            undoManager: undoManager,
+            actionName: "Edit Gradient Background"
+        )
+    }
+
+    func selectPreset(_ preset: MaterialPresetID, undoManager: UndoManager? = nil) {
+        lastTexturePreset = preset
+        lastSampledTextureAssetPath = nil
+        applyBackgroundTransition(
+            to: .proceduralMaterial(preset),
+            fillMode: .texture,
+            sampledName: nil,
+            undoManager: undoManager,
+            actionName: "Set Background Texture"
+        )
+    }
+
+    var currentGradientSpec: GradientSpec {
+        GradientSpec(
+            startColor: BackgroundFillPalette.srgb(from: gradientStartColor),
+            endColor: BackgroundFillPalette.srgb(from: gradientEndColor),
+            angleDegrees: gradientDirection.angleDegrees,
+            kind: gradientDirection.kind
+        )
+    }
+
+    private func applyBackgroundTransition(
+        to newBackground: BackgroundSpec,
+        fillMode newMode: BackgroundFillMode,
+        sampledName newSampledName: String?,
+        undoManager: UndoManager?,
+        actionName: String
+    ) {
+        let previousBackground = project.background
+        let previousMode = backgroundFillMode
+        let previousSampledName = sampledTextureName
+
+        if let undoManager, (previousBackground != newBackground || previousMode != newMode) {
+            undoManager.registerUndo(withTarget: self) { target in
+                target.applyBackgroundTransition(
+                    to: previousBackground,
+                    fillMode: previousMode,
+                    sampledName: previousSampledName,
+                    undoManager: undoManager,
+                    actionName: actionName
+                )
+            }
+            undoManager.setActionName(actionName)
+        }
+
+        project.background = newBackground
+        backgroundFillMode = newMode
+        sampledTextureName = newSampledName
+        syncBackgroundEditorControls(with: newBackground)
         errorMessage = nil
         scheduleLiveRender()
     }
 
-    func sampleBackground(from url: URL) {
+    private func syncBackgroundEditorControls(with spec: BackgroundSpec) {
+        switch spec {
+        case .solid(let color):
+            customBackgroundColor = BackgroundFillPalette.color(from: color)
+        case .gradient(let grad):
+            gradientStartColor = BackgroundFillPalette.color(from: grad.startColor)
+            gradientEndColor = BackgroundFillPalette.color(from: grad.endColor)
+            gradientDirection = GradientDirectionPreset.matching(grad)
+        case .proceduralMaterial(let preset):
+            lastTexturePreset = preset
+        case .fullBleedImage(let assetPath):
+            lastSampledTextureAssetPath = assetPath
+        }
+    }
+
+    func sampleBackground(from url: URL, undoManager: UndoManager? = nil) {
         let accessed = url.startAccessingSecurityScopedResource()
         statusMessage = "Sampling background texture…"
         errorMessage = nil
@@ -517,10 +665,15 @@ final class StudioViewModel {
                 }.value
 
                 assets[result.assetName] = result.pngData
-                project.background = .fullBleedImage(assetPath: result.assetName)
-                sampledTextureName = result.displayName
+                lastSampledTextureAssetPath = result.assetName
+                applyBackgroundTransition(
+                    to: .fullBleedImage(assetPath: result.assetName),
+                    fillMode: .texture,
+                    sampledName: result.displayName,
+                    undoManager: undoManager,
+                    actionName: "Sample Background Texture"
+                )
                 statusMessage = "Sampled texture from \(result.displayName)"
-                scheduleLiveRender()
             } catch {
                 errorMessage = "Background sampling failed: \(error.localizedDescription)"
                 statusMessage = nil

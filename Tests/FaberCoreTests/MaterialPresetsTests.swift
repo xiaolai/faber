@@ -5,9 +5,9 @@ import Testing
 
 @Suite("MaterialPresets & IconProject Tests")
 struct MaterialPresetsTests {
-    @Test("All 5 starter material presets generate opaque 1024x1024 RGB backgrounds deterministically")
+    @Test("All 6 starter material presets generate opaque 1024x1024 RGB backgrounds deterministically")
     func allStarterPresetsGenerateOpaque1024() throws {
-        #expect(MaterialPresetID.allCases.count == 5)
+        #expect(MaterialPresetID.allCases.count == 6)
 
         for preset in MaterialPresetID.allCases {
             let image = try MaterialPresets.generateImage(preset: preset, canvasSize: 1024)
@@ -65,7 +65,41 @@ struct MaterialPresetsTests {
         #expect(issues.count >= 6)
     }
 
+    @Test("GradientSpec renders linear and radial gradients and decodes legacy JSON without kind")
+    func gradientLinearRadialAndLegacyDecode() throws {
+        let start = SRGBColor(red: 0.95, green: 0.20, blue: 0.20)
+        let end = SRGBColor(red: 0.10, green: 0.25, blue: 0.95)
+
+        let linearImage = try MaterialPresets.generateGradientImage(
+            spec: GradientSpec(startColor: start, endColor: end, angleDegrees: 0.0, kind: .linear),
+            canvasSize: 128
+        )
+        let topRGB = try pixelRGB(x: 64, y: 4, of: linearImage)
+        let bottomRGB = try pixelRGB(x: 64, y: 123, of: linearImage)
+        #expect(topRGB.r > topRGB.b)
+        #expect(bottomRGB.b > bottomRGB.r)
+
+        let radialImage = try MaterialPresets.generateGradientImage(
+            spec: GradientSpec(startColor: start, endColor: end, angleDegrees: 0.0, kind: .radial),
+            canvasSize: 128
+        )
+        let centerRGB = try pixelRGB(x: 64, y: 64, of: radialImage)
+        let cornerRGB = try pixelRGB(x: 2, y: 2, of: radialImage)
+        #expect(centerRGB.r > centerRGB.b)
+        #expect(cornerRGB.b > cornerRGB.r)
+
+        // Legacy JSON missing `kind` defaults cleanly to `.linear`.
+        let legacyJSON = #"{"startColor":{"red":1,"green":0,"blue":0,"alpha":1},"endColor":{"red":0,"green":0,"blue":1,"alpha":1},"angleDegrees":45}"#
+        let decoded = try JSONDecoder().decode(GradientSpec.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.kind == .linear)
+        #expect(decoded.angleDegrees == 45.0)
+    }
+
     private func centerPixelRGB(of image: CGImage) throws -> (r: Double, g: Double, b: Double) {
+        try pixelRGB(x: image.width / 2, y: image.height / 2, of: image)
+    }
+
+    private func pixelRGB(x: Int, y: Int, of image: CGImage) throws -> (r: Double, g: Double, b: Double) {
         let w = image.width
         let h = image.height
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -80,7 +114,7 @@ struct MaterialPresetsTests {
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ))
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let offset = ((h / 2) * w + (w / 2)) * 4
+        let offset = (y * w + x) * 4
         return (
             Double(pixels[offset]) / 255.0,
             Double(pixels[offset + 1]) / 255.0,

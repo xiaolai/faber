@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import FaberCore
+import SwiftUI
 import Testing
 @testable import FaberApp
 
@@ -329,6 +330,137 @@ struct StudioViewModelTests {
         // Craft audit report is populated cleanly.
         #expect(vm.craftAuditReport.inkCoverage16px >= 0.0)
         #expect(vm.craftAuditReport.strokeSurvival18px >= 0.0)
+    }
+
+    @Test("Background Fill Studio switches cleanly across Solid, Gradient, and Texture with curated palettes and undo")
+    @MainActor
+    func backgroundFillStudioModeSwitchingAndUndo() throws {
+        let undoManager = UndoManager()
+        undoManager.groupsByEvent = false
+        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+
+        #expect(BackgroundFillPalette.solidSwatches.count == 12)
+        #expect(BackgroundFillPalette.gradientSwatches.count == 12)
+        #expect(BackgroundFillPalette.textureSwatches.count == 3)
+        #expect(vm.backgroundFillMode == .solid)
+
+        // 1. Select a curated solid swatch (Cobalt)
+        let cobalt = try #require(BackgroundFillPalette.solidSwatches.first { $0.id == "cobalt" })
+        undoManager.beginUndoGrouping()
+        vm.selectSolidSwatch(cobalt, undoManager: undoManager)
+        undoManager.endUndoGrouping()
+        #expect(vm.backgroundFillMode == .solid)
+        #expect(vm.project.background == .solid(cobalt.srgb))
+        let solidBG = try #require(vm.backgroundOnlyPreviewImage)
+        let solidCenter = pixelRGB(x: solidBG.width / 2, y: solidBG.height / 2, in: solidBG)
+        #expect(solidCenter.b > solidCenter.r && solidCenter.b > 0.8)
+
+        // 2. Switch to Gradient mode & apply Sunset Coral
+        undoManager.beginUndoGrouping()
+        vm.setBackgroundFillMode(.gradient, undoManager: undoManager)
+        undoManager.endUndoGrouping()
+        #expect(vm.backgroundFillMode == .gradient)
+        if case .gradient = vm.project.background {
+            // Expected
+        } else {
+            Issue.record("Expected gradient background after switching to .gradient mode")
+        }
+
+        let sunset = try #require(BackgroundFillPalette.gradientSwatches.first { $0.id == "sunset-coral" })
+        undoManager.beginUndoGrouping()
+        vm.selectGradientSwatch(sunset, undoManager: undoManager)
+        undoManager.endUndoGrouping()
+        #expect(vm.project.background == .gradient(sunset.spec))
+
+        // 3. Switch to Texture mode & apply Brushed Titanium
+        undoManager.beginUndoGrouping()
+        vm.setBackgroundFillMode(.texture, undoManager: undoManager)
+        undoManager.endUndoGrouping()
+        #expect(vm.backgroundFillMode == .texture)
+        undoManager.beginUndoGrouping()
+        vm.selectPreset(.brushedTitanium, undoManager: undoManager)
+        undoManager.endUndoGrouping()
+        #expect(vm.project.background == .proceduralMaterial(.brushedTitanium))
+
+        // 4. Undo restores previous background step-by-step cleanly
+        #expect(undoManager.canUndo == true)
+        undoManager.undo()
+        #expect(vm.project.background == .proceduralMaterial(.editorialPaper))
+        undoManager.undo()
+        #expect(vm.backgroundFillMode == .gradient)
+        #expect(vm.project.background == .gradient(sunset.spec))
+
+        // 5. SidebarView renders cleanly across all 3 fill modes
+        for mode in BackgroundFillMode.allCases {
+            vm.setBackgroundFillMode(mode)
+            _ = SidebarView(viewModel: vm).body
+        }
+    }
+
+    @Test("Custom 2-stop Gradient renders distinct Vertical, Diagonal, and Radial backgrounds")
+    @MainActor
+    func customTwoStopGradientDirectionsRenderDistinctPixels() throws {
+        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let warmStart = Color(red: 0.96, green: 0.22, blue: 0.18)
+        let coolEnd = Color(red: 0.08, green: 0.28, blue: 0.94)
+
+        // Top -> Bottom linear gradient
+        vm.applyCustomGradient(startColor: warmStart, endColor: coolEnd, direction: .topToBottom)
+        #expect(vm.backgroundFillMode == .gradient)
+        #expect(vm.gradientDirection == .topToBottom)
+        let verticalBG = try #require(vm.backgroundOnlyPreviewImage)
+        let vTop = pixelRGB(x: verticalBG.width / 2, y: 8, in: verticalBG)
+        let vBottom = pixelRGB(x: verticalBG.width / 2, y: verticalBG.height - 9, in: verticalBG)
+        #expect(vTop.r > vTop.b, "Top of vertical gradient should match warm startColor")
+        #expect(vBottom.b > vBottom.r, "Bottom of vertical gradient should match cool endColor")
+
+        // Diagonal (top-left -> bottom-right)
+        vm.applyCustomGradient(direction: .diagonal)
+        #expect(vm.gradientDirection == .diagonal)
+        let diagBG = try #require(vm.backgroundOnlyPreviewImage)
+        let dTopLeft = pixelRGB(x: 8, y: 8, in: diagBG)
+        let dBottomRight = pixelRGB(x: diagBG.width - 9, y: diagBG.height - 9, in: diagBG)
+        #expect(dTopLeft.r > dTopLeft.b, "Top-left of diagonal gradient should match warm startColor")
+        #expect(dBottomRight.b > dBottomRight.r, "Bottom-right of diagonal gradient should match cool endColor")
+
+        // Radial (center -> edge)
+        vm.applyCustomGradient(direction: .radial)
+        #expect(vm.gradientDirection == .radial)
+        if case .gradient(let spec) = vm.project.background {
+            #expect(spec.kind == .radial)
+        } else {
+            Issue.record("Expected radial gradient spec")
+        }
+        let radialBG = try #require(vm.backgroundOnlyPreviewImage)
+        let rCenter = pixelRGB(x: radialBG.width / 2, y: radialBG.height / 2, in: radialBG)
+        let rCorner = pixelRGB(x: 4, y: 4, in: radialBG)
+        #expect(rCenter.r > rCenter.b, "Center of radial gradient should match warm startColor")
+        #expect(rCorner.b > rCorner.r, "Corner of radial gradient should match cool endColor")
+    }
+
+    private func pixelRGB(x: Int, y: Int, in image: CGImage) -> (r: Double, g: Double, b: Double) {
+        let width = image.width
+        let height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return (0, 0, 0)
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let offset = (y * width + x) * 4
+        return (
+            Double(pixels[offset]) / 255.0,
+            Double(pixels[offset + 1]) / 255.0,
+            Double(pixels[offset + 2]) / 255.0
+        )
     }
 
     private func alphaAt(x: Int, y: Int, in image: CGImage) -> UInt8 {

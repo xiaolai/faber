@@ -11,15 +11,15 @@ struct CenterStageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StageEnvironmentBar(viewModel: viewModel)
-                .padding(.top, StudioMetrics.trafficLightClearance)
-                .zIndex(1)
-
             stageBody
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .contentShape(Rectangle())
-                .scrollEdgeEffectStyle(.none, for: .top)
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    StageEnvironmentBar(viewModel: viewModel)
+                        .padding(.top, StudioMetrics.trafficLightClearance)
+                }
 
             statusFooter
         }

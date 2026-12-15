@@ -20,6 +20,10 @@ enum StudioMetrics {
     static let inspectorTopPadding: CGFloat = 16
     static let stageEnvironmentBarHeight: CGFloat = 36
     static let stageEnvironmentSeparatorOpacity: Double = 0.08
+    static let topChromeMaskHeight: CGFloat = 56
+    static let topChromeMaskOpacity: Double = 0.68
+    static let topChromeMaskSolidStop: Double = 0.58
+    static let topChromeTintOpacity: Double = 0.12
     static let footerHeight: CGFloat = 56
     static let inspectorScrollBottomPadding: CGFloat = 28
     static let sectionSpacing: CGFloat = 18
@@ -129,6 +133,14 @@ enum StudioMetrics {
 
     // MARK: - Swatches & Thumbnails
     static let presetSwatchSize: CGFloat = 22
+    static let fillSwatchGridColumns: Int = 6
+    static let fillTextureGridColumns: Int = 3
+    static let fillSwatchHeight: CGFloat = 24
+    static let fillTextureSwatchHeight: CGFloat = 28
+    static let fillSwatchSelectionRingWidth: CGFloat = 2
+    static let fillSwatchSelectionRingInset: CGFloat = -2
+    static let fillSwatchStrokeOpacity: Double = 0.16
+    static let fillSwatchInnerBorderWidth: CGFloat = 0.5
     static let layerThumbSize: CGFloat = 28
     static let controlIconWidth: CGFloat = 20
     static let statusDotSize: CGFloat = 8
