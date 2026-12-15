@@ -15,9 +15,11 @@ from .common import (
     find_placeholders,
     has_allow_comment,
     has_token_arithmetic,
+    is_test_file,
     line_at_offset,
     split_top_level_args,
     strip_c_comments,
+    strip_rust_cfg_test_blocks,
     try_fold_numeric_expr,
 )
 
@@ -204,16 +206,18 @@ def analyze_rust(path: Path, source: str) -> List[Finding]:
                 )
             )
 
-    # OPT-003: Placeholders
-    for line_no, lit in find_placeholders(code):
-        findings.append(
-            make_finding(
-                "OPT-003",
-                f"Forbidden placeholder string {lit} found in Rust GTK4 UI.",
-                path=file_str,
-                line=line_no,
-                snippet=lit,
+    # OPT-003: Placeholders (skip unit test files and #[cfg(test)] blocks; sanitizer checks skipped in find_placeholders)
+    if not is_test_file(path):
+        non_test_code = strip_rust_cfg_test_blocks(code)
+        for line_no, lit in find_placeholders(non_test_code):
+            findings.append(
+                make_finding(
+                    "OPT-003",
+                    f"Forbidden placeholder string {lit} found in Rust GTK4 UI.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=lit,
+                )
             )
-        )
 
     return findings

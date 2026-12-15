@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 PLACEHOLDER_PATTERNS = (
@@ -26,6 +27,104 @@ LAUNDERING_CONTAINER_RE = re.compile(
 )
 
 HEX_COLOR_RE = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b")
+
+GENERATED_HEADER_RE = re.compile(r"(?:AUTO-GENERATED|GENERATED\s+BY)", re.IGNORECASE)
+
+TEST_DIR_NAMES = frozenset({
+    "tests",
+    "test",
+    "__tests__",
+    "androidtest",
+    "uitests",
+})
+
+TEST_FILE_SUFFIXES = (
+    "tests.cs",
+    "test.cs",
+    "tests.swift",
+    "test.swift",
+    "_test.rs",
+    "_tests.rs",
+    "tests.kt",
+    "test.kt",
+    ".test.ts",
+    ".test.tsx",
+    ".spec.ts",
+    ".spec.tsx",
+)
+
+SANITIZER_CALL_BEFORE_RE = re.compile(
+    r"(?:"
+    r"===?|!==?"
+    r"|\b(?:equals|eq_ignore_ascii_case|contains|replace|strip_prefix|strip_suffix|"
+    r"starts_with|ends_with|startswith|endswith|indexof|trim_matches|matches|filter|"
+    r"assert_eq!?|assert_ne!?|debug_assert_eq!?|debug_assert_ne!?)\s*\([^()\n]*"
+    r")\s*$",
+    re.IGNORECASE,
+)
+
+SANITIZER_AFTER_RE = re.compile(
+    r"^\s*(?:===?|!==?|\.(?:equals|eq_ignore_ascii_case|contains|replace)\s*\()",
+    re.IGNORECASE,
+)
+
+
+def is_generated_token_file(path: Path, source: str) -> bool:
+    """Return True for generated design-token files (*.generated.xaml/.css or AUTO-GENERATED headers)."""
+    name_lower = path.name.lower()
+    if name_lower.endswith((".generated.xaml", ".generated.css")):
+        return True
+    if path.name in {"DSResources.xaml", "tokens.css", "gtk-tokens.css"} and "Generated" in path.parts:
+        return True
+    header = "\n".join(source.splitlines()[:10])
+    return bool(GENERATED_HEADER_RE.search(header))
+
+
+def is_test_file(path: Path) -> bool:
+    """Return True if path belongs to a unit/integration test project or test file."""
+    for part in path.parts[:-1]:
+        low = part.lower()
+        if low in TEST_DIR_NAMES or low.endswith((".tests", ".test")):
+            return True
+    name_lower = path.name.lower()
+    return name_lower.endswith(TEST_FILE_SUFFIXES)
+
+
+def strip_rust_cfg_test_blocks(code: str) -> str:
+    """Blank out Rust `#[cfg(test)]` modules/functions while preserving exact line numbers."""
+    cfg_re = re.compile(r"#\s*\[\s*cfg\s*\(\s*(?:test|all\s*\([^)]*\btest\b[^)]*\))\s*\)\s*\]")
+    out: List[str] = []
+    pos = 0
+    n = len(code)
+    while pos < n:
+        m = cfg_re.search(code, pos)
+        if not m:
+            out.append(code[pos:])
+            break
+        out.append(code[pos : m.start()])
+        # Find the opening '{' of the annotated item (skipping attributes/signatures, stopping on ';')
+        i = m.end()
+        brace_idx = -1
+        while i < n:
+            ch = code[i]
+            if ch == "{":
+                brace_idx = i
+                break
+            if ch == ";":
+                # e.g. `#[cfg(test)] mod tests;`
+                i += 1
+                break
+            i += 1
+        if brace_idx != -1:
+            _, close_idx = extract_brace_block(code, brace_idx)
+            span = code[m.start() : close_idx + 1]
+            out.append("\n" * span.count("\n"))
+            pos = close_idx + 1
+        else:
+            span = code[m.start() : i]
+            out.append("\n" * span.count("\n"))
+            pos = i
+    return "".join(out)
 
 
 @dataclass(frozen=True)
@@ -281,14 +380,22 @@ def has_token_arithmetic(expr: str, token_prefixes: Sequence[str]) -> bool:
 
 
 def find_placeholders(code: str) -> List[Tuple[int, str]]:
-    """Find forbidden placeholder strings inside string literals."""
+    """Find forbidden placeholder strings inside string literals, excluding sanitizer/equality checks."""
     hits: List[Tuple[int, str]] = []
     for m in re.finditer(r'(["\'])(?:\\.|(?!\1).)*\1', code):
         lit = m.group(0)
-        for pat in PLACEHOLDER_PATTERNS:
-            if pat.search(lit):
-                hits.append((line_at_offset(code, m.start()), lit))
-                break
+        if not any(pat.search(lit) for pat in PLACEHOLDER_PATTERNS):
+            continue
+        # Extract same-line context around the literal to skip explicit equality/sanitization checks
+        line_start = code.rfind("\n", 0, m.start()) + 1
+        line_end = code.find("\n", m.end())
+        if line_end == -1:
+            line_end = len(code)
+        before = code[line_start : m.start()]
+        after = code[m.end() : line_end]
+        if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
+            continue
+        hits.append((line_at_offset(code, m.start()), lit))
     return hits
 
 

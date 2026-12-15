@@ -268,10 +268,11 @@ struct FaberTokensTests {
         let gtkCSS = try #require(firstRun[.gtkcss]?.content)
         #expect(gtkCSS.contains("@define-color ds_color_text_primary #111318;"))
         #expect(gtkCSS.contains("@define-color ds_color_text_primary_dark "))
-        #expect(gtkCSS.contains("--ds-color-text-primary: @ds_color_text_primary;"))
-        #expect(gtkCSS.contains("--ds-space-md: 12px;"))
-        #expect(gtkCSS.contains("--ds-radius-outer: 20px;"))
-        #expect(gtkCSS.contains("@media (prefers-color-scheme: dark)"))
+        #expect(gtkCSS.contains(".ds-space-md { padding: 12px; }"))
+        #expect(gtkCSS.contains(".ds-radius-outer { border-radius: 20px; }"))
+        #expect(gtkCSS.contains("faber-gtk-token-manifest"))
+        #expect(!gtkCSS.contains(":root {"))
+        #expect(!gtkCSS.contains("@media (prefers-color-scheme: dark)"))
         #expect(firstRun[.arkts]?.content.contains("export const DSColors") == true)
 
         // Determinism check: 20 consecutive runs produce byte-identical outputs and SHA-256 digests
@@ -313,5 +314,56 @@ struct FaberTokensTests {
         let gtkCSS = emitter.emit(tokens: resolved, ecosystem: .gtkcss).content
         #expect(gtkCSS.contains("@define-color ds_color_surface_canvas #FAFAFC;"))
         #expect(gtkCSS.contains("@define-color ds_color_surface_canvas_dark #1E1E22;"))
+        #expect(!gtkCSS.contains(":root {"))
+    }
+
+    @Test("DTCGDocument gracefully skips auxiliary non-DTCG maps like harmonySemanticMap while still catching untyped DTCG tokens")
+    func skipsAuxiliaryNonDTCGMapsWhileRejectingUntypedDTCG() throws {
+        let jsonWithAuxMap = """
+        {
+          "space": {
+            "$type": "dimension",
+            "xxs": { "$value": "4px" },
+            "md": { "$value": "12px" }
+          },
+          "color": {
+            "$type": "color",
+            "primary": { "$value": "#3E4EB8" }
+          },
+          "harmonySemanticMap": {
+            "$description": "HarmonyOS NEXT system resource mappings",
+            "color": {
+              "alert": { "$value": "sys.color.alert" },
+              "brand": { "$value": "sys.color.brand" }
+            },
+            "space": {
+              "xs": { "$value": "{space.xxs}" },
+              "touchMin": { "$value": "48px" }
+            },
+            "symbol": {
+              "chat": { "$value": "sys.symbol.message" }
+            }
+          }
+        }
+        """
+        let doc = try DTCGDocument(jsonString: jsonWithAuxMap)
+        #expect(doc.skippedAuxiliaryGroups == ["harmonySemanticMap"])
+        let resolved = try doc.resolve()
+        #expect(resolved.tokens.count == 3)
+        #expect(resolved.color(at: "color.primary")?.hexString == "#3E4EB8")
+        #expect(resolved.dimension(at: "space.md") == DimensionValue(value: 12, unit: .px))
+
+        // Real untyped DTCG color group MUST still fail with missingType
+        let untypedColorJSON = """
+        {
+          "color": {
+            "primary": { "$value": "#3E4EB8" }
+          }
+        }
+        """
+        let badDoc = try DTCGDocument(jsonString: untypedColorJSON)
+        #expect(throws: DTCGError.missingType(token: "color.primary")) {
+            _ = try badDoc.resolve()
+        }
     }
 }

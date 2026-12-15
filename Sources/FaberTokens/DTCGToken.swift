@@ -252,6 +252,8 @@ private struct RawTokenEntry: Sendable {
 /// W3C Design Tokens Community Group (DTCG) 2025.10 document parser and cycle-safe `{alias}` resolver.
 public struct DTCGDocument: Sendable {
     private let rawTokens: [String: RawTokenEntry]
+    /// Non-DTCG auxiliary mapping groups (e.g. `harmonySemanticMap`) gracefully skipped during parsing.
+    public let skippedAuxiliaryGroups: [String]
 
     public var tokenPaths: [String] {
         rawTokens.keys.sorted()
@@ -269,8 +271,16 @@ public struct DTCGDocument: Sendable {
         }
         let rootNode = try JSONNode.fromAny(rootDict)
         var collected: [String: RawTokenEntry] = [:]
-        try Self.collectTokens(node: rootNode, prefix: [], inheritedType: nil, into: &collected)
+        var skipped: [String] = []
+        try Self.collectTokens(
+            node: rootNode,
+            prefix: [],
+            inheritedType: nil,
+            into: &collected,
+            skippedAuxiliaryGroups: &skipped
+        )
         self.rawTokens = collected
+        self.skippedAuxiliaryGroups = skipped.sorted()
     }
 
     public init(jsonString: String) throws {
@@ -298,7 +308,8 @@ public struct DTCGDocument: Sendable {
         node: JSONNode,
         prefix: [String],
         inheritedType: String?,
-        into collected: inout [String: RawTokenEntry]
+        into collected: inout [String: RawTokenEntry],
+        skippedAuxiliaryGroups: inout [String]
     ) throws {
         guard case .object(let dict) = node else { return }
 
@@ -330,13 +341,73 @@ public struct DTCGDocument: Sendable {
         for key in dict.keys.sorted() {
             if key.hasPrefix("$") { continue }
             guard let child = dict[key] else { continue }
+            if groupType == nil && isAuxiliaryNonDTCGGroup(key: key, node: child) {
+                skippedAuxiliaryGroups.append((prefix + [key]).joined(separator: "."))
+                continue
+            }
             try collectTokens(
                 node: child,
                 prefix: prefix + [key],
                 inheritedType: groupType,
-                into: &collected
+                into: &collected,
+                skippedAuxiliaryGroups: &skippedAuxiliaryGroups
             )
         }
+    }
+
+    /// Identifies non-DTCG auxiliary mapping blocks (such as `harmonySemanticMap`) that contain
+    /// no `$type` declarations anywhere in their subtree and should not fail DTCG validation.
+    private static func isAuxiliaryNonDTCGGroup(key: String, node: JSONNode) -> Bool {
+        guard case .object(let dict) = node, dict["$value"] == nil else {
+            return false
+        }
+        guard !subtreeHasExplicitType(node) else {
+            return false
+        }
+        let lower = key.lowercased()
+        if lower.hasSuffix("map")
+            || lower.hasSuffix("mapping")
+            || lower.hasSuffix("mappings")
+            || lower.hasSuffix("overrides")
+            || lower == "metadata"
+            || lower == "meta"
+        {
+            return true
+        }
+        return subtreeHasOnlyPlatformResourceValues(node)
+    }
+
+    private static func subtreeHasExplicitType(_ node: JSONNode) -> Bool {
+        guard case .object(let dict) = node else { return false }
+        if dict["$type"] != nil { return true }
+        for (k, child) in dict where !k.hasPrefix("$") {
+            if subtreeHasExplicitType(child) { return true }
+        }
+        return false
+    }
+
+    private static func subtreeHasOnlyPlatformResourceValues(_ node: JSONNode) -> Bool {
+        var foundNonAliasLeaf = false
+        func visit(_ current: JSONNode) -> Bool {
+            guard case .object(let dict) = current else { return true }
+            if let rawVal = dict["$value"] {
+                guard case .string(let s) = rawVal else { return false }
+                if extractAliasTarget(s) != nil {
+                    return true
+                }
+                foundNonAliasLeaf = true
+                return s.hasPrefix("sys.")
+                    || s.hasPrefix("$r(")
+                    || s.hasPrefix("@")
+                    || s.hasPrefix("res.")
+                    || s.hasPrefix("ohos.")
+            }
+            for (k, child) in dict where !k.hasPrefix("$") {
+                if !visit(child) { return false }
+            }
+            return true
+        }
+        return visit(node) && foundNonAliasLeaf
     }
 
     private static func extractExtensions(from node: JSONNode?) -> [String: String] {

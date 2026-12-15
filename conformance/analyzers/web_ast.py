@@ -13,6 +13,8 @@ from .common import (
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
+    is_generated_token_file,
+    is_test_file,
     line_at_offset,
     strip_c_comments,
     try_fold_numeric_expr,
@@ -79,24 +81,29 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
     if path.name in {"tokens.css", "gtk-tokens.css"} and "Generated" in path.parts:
         return findings
 
+    exempt_tok002 = is_generated_token_file(path, source)
     raw_lines = source.splitlines()
     code = _strip_css_comments(source)
+    is_gtk_css = bool(
+        re.search(r"@define-color\b|@(?:window|view|card|accent|success|warning|error)_[a-z_]+|alpha\s*\(\s*@", code)
+    )
 
-    # GTK4 @define-color with raw hex outside Generated/gtk-tokens.css
-    for m in re.finditer(r"@define-color\s+([A-Za-z0-9_-]+)\s+([^;]+);", code):
-        val = m.group(2).strip()
-        if HEX_COLOR_RE.search(val):
-            line_no = line_at_offset(code, m.start())
-            if not has_allow_comment(raw_lines, line_no, "raw-color"):
-                findings.append(
-                    make_finding(
-                        "TOK-002",
-                        f"Raw hex color in GTK @define-color '{m.group(1)} {val}' forbidden outside Generated/gtk-tokens.css.",
-                        path=file_str,
-                        line=line_no,
-                        snippet=m.group(0)[:100],
+    # GTK4 @define-color with raw hex outside generated token stylesheets
+    if not exempt_tok002:
+        for m in re.finditer(r"@define-color\s+([A-Za-z0-9_-]+)\s+([^;]+);", code):
+            val = m.group(2).strip()
+            if HEX_COLOR_RE.search(val):
+                line_no = line_at_offset(code, m.start())
+                if not has_allow_comment(raw_lines, line_no, "raw-color"):
+                    findings.append(
+                        make_finding(
+                            "TOK-002",
+                            f"Raw hex color in GTK @define-color '{m.group(1)} {val}' forbidden outside Generated/gtk-tokens.css.",
+                            path=file_str,
+                            line=line_no,
+                            snippet=m.group(0)[:100],
+                        )
                     )
-                )
 
     # Parse selector { declarations } blocks structurally
     i = 0
@@ -127,7 +134,8 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
             prop, val = decl_stripped.split(":", 1)
             prop = prop.strip().lower()
             val = val.strip()
-            line_no = line_at_offset(code, block_start_offset + decl_offset)
+            leading_ws = len(decl) - len(decl.lstrip())
+            line_no = line_at_offset(code, block_start_offset + decl_offset + leading_ws)
             decl_offset += len(decl) + 1
 
             # Skip custom property definitions inside :root
@@ -148,22 +156,31 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
                 continue
 
             # TOK-001: Raw px/rem/em/pt in layout properties outside var(--*)
-            if prop in CSS_LAYOUT_PROPS:
+            if prop in CSS_LAYOUT_PROPS and not exempt_tok002:
                 # Remove var(...) calls before checking for raw units
                 without_vars = re.sub(r"var\s*\([^)]*\)", "", val)
                 if re.search(r"(?<![A-Za-z0-9_-])(?:[1-9]\d*(?:\.\d+)?|0?\.\d+)(?:px|rem|em|pt)\b", without_vars):
-                    findings.append(
-                        make_finding(
-                            "TOK-001",
-                            f"Raw numeric CSS unit in '{prop}: {val}' violates zero-magic-number policy; use var(--*).",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{prop}: {val}",
+                    if not (
+                        has_allow_comment(raw_lines, line_no, "gtk4-14-css")
+                        or has_allow_comment(raw_lines, line_no, "raw-unit")
+                    ):
+                        remediation = (
+                            "use generated token classes, runtime var(--*) expansion (GTK 4.14), or native var(--*) (GTK 4.16+)."
+                            if is_gtk_css
+                            else "use var(--*)."
                         )
-                    )
+                        findings.append(
+                            make_finding(
+                                "TOK-001",
+                                f"Raw numeric CSS unit in '{prop}: {val}' violates zero-magic-number policy; {remediation}",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{prop}: {val}",
+                            )
+                        )
 
             # TOK-002: Raw hex colors
-            if HEX_COLOR_RE.search(val):
+            if not exempt_tok002 and HEX_COLOR_RE.search(val):
                 findings.append(
                     make_finding(
                         "TOK-002",
@@ -343,16 +360,17 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
                 )
             )
 
-    # OPT-003: Placeholder strings
-    for line_no, lit in find_placeholders(code):
-        findings.append(
-            make_finding(
-                "OPT-003",
-                f"Forbidden placeholder string {lit} found in Web UI.",
-                path=file_str,
-                line=line_no,
-                snippet=lit,
+    # OPT-003: Placeholder strings (skip unit test files)
+    if not is_test_file(path):
+        for line_no, lit in find_placeholders(code):
+            findings.append(
+                make_finding(
+                    "OPT-003",
+                    f"Forbidden placeholder string {lit} found in Web UI.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=lit,
+                )
             )
-        )
 
     return findings

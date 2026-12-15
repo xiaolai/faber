@@ -11,6 +11,7 @@ from .common import (
     HEX_COLOR_RE,
     find_placeholders,
     has_allow_comment,
+    is_test_file,
     line_at_offset,
     strip_c_comments,
 )
@@ -102,16 +103,17 @@ def analyze_csharp(path: Path, source: str) -> List[Finding]:
                 )
             )
 
-    # OPT-003: Placeholders
-    for line_no, lit in find_placeholders(code):
-        findings.append(
-            make_finding(
-                "OPT-003",
-                f"Forbidden placeholder string {lit} found in WinUI 3 C# UI.",
-                path=file_str,
-                line=line_no,
-                snippet=lit,
+    # OPT-003: Placeholders (skip unit test projects/files; sanitizer comparisons skipped in find_placeholders)
+    if not is_test_file(path):
+        for line_no, lit in find_placeholders(code):
+            findings.append(
+                make_finding(
+                    "OPT-003",
+                    f"Forbidden placeholder string {lit} found in WinUI 3 C# UI.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=lit,
+                )
             )
-        )
 
     return findings

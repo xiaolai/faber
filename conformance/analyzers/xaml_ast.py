@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
 from pathlib import Path
-from typing import List
+from typing import Dict, List, Tuple
 
 from ..rules import Finding, make_finding
-from .common import HEX_COLOR_RE, PLACEHOLDER_PATTERNS
+from .common import HEX_COLOR_RE, PLACEHOLDER_PATTERNS, is_generated_token_file
 
 XAML_NUMERIC_ATTRS = frozenset({
     "Margin",
@@ -73,6 +74,62 @@ def _is_raw_numeric_thickness(val: str) -> bool:
     return any(x != 0.0 for x in nums)
 
 
+def _parse_xaml_with_lines(source: str) -> Tuple[ET.Element, Dict[int, Tuple[int, int]], bytes]:
+    """Parse XAML via stdlib expat + ElementTree TreeBuilder, recording (line, byte_offset) per element."""
+    raw_bytes = source.encode("utf-8")
+    builder = ET.TreeBuilder()
+    elem_loc: Dict[int, Tuple[int, int]] = {}
+    parser = expat.ParserCreate(namespace_separator="}")
+
+    def _start(tag: str, attrs: Dict[str, str]) -> None:
+        line_no = parser.CurrentLineNumber
+        byte_idx = parser.CurrentByteIndex
+        elem = builder.start(tag, attrs)
+        elem_loc[id(elem)] = (line_no, byte_idx)
+
+    def _end(tag: str) -> None:
+        builder.end(tag)
+
+    def _data(data: str) -> None:
+        builder.data(data)
+
+    parser.StartElementHandler = _start
+    parser.EndElementHandler = _end
+    parser.CharacterDataHandler = _data
+    parser.Parse(raw_bytes, True)
+    root = builder.close()
+    if root is None:
+        raise expat.ExpatError("Empty XAML document")
+    return root, elem_loc, raw_bytes
+
+
+def _find_attr_line(raw_bytes: bytes, elem_byte_offset: int, elem_line: int, attr_name: str) -> int:
+    """Locate the exact 1-based line number of an attribute within an element's opening tag."""
+    if elem_byte_offset < 0 or elem_byte_offset >= len(raw_bytes):
+        return elem_line
+    # Scan to the closing '>' of the opening tag, respecting quoted attribute values
+    i = elem_byte_offset
+    n = len(raw_bytes)
+    quote = 0
+    while i < n:
+        b = raw_bytes[i]
+        if quote:
+            if b == quote:
+                quote = 0
+        else:
+            if b in (34, 39):  # '"' or "'"
+                quote = b
+            elif b == 62:  # '>'
+                break
+        i += 1
+    tag_slice = raw_bytes[elem_byte_offset : i + 1]
+    attr_re = re.compile(rb"(?:[\s:]|^)" + re.escape(attr_name.encode("utf-8")) + rb"\s*=")
+    m = attr_re.search(tag_slice)
+    if not m:
+        return elem_line
+    return elem_line + tag_slice[: m.start()].count(b"\n")
+
+
 def analyze_xaml(path: Path, source: str) -> List[Finding]:
     """Parse XAML with xml.etree.ElementTree (real XML AST) and enforce Tier 1 scar rules."""
     findings: List[Finding] = []
@@ -81,18 +138,23 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
     if path.name == "DSResources.xaml" and "Generated" in path.parts:
         return findings
 
+    exempt_tok002 = is_generated_token_file(path, source)
+
     try:
-        root = ET.fromstring(source)
-    except ET.ParseError as exc:
+        root, elem_loc, raw_bytes = _parse_xaml_with_lines(source)
+    except (expat.ExpatError, ET.ParseError) as exc:
+        err_line = getattr(exc, "lineno", 0) or 1
         findings.append(
             make_finding(
                 "TOK-001",
                 f"Fail-closed: malformed XAML could not be parsed by XML AST: {exc}",
                 path=file_str,
+                line=err_line,
             )
         )
         return findings
 
+    root_line, _ = elem_loc.get(id(root), (1, 0))
     root_tag = _local_tag(root.tag)
     if root_tag == "Window":
         has_native_backdrop = any(
@@ -105,35 +167,41 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                     "SDK-001",
                     "WinUI 3 <Window> is missing native <MicaBackdrop /> or <DesktopAcrylicBackdrop /> (add 'faber-allow: custom-backdrop' only if justified).",
                     path=file_str,
+                    line=root_line,
                     snippet="<Window>",
                 )
             )
         # Reject WebView2 as root/primary window shell (sidecars only, Decision #197)
-        direct_non_backdrop_tags = [
-            _local_tag(child.tag)
+        direct_non_backdrop = [
+            child
             for child in list(root)
             if _local_tag(child.tag) not in {"Window.SystemBackdrop", "SystemBackdrop"}
         ]
-        if any(t == "WebView2" for t in direct_non_backdrop_tags) and "faber-allow: sidecar-webview" not in source:
+        webview_child = next((c for c in direct_non_backdrop if _local_tag(c.tag) == "WebView2"), None)
+        if webview_child is not None and "faber-allow: sidecar-webview" not in source:
+            wv_line, _ = elem_loc.get(id(webview_child), (root_line, 0))
             findings.append(
                 make_finding(
                     "SDK-004",
                     "<WebView2> cannot be used as the root <Window> shell in pure-native WinUI 3 apps (Decision #197; sidecar panes only).",
                     path=file_str,
+                    line=wv_line,
                     snippet="<WebView2>",
                 )
             )
 
     for elem in root.iter():
         tag = _local_tag(elem.tag)
+        elem_line, elem_byte_offset = elem_loc.get(id(elem), (1, 0))
 
-        # TOK-002: Raw <Color>#RRGGBB</Color> outside Generated/DSResources.xaml
-        if tag == "Color" and elem.text and HEX_COLOR_RE.search(elem.text.strip()):
+        # TOK-002: Raw <Color>#RRGGBB</Color> outside generated token dictionaries
+        if not exempt_tok002 and tag == "Color" and elem.text and HEX_COLOR_RE.search(elem.text.strip()):
             findings.append(
                 make_finding(
                     "TOK-002",
                     f"Raw hex <Color>{elem.text.strip()}</Color> forbidden outside Generated/DSResources.xaml.",
                     path=file_str,
+                    line=elem_line,
                     snippet=f"<Color>{elem.text.strip()}</Color>",
                 )
             )
@@ -146,6 +214,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                         "TOK-003",
                         f"Stray XAML separator <{tag}/> forbidden without 'faber-allow: semantic-separator'.",
                         path=file_str,
+                        line=elem_line,
                         snippet=f"<{tag}/>",
                     )
                 )
@@ -157,6 +226,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
 
         for attr_key, attr_val in elem.attrib.items():
             attr_name = _local_tag(attr_key)
+            attr_line = _find_attr_line(raw_bytes, elem_byte_offset, elem_line, attr_name)
 
             if attr_name in {"Icon", "Glyph"}:
                 has_icon = True
@@ -172,6 +242,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                         "TOK-001",
                         f"Raw numeric XAML attribute {attr_name}=\"{attr_val}\" on <{tag}>; use {{StaticResource DS...}}.",
                         path=file_str,
+                        line=attr_line,
                         snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                     )
                 )
@@ -183,6 +254,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                         "SDK-001",
                         f"Legacy WPF frameless chrome {attr_name}=\"{attr_val}\" forbidden on WinUI 3; use ExtendsContentIntoTitleBar + TitleBar.",
                         path=file_str,
+                        line=attr_line,
                         snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                     )
                 )
@@ -192,6 +264,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                         "SDK-001",
                         f"Fake macOS traffic light control '{attr_val}' forbidden on Windows 11 (respect native Snap Layouts caption buttons).",
                         path=file_str,
+                        line=attr_line,
                         snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                     )
                 )
@@ -205,15 +278,17 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                             "SDK-001",
                             f"Fake macOS traffic light color {attr_name}=\"{attr_val}\" forbidden on Windows 11.",
                             path=file_str,
+                            line=attr_line,
                             snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                         )
                     )
-                else:
+                elif not exempt_tok002:
                     findings.append(
                         make_finding(
                             "TOK-002",
                             f"Raw hex color {attr_name}=\"{attr_val}\" on <{tag}>; use {{ThemeResource ...}} or DSResources.",
                             path=file_str,
+                            line=attr_line,
                             snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                         )
                     )
@@ -227,6 +302,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                                 "OPT-003",
                                 f"Forbidden placeholder string {attr_name}=\"{attr_val}\" on <{tag}>.",
                                 path=file_str,
+                                line=attr_line,
                                 snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                             )
                         )
@@ -239,6 +315,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                     "TOK-004",
                     f"Icon-only <{tag}> is missing AutomationProperties.Name.",
                     path=file_str,
+                    line=elem_line,
                     snippet=f"<{tag} .../>",
                 )
             )
