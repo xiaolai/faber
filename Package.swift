@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .library(name: "FaberSpecRegistry", targets: ["FaberSpecRegistry"]),
         .library(name: "FaberTokens", targets: ["FaberTokens"]),
+        .library(name: "FaberUICompiler", targets: ["FaberUICompiler"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
         .executable(name: "FaberApp", targets: ["FaberApp"]),
@@ -22,6 +23,11 @@ let package = Package(
             name: "FaberTokens",
             dependencies: ["FaberSpecRegistry"],
             path: "Sources/FaberTokens"
+        ),
+        .target(
+            name: "FaberUICompiler",
+            dependencies: ["FaberSpecRegistry", "FaberTokens"],
+            path: "Sources/FaberUICompiler"
         ),
         .target(
             name: "FaberCore",
@@ -50,6 +56,11 @@ let package = Package(
             name: "FaberTokensTests",
             dependencies: ["FaberTokens", "FaberSpecRegistry"],
             path: "Tests/FaberTokensTests"
+        ),
+        .testTarget(
+            name: "FaberUICompilerTests",
+            dependencies: ["FaberUICompiler", "FaberTokens", "FaberSpecRegistry"],
+            path: "Tests/FaberUICompilerTests"
         ),
         .testTarget(
             name: "FaberCoreTests",
