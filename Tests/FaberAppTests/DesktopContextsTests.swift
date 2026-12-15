@@ -115,6 +115,20 @@ struct DesktopContextsTests {
         let visibleDockSize = StudioMetrics.dockTileFrameSize * StudioMetrics.canvasSquircleBoxRatio
         #expect(abs(visibleDockSize - StudioMetrics.dockIconSize) < 0.001)
 
+        // Verify OS-native bare-subject defaults on Windows, Linux, and Web Favicon vs Containerized on Apple/Android/HarmonyOS
+        #expect(vm.usesBackgroundPlate(for: .windows) == false)
+        #expect(vm.usesBackgroundPlate(for: .linux) == false)
+        #expect(vm.usesBackgroundPlate(for: .web) == false)
+        #expect(vm.usesBackgroundPlate(for: .apple) == true)
+        #expect(vm.usesBackgroundPlate(for: .android) == true)
+        #expect(vm.usesBackgroundPlate(for: .harmony) == true)
+        #expect(vm.freeformDesktopPreviewImage != nil)
+
+        vm.setBackgroundStyle(.platedBackground, for: .windows)
+        #expect(vm.usesBackgroundPlate(for: .windows) == true)
+        vm.setBackgroundStyle(.osDefault, for: .windows)
+        #expect(vm.usesBackgroundPlate(for: .windows) == false)
+
         // Verify designer-grade desktop chrome proportions.
         #expect(DesktopContextMetrics.desktopViewportMaxWidth == 780)
         #expect(DesktopContextMetrics.desktopViewportHeight == 464)
@@ -126,5 +140,34 @@ struct DesktopContextsTests {
         #expect(DesktopContextMetrics.gnomeTopBarHeight == 28)
         #expect(DesktopContextMetrics.gnomeDashIconSize == 48)
         #expect(StudioMetrics.trayPreview22Size == 22)
+    }
+
+    @Test("StudioViewModel debounced session autosave writes valid faber.json and Assets/ to session directory")
+    @MainActor
+    func sessionAutosaveWritesProjectAndAssets() async throws {
+        let tempSession = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-session-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempSession) }
+
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: true,
+            sessionAutosaveDebounceNanoseconds: 20_000_000,
+            sessionDirectoryURL: tempSession
+        ) { _ in }
+        vm.project.name = "Mochie"
+        vm.setBackgroundStyle(.platedBackground, for: .windows)
+
+        let jsonURL = tempSession.appendingPathComponent("faber.json")
+        for _ in 0..<40 {
+            if FileManager.default.fileExists(atPath: jsonURL.path) { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(FileManager.default.fileExists(atPath: jsonURL.path))
+        let data = try Data(contentsOf: jsonURL)
+        let decoded = try JSONDecoder().decode(IconProject.self, from: data)
+        #expect(decoded.name == "Mochie")
+        #expect(decoded.platformBackgroundStyles[.windows] == .platedBackground)
+        #expect(decoded.validate().isEmpty)
     }
 }

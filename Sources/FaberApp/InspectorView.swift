@@ -13,6 +13,7 @@ struct InspectorView: View {
                     projectSection
                     layerTransformSection
                     materialSection
+                    platformBackgroundSection
                     trayInspectorSection
                     craftAuditSection
                 }
@@ -52,7 +53,10 @@ struct InspectorView: View {
                     "App Name",
                     text: Binding(
                         get: { viewModel.project.name },
-                        set: { viewModel.project.name = $0 }
+                        set: {
+                            viewModel.project.name = $0
+                            viewModel.scheduleSessionAutosave()
+                        }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
@@ -66,7 +70,10 @@ struct InspectorView: View {
                     "Bundle ID",
                     text: Binding(
                         get: { viewModel.project.bundleIdentifier ?? "" },
-                        set: { viewModel.project.bundleIdentifier = $0.isEmpty ? nil : $0 }
+                        set: {
+                            viewModel.project.bundleIdentifier = $0.isEmpty ? nil : $0
+                            viewModel.scheduleSessionAutosave()
+                        }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
@@ -242,6 +249,52 @@ struct InspectorView: View {
         }
     }
 
+    // MARK: - Platform Framing Section
+
+    private var platformBackgroundSection: some View {
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+            sectionHeader("OS Framing")
+
+            platformBackgroundRow(title: "Windows 11", target: .windows)
+            platformBackgroundRow(title: "Linux", target: .linux)
+            platformBackgroundRow(title: "Web Favicon", target: .web)
+
+            Text("One subject drives every OS automatically: Bare Subject on Windows, Linux, Web Favicon & Tray; Containerized on Apple, Android, HarmonyOS & PWA Maskable.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func platformBackgroundRow(title: String, target: PlatformTarget) -> some View {
+        let currentStyle = viewModel.backgroundStyle(for: target)
+        let effectiveLabel = viewModel.usesBackgroundPlate(for: target) ? "Containerized" : "Bare Subject"
+        let defaultLabel = target.defaultUsesBackgroundPlate ? "Containerized" : "Bare Subject"
+        return HStack(spacing: StudioMetrics.spaceSM) {
+            Text(title)
+                .font(.callout)
+            Spacer(minLength: StudioMetrics.spaceXS)
+            Picker(
+                title,
+                selection: Binding(
+                    get: { currentStyle },
+                    set: { viewModel.setBackgroundStyle($0, for: target) }
+                )
+            ) {
+                Text("Auto (\(defaultLabel))")
+                    .tag(PlatformBackgroundStyle.osDefault)
+                Text("Bare Subject")
+                    .tag(PlatformBackgroundStyle.freeformTransparent)
+                Text("Containerized")
+                    .tag(PlatformBackgroundStyle.platedBackground)
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            .help("\(title): currently \(effectiveLabel)")
+        }
+    }
+
     // MARK: - Tray / Menu Bar Section
 
     private var trayInspectorSection: some View {
@@ -346,6 +399,28 @@ struct InspectorView: View {
             )
 
             if traySpec.renderingMode == .templateMonochrome {
+                HStack(spacing: StudioMetrics.spaceSM) {
+                    Text("Template Style")
+                        .font(.callout)
+                    Spacer(minLength: StudioMetrics.spaceXS)
+                    Picker(
+                        "Template Style",
+                        selection: Binding(
+                            get: { traySpec.templateStyle },
+                            set: { style in
+                                viewModel.updateTraySpec { $0.templateStyle = style }
+                            }
+                        )
+                    ) {
+                        ForEach(TrayTemplateStyle.allCases, id: \.self) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
                 sliderRow(
                     title: "Alpha Threshold",
                     valueLabel: "\(Int((traySpec.alphaThreshold * 100).rounded()))%",

@@ -294,7 +294,7 @@ public struct FaberSpecRegistry: Sendable {
             appearanceVariants: ["unplated-light", "unplated-dark", "plated"],
             packagingFormats: [".ico", "MSIX-Square44x44Logo", "MSIX-StoreLogo"],
             safeZonePercentage: 87.5,
-            opticalKeylineNotes: "Provide multi-size .ico plus MSIX unplated light/dark assets and plated Store tile."
+            opticalKeylineNotes: "Default app.ico and MSIX unplated light/dark assets to a freeform transparent-background foreground subject (87.5% optical fill); reserve plated square backgrounds strictly for explicit overrides or legacy tiles."
         )
 
         // 5. Linux Freedesktop Hicolor + GNOME HIG
@@ -324,7 +324,7 @@ public struct FaberSpecRegistry: Sendable {
             appearanceVariants: ["default", "symbolic"],
             packagingFormats: ["hicolor-PNG", "scalable-SVG", "symbolic-SVG"],
             safeZonePercentage: 87.5,
-            opticalKeylineNotes: "Align crisp strokes to integer pixel grid at 16–48px; ship scalable SVG alongside hicolor PNGs."
+            opticalKeylineNotes: "Default hicolor PNGs (16–512px) to a freeform transparent-background foreground subject inside the GNOME 128px optical grid (8px margin); align crisp strokes at 16–48px and ship symbolic SVG."
         )
 
         // 6. HarmonyOS NEXT API 12+

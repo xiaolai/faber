@@ -113,6 +113,8 @@ public struct IconExportSource: @unchecked Sendable {
     public var trayIcon: CGImage?
     /// Tray/menu-bar rendering configuration.
     public var traySpec: TrayIconSpec
+    /// Per-platform background plate overrides (defaults to empty = official OS HIG per platform).
+    public var platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle]
 
     public init(
         appName: String,
@@ -124,7 +126,8 @@ public struct IconExportSource: @unchecked Sendable {
         themeColorHex: String = "#FFFFFF",
         backgroundColorHex: String = "#FFFFFF",
         trayIcon: CGImage? = nil,
-        traySpec: TrayIconSpec = .default
+        traySpec: TrayIconSpec = .default,
+        platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle] = [:]
     ) {
         self.appName = appName
         self.appId = appId
@@ -136,6 +139,7 @@ public struct IconExportSource: @unchecked Sendable {
         self.backgroundColorHex = backgroundColorHex
         self.trayIcon = trayIcon
         self.traySpec = traySpec
+        self.platformBackgroundStyles = platformBackgroundStyles
     }
 
     /// Resolves an `IconProject` (and optional pre-validated `assets` map or `Assets/` directory) into an `IconExportSource`.
@@ -238,8 +242,22 @@ public struct IconExportSource: @unchecked Sendable {
             themeColorHex: bgHex,
             backgroundColorHex: bgHex,
             trayIcon: resolvedTraySource,
-            traySpec: project.trayIcon
+            traySpec: project.trayIcon,
+            platformBackgroundStyles: project.platformBackgroundStyles
         )
+    }
+
+    /// Resolves whether `target` should bake an opaque background plate (`true`) or render as a
+    /// freeform transparent-background foreground subject (`false`).
+    public func usesBackgroundPlate(for target: PlatformTarget) -> Bool {
+        switch platformBackgroundStyles[target] ?? .osDefault {
+        case .osDefault:
+            return target.defaultUsesBackgroundPlate
+        case .freeformTransparent:
+            return false
+        case .platedBackground:
+            return true
+        }
     }
 
     /// Produces a flattened opaque square `CGImage` at the requested pixel dimension.
@@ -334,7 +352,7 @@ public struct IconExportSource: @unchecked Sendable {
     /// and `_altform-lightunplated` taskbar icons) preserving full color while eliminating excess padding.
     public func resolvedUnplatedImage(
         size: Int,
-        scale: Double = 0.86
+        scale: Double = 0.88
     ) throws -> CGImage {
         var spec = traySpec
         spec.renderingMode = .fullColor
@@ -345,6 +363,20 @@ public struct IconExportSource: @unchecked Sendable {
             spec: spec,
             size: size
         )
+    }
+
+    /// Renders a freeform transparent-background foreground subject icon for OSes whose guidelines
+    /// prefer unplated silhouettes (Windows 11 Fluent 2 `app.ico` / MSIX, Linux GNOME Adwaita / Freedesktop `hicolor`).
+    /// Falls back to `flattenedImage(size:)` only when the foreground layer contains zero visible ink.
+    public func resolvedFreeformImage(
+        size: Int,
+        scale: Double = 0.88
+    ) throws -> CGImage {
+        let ink = OpticalInkMetrics.measure(foreground)
+        guard !ink.isEmpty else {
+            return try flattenedImage(size: size)
+        }
+        return try resolvedUnplatedImage(size: size, scale: scale)
     }
 }
 

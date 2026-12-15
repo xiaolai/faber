@@ -22,9 +22,15 @@ public enum LinuxFreedesktopCompiler {
         var generatedFiles: [String] = []
         var totalBytes = 0
 
+        let usePlate = source.usesBackgroundPlate(for: .linux)
+
+        // GNOME Adwaita / Freedesktop hicolor icons default to freeform transparent-background subjects
+        // (matching GNOME HIG 128px grid with 8px margin -> 87.5% optical fill).
         for size in sizes {
             let relativePath = "hicolor/\(size)x\(size)/apps/\(safeAppId).png"
-            let image = try source.flattenedImage(size: size)
+            let image = usePlate
+                ? try source.flattenedImage(size: size)
+                : try source.resolvedFreeformImage(size: size, scale: 0.88)
             let pngData = try CrossPlatformImageCodec.encodePNG(image)
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: pngData,

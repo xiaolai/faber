@@ -612,14 +612,23 @@ struct WebContextView: View {
     @ViewBuilder
     private func faviconImage(size: CGFloat, pixelated: Bool, showBadge: Bool = false) -> some View {
         let dotSize = max(5, size * 0.30)
+        let usePlate = viewModel.usesBackgroundPlate(for: .web)
         ZStack(alignment: .topTrailing) {
             if let cgImage = viewModel.favicon16PreviewImage ?? viewModel.fullBleedPreviewImage {
-                Image(decorative: cgImage, scale: 1.0)
-                    .resizable()
-                    .interpolation(pixelated ? .none : .high)
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.browserFaviconRadius, style: .continuous))
+                if usePlate {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(pixelated ? .none : .high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: size, height: size)
+                        .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.browserFaviconRadius, style: .continuous))
+                } else {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(pixelated ? .none : .high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: size, height: size)
+                }
             } else {
                 RoundedRectangle(cornerRadius: MobileWebMetrics.browserFaviconRadius, style: .continuous)
                     .fill(.quaternary)

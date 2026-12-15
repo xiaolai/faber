@@ -249,6 +249,52 @@ struct TrayIconCompilerTests {
         #expect(contents.contains("20x20"))
     }
 
+    @Test("TrayTemplateStyle.detailCutout punches out high-contrast interior features (e.g. eyes on a filled dome) while .silhouette stays solid")
+    func detailCutoutPreservesInteriorFeatures() throws {
+        // Draw a light sage-green circle (body) with a dark charcoal horizontal bar (eye) in the center.
+        let size = 128
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let ctx = try #require(
+            CGContext(
+                data: nil,
+                width: size,
+                height: size,
+                bitsPerComponent: 8,
+                bytesPerRow: size * 4,
+                space: cs,
+                bitmapInfo: bitmapInfo
+            )
+        )
+        ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
+        // Sage-green filled body
+        ctx.setFillColor(red: 0.56, green: 0.69, blue: 0.57, alpha: 1.0)
+        ctx.fillEllipse(in: CGRect(x: 16, y: 16, width: 96, height: 96))
+        // Dark interior feature (eye) right in the center
+        ctx.setFillColor(red: 0.10, green: 0.12, blue: 0.11, alpha: 1.0)
+        ctx.fill(CGRect(x: 48, y: 56, width: 32, height: 16))
+        let domeWithEyes = try #require(ctx.makeImage())
+
+        // Default `.detailCutout` punches out the dark center feature so alpha drops to 0 there,
+        // while keeping the surrounding dome body opaque!
+        let detailSpec = TrayIconSpec(renderingMode: .templateMonochrome, templateStyle: .detailCutout)
+        let cutout36 = try TrayIconRenderer.renderTrayImage(from: domeWithEyes, spec: detailSpec, size: 36, tintColor: TrayIconRenderer.blackTint)
+        let centerCutout = try pixelRGBA(in: cutout36, x: 18, y: 18)
+        let bodyPixel = try pixelRGBA(in: cutout36, x: 18, y: 8)
+        #expect(centerCutout.a < 32, "Expected interior high-contrast eye feature to be punched out in .detailCutout mode")
+        #expect(bodyPixel.a == 255, "Expected dome body to remain opaque in .detailCutout mode")
+
+        // `.silhouette` keeps the center completely solid
+        let silhouetteSpec = TrayIconSpec(renderingMode: .templateMonochrome, templateStyle: .silhouette)
+        let solid36 = try TrayIconRenderer.renderTrayImage(from: domeWithEyes, spec: silhouetteSpec, size: 36, tintColor: TrayIconRenderer.blackTint)
+        #expect(try pixelRGBA(in: solid36, x: 18, y: 18).a == 255)
+
+        // `.contour` produces transparent interior body with opaque outer edge
+        let contourSpec = TrayIconSpec(renderingMode: .templateMonochrome, templateStyle: .contour)
+        let contour36 = try TrayIconRenderer.renderTrayImage(from: domeWithEyes, spec: contourSpec, size: 36, tintColor: TrayIconRenderer.blackTint)
+        #expect(contour36.width == 36 && contour36.height == 36)
+    }
+
     // MARK: - Helpers
 
     private func makeColoredGlyphPNG(size: Int, r: CGFloat, g: CGFloat, b: CGFloat) throws -> Data {

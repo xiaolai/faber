@@ -106,11 +106,14 @@ struct CrossPlatformCompilersTests {
         // + 3 MSIX tiles + 5 plated + 5 unplated + 5 lightunplated + 5 BadgeLogo = 30 files
         #expect(report.generatedFiles.count == 30)
 
-        // Inspect app.ico binary format
+        // Inspect app.ico binary format (default Windows 11 Fluent 2: freeform transparent foreground!)
         let icoData = try Data(contentsOf: dir.appendingPathComponent("app.ico"))
         let parsedFrames = try parseICO(icoData)
         #expect(parsedFrames.map(\.width) == [16, 24, 32, 48, 64, 128, 256])
         #expect(parsedFrames.map(\.height) == [16, 24, 32, 48, 64, 128, 256])
+        let ico256 = try LayerNormalizer.cgImage(from: try #require(parsedFrames.last?.pngData))
+        #expect(try pixelRGBA(in: ico256, x: 0, y: 0).a == 0)
+        #expect(try pixelRGBA(in: ico256, x: 128, y: 128).a == 255)
 
         // Inspect tray.ico, tray-light.ico, and tray-dark.ico binary formats (16, 24, 32) + tray-{size}.png
         for icoName in ["tray.ico", "tray-light.ico", "tray-dark.ico"] {
@@ -177,6 +180,10 @@ struct CrossPlatformCompilersTests {
             let iconURL = dir.appendingPathComponent("hicolor/\(size)x\(size)/apps/com.lixiaolai.faber.png")
             try expectPNGDimensions(at: iconURL, width: size, height: size)
         }
+        // Default GNOME Adwaita / Freedesktop hicolor icon must be freeform transparent foreground (no forced plate)
+        let hicolor256 = try decodePNG(at: dir.appendingPathComponent("hicolor/256x256/apps/com.lixiaolai.faber.png"))
+        #expect(try pixelRGBA(in: hicolor256, x: 0, y: 0).a == 0)
+        #expect(try pixelRGBA(in: hicolor256, x: 128, y: 128).a == 255)
 
         // Verify symbolic & attention-symbolic status PNGs across 16/22/24/32/44px + scalable SVG
         for size in [16, 22, 24, 32, 44] {
@@ -294,6 +301,12 @@ struct CrossPlatformCompilersTests {
         // Exact PNG dimensions
         try expectPNGDimensions(at: dir.appendingPathComponent("favicon-16x16.png"), width: 16, height: 16)
         try expectPNGDimensions(at: dir.appendingPathComponent("favicon-32x32.png"), width: 32, height: 32)
+        // Standard Web favicon defaults to bare transparent subject while apple-touch-icon & maskable stay full-bleed opaque
+        let fav32 = try decodePNG(at: dir.appendingPathComponent("favicon-32x32.png"))
+        #expect(try pixelRGBA(in: fav32, x: 0, y: 0).a == 0)
+        #expect(try pixelRGBA(in: fav32, x: 16, y: 16).a == 255)
+        let touch180 = try decodePNG(at: dir.appendingPathComponent("apple-touch-icon.png"))
+        #expect(try pixelRGBA(in: touch180, x: 2, y: 2).a == 255)
         try expectPNGDimensions(at: dir.appendingPathComponent("apple-touch-icon.png"), width: 180, height: 180)
         try expectPNGDimensions(at: dir.appendingPathComponent("icon-192.png"), width: 192, height: 192)
         try expectPNGDimensions(at: dir.appendingPathComponent("icon-512.png"), width: 512, height: 512)
@@ -365,6 +378,42 @@ struct CrossPlatformCompilersTests {
         }
     }
 
+    @Test("Per-platform platedBackground override restores opaque corners on Windows & Linux and triggers OpticalCraftAuditor warning")
+    func perPlatformPlatedOverrideAndCraftAudit() throws {
+        let dir = try makeTempDirectory(prefix: "plated-override")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var platedSource = try makeTestSource()
+        platedSource.platformBackgroundStyles[.windows] = .platedBackground
+        platedSource.platformBackgroundStyles[.linux] = .platedBackground
+
+        let winDir = dir.appendingPathComponent("windows", isDirectory: true)
+        _ = try CrossPlatformExporter.export(target: .windows, source: platedSource, outputDirectory: winDir)
+        let winICO = try Data(contentsOf: winDir.appendingPathComponent("app.ico"))
+        let winFrames = try parseICO(winICO)
+        let win256 = try LayerNormalizer.cgImage(from: try #require(winFrames.last?.pngData))
+        #expect(try pixelRGBA(in: win256, x: 0, y: 0).a == 255)
+
+        let linuxDir = dir.appendingPathComponent("linux", isDirectory: true)
+        _ = try CrossPlatformExporter.export(target: .linux, source: platedSource, outputDirectory: linuxDir)
+        let linux256 = try decodePNG(at: linuxDir.appendingPathComponent("hicolor/256x256/apps/\(platedSource.appId).png"))
+        #expect(try pixelRGBA(in: linux256, x: 0, y: 0).a == 255)
+
+        // OpticalCraftAuditor: default OS-native freeform passes cleanly; forced plate on Windows/Linux warns.
+        let fgData = try CrossPlatformImageCodec.encodePNG(try makeTestForegroundImage(size: 256))
+        let defaultProject = IconProject(
+            name: "OS Default",
+            foregroundLayers: [ForegroundLayer(name: "Mark", assetPath: "fg.png", scale: 0.78)]
+        )
+        let defaultReport = OpticalCraftAuditor.audit(project: defaultProject, assets: ["fg.png": fgData])
+        #expect(!defaultReport.warnings.contains { $0.checkID == .desktopPlateBakedOnFreeformOS })
+
+        var platedProject = defaultProject
+        platedProject.platformBackgroundStyles[.windows] = .platedBackground
+        let platedReport = OpticalCraftAuditor.audit(project: platedProject, assets: ["fg.png": fgData])
+        #expect(platedReport.warnings.contains { $0.checkID == .desktopPlateBakedOnFreeformOS })
+    }
+
     @Test("ICO encoder rejects empty frames and oversized >256px frames")
     func icoEncoderValidationErrors() throws {
         #expect(throws: CrossPlatformExporterError.emptyICOFrames) {
@@ -383,6 +432,7 @@ struct CrossPlatformCompilersTests {
         let width: Int
         let height: Int
         let payloadSize: Int
+        let pngData: Data
     }
 
     private func parseICO(_ data: Data) throws -> [ParsedICOFrame] {
@@ -419,7 +469,7 @@ struct CrossPlatformCompilersTests {
             #expect(Int(dims.width) == expectedW)
             #expect(Int(dims.height) == expectedH)
 
-            frames.append(ParsedICOFrame(width: expectedW, height: expectedH, payloadSize: byteCount))
+            frames.append(ParsedICOFrame(width: expectedW, height: expectedH, payloadSize: byteCount, pngData: payload))
         }
 
         return frames

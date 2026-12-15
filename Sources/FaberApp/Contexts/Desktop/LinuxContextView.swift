@@ -55,7 +55,11 @@ struct LinuxContextView: View {
 
     private var captionFooter: some View {
         HStack(spacing: StudioMetrics.spaceMD) {
-            Text("48×48 pt GNOME 47 Adwaita Dash")
+            Text(
+                viewModel.usesBackgroundPlate(for: .linux)
+                    ? "48×48 pt GNOME 47 Adwaita Dash · Plated"
+                    : "48×48 pt GNOME 47 Adwaita Dash · Freeform Subject"
+            )
                 .font(.caption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -263,19 +267,36 @@ struct LinuxContextView: View {
 
     @ViewBuilder
     private var liveUserDashIcon: some View {
+        let usePlate = viewModel.usesBackgroundPlate(for: .linux)
         ZStack(alignment: .topTrailing) {
-            if let cgImage = viewModel.fullBleedPreviewImage {
-                Image(decorative: cgImage, scale: 1.0)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
-                    .clipShape(RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous))
-                    .help("\(activeAppName) (48×48 pt GNOME Dash)")
+            if usePlate {
+                if let cgImage = viewModel.fullBleedPreviewImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
+                        .clipShape(RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous))
+                        .help("\(activeAppName) (48×48 pt GNOME Dash · Plated)")
+                } else {
+                    RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous)
+                        .fill(.quaternary)
+                        .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
+                }
             } else {
-                RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous)
-                    .fill(.quaternary)
-                    .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
+                if let cgImage = viewModel.freeformDesktopPreviewImage ?? viewModel.foregroundOnlyPreviewImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
+                        .shadow(color: Color.black.opacity(0.32), radius: 3, y: 1.5)
+                        .help("\(activeAppName) (48×48 pt GNOME Dash · Freeform hicolor)")
+                } else {
+                    RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous)
+                        .fill(.quaternary)
+                        .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
+                }
             }
 
             if let badgeText = viewModel.previewBadgeMode.badgeText {

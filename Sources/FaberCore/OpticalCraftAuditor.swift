@@ -15,6 +15,7 @@ public enum OpticalCraftCheckID: String, Codable, CaseIterable, Sendable, Hashab
     case pwaMaskableSafeZoneClipping = "pwa-maskable-safe-zone-clipping"
     case lowLightContrast = "low-light-contrast"
     case lowDarkContrast = "low-dark-contrast"
+    case desktopPlateBakedOnFreeformOS = "desktop-plate-baked-on-freeform-os"
 }
 
 /// A single actionable optical craft warning surfaced by `faber validate` and the Inspector.
@@ -126,12 +127,31 @@ public enum OpticalCraftAuditor {
             canvasSize: 128
         )
 
-        return audit(
+        var report = audit(
             foreground: foreground,
             lightBackground: lightBG,
             darkBackground: darkBG,
             traySpec: project.trayIcon
         )
+
+        // 5. Windows 11 Fluent 2 & Linux GNOME/Freedesktop freeform transparency check:
+        //    Warn if an opaque background plate is explicitly forced on Windows or Linux when the
+        //    foreground subject already carries transparent corners.
+        let platedFreeformTargets: [PlatformTarget] = [.windows, .linux].filter {
+            project.targets.contains($0) && project.usesBackgroundPlate(for: $0)
+        }
+        if !platedFreeformTargets.isEmpty && hasTransparentCorners(foreground) {
+            let names = platedFreeformTargets.map { $0 == .windows ? "Windows" : "Linux" }.joined(separator: " & ")
+            report.warnings.append(
+                OpticalCraftWarning(
+                    checkID: .desktopPlateBakedOnFreeformOS,
+                    severity: .warning,
+                    message: "Opaque background plate enabled for \(names) — official Fluent 2 & GNOME/Freedesktop guidelines recommend a freeform transparent subject."
+                )
+            )
+        }
+
+        return report
     }
 
     /// Audits resolved foreground and optional Light/Dark background `CGImage`s directly.
@@ -383,6 +403,27 @@ public enum OpticalCraftAuditor {
             c <= 0.03928 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
         }
         return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+    }
+
+    private static func hasTransparentCorners(_ image: CGImage) -> Bool {
+        let size = 64
+        guard let sampled = rasterizeRGBA(image, width: size, height: size) else {
+            return false
+        }
+        let corners = [
+            (0, 0),
+            (size - 1, 0),
+            (0, size - 1),
+            (size - 1, size - 1),
+        ]
+        var transparentCount = 0
+        for (x, y) in corners {
+            let alpha = sampled.pixels[(y * size + x) * 4 + 3]
+            if alpha < 32 {
+                transparentCount += 1
+            }
+        }
+        return transparentCount >= 3
     }
 
     private static func rasterizeRGBA(

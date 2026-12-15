@@ -311,6 +311,25 @@ public enum TrayOpticalFitMode: String, Codable, CaseIterable, Sendable, Hashabl
     }
 }
 
+/// How monochrome Template tray icons extract shapes from full-color foreground artwork.
+public enum TrayTemplateStyle: String, Codable, CaseIterable, Sendable, Hashable {
+    /// Automatically detects high-contrast interior features (e.g. eyes, glyphs, strokes)
+    /// and punches them out cleanly so filled icons never collapse into featureless blobs.
+    case detailCutout = "detail-cutout"
+    /// Pure alpha silhouette flattening all opaque pixels regardless of interior contrast.
+    case silhouette = "silhouette"
+    /// Crisp monochrome contour tracing outer boundary and interior feature edges.
+    case contour = "contour"
+
+    public var displayName: String {
+        switch self {
+        case .detailCutout: return "Detail Cutout"
+        case .silhouette: return "Silhouette"
+        case .contour: return "Contour"
+        }
+    }
+}
+
 /// First-class Tray / Menu Bar / Symbolic icon configuration for an `IconProject`.
 public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
     public static let validScaleRange: ClosedRange<Double> = 0.50...0.96
@@ -329,6 +348,8 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
     public var opticalWeightCompensation: Bool
     /// Applies damped alpha-weighted centroid alignment so asymmetric glyphs sit optically centered.
     public var opticalCentering: Bool
+    /// How monochrome Template mode handles interior features (`.detailCutout` default, `.silhouette`, `.contour`).
+    public var templateStyle: TrayTemplateStyle
 
     public init(
         source: TrayIconSource = .autoFromForeground,
@@ -337,7 +358,8 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
         renderingMode: TrayRenderingMode = .templateMonochrome,
         opticalFit: TrayOpticalFitMode = .trimmedInk,
         opticalWeightCompensation: Bool = true,
-        opticalCentering: Bool = true
+        opticalCentering: Bool = true,
+        templateStyle: TrayTemplateStyle = .detailCutout
     ) {
         self.source = source
         self.scale = min(max(scale, Self.validScaleRange.lowerBound), Self.validScaleRange.upperBound)
@@ -346,6 +368,7 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
         self.opticalFit = opticalFit
         self.opticalWeightCompensation = opticalWeightCompensation
         self.opticalCentering = opticalCentering
+        self.templateStyle = templateStyle
     }
 
     enum CodingKeys: String, CodingKey {
@@ -356,6 +379,7 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
         case opticalFit
         case opticalWeightCompensation
         case opticalCentering
+        case templateStyle
     }
 
     public init(from decoder: Decoder) throws {
@@ -367,6 +391,7 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
         let decodedFit = try container.decodeIfPresent(TrayOpticalFitMode.self, forKey: .opticalFit) ?? .trimmedInk
         let decodedWeight = try container.decodeIfPresent(Bool.self, forKey: .opticalWeightCompensation) ?? true
         let decodedCenter = try container.decodeIfPresent(Bool.self, forKey: .opticalCentering) ?? true
+        let decodedTemplateStyle = try container.decodeIfPresent(TrayTemplateStyle.self, forKey: .templateStyle) ?? .detailCutout
         self.init(
             source: decodedSource,
             scale: decodedScale,
@@ -374,7 +399,8 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
             renderingMode: decodedMode,
             opticalFit: decodedFit,
             opticalWeightCompensation: decodedWeight,
-            opticalCentering: decodedCenter
+            opticalCentering: decodedCenter,
+            templateStyle: decodedTemplateStyle
         )
     }
 
@@ -385,7 +411,8 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
         renderingMode: .templateMonochrome,
         opticalFit: .trimmedInk,
         opticalWeightCompensation: true,
-        opticalCentering: true
+        opticalCentering: true,
+        templateStyle: .detailCutout
     )
 }
 
@@ -393,6 +420,21 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
 public enum IconLayer: Codable, Equatable, Hashable, Sendable {
     case foreground(ForegroundLayer)
     case background(name: String, spec: BackgroundSpec)
+}
+
+/// Per-platform background plate policy for cross-platform icon rendering and export.
+public enum PlatformBackgroundStyle: String, Codable, CaseIterable, Sendable, Hashable {
+    case osDefault = "os-default"
+    case freeformTransparent = "freeform-transparent"
+    case platedBackground = "plated-background"
+
+    public var displayName: String {
+        switch self {
+        case .osDefault: return "OS Default"
+        case .freeformTransparent: return "Bare Subject"
+        case .platedBackground: return "Containerized"
+        }
+    }
 }
 
 /// Top-level Faber project model (`faber.json` + Apple `.icon` source of truth).
@@ -415,6 +457,10 @@ public struct IconProject: Codable, Equatable, Sendable {
     public var targets: [PlatformTarget]
     /// First-class Tray / Menu Bar / Symbolic icon configuration.
     public var trayIcon: TrayIconSpec
+    /// Optional per-platform background plate overrides (`os-default`, `freeform-transparent`, `plated-background`).
+    /// Defaults to empty so every OS follows its official HIG (freeform transparent foreground on Windows & Linux;
+    /// full-bleed background plate on Apple, Android Adaptive, HarmonyOS NEXT, and Web PWA).
+    public var platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle]
 
     public init(
         schemaVersion: Int = IconProject.currentSchemaVersion,
@@ -425,7 +471,8 @@ public struct IconProject: Codable, Equatable, Sendable {
         foregroundLayers: [ForegroundLayer] = [],
         appearanceBackgrounds: [IconAppearance: BackgroundSpec] = [:],
         targets: [PlatformTarget] = PlatformTarget.allCases,
-        trayIcon: TrayIconSpec = .default
+        trayIcon: TrayIconSpec = .default,
+        platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.name = name
@@ -436,6 +483,7 @@ public struct IconProject: Codable, Equatable, Sendable {
         self.appearanceBackgrounds = appearanceBackgrounds
         self.targets = targets
         self.trayIcon = trayIcon
+        self.platformBackgroundStyles = platformBackgroundStyles
     }
 
     enum CodingKeys: String, CodingKey {
@@ -448,6 +496,7 @@ public struct IconProject: Codable, Equatable, Sendable {
         case appearanceBackgrounds
         case targets
         case trayIcon
+        case platformBackgroundStyles
     }
 
     public init(from decoder: Decoder) throws {
@@ -461,6 +510,24 @@ public struct IconProject: Codable, Equatable, Sendable {
         self.appearanceBackgrounds = try container.decode([IconAppearance: BackgroundSpec].self, forKey: .appearanceBackgrounds)
         self.targets = try container.decode([PlatformTarget].self, forKey: .targets)
         self.trayIcon = try container.decodeIfPresent(TrayIconSpec.self, forKey: .trayIcon) ?? .default
+        self.platformBackgroundStyles = try container.decodeIfPresent(
+            [PlatformTarget: PlatformBackgroundStyle].self,
+            forKey: .platformBackgroundStyles
+        ) ?? [:]
+    }
+
+    /// Resolves whether `target` should bake an opaque background plate (`true`) or render as a
+    /// freeform transparent-background foreground subject (`false`), honoring explicit overrides
+    /// and falling back to each OS's official HIG default.
+    public func usesBackgroundPlate(for target: PlatformTarget) -> Bool {
+        switch platformBackgroundStyles[target] ?? .osDefault {
+        case .osDefault:
+            return target.defaultUsesBackgroundPlate
+        case .freeformTransparent:
+            return false
+        case .platedBackground:
+            return true
+        }
     }
 
     /// Ordered top-to-bottom stack: all foreground layers (`0` = frontmost) followed by the background last.

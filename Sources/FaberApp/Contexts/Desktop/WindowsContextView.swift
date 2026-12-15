@@ -214,20 +214,41 @@ struct WindowsContextView: View {
 
     @ViewBuilder
     private func liveUserTaskbarIcon(size: CGFloat, showBadgeOverlay: Bool = false) -> some View {
+        let usePlate = viewModel.usesBackgroundPlate(for: .windows)
         let cornerRadius = size * DesktopContextMetrics.winDPIBadgeCornerScaleRatio
         ZStack(alignment: .bottomTrailing) {
-            if let cgImage = viewModel.fullBleedPreviewImage {
-                Image(decorative: cgImage, scale: 1.0)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .help("\(activeAppName) (\(Int(size))×\(Int(size)) px Taskbar)")
+            if usePlate {
+                if let cgImage = viewModel.fullBleedPreviewImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: size, height: size)
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        .help("\(activeAppName) (\(Int(size))×\(Int(size)) px Taskbar · Plated)")
+                } else {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(.quaternary)
+                        .frame(width: size, height: size)
+                }
             } else {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(.quaternary)
-                    .frame(width: size, height: size)
+                if let cgImage = viewModel.freeformDesktopPreviewImage ?? viewModel.foregroundOnlyPreviewImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: size, height: size)
+                        .shadow(
+                            color: Color.black.opacity(isDarkWallpaper ? 0.36 : 0.16),
+                            radius: max(1.0, size * 0.06),
+                            y: max(0.5, size * 0.03)
+                        )
+                        .help("\(activeAppName) (\(Int(size))×\(Int(size)) px Taskbar · Unplated Freeform)")
+                } else {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(.quaternary)
+                        .frame(width: size, height: size)
+                }
             }
 
             if showBadgeOverlay, let badgeText = viewModel.previewBadgeMode.badgeText {
@@ -329,7 +350,11 @@ struct WindowsContextView: View {
                     Text("2× Tray Loupe")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.primary)
-                    Text("16×16 px · tray.ico")
+                    Text(
+                        viewModel.usesBackgroundPlate(for: .windows)
+                            ? "16×16 px · Plated .ico"
+                            : "16×16 px · Unplated Freeform"
+                    )
                         .font(.caption2)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)

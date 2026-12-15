@@ -324,6 +324,8 @@ final class StudioViewModel {
     private(set) var fullBleedPreviewImage: CGImage?
     private(set) var backgroundOnlyPreviewImage: CGImage?
     private(set) var foregroundOnlyPreviewImage: CGImage?
+    /// Trimmed-ink full-color transparent-background subject preview for freeform OS contexts (Windows 11 Fluent 2, Linux GNOME/Freedesktop).
+    private(set) var freeformDesktopPreviewImage: CGImage?
     private(set) var favicon16PreviewImage: CGImage?
     private(set) var trayPreviewLight: CGImage?
     private(set) var trayPreviewDark: CGImage?
@@ -361,21 +363,45 @@ final class StudioViewModel {
     @ObservationIgnored
     private var ictoolTask: Task<Void, Never>?
     @ObservationIgnored
+    private var sessionAutosaveTask: Task<Void, Never>?
+    @ObservationIgnored
     private var renderGeneration: UInt64 = 0
     @ObservationIgnored
     private let enableDebouncedIctool: Bool
     @ObservationIgnored
     private let ictoolDebounceNanoseconds: UInt64
     @ObservationIgnored
+    private let enableSessionAutosave: Bool
+    @ObservationIgnored
+    private let sessionAutosaveDebounceNanoseconds: UInt64
+    @ObservationIgnored
+    private let sessionDirectoryURL: URL
+    @ObservationIgnored
     private let dockIconUpdater: @MainActor (CGImage) -> Void
+
+    /// Default live Studio session directory (`~/Library/Application Support/Faber/session`).
+    static var defaultSessionDirectoryURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent("Faber", isDirectory: true)
+            .appendingPathComponent("session", isDirectory: true)
+    }
 
     init(
         enableDebouncedIctool: Bool = true,
         ictoolDebounceNanoseconds: UInt64 = StudioMetrics.ictoolDebounceNanoseconds,
+        enableSessionAutosave: Bool? = nil,
+        sessionAutosaveDebounceNanoseconds: UInt64 = 300_000_000,
+        sessionDirectoryURL: URL? = nil,
         dockIconUpdater: (@MainActor (CGImage) -> Void)? = nil
     ) {
         self.enableDebouncedIctool = enableDebouncedIctool
         self.ictoolDebounceNanoseconds = ictoolDebounceNanoseconds
+        self.enableSessionAutosave = enableSessionAutosave ?? enableDebouncedIctool
+        self.sessionAutosaveDebounceNanoseconds = sessionAutosaveDebounceNanoseconds
+        self.sessionDirectoryURL = sessionDirectoryURL ?? Self.defaultSessionDirectoryURL
         self.dockIconUpdater = dockIconUpdater ?? { cgImage in
             NSApplication.shared.applicationIconImage = StarterArtwork.makeNSImage(from: cgImage)
         }
@@ -795,6 +821,98 @@ final class StudioViewModel {
         }
     }
 
+    // MARK: - Platform Background Style Controls
+
+    func backgroundStyle(for target: PlatformTarget) -> PlatformBackgroundStyle {
+        project.platformBackgroundStyles[target] ?? .osDefault
+    }
+
+    func usesBackgroundPlate(for target: PlatformTarget) -> Bool {
+        project.usesBackgroundPlate(for: target)
+    }
+
+    func setBackgroundStyle(_ style: PlatformBackgroundStyle, for target: PlatformTarget) {
+        if style == .osDefault {
+            project.platformBackgroundStyles.removeValue(forKey: target)
+        } else {
+            project.platformBackgroundStyles[target] = style
+        }
+        scheduleLiveRender()
+    }
+
+    // MARK: - Live Session Autosave (Debounced ~300ms)
+
+    func scheduleSessionAutosave() {
+        guard enableSessionAutosave else { return }
+        sessionAutosaveTask?.cancel()
+        let snapshotProject = visibleProject
+        let snapshotAssets = assets
+        let targetDir = sessionDirectoryURL
+        let debounceNS = sessionAutosaveDebounceNanoseconds
+
+        sessionAutosaveTask = Task {
+            do {
+                if debounceNS > 0 {
+                    try await Task.sleep(nanoseconds: debounceNS)
+                }
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+
+            await Task.detached(priority: .utility) {
+                Self.writeSessionSnapshot(
+                    project: snapshotProject,
+                    assets: snapshotAssets,
+                    to: targetDir
+                )
+            }.value
+        }
+    }
+
+    private nonisolated static func writeSessionSnapshot(
+        project: IconProject,
+        assets: [String: Data],
+        to sessionDir: URL
+    ) {
+        let fm = FileManager.default
+        let assetsDir = sessionDir.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
+        do {
+            try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+
+            var referencedAssets: Set<String> = []
+            for layer in project.foregroundLayers {
+                referencedAssets.insert(layer.assetPath)
+            }
+            if case .fullBleedImage(let bgPath) = project.background {
+                referencedAssets.insert(bgPath)
+            }
+            for bgSpec in project.appearanceBackgrounds.values {
+                if case .fullBleedImage(let bgPath) = bgSpec {
+                    referencedAssets.insert(bgPath)
+                }
+            }
+            if case .customAsset(let trayPath) = project.trayIcon.source {
+                referencedAssets.insert(trayPath)
+            }
+
+            for assetName in referencedAssets.sorted() where AppleIconBundleCodec.isSafeAssetName(assetName) {
+                if let data = assets[assetName] {
+                    let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
+                    try data.write(to: assetURL, options: .atomic)
+                }
+            }
+
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let jsonData = try encoder.encode(project)
+            let projectURL = sessionDir.appendingPathComponent("faber.json", isDirectory: false)
+            try jsonData.write(to: projectURL, options: .atomic)
+        } catch {
+            // Non-fatal best-effort autosave; never interrupt live Studio interaction.
+        }
+    }
+
     // MARK: - Tray / Menu Bar Controls
 
     func updateTraySpec(_ transform: (inout TrayIconSpec) -> Void) {
@@ -886,14 +1004,24 @@ final class StudioViewModel {
                 appearance: snapshotAppearance,
                 canvasSize: StudioMetrics.livePreviewCanvasSize
             )
-            foregroundOnlyPreviewImage = Self.renderForegroundOnly(
+            let fgOnly = Self.renderForegroundOnly(
                 project: snapshotProject,
                 assets: snapshotAssets,
                 appearance: snapshotAppearance,
                 canvasSize: StudioMetrics.livePreviewCanvasSize
             )
+            foregroundOnlyPreviewImage = fgOnly
+            freeformDesktopPreviewImage = Self.renderFreeformDesktopPreview(
+                foregroundOnly: fgOnly,
+                fallbackFullBleed: fullBleed,
+                traySpec: snapshotProject.trayIcon,
+                canvasSize: StudioMetrics.livePreviewCanvasSize
+            )
+            let faviconSource = snapshotProject.usesBackgroundPlate(for: .web)
+                ? fullBleed
+                : (freeformDesktopPreviewImage ?? fullBleed)
             favicon16PreviewImage = Self.downsampleImage(
-                fullBleed,
+                faviconSource,
                 pixelSize: StudioMetrics.favicon16PixelSize
             )
             trayPreviewLight = try? TrayIconRenderer.renderTrayImage(
@@ -954,6 +1082,7 @@ final class StudioViewModel {
             )
             dockIconUpdater(fittedDock)
             errorMessage = nil
+            scheduleSessionAutosave()
         } catch {
             errorMessage = "Preview render failed: \(error.localizedDescription)"
             return
@@ -1288,6 +1417,24 @@ final class StudioViewModel {
         }
 
         return ctx.makeImage()
+    }
+
+    /// Renders a trimmed-ink full-color transparent-background subject preview matching
+    /// `IconExportSource.resolvedFreeformImage` for Windows 11 & Linux desktop contexts.
+    private static func renderFreeformDesktopPreview(
+        foregroundOnly: CGImage?,
+        fallbackFullBleed: CGImage,
+        traySpec: TrayIconSpec,
+        canvasSize: Int
+    ) -> CGImage? {
+        guard let fg = foregroundOnly else { return fallbackFullBleed }
+        let ink = OpticalInkMetrics.measure(fg)
+        guard !ink.isEmpty else { return fallbackFullBleed }
+        var spec = traySpec
+        spec.renderingMode = .fullColor
+        spec.opticalFit = .trimmedInk
+        spec.scale = 0.88
+        return (try? TrayIconRenderer.renderTrayImage(from: fg, spec: spec, size: canvasSize)) ?? fg
     }
 
     /// Downsamples a `CGImage` to an exact `pixelSize × pixelSize` bitmap (e.g. `16×16` favicon)

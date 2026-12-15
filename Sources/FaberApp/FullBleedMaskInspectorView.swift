@@ -363,6 +363,19 @@ struct FullBleedMaskInspectorView: View {
         platform: FullBleedMaskPlatform,
         maskShape: PlatformMaskShape
     ) -> AnyView? {
+        // Windows 11 Unplated defaults to a freeform transparent-background foreground subject
+        // (no square background plate) unless explicitly overridden to `.platedBackground`.
+        if platform == .windowsUnplated && !viewModel.usesBackgroundPlate(for: .windows),
+           let freeform = viewModel.freeformDesktopPreviewImage ?? viewModel.foregroundOnlyPreviewImage {
+            return AnyView(
+                Image(decorative: freeform, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: heroSize, height: heroSize)
+            )
+        }
+
         // Clip the exact 1024×1024 full-bleed canvas with the true OS mask geometry so
         // Full-Bleed and OS Masked stay 100% pixel-aligned 1:1 with zero thick white
         // `ictool` outer bezel or scale mismatch (raw `ictool` Dock rendering stays in

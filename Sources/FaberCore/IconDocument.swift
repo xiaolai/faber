@@ -8,6 +8,21 @@ public enum PlatformTarget: String, Codable, CaseIterable, Sendable {
     case linux
     case harmony
     case web
+
+    /// Official OS HIG default for whether primary launcher/taskbar/tab icons bake an opaque full-bleed background plate.
+    ///
+    /// - `false` (**Bare Subject**) on **Windows 11** (Fluent Design 2 unplated taskbar/Start/desktop `.ico`),
+    ///   **Linux** (GNOME Adwaita / Freedesktop `hicolor`), and **Web** browser tab favicons (`favicon.ico`/`.svg`,
+    ///   while `apple-touch-icon` and W3C `maskable` PWA icons always remain containerized full-bleed).
+    /// - `true` (**Containerized**) on **Apple** (macOS/iOS 26/27 Liquid Glass), **Android** (Adaptive), and **HarmonyOS NEXT**.
+    public var defaultUsesBackgroundPlate: Bool {
+        switch self {
+        case .windows, .linux, .web:
+            return false
+        case .apple, .android, .harmony:
+            return true
+        }
+    }
 }
 
 /// Core Faber document descriptor backing `.icon` and `faber.json`.

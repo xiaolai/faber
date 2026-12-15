@@ -47,11 +47,17 @@ public enum WindowsIconCompiler {
         var generatedFiles: [String] = []
         var totalBytes = 0
 
-        // 1. Multi-resolution `app.ico`
+        let usePlate = source.usesBackgroundPlate(for: .windows)
+
+        // 1. Multi-resolution `app.ico` (Fluent Design 2: freeform transparent foreground by default;
+        //    plated only when explicitly requested via `platformBackgroundStyles[.windows] = .platedBackground`).
         var icoFrames: [CGImage] = []
         icoFrames.reserveCapacity(icoSizes.count)
         for size in icoSizes {
-            icoFrames.append(try source.flattenedImage(size: size))
+            let frame = usePlate
+                ? try source.flattenedImage(size: size)
+                : try source.resolvedFreeformImage(size: size, scale: 0.88)
+            icoFrames.append(frame)
         }
         let icoData = try CrossPlatformImageCodec.encodeICO(frames: icoFrames)
         totalBytes += try CrossPlatformImageCodec.writeFile(
@@ -61,9 +67,11 @@ public enum WindowsIconCompiler {
         )
         generatedFiles.append("app.ico")
 
-        // 2. MSIX tile & Store assets
+        // 2. MSIX tile & Store assets (freeform transparent foreground by default on Windows 11)
         for asset in msixAssets {
-            let image = try source.flattenedImage(size: asset.size)
+            let image = usePlate
+                ? try source.flattenedImage(size: asset.size)
+                : try source.resolvedFreeformImage(size: asset.size, scale: 0.88)
             let pngData = try CrossPlatformImageCodec.encodePNG(image)
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: pngData,
@@ -73,7 +81,7 @@ public enum WindowsIconCompiler {
             generatedFiles.append(asset.filename)
         }
 
-        // 3. MSIX targetsize assets: plated, `_altform-unplated`, and `_altform-lightunplated`
+        // 3. MSIX targetsize assets: plated fallback, `_altform-unplated`, and `_altform-lightunplated`
         for size in targetSizes {
             // 3a. Plated (`Square44x44Logo.targetsize-{size}.png`)
             let platedFilename = "Square44x44Logo.targetsize-\(size).png"
@@ -87,7 +95,7 @@ public enum WindowsIconCompiler {
 
             // 3b. Unplated dark-taskbar (`Square44x44Logo.targetsize-{size}_altform-unplated.png`)
             let unplatedFilename = "Square44x44Logo.targetsize-\(size)_altform-unplated.png"
-            let unplatedImage = try source.resolvedUnplatedImage(size: size, scale: 0.86)
+            let unplatedImage = try source.resolvedUnplatedImage(size: size, scale: 0.88)
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(unplatedImage),
                 relativePath: unplatedFilename,

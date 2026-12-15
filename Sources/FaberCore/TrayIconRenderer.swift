@@ -97,11 +97,60 @@ public enum TrayIconRenderer {
         case .fullColor:
             return fittedImage
         case .templateMonochrome:
-            return try applyAlphaThresholdAndTint(
-                fittedImage,
-                alphaThreshold: spec.alphaThreshold,
-                tintColor: tintColor
-            )
+            switch spec.templateStyle {
+            case .silhouette:
+                return try applyAlphaThresholdAndTint(
+                    fittedImage,
+                    alphaThreshold: spec.alphaThreshold,
+                    tintColor: tintColor
+                )
+            case .detailCutout:
+                let workSize = max(size, 64)
+                let hiResFitted: CGImage
+                if workSize == size {
+                    hiResFitted = fittedImage
+                } else {
+                    switch spec.opticalFit {
+                    case .trimmedInk:
+                        hiResFitted = try renderTrimmedOpticalTray(from: sourceImage, spec: spec, size: workSize)
+                    case .canvasBounds:
+                        let clampedScale = min(max(spec.scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
+                        hiResFitted = try CrossPlatformImageCodec.renderScaledOnTransparent(sourceImage, size: workSize, scale: clampedScale)
+                    }
+                }
+                let punched = try applyInteriorDetailCutout(hiResFitted, targetSize: size)
+                let finalMask = (workSize == size)
+                    ? punched
+                    : try CrossPlatformImageCodec.resize(punched, width: size, height: size, opaque: false)
+                return try applyAlphaThresholdAndTint(
+                    finalMask,
+                    alphaThreshold: spec.alphaThreshold,
+                    tintColor: tintColor
+                )
+            case .contour:
+                let workSize = max(size, 64)
+                let hiResFitted: CGImage
+                if workSize == size {
+                    hiResFitted = fittedImage
+                } else {
+                    switch spec.opticalFit {
+                    case .trimmedInk:
+                        hiResFitted = try renderTrimmedOpticalTray(from: sourceImage, spec: spec, size: workSize)
+                    case .canvasBounds:
+                        let clampedScale = min(max(spec.scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
+                        hiResFitted = try CrossPlatformImageCodec.renderScaledOnTransparent(sourceImage, size: workSize, scale: clampedScale)
+                    }
+                }
+                let outlined = try applyContourExtraction(hiResFitted, targetSize: size)
+                let finalMask = (workSize == size)
+                    ? outlined
+                    : try CrossPlatformImageCodec.resize(outlined, width: size, height: size, opaque: false)
+                return try applyAlphaThresholdAndTint(
+                    finalMask,
+                    alphaThreshold: min(spec.alphaThreshold, 0.12),
+                    tintColor: tintColor
+                )
+            }
         }
     }
 
@@ -442,6 +491,245 @@ public enum TrayIconRenderer {
             throw TrayIconRendererError.imageCreationFailed
         }
         return result
+    }
+
+    /// Automatically detects high-contrast interior features (e.g., eyes, glyphs, inner strokes
+    /// on a filled body) and punches them out cleanly so filled icons stay recognizable in monochrome
+    /// menu bar / system tray slots instead of collapsing into solid blobs.
+    private static func applyInteriorDetailCutout(
+        _ image: CGImage,
+        targetSize: Int
+    ) throws -> CGImage {
+        let width = image.width
+        let height = image.height
+        let bytesPerRow = width * 4
+        var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+        return try pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: sRGBColorSpace,
+                      bitmapInfo: bitmapInfo
+                  )
+            else {
+                throw TrayIconRendererError.contextCreationFailed
+            }
+
+            let rect = CGRect(x: 0, y: 0, width: width, height: height)
+            context.clear(rect)
+            context.draw(image, in: rect)
+
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            let count = width * height
+            var luminances = [Double](repeating: 0.0, count: count)
+            var opaqueMask = [Bool](repeating: false, count: count)
+            var opaqueLuminances: [Double] = []
+            opaqueLuminances.reserveCapacity(count / 2)
+
+            for i in 0..<count {
+                let offset = i * 4
+                let aByte = bytes[offset + 3]
+                guard aByte >= 128 else { continue }
+                let a = Double(aByte) / 255.0
+                let r = min(1.0, (Double(bytes[offset]) / 255.0) / a)
+                let g = min(1.0, (Double(bytes[offset + 1]) / 255.0) / a)
+                let b = min(1.0, (Double(bytes[offset + 2]) / 255.0) / a)
+                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                luminances[i] = lum
+                opaqueMask[i] = true
+                opaqueLuminances.append(lum)
+            }
+
+            guard opaqueLuminances.count >= 16 else {
+                guard let result = context.makeImage() else {
+                    throw TrayIconRendererError.imageCreationFailed
+                }
+                return result
+            }
+
+            opaqueLuminances.sort()
+            let bodyLuminance = opaqueLuminances[opaqueLuminances.count / 2]
+
+            // Identify pixels with strong luminance contrast from the dominant body,
+            // excluding the outermost 1px alpha rim so dark-outlined icons keep their outer silhouette.
+            var rawCutout = [Double](repeating: 0.0, count: count)
+            var contrastPixelCount = 0
+
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = y * width + x
+                    guard opaqueMask[i] else { continue }
+
+                    // Check if on outermost 1px alpha boundary.
+                    let isOuterRim: Bool
+                    if x == 0 || y == 0 || x == width - 1 || y == height - 1 {
+                        isOuterRim = true
+                    } else {
+                        isOuterRim = !opaqueMask[i - 1] || !opaqueMask[i + 1]
+                            || !opaqueMask[i - width] || !opaqueMask[i + width]
+                    }
+                    if isOuterRim { continue }
+
+                    let delta = abs(luminances[i] - bodyLuminance)
+                    if delta >= 0.20 {
+                        contrastPixelCount += 1
+                    }
+                    if delta > 0.15 {
+                        let t = min(max((delta - 0.15) / 0.13, 0.0), 1.0)
+                        rawCutout[i] = t * t * (3.0 - 2.0 * t)
+                    }
+                }
+            }
+
+            let contrastRatio = Double(contrastPixelCount) / Double(opaqueLuminances.count)
+            guard contrastRatio >= 0.003 && contrastRatio <= 0.45 else {
+                guard let result = context.makeImage() else {
+                    throw TrayIconRendererError.imageCreationFailed
+                }
+                return result
+            }
+
+            // At tiny tray target sizes (<= 24px), gently dilate interior cutouts by 1px at workSize
+            // so fine facial features or strokes remain legible after downsampling.
+            var finalCutout = rawCutout
+            if targetSize <= 24 && width >= 48 {
+                for y in 1..<(height - 1) {
+                    for x in 1..<(width - 1) {
+                        let i = y * width + x
+                        guard opaqueMask[i] else { continue }
+                        let neighborMax = max(
+                            rawCutout[i - 1],
+                            max(rawCutout[i + 1], max(rawCutout[i - width], rawCutout[i + width]))
+                        )
+                        if neighborMax > 0.65 {
+                            finalCutout[i] = max(finalCutout[i], neighborMax * 0.85)
+                        }
+                    }
+                }
+            }
+
+            for i in 0..<count {
+                let cut = finalCutout[i]
+                guard cut > 0.0 else { continue }
+                let offset = i * 4
+                let keep = 1.0 - cut
+                bytes[offset] = UInt8(min(255.0, max(0.0, (Double(bytes[offset]) * keep).rounded())))
+                bytes[offset + 1] = UInt8(min(255.0, max(0.0, (Double(bytes[offset + 1]) * keep).rounded())))
+                bytes[offset + 2] = UInt8(min(255.0, max(0.0, (Double(bytes[offset + 2]) * keep).rounded())))
+                bytes[offset + 3] = UInt8(min(255.0, max(0.0, (Double(bytes[offset + 3]) * keep).rounded())))
+            }
+
+            guard let result = context.makeImage() else {
+                throw TrayIconRendererError.imageCreationFailed
+            }
+            return result
+        }
+    }
+
+    /// Extracts a crisp monochrome contour (outer boundary + interior contrast edges).
+    private static func applyContourExtraction(
+        _ image: CGImage,
+        targetSize: Int
+    ) throws -> CGImage {
+        let width = image.width
+        let height = image.height
+        let bytesPerRow = width * 4
+        var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+        return try pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: sRGBColorSpace,
+                      bitmapInfo: bitmapInfo
+                  )
+            else {
+                throw TrayIconRendererError.contextCreationFailed
+            }
+
+            let rect = CGRect(x: 0, y: 0, width: width, height: height)
+            context.clear(rect)
+            context.draw(image, in: rect)
+
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            let count = width * height
+            var alphas = [Double](repeating: 0.0, count: count)
+            var lums = [Double](repeating: 0.0, count: count)
+
+            for i in 0..<count {
+                let offset = i * 4
+                let a = Double(bytes[offset + 3]) / 255.0
+                alphas[i] = a
+                if a > 0.1 {
+                    let r = min(1.0, (Double(bytes[offset]) / 255.0) / a)
+                    let g = min(1.0, (Double(bytes[offset + 1]) / 255.0) / a)
+                    let b = min(1.0, (Double(bytes[offset + 2]) / 255.0) / a)
+                    lums[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                }
+            }
+
+            var edgeMap = [Double](repeating: 0.0, count: count)
+            for y in 1..<(height - 1) {
+                for x in 1..<(width - 1) {
+                    let i = y * width + x
+                    let gxA = (alphas[i + 1] - alphas[i - 1])
+                    let gyA = (alphas[i + width] - alphas[i - width])
+                    let magA = hypot(gxA, gyA)
+
+                    let magL: Double
+                    if alphas[i] > 0.5 && alphas[i - 1] > 0.5 && alphas[i + 1] > 0.5 && alphas[i - width] > 0.5 && alphas[i + width] > 0.5 {
+                        let gxL = (lums[i + 1] - lums[i - 1])
+                        let gyL = (lums[i + width] - lums[i - width])
+                        magL = hypot(gxL, gyL) * 1.4
+                    } else {
+                        magL = 0.0
+                    }
+
+                    edgeMap[i] = min(1.0, max(magA, magL))
+                }
+            }
+
+            // Thicken contour slightly so it survives downsampling cleanly.
+            let radius = targetSize <= 24 ? 2 : 1
+            var thickened = edgeMap
+            for y in radius..<(height - radius) {
+                for x in radius..<(width - radius) {
+                    var best = edgeMap[y * width + x]
+                    for dy in -radius...radius {
+                        for dx in -radius...radius {
+                            best = max(best, edgeMap[(y + dy) * width + (x + dx)])
+                        }
+                    }
+                    thickened[y * width + x] = best
+                }
+            }
+
+            for i in 0..<count {
+                let edge = thickened[i]
+                let offset = i * 4
+                let aByte = UInt8(min(255.0, max(0.0, (edge * 255.0).rounded())))
+                bytes[offset] = aByte
+                bytes[offset + 1] = aByte
+                bytes[offset + 2] = aByte
+                bytes[offset + 3] = aByte
+            }
+
+            guard let result = context.makeImage() else {
+                throw TrayIconRendererError.imageCreationFailed
+            }
+            return result
+        }
     }
 
     private static func applyAlphaThresholdAndTint(

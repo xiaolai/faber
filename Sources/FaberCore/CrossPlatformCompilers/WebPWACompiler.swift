@@ -81,21 +81,29 @@ public enum WebPWACompiler {
         var generatedFiles: [String] = []
         var totalBytes = 0
 
+        let useFaviconPlate = source.usesBackgroundPlate(for: .web)
         let (trimmedForeground, fgMeasurement) = source.trimmedForeground()
 
         // 1. `favicon.ico` (16, 32, 48) + standalone `favicon-16x16.png` & `favicon-32x32.png`
         // Use trimmed-ink placement at small favicon sizes so thin artboard margins never blur or shrink the mark.
+        // Honors `.freeformTransparent` override for transparent browser tab favicons while keeping
+        // `apple-touch-icon` and PWA `maskable` icons strictly full-bleed opaque per W3C/iOS specs.
         let crispFaviconScale = min(0.84, 0.76 * fgMeasurement.opticalOvershoot)
         var faviconFrames: [CGImage] = []
         faviconFrames.reserveCapacity(faviconSizes.count)
         for size in faviconSizes {
-            let frame = try CrossPlatformImageCodec.composite(
-                background: source.background,
-                foreground: trimmedForeground,
-                size: size,
-                foregroundScale: crispFaviconScale,
-                opaque: true
-            )
+            let frame: CGImage
+            if useFaviconPlate {
+                frame = try CrossPlatformImageCodec.composite(
+                    background: source.background,
+                    foreground: trimmedForeground,
+                    size: size,
+                    foregroundScale: crispFaviconScale,
+                    opaque: true
+                )
+            } else {
+                frame = try source.resolvedFreeformImage(size: size, scale: 0.88)
+            }
             faviconFrames.append(frame)
 
             if faviconPNGSizes.contains(size) {
@@ -116,8 +124,12 @@ public enum WebPWACompiler {
         generatedFiles.append("favicon.ico")
 
         // 1b. Dark-mode adaptive `favicon.svg` (`512×512` viewBox with `@media (prefers-color-scheme: dark)`)
-        let lightFaviconMaster = try source.flattenedImage(size: 512)
-        let darkFaviconMaster = try source.darkFlattenedImage(size: 512)
+        let lightFaviconMaster = useFaviconPlate
+            ? try source.flattenedImage(size: 512)
+            : try source.resolvedFreeformImage(size: 512, scale: 0.88)
+        let darkFaviconMaster = useFaviconPlate
+            ? try source.darkFlattenedImage(size: 512)
+            : try source.resolvedFreeformImage(size: 512, scale: 0.88)
         let faviconSVGData = try TrayIconRenderer.encodeAdaptiveFaviconSVG(
             lightImage: lightFaviconMaster,
             darkImage: darkFaviconMaster,
