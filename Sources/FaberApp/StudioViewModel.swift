@@ -700,16 +700,27 @@ final class StudioViewModel {
                 )
                 totalFiles += menuBarResult.generatedFiles.count + 1
 
-                // Publish staged Apple outputs cleanly so a failed actool run never leaves a stale Assets.car.
+                // Publish staged Apple outputs cleanly after verifying apple/ is not a symlink,
+                // and only publish Assets.car when compilation succeeded.
+                try SafeFileIO.assertNoSymlinkPath(relativePath: "apple", under: outputDirectory)
                 try fm.createDirectory(at: appleDir, withIntermediateDirectories: true)
-                let publishItems = [
+                var publishItems = [
                     "AppIcon.icon",
-                    "Assets.car",
                     "AppIcon.appiconset",
                     "AppIcon.icns",
                     "MenuBarIcon.imageset",
                 ]
+                if assetsCarCompiled {
+                    publishItems.append("Assets.car")
+                } else {
+                    try SafeFileIO.assertNoSymlinkPath(relativePath: "apple/Assets.car", under: outputDirectory)
+                    let staleCar = appleDir.appendingPathComponent("Assets.car")
+                    if fm.fileExists(atPath: staleCar.path) {
+                        try fm.removeItem(at: staleCar)
+                    }
+                }
                 for item in publishItems {
+                    try SafeFileIO.assertNoSymlinkPath(relativePath: "apple/\(item)", under: outputDirectory)
                     let dst = appleDir.appendingPathComponent(item)
                     if fm.fileExists(atPath: dst.path) {
                         try fm.removeItem(at: dst)

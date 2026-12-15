@@ -49,7 +49,9 @@ public enum LayerNormalizer {
         }
         let srcWidth = cgImage.width
         let srcHeight = cgImage.height
-        guard srcWidth > 0, srcHeight > 0 else {
+        let maxSourcePixels = IconProject.maxCanvasSize * IconProject.maxCanvasSize
+        let (pixelCount, pixOverflow) = srcWidth.multipliedReportingOverflow(by: srcHeight)
+        guard srcWidth > 0, srcHeight > 0, !pixOverflow, pixelCount <= maxSourcePixels else {
             throw LayerNormalizerError.invalidSourceImage
         }
 
@@ -167,7 +169,9 @@ public enum LayerNormalizer {
         }
         let srcWidth = cgImage.width
         let srcHeight = cgImage.height
-        guard srcWidth > 0, srcHeight > 0 else {
+        let maxSourcePixels = IconProject.maxCanvasSize * IconProject.maxCanvasSize
+        let (pixelCount, pixOverflow) = srcWidth.multipliedReportingOverflow(by: srcHeight)
+        guard srcWidth > 0, srcHeight > 0, !pixOverflow, pixelCount <= maxSourcePixels else {
             throw LayerNormalizerError.invalidSourceImage
         }
 

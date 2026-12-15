@@ -22,7 +22,7 @@ enum ProjectLoader {
 
     /// Loads and validates either a `faber.json` project (file or containing directory)
     /// or a native Apple `.icon` bundle directory (`icon.json` + `Assets/`).
-    static func loadAndValidate(from path: String) throws -> LoadedIconSource {
+    static func loadAndValidate(from path: String, requireTrayAsset: Bool = true) throws -> LoadedIconSource {
         let fm = FileManager.default
         let url = URL(fileURLWithPath: path).standardizedFileURL
 
@@ -40,10 +40,10 @@ enum ProjectLoader {
                 return try loadAppleIconBundle(at: url)
             }
             if fm.fileExists(atPath: projectJSONURL.path) {
-                return try loadProjectJSON(at: projectJSONURL)
+                return try loadProjectJSON(at: projectJSONURL, requireTrayAsset: requireTrayAsset)
             }
             if fm.fileExists(atPath: legacyJSONURL.path) {
-                return try loadProjectJSON(at: legacyJSONURL)
+                return try loadProjectJSON(at: legacyJSONURL, requireTrayAsset: requireTrayAsset)
             }
             throw CLIError.validationFailed([
                 "Directory '\(url.path)' contains neither '\(projectFilename)' nor '\(AppleIconBundleCodec.manifestFilename)'."
@@ -54,12 +54,12 @@ enum ProjectLoader {
             return try loadAppleIconBundle(at: url.deletingLastPathComponent())
         }
 
-        return try loadProjectJSON(at: url)
+        return try loadProjectJSON(at: url, requireTrayAsset: requireTrayAsset)
     }
 
     // MARK: - faber.json Loader
 
-    private static func loadProjectJSON(at jsonURL: URL) throws -> LoadedIconSource {
+    private static func loadProjectJSON(at jsonURL: URL, requireTrayAsset: Bool) throws -> LoadedIconSource {
         let data: Data
         do {
             data = try Data(contentsOf: jsonURL)
@@ -99,7 +99,7 @@ enum ProjectLoader {
                 registerAsset(bgPath)
             }
         }
-        if case .customAsset(let trayPath) = project.trayIcon.source {
+        if requireTrayAsset, case .customAsset(let trayPath) = project.trayIcon.source {
             registerAsset(trayPath)
         }
 
@@ -129,7 +129,7 @@ enum ProjectLoader {
                     issues.append("Referenced asset '\(assetName)' is not a regular file")
                 case .unsafePath:
                     issues.append("Referenced asset '\(assetName)' is invalid or contains path traversal")
-                case .ioFailed:
+                case .fileAlreadyExists, .ioFailed:
                     issues.append("Referenced asset '\(assetName)' not found or unreadable at '\(assetURL.path)'")
                 }
             } catch {

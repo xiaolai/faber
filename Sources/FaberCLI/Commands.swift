@@ -227,17 +227,20 @@ enum CLIRunner {
         _ = try SafeFileIO.writeFile(
             fgPNGData,
             relativePath: "\(AppleIconBundleCodec.assetsDirectoryName)/\(fgAssetName)",
-            under: projectDir
+            under: projectDir,
+            overwrite: force
         )
         _ = try SafeFileIO.writeFile(
             bgPNGData,
             relativePath: "\(AppleIconBundleCodec.assetsDirectoryName)/\(bgAssetName)",
-            under: projectDir
+            under: projectDir,
+            overwrite: force
         )
         let projectURL = try SafeFileIO.writeFile(
             projectData,
             relativePath: ProjectLoader.projectFilename,
-            under: projectDir
+            under: projectDir,
+            overwrite: force
         )
 
         let generatedFiles = [
@@ -428,7 +431,10 @@ enum CLIRunner {
         appIdOverride: String?,
         json: Bool
     ) throws -> CLIOutput {
-        let loaded = try ProjectLoader.loadAndValidate(from: inputPath)
+        let requireTray = requestedTargets.map { req in
+            req.contains(.apple) || req.contains(.windows) || req.contains(.linux)
+        } ?? true
+        let loaded = try ProjectLoader.loadAndValidate(from: inputPath, requireTrayAsset: requireTray)
         var project = loaded.project
 
         if let appIdOverride {
@@ -444,6 +450,7 @@ enum CLIRunner {
 
         // 1. Apple target (native .icon + Assets.car + AppIcon.appiconset + AppIcon.icns)
         if targets.contains(.apple) {
+            try SafeFileIO.assertNoSymlinkPath(relativePath: PlatformTarget.apple.rawValue, under: outRoot)
             let appleDir = outRoot.appendingPathComponent(PlatformTarget.apple.rawValue, isDirectory: true)
             try FileManager.default.createDirectory(at: appleDir, withIntermediateDirectories: true)
             let appleSummary = try compileAppleTarget(loaded: loaded, project: project, outputDir: appleDir)

@@ -88,7 +88,9 @@ public enum BackgroundTextureSampler {
     public static func analyzePerimeter(of cgImage: CGImage) throws -> BackgroundTextureProfile {
         let width = cgImage.width
         let height = cgImage.height
-        guard width >= 4, height >= 4 else {
+        let maxSourcePixels = IconProject.maxCanvasSize * IconProject.maxCanvasSize
+        let (pixelCount, pixOverflow) = width.multipliedReportingOverflow(by: height)
+        guard width >= 4, height >= 4, !pixOverflow, pixelCount <= maxSourcePixels else {
             throw BackgroundTextureSamplerError.invalidSourceImage
         }
 

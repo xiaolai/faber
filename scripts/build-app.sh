@@ -326,20 +326,40 @@ codesign --force --deep --sign - "${STAGED_BUNDLE}"
 codesign --verify --deep --strict "${STAGED_BUNDLE}"
 
 echo "==> Publishing ${APP_BUNDLE} atomically..."
+BACKUP_BUNDLE="${INSTALL_DIR}/.${APP_NAME}.backup.$$"
+HAS_BACKUP=0
 if [[ -e "${APP_BUNDLE}" ]]; then
-    BACKUP_BUNDLE="${STAGE_DIR}/${APP_NAME}.backup"
     mv "${APP_BUNDLE}" "${BACKUP_BUNDLE}"
+    HAS_BACKUP=1
 fi
 
-if ! mv "${STAGED_BUNDLE}" "${APP_BUNDLE}"; then
-    if [[ -n "${BACKUP_BUNDLE}" && -e "${BACKUP_BUNDLE}" ]]; then
-        mv "${BACKUP_BUNDLE}" "${APP_BUNDLE}" || true
+restore_backup() {
+    if [[ "${HAS_BACKUP}" -eq 1 && -e "${BACKUP_BUNDLE}" ]]; then
+        rm -rf "${APP_BUNDLE}" 2>/dev/null || true
+        if mv "${BACKUP_BUNDLE}" "${APP_BUNDLE}"; then
+            echo "INFO: Previous installation restored to ${APP_BUNDLE}." >&2
+            HAS_BACKUP=0
+        else
+            echo "WARNING: Failed to restore backup; previous installation preserved at ${BACKUP_BUNDLE}." >&2
+        fi
     fi
-    echo "ERROR: Failed to publish ${APP_BUNDLE}; previous installation restored." >&2
+}
+
+if ! mv "${STAGED_BUNDLE}" "${APP_BUNDLE}"; then
+    restore_backup
+    echo "ERROR: Failed to publish ${APP_BUNDLE}." >&2
     exit 1
 fi
 
-codesign --verify --deep --strict "${APP_BUNDLE}"
+if ! codesign --verify --deep --strict "${APP_BUNDLE}"; then
+    restore_backup
+    echo "ERROR: Final codesign verification failed for ${APP_BUNDLE}." >&2
+    exit 1
+fi
+
+if [[ "${HAS_BACKUP}" -eq 1 && -e "${BACKUP_BUNDLE}" ]]; then
+    rm -rf "${BACKUP_BUNDLE}"
+fi
 
 echo "OK: Built and verified ${APP_BUNDLE}"
 ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"

@@ -328,23 +328,28 @@ public enum AppleIconBundleCodec {
 
         var resolvedAssets = assets
         var groups: [AppleIconGroup] = []
-        let foregroundAssetNames = Set(project.foregroundLayers.map(\.assetPath))
+        let foregroundAssetNamesLower = Set(project.foregroundLayers.map { $0.assetPath.lowercased() })
 
         // Foreground groups first: groups[0] is frontmost.
         for (index, fg) in project.foregroundLayers.enumerated() {
             var layerImageName = fg.assetPath
+            var effectiveScale = fg.scale
             // Bake rotationDegrees into a bundle-local rotated PNG since Apple icon.json has no rotation field.
-            if abs(fg.rotationDegrees) > 0.001,
-               let sourceData = resolvedAssets[fg.assetPath],
-               let sourceImage = try? LayerNormalizer.cgImage(from: sourceData),
-               let rotatedImage = try? renderRotatedSquare(sourceImage, degrees: fg.rotationDegrees),
-               let rotatedPNG = try? LayerNormalizer.pngData(from: rotatedImage) {
+            if abs(fg.rotationDegrees) > 0.001 {
+                guard let sourceData = resolvedAssets[fg.assetPath] else {
+                    throw AppleIconBundleError.missingAsset(fg.assetPath)
+                }
+                let sourceImage = try LayerNormalizer.cgImage(from: sourceData)
+                let (rotatedImage, scaleCompensation) = try renderRotatedSquare(sourceImage, degrees: fg.rotationDegrees)
+                let rotatedPNG = try LayerNormalizer.pngData(from: rotatedImage)
+                let baseStem = (fg.assetPath as NSString).deletingPathExtension
                 let uniqueName = Self.uniqueAssetName(
-                    preferred: "__faber_rot_\(index)_\(fg.assetPath)",
+                    preferred: "__faber_rot_\(index)_\(baseStem).png",
                     avoiding: Set(resolvedAssets.keys)
                 )
                 resolvedAssets[uniqueName] = rotatedPNG
                 layerImageName = uniqueName
+                effectiveScale = min(ForegroundLayer.validScaleRange.upperBound, fg.scale * scaleCompensation)
             }
 
             let layer = AppleIconLayer(
@@ -352,7 +357,7 @@ public enum AppleIconBundleCodec {
                 imageName: layerImageName,
                 glass: fg.glass,
                 position: AppleIconPosition(
-                    scale: fg.scale,
+                    scale: effectiveScale,
                     translationX: fg.offsetX,
                     translationY: fg.offsetY
                 ),
@@ -369,15 +374,17 @@ public enum AppleIconBundleCodec {
         }
 
         // Full-bleed background group ALWAYS last.
-        // Never allow a colliding foreground asset name to replace a generated background.
+        // Never allow a colliding foreground asset name (including case-insensitive matches) to replace a generated background.
         let backgroundGroup: AppleIconGroup
+        let existingKeysLower = { Set(resolvedAssets.keys.map { $0.lowercased() }) }
         switch project.background {
         case .proceduralMaterial(let preset):
             let preferredName = preset.defaultAssetName
-            let assetName = foregroundAssetNames.contains(preferredName)
+            let collides = foregroundAssetNamesLower.contains(preferredName.lowercased())
+            let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_\(preferredName)", avoiding: Set(resolvedAssets.keys))
                 : preferredName
-            if resolvedAssets[assetName] == nil || foregroundAssetNames.contains(preferredName) {
+            if resolvedAssets[assetName] == nil || collides {
                 resolvedAssets[assetName] = try MaterialPresets.generatePNGData(
                     preset: preset,
                     canvasSize: project.canvasSize
@@ -395,7 +402,8 @@ public enum AppleIconBundleCodec {
 
         case .gradient(let gradientSpec):
             let preferredName = "bg_gradient.png"
-            let assetName = (foregroundAssetNames.contains(preferredName) || resolvedAssets[preferredName] != nil)
+            let collides = foregroundAssetNamesLower.contains(preferredName.lowercased()) || existingKeysLower().contains(preferredName.lowercased())
+            let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_bg_gradient.png", avoiding: Set(resolvedAssets.keys))
                 : preferredName
             let image = try MaterialPresets.generateGradientImage(
@@ -415,7 +423,8 @@ public enum AppleIconBundleCodec {
 
         case .solid(let color):
             let preferredName = "bg_solid.png"
-            let assetName = (foregroundAssetNames.contains(preferredName) || resolvedAssets[preferredName] != nil)
+            let collides = foregroundAssetNamesLower.contains(preferredName.lowercased()) || existingKeysLower().contains(preferredName.lowercased())
+            let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_bg_solid.png", avoiding: Set(resolvedAssets.keys))
                 : preferredName
             let image = try MaterialPresets.generateSolidImage(
@@ -574,36 +583,48 @@ public enum AppleIconBundleCodec {
 
     private static func isExplicitBackgroundGroup(_ group: AppleIconGroup, totalGroupCount: Int) -> Bool {
         guard group.layers.count == 1, let layer = group.layers.first else { return false }
+        // Never promote a styled, positioned, or translucent foreground layer to full-bleed background.
+        let hasUnstyledFullBleedGeometry = (layer.position == nil)
+            && !layer.glass
+            && !group.specular
+            && (layer.opacity ?? 1.0) >= 0.999
+        guard hasUnstyledFullBleedGeometry else { return false }
+
         let nameLower = group.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let layerLower = layer.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if nameLower == "background" || layerLower.contains("background") {
             return true
         }
-        // Only infer an unnamed trailing background when there are foreground groups above it
-        // AND the trailing layer has no foreground transform, glass, or specular styling.
-        return totalGroupCount > 1 && layer.position == nil && !layer.glass && !group.specular
+        return totalGroupCount > 1
     }
 
     private static func uniqueAssetName(preferred: String, avoiding existing: Set<String>) -> String {
-        if !existing.contains(preferred) { return preferred }
+        let existingLower = Set(existing.map { $0.lowercased() })
+        if !existingLower.contains(preferred.lowercased()) { return preferred }
         let ns = preferred as NSString
         let ext = ns.pathExtension
         let stem = ns.deletingPathExtension
         var counter = 2
         while true {
             let candidate = ext.isEmpty ? "\(stem)_\(counter)" : "\(stem)_\(counter).\(ext)"
-            if !existing.contains(candidate) {
+            if !existingLower.contains(candidate.lowercased()) {
                 return candidate
             }
             counter += 1
         }
     }
 
-    private static func renderRotatedSquare(_ image: CGImage, degrees: Double) throws -> CGImage {
-        let size = max(image.width, image.height)
-        guard size > 0, size <= IconProject.maxCanvasSize else {
-            throw LayerNormalizerError.invalidCanvasSize(size)
+    private static func renderRotatedSquare(_ image: CGImage, degrees: Double) throws -> (CGImage, Double) {
+        let origSize = max(image.width, image.height)
+        guard origSize > 0, origSize <= IconProject.maxCanvasSize else {
+            throw LayerNormalizerError.invalidCanvasSize(origSize)
         }
+        let radians = abs(degrees) * .pi / 180.0
+        let boundFloat = Double(image.width) * abs(cos(radians)) + Double(image.height) * abs(sin(radians))
+        let boundH = Double(image.width) * abs(sin(radians)) + Double(image.height) * abs(cos(radians))
+        let size = min(IconProject.maxCanvasSize, max(origSize, Int(ceil(max(boundFloat, boundH)))))
+        let scaleCompensation = Double(size) / Double(origSize)
+
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
             data: nil,
@@ -627,7 +648,7 @@ public enum AppleIconBundleCodec {
         guard let result = context.makeImage() else {
             throw LayerNormalizerError.imageCreationFailed
         }
-        return result
+        return (result, scaleCompensation)
     }
 
     private static func validateSquareSize(_ size: CGSize, assetName: String) throws {
