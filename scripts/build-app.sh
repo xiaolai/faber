@@ -283,6 +283,9 @@ cp "${EXECUTABLE}" "${STAGED_BUNDLE}/Contents/MacOS/FaberApp"
 chmod +x "${STAGED_BUNDLE}/Contents/MacOS/FaberApp"
 cp "${COMPILED_DIR}/Assets.car" "${STAGED_BUNDLE}/Contents/Resources/Assets.car"
 cp "${COMPILED_DIR}/AppIcon.icns" "${STAGED_BUNDLE}/Contents/Resources/AppIcon.icns"
+if [[ -d "${BIN_DIR}/Faber_FaberApp.bundle" ]]; then
+    cp -R "${BIN_DIR}/Faber_FaberApp.bundle" "${STAGED_BUNDLE}/Contents/Resources/"
+fi
 
 cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

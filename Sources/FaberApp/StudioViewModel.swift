@@ -58,6 +58,57 @@ enum ContextMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// macOS Context wallpaper mode (`Light`, `Dark`, or live `Desktop`).
+enum MacWallpaperMode: String, CaseIterable, Identifiable, Sendable {
+    case light
+    case dark
+    case desktop
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .light: return "Light"
+        case .dark: return "Dark"
+        case .desktop: return "Desktop"
+        }
+    }
+}
+
+/// Windows 11 DPI scaling factor for taskbar & crispness preview.
+enum WindowsDPIScale: Int, CaseIterable, Identifiable, Sendable {
+    case scale100 = 100
+    case scale125 = 125
+    case scale150 = 150
+
+    var id: Int { rawValue }
+
+    var displayName: String { "\(rawValue)%" }
+
+    var taskbarIconPoints: CGFloat {
+        switch self {
+        case .scale100: return 24
+        case .scale125: return 30
+        case .scale150: return 36
+        }
+    }
+}
+
+/// Browser chrome style for Web / PWA Context previews.
+enum WebBrowserStyle: String, CaseIterable, Identifiable, Sendable {
+    case safari
+    case chrome
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .safari: return "Safari"
+        case .chrome: return "Chrome"
+        }
+    }
+}
+
 /// Human-readable display metadata for `IconAppearance`.
 extension IconAppearance {
     var displayName: String {
@@ -158,10 +209,26 @@ final class StudioViewModel {
         }
     }
     var contextMode: ContextMode = .studio
+    var macWallpaperMode: MacWallpaperMode = .dark {
+        didSet {
+            let expectedDark = macWallpaperMode != .light
+            if dockWallpaperDark != expectedDark {
+                dockWallpaperDark = expectedDark
+            }
+        }
+    }
     var dockWallpaperDark: Bool = true
+    var windowsDPIScale: WindowsDPIScale = .scale100
+    var windowsWallpaperDark: Bool = false
+    var linuxWallpaperDark: Bool = true
     var iosWallpaperDark: Bool = false
     var showKeylineGrid: Bool = false
     var showIOSBadge: Bool = true
+    var androidMaskMode: AndroidHarmonyMaskMode = .circle
+    var androidWallpaperDark: Bool = false
+    var androidShowSafeZone: Bool = false
+    var webBrowserStyle: WebBrowserStyle = .safari
+    var webBrowserTheme: WebBrowserTheme = .light
 
     // MARK: - Background & Tray UI State
     var customBackgroundColor: Color = Color(red: 0.96, green: 0.96, blue: 0.93)
@@ -171,6 +238,9 @@ final class StudioViewModel {
     // MARK: - Preview & Sync Telemetry
     private(set) var previewImage: CGImage?
     private(set) var fullBleedPreviewImage: CGImage?
+    private(set) var backgroundOnlyPreviewImage: CGImage?
+    private(set) var foregroundOnlyPreviewImage: CGImage?
+    private(set) var favicon16PreviewImage: CGImage?
     private(set) var trayPreviewLight: CGImage?
     private(set) var trayPreviewDark: CGImage?
     private(set) var trayPreviewColor: CGImage?
@@ -517,6 +587,24 @@ final class StudioViewModel {
             )
             fullBleedPreviewImage = fullBleed
             previewImage = fittedDock
+            var backgroundOnlyProject = snapshotProject
+            backgroundOnlyProject.foregroundLayers = []
+            backgroundOnlyPreviewImage = try? IconCompositor.renderFullBleed(
+                project: backgroundOnlyProject,
+                assets: snapshotAssets,
+                appearance: snapshotAppearance,
+                canvasSize: StudioMetrics.livePreviewCanvasSize
+            )
+            foregroundOnlyPreviewImage = Self.renderForegroundOnly(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                appearance: snapshotAppearance,
+                canvasSize: StudioMetrics.livePreviewCanvasSize
+            )
+            favicon16PreviewImage = Self.downsampleImage(
+                fullBleed,
+                pixelSize: StudioMetrics.favicon16PixelSize
+            )
             trayPreviewLight = try? TrayIconRenderer.renderTrayImage(
                 project: snapshotProject,
                 assets: snapshotAssets,
@@ -785,5 +873,102 @@ final class StudioViewModel {
         case .borderDistanceFloodFill:
             return "Imported \(name) via backdrop cutout"
         }
+    }
+
+    /// Renders foreground layers onto a transparent `canvasSize × canvasSize` RGBA bitmap
+    /// using the exact transform geometry as `IconCompositor` so Android/HarmonyOS parallax previews
+    /// can move foreground independently of background with zero double-foreground ghosting.
+    private static func renderForegroundOnly(
+        project: IconProject,
+        assets: [String: Data],
+        appearance: IconAppearance,
+        canvasSize: Int
+    ) -> CGImage? {
+        guard canvasSize > 0 else { return nil }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: canvasSize,
+            height: canvasSize,
+            bitsPerComponent: 8,
+            bytesPerRow: canvasSize * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+
+        let size = CGFloat(canvasSize)
+        ctx.interpolationQuality = .high
+        ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
+
+        let scaleRatio = size / CGFloat(IconCompositor.canonicalCanvasSize)
+        for layer in project.foregroundLayers.reversed() {
+            if let allowed = layer.appearances, !allowed.contains(appearance) {
+                continue
+            }
+            guard let rawData = assets[layer.assetPath],
+                  let fgImage = try? LayerNormalizer.cgImage(from: rawData)
+            else {
+                continue
+            }
+
+            let drawSize = size * CGFloat(layer.scale)
+            let centerX = size * 0.5 + CGFloat(layer.offsetX) * scaleRatio
+            let centerY = size * 0.5 - CGFloat(layer.offsetY) * scaleRatio
+
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(layer.opacity))
+            ctx.translateBy(x: centerX, y: centerY)
+            if layer.rotationDegrees != 0 {
+                ctx.rotate(by: -CGFloat(layer.rotationDegrees) * .pi / 180.0)
+            }
+            if layer.contactShadow.kind != .none, layer.contactShadow.opacity > 0 {
+                let shadowColor = CGColor(
+                    colorSpace: colorSpace,
+                    components: [0, 0, 0, CGFloat(layer.contactShadow.opacity)]
+                )
+                ctx.setShadow(
+                    offset: CGSize(width: 0, height: -10.0 * scaleRatio),
+                    blur: 24.0 * scaleRatio,
+                    color: shadowColor
+                )
+            }
+            let drawRect = CGRect(
+                x: -drawSize * 0.5,
+                y: -drawSize * 0.5,
+                width: drawSize,
+                height: drawSize
+            )
+            ctx.draw(fgImage, in: drawRect)
+            ctx.restoreGState()
+        }
+
+        return ctx.makeImage()
+    }
+
+    /// Downsamples a `CGImage` to an exact `pixelSize × pixelSize` bitmap (e.g. `16×16` favicon)
+    /// so nearest-neighbor 4× pixel loupes display authentic pixelation.
+    private static func downsampleImage(_ image: CGImage, pixelSize: Int) -> CGImage? {
+        guard pixelSize > 0 else { return nil }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: pixelSize,
+            height: pixelSize,
+            bitsPerComponent: 8,
+            bytesPerRow: pixelSize * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+
+        ctx.interpolationQuality = .high
+        ctx.clear(CGRect(x: 0, y: 0, width: pixelSize, height: pixelSize))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: pixelSize, height: pixelSize))
+        return ctx.makeImage()
     }
 }

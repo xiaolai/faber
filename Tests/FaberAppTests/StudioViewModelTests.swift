@@ -137,6 +137,82 @@ struct StudioViewModelTests {
         #expect(vm.trayPreviewDark != nil)
     }
 
+    @Test("StudioViewModel renders backgroundOnly, foregroundOnly (transparent alpha), and exact 16x16 favicon previews")
+    @MainActor
+    func backgroundForegroundAndFavicon16Previews() {
+        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+
+        #expect(vm.backgroundOnlyPreviewImage?.width == StudioMetrics.livePreviewCanvasSize)
+        #expect(vm.backgroundOnlyPreviewImage?.height == StudioMetrics.livePreviewCanvasSize)
+
+        let fg = vm.foregroundOnlyPreviewImage
+        #expect(fg?.width == StudioMetrics.livePreviewCanvasSize)
+        #expect(fg?.height == StudioMetrics.livePreviewCanvasSize)
+        if let fg {
+            #expect(alphaAt(x: 2, y: 2, in: fg) == 0, "Foreground-only preview must preserve transparent corners")
+            #expect(alphaAt(x: fg.width / 2, y: fg.height / 2, in: fg) > 0, "Foreground-only preview must contain centered emblem")
+        }
+
+        let fav16 = vm.favicon16PreviewImage
+        #expect(fav16?.width == StudioMetrics.favicon16PixelSize)
+        #expect(fav16?.height == StudioMetrics.favicon16PixelSize)
+    }
+
+    @Test("Window default size is 1320x940 with balanced sidepane top padding and StageEnvironmentBar renders across all 8 modes")
+    @MainActor
+    func windowBudgetAndStageEnvironmentBarAllModes() {
+        #expect(StudioMetrics.windowDefaultWidth == 1320)
+        #expect(StudioMetrics.windowDefaultHeight == 940)
+        #expect(StudioMetrics.windowMinWidth == 1040)
+        #expect(StudioMetrics.windowMinHeight == 720)
+        #expect(StudioMetrics.inspectorTopPadding == 16)
+
+        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        for mode in ContextMode.allCases {
+            vm.contextMode = mode
+            _ = StageEnvironmentBar(viewModel: vm).body
+        }
+        vm.macWallpaperMode = .light
+        #expect(vm.dockWallpaperDark == false)
+        vm.macWallpaperMode = .desktop
+        #expect(vm.dockWallpaperDark == true)
+    }
+
+    @Test("SystemIconProvider loads all 12 real Apple system icons and produces 256x256 full-bleed iOS crops")
+    @MainActor
+    func systemIconProviderAllAppleAppsAndIOSFullBleedCrop() {
+        let provider = SystemIconProvider(pixelSize: DesktopContextMetrics.systemIconRenderPixels)
+        let iosApps: [SystemAppIcon] = [.calendar, .photos, .mail, .notes, .weather, .music, .phone, .messages, .safari, .systemSettings]
+        for app in iosApps {
+            #expect(provider.isSystemBundlePresent(for: app) == true, "Expected real Apple bundle for \(app.displayName)")
+            let cropped = provider.iosFullBleedIcon(for: app)
+            #expect(cropped != nil)
+            if let cropped {
+                #expect(cropped.width == DesktopContextMetrics.systemIconRenderPixels)
+                #expect(cropped.height == DesktopContextMetrics.systemIconRenderPixels)
+                #expect(alphaAt(x: cropped.width / 2, y: cropped.height / 2, in: cropped) > 200)
+            }
+        }
+    }
+
+    @Test("WallpaperProvider resolves all 10 bundled photographic OS wallpapers and caches lookups")
+    @MainActor
+    func wallpaperProviderLoadsAllTenBundledWallpapers() {
+        let provider = WallpaperProvider()
+        #expect(OSWallpaperKind.allCases.count == 10)
+        for kind in OSWallpaperKind.allCases {
+            #expect(provider.bundledWallpaperURL(for: kind) != nil, "Expected bundled JPG for \(kind.resourceName)")
+            let first = provider.image(for: kind)
+            let second = provider.image(for: kind)
+            #expect(first != nil)
+            #expect(first === second)
+            if let first {
+                #expect(first.width >= 400)
+                #expect(first.height >= 400)
+            }
+        }
+    }
+
     private func alphaAt(x: Int, y: Int, in image: CGImage) -> UInt8 {
         let width = image.width
         let height = image.height

@@ -5,10 +5,10 @@ import Foundation
 /// Keeping all numeric constants here enforces zero hand-rolled magic numbers across SwiftUI views.
 enum StudioMetrics {
     // MARK: - Window & Pane Dimensions
-    static let windowDefaultWidth: CGFloat = 1180
-    static let windowDefaultHeight: CGFloat = 800
-    static let windowMinWidth: CGFloat = 960
-    static let windowMinHeight: CGFloat = 640
+    static let windowDefaultWidth: CGFloat = 1320
+    static let windowDefaultHeight: CGFloat = 940
+    static let windowMinWidth: CGFloat = 1040
+    static let windowMinHeight: CGFloat = 720
 
     static let sidebarWidth: CGFloat = 240
     static let sidebarMinWidth: CGFloat = 210
@@ -17,6 +17,9 @@ enum StudioMetrics {
     static let inspectorMinWidth: CGFloat = 240
     static let inspectorMaxWidth: CGFloat = 340
     static let trafficLightClearance: CGFloat = 52
+    static let inspectorTopPadding: CGFloat = 16
+    static let stageEnvironmentBarHeight: CGFloat = 36
+    static let stageEnvironmentSeparatorOpacity: Double = 0.08
     static let sectionSpacing: CGFloat = 18
     static let columnSeparatorOpacity: Double = 0.08
 
@@ -119,7 +122,35 @@ enum StudioMetrics {
 
     // MARK: - Starter & Render Sizes
     static let livePreviewCanvasSize: Int = 512
+    static let favicon16PixelSize: Int = 16
     static let dockIconCanvasSize: Int = 1024
     static let ictoolRenderSize: Int = 1024
     static let dockAppIconPoints: CGFloat = 128
+
+    // MARK: - Wallpaper & Real System Icon Fidelity
+    static let wallpaperMaxDesktopPixels: Int = 1600
+    static let wallpaperFallbackWidth: Int = 640
+    static let wallpaperFallbackHeight: Int = 400
+    static let iosCropAntiFringePixels: CGFloat = 2
+    static let iosIconDarkSaturation: Double = 1.15
+    static let iosIconDarkBrightness: Double = -0.12
+    static let iosIconClearOpacity: Double = 0.78
+    static let iosIconSpecularLineWidth: CGFloat = 0.75
+    static let stageDropBorderLineWidth: CGFloat = 2
+    static let stageDropFillOpacity: Double = 0.08
+    static let stageSwatchDarkOpacity: Double = 0.84
+    static let stageTileBackgroundOpacity: Double = 0.45
+    static let stageSelectionFillOpacity: Double = 0.12
+    static let stagePresetSelectionOpacity: Double = 0.10
+    static let stageHiddenLayerOpacity: Double = 0.40
+    static let stageKeylineSquircleOpacity: Double = 0.75
+    static let stageKeylineSafeOpacity: Double = 0.80
+    static let stageKeylineCircleOpacity: Double = 0.85
+    static let stageKeylineCrosshairOpacity: Double = 0.25
+    static let stageMinShadowOpacity: Double = 0.30
+    static let trayCustomCutoutCanvasSize: Int = 256
+    static let wallpaperPickerMaxWidth: CGFloat = 180
+    static let dpiPickerMaxWidth: CGFloat = 168
+    static let themePickerMaxWidth: CGFloat = 120
+    static let browserPickerMaxWidth: CGFloat = 136
 }
