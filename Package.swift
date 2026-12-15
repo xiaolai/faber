@@ -2,44 +2,44 @@
 import PackageDescription
 
 let package = Package(
-    name: "IconSmith",
+    name: "Faber",
     platforms: [
         .macOS(.v15),
     ],
     products: [
-        .library(name: "IconSmithCore", targets: ["IconSmithCore"]),
-        .executable(name: "icon-smith", targets: ["IconSmithCLI"]),
-        .executable(name: "IconSmithApp", targets: ["IconSmithApp"]),
+        .library(name: "FaberCore", targets: ["FaberCore"]),
+        .executable(name: "faber", targets: ["FaberCLI"]),
+        .executable(name: "FaberApp", targets: ["FaberApp"]),
     ],
     targets: [
         .target(
-            name: "IconSmithCore",
-            path: "Sources/IconSmithCore"
+            name: "FaberCore",
+            path: "Sources/FaberCore"
         ),
         .executableTarget(
-            name: "IconSmithCLI",
-            dependencies: ["IconSmithCore"],
-            path: "Sources/IconSmithCLI"
+            name: "FaberCLI",
+            dependencies: ["FaberCore"],
+            path: "Sources/FaberCLI"
         ),
         .executableTarget(
-            name: "IconSmithApp",
-            dependencies: ["IconSmithCore"],
-            path: "Sources/IconSmithApp"
+            name: "FaberApp",
+            dependencies: ["FaberCore"],
+            path: "Sources/FaberApp"
         ),
         .testTarget(
-            name: "IconSmithCoreTests",
-            dependencies: ["IconSmithCore"],
-            path: "Tests/IconSmithCoreTests"
+            name: "FaberCoreTests",
+            dependencies: ["FaberCore"],
+            path: "Tests/FaberCoreTests"
         ),
         .testTarget(
-            name: "IconSmithCLITests",
-            dependencies: ["IconSmithCore", "IconSmithCLI"],
-            path: "Tests/IconSmithCLITests"
+            name: "FaberCLITests",
+            dependencies: ["FaberCore", "FaberCLI"],
+            path: "Tests/FaberCLITests"
         ),
         .testTarget(
-            name: "IconSmithAppTests",
-            dependencies: ["IconSmithApp", "IconSmithCore"],
-            path: "Tests/IconSmithAppTests"
+            name: "FaberAppTests",
+            dependencies: ["FaberApp", "FaberCore"],
+            path: "Tests/FaberAppTests"
         ),
     ]
 )

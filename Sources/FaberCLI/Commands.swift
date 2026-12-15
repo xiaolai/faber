@@ -1,0 +1,661 @@
+import CoreGraphics
+import Foundation
+import FaberCore
+
+// MARK: - JSON Receipts
+
+struct InitReceipt: Codable, Sendable {
+    let projectFile: String
+    let assetsDirectory: String
+    let appName: String
+    let appId: String
+    let material: String
+    let generatedFiles: [String]
+}
+
+struct ImageProcessReceipt: Codable, Sendable {
+    let command: String
+    let input: String
+    let output: String
+    let width: Int
+    let height: Int
+    let bytes: Int
+    let method: String?
+}
+
+struct ValidationReceipt: Codable, Sendable {
+    let valid: Bool
+    let input: String
+    let kind: String?
+    let appName: String?
+    let assetCount: Int
+    let issues: [String]
+}
+
+struct TargetBuildSummary: Codable, Sendable {
+    let target: String
+    let outputDirectory: String
+    let fileCount: Int
+    let totalBytes: Int
+    let files: [String]
+    let warnings: [String]
+}
+
+struct BuildReceipt: Codable, Sendable {
+    let input: String
+    let kind: String
+    let outputDirectory: String
+    let appName: String
+    let appId: String
+    let targets: [TargetBuildSummary]
+    let totalFiles: Int
+    let totalBytes: Int
+}
+
+// MARK: - Command Execution
+
+struct CLIOutput: Sendable {
+    let stdout: String
+    let stderr: String
+    let exitCode: Int32
+}
+
+enum CLIRunner {
+    static func run(arguments: [String]) -> CLIOutput {
+        let command: CLICommand
+        do {
+            command = try CLIParser.parse(arguments)
+        } catch let error as CLIError {
+            return CLIOutput(
+                stdout: "",
+                stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
+                exitCode: error.exitCode
+            )
+        } catch {
+            return CLIOutput(
+                stdout: "",
+                stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
+                exitCode: 1
+            )
+        }
+
+        do {
+            switch command {
+            case .help(let subcommand):
+                return CLIOutput(stdout: CLIParser.helpText(for: subcommand) + "\n", stderr: "", exitCode: 0)
+
+            case .version:
+                return CLIOutput(stdout: "\(CLIConstants.toolName) \(CLIConstants.version)\n", stderr: "", exitCode: 0)
+
+            case .targets(let json):
+                return try runTargets(json: json)
+
+            case .initProject(let directory, let name, let material, let appId, let json):
+                return try runInit(directory: directory, name: name, material: material, appId: appId, json: json)
+
+            case .importForeground(let inputImage, let outputPNG, let canvasSize, let preferVision, let json):
+                return try runImportForeground(
+                    inputImage: inputImage,
+                    outputPNG: outputPNG,
+                    canvasSize: canvasSize,
+                    preferVision: preferVision,
+                    json: json
+                )
+
+            case .sampleBackground(let inputImage, let outputPNG, let canvasSize, let grainStrength, let json):
+                return try runSampleBackground(
+                    inputImage: inputImage,
+                    outputPNG: outputPNG,
+                    canvasSize: canvasSize,
+                    grainStrength: grainStrength,
+                    json: json
+                )
+
+            case .validate(let inputPath, let json):
+                return try runValidate(inputPath: inputPath, json: json)
+
+            case .build(let inputPath, let targets, let outputDirectory, let appId, let json):
+                return try runBuild(
+                    inputPath: inputPath,
+                    requestedTargets: targets,
+                    outputDirectory: outputDirectory,
+                    appIdOverride: appId,
+                    json: json
+                )
+            }
+        } catch let error as CLIError {
+            return CLIOutput(
+                stdout: "",
+                stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
+                exitCode: error.exitCode
+            )
+        } catch {
+            return CLIOutput(
+                stdout: "",
+                stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
+                exitCode: 1
+            )
+        }
+    }
+
+    // MARK: - targets
+
+    private static func runTargets(json: Bool) throws -> CLIOutput {
+        let targets = PlatformTarget.allCases.map(\.rawValue)
+        if json {
+            let text = try encodeJSON(targets)
+            return CLIOutput(stdout: text + "\n", stderr: "", exitCode: 0)
+        }
+        return CLIOutput(stdout: targets.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+    }
+
+    // MARK: - init
+
+    private static func runInit(
+        directory: String,
+        name: String?,
+        material: MaterialPresetID,
+        appId: String?,
+        json: Bool
+    ) throws -> CLIOutput {
+        let fm = FileManager.default
+        let projectDir = URL(fileURLWithPath: directory).standardizedFileURL
+        let assetsDir = projectDir.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
+        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+
+        let derivedName: String
+        if let provided = name?.trimmingCharacters(in: .whitespacesAndNewlines), !provided.isEmpty {
+            derivedName = provided
+        } else {
+            let folder = projectDir.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+            derivedName = folder.isEmpty || folder == "/" ? "MyApp" : folder
+        }
+
+        let derivedAppId: String
+        if let appId = appId?.trimmingCharacters(in: .whitespacesAndNewlines), !appId.isEmpty {
+            derivedAppId = try CrossPlatformImageCodec.validateSafeIdentifier(appId)
+        } else {
+            let slug = derivedName
+                .lowercased()
+                .replacingOccurrences(of: " ", with: "-")
+                .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+            derivedAppId = "com.example.\(slug.isEmpty ? "app" : slug)"
+        }
+
+        // Generate starter foreground mark (1024x1024 transparent, edge-to-edge trimmed).
+        let fgAssetName = "fg_mark.png"
+        let fgPNGData = try generateStarterForegroundPNG(material: material, canvasSize: IconProject.defaultCanvasSize)
+        let fgURL = assetsDir.appendingPathComponent(fgAssetName, isDirectory: false)
+        try fgPNGData.write(to: fgURL, options: .atomic)
+
+        // Generate starter full-bleed background PNG (1024x1024 opaque).
+        let bgAssetName = material.defaultAssetName
+        let bgPNGData = try MaterialPresets.generatePNGData(preset: material, canvasSize: IconProject.defaultCanvasSize)
+        let bgURL = assetsDir.appendingPathComponent(bgAssetName, isDirectory: false)
+        try bgPNGData.write(to: bgURL, options: .atomic)
+
+        let project = IconProject(
+            name: derivedName,
+            bundleIdentifier: derivedAppId,
+            canvasSize: IconProject.defaultCanvasSize,
+            background: .proceduralMaterial(material),
+            foregroundLayers: [
+                ForegroundLayer(
+                    name: "Foreground Mark",
+                    assetPath: fgAssetName,
+                    scale: 0.72,
+                    offsetX: 0.0,
+                    offsetY: 0.0,
+                    rotationDegrees: 0.0,
+                    opacity: 1.0,
+                    glass: true,
+                    specular: true,
+                    contactShadow: .defaultContact
+                )
+            ],
+            targets: PlatformTarget.allCases
+        )
+
+        let projectURL = projectDir.appendingPathComponent(ProjectLoader.projectFilename, isDirectory: false)
+        let projectData = try encodeJSONData(project)
+        try projectData.write(to: projectURL, options: .atomic)
+
+        let generatedFiles = [
+            ProjectLoader.projectFilename,
+            "\(AppleIconBundleCodec.assetsDirectoryName)/\(bgAssetName)",
+            "\(AppleIconBundleCodec.assetsDirectoryName)/\(fgAssetName)",
+        ].sorted()
+
+        let receipt = InitReceipt(
+            projectFile: projectURL.path,
+            assetsDirectory: assetsDir.path,
+            appName: derivedName,
+            appId: derivedAppId,
+            material: material.rawValue,
+            generatedFiles: generatedFiles
+        )
+
+        if json {
+            return CLIOutput(stdout: try encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+        }
+
+        let summary = """
+        Initialized Faber project '\(derivedName)' (\(derivedAppId))
+          Project:   \(projectURL.path)
+          Material:  \(material.displayName) (\(material.rawValue))
+          Assets:    \(assetsDir.path)
+          Files:     \(generatedFiles.joined(separator: ", "))
+        """
+        return CLIOutput(stdout: summary + "\n", stderr: "", exitCode: 0)
+    }
+
+    // MARK: - import-foreground
+
+    private static func runImportForeground(
+        inputImage: String,
+        outputPNG: String,
+        canvasSize: Int,
+        preferVision: Bool,
+        json: Bool
+    ) throws -> CLIOutput {
+        let inputURL = URL(fileURLWithPath: inputImage).standardizedFileURL
+        let outputURL = URL(fileURLWithPath: outputPNG).standardizedFileURL
+
+        guard FileManager.default.fileExists(atPath: inputURL.path) else {
+            throw CLIError.runtime("Input image not found at '\(inputURL.path)'.")
+        }
+
+        let rawData = try Data(contentsOf: inputURL)
+        let sourceImage = try LayerNormalizer.cgImage(from: rawData)
+        let cutout = try SubjectCutoutEngine.extractForeground(
+            from: sourceImage,
+            canvasSize: canvasSize,
+            preferVision: preferVision
+        )
+        let pngBytes = try LayerNormalizer.pngData(from: cutout.image)
+
+        try FileManager.default.createDirectory(
+            at: outputURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try pngBytes.write(to: outputURL, options: .atomic)
+
+        let receipt = ImageProcessReceipt(
+            command: "import-foreground",
+            input: inputURL.path,
+            output: outputURL.path,
+            width: cutout.image.width,
+            height: cutout.image.height,
+            bytes: pngBytes.count,
+            method: cutout.method.rawValue
+        )
+
+        if json {
+            return CLIOutput(stdout: try encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+        }
+
+        let summary = """
+        Imported foreground -> \(outputURL.path)
+          Dimensions: \(cutout.image.width)x\(cutout.image.height) (transparent RGBA, edge-to-edge normalized)
+          Method:     \(cutout.method.rawValue)
+          Size:       \(pngBytes.count) bytes
+        """
+        return CLIOutput(stdout: summary + "\n", stderr: "", exitCode: 0)
+    }
+
+    // MARK: - sample-background
+
+    private static func runSampleBackground(
+        inputImage: String,
+        outputPNG: String,
+        canvasSize: Int,
+        grainStrength: Double,
+        json: Bool
+    ) throws -> CLIOutput {
+        let inputURL = URL(fileURLWithPath: inputImage).standardizedFileURL
+        let outputURL = URL(fileURLWithPath: outputPNG).standardizedFileURL
+
+        guard FileManager.default.fileExists(atPath: inputURL.path) else {
+            throw CLIError.runtime("Input image not found at '\(inputURL.path)'.")
+        }
+
+        let rawData = try Data(contentsOf: inputURL)
+        let sourceImage = try LayerNormalizer.cgImage(from: rawData)
+        let sampled = try BackgroundTextureSampler.sampleFullBleedTexture(
+            from: sourceImage,
+            canvasSize: canvasSize,
+            grainStrength: grainStrength
+        )
+        let pngBytes = try LayerNormalizer.pngData(from: sampled)
+
+        try FileManager.default.createDirectory(
+            at: outputURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try pngBytes.write(to: outputURL, options: .atomic)
+
+        let receipt = ImageProcessReceipt(
+            command: "sample-background",
+            input: inputURL.path,
+            output: outputURL.path,
+            width: sampled.width,
+            height: sampled.height,
+            bytes: pngBytes.count,
+            method: nil
+        )
+
+        if json {
+            return CLIOutput(stdout: try encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+        }
+
+        let summary = """
+        Sampled full-bleed background -> \(outputURL.path)
+          Dimensions: \(sampled.width)x\(sampled.height) (opaque RGB)
+          Size:       \(pngBytes.count) bytes
+        """
+        return CLIOutput(stdout: summary + "\n", stderr: "", exitCode: 0)
+    }
+
+    // MARK: - validate
+
+    private static func runValidate(inputPath: String, json: Bool) throws -> CLIOutput {
+        let inputURL = URL(fileURLWithPath: inputPath).standardizedFileURL
+        do {
+            let loaded = try ProjectLoader.loadAndValidate(from: inputPath)
+            let receipt = ValidationReceipt(
+                valid: true,
+                input: loaded.inputURL.path,
+                kind: loaded.kind.rawValue,
+                appName: loaded.project.name,
+                assetCount: loaded.assets.count,
+                issues: []
+            )
+            if json {
+                return CLIOutput(stdout: try encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+            }
+            return CLIOutput(
+                stdout: "VALID: \(loaded.inputURL.path) (\(loaded.kind.rawValue), \(loaded.assets.count) asset(s))\n",
+                stderr: "",
+                exitCode: 0
+            )
+        } catch CLIError.validationFailed(let issues) {
+            let receipt = ValidationReceipt(
+                valid: false,
+                input: inputURL.path,
+                kind: nil,
+                appName: nil,
+                assetCount: 0,
+                issues: issues
+            )
+            if json {
+                return CLIOutput(stdout: try encodeJSON(receipt) + "\n", stderr: "", exitCode: 1)
+            }
+            let formatted = issues.map { "  - \($0)" }.joined(separator: "\n")
+            return CLIOutput(
+                stdout: "",
+                stderr: "INVALID: \(inputURL.path)\n\(formatted)\n",
+                exitCode: 1
+            )
+        }
+    }
+
+    // MARK: - build
+
+    private static func runBuild(
+        inputPath: String,
+        requestedTargets: [PlatformTarget]?,
+        outputDirectory: String,
+        appIdOverride: String?,
+        json: Bool
+    ) throws -> CLIOutput {
+        let loaded = try ProjectLoader.loadAndValidate(from: inputPath)
+        var project = loaded.project
+
+        if let appIdOverride {
+            let validated = try CrossPlatformImageCodec.validateSafeIdentifier(appIdOverride)
+            project.bundleIdentifier = validated
+        }
+
+        let targets = requestedTargets ?? (project.targets.isEmpty ? PlatformTarget.allCases : project.targets)
+        let outRoot = URL(fileURLWithPath: outputDirectory).standardizedFileURL
+        try FileManager.default.createDirectory(at: outRoot, withIntermediateDirectories: true)
+
+        var targetSummaries: [TargetBuildSummary] = []
+
+        // 1. Apple target (native .icon + Assets.car + AppIcon.appiconset + AppIcon.icns)
+        if targets.contains(.apple) {
+            let appleDir = outRoot.appendingPathComponent(PlatformTarget.apple.rawValue, isDirectory: true)
+            try FileManager.default.createDirectory(at: appleDir, withIntermediateDirectories: true)
+            let appleSummary = try compileAppleTarget(loaded: loaded, project: project, outputDir: appleDir)
+            targetSummaries.append(appleSummary)
+        }
+
+        // 2. Cross-platform targets (android, windows, linux, harmony, web)
+        let crossTargets = targets.compactMap(ExportTarget.init(platformTarget:))
+        var resolvedAppId = project.bundleIdentifier ?? deriveAppId(from: project.name)
+        if !crossTargets.isEmpty {
+            var exportSource = try IconExportSource(
+                project: project,
+                assetsDirectory: loaded.assetsDirectory,
+                canvasSize: project.canvasSize
+            )
+            if let appIdOverride {
+                exportSource.appId = try CrossPlatformImageCodec.validateSafeIdentifier(appIdOverride)
+            }
+            resolvedAppId = exportSource.appId
+
+            let reports = try CrossPlatformExporter.export(
+                targets: crossTargets,
+                source: exportSource,
+                outputDirectory: outRoot
+            )
+            for report in reports {
+                targetSummaries.append(
+                    TargetBuildSummary(
+                        target: report.target.rawValue,
+                        outputDirectory: report.outputDirectory.path,
+                        fileCount: report.generatedFiles.count,
+                        totalBytes: report.totalBytes,
+                        files: report.generatedFiles,
+                        warnings: report.warnings
+                    )
+                )
+            }
+        }
+
+        let totalFiles = targetSummaries.reduce(0) { $0 + $1.fileCount }
+        let totalBytes = targetSummaries.reduce(0) { $0 + $1.totalBytes }
+
+        let receipt = BuildReceipt(
+            input: loaded.inputURL.path,
+            kind: loaded.kind.rawValue,
+            outputDirectory: outRoot.path,
+            appName: project.name,
+            appId: resolvedAppId,
+            targets: targetSummaries,
+            totalFiles: totalFiles,
+            totalBytes: totalBytes
+        )
+
+        if json {
+            return CLIOutput(stdout: try encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+        }
+
+        var lines: [String] = [
+            "Built '\(project.name)' (\(resolvedAppId)) -> \(outRoot.path)",
+        ]
+        for summary in targetSummaries {
+            lines.append("  [\(summary.target)] \(summary.fileCount) file(s), \(summary.totalBytes) bytes -> \(summary.outputDirectory)")
+            for warning in summary.warnings {
+                lines.append("    warning: \(warning)")
+            }
+        }
+        lines.append("Total: \(totalFiles) file(s), \(totalBytes) bytes across \(targetSummaries.count) target(s)")
+        return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+    }
+
+    // MARK: - Apple Compilation Helper
+
+    private static func compileAppleTarget(
+        loaded: LoadedIconSource,
+        project: IconProject,
+        outputDir: URL
+    ) throws -> TargetBuildSummary {
+        var warnings: [String] = []
+
+        // 1. Native .icon bundle
+        let iconBundleURL = outputDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+        if let existingBundle = loaded.bundle {
+            try AppleIconBundleCodec.write(existingBundle, to: iconBundleURL)
+        } else {
+            try AppleIconCompiler.compileIconBundle(project: project, assets: loaded.assets, to: iconBundleURL)
+        }
+
+        // 2. Compiled Assets.car via xcrun actool
+        _ = try AppleIconCompiler.compileAssetsCar(
+            iconBundleURL: iconBundleURL,
+            outputDir: outputDir,
+            appIconName: "AppIcon"
+        )
+
+        // 3. Multi-platform AppIcon.appiconset
+        let appIconSetURL = outputDir.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+        _ = try AppleIconCompiler.exportAppIconSet(
+            project: project,
+            assets: loaded.assets,
+            platforms: AppleIconPlatform.allCases,
+            to: appIconSetURL
+        )
+
+        // 4. Legacy macOS AppIcon.icns
+        let icnsURL = outputDir.appendingPathComponent("AppIcon.icns", isDirectory: false)
+        _ = try AppleIconCompiler.exportLegacyMacICNS(
+            project: project,
+            assets: loaded.assets,
+            to: icnsURL
+        )
+
+        let (files, totalBytes) = try enumerateFiles(under: outputDir)
+        if !files.contains("Assets.car") {
+            warnings.append("Assets.car was not found in apple output directory.")
+        }
+
+        return TargetBuildSummary(
+            target: PlatformTarget.apple.rawValue,
+            outputDirectory: outputDir.path,
+            fileCount: files.count,
+            totalBytes: totalBytes,
+            files: files,
+            warnings: warnings
+        )
+    }
+
+    // MARK: - Starter Asset Generator & Utilities
+
+    private static func generateStarterForegroundPNG(
+        material: MaterialPresetID,
+        canvasSize: Int
+    ) throws -> Data {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: canvasSize,
+            height: canvasSize,
+            bitsPerComponent: 8,
+            bytesPerRow: canvasSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw LayerNormalizerError.contextCreationFailed
+        }
+
+        let size = CGFloat(canvasSize)
+        ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
+
+        // High-contrast geometric diamond + inner cutout mark suited to the selected background material.
+        let isDarkMaterial = (material == .obsidian || material == .emeraldGlow)
+        let fillColor: CGColor = isDarkMaterial
+            ? CGColor(colorSpace: colorSpace, components: [0.97, 0.98, 1.0, 1.0])!
+            : CGColor(colorSpace: colorSpace, components: [0.11, 0.14, 0.22, 1.0])!
+        let accentColor: CGColor = isDarkMaterial
+            ? CGColor(colorSpace: colorSpace, components: [0.28, 0.85, 0.66, 1.0])!
+            : CGColor(colorSpace: colorSpace, components: [0.14, 0.45, 0.92, 1.0])!
+
+        let center = CGPoint(x: size * 0.5, y: size * 0.5)
+        let outerRadius = size * 0.38
+        let diamond = CGMutablePath()
+        diamond.move(to: CGPoint(x: center.x, y: center.y + outerRadius))
+        diamond.addLine(to: CGPoint(x: center.x + outerRadius, y: center.y))
+        diamond.addLine(to: CGPoint(x: center.x, y: center.y - outerRadius))
+        diamond.addLine(to: CGPoint(x: center.x - outerRadius, y: center.y))
+        diamond.closeSubpath()
+
+        ctx.setFillColor(fillColor)
+        ctx.addPath(diamond)
+        ctx.fillPath()
+
+        let innerSize = size * 0.28
+        let innerRect = CGRect(
+            x: center.x - innerSize * 0.5,
+            y: center.y - innerSize * 0.5,
+            width: innerSize,
+            height: innerSize
+        )
+        ctx.setFillColor(accentColor)
+        ctx.fillEllipse(in: innerRect)
+
+        guard let rawImage = ctx.makeImage() else {
+            throw LayerNormalizerError.imageCreationFailed
+        }
+        let normalized = try LayerNormalizer.trimForegroundToSquare(cgImage: rawImage, canvasSize: canvasSize)
+        return try LayerNormalizer.pngData(from: normalized)
+    }
+
+    private static func deriveAppId(from name: String) -> String {
+        let slug = name
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "." || $0 == "_") }
+        return slug.isEmpty ? "app" : slug
+    }
+
+    private static func enumerateFiles(under rootURL: URL) throws -> (files: [String], totalBytes: Int) {
+        let fm = FileManager.default
+        let resolvedRoot = rootURL.resolvingSymlinksInPath()
+        let rootPrefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : resolvedRoot.path + "/"
+
+        guard let enumerator = fm.enumerator(
+            at: resolvedRoot,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return ([], 0)
+        }
+
+        var files: [String] = []
+        var totalBytes = 0
+        for case let itemURL as URL in enumerator {
+            let values = try itemURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true else { continue }
+            let resolvedPath = itemURL.resolvingSymlinksInPath().path
+            let relative = resolvedPath.hasPrefix(rootPrefix)
+                ? String(resolvedPath.dropFirst(rootPrefix.count))
+                : itemURL.lastPathComponent
+            files.append(relative)
+            totalBytes += values.fileSize ?? 0
+        }
+
+        return (files.sorted(), totalBytes)
+    }
+
+    private static func encodeJSONData<T: Encodable>(_ value: T) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(value)
+    }
+
+    private static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
+        let data = try encodeJSONData(value)
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+}

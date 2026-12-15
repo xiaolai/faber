@@ -1,0 +1,185 @@
+import FaberCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Native macOS `.sheet` for exporting universal all-platform icon packs to a chosen folder
+/// and revealing the output directory in Finder.
+struct ExportSheetView: View {
+    @Bindable var viewModel: StudioViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var selectedTargets: Set<PlatformTarget> = Set(PlatformTarget.allCases)
+    @State private var isChoosingFolder = false
+    @State private var exportError: String?
+    @State private var exportResult: StudioExportSummary?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+
+            Form {
+                Section {
+                    ForEach(PlatformTarget.allCases, id: \.self) { target in
+                        Toggle(isOn: binding(for: target)) {
+                            HStack(spacing: StudioMetrics.spaceMD) {
+                                Image(systemName: target.systemImage)
+                                    .frame(width: StudioMetrics.controlIconWidth)
+                                    .foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(target.displayName)
+                                        .font(.callout.weight(.medium))
+                                    Text(target.outputDescription)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Platform Targets")
+                        Spacer()
+                        Button(selectedTargets.count == PlatformTarget.allCases.count ? "Deselect All" : "Select All") {
+                            if selectedTargets.count == PlatformTarget.allCases.count {
+                                selectedTargets.removeAll()
+                            } else {
+                                selectedTargets = Set(PlatformTarget.allCases)
+                            }
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderless)
+                    }
+                }
+
+                if let exportError {
+                    Section("Error") {
+                        Text(exportError)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                if let exportResult {
+                    Section("Export Complete") {
+                        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+                            Text("Exported \(exportResult.totalFiles) files across \(exportResult.exportedPlatforms.count) platforms.")
+                                .font(.callout.weight(.medium))
+                            Text(exportResult.outputDirectory.path)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+
+                            if !exportResult.warnings.isEmpty {
+                                ForEach(exportResult.warnings, id: \.self) { warning in
+                                    Text(warning)
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+
+                            Button {
+                                viewModel.revealInFinder(exportResult.outputDirectory)
+                            } label: {
+                                Label("Reveal in Finder", systemImage: "folder")
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+
+            Divider()
+            footer
+        }
+        .frame(
+            minWidth: StudioMetrics.exportSheetMinWidth,
+            idealWidth: StudioMetrics.exportSheetIdealWidth,
+            minHeight: StudioMetrics.exportSheetMinHeight,
+            idealHeight: StudioMetrics.exportSheetIdealHeight
+        )
+        .fileImporter(
+            isPresented: $isChoosingFolder,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let folderURL = urls.first else { return }
+                runExport(to: folderURL)
+            case .failure(let error):
+                exportError = error.localizedDescription
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                Text("Export All Platforms")
+                    .font(.title3.weight(.semibold))
+                Text("Exports \(viewModel.project.name) (\(viewModel.selectedAppearance.displayName) appearance)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(StudioMetrics.spaceLG)
+    }
+
+    private var footer: some View {
+        HStack {
+            Button("Close") {
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
+
+            Spacer()
+
+            if viewModel.isExporting {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(.trailing, StudioMetrics.spaceSM)
+            }
+
+            Button {
+                isChoosingFolder = true
+            } label: {
+                Label("Choose Folder & Export…", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(selectedTargets.isEmpty || viewModel.isExporting)
+        }
+        .padding(StudioMetrics.spaceLG)
+    }
+
+    private func binding(for target: PlatformTarget) -> Binding<Bool> {
+        Binding(
+            get: { selectedTargets.contains(target) },
+            set: { included in
+                if included {
+                    selectedTargets.insert(target)
+                } else {
+                    selectedTargets.remove(target)
+                }
+            }
+        )
+    }
+
+    private func runExport(to directory: URL) {
+        exportError = nil
+        exportResult = nil
+        let targetsToExport = selectedTargets
+
+        Task {
+            do {
+                let summary = try await viewModel.exportPlatforms(targetsToExport, to: directory, revealInFinder: true)
+                exportResult = summary
+            } catch {
+                exportError = error.localizedDescription
+            }
+        }
+    }
+}

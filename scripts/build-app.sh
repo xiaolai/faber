@@ -4,21 +4,21 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 INSTALL_DIR="${1:-${HOME}/Applications}"
-APP_NAME="IconSmith.app"
+APP_NAME="Faber.app"
 APP_BUNDLE="${INSTALL_DIR}/${APP_NAME}"
 
-echo "==> Building IconSmithApp (release)..."
+echo "==> Building FaberApp (release)..."
 cd "${REPO_ROOT}"
-swift build -c release --product IconSmithApp
+swift build -c release --product FaberApp
 
 BIN_DIR="$(swift build -c release --show-bin-path)"
-EXECUTABLE="${BIN_DIR}/IconSmithApp"
+EXECUTABLE="${BIN_DIR}/FaberApp"
 if [[ ! -x "${EXECUTABLE}" ]]; then
     echo "ERROR: Release binary not found at ${EXECUTABLE}" >&2
     exit 1
 fi
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/iconsmith-bundle.XXXXXX")"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/faber-bundle.XXXXXX")"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 ICON_BUNDLE="${TMP_DIR}/AppIcon.icon"
@@ -271,8 +271,8 @@ mkdir -p "${INSTALL_DIR}"
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
-cp "${EXECUTABLE}" "${APP_BUNDLE}/Contents/MacOS/IconSmithApp"
-chmod +x "${APP_BUNDLE}/Contents/MacOS/IconSmithApp"
+cp "${EXECUTABLE}" "${APP_BUNDLE}/Contents/MacOS/FaberApp"
+chmod +x "${APP_BUNDLE}/Contents/MacOS/FaberApp"
 cp "${COMPILED_DIR}/Assets.car" "${APP_BUNDLE}/Contents/Resources/Assets.car"
 cp "${COMPILED_DIR}/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
 
@@ -284,19 +284,19 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'PLIST'
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Icon Smith</string>
+    <string>Faber</string>
     <key>CFBundleExecutable</key>
-    <string>IconSmithApp</string>
+    <string>FaberApp</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.iconsmith.app</string>
+    <string>com.lixiaolai.faber.macOS</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Icon Smith</string>
+    <string>Faber</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

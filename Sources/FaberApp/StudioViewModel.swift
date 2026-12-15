@@ -1,0 +1,735 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import FaberCore
+import Observation
+import SwiftUI
+
+/// Context Wall display modes in the center stage (`⌘1`–`⌘8`).
+enum ContextMode: String, CaseIterable, Identifiable, Sendable {
+    case studio
+    case macOS
+    case windows
+    case linux
+    case iOS
+    case android
+    case web
+    case optical
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .studio: return "Studio"
+        case .macOS: return "macOS"
+        case .windows: return "Windows"
+        case .linux: return "Linux"
+        case .iOS: return "iOS"
+        case .android: return "Android"
+        case .web: return "Web"
+        case .optical: return "Optical"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .studio: return "square.dashed"
+        case .macOS: return "dock.rectangle"
+        case .windows: return "desktopcomputer"
+        case .linux: return "terminal"
+        case .iOS: return "iphone"
+        case .android: return "iphone.gen3"
+        case .web: return "globe"
+        case .optical: return "square.grid.3x3"
+        }
+    }
+
+    var shortcutDigit: KeyEquivalent {
+        switch self {
+        case .studio: return "1"
+        case .macOS: return "2"
+        case .windows: return "3"
+        case .linux: return "4"
+        case .iOS: return "5"
+        case .android: return "6"
+        case .web: return "7"
+        case .optical: return "8"
+        }
+    }
+}
+
+/// Human-readable display metadata for `IconAppearance`.
+extension IconAppearance {
+    var displayName: String {
+        switch self {
+        case .defaultLight: return "Light"
+        case .dark: return "Dark"
+        case .clear: return "Clear"
+        case .tinted: return "Tinted"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .defaultLight: return "sun.max"
+        case .dark: return "moon.fill"
+        case .clear: return "drop"
+        case .tinted: return "paintpalette"
+        }
+    }
+}
+
+/// Human-readable display metadata for `PlatformTarget`.
+extension PlatformTarget {
+    var displayName: String {
+        switch self {
+        case .apple: return "Apple (macOS / iOS / watchOS)"
+        case .android: return "Android Adaptive"
+        case .windows: return "Windows (.ico + MSIX)"
+        case .linux: return "Linux Freedesktop"
+        case .harmony: return "HarmonyOS NEXT"
+        case .web: return "Web / PWA"
+        }
+    }
+
+    var outputDescription: String {
+        switch self {
+        case .apple: return "AppIcon.icon, Assets.car, AppIcon.appiconset, MenuBarIcon.imageset, AppIcon.icns"
+        case .android: return "Adaptive foreground/background mipmaps + monochrome + XML"
+        case .windows: return "Multi-resolution app.ico + tray.ico + MSIX Store tiles"
+        case .linux: return "hicolor PNG sizes (16–512px) + status symbolic PNG/SVG"
+        case .harmony: return "HarmonyOS layered foreground/background PNGs + manifest"
+        case .web: return "favicon.ico, favicon.svg, apple-touch-icon, maskable PNGs, site.webmanifest"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .apple: return "apple.logo"
+        case .android: return "iphone.gen3"
+        case .windows: return "desktopcomputer"
+        case .linux: return "terminal"
+        case .harmony: return "circle.hexagongrid"
+        case .web: return "globe"
+        }
+    }
+}
+
+/// Summary returned after universal all-platform export completes.
+struct StudioExportSummary: Equatable, Sendable {
+    let outputDirectory: URL
+    let exportedPlatforms: [PlatformTarget]
+    let totalFiles: Int
+    let warnings: [String]
+}
+
+/// Central `@Observable` studio state driving the 3-column SwiftUI workspace,
+/// immediate calibrated Dock sync, and debounced `ictool` macOS 27 Liquid Glass refinement.
+@MainActor
+@Observable
+final class StudioViewModel {
+    // MARK: - Project & Layer State
+    var project: IconProject
+    var assets: [String: Data]
+    var hiddenLayerIDs: Set<UUID> = []
+    var selectedLayerID: UUID?
+
+    // MARK: - Stage & Appearance State
+    var selectedAppearance: IconAppearance = .defaultLight {
+        didSet {
+            if selectedAppearance != oldValue {
+                scheduleLiveRender()
+            }
+        }
+    }
+    var contextMode: ContextMode = .studio
+    var dockWallpaperDark: Bool = true
+    var iosWallpaperDark: Bool = false
+    var showKeylineGrid: Bool = false
+    var showIOSBadge: Bool = true
+
+    // MARK: - Background & Tray UI State
+    var customBackgroundColor: Color = Color(red: 0.96, green: 0.96, blue: 0.93)
+    var sampledTextureName: String?
+    var customTrayAssetName: String?
+
+    // MARK: - Preview & Sync Telemetry
+    private(set) var previewImage: CGImage?
+    private(set) var fullBleedPreviewImage: CGImage?
+    private(set) var trayPreviewLight: CGImage?
+    private(set) var trayPreviewDark: CGImage?
+    private(set) var trayPreviewColor: CGImage?
+    private(set) var isIctoolSynced: Bool = false
+    private(set) var usedNativeIctool: Bool = false
+    private(set) var isSyncingIctool: Bool = false
+    var statusMessage: String?
+    var errorMessage: String?
+
+    // MARK: - Sheet / Importer Presentation State
+    var isImportingForeground: Bool = false
+    var isSamplingBackground: Bool = false
+    var isImportingCustomTray: Bool = false
+    var isShowingExportSheet: Bool = false
+    var isExporting: Bool = false
+    var lastExportSummary: StudioExportSummary?
+
+    // MARK: - Private Pipeline Controls
+    @ObservationIgnored
+    private var ictoolTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var renderGeneration: UInt64 = 0
+    @ObservationIgnored
+    private let enableDebouncedIctool: Bool
+    @ObservationIgnored
+    private let dockIconUpdater: @MainActor (CGImage) -> Void
+
+    init(
+        enableDebouncedIctool: Bool = true,
+        dockIconUpdater: (@MainActor (CGImage) -> Void)? = nil
+    ) {
+        self.enableDebouncedIctool = enableDebouncedIctool
+        self.dockIconUpdater = dockIconUpdater ?? { cgImage in
+            NSApplication.shared.applicationIconImage = StarterArtwork.makeNSImage(from: cgImage)
+        }
+
+        var starterAssets: [String: Data] = [:]
+        var starterLayers: [ForegroundLayer] = []
+        if let emblemData = try? StarterArtwork.generateStarterEmblemPNG() {
+            starterAssets[StarterArtwork.defaultAssetName] = emblemData
+            starterLayers.append(
+                ForegroundLayer(
+                    name: "Starter Emblem",
+                    assetPath: StarterArtwork.defaultAssetName,
+                    scale: StudioMetrics.defaultLayerScale,
+                    offsetX: 0,
+                    offsetY: 0,
+                    rotationDegrees: 0,
+                    opacity: 1.0,
+                    glass: true,
+                    specular: true,
+                    contactShadow: .defaultContact
+                )
+            )
+        }
+
+        self.assets = starterAssets
+        self.project = IconProject(
+            name: "Faber",
+            bundleIdentifier: "com.lixiaolai.faber.macOS",
+            background: .proceduralMaterial(.editorialPaper),
+            foregroundLayers: starterLayers
+        )
+        self.selectedLayerID = starterLayers.first?.id
+
+        scheduleLiveRender()
+    }
+
+    // MARK: - Derived Properties
+
+    var selectedLayerIndex: Int? {
+        guard let id = selectedLayerID else { return nil }
+        return project.foregroundLayers.firstIndex { $0.id == id }
+    }
+
+    var selectedLayer: ForegroundLayer? {
+        guard let idx = selectedLayerIndex else { return nil }
+        return project.foregroundLayers[idx]
+    }
+
+    /// Returns a copy of `project` excluding hidden foreground layers for live rendering and export.
+    var visibleProject: IconProject {
+        var copy = project
+        copy.foregroundLayers = project.foregroundLayers.filter { !hiddenLayerIDs.contains($0.id) }
+        return copy
+    }
+
+    var syncBadgeTitle: String {
+        if isIctoolSynced {
+            return usedNativeIctool ? "macOS 27 Liquid Glass ✓" : "Calibrated Preview ✓"
+        }
+        return isSyncingIctool ? "Syncing Liquid Glass…" : "Live Preview"
+    }
+
+    func thumbnailImage(for layer: ForegroundLayer) -> CGImage? {
+        guard let data = assets[layer.assetPath] else { return nil }
+        return try? LayerNormalizer.cgImage(from: data)
+    }
+
+    // MARK: - Background Controls
+
+    func selectPreset(_ preset: MaterialPresetID) {
+        project.background = .proceduralMaterial(preset)
+        sampledTextureName = nil
+        errorMessage = nil
+        scheduleLiveRender()
+    }
+
+    func applyCustomSolidColor(_ color: Color) {
+        customBackgroundColor = color
+        let resolved = color.resolve(in: EnvironmentValues())
+        let srgb = SRGBColor(
+            red: Double(resolved.red),
+            green: Double(resolved.green),
+            blue: Double(resolved.blue),
+            alpha: 1.0
+        )
+        project.background = .solid(srgb)
+        sampledTextureName = nil
+        errorMessage = nil
+        scheduleLiveRender()
+    }
+
+    func sampleBackground(from url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        statusMessage = "Sampling background texture…"
+        errorMessage = nil
+
+        Task {
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let result: (assetName: String, pngData: Data, displayName: String) = try await Task.detached(priority: .userInitiated) {
+                    let data = try Data(contentsOf: url)
+                    let source = try LayerNormalizer.cgImage(from: data)
+                    let sampled = try BackgroundTextureSampler.sampleFullBleedTexture(
+                        from: source,
+                        canvasSize: IconProject.defaultCanvasSize
+                    )
+                    let png = try LayerNormalizer.pngData(from: sampled)
+                    let uniqueName = "bg_sampled_\(UUID().uuidString.prefix(8).lowercased()).png"
+                    return (uniqueName, png, url.deletingPathExtension().lastPathComponent)
+                }.value
+
+                assets[result.assetName] = result.pngData
+                project.background = .fullBleedImage(assetPath: result.assetName)
+                sampledTextureName = result.displayName
+                statusMessage = "Sampled texture from \(result.displayName)"
+                scheduleLiveRender()
+            } catch {
+                errorMessage = "Background sampling failed: \(error.localizedDescription)"
+                statusMessage = nil
+            }
+        }
+    }
+
+    // MARK: - Foreground Layer Controls
+
+    func importForeground(from url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        statusMessage = "Extracting foreground subject…"
+        errorMessage = nil
+
+        Task {
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let result: (layer: ForegroundLayer, pngData: Data, method: SubjectCutoutMethod) = try await Task.detached(priority: .userInitiated) {
+                    let data = try Data(contentsOf: url)
+                    let source = try LayerNormalizer.cgImage(from: data)
+                    let cutout = try SubjectCutoutEngine.extractForeground(
+                        from: source,
+                        canvasSize: IconProject.defaultCanvasSize
+                    )
+                    let png = try LayerNormalizer.pngData(from: cutout.image)
+                    let uniqueName = "fg_\(UUID().uuidString.prefix(8).lowercased()).png"
+                    let displayName = url.deletingPathExtension().lastPathComponent
+                    let layer = ForegroundLayer(
+                        name: displayName.isEmpty ? "Imported Layer" : displayName,
+                        assetPath: uniqueName,
+                        scale: StudioMetrics.defaultLayerScale,
+                        offsetX: 0,
+                        offsetY: 0,
+                        rotationDegrees: 0,
+                        opacity: 1.0,
+                        glass: true,
+                        specular: true,
+                        contactShadow: .defaultContact
+                    )
+                    return (layer, png, cutout.method)
+                }.value
+
+                assets[result.layer.assetPath] = result.pngData
+                project.foregroundLayers.insert(result.layer, at: 0)
+                selectedLayerID = result.layer.id
+                statusMessage = cutoutSummary(for: result.layer.name, method: result.method)
+                scheduleLiveRender()
+            } catch {
+                errorMessage = "Foreground import failed: \(error.localizedDescription)"
+                statusMessage = nil
+            }
+        }
+    }
+
+    func addStarterEmblem() {
+        do {
+            let png = try StarterArtwork.generateStarterEmblemPNG()
+            let assetName = "fg_starter_\(UUID().uuidString.prefix(6).lowercased()).png"
+            let layer = ForegroundLayer(
+                name: "Starter Emblem",
+                assetPath: assetName,
+                scale: StudioMetrics.defaultLayerScale,
+                contactShadow: .defaultContact
+            )
+            assets[assetName] = png
+            project.foregroundLayers.insert(layer, at: 0)
+            selectedLayerID = layer.id
+            errorMessage = nil
+            scheduleLiveRender()
+        } catch {
+            errorMessage = "Could not create starter emblem: \(error.localizedDescription)"
+        }
+    }
+
+    func toggleLayerVisibility(_ id: UUID) {
+        if hiddenLayerIDs.contains(id) {
+            hiddenLayerIDs.remove(id)
+        } else {
+            hiddenLayerIDs.insert(id)
+        }
+        scheduleLiveRender()
+    }
+
+    func isLayerVisible(_ id: UUID) -> Bool {
+        !hiddenLayerIDs.contains(id)
+    }
+
+    func moveLayers(from source: IndexSet, to destination: Int) {
+        project.foregroundLayers.move(fromOffsets: source, toOffset: destination)
+        scheduleLiveRender()
+    }
+
+    func deleteLayer(_ id: UUID) {
+        project.foregroundLayers.removeAll { $0.id == id }
+        hiddenLayerIDs.remove(id)
+        if selectedLayerID == id {
+            selectedLayerID = project.foregroundLayers.first?.id
+        }
+        scheduleLiveRender()
+    }
+
+    func updateSelectedLayer(_ transform: (inout ForegroundLayer) -> Void) {
+        guard let idx = selectedLayerIndex else { return }
+        transform(&project.foregroundLayers[idx])
+        scheduleLiveRender()
+    }
+
+    func resetSelectedLayerTransform() {
+        updateSelectedLayer { layer in
+            layer.scale = StudioMetrics.defaultLayerScale
+            layer.offsetX = 0
+            layer.offsetY = 0
+            layer.rotationDegrees = 0
+            layer.opacity = 1.0
+        }
+    }
+
+    // MARK: - Tray / Menu Bar Controls
+
+    func updateTraySpec(_ transform: (inout TrayIconSpec) -> Void) {
+        transform(&project.trayIcon)
+        scheduleLiveRender()
+    }
+
+    func resetTrayToAutoFromForeground() {
+        project.trayIcon.source = .autoFromForeground
+        customTrayAssetName = nil
+        statusMessage = "Tray icon synced from foreground layers"
+        scheduleLiveRender()
+    }
+
+    func importCustomTray(from url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        statusMessage = "Importing custom tray glyph…"
+        errorMessage = nil
+
+        Task {
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let result: (assetName: String, pngData: Data, displayName: String) = try await Task.detached(priority: .userInitiated) {
+                    let data = try Data(contentsOf: url)
+                    let source = try LayerNormalizer.cgImage(from: data)
+                    let cutout = try SubjectCutoutEngine.extractForeground(
+                        from: source,
+                        canvasSize: 256
+                    )
+                    let png = try LayerNormalizer.pngData(from: cutout.image)
+                    let uniqueName = "tray_\(UUID().uuidString.prefix(8).lowercased()).png"
+                    return (uniqueName, png, url.deletingPathExtension().lastPathComponent)
+                }.value
+
+                assets[result.assetName] = result.pngData
+                project.trayIcon.source = .customAsset(assetPath: result.assetName)
+                customTrayAssetName = result.displayName
+                statusMessage = "Loaded custom tray glyph: \(result.displayName)"
+                scheduleLiveRender()
+            } catch {
+                errorMessage = "Custom tray import failed: \(error.localizedDescription)"
+                statusMessage = nil
+            }
+        }
+    }
+
+    // MARK: - Always-Synced Live Preview + Debounced ictool Pipeline
+
+    func scheduleLiveRender() {
+        renderGeneration &+= 1
+        let currentGen = renderGeneration
+        let snapshotProject = visibleProject
+        let snapshotAssets = assets
+        let snapshotAppearance = selectedAppearance
+
+        // 1. Immediate calibrated CoreGraphics render (Canvas + live Dock squircle, never a raw square).
+        do {
+            let fullBleed = try IconCompositor.renderFullBleed(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                appearance: snapshotAppearance,
+                canvasSize: StudioMetrics.livePreviewCanvasSize
+            )
+            let dockComposite = try IconCompositor.renderMacOSDockComposite(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                appearance: snapshotAppearance,
+                canvasSize: StudioMetrics.dockIconCanvasSize
+            )
+            let fittedDock = try IconCompositor.fitForMacDockTile(
+                dockComposite,
+                canvasSize: StudioMetrics.dockIconCanvasSize
+            )
+            fullBleedPreviewImage = fullBleed
+            previewImage = fittedDock
+            trayPreviewLight = try? TrayIconRenderer.renderTrayImage(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.blackTint
+            )
+            trayPreviewDark = try? TrayIconRenderer.renderTrayImage(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.whiteTint
+            )
+            var colorProject = snapshotProject
+            colorProject.trayIcon.renderingMode = .fullColor
+            trayPreviewColor = try? TrayIconRenderer.renderTrayImage(
+                project: colorProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.blackTint
+            )
+            dockIconUpdater(fittedDock)
+            errorMessage = nil
+        } catch {
+            errorMessage = "Preview render failed: \(error.localizedDescription)"
+            return
+        }
+
+        isIctoolSynced = false
+        ictoolTask?.cancel()
+
+        guard enableDebouncedIctool else {
+            isSyncingIctool = false
+            return
+        }
+
+        // 2. Debounced (0.6s) background Apple `ictool` compile & render for exact current selection.
+        isSyncingIctool = true
+        ictoolTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: StudioMetrics.ictoolDebounceNanoseconds)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+
+            let rendered: (cgImage: CGImage, usedIctool: Bool)? = await Task.detached(priority: .utility) {
+                let fm = FileManager.default
+                let tempDir = fm.temporaryDirectory
+                    .appendingPathComponent("faber-live-\(UUID().uuidString)", isDirectory: true)
+                let iconBundleURL = tempDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+                let outputPNG = tempDir.appendingPathComponent("preview.png", isDirectory: false)
+                defer { try? fm.removeItem(at: tempDir) }
+
+                do {
+                    try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+                    try AppleIconCompiler.compileIconBundle(
+                        project: snapshotProject,
+                        assets: snapshotAssets,
+                        to: iconBundleURL
+                    )
+                    let result = try AppleIconCompiler.renderWithIctool(
+                        iconBundleURL: iconBundleURL,
+                        appearance: snapshotAppearance,
+                        outputPNG: outputPNG,
+                        width: StudioMetrics.ictoolRenderSize,
+                        height: StudioMetrics.ictoolRenderSize,
+                        scale: 1
+                    )
+                    let pngBytes = try Data(contentsOf: result.outputPNGURL)
+                    let rawImage = try LayerNormalizer.cgImage(from: pngBytes)
+                    let fittedDock = try IconCompositor.fitForMacDockTile(
+                        rawImage,
+                        canvasSize: StudioMetrics.dockIconCanvasSize
+                    )
+                    return (fittedDock, result.usedIctool)
+                } catch {
+                    return nil
+                }
+            }.value
+
+            guard !Task.isCancelled, let self, self.renderGeneration == currentGen else { return }
+
+            if let rendered {
+                self.previewImage = rendered.cgImage
+                self.isIctoolSynced = true
+                self.usedNativeIctool = rendered.usedIctool
+                self.dockIconUpdater(rendered.cgImage)
+            }
+            self.isSyncingIctool = false
+        }
+    }
+
+    // MARK: - Universal All-Platform Export
+
+    func exportPlatforms(
+        _ targets: Set<PlatformTarget>,
+        to outputDirectory: URL,
+        revealInFinder: Bool = true
+    ) async throws -> StudioExportSummary {
+        let accessed = outputDirectory.startAccessingSecurityScopedResource()
+        isExporting = true
+        errorMessage = nil
+
+        defer {
+            isExporting = false
+            if accessed { outputDirectory.stopAccessingSecurityScopedResource() }
+        }
+
+        let snapshotProject = visibleProject
+        let snapshotAssets = assets
+        let snapshotAppearance = selectedAppearance
+        let orderedTargets = PlatformTarget.allCases.filter { targets.contains($0) }
+
+        let summary: StudioExportSummary = try await Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            try fm.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+
+            var totalFiles = 0
+            var warnings: [String] = []
+
+            if targets.contains(.apple) {
+                let appleDir = outputDirectory.appendingPathComponent("apple", isDirectory: true)
+                try fm.createDirectory(at: appleDir, withIntermediateDirectories: true)
+
+                let iconBundleURL = appleDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+                _ = try AppleIconCompiler.compileIconBundle(
+                    project: snapshotProject,
+                    assets: snapshotAssets,
+                    to: iconBundleURL
+                )
+                totalFiles += 1
+
+                do {
+                    _ = try AppleIconCompiler.compileAssetsCar(
+                        iconBundleURL: iconBundleURL,
+                        outputDir: appleDir,
+                        appIconName: "AppIcon"
+                    )
+                    totalFiles += 1
+                } catch {
+                    warnings.append("Assets.car compilation skipped: \(error.localizedDescription)")
+                }
+
+                let appIconSetURL = appleDir.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+                let iconSetResult = try AppleIconCompiler.exportAppIconSet(
+                    project: snapshotProject,
+                    assets: snapshotAssets,
+                    platforms: AppleIconPlatform.allCases,
+                    to: appIconSetURL,
+                    appearance: snapshotAppearance
+                )
+                totalFiles += iconSetResult.generatedFiles.count + 1
+
+                let icnsURL = appleDir.appendingPathComponent("AppIcon.icns", isDirectory: false)
+                _ = try AppleIconCompiler.exportLegacyMacICNS(
+                    project: snapshotProject,
+                    assets: snapshotAssets,
+                    to: icnsURL,
+                    appearance: snapshotAppearance
+                )
+                totalFiles += 1
+
+                let menuBarURL = appleDir.appendingPathComponent("MenuBarIcon.imageset", isDirectory: true)
+                let menuBarResult = try AppleIconCompiler.exportMenuBarTemplateSet(
+                    project: snapshotProject,
+                    assets: snapshotAssets,
+                    to: menuBarURL
+                )
+                totalFiles += menuBarResult.generatedFiles.count + 1
+            }
+
+            let crossTargets = orderedTargets.compactMap(ExportTarget.init(platformTarget:))
+            if !crossTargets.isEmpty {
+                let tempAssetsDir = fm.temporaryDirectory
+                    .appendingPathComponent("faber-export-assets-\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: tempAssetsDir, withIntermediateDirectories: true)
+                defer { try? fm.removeItem(at: tempAssetsDir) }
+
+                for (name, data) in snapshotAssets {
+                    try data.write(to: tempAssetsDir.appendingPathComponent(name), options: .atomic)
+                }
+
+                let exportSource = try IconExportSource(
+                    project: snapshotProject,
+                    assetsDirectory: tempAssetsDir
+                )
+                let reports = try CrossPlatformExporter.export(
+                    targets: crossTargets,
+                    source: exportSource,
+                    outputDirectory: outputDirectory
+                )
+                for report in reports {
+                    totalFiles += report.generatedFiles.count
+                    warnings.append(contentsOf: report.warnings)
+                }
+            }
+
+            return StudioExportSummary(
+                outputDirectory: outputDirectory,
+                exportedPlatforms: orderedTargets,
+                totalFiles: totalFiles,
+                warnings: warnings
+            )
+        }.value
+
+        lastExportSummary = summary
+        statusMessage = "Exported \(summary.totalFiles) files across \(summary.exportedPlatforms.count) platforms"
+
+        if revealInFinder {
+            NSWorkspace.shared.activateFileViewerSelecting([outputDirectory])
+        }
+        return summary
+    }
+
+    func revealInFinder(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    // MARK: - Helpers
+
+    private func cutoutSummary(for name: String, method: SubjectCutoutMethod) -> String {
+        switch method {
+        case .preservedTransparency:
+            return "Imported \(name) (preserved alpha, trimmed 100%)"
+        case .visionForegroundInstanceMask:
+            return "Imported \(name) via Apple Vision cutout"
+        case .borderDistanceFloodFill:
+            return "Imported \(name) via backdrop cutout"
+        }
+    }
+}
