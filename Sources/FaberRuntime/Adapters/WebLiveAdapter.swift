@@ -230,9 +230,18 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             } else if (act.kind === 'key') {
               await page.keyboard.press(act.name || 'Enter');
             } else if (act.kind === 'swipe') {
-              await page.mouse.move(Number(act.x1 || 0), Number(act.y1 || 0));
+              const x1 = Number(act.x1 || 0), y1 = Number(act.y1 || 0);
+              const x2 = Number(act.x2 || 0), y2 = Number(act.y2 || 0);
+              const dur = Math.max(0, Number(act.durationMs || 250));
+              const steps = Math.max(1, Math.min(60, Math.round(dur / 16) || 1));
+              const stepDelay = dur > 0 ? dur / steps : 0;
+              await page.mouse.move(x1, y1);
               await page.mouse.down();
-              await page.mouse.move(Number(act.x2 || 0), Number(act.y2 || 0), { steps: 10 });
+              for (let i = 1; i <= steps; i++) {
+                const t = i / steps;
+                await page.mouse.move(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+                if (stepDelay > 0) { await page.waitForTimeout(stepDelay); }
+              }
               await page.mouse.up();
             }
             if (cfg.outputPath) {

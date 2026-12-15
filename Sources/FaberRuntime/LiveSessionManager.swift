@@ -185,27 +185,27 @@ public final class LiveSessionManager: @unchecked Sendable {
     public func start(platform: LivePlatform, options: LiveStartOptions = LiveStartOptions()) throws -> LiveSession {
         let adapter = try adapter(for: platform)
         let session = try adapter.start(options: options)
-        var sessions = loadSessions().filter { $0.platform != platform }
-        sessions.append(session)
-        try saveSessions(sessions)
+        try mutateSessions { current in
+            current.filter { $0.platform != platform } + [session]
+        }
         return session
     }
 
     public func stop(platform: LivePlatform, sessionId: String? = nil, host: String? = nil) throws -> LiveActionReceipt {
         let adapter = try adapter(for: platform)
-        var sessions = loadSessions()
-        let existing = sessions.first { sess in
+        let existing = loadSessions().first { sess in
             if let sessionId { return sess.sessionId == sessionId }
             return sess.platform == platform
         }
         let resolvedSessionId = sessionId ?? existing?.sessionId ?? "\(platform.rawValue)-active"
         let resolvedHost = host ?? (existing?.host == "local" ? nil : existing?.host)
         let receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
-        sessions.removeAll { sess in
-            if let sessionId { return sess.sessionId == sessionId }
-            return sess.platform == platform
+        try? mutateSessions { current in
+            current.filter { sess in
+                if let sessionId { return sess.sessionId != sessionId }
+                return sess.platform != platform
+            }
         }
-        try? saveSessions(sessions)
         return receipt
     }
 
@@ -537,11 +537,16 @@ public final class LiveSessionManager: @unchecked Sendable {
         try data.write(to: sessionsFileURL, options: .atomic)
     }
 
-    private func upsertSession(_ session: LiveSession) {
+    private func mutateSessions(_ transform: ([LiveSession]) -> [LiveSession]) throws {
         sessionsLock.lock()
         defer { sessionsLock.unlock() }
-        var sessions = loadSessionsUnlocked().filter { $0.platform != session.platform }
-        sessions.append(session)
-        try? saveSessionsUnlocked(sessions)
+        let updated = transform(loadSessionsUnlocked())
+        try saveSessionsUnlocked(updated)
+    }
+
+    private func upsertSession(_ session: LiveSession) {
+        try? mutateSessions { current in
+            current.filter { $0.platform != session.platform } + [session]
+        }
     }
 }

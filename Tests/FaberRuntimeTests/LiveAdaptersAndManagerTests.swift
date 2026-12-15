@@ -398,23 +398,83 @@ struct LiveAdaptersAndManagerTests {
         let validAndroidKey = try android.buildInputCommand(device: nil, action: .key(name: "KEYCODE_ENTER"), host: nil)
         #expect(validAndroidKey.arguments.last == "KEYCODE_ENTER")
 
-        // Filename component sanitizer blocks traversal
-        #expect(RuntimeInputSanitizer.sanitizeFilenameComponent("../../etc/passwd") == "etc_passwd")
-        #expect(RuntimeInputSanitizer.sanitizeFilenameComponent("..") == "item")
-        #expect(RuntimeInputSanitizer.sanitizeFilenameComponent("chat/populated") == "chat_populated")
+        // Filename component sanitizer blocks traversal and prevents collisions
+        let trav = RuntimeInputSanitizer.sanitizeFilenameComponent("../../etc/passwd")
+        #expect(!trav.contains("/") && !trav.contains(".."))
+        #expect(trav.hasPrefix("etc_passwd-"))
+        let dotdot = RuntimeInputSanitizer.sanitizeFilenameComponent("..")
+        #expect(dotdot.hasPrefix("item-"))
+        let dotRoute = RuntimeInputSanitizer.sanitizeFilenameComponent("chat.detail")
+        let underscoreRoute = RuntimeInputSanitizer.sanitizeFilenameComponent("chat_detail")
+        let slashRoute = RuntimeInputSanitizer.sanitizeFilenameComponent("chat/detail")
+        #expect(dotRoute != underscoreRoute)
+        #expect(slashRoute != underscoreRoute)
+        #expect(dotRoute != slashRoute)
 
-        // WebLiveAdapter Playwright script supports swipe actions
+        // Capture matrix with both chat.detail and chat_detail writes two distinct PNG files
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let capMock = MockCommandExecutor { spec in
+            if spec.executable == "adb" && spec.arguments.contains("screencap") {
+                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-collision-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let collisionManager = LiveSessionManager(
+            executor: capMock,
+            sessionsFileURL: tmpDir.appendingPathComponent("sessions.json")
+        )
+        let collisionManifest = RouteManifest(
+            app: "CollisionTest",
+            deepLinkScheme: "ctest",
+            routes: [
+                RouteDefinition(id: "chat.detail", title: "Dot", group: "Chat", deepLink: "ctest://dot", fixtures: [], platforms: [.android]),
+                RouteDefinition(id: "chat_detail", title: "Underscore", group: "Chat", deepLink: "ctest://under", fixtures: [], platforms: [.android]),
+            ]
+        )
+        let capReport = try collisionManager.captureMatrix(
+            manifest: collisionManifest,
+            routeSelector: "all",
+            platforms: [.android],
+            themes: [.light],
+            outputDirectory: tmpDir.appendingPathComponent("out", isDirectory: true)
+        )
+        #expect(capReport.ok)
+        #expect(capReport.captures.count == 2)
+        #expect(Set(capReport.captures.map(\.outputPath)).count == 2)
+
+        // Interleaved stop() on Android while Web starts must not lose the new Web session
+        let sessionsFile = tmpDir.appendingPathComponent("interleaved-sessions.json")
+        var managerRef: LiveSessionManager?
+        let interleavedMock = MockCommandExecutor { spec in
+            if spec.executable == "adb" && spec.arguments.contains("kill") {
+                // Simulate concurrent start on another platform while stop() is executing
+                _ = try? managerRef?.start(platform: .web)
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let interleavedManager = LiveSessionManager(executor: interleavedMock, sessionsFileURL: sessionsFile)
+        managerRef = interleavedManager
+        _ = try interleavedManager.start(platform: .android)
+        _ = try interleavedManager.stop(platform: .android)
+        #expect(interleavedManager.activeSession(for: .android) == nil)
+        #expect(interleavedManager.activeSession(for: .web) != nil)
+
+        // WebLiveAdapter Playwright script honors swipe durationMs via timed steps
         let web = WebLiveAdapter(executor: mock)
         let swipeCmd = try web.buildPlaywrightActionCommand(
             url: "http://127.0.0.1:5173/home",
             theme: .light,
             viewportWidth: 1440,
             viewportHeight: 900,
-            actionPayload: ["kind": "swipe", "x1": "10", "y1": "20", "x2": "200", "y2": "20"],
+            actionPayload: ["kind": "swipe", "x1": "10", "y1": "20", "x2": "200", "y2": "20", "durationMs": "600"],
             outputPath: nil,
             host: nil
         )
         #expect(swipeCmd.arguments[1].contains("act.kind === 'swipe'"))
-        #expect(swipeCmd.arguments[1].contains("page.mouse.down()"))
+        #expect(swipeCmd.arguments[1].contains("act.durationMs"))
+        #expect(swipeCmd.arguments[1].contains("waitForTimeout(stepDelay)"))
     }
 }

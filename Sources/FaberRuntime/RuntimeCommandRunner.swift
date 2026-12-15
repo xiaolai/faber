@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // MARK: - Subprocess & SSH Execution Abstraction
@@ -210,9 +211,16 @@ public enum RuntimeInputSanitizer {
         return trimmed
     }
 
-    /// Sanitizes an arbitrary route/fixture/flow identifier into a safe single filename component
-    /// with zero path separators or traversal segments.
+    /// Sanitizes an arbitrary route/fixture/flow identifier into a safe, collision-resistant
+    /// single filename component with zero path separators or traversal segments.
     public static func sanitizeFilenameComponent(_ raw: String) -> String {
+        let isStrictlySafe = !raw.isEmpty
+            && raw != "."
+            && raw != ".."
+            && raw.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+        if isStrictlySafe {
+            return raw
+        }
         let replaced = raw.map { ch -> Character in
             if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_") {
                 return ch
@@ -221,7 +229,10 @@ public enum RuntimeInputSanitizer {
         }
         let collapsed = String(replaced)
             .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        return collapsed.isEmpty ? "item" : collapsed
+        let base = collapsed.isEmpty ? "item" : collapsed
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        let suffix = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        return "\(base)-\(suffix)"
     }
 
     /// Validates free-form text input (rejects NUL bytes).
