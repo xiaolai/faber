@@ -15,9 +15,14 @@ public struct SpikeCompilerRegistry: Sendable {
         self.emitters = map
     }
 
-    /// Default registry configured with the Wave 2-A macOS + Web vertical slice backends.
+    /// Default registry configured with all 7 zero-runtime native platform backends.
     public static let `default` = SpikeCompilerRegistry(emitters: [
         MacOSBackend(),
+        IOSBackend(),
+        AndroidBackend(),
+        LinuxBackend(),
+        WindowsBackend(),
+        HarmonyOSBackend(),
         WebBackend(),
     ])
 

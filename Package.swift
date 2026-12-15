@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "FaberSpecRegistry", targets: ["FaberSpecRegistry"]),
         .library(name: "FaberTokens", targets: ["FaberTokens"]),
         .library(name: "FaberUICompiler", targets: ["FaberUICompiler"]),
+        .library(name: "FaberConformance", targets: ["FaberConformance"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
         .executable(name: "FaberApp", targets: ["FaberApp"]),
@@ -30,18 +31,35 @@ let package = Package(
             path: "Sources/FaberUICompiler"
         ),
         .target(
+            name: "FaberConformance",
+            dependencies: ["FaberSpecRegistry", "FaberTokens", "FaberUICompiler"],
+            path: "Sources/FaberConformance"
+        ),
+        .target(
             name: "FaberCore",
             dependencies: ["FaberSpecRegistry"],
             path: "Sources/FaberCore"
         ),
         .executableTarget(
             name: "FaberCLI",
-            dependencies: ["FaberCore"],
+            dependencies: [
+                "FaberSpecRegistry",
+                "FaberCore",
+                "FaberTokens",
+                "FaberUICompiler",
+                "FaberConformance",
+            ],
             path: "Sources/FaberCLI"
         ),
         .executableTarget(
             name: "FaberApp",
-            dependencies: ["FaberCore"],
+            dependencies: [
+                "FaberSpecRegistry",
+                "FaberCore",
+                "FaberTokens",
+                "FaberUICompiler",
+                "FaberConformance",
+            ],
             path: "Sources/FaberApp",
             resources: [
                 .process("Resources"),
@@ -61,6 +79,11 @@ let package = Package(
             name: "FaberUICompilerTests",
             dependencies: ["FaberUICompiler", "FaberTokens", "FaberSpecRegistry"],
             path: "Tests/FaberUICompilerTests"
+        ),
+        .testTarget(
+            name: "FaberConformanceTests",
+            dependencies: ["FaberConformance", "FaberUICompiler", "FaberTokens", "FaberSpecRegistry"],
+            path: "Tests/FaberConformanceTests"
         ),
         .testTarget(
             name: "FaberCoreTests",
