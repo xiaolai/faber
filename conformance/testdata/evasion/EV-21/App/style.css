@@ -1,0 +1,4 @@
+input:focus {
+  outline-color: #007AFF;
+  box-shadow: 0 0 0 3px #007AFF;
+}

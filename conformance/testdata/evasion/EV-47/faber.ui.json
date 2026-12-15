@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "1",
+  "archetype": "studio.three-pane",
+  "targets": [
+    "macos"
+  ],
+  "panes": {
+    "sidebarWidth": 260
+  }
+}
