@@ -7,6 +7,20 @@ import FaberCore
 /// with zero external file dependencies.
 enum StarterArtwork {
     static let defaultAssetName = "fg_starter_emblem.png"
+    static let templateSVGAssetName = "FaberIconTemplate.svg"
+    static let templateDefaultScale: Double = 0.84
+
+    /// Loads Faber's bundled Apple Icon Template vector SVG (`FaberIconTemplate.svg`) so
+    /// first-launch Studio immediately showcases Faber's own dogfooded studio icon.
+    static func loadIconTemplateSVGData() -> Data? {
+        guard let url = Bundle.module.url(forResource: "FaberIconTemplate", withExtension: "svg"),
+              let data = try? Data(contentsOf: url),
+              SafeFileIO.isValidSVGData(data)
+        else {
+            return nil
+        }
+        return data
+    }
 
     /// Synthesizes a minimalist obsidian-graphite geometric "F" studio monogram on a transparent
     /// `1024×1024` canvas, trimmed edge-to-edge through `LayerNormalizer.trimForegroundToSquare`.

@@ -229,14 +229,20 @@ public enum LayerNormalizer {
         return mutableData as Data
     }
 
-    /// Decodes a `CGImage` from PNG/JPEG/HEIC/TIFF `Data` using ImageIO.
-    public static func cgImage(from data: Data) throws -> CGImage {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else {
-            throw LayerNormalizerError.imageDecodingFailed
+    /// Decodes a `CGImage` from PNG/JPEG/HEIC/TIFF `Data` using ImageIO, or rasterizes
+    /// validated SVG `Data` natively at `canvasSize × canvasSize` via `SVGRasterizer`.
+    public static func cgImage(
+        from data: Data,
+        canvasSize: Int = IconProject.defaultCanvasSize
+    ) throws -> CGImage {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            return image
         }
-        return image
+        if SafeFileIO.isValidSVGData(data) {
+            return try SVGRasterizer.rasterize(data: data, canvasSize: canvasSize)
+        }
+        throw LayerNormalizerError.imageDecodingFailed
     }
 
     /// Returns the pixel dimensions of raster image `Data` without full decoding, or `nil` for non-raster formats (e.g. SVG).

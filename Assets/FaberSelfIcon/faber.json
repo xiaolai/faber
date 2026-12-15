@@ -1,0 +1,54 @@
+{
+  "appearanceBackgrounds" : [
+
+  ],
+  "background" : {
+    "proceduralMaterial" : {
+      "_0" : "editorial-paper"
+    }
+  },
+  "bundleIdentifier" : "com.lixiaolai.faber.macOS",
+  "canvasSize" : 1024,
+  "foregroundLayers" : [
+    {
+      "assetPath" : "FaberIconTemplate.svg",
+      "contactShadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.25
+      },
+      "glass" : true,
+      "id" : "0F4B3E20-1609-4D06-9001-FABEB0000001",
+      "name" : "Icon Template Grid",
+      "offsetX" : 0,
+      "offsetY" : 0,
+      "opacity" : 1,
+      "rotationDegrees" : 0,
+      "scale" : 0.84,
+      "specular" : true,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "name" : "Faber",
+  "schemaVersion" : 1,
+  "targets" : [
+    "apple",
+    "android",
+    "windows",
+    "linux",
+    "harmony",
+    "web"
+  ],
+  "trayIcon" : {
+    "alphaThreshold" : 0.15,
+    "renderingMode" : "template-monochrome",
+    "scale" : 0.84,
+    "source" : {
+      "autoFromForeground" : {
+
+      }
+    }
+  }
+}
