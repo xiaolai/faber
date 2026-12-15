@@ -183,9 +183,13 @@ struct ShellSmithView: View {
                     Spacer()
 
                     if workbench.activeTargetPlatform == .macos {
-                        Toggle("Live Preview", isOn: $workbench.showMacOSPreview)
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                        Toggle(isOn: $workbench.showMacOSPreview) {
+                            Image(systemName: workbench.showMacOSPreview ? "eye.fill" : "eye")
+                                .accessibilityLabel("Toggle Live macOS Preview")
+                        }
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                        .help("Toggle Live macOS Layout Preview (Preview Only — Not Certified)")
                     }
                 }
 

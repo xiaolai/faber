@@ -376,27 +376,11 @@ final class StudioViewModel {
 
         var starterAssets: [String: Data] = [:]
         var starterLayers: [ForegroundLayer] = []
-        if let templateSVG = StarterArtwork.loadIconTemplateSVGData() {
-            starterAssets[StarterArtwork.templateSVGAssetName] = templateSVG
-            starterLayers.append(
-                ForegroundLayer(
-                    name: "Icon Template Grid",
-                    assetPath: StarterArtwork.templateSVGAssetName,
-                    scale: StarterArtwork.templateDefaultScale,
-                    offsetX: 0,
-                    offsetY: 0,
-                    rotationDegrees: 0,
-                    opacity: 1.0,
-                    glass: true,
-                    specular: true,
-                    contactShadow: .defaultContact
-                )
-            )
-        } else if let emblemData = try? StarterArtwork.generateStarterEmblemPNG() {
+        if let emblemData = try? StarterArtwork.generateStarterEmblemPNG() {
             starterAssets[StarterArtwork.defaultAssetName] = emblemData
             starterLayers.append(
                 ForegroundLayer(
-                    name: "Starter Emblem",
+                    name: "Faber Emblem",
                     assetPath: StarterArtwork.defaultAssetName,
                     scale: StudioMetrics.defaultLayerScale,
                     offsetX: 0,
@@ -580,25 +564,12 @@ final class StudioViewModel {
     func addStarterEmblem() {
         do {
             let suffix = UUID().uuidString.prefix(6).lowercased()
-            let assetName: String
-            let payload: Data
-            let layerName: String
-            let layerScale: Double
-            if let templateSVG = StarterArtwork.loadIconTemplateSVGData() {
-                assetName = "fg_template_\(suffix).svg"
-                payload = templateSVG
-                layerName = "Icon Template Grid"
-                layerScale = StarterArtwork.templateDefaultScale
-            } else {
-                assetName = "fg_starter_\(suffix).png"
-                payload = try StarterArtwork.generateStarterEmblemPNG()
-                layerName = "Starter Emblem"
-                layerScale = StudioMetrics.defaultLayerScale
-            }
+            let assetName = "fg_starter_\(suffix).png"
+            let payload = try StarterArtwork.generateStarterEmblemPNG()
             let layer = ForegroundLayer(
-                name: layerName,
+                name: "Faber Emblem",
                 assetPath: assetName,
-                scale: layerScale,
+                scale: StudioMetrics.defaultLayerScale,
                 contactShadow: .defaultContact
             )
             assets[assetName] = payload

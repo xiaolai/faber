@@ -23,27 +23,35 @@ struct FullBleedMaskInspectorView: View {
         let platform = viewModel.selectedMaskPlatform
 
         VStack(spacing: StudioMetrics.spaceLG) {
-            inspectorControlsBar
-
             Spacer(minLength: 0)
 
-            ZStack {
-                switch viewModel.maskInspectionMode {
-                case .osMasked:
-                    osMaskedStage(heroSize: heroSize, platform: platform)
-                case .splitWipe:
-                    splitWipeStage(heroSize: heroSize, platform: platform)
-                case .xRayBleed:
-                    xRayBleedStage(heroSize: heroSize, platform: platform)
+            VStack(spacing: StudioMetrics.spaceSM) {
+                if viewModel.maskInspectionMode == .splitWipe {
+                    splitWipeHeaderRow(heroSize: heroSize, platform: platform)
                 }
 
-                if viewModel.showKeylineGrid {
-                    safeZoneOverlay(for: platform)
-                        .frame(width: heroSize, height: heroSize)
-                        .allowsHitTesting(false)
+                ZStack {
+                    switch viewModel.maskInspectionMode {
+                    case .osMasked:
+                        osMaskedStage(heroSize: heroSize, platform: platform)
+                    case .splitWipe:
+                        splitWipeStage(heroSize: heroSize, platform: platform)
+                    case .xRayBleed:
+                        xRayBleedStage(heroSize: heroSize, platform: platform)
+                    }
+
+                    if viewModel.showKeylineGrid {
+                        safeZoneOverlay(for: platform)
+                            .frame(width: heroSize, height: heroSize)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(width: heroSize, height: heroSize)
+                .padding(StudioMetrics.studioMatPadding)
+                .background {
+                    studioMatBackdrop
                 }
             }
-            .frame(width: heroSize, height: heroSize)
 
             telemetryReadout(for: platform)
 
@@ -67,63 +75,57 @@ struct FullBleedMaskInspectorView: View {
         .padding(StudioMetrics.spaceXL)
     }
 
-    // MARK: - Top Controls Bar
+    // MARK: - Studio Mat & Split Header
 
-    private var inspectorControlsBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: StudioMetrics.spaceMD) {
-                modePicker
-                platformPicker
-                keylineToggle
-            }
-
-            VStack(spacing: StudioMetrics.spaceSM) {
-                modePicker
-                HStack(spacing: StudioMetrics.spaceSM) {
-                    platformPicker
-                    keylineToggle
-                }
-            }
-        }
-    }
-
-    private var modePicker: some View {
-        Picker("Inspection Mode", selection: $viewModel.maskInspectionMode) {
-            ForEach(FullBleedInspectionMode.allCases) { mode in
-                Text(mode.displayName).tag(mode)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .fixedSize()
-        .help("Inspect OS-masked output, drag a Split Wipe over full-bleed source, or view X-Ray Bleed")
-    }
-
-    private var platformPicker: some View {
-        Picker("OS Mask", selection: $viewModel.selectedMaskPlatform) {
-            ForEach(FullBleedMaskPlatform.allCases) { platform in
-                Text(platform.displayName).tag(platform)
-            }
-        }
-        .pickerStyle(.menu)
-        .labelsHidden()
-        .controlSize(.small)
-        .fixedSize()
-        .help("Switch live OS mask geometry across macOS/iOS, Android, HarmonyOS, Windows, and Web")
-    }
-
-    private var keylineToggle: some View {
-        Toggle(isOn: $viewModel.showKeylineGrid) {
-            Label(
-                "Keylines",
-                systemImage: viewModel.showKeylineGrid ? "grid.circle.fill" : "grid.circle"
+    private var studioMatBackdrop: some View {
+        let shape = RoundedRectangle(cornerRadius: StudioMetrics.radiusXL, style: .continuous)
+        return TransparencyCheckerboardView()
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    Color.primary.opacity(StudioMetrics.studioMatBorderOpacity),
+                    lineWidth: 1
+                )
             )
+    }
+
+    private func splitWipeHeaderRow(heroSize: CGFloat, platform: FullBleedMaskPlatform) -> some View {
+        let ratio = viewModel.maskSplitWipePosition
+        let splitPercent = Int((ratio * 100.0).rounded())
+        let leftOpacity = ratio < StudioMetrics.splitWipeBadgeEdgeFadeThreshold
+            ? StudioMetrics.splitWipeBadgeDimmedOpacity
+            : 1.0
+        let rightOpacity = (1.0 - ratio) < StudioMetrics.splitWipeBadgeEdgeFadeThreshold
+            ? StudioMetrics.splitWipeBadgeDimmedOpacity
+            : 1.0
+
+        return HStack(spacing: StudioMetrics.spaceSM) {
+            splitBadgeLabel("Full-Bleed")
+                .opacity(leftOpacity)
+
+            Spacer(minLength: StudioMetrics.spaceXS)
+
+            Text("\(splitPercent)%")
+                .font(.caption2.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+
+            Spacer(minLength: StudioMetrics.spaceXS)
+
+            splitBadgeLabel(maskEdgeLabel(for: platform))
+                .opacity(rightOpacity)
         }
-        .toggleStyle(.button)
-        .controlSize(.small)
-        .fixedSize()
-        .help("Toggle live HIG safe-zone & optical keyline overlay (⌘G)")
+        .frame(width: heroSize + StudioMetrics.studioMatPadding * 2)
+        .allowsHitTesting(false)
+    }
+
+    private func maskEdgeLabel(for platform: FullBleedMaskPlatform) -> String {
+        switch platform {
+        case .appleSquircle:
+            return "Apple Squircle"
+        default:
+            return platform.shortLabel
+        }
     }
 
     // MARK: - 1. OS Masked Mode
@@ -154,18 +156,38 @@ struct FullBleedMaskInspectorView: View {
         let splitX = heroSize * CGFloat(viewModel.maskSplitWipePosition)
 
         ZStack(alignment: .leading) {
-            // Subtle neutral backing behind trimmed OS corners on the right side.
-            Rectangle()
-                .fill(.quaternary.opacity(StudioMetrics.stageTileBackgroundOpacity))
-                .frame(width: heroSize, height: heroSize)
+            // Right side: OS-masked output + crisp corner-trim indicator over transparency mat.
+            ZStack {
+                if let maskedView = renderedMaskedIcon(heroSize: heroSize, platform: platform, maskShape: maskShape) {
+                    maskedView
+                }
 
-            // Right side: OS-masked output.
-            if let maskedView = renderedMaskedIcon(heroSize: heroSize, platform: platform, maskShape: maskShape) {
-                maskedView
-                    .mask(alignment: .trailing) {
-                        Rectangle()
-                            .frame(width: max(0, heroSize - splitX), height: heroSize)
-                    }
+                // Subtle corner-trim zone highlight so trimmed corners pop even on light paper icons.
+                Canvas { context, size in
+                    let bounds = CGRect(origin: .zero, size: size)
+                    let maskPath = Path(
+                        IconCompositor.makePlatformMaskPath(for: platform, in: bounds, flippedForUI: true)
+                    )
+                    var inverseBleed = Path()
+                    inverseBleed.addRect(bounds)
+                    inverseBleed.addPath(maskPath)
+                    context.fill(
+                        inverseBleed,
+                        with: .color(Color.red.opacity(StudioMetrics.splitWipeCornerTrimOpacity)),
+                        style: FillStyle(eoFill: true)
+                    )
+                    context.stroke(
+                        maskPath,
+                        with: .color(Color.accentColor.opacity(StudioMetrics.splitWipeCornerStrokeOpacity)),
+                        lineWidth: 1
+                    )
+                }
+                .frame(width: heroSize, height: heroSize)
+                .allowsHitTesting(false)
+            }
+            .mask(alignment: .trailing) {
+                Rectangle()
+                    .frame(width: max(0, heroSize - splitX), height: heroSize)
             }
 
             // Left side: pure unmasked 1024×1024 full-bleed source.
@@ -189,16 +211,6 @@ struct FullBleedMaskInspectorView: View {
                 )
                 .frame(width: heroSize, height: heroSize)
                 .allowsHitTesting(false)
-
-            // Side badges inside the canvas.
-            HStack {
-                splitBadgeLabel("Full-Bleed")
-                Spacer(minLength: 0)
-                splitBadgeLabel(platform.shortLabel)
-            }
-            .padding(StudioMetrics.spaceSM)
-            .frame(width: heroSize, height: heroSize, alignment: .top)
-            .allowsHitTesting(false)
 
             // Interactive vertical split handle.
             splitWipeHandle(heroSize: heroSize)
@@ -227,9 +239,13 @@ struct FullBleedMaskInspectorView: View {
         Text(title)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.primary)
+            .fixedSize()
             .padding(.horizontal, StudioMetrics.spaceSM)
             .padding(.vertical, StudioMetrics.spaceXS)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(
+                .quaternary.opacity(StudioMetrics.stageTileBackgroundOpacity),
+                in: Capsule()
+            )
     }
 
     private func splitWipeHandle(heroSize: CGFloat) -> some View {
@@ -272,23 +288,40 @@ struct FullBleedMaskInspectorView: View {
                     .frame(width: heroSize, height: heroSize)
             }
 
-            // Translucent trimmed bleed region outside the live OS mask (even-odd inverse fill).
+            // Vivid translucent crimson/amber trim-zone overlay + diagonal hatch outside live OS mask.
             Canvas { context, size in
                 let bounds = CGRect(origin: .zero, size: size)
-                var inverseBleed = Path()
-                inverseBleed.addRect(bounds)
-                inverseBleed.addPath(
-                    Path(IconCompositor.makePlatformMaskPath(for: platform, in: bounds, flippedForUI: true))
-                )
-                context.fill(
-                    inverseBleed,
-                    with: .color(Color.black.opacity(StudioMetrics.stageHiddenLayerOpacity)),
-                    style: FillStyle(eoFill: true)
-                )
-
                 let maskPath = Path(
                     IconCompositor.makePlatformMaskPath(for: platform, in: bounds, flippedForUI: true)
                 )
+                var inverseBleed = Path()
+                inverseBleed.addRect(bounds)
+                inverseBleed.addPath(maskPath)
+
+                context.fill(
+                    inverseBleed,
+                    with: .color(Color.red.opacity(StudioMetrics.xRayBleedTrimFillOpacity)),
+                    style: FillStyle(eoFill: true)
+                )
+
+                // Diagonal trim-zone hatch clipped strictly to the trimmed bleed corners.
+                context.drawLayer { layerCtx in
+                    layerCtx.clip(to: inverseBleed, style: FillStyle(eoFill: true))
+                    var hatch = Path()
+                    let step = StudioMetrics.xRayBleedHatchSpacing
+                    var offset = -size.height
+                    while offset < size.width + size.height {
+                        hatch.move(to: CGPoint(x: offset, y: 0))
+                        hatch.addLine(to: CGPoint(x: offset + size.height, y: size.height))
+                        offset += step
+                    }
+                    layerCtx.stroke(
+                        hatch,
+                        with: .color(Color.red.opacity(StudioMetrics.xRayBleedHatchOpacity)),
+                        lineWidth: 1
+                    )
+                }
+
                 context.stroke(
                     maskPath,
                     with: .color(Color.accentColor),
@@ -297,7 +330,7 @@ struct FullBleedMaskInspectorView: View {
 
                 context.stroke(
                     Path(bounds),
-                    with: .color(Color.primary.opacity(StudioMetrics.stageKeylineCrosshairOpacity)),
+                    with: .color(Color.red.opacity(StudioMetrics.splitWipeCornerStrokeOpacity)),
                     style: StrokeStyle(
                         lineWidth: 1,
                         dash: [StudioMetrics.keylineDashLength, StudioMetrics.keylineDashGap]
@@ -479,6 +512,36 @@ struct PlatformSafeZoneKeylineOverlay: View {
                     dash: [StudioMetrics.keylineDashLength, StudioMetrics.keylineDashGap]
                 )
             )
+        }
+    }
+}
+
+/// Subtle adaptive neutral transparency checkerboard studio mat for Light & Dark modes.
+struct TransparencyCheckerboardView: View {
+    var body: some View {
+        Canvas { context, size in
+            let tile = StudioMetrics.checkerboardTileSize
+            let lightColor = Color.primary.opacity(StudioMetrics.checkerboardLightTileOpacity)
+            let darkColor = Color.primary.opacity(StudioMetrics.checkerboardDarkTileOpacity)
+
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(lightColor))
+
+            var darkTiles = Path()
+            let columns = Int(ceil(size.width / tile))
+            let rows = Int(ceil(size.height / tile))
+            for row in 0..<rows {
+                for col in 0..<columns where (row + col).isMultiple(of: 2) {
+                    darkTiles.addRect(
+                        CGRect(
+                            x: CGFloat(col) * tile,
+                            y: CGFloat(row) * tile,
+                            width: tile,
+                            height: tile
+                        )
+                    )
+                }
+            }
+            context.fill(darkTiles, with: .color(darkColor))
         }
     }
 }

@@ -20,6 +20,8 @@ enum StudioMetrics {
     static let inspectorTopPadding: CGFloat = 16
     static let stageEnvironmentBarHeight: CGFloat = 36
     static let stageEnvironmentSeparatorOpacity: Double = 0.08
+    static let footerHeight: CGFloat = 56
+    static let inspectorScrollBottomPadding: CGFloat = 28
     static let sectionSpacing: CGFloat = 18
     static let columnSeparatorOpacity: Double = 0.08
 
@@ -56,6 +58,18 @@ enum StudioMetrics {
     static let studioHeroShadowOffsetY: CGFloat = 12
     static let studioHeroHairlineWidth: CGFloat = 0.5
     static let studioHeroHairlineOpacity: Double = 0.06
+    static let checkerboardTileSize: CGFloat = 10
+    static let checkerboardLightTileOpacity: Double = 0.03
+    static let checkerboardDarkTileOpacity: Double = 0.09
+    static let studioMatPadding: CGFloat = 14
+    static let studioMatBorderOpacity: Double = 0.10
+    static let splitWipeCornerTrimOpacity: Double = 0.18
+    static let splitWipeCornerStrokeOpacity: Double = 0.55
+    static let splitWipeBadgeEdgeFadeThreshold: Double = 0.25
+    static let splitWipeBadgeDimmedOpacity: Double = 0.35
+    static let xRayBleedTrimFillOpacity: Double = 0.32
+    static let xRayBleedHatchSpacing: CGFloat = 10
+    static let xRayBleedHatchOpacity: Double = 0.30
     static let opticalTileShadowOpacity: Double = 0.10
     static let opticalTileShadowRadius: CGFloat = 6
     static let opticalTileShadowOffsetY: CGFloat = 3

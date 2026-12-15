@@ -18,7 +18,7 @@ struct InspectorView: View {
                 }
                 .padding(.top, StudioMetrics.inspectorTopPadding)
                 .padding(.horizontal, StudioMetrics.spaceLG)
-                .padding(.bottom, StudioMetrics.spaceLG)
+                .padding(.bottom, StudioMetrics.inspectorScrollBottomPadding)
             }
             .controlSize(.small)
             .scrollEdgeEffectStyle(.none, for: .top)
@@ -110,10 +110,16 @@ struct InspectorView: View {
                             .buttonStyle(.bordered)
                         }
                         Spacer()
-                        Button("Reset") {
+                        Button {
                             viewModel.resetSelectedLayerTransform()
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .frame(width: StudioMetrics.controlIconWidth)
+                                .contentShape(Rectangle())
+                                .accessibilityLabel("Reset Layer Transform")
                         }
                         .buttonStyle(.borderless)
+                        .help("Reset Scale, Offset, Rotation & Opacity")
                     }
                 }
 
@@ -508,6 +514,13 @@ struct InspectorView: View {
                 .buttonStyle(.link)
             }
         }
-        .padding(StudioMetrics.spaceLG)
+        .padding(.horizontal, StudioMetrics.spaceLG)
+        .padding(.vertical, StudioMetrics.spaceMD)
+        .frame(minHeight: StudioMetrics.footerHeight)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.primary.opacity(StudioMetrics.stageEnvironmentSeparatorOpacity))
+                .frame(height: 0.5)
+        }
     }
 }

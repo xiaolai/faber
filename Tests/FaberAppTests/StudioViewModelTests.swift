@@ -16,6 +16,8 @@ struct StudioViewModelTests {
 
         #expect(vm.project.foregroundLayers.count == 1)
         #expect(vm.selectedLayer != nil)
+        #expect(vm.selectedLayer?.name == "Faber Emblem")
+        #expect(vm.selectedLayer?.assetPath == StarterArtwork.defaultAssetName)
         #expect(vm.previewImage != nil)
         #expect(vm.studioPreviewImage != nil)
         #expect(vm.fullBleedPreviewImage != nil)

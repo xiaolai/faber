@@ -342,11 +342,17 @@ struct CenterStageView: View {
                 Text(error)
                     .font(.caption)
                     .lineLimit(1)
-                Button("Dismiss") {
+                Button {
                     viewModel.errorMessage = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(width: StudioMetrics.controlIconWidth)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Dismiss Error")
                 }
                 .controlSize(.small)
                 .buttonStyle(.borderless)
+                .help("Dismiss Error")
             } else if let status = viewModel.statusMessage {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.secondary)
@@ -369,6 +375,12 @@ struct CenterStageView: View {
         }
         .padding(.horizontal, StudioMetrics.spaceLG)
         .padding(.vertical, StudioMetrics.spaceMD)
+        .frame(minHeight: StudioMetrics.footerHeight)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.primary.opacity(StudioMetrics.stageEnvironmentSeparatorOpacity))
+                .frame(height: 0.5)
+        }
     }
 
     // MARK: - Drop Helper

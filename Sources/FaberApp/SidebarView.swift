@@ -72,30 +72,42 @@ struct SidebarView: View {
                 }
             }
 
-            ColorPicker(
-                "Custom Solid Color",
-                selection: Binding(
-                    get: { viewModel.customBackgroundColor },
-                    set: { viewModel.applyCustomSolidColor($0) }
-                ),
-                supportsOpacity: false
-            )
-            .font(.callout)
+            HStack(spacing: StudioMetrics.spaceSM) {
+                ColorPicker(
+                    "Custom Color",
+                    selection: Binding(
+                        get: { viewModel.customBackgroundColor },
+                        set: { viewModel.applyCustomSolidColor($0) }
+                    ),
+                    supportsOpacity: false
+                )
+                .font(.callout)
+
+                Spacer(minLength: 0)
+
+                Button {
+                    viewModel.isSamplingBackground = true
+                } label: {
+                    Image(systemName: "eyedropper.halffull")
+                        .frame(width: StudioMetrics.controlIconWidth)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Sample Background Texture")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(
+                    viewModel.sampledTextureName.map { "Sampled Texture: \($0) — Click to resample (⇧⌘I)" }
+                        ?? "Sample Full-Bleed Background Texture from Image… (⇧⌘I)"
+                )
+            }
             .padding(.top, StudioMetrics.spaceXS)
 
-            Button {
-                viewModel.isSamplingBackground = true
-            } label: {
-                Label(
-                    viewModel.sampledTextureName.map { "Sampled: \($0)" } ?? "Sample Texture…",
-                    systemImage: "eyedropper.halffull"
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            if let sampledName = viewModel.sampledTextureName {
+                Label("Sampled: \(sampledName)", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .padding(.top, StudioMetrics.spaceXS)
         }
     }
 
@@ -103,18 +115,40 @@ struct SidebarView: View {
 
     private var foregroundLayersSection: some View {
         VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
-            sectionHeader("Foreground Layers")
+            HStack(spacing: StudioMetrics.spaceXS) {
+                sectionHeader("Foreground Layers")
+                Spacer(minLength: 0)
+
+                Button {
+                    viewModel.isImportingForeground = true
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: StudioMetrics.controlIconWidth)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Import Foreground Image")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Import Foreground PNG or JPG… (⌘I)")
+
+                Button {
+                    viewModel.addStarterEmblem()
+                } label: {
+                    Image(systemName: "hexagon.fill")
+                        .frame(width: StudioMetrics.controlIconWidth)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Add Starter Faber Emblem")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Add Starter Faber Emblem")
+            }
 
             if viewModel.project.foregroundLayers.isEmpty {
                 VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
                     Text("No foreground layers")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Button("Add Starter Emblem") {
-                        viewModel.addStarterEmblem()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
                 .padding(.vertical, StudioMetrics.spaceXS)
             } else {
@@ -124,25 +158,6 @@ struct SidebarView: View {
                     }
                 }
             }
-
-            HStack(spacing: StudioMetrics.spaceSM) {
-                Button {
-                    viewModel.isImportingForeground = true
-                } label: {
-                    Label("Import…", systemImage: "plus")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button {
-                    viewModel.addStarterEmblem()
-                } label: {
-                    Label("Emblem", systemImage: "hexagon.fill")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            .padding(.top, StudioMetrics.spaceXS)
 
             Label("Drop PNG or JPG to auto-cutout", systemImage: "arrow.down.doc")
                 .font(.caption)
@@ -155,7 +170,36 @@ struct SidebarView: View {
 
     private var traySourceSection: some View {
         VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
-            sectionHeader("Tray Source")
+            HStack(spacing: StudioMetrics.spaceXS) {
+                sectionHeader("Tray Source")
+                Spacer(minLength: 0)
+
+                if isCustomTraySource {
+                    Button {
+                        viewModel.resetTrayToAutoFromForeground()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .frame(width: StudioMetrics.controlIconWidth)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("Reset Tray Source to Auto")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help("Reset Tray Icon to Auto from Foreground")
+                }
+
+                Button {
+                    viewModel.isImportingCustomTray = true
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                        .frame(width: StudioMetrics.controlIconWidth)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Import Custom Tray Glyph")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Import Custom Menu-Bar / Tray Glyph…")
+            }
 
             HStack(spacing: StudioMetrics.spaceSM) {
                 Image(systemName: "menubar.rectangle")
@@ -164,24 +208,6 @@ struct SidebarView: View {
                 Text(isCustomTraySource ? (viewModel.customTrayAssetName ?? "Custom Glyph") : "Auto from Foreground")
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-            }
-
-            HStack(spacing: StudioMetrics.spaceSM) {
-                Button {
-                    viewModel.isImportingCustomTray = true
-                } label: {
-                    Label("Custom Glyph…", systemImage: "square.and.arrow.down")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                if isCustomTraySource {
-                    Button("Auto") {
-                        viewModel.resetTrayToAutoFromForeground()
-                    }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                }
             }
         }
     }
@@ -205,6 +231,7 @@ struct SidebarView: View {
                     .foregroundStyle(isVisible ? .secondary : .tertiary)
                     .frame(width: StudioMetrics.controlIconWidth)
                     .contentShape(Rectangle())
+                    .accessibilityLabel(isVisible ? "Hide Layer" : "Show Layer")
             }
             .buttonStyle(.plain)
             .help(isVisible ? "Hide Layer" : "Show Layer")
@@ -224,18 +251,20 @@ struct SidebarView: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM))
             .opacity(isVisible ? 1.0 : StudioMetrics.stageHiddenLayerOpacity)
 
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXXS) {
                 Text(layer.name)
                     .font(.callout.weight(isSelected ? .semibold : .regular))
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .foregroundStyle(isVisible ? .primary : .secondary)
                 Text("\(Int((layer.scale * 100).rounded()))% scale")
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
+            .layoutPriority(1)
 
-            Spacer()
+            Spacer(minLength: StudioMetrics.spaceXS)
 
             Button(role: .destructive) {
                 viewModel.deleteLayer(layer.id)
@@ -244,12 +273,13 @@ struct SidebarView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: StudioMetrics.controlIconWidth)
                     .contentShape(Rectangle())
+                    .accessibilityLabel("Remove Layer")
             }
             .buttonStyle(.plain)
             .help("Remove Layer")
         }
-        .padding(.vertical, StudioMetrics.spaceXS)
-        .padding(.horizontal, StudioMetrics.spaceXS)
+        .padding(.vertical, StudioMetrics.spaceSMTight)
+        .padding(.horizontal, StudioMetrics.spaceSM)
         .background(
             isSelected
                 ? Color.accentColor.opacity(StudioMetrics.stageSelectionFillOpacity)

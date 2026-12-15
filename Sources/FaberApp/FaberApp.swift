@@ -106,20 +106,32 @@ struct FaberStudioRootView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Picker("Workbench Mode", selection: Binding(
-                    get: { workbenchViewModel.activeMode },
-                    set: { workbenchViewModel.selectMode($0) }
-                )) {
-                    ForEach(WorkbenchMode.availableModes) { mode in
-                        Label(mode.displayName, systemImage: mode.symbolName)
-                            .tag(mode)
-                    }
+            ToolbarItemGroup(placement: .navigation) {
+                ForEach(WorkbenchMode.availableModes) { mode in
+                    workbenchModeButton(for: mode)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.regular)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func workbenchModeButton(for mode: WorkbenchMode) -> some View {
+        let isActive = workbenchViewModel.activeMode == mode
+        let button = Button {
+            workbenchViewModel.selectMode(mode)
+        } label: {
+            Image(systemName: mode.symbolName)
+                .accessibilityLabel(mode.displayName)
+        }
+        .controlSize(.regular)
+        .help("\(mode.displayName) (⌥⌘\(String(mode.shortcutKey.character)))")
+
+        if isActive {
+            button
+                .buttonStyle(.borderedProminent)
+        } else {
+            button
+                .buttonStyle(.borderless)
         }
     }
 }

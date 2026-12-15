@@ -8,27 +8,27 @@ struct StageEnvironmentBar: View {
     @Bindable var viewModel: StudioViewModel
 
     var body: some View {
-        HStack(spacing: StudioMetrics.spaceMD) {
-            HStack(spacing: StudioMetrics.spaceSM) {
-                barLabel("Icon")
-
-                Picker("Icon Appearance", selection: $viewModel.selectedAppearance) {
-                    ForEach(IconAppearance.allCases, id: \.self) { appearance in
-                        Text(appearance.displayName).tag(appearance)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: StudioMetrics.spaceMD) {
+                appearanceControl
+                Spacer(minLength: StudioMetrics.spaceSM)
+                contextControls
             }
 
-            Spacer(minLength: StudioMetrics.spaceSM)
-
-            contextControls
+            VStack(spacing: StudioMetrics.spaceXS) {
+                HStack(spacing: StudioMetrics.spaceSM) {
+                    appearanceControl
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: StudioMetrics.spaceSM) {
+                    contextControls
+                    Spacer(minLength: 0)
+                }
+            }
         }
-        .frame(height: StudioMetrics.stageEnvironmentBarHeight)
+        .frame(minHeight: StudioMetrics.stageEnvironmentBarHeight)
         .padding(.horizontal, StudioMetrics.spaceLG)
+        .padding(.vertical, StudioMetrics.spaceXS)
         .background(Color(nsColor: .textBackgroundColor))
         .overlay(alignment: .bottom) {
             Rectangle()
@@ -37,11 +37,70 @@ struct StageEnvironmentBar: View {
         }
     }
 
-    private func barLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .fixedSize()
+    private var appearanceControl: some View {
+        HStack(spacing: StudioMetrics.spaceXXS) {
+            ForEach(IconAppearance.allCases, id: \.self) { appearance in
+                stageIconButton(
+                    systemImage: appearance.systemImage,
+                    title: "\(appearance.displayName) Appearance",
+                    help: "\(appearance.displayName) Icon Appearance",
+                    isActive: viewModel.selectedAppearance == appearance
+                ) {
+                    viewModel.selectedAppearance = appearance
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stageIconButton(
+        systemImage: String,
+        title: String,
+        help: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let button = Button(action: action) {
+            Image(systemName: systemImage)
+                .frame(width: StudioMetrics.controlIconWidth)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .controlSize(.small)
+        .help(help)
+
+        if isActive {
+            button
+                .buttonStyle(.borderedProminent)
+        } else {
+            button
+                .buttonStyle(.borderless)
+        }
+    }
+
+    private func backdropLightDarkButtons(
+        isDark: Binding<Bool>,
+        platformName: String
+    ) -> some View {
+        HStack(spacing: StudioMetrics.spaceXXS) {
+            stageIconButton(
+                systemImage: "sun.max",
+                title: "Light \(platformName) Backdrop",
+                help: "Light \(platformName) Backdrop",
+                isActive: !isDark.wrappedValue
+            ) {
+                isDark.wrappedValue = false
+            }
+
+            stageIconButton(
+                systemImage: "moon.fill",
+                title: "Dark \(platformName) Backdrop",
+                help: "Dark \(platformName) Backdrop",
+                isActive: isDark.wrappedValue
+            ) {
+                isDark.wrappedValue = true
+            }
+        }
     }
 
     private var badgePicker: some View {
@@ -53,63 +112,75 @@ struct StageEnvironmentBar: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label(
-                viewModel.previewBadgeMode.compactLabel,
-                systemImage: viewModel.previewBadgeMode.isEnabled ? "app.badge.fill" : "app.badge"
-            )
+            Image(systemName: viewModel.previewBadgeMode.isEnabled ? "app.badge.fill" : "app.badge")
+                .accessibilityLabel("Preview Badge (\(viewModel.previewBadgeMode.displayName))")
         }
         .menuStyle(.borderedButton)
         .controlSize(.small)
         .fixedSize()
-        .help("Preview live OS badge & tray attention dot (Off / 3 / 99+)")
+        .help("Preview live OS badge & tray attention dot (\(viewModel.previewBadgeMode.menuTitle))")
     }
 
     @ViewBuilder
     private var contextControls: some View {
         switch viewModel.contextMode {
         case .studio:
-            Button {
-                viewModel.showKeylineGrid.toggle()
-            } label: {
-                Label(
-                    "Grid",
-                    systemImage: viewModel.showKeylineGrid ? "grid.circle.fill" : "grid.circle"
-                )
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("Toggle Apple Keyline / Safe-Zone Grid (⌘G)")
-
-        case .macOS:
             HStack(spacing: StudioMetrics.spaceSM) {
-                barLabel("Backdrop")
-
-                Picker("macOS Backdrop", selection: $viewModel.macWallpaperMode) {
-                    ForEach(MacWallpaperMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+                HStack(spacing: StudioMetrics.spaceXXS) {
+                    ForEach(FullBleedInspectionMode.allCases) { mode in
+                        stageIconButton(
+                            systemImage: mode.systemImage,
+                            title: mode.displayName,
+                            help: inspectionModeTooltip(for: mode),
+                            isActive: viewModel.maskInspectionMode == mode
+                        ) {
+                            viewModel.maskInspectionMode = mode
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
+
+                Picker("OS Mask", selection: $viewModel.selectedMaskPlatform) {
+                    ForEach(FullBleedMaskPlatform.allCases) { platform in
+                        Text(platform.displayName).tag(platform)
+                    }
+                }
+                .pickerStyle(.menu)
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
-                .help("Preview backdrop: Tahoe Light, Tahoe Dark, or your current Mac wallpaper")
+                .help("Switch live OS mask geometry across macOS/iOS, Android, HarmonyOS, Windows, and Web")
+
+                stageIconButton(
+                    systemImage: viewModel.showKeylineGrid ? "grid.circle.fill" : "grid.circle",
+                    title: "Toggle Keylines",
+                    help: "Toggle HIG Safe-Zone & Optical Keylines (⌘G)",
+                    isActive: viewModel.showKeylineGrid
+                ) {
+                    viewModel.showKeylineGrid.toggle()
+                }
+            }
+
+        case .macOS:
+            HStack(spacing: StudioMetrics.spaceSM) {
+                HStack(spacing: StudioMetrics.spaceXXS) {
+                    ForEach(MacWallpaperMode.allCases) { mode in
+                        stageIconButton(
+                            systemImage: macWallpaperSymbol(for: mode),
+                            title: "\(mode.displayName) Wallpaper",
+                            help: "macOS Backdrop: \(mode.displayName)",
+                            isActive: viewModel.macWallpaperMode == mode
+                        ) {
+                            viewModel.macWallpaperMode = mode
+                        }
+                    }
+                }
 
                 badgePicker
             }
 
         case .windows:
             HStack(spacing: StudioMetrics.spaceSM) {
-                barLabel("Backdrop")
-
-                Picker("Windows Backdrop", selection: $viewModel.windowsWallpaperDark) {
-                    Text("Light").tag(false)
-                    Text("Dark").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
+                backdropLightDarkButtons(isDark: $viewModel.windowsWallpaperDark, platformName: "Windows")
 
                 Picker("Windows DPI", selection: $viewModel.windowsDPIScale) {
                     ForEach(WindowsDPIScale.allCases) { scale in
@@ -127,33 +198,13 @@ struct StageEnvironmentBar: View {
 
         case .linux:
             HStack(spacing: StudioMetrics.spaceSM) {
-                barLabel("Backdrop")
-
-                Picker("Linux Backdrop", selection: $viewModel.linuxWallpaperDark) {
-                    Text("Light").tag(false)
-                    Text("Dark").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-
+                backdropLightDarkButtons(isDark: $viewModel.linuxWallpaperDark, platformName: "Linux")
                 badgePicker
             }
 
         case .iOS:
             HStack(spacing: StudioMetrics.spaceSM) {
-                barLabel("Backdrop")
-
-                Picker("iOS Backdrop", selection: $viewModel.iosWallpaperDark) {
-                    Text("Light").tag(false)
-                    Text("Dark").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-
+                backdropLightDarkButtons(isDark: $viewModel.iosWallpaperDark, platformName: "iOS")
                 badgePicker
             }
 
@@ -168,21 +219,18 @@ struct StageEnvironmentBar: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
+                .help("Switch Android / HarmonyOS adaptive icon mask shape")
 
-                Picker("Android Backdrop", selection: $viewModel.androidWallpaperDark) {
-                    Text("Light").tag(false)
-                    Text("Dark").tag(true)
+                backdropLightDarkButtons(isDark: $viewModel.androidWallpaperDark, platformName: "Android")
+
+                stageIconButton(
+                    systemImage: viewModel.androidShowSafeZone ? "circle.inset.filled" : "circle.dashed",
+                    title: "Android Safe Zone",
+                    help: "Toggle 66 dp Android Adaptive Safe-Zone Circle",
+                    isActive: viewModel.androidShowSafeZone
+                ) {
+                    viewModel.androidShowSafeZone.toggle()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-
-                Toggle("Safe Zone", isOn: $viewModel.androidShowSafeZone)
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .fixedSize()
-                    .help("Toggle 66 dp Android Adaptive Safe-Zone Circle")
 
                 badgePicker
             }
@@ -198,21 +246,52 @@ struct StageEnvironmentBar: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
+                .help("Switch browser chrome preview (Safari / Chrome)")
 
-                Picker("Web Theme", selection: $viewModel.webBrowserTheme) {
-                    Text("Light").tag(WebBrowserTheme.light)
-                    Text("Dark").tag(WebBrowserTheme.dark)
+                HStack(spacing: StudioMetrics.spaceXXS) {
+                    stageIconButton(
+                        systemImage: "sun.max",
+                        title: "Light Browser Theme",
+                        help: "Light Browser Theme",
+                        isActive: viewModel.webBrowserTheme == .light
+                    ) {
+                        viewModel.webBrowserTheme = .light
+                    }
+
+                    stageIconButton(
+                        systemImage: "moon.fill",
+                        title: "Dark Browser Theme",
+                        help: "Dark Browser Theme",
+                        isActive: viewModel.webBrowserTheme == .dark
+                    ) {
+                        viewModel.webBrowserTheme = .dark
+                    }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
 
                 badgePicker
             }
 
         case .optical:
             EmptyView()
+        }
+    }
+
+    private func inspectionModeTooltip(for mode: FullBleedInspectionMode) -> String {
+        switch mode {
+        case .osMasked:
+            return "OS Masked — Preview final clipped icon"
+        case .splitWipe:
+            return "Split Wipe — Drag to compare Full-Bleed vs OS Mask"
+        case .xRayBleed:
+            return "X-Ray Bleed — Highlight trimmed bleed zone"
+        }
+    }
+
+    private func macWallpaperSymbol(for mode: MacWallpaperMode) -> String {
+        switch mode {
+        case .light: return "sun.max"
+        case .dark: return "moon.fill"
+        case .desktop: return "photo"
         }
     }
 }
