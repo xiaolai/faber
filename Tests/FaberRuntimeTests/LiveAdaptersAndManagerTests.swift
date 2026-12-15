@@ -398,18 +398,26 @@ struct LiveAdaptersAndManagerTests {
         let validAndroidKey = try android.buildInputCommand(device: nil, action: .key(name: "KEYCODE_ENTER"), host: nil)
         #expect(validAndroidKey.arguments.last == "KEYCODE_ENTER")
 
-        // Filename component sanitizer blocks traversal and prevents collisions
-        let trav = RuntimeInputSanitizer.sanitizeFilenameComponent("../../etc/passwd")
-        #expect(!trav.contains("/") && !trav.contains(".."))
-        #expect(trav.hasPrefix("etc_passwd-"))
-        let dotdot = RuntimeInputSanitizer.sanitizeFilenameComponent("..")
-        #expect(dotdot.hasPrefix("item-"))
-        let dotRoute = RuntimeInputSanitizer.sanitizeFilenameComponent("chat.detail")
-        let underscoreRoute = RuntimeInputSanitizer.sanitizeFilenameComponent("chat_detail")
-        let slashRoute = RuntimeInputSanitizer.sanitizeFilenameComponent("chat/detail")
-        #expect(dotRoute != underscoreRoute)
-        #expect(slashRoute != underscoreRoute)
-        #expect(dotRoute != slashRoute)
+        // Filename component sanitizer is strictly injective and blocks traversal
+        let distinctInputs = [
+            "chat.detail",
+            "chat_detail",
+            "chat/detail",
+            "chat_2e_detail",
+            "chat_detail-82e8c537",
+            "",
+            ".",
+            "..",
+            "../../etc/passwd",
+            String(repeating: "a", count: 200),
+        ]
+        let encodedOutputs = distinctInputs.map(RuntimeInputSanitizer.sanitizeFilenameComponent)
+        #expect(Set(encodedOutputs).count == distinctInputs.count)
+        for out in encodedOutputs {
+            #expect(!out.isEmpty && !out.contains("/") && !out.contains("\\") && out != "." && out != "..")
+        }
+        #expect(RuntimeInputSanitizer.sanitizeFilenameComponent("") == "_empty_")
+        #expect(RuntimeInputSanitizer.sanitizeFilenameComponent(String(repeating: "a", count: 200)).hasPrefix("_h_"))
 
         // Capture matrix with both chat.detail and chat_detail writes two distinct PNG files
         let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
@@ -445,36 +453,97 @@ struct LiveAdaptersAndManagerTests {
         #expect(capReport.captures.count == 2)
         #expect(Set(capReport.captures.map(\.outputPath)).count == 2)
 
-        // Interleaved stop() on Android while Web starts must not lose the new Web session
+        // Interleaved stop() on Android without sessionId must preserve both cross-platform
+        // and same-platform replacement sessions started while adapter.stop() is running
         let sessionsFile = tmpDir.appendingPathComponent("interleaved-sessions.json")
         var managerRef: LiveSessionManager?
+        var replacementSessionId: String?
         let interleavedMock = MockCommandExecutor { spec in
             if spec.executable == "adb" && spec.arguments.contains("kill") {
-                // Simulate concurrent start on another platform while stop() is executing
                 _ = try? managerRef?.start(platform: .web)
+                replacementSessionId = try? managerRef?.start(platform: .android).sessionId
             }
             return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
         }
         let interleavedManager = LiveSessionManager(executor: interleavedMock, sessionsFileURL: sessionsFile)
         managerRef = interleavedManager
-        _ = try interleavedManager.start(platform: .android)
+        let originalAndroid = try interleavedManager.start(platform: .android)
         _ = try interleavedManager.stop(platform: .android)
-        #expect(interleavedManager.activeSession(for: .android) == nil)
+        #expect(replacementSessionId != nil)
+        #expect(replacementSessionId != originalAndroid.sessionId)
+        #expect(interleavedManager.activeSession(for: .android)?.sessionId == replacementSessionId)
         #expect(interleavedManager.activeSession(for: .web) != nil)
 
-        // WebLiveAdapter Playwright script honors swipe durationMs via timed steps
+        // WebLiveAdapter Playwright script honors swipe durationMs via pre-step deadline pacing with zero post-endpoint dwell
         let web = WebLiveAdapter(executor: mock)
         let swipeCmd = try web.buildPlaywrightActionCommand(
             url: "http://127.0.0.1:5173/home",
             theme: .light,
             viewportWidth: 1440,
             viewportHeight: 900,
-            actionPayload: ["kind": "swipe", "x1": "10", "y1": "20", "x2": "200", "y2": "20", "durationMs": "600"],
+            actionPayload: ["kind": "swipe", "x1": "10", "y1": "20", "x2": "200", "y2": "20", "durationMs": "64"],
             outputPath: nil,
             host: nil
         )
-        #expect(swipeCmd.arguments[1].contains("act.kind === 'swipe'"))
-        #expect(swipeCmd.arguments[1].contains("act.durationMs"))
-        #expect(swipeCmd.arguments[1].contains("waitForTimeout(stepDelay)"))
+        let zeroSwipeCmd = try web.buildPlaywrightActionCommand(
+            url: "http://127.0.0.1:5173/home",
+            theme: .light,
+            viewportWidth: 1440,
+            viewportHeight: 900,
+            actionPayload: ["kind": "swipe", "x1": "10", "y1": "20", "x2": "200", "y2": "20", "durationMs": "0"],
+            outputPath: nil,
+            host: nil
+        )
+
+        // Behavioral Node execution using an in-memory mock playwright module (no browser required)
+        let harness = """
+        const Module = require('module');
+        const events = [];
+        let fakeNow = 1000;
+        Date.now = () => fakeNow;
+        const origLoad = Module._load;
+        Module._load = function(req, parent, isMain) {
+          if (req === 'playwright') {
+            return {
+              chromium: {
+                launch: async () => ({
+                  newContext: async () => ({
+                    newPage: async () => ({
+                      goto: async () => {},
+                      waitForTimeout: async (ms) => { events.push({ t: 'wait', ms }); fakeNow += ms; },
+                      mouse: {
+                        move: async (x, y) => { events.push({ t: 'move', x, y, now: fakeNow }); },
+                        down: async () => { events.push({ t: 'down', now: fakeNow }); },
+                        up: async () => { events.push({ t: 'up', now: fakeNow }); }
+                      }
+                    })
+                  }),
+                  close: async () => { console.log(JSON.stringify(events)); }
+                })
+              }
+            };
+          }
+          return origLoad.apply(this, arguments);
+        };
+        """ + "\n" + swipeCmd.arguments[1]
+
+        let realExec = ProcessCommandExecutor()
+        let nodeOut = try realExec.execute(RuntimeCommandSpec(executable: "node", arguments: ["-e", harness, swipeCmd.arguments[2]]))
+        #expect(nodeOut.exitCode == 0)
+        let events = try JSONSerialization.jsonObject(with: nodeOut.stdout) as? [[String: Any]] ?? []
+        #expect(events.count >= 10)
+        // Sequence: move(start), down, [wait, move] * 4, up — zero wait after final move!
+        #expect(events.last?["t"] as? String == "up")
+        #expect(events[events.count - 2]["t"] as? String == "move")
+        #expect((events[events.count - 2]["x"] as? Double) == 200.0)
+        #expect((events.last?["now"] as? Double) == (events[events.count - 2]["now"] as? Double))
+        #expect((events.last?["now"] as? Double) == 1064.0)
+
+        // durationMs: "0" must perform zero waits (no 0 || 250 fallback)
+        let zeroOut = try realExec.execute(RuntimeCommandSpec(executable: "node", arguments: ["-e", harness, zeroSwipeCmd.arguments[2]]))
+        #expect(zeroOut.exitCode == 0)
+        let zeroEvents = try JSONSerialization.jsonObject(with: zeroOut.stdout) as? [[String: Any]] ?? []
+        #expect(!zeroEvents.contains { ($0["t"] as? String) == "wait" })
+        #expect(zeroEvents.last?["t"] as? String == "up")
     }
 }

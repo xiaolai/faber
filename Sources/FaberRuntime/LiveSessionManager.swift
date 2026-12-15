@@ -201,10 +201,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         let resolvedHost = host ?? (existing?.host == "local" ? nil : existing?.host)
         let receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
         try? mutateSessions { current in
-            current.filter { sess in
-                if let sessionId { return sess.sessionId != sessionId }
-                return sess.platform != platform
-            }
+            current.filter { $0.sessionId != resolvedSessionId }
         }
         return receipt
     }

@@ -232,15 +232,16 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             } else if (act.kind === 'swipe') {
               const x1 = Number(act.x1 || 0), y1 = Number(act.y1 || 0);
               const x2 = Number(act.x2 || 0), y2 = Number(act.y2 || 0);
-              const dur = Math.max(0, Number(act.durationMs || 250));
+              const dur = Math.max(0, Number(act.durationMs ?? 250));
               const steps = Math.max(1, Math.min(60, Math.round(dur / 16) || 1));
-              const stepDelay = dur > 0 ? dur / steps : 0;
               await page.mouse.move(x1, y1);
               await page.mouse.down();
+              const startTime = Date.now();
               for (let i = 1; i <= steps; i++) {
+                const remaining = startTime + (dur * i) / steps - Date.now();
+                if (remaining > 0) { await page.waitForTimeout(remaining); }
                 const t = i / steps;
                 await page.mouse.move(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
-                if (stepDelay > 0) { await page.waitForTimeout(stepDelay); }
               }
               await page.mouse.up();
             }

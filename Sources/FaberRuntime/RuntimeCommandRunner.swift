@@ -211,28 +211,31 @@ public enum RuntimeInputSanitizer {
         return trimmed
     }
 
-    /// Sanitizes an arbitrary route/fixture/flow identifier into a safe, collision-resistant
-    /// single filename component with zero path separators or traversal segments.
+    /// Sanitizes an arbitrary route/fixture/flow identifier into a safe, strictly injective
+    /// single filename component with zero path separators, traversal segments, or collisions.
     public static func sanitizeFilenameComponent(_ raw: String) -> String {
-        let isStrictlySafe = !raw.isEmpty
-            && raw != "."
-            && raw != ".."
-            && raw.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
-        if isStrictlySafe {
-            return raw
-        }
-        let replaced = raw.map { ch -> Character in
-            if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_") {
-                return ch
+        guard !raw.isEmpty else { return "_empty_" }
+        var encoded = ""
+        encoded.reserveCapacity(raw.utf8.count)
+        for byte in raw.utf8 {
+            let isAlnumOrHyphen = (byte >= 0x30 && byte <= 0x39) // 0-9
+                || (byte >= 0x41 && byte <= 0x5A) // A-Z
+                || (byte >= 0x61 && byte <= 0x7A) // a-z
+                || byte == 0x2D // '-'
+            if isAlnumOrHyphen {
+                encoded.unicodeScalars.append(UnicodeScalar(byte))
+            } else if byte == 0x5F { // '_'
+                encoded.append("__")
+            } else {
+                encoded.append(String(format: "_%02x_", byte))
             }
-            return "_"
         }
-        let collapsed = String(replaced)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        let base = collapsed.isEmpty ? "item" : collapsed
-        let digest = SHA256.hash(data: Data(raw.utf8))
-        let suffix = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
-        return "\(base)-\(suffix)"
+        if encoded.count > 180 {
+            let digest = SHA256.hash(data: Data(raw.utf8))
+            let hex = digest.map { String(format: "%02x", $0) }.joined()
+            return "_h_\(hex)"
+        }
+        return encoded
     }
 
     /// Validates free-form text input (rejects NUL bytes).
