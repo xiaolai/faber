@@ -1,0 +1,242 @@
+{
+  "schemaVersion": "1.0",
+  "ruleId": "XPL-001",
+  "title": "Faber Shared Adaptive Layout Fixture Matrix",
+  "description": "Canonical multi-platform viewport and foldable posture fixtures enforced by XPL-001 across iOS/iPadOS, Android M3E + Foldable, Linux GTK4/Libadwaita, Windows 11 WinUI 3, HarmonyOS NEXT ArkUI, macOS, and Web.",
+  "globalInvariants": {
+    "maxSiblingMidYDeltaPt": 1.0,
+    "minTouchTargetPt": 44,
+    "minAndroidTouchTargetDp": 48,
+    "requireZeroClipping": true,
+    "requireZeroCJKTruncation": true,
+    "requireSafeAreaRespect": true,
+    "requireHingeAvoidance": true,
+    "wcagTextContrastMin": 4.5,
+    "wcagUiContrastMin": 3.0
+  },
+  "fixtures": [
+    {
+      "id": "cover",
+      "name": "Cover Screen",
+      "posture": "folded-cover",
+      "width": 360,
+      "height": 780,
+      "scale": 3.0,
+      "orientation": "portrait",
+      "displayRole": "cover",
+      "windowSizeClass": {
+        "appleHorizontal": "compact",
+        "appleVertical": "regular",
+        "materialWidth": "compact",
+        "materialHeight": "medium",
+        "harmonyBreakpoint": "sm"
+      },
+      "navigationPattern": "bottom-bar-single-pane",
+      "hasNavigationRail": false,
+      "hinge": null,
+      "platforms": ["android", "harmonyos", "ios", "web"],
+      "archetypes": ["studio.three-pane", "list-detail", "settings.grouped"],
+      "androidDisplayConfig": {
+        "displaySelector": "cover",
+        "hingeAngleDeg": 0,
+        "foldingState": "CLOSED"
+      },
+      "assertions": {
+        "maxVisiblePanes": 1,
+        "requireSafeAreaInsets": true,
+        "requireImeAvoidance": true
+      }
+    },
+    {
+      "id": "phone-portrait",
+      "name": "Phone Portrait",
+      "posture": "flat",
+      "width": 393,
+      "height": 852,
+      "scale": 3.0,
+      "orientation": "portrait",
+      "displayRole": "primary",
+      "windowSizeClass": {
+        "appleHorizontal": "compact",
+        "appleVertical": "regular",
+        "materialWidth": "compact",
+        "materialHeight": "medium",
+        "harmonyBreakpoint": "sm"
+      },
+      "navigationPattern": "bottom-bar-single-pane",
+      "hasNavigationRail": false,
+      "hinge": null,
+      "platforms": ["ios", "android", "harmonyos", "web"],
+      "archetypes": ["studio.three-pane", "list-detail", "settings.grouped"],
+      "assertions": {
+        "maxVisiblePanes": 1,
+        "requireSafeAreaInsets": true,
+        "requireImeAvoidance": true
+      }
+    },
+    {
+      "id": "phone-landscape",
+      "name": "Phone Landscape",
+      "posture": "flat",
+      "width": 852,
+      "height": 393,
+      "scale": 3.0,
+      "orientation": "landscape",
+      "displayRole": "primary",
+      "windowSizeClass": {
+        "appleHorizontal": "regular",
+        "appleVertical": "compact",
+        "materialWidth": "expanded",
+        "materialHeight": "compact",
+        "harmonyBreakpoint": "md"
+      },
+      "navigationPattern": "navigation-rail-two-pane",
+      "hasNavigationRail": true,
+      "hinge": null,
+      "platforms": ["ios", "android", "harmonyos", "web"],
+      "archetypes": ["studio.three-pane", "list-detail", "settings.grouped"],
+      "assertions": {
+        "maxVisiblePanes": 2,
+        "requireSafeAreaInsets": true,
+        "requireImeAvoidance": true
+      }
+    },
+    {
+      "id": "duo-foldable",
+      "name": "Duo Foldable (+ Rail)",
+      "posture": "duo-compact-rail",
+      "width": 594,
+      "height": 350,
+      "scale": 2.0,
+      "orientation": "landscape",
+      "displayRole": "inner",
+      "windowSizeClass": {
+        "appleHorizontal": "compact",
+        "appleVertical": "compact",
+        "materialWidth": "medium",
+        "materialHeight": "compact",
+        "harmonyBreakpoint": "md"
+      },
+      "navigationPattern": "navigation-rail",
+      "hasNavigationRail": true,
+      "hinge": {
+        "orientation": "vertical",
+        "state": "FLAT",
+        "occlusionRect": { "x": 297, "y": 0, "width": 0, "height": 350 }
+      },
+      "platforms": ["android", "harmonyos", "ios", "web"],
+      "archetypes": ["studio.three-pane", "list-detail", "settings.grouped"],
+      "androidDisplayConfig": {
+        "displaySelector": "inner",
+        "hingeAngleDeg": 180,
+        "foldingState": "FLAT"
+      },
+      "assertions": {
+        "maxVisiblePanes": 2,
+        "requireNavigationRail": true,
+        "requireSafeAreaInsets": true
+      }
+    },
+    {
+      "id": "unfolded-tablet",
+      "name": "Unfolded Tablet",
+      "posture": "flat-unfolded",
+      "width": 840,
+      "height": 1100,
+      "scale": 2.0,
+      "orientation": "portrait",
+      "displayRole": "inner",
+      "windowSizeClass": {
+        "appleHorizontal": "regular",
+        "appleVertical": "regular",
+        "materialWidth": "expanded",
+        "materialHeight": "expanded",
+        "harmonyBreakpoint": "lg"
+      },
+      "navigationPattern": "navigation-rail-split",
+      "hasNavigationRail": true,
+      "hinge": {
+        "orientation": "vertical",
+        "state": "FLAT",
+        "occlusionRect": { "x": 420, "y": 0, "width": 0, "height": 1100 }
+      },
+      "platforms": ["ios", "android", "harmonyos", "linux", "windows", "web"],
+      "archetypes": ["studio.three-pane", "list-detail", "settings.grouped"],
+      "androidDisplayConfig": {
+        "displaySelector": "inner",
+        "hingeAngleDeg": 180,
+        "foldingState": "FLAT"
+      },
+      "assertions": {
+        "minVisiblePanes": 2,
+        "maxVisiblePanes": 3,
+        "requireNavigationRail": true,
+        "requireSafeAreaInsets": true
+      }
+    },
+    {
+      "id": "tabletop-hinge",
+      "name": "Tabletop Hinge (Horizontal Fold)",
+      "posture": "tabletop-half-opened",
+      "width": 840,
+      "height": 1100,
+      "scale": 2.0,
+      "orientation": "portrait",
+      "displayRole": "inner",
+      "windowSizeClass": {
+        "appleHorizontal": "regular",
+        "appleVertical": "regular",
+        "materialWidth": "expanded",
+        "materialHeight": "expanded",
+        "harmonyBreakpoint": "lg"
+      },
+      "navigationPattern": "tabletop-top-stage-bottom-controls",
+      "hasNavigationRail": false,
+      "hinge": {
+        "orientation": "horizontal",
+        "state": "HALF_OPENED",
+        "isSeparating": true,
+        "occlusionRect": { "x": 0, "y": 538, "width": 840, "height": 24 }
+      },
+      "platforms": ["android", "harmonyos", "web"],
+      "archetypes": ["studio.three-pane", "list-detail", "settings.grouped"],
+      "androidDisplayConfig": {
+        "displaySelector": "inner",
+        "hingeAngleDeg": 110,
+        "foldingState": "HALF_OPENED"
+      },
+      "assertions": {
+        "requireHingeClearance": true,
+        "forbidControlsInHingeRect": true,
+        "requireTopBottomSplit": true
+      }
+    },
+    {
+      "id": "desktop",
+      "name": "Desktop",
+      "posture": "desktop-window",
+      "width": 1440,
+      "height": 900,
+      "scale": 2.0,
+      "orientation": "landscape",
+      "displayRole": "desktop",
+      "windowSizeClass": {
+        "appleHorizontal": "regular",
+        "appleVertical": "regular",
+        "materialWidth": "extra-large",
+        "materialHeight": "expanded",
+        "harmonyBreakpoint": "xl"
+      },
+      "navigationPattern": "permanent-three-pane-sidebar",
+      "hasNavigationRail": false,
+      "hinge": null,
+      "platforms": ["macos", "linux", "windows", "web", "ios", "harmonyos"],
+      "archetypes": ["studio.three-pane", "list-detail", "settings.grouped"],
+      "assertions": {
+        "minVisiblePanes": 2,
+        "maxVisiblePanes": 3,
+        "requireSafeAreaInsets": true
+      }
+    }
+  ]
+}
