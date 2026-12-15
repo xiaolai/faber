@@ -83,6 +83,8 @@ struct StudioWorkspaceView: View {
         }
         .background(Color(nsColor: .textBackgroundColor))
         .ignoresSafeArea(.container, edges: .top)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .scrollEdgeEffectStyle(.none, for: .top)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Platform Context", selection: $viewModel.contextMode) {

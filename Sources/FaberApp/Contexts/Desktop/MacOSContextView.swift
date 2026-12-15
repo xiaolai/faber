@@ -29,7 +29,7 @@ struct MacOSContextView: View {
         switch viewModel.macWallpaperMode {
         case .light: return "Tahoe Light"
         case .dark: return "Tahoe Dark"
-        case .desktop: return "Live Desktop"
+        case .desktop: return "Mac Wallpaper"
         }
     }
 

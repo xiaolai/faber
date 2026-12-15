@@ -20,6 +20,8 @@ struct InspectorView: View {
                 .padding(.bottom, StudioMetrics.spaceLG)
             }
             .controlSize(.small)
+            .scrollEdgeEffectStyle(.none, for: .top)
+            .scrollEdgeEffectStyle(.none, for: .bottom)
 
             exportFooter
         }

@@ -4,13 +4,43 @@ import Foundation
 /// Top-level `fill` entry in Apple Icon Composer `icon.json`.
 public struct AppleIconFill: Codable, Equatable, Hashable, Sendable {
     public var solid: String?
+    public var linearGradient: [String]?
 
-    public init(solid: String? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case solid
+        case linearGradient = "linear-gradient"
+    }
+
+    public init(solid: String? = nil, linearGradient: [String]? = nil) {
         self.solid = solid
+        self.linearGradient = linearGradient
     }
 
     public init(color: SRGBColor) {
         self.solid = color.appleSRGBString
+        self.linearGradient = nil
+    }
+}
+
+/// Appearance-specific `fill-specializations` entry in Apple Icon Composer `icon.json`.
+public struct AppleIconFillSpecialization: Codable, Equatable, Hashable, Sendable {
+    public var appearance: String
+    public var value: AppleIconFill
+
+    public init(appearance: String, value: AppleIconFill) {
+        self.appearance = appearance
+        self.value = value
+    }
+}
+
+/// Appearance-specific boolean specialization (e.g. `hidden-specializations`) in Apple Icon Composer `icon.json`.
+public struct AppleIconBoolSpecialization: Codable, Equatable, Hashable, Sendable {
+    public var appearance: String
+    public var value: Bool
+
+    public init(appearance: String, value: Bool) {
+        self.appearance = appearance
+        self.value = value
     }
 }
 
@@ -101,19 +131,31 @@ public struct AppleIconGroup: Codable, Equatable, Hashable, Sendable {
     public var specular: Bool
     public var shadow: AppleIconShadow
     public var translucency: AppleIconTranslucency
+    public var hiddenSpecializations: [AppleIconBoolSpecialization]?
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case layers
+        case specular
+        case shadow
+        case translucency
+        case hiddenSpecializations = "hidden-specializations"
+    }
 
     public init(
         name: String,
         layers: [AppleIconLayer],
         specular: Bool = false,
         shadow: AppleIconShadow = AppleIconShadow(),
-        translucency: AppleIconTranslucency = AppleIconTranslucency()
+        translucency: AppleIconTranslucency = AppleIconTranslucency(),
+        hiddenSpecializations: [AppleIconBoolSpecialization]? = nil
     ) {
         self.name = name
         self.layers = layers
         self.specular = specular
         self.shadow = shadow
         self.translucency = translucency
+        self.hiddenSpecializations = hiddenSpecializations
     }
 }
 
@@ -131,22 +173,26 @@ public struct AppleIconSupportedPlatforms: Codable, Equatable, Hashable, Sendabl
 /// Exact `icon.json` manifest schema compatible with Xcode 26/27 `xcrun actool` and `ictool`.
 public struct AppleIconManifest: Codable, Equatable, Hashable, Sendable {
     public var fill: AppleIconFill?
+    public var fillSpecializations: [AppleIconFillSpecialization]?
     /// Ordered top-to-bottom: `groups[0]` = frontmost foreground, last group = full-bleed background.
     public var groups: [AppleIconGroup]
     public var supportedPlatforms: AppleIconSupportedPlatforms
 
     enum CodingKeys: String, CodingKey {
         case fill
+        case fillSpecializations = "fill-specializations"
         case groups
         case supportedPlatforms = "supported-platforms"
     }
 
     public init(
         fill: AppleIconFill? = nil,
+        fillSpecializations: [AppleIconFillSpecialization]? = nil,
         groups: [AppleIconGroup],
         supportedPlatforms: AppleIconSupportedPlatforms = AppleIconSupportedPlatforms()
     ) {
         self.fill = fill
+        self.fillSpecializations = fillSpecializations
         self.groups = groups
         self.supportedPlatforms = supportedPlatforms
     }
@@ -375,6 +421,12 @@ public enum AppleIconBundleCodec {
 
         // Full-bleed background group ALWAYS last.
         // Never allow a colliding foreground asset name (including case-insensitive matches) to replace a generated background.
+        // Hide the light background plate in Dark / Clear / Tinted renditions so Apple's `ictool`
+        // and macOS 26/27 Liquid Glass can reveal `fill-specializations` and native glass translucency.
+        let backgroundHiddenSpecializations = [
+            AppleIconBoolSpecialization(appearance: "dark", value: true),
+            AppleIconBoolSpecialization(appearance: "tinted", value: true),
+        ]
         let backgroundGroup: AppleIconGroup
         let existingKeysLower = { Set(resolvedAssets.keys.map { $0.lowercased() }) }
         switch project.background {
@@ -397,7 +449,8 @@ public enum AppleIconBundleCodec {
                 ],
                 specular: false,
                 shadow: AppleIconShadow(kind: .none, opacity: 0.0),
-                translucency: AppleIconTranslucency(enabled: false, value: 0.0)
+                translucency: AppleIconTranslucency(enabled: false, value: 0.0),
+                hiddenSpecializations: backgroundHiddenSpecializations
             )
 
         case .gradient(let gradientSpec):
@@ -418,7 +471,8 @@ public enum AppleIconBundleCodec {
                 ],
                 specular: false,
                 shadow: AppleIconShadow(kind: .none, opacity: 0.0),
-                translucency: AppleIconTranslucency(enabled: false, value: 0.0)
+                translucency: AppleIconTranslucency(enabled: false, value: 0.0),
+                hiddenSpecializations: backgroundHiddenSpecializations
             )
 
         case .solid(let color):
@@ -439,7 +493,8 @@ public enum AppleIconBundleCodec {
                 ],
                 specular: false,
                 shadow: AppleIconShadow(kind: .none, opacity: 0.0),
-                translucency: AppleIconTranslucency(enabled: false, value: 0.0)
+                translucency: AppleIconTranslucency(enabled: false, value: 0.0),
+                hiddenSpecializations: backgroundHiddenSpecializations
             )
 
         case .fullBleedImage(let assetPath):
@@ -450,13 +505,25 @@ public enum AppleIconBundleCodec {
                 ],
                 specular: false,
                 shadow: AppleIconShadow(kind: .none, opacity: 0.0),
-                translucency: AppleIconTranslucency(enabled: false, value: 0.0)
+                translucency: AppleIconTranslucency(enabled: false, value: 0.0),
+                hiddenSpecializations: backgroundHiddenSpecializations
             )
         }
         groups.append(backgroundGroup)
 
+        let darkFillSpec = AppleIconFillSpecialization(
+            appearance: "dark",
+            value: AppleIconFill(
+                linearGradient: [
+                    SRGBColor(red: 0.13, green: 0.14, blue: 0.18, alpha: 1.0).appleSRGBString,
+                    SRGBColor(red: 0.06, green: 0.07, blue: 0.10, alpha: 1.0).appleSRGBString,
+                ]
+            )
+        )
+
         let manifest = AppleIconManifest(
             fill: AppleIconFill(color: project.background.fallbackFillColor),
+            fillSpecializations: [darkFillSpec],
             groups: groups,
             supportedPlatforms: AppleIconSupportedPlatforms(circles: ["watchOS"], squares: "shared")
         )

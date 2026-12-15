@@ -9,15 +9,19 @@ struct StageEnvironmentBar: View {
 
     var body: some View {
         HStack(spacing: StudioMetrics.spaceMD) {
-            Picker("Appearance", selection: $viewModel.selectedAppearance) {
-                ForEach(IconAppearance.allCases, id: \.self) { appearance in
-                    Text(appearance.displayName).tag(appearance)
+            HStack(spacing: StudioMetrics.spaceSM) {
+                barLabel("Icon")
+
+                Picker("Icon Appearance", selection: $viewModel.selectedAppearance) {
+                    ForEach(IconAppearance.allCases, id: \.self) { appearance in
+                        Text(appearance.displayName).tag(appearance)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
 
             Spacer(minLength: StudioMetrics.spaceSM)
 
@@ -31,6 +35,13 @@ struct StageEnvironmentBar: View {
                 .fill(Color.primary.opacity(StudioMetrics.stageEnvironmentSeparatorOpacity))
                 .frame(height: 0.5)
         }
+    }
+
+    private func barLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .fixedSize()
     }
 
     @ViewBuilder
@@ -50,21 +61,28 @@ struct StageEnvironmentBar: View {
             .help("Toggle Apple Keyline / Safe-Zone Grid (⌘G)")
 
         case .macOS:
-            Picker("macOS Wallpaper", selection: $viewModel.macWallpaperMode) {
-                ForEach(MacWallpaperMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
+            HStack(spacing: StudioMetrics.spaceSM) {
+                barLabel("Backdrop")
+
+                Picker("macOS Backdrop", selection: $viewModel.macWallpaperMode) {
+                    ForEach(MacWallpaperMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+                .help("Preview backdrop: Tahoe Light, Tahoe Dark, or your current Mac wallpaper")
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
 
         case .windows:
             HStack(spacing: StudioMetrics.spaceSM) {
-                Picker("Windows Wallpaper", selection: $viewModel.windowsWallpaperDark) {
-                    Text("Bloom Light").tag(false)
-                    Text("Bloom Dark").tag(true)
+                barLabel("Backdrop")
+
+                Picker("Windows Backdrop", selection: $viewModel.windowsWallpaperDark) {
+                    Text("Light").tag(false)
+                    Text("Dark").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -83,18 +101,24 @@ struct StageEnvironmentBar: View {
             }
 
         case .linux:
-            Picker("Linux Wallpaper", selection: $viewModel.linuxWallpaperDark) {
-                Text("Adwaita Light").tag(false)
-                Text("Adwaita Dark").tag(true)
+            HStack(spacing: StudioMetrics.spaceSM) {
+                barLabel("Backdrop")
+
+                Picker("Linux Backdrop", selection: $viewModel.linuxWallpaperDark) {
+                    Text("Light").tag(false)
+                    Text("Dark").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
 
         case .iOS:
             HStack(spacing: StudioMetrics.spaceSM) {
-                Picker("iOS Wallpaper", selection: $viewModel.iosWallpaperDark) {
+                barLabel("Backdrop")
+
+                Picker("iOS Backdrop", selection: $viewModel.iosWallpaperDark) {
                     Text("Light").tag(false)
                     Text("Dark").tag(true)
                 }
@@ -120,7 +144,9 @@ struct StageEnvironmentBar: View {
                 .controlSize(.small)
                 .fixedSize()
 
-                Picker("Android Wallpaper", selection: $viewModel.androidWallpaperDark) {
+                barLabel("Backdrop")
+
+                Picker("Android Backdrop", selection: $viewModel.androidWallpaperDark) {
                     Text("Light").tag(false)
                     Text("Dark").tag(true)
                 }
@@ -145,6 +171,8 @@ struct StageEnvironmentBar: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
+
+                barLabel("Theme")
 
                 Picker("Web Theme", selection: $viewModel.webBrowserTheme) {
                     Text("Light").tag(WebBrowserTheme.light)

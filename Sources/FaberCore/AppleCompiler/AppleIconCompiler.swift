@@ -204,12 +204,10 @@ public enum AppleIconCompiler {
                 "--scale", String(scale),
             ]
             if appearance == .tinted {
-                if let tintColor {
-                    args.append(contentsOf: ["--tint-color", String(format: "%.3f", tintColor)])
-                }
-                if let tintStrength {
-                    args.append(contentsOf: ["--tint-strength", String(format: "%.3f", tintStrength)])
-                }
+                let effectiveTintColor = tintColor ?? 0.60
+                let effectiveTintStrength = tintStrength ?? 0.72
+                args.append(contentsOf: ["--tint-color", String(format: "%.3f", effectiveTintColor)])
+                args.append(contentsOf: ["--tint-strength", String(format: "%.3f", effectiveTintStrength)])
             }
 
             _ = try runProcess(executablePath: ictoolURL.path, arguments: args, toolName: "ictool")
@@ -580,7 +578,7 @@ public enum AppleIconCompiler {
         case .defaultLight: return "Default"
         case .dark: return "Dark"
         case .clear: return "ClearLight"
-        case .tinted: return "TintedLight"
+        case .tinted: return "TintedDark"
         }
     }
 

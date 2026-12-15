@@ -19,6 +19,8 @@ struct SidebarView: View {
             .padding(.horizontal, StudioMetrics.spaceLG)
             .padding(.bottom, StudioMetrics.spaceLG)
         }
+        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.none, for: .bottom)
         .background(Color(nsColor: .textBackgroundColor))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)

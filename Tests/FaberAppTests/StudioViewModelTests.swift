@@ -184,6 +184,61 @@ struct StudioViewModelTests {
         #expect(vm.dockWallpaperDark == false)
         vm.macWallpaperMode = .desktop
         #expect(vm.dockWallpaperDark == true)
+        #expect(MacWallpaperMode.desktop.displayName == "Wallpaper")
+    }
+
+    @Test("Switching appearance to Dark, Clear, and Tinted preserves distinct non-light imagery after async ictool sync completes")
+    @MainActor
+    func asyncIctoolPreservesDarkClearTintedAppearances() async throws {
+        let vm = StudioViewModel(
+            enableDebouncedIctool: true,
+            ictoolDebounceNanoseconds: 20_000_000
+        ) { _ in }
+
+        func waitForIctoolSync(timeoutSeconds: Double = 10.0) async -> Bool {
+            let deadline = Date().addingTimeInterval(timeoutSeconds)
+            while Date() < deadline {
+                if vm.isIctoolSynced && !vm.isSyncingIctool {
+                    return true
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            return vm.isIctoolSynced
+        }
+
+        // 1. Light baseline
+        let lightSynced = await waitForIctoolSync()
+        #expect(lightSynced == true)
+        #expect(vm.selectedAppearance == .defaultLight)
+        let lightStudio = try #require(vm.studioPreviewImage)
+        let lightLuma = meanOpaqueLuminance(of: lightStudio)
+
+        // 2. Dark mode must stay dark even after async ictool completes
+        vm.selectedAppearance = .dark
+        let darkSynced = await waitForIctoolSync()
+        #expect(darkSynced == true)
+        #expect(vm.selectedAppearance == .dark)
+        let darkStudio = try #require(vm.studioPreviewImage)
+        let darkLuma = meanOpaqueLuminance(of: darkStudio)
+        #expect(lightLuma - darkLuma > 60.0, "Expected Dark appearance (luma=\(darkLuma)) to be substantially darker than Light (luma=\(lightLuma)) after async ictool sync")
+
+        // 3. Clear mode must remain distinct from Light after async ictool completes
+        vm.selectedAppearance = .clear
+        let clearSynced = await waitForIctoolSync()
+        #expect(clearSynced == true)
+        #expect(vm.selectedAppearance == .clear)
+        let clearStudio = try #require(vm.studioPreviewImage)
+        let clearLuma = meanOpaqueLuminance(of: clearStudio)
+        #expect(abs(lightLuma - clearLuma) > 15.0, "Expected Clear appearance (luma=\(clearLuma)) to differ visibly from Light (luma=\(lightLuma)) after async ictool sync")
+
+        // 4. Tinted mode must remain richly tinted & distinct from Light after async ictool completes
+        vm.selectedAppearance = .tinted
+        let tintedSynced = await waitForIctoolSync()
+        #expect(tintedSynced == true)
+        #expect(vm.selectedAppearance == .tinted)
+        let tintedStudio = try #require(vm.studioPreviewImage)
+        let tintedLuma = meanOpaqueLuminance(of: tintedStudio)
+        #expect(lightLuma - tintedLuma > 60.0, "Expected Tinted appearance (luma=\(tintedLuma)) to be substantially distinct from Light (luma=\(lightLuma)) after async ictool sync")
     }
 
     @Test("SystemIconProvider loads all 12 real Apple system icons and produces 256x256 full-bleed iOS crops")
@@ -239,5 +294,37 @@ struct StudioViewModelTests {
         }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return pixels[(y * width + x) * 4 + 3]
+    }
+
+    private func meanOpaqueLuminance(of image: CGImage) -> Double {
+        let sampleSize = 64
+        var pixels = [UInt8](repeating: 0, count: sampleSize * sampleSize * 4)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: sampleSize,
+            height: sampleSize,
+            bitsPerComponent: 8,
+            bytesPerRow: sampleSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return 0
+        }
+        ctx.clear(CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
+        var sum = 0.0
+        var count = 0.0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = pixels[i + 3]
+            if a > 128 {
+                let r = Double(pixels[i])
+                let g = Double(pixels[i + 1])
+                let b = Double(pixels[i + 2])
+                sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                count += 1
+            }
+        }
+        return count > 0 ? sum / count : 0
     }
 }

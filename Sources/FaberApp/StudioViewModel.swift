@@ -58,7 +58,7 @@ enum ContextMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// macOS Context wallpaper mode (`Light`, `Dark`, or live `Desktop`).
+/// macOS Context backdrop mode (`Light`, `Dark`, or live Mac `Wallpaper`).
 enum MacWallpaperMode: String, CaseIterable, Identifiable, Sendable {
     case light
     case dark
@@ -70,7 +70,7 @@ enum MacWallpaperMode: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .light: return "Light"
         case .dark: return "Dark"
-        case .desktop: return "Desktop"
+        case .desktop: return "Wallpaper"
         }
     }
 }
@@ -269,13 +269,17 @@ final class StudioViewModel {
     @ObservationIgnored
     private let enableDebouncedIctool: Bool
     @ObservationIgnored
+    private let ictoolDebounceNanoseconds: UInt64
+    @ObservationIgnored
     private let dockIconUpdater: @MainActor (CGImage) -> Void
 
     init(
         enableDebouncedIctool: Bool = true,
+        ictoolDebounceNanoseconds: UInt64 = StudioMetrics.ictoolDebounceNanoseconds,
         dockIconUpdater: (@MainActor (CGImage) -> Void)? = nil
     ) {
         self.enableDebouncedIctool = enableDebouncedIctool
+        self.ictoolDebounceNanoseconds = ictoolDebounceNanoseconds
         self.dockIconUpdater = dockIconUpdater ?? { cgImage in
             NSApplication.shared.applicationIconImage = StarterArtwork.makeNSImage(from: cgImage)
         }
@@ -677,9 +681,12 @@ final class StudioViewModel {
 
         // 2. Debounced (0.6s) background Apple `ictool` compile & render for exact current selection.
         isSyncingIctool = true
+        let debounceNS = ictoolDebounceNanoseconds
         ictoolTask = Task { [weak self] in
             do {
-                try await Task.sleep(nanoseconds: StudioMetrics.ictoolDebounceNanoseconds)
+                if debounceNS > 0 {
+                    try await Task.sleep(nanoseconds: debounceNS)
+                }
             } catch {
                 return
             }
@@ -693,6 +700,7 @@ final class StudioViewModel {
             }
 
             let rendered: (dockImage: CGImage, studioImage: CGImage, usedIctool: Bool)? = await Task.detached(priority: .utility) {
+                guard !Task.isCancelled else { return nil }
                 let fm = FileManager.default
                 let tempDir = fm.temporaryDirectory
                     .appendingPathComponent("faber-live-\(UUID().uuidString)", isDirectory: true)
@@ -707,6 +715,7 @@ final class StudioViewModel {
                         assets: snapshotAssets,
                         to: iconBundleURL
                     )
+                    guard !Task.isCancelled else { return nil }
                     let result = try AppleIconCompiler.renderWithIctool(
                         iconBundleURL: iconBundleURL,
                         appearance: snapshotAppearance,
@@ -727,7 +736,13 @@ final class StudioViewModel {
                 }
             }.value
 
-            guard !Task.isCancelled, let self, self.renderGeneration == currentGen else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.renderGeneration == currentGen,
+                  self.selectedAppearance == snapshotAppearance
+            else {
+                return
+            }
 
             if let rendered {
                 self.previewImage = rendered.dockImage
