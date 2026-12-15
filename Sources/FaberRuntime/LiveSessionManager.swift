@@ -229,7 +229,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         }
 
         let adapter = try adapter(for: platform)
-        let session = try effectiveSession(for: platform, host: host, device: device)
+        let (session, isNewlySynthesized) = try effectiveSession(for: platform, host: host, device: device)
         let baseURL = session.metadata["baseURL"]
         let deepLink = manifest.resolveDeepLink(for: route, fixture: fixture, theme: theme, baseURL: baseURL)
 
@@ -256,7 +256,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             startedAt: session.startedAt,
             metadata: updatedMeta
         )
-        updateExistingSession(updatedSession)
+        updateExistingSession(updatedSession, allowInsert: isNewlySynthesized)
 
         return receipt
     }
@@ -268,7 +268,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         device: String? = nil
     ) throws -> LiveActionReceipt {
         let adapter = try adapter(for: platform)
-        let session = try effectiveSession(for: platform, host: host, device: device)
+        let (session, isNewlySynthesized) = try effectiveSession(for: platform, host: host, device: device)
         let receipt = try adapter.input(action: action, session: session)
 
         if case .posture(let newPosture) = action {
@@ -287,7 +287,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                 startedAt: session.startedAt,
                 metadata: updatedMeta
             )
-            updateExistingSession(updated)
+            updateExistingSession(updated, allowInsert: isNewlySynthesized)
         }
 
         return receipt
@@ -353,7 +353,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                             host: host,
                             device: device
                         )
-                        let session = try effectiveSession(for: platform, host: host, device: device)
+                        let (session, _) = try effectiveSession(for: platform, host: host, device: device)
                         let receipt = try adapter.capture(outputPath: outFile.path, session: session)
                         captures.append(LiveCaptureReceipt(
                             ok: receipt.ok,
@@ -439,7 +439,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                     fileExtension: "png"
                 )
                 let shotURL = outputDirectory.appendingPathComponent(shotName, isDirectory: false)
-                let session = try effectiveSession(for: platform, host: host, device: device)
+                let (session, _) = try effectiveSession(for: platform, host: host, device: device)
                 let cap = try adapter.capture(outputPath: shotURL.path, session: session)
                 commands.append(contentsOf: cap.commands)
 
@@ -488,7 +488,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         for platform: LivePlatform,
         host: String?,
         device: String?
-    ) throws -> LiveSession {
+    ) throws -> (session: LiveSession, isNewlySynthesized: Bool) {
         let existing = activeSession(for: platform)
         let resolvedHost: String = try {
             if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, host != "local" {
@@ -503,7 +503,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             return existing?.device
         }()
 
-        return LiveSession(
+        let session = LiveSession(
             sessionId: existing?.sessionId ?? "\(platform.rawValue)-ephemeral",
             platform: platform,
             device: resolvedDevice,
@@ -513,6 +513,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             startedAt: existing?.startedAt ?? ISO8601DateFormatter().string(from: Date()),
             metadata: existing?.metadata ?? [:]
         )
+        return (session, existing == nil)
     }
 
     private func loadSessions() -> [LiveSession] {
@@ -552,15 +553,16 @@ public final class LiveSessionManager: @unchecked Sendable {
     }
 
     /// Updates a persisted session strictly by `sessionId` so concurrent `start()` replacements
-    /// are never overwritten and concurrently stopped sessions are never resurrected.
-    private func updateExistingSession(_ session: LiveSession) {
+    /// are never overwritten and concurrently stopped sessions (including persisted ephemerals)
+    /// are never resurrected. Insertion is permitted only for newly synthesized sessions.
+    private func updateExistingSession(_ session: LiveSession, allowInsert: Bool = false) {
         try? mutateSessions { current in
             if let idx = current.firstIndex(where: { $0.sessionId == session.sessionId }) {
                 var next = current
                 next[idx] = session
                 return next
             }
-            if session.status == "ephemeral", !current.contains(where: { $0.platform == session.platform }) {
+            if allowInsert, !current.contains(where: { $0.platform == session.platform }) {
                 return current + [session]
             }
             return current

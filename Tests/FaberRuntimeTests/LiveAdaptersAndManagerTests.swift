@@ -509,6 +509,25 @@ struct LiveAdaptersAndManagerTests {
         _ = try navRaceManager.navigate(manifest: navRaceManifest, routeId: "home", platform: .android)
         #expect(navRaceManager.activeSession(for: .android) == nil)
 
+        // Newly synthesized ephemeral session IS persisted on first navigate without start(),
+        // and stopping that persisted ephemeral session during a second navigate() must NOT resurrect it
+        let ephRaceFile = tmpDir.appendingPathComponent("eph-race-sessions.json")
+        var ephRaceManagerRef: LiveSessionManager?
+        var shouldStopOnNavigate = false
+        let ephRaceMock = MockCommandExecutor { spec in
+            if shouldStopOnNavigate && spec.executable == "adb" && spec.arguments.contains("start") {
+                _ = try? ephRaceManagerRef?.stop(platform: .android)
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let ephRaceManager = LiveSessionManager(executor: ephRaceMock, sessionsFileURL: ephRaceFile)
+        ephRaceManagerRef = ephRaceManager
+        _ = try ephRaceManager.navigate(manifest: navRaceManifest, routeId: "home", platform: .android)
+        #expect(ephRaceManager.activeSession(for: .android)?.status == "ephemeral")
+        shouldStopOnNavigate = true
+        _ = try ephRaceManager.navigate(manifest: navRaceManifest, routeId: "settings", platform: .android)
+        #expect(ephRaceManager.activeSession(for: .android) == nil)
+
         // WebLiveAdapter Playwright script honors swipe durationMs via pre-step deadline pacing with zero post-endpoint dwell
         let web = WebLiveAdapter(executor: mock)
         let swipeCmd = try web.buildPlaywrightActionCommand(
