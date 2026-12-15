@@ -22,6 +22,196 @@ public enum IconCompositorError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
+/// Platform OS mask geometry specifications used by the Full-Bleed → OS Mask Inspector
+/// and `IconCompositor.renderFullBleedMaskSnapshot`.
+public enum FullBleedMaskPlatform: String, CaseIterable, Identifiable, Sendable, Hashable {
+    case appleSquircle
+    case androidCircle
+    case androidSquircle
+    case androidRoundedSquare
+    case androidTeardrop
+    case harmonyOS
+    case windowsUnplated
+    case webMaskable
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .appleSquircle: return "macOS / iOS Squircle"
+        case .androidCircle: return "Android Circle"
+        case .androidSquircle: return "Android Squircle"
+        case .androidRoundedSquare: return "Android Rounded Square"
+        case .androidTeardrop: return "Android Teardrop"
+        case .harmonyOS: return "HarmonyOS NEXT"
+        case .windowsUnplated: return "Windows Unplated"
+        case .webMaskable: return "Web Maskable 80%"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .appleSquircle: return "Apple"
+        case .androidCircle: return "Circle"
+        case .androidSquircle: return "Squircle"
+        case .androidRoundedSquare: return "Rounded"
+        case .androidTeardrop: return "Teardrop"
+        case .harmonyOS: return "HarmonyOS"
+        case .windowsUnplated: return "Windows"
+        case .webMaskable: return "Web 80%"
+        }
+    }
+
+    public var platformGroup: String {
+        switch self {
+        case .appleSquircle: return "Apple"
+        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop: return "Android"
+        case .harmonyOS: return "HarmonyOS"
+        case .windowsUnplated: return "Windows"
+        case .webMaskable: return "Web"
+        }
+    }
+
+    public var canvasSpecLabel: String {
+        switch self {
+        case .appleSquircle: return "1024×1024 px"
+        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop: return "108×108 dp"
+        case .harmonyOS: return "1024×1024 px"
+        case .windowsUnplated: return "256×256 px"
+        case .webMaskable: return "512×512 px"
+        }
+    }
+
+    /// Corner radius ratio relative to canvas side (`r / side`).
+    public var cornerRadiusRatio: CGFloat {
+        switch self {
+        case .appleSquircle, .androidSquircle, .harmonyOS:
+            return 0.2237
+        case .androidCircle, .androidTeardrop, .webMaskable:
+            return 0.50
+        case .androidRoundedSquare:
+            return 0.20
+        case .windowsUnplated:
+            return 0.0
+        }
+    }
+
+    /// Foreground safe-zone diameter/width ratio relative to full-bleed canvas (`0.0...1.0`).
+    public var safeZoneRatio: CGFloat {
+        switch self {
+        case .appleSquircle:
+            return 0.80
+        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop:
+            return 66.0 / 108.0
+        case .harmonyOS:
+            return 0.72
+        case .windowsUnplated:
+            return 0.84
+        case .webMaskable:
+            return 0.80
+        }
+    }
+
+    /// Secondary optical keyline circle ratio when defined by HIG (Apple `68%`).
+    public var opticalCircleRatio: CGFloat? {
+        switch self {
+        case .appleSquircle: return 0.68
+        default: return nil
+        }
+    }
+
+    public var safeZoneIsCircular: Bool {
+        switch self {
+        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop, .webMaskable:
+            return true
+        case .appleSquircle, .harmonyOS, .windowsUnplated:
+            return false
+        }
+    }
+
+    /// Single-side bleed margin percentage outside the safe zone (`(1 - safeZoneRatio) * 50`).
+    public var bleedMarginPercent: Double {
+        (1.0 - Double(safeZoneRatio)) * 50.0
+    }
+
+    /// Geometric fraction of the full-bleed square area trimmed away by the OS mask (`0.0...1.0`).
+    public var trimmedBleedAreaRatio: Double {
+        switch self {
+        case .appleSquircle, .androidSquircle, .harmonyOS:
+            return 0.038
+        case .androidCircle:
+            return 1.0 - (.pi / 4.0)
+        case .androidRoundedSquare:
+            return 0.034
+        case .androidTeardrop:
+            return 0.172
+        case .windowsUnplated:
+            return 0.0
+        case .webMaskable:
+            return 1.0 - (.pi * 0.4 * 0.4)
+        }
+    }
+
+    public var bleedRuleSummary: String {
+        switch self {
+        case .appleSquircle:
+            return "Continuous squircle (r=0.2237) · Keep foreground inside 80% safe zone & 68% optical circle"
+        case .androidCircle:
+            return "Stock Android Adaptive · 108 dp full-bleed canvas with 66 dp (61.1%) circular safe zone"
+        case .androidSquircle:
+            return "Samsung One UI Adaptive · Continuous superellipse over 108 dp bleed, 66 dp safe zone"
+        case .androidRoundedSquare:
+            return "OEM Rounded Square (r=0.20) · 108 dp bleed with 66 dp circular safe zone"
+        case .androidTeardrop:
+            return "Adaptive Teardrop · 3 circular corners + tight bottom-right corner, 66 dp safe zone"
+        case .harmonyOS:
+            return "HarmonyOS NEXT · Layered continuous squircle (r=0.2237), 72% foreground safe zone"
+        case .windowsUnplated:
+            return "Windows 11 Unplated · Zero corner clip; preserve 8% perimeter breathing margin"
+        case .webMaskable:
+            return "W3C PWA Maskable · Launchers may crop to an 80% central circle; bleed background 100%"
+        }
+    }
+
+    /// Centered safe-zone rect inside `bounds`.
+    public func safeZoneRect(in bounds: CGRect) -> CGRect {
+        let side = min(bounds.width, bounds.height) * safeZoneRatio
+        return CGRect(
+            x: bounds.midX - side * 0.5,
+            y: bounds.midY - side * 0.5,
+            width: side,
+            height: side
+        )
+    }
+}
+
+/// Immutable snapshot pairing a pure unmasked `1024×1024` full-bleed canvas with its live
+/// OS-masked composite and safe-zone geometry (never mutating source layers or double-clipping).
+public struct FullBleedMaskSnapshot: Sendable {
+    public let fullBleedCanvasImage: CGImage
+    public let maskedCompositeImage: CGImage
+    public let platform: FullBleedMaskPlatform
+    public let canvasSize: Int
+    public let safeZoneRect: CGRect
+    public let trimmedBleedAreaRatio: Double
+
+    public init(
+        fullBleedCanvasImage: CGImage,
+        maskedCompositeImage: CGImage,
+        platform: FullBleedMaskPlatform,
+        canvasSize: Int,
+        safeZoneRect: CGRect,
+        trimmedBleedAreaRatio: Double
+    ) {
+        self.fullBleedCanvasImage = fullBleedCanvasImage
+        self.maskedCompositeImage = maskedCompositeImage
+        self.platform = platform
+        self.canvasSize = canvasSize
+        self.safeZoneRect = safeZoneRect
+        self.trimmedBleedAreaRatio = trimmedBleedAreaRatio
+    }
+}
+
 /// Pure CoreGraphics compositor rendering any `IconProject` into:
 /// - Full-bleed opaque `1024×1024` RGB `CGImage` (for macOS 26+ `.icon` / iOS / watchOS).
 /// - Calibrated macOS Dock/legacy `1024×1024` transparent RGBA `CGImage` with Apple continuous
@@ -112,6 +302,151 @@ public enum IconCompositor {
             throw IconCompositorError.imageCreationFailed
         }
         return result
+    }
+
+    /// Renders the canonical unmasked `1024×1024` (or custom `canvasSize`) full-bleed opaque RGB
+    /// canvas without any OS corner clipping or Dock padding (Decision `#215`).
+    public static func renderFullBleedCanvas(
+        project: IconProject,
+        assets: [String: Data] = [:],
+        appearance: IconAppearance = .defaultLight,
+        canvasSize: Int = IconCompositor.canonicalCanvasSize,
+        tintColor: SRGBColor = defaultTintColor
+    ) throws -> CGImage {
+        try renderFullBleed(
+            project: project,
+            assets: assets,
+            appearance: appearance,
+            canvasSize: canvasSize,
+            tintColor: tintColor
+        )
+    }
+
+    /// Generates the exact OS mask `CGPath` for `platform` inside `rect`.
+    /// Set `flippedForUI: true` when rendering inside SwiftUI's top-left origin coordinate space.
+    public static func makePlatformMaskPath(
+        for platform: FullBleedMaskPlatform,
+        in rect: CGRect,
+        flippedForUI: Bool = false
+    ) -> CGPath {
+        guard rect.width > 0, rect.height > 0 else { return CGMutablePath() }
+        let side = min(rect.width, rect.height)
+        switch platform {
+        case .appleSquircle, .androidSquircle, .harmonyOS:
+            return makeAppleSquirclePath(in: rect)
+        case .androidCircle:
+            return CGPath(ellipseIn: rect, transform: nil)
+        case .androidRoundedSquare:
+            let radius = side * platform.cornerRadiusRatio
+            return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        case .androidTeardrop:
+            let largeRadius = side * 0.50
+            let tightRadius = side * 0.12
+            let minX = rect.minX
+            let maxX = rect.maxX
+            let minY = rect.minY
+            let maxY = rect.maxY
+            let midX = rect.midX
+            let midY = rect.midY
+            // Bottom-right corner is (maxX, maxY) in SwiftUI (flippedForUI == true)
+            // and (maxX, minY) in CoreGraphics (flippedForUI == false).
+            let rMaxXMinY = flippedForUI ? largeRadius : tightRadius
+            let rMaxXMaxY = flippedForUI ? tightRadius : largeRadius
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: midX, y: minY))
+            path.addArc(tangent1End: CGPoint(x: maxX, y: minY), tangent2End: CGPoint(x: maxX, y: midY), radius: rMaxXMinY)
+            path.addArc(tangent1End: CGPoint(x: maxX, y: maxY), tangent2End: CGPoint(x: midX, y: maxY), radius: rMaxXMaxY)
+            path.addArc(tangent1End: CGPoint(x: minX, y: maxY), tangent2End: CGPoint(x: minX, y: midY), radius: largeRadius)
+            path.addArc(tangent1End: CGPoint(x: minX, y: minY), tangent2End: CGPoint(x: midX, y: minY), radius: largeRadius)
+            path.closeSubpath()
+            return path
+        case .windowsUnplated:
+            return CGPath(rect: rect, transform: nil)
+        case .webMaskable:
+            let inset = side * (1.0 - platform.safeZoneRatio) * 0.5
+            let circleRect = CGRect(
+                x: rect.midX - (side * 0.5 - inset),
+                y: rect.midY - (side * 0.5 - inset),
+                width: side - inset * 2.0,
+                height: side - inset * 2.0
+            )
+            return CGPath(ellipseIn: circleRect, transform: nil)
+        }
+    }
+
+    /// Applies `platform`'s live OS mask to an unmasked full-bleed `CGImage`, producing a
+    /// transparent RGBA bitmap without mutating the source or introducing double-clipping.
+    public static func applyPlatformMask(
+        to fullBleedImage: CGImage,
+        platform: FullBleedMaskPlatform,
+        canvasSize: Int = IconCompositor.canonicalCanvasSize
+    ) throws -> CGImage {
+        guard canvasSize > 0 else {
+            throw IconCompositorError.invalidCanvasSize(canvasSize)
+        }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: canvasSize,
+            height: canvasSize,
+            bitsPerComponent: 8,
+            bytesPerRow: canvasSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw IconCompositorError.contextCreationFailed
+        }
+
+        let size = CGFloat(canvasSize)
+        let bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        context.clear(bounds)
+        context.interpolationQuality = .high
+
+        let maskPath = makePlatformMaskPath(for: platform, in: bounds, flippedForUI: false)
+        context.saveGState()
+        context.addPath(maskPath)
+        context.clip()
+        context.draw(fullBleedImage, in: bounds)
+        context.restoreGState()
+
+        guard let result = context.makeImage() else {
+            throw IconCompositorError.imageCreationFailed
+        }
+        return result
+    }
+
+    /// Renders a complete `FullBleedMaskSnapshot` pairing the pure unmasked `1024×1024` full-bleed
+    /// canvas with its live `platform`-masked composite and safe-zone geometry.
+    public static func renderFullBleedMaskSnapshot(
+        project: IconProject,
+        assets: [String: Data] = [:],
+        appearance: IconAppearance = .defaultLight,
+        platform: FullBleedMaskPlatform = .appleSquircle,
+        canvasSize: Int = IconCompositor.canonicalCanvasSize,
+        tintColor: SRGBColor = defaultTintColor
+    ) throws -> FullBleedMaskSnapshot {
+        let fullBleed = try renderFullBleedCanvas(
+            project: project,
+            assets: assets,
+            appearance: appearance,
+            canvasSize: canvasSize,
+            tintColor: tintColor
+        )
+        let masked = try applyPlatformMask(
+            to: fullBleed,
+            platform: platform,
+            canvasSize: canvasSize
+        )
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(canvasSize), height: CGFloat(canvasSize))
+        return FullBleedMaskSnapshot(
+            fullBleedCanvasImage: fullBleed,
+            maskedCompositeImage: masked,
+            platform: platform,
+            canvasSize: canvasSize,
+            safeZoneRect: platform.safeZoneRect(in: bounds),
+            trimmedBleedAreaRatio: platform.trimmedBleedAreaRatio
+        )
     }
 
     /// Renders a calibrated macOS Dock/legacy `canvasSize × canvasSize` transparent RGBA `CGImage`

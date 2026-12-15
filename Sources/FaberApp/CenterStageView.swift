@@ -65,76 +65,10 @@ struct CenterStageView: View {
         }
     }
 
-    // MARK: - 1. Studio Stage (Pure Gallery Hero App Icon)
+    // MARK: - 1. Studio Stage (Interactive Full-Bleed → OS Mask Inspector)
 
     private var studioStage: some View {
-        let heroSize = StudioMetrics.canvasHeroSquircleSize
-        let heroShape = RoundedRectangle(
-            cornerRadius: heroSize * StudioMetrics.radiusIOSIconRatio,
-            style: .continuous
-        )
-
-        return VStack(spacing: StudioMetrics.spaceLG) {
-            Spacer()
-
-            ZStack {
-                if let cgImage = viewModel.studioPreviewImage {
-                    let heroImage = Image(decorative: cgImage, scale: 1.0)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: heroSize, height: heroSize)
-
-                    Group {
-                        if viewModel.usedNativeIctool {
-                            heroImage
-                        } else {
-                            heroImage
-                                .clipShape(heroShape)
-                                .overlay(
-                                    heroShape.strokeBorder(
-                                        Color.primary.opacity(StudioMetrics.studioHeroHairlineOpacity),
-                                        lineWidth: StudioMetrics.studioHeroHairlineWidth
-                                    )
-                                )
-                        }
-                    }
-                    .shadow(
-                        color: Color.black.opacity(StudioMetrics.studioHeroShadowOpacity),
-                        radius: StudioMetrics.studioHeroShadowRadius,
-                        y: StudioMetrics.studioHeroShadowOffsetY
-                    )
-                } else {
-                    heroShape
-                        .fill(.quaternary)
-                        .frame(width: heroSize, height: heroSize)
-                }
-
-                if viewModel.showKeylineGrid {
-                    AppleKeylineGridOverlay()
-                        .frame(width: heroSize, height: heroSize)
-                        .allowsHitTesting(false)
-                }
-            }
-
-            HStack(spacing: StudioMetrics.spaceMD) {
-                Label("Canvas & Live Dock Synced", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Text("•")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-
-                Text("\(viewModel.selectedAppearance.displayName) Appearance")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(StudioMetrics.spaceXL)
+        FullBleedMaskInspectorView(viewModel: viewModel)
     }
 
     // MARK: - 8. Optical Sizes Ladder (App Icon 16–512px + Tray Icon 16–32px)

@@ -154,6 +154,31 @@ enum WebBrowserStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Interactive inspection modes for the Full-Bleed → OS Mask Inspector in Studio stage.
+enum FullBleedInspectionMode: String, CaseIterable, Identifiable, Sendable {
+    case osMasked
+    case splitWipe
+    case xRayBleed
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .osMasked: return "OS Masked"
+        case .splitWipe: return "Split Wipe"
+        case .xRayBleed: return "X-Ray Bleed"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .osMasked: return "app.fill"
+        case .splitWipe: return "rectangle.lefthalf.inset.filled.arrow.left"
+        case .xRayBleed: return "viewfinder"
+        }
+    }
+}
+
 /// Human-readable display metadata for `IconAppearance`.
 extension IconAppearance {
     var displayName: String {
@@ -268,6 +293,9 @@ final class StudioViewModel {
     var linuxWallpaperDark: Bool = true
     var iosWallpaperDark: Bool = false
     var showKeylineGrid: Bool = false
+    var maskInspectionMode: FullBleedInspectionMode = .osMasked
+    var selectedMaskPlatform: FullBleedMaskPlatform = .appleSquircle
+    var maskSplitWipePosition: Double = 0.5
     var previewBadgeMode: PreviewBadgeMode = .count3
     var androidMaskMode: AndroidHarmonyMaskMode = .circle
     var androidWallpaperDark: Bool = false
@@ -285,6 +313,8 @@ final class StudioViewModel {
     private(set) var previewImage: CGImage?
     /// Pure edge-to-edge Studio & Optical preview (`fullBleed` immediately -> raw untouched `ictool` on debounce).
     private(set) var studioPreviewImage: CGImage?
+    /// Pure unmasked `1024×1024` full-bleed canvas composite (never overwritten by masked `ictool` output; Decision `#215`).
+    private(set) var fullBleedCanvasImage: CGImage?
     private(set) var fullBleedPreviewImage: CGImage?
     private(set) var backgroundOnlyPreviewImage: CGImage?
     private(set) var foregroundOnlyPreviewImage: CGImage?
@@ -416,6 +446,23 @@ final class StudioViewModel {
             return usedNativeIctool ? "macOS 27 Liquid Glass ✓" : "Calibrated Preview ✓"
         }
         return isSyncingIctool ? "Syncing Liquid Glass…" : "Live Preview"
+    }
+
+    /// Clamps and updates the draggable Split Wipe divider ratio (`0.05...0.95`).
+    func setMaskSplitWipePosition(_ ratio: Double) {
+        maskSplitWipePosition = min(max(ratio, 0.05), 0.95)
+    }
+
+    /// Returns safe-zone overflow percentage for circular-safe-zone platforms when audited.
+    var activeMaskSafeZoneOverflowPercent: Double? {
+        switch selectedMaskPlatform {
+        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop:
+            return craftAuditReport.androidSafeZoneOverflowRatio * 100.0
+        case .webMaskable:
+            return craftAuditReport.pwaSafeZoneOverflowRatio * 100.0
+        case .appleSquircle, .harmonyOS, .windowsUnplated:
+            return nil
+        }
     }
 
     func thumbnailImage(for layer: ForegroundLayer) -> CGImage? {
@@ -664,17 +711,21 @@ final class StudioViewModel {
         let snapshotAssets = assets
         let snapshotAppearance = selectedAppearance
 
-        // 1. Immediate calibrated CoreGraphics render (Canvas + live Dock squircle, never a raw square).
+        // 1. Immediate calibrated CoreGraphics render (pure 1024×1024 full-bleed canvas + live Dock squircle, zero double-clipping).
         do {
-            let fullBleed = try IconCompositor.renderFullBleed(
+            let fullBleedCanvas = try IconCompositor.renderFullBleedCanvas(
                 project: snapshotProject,
                 assets: snapshotAssets,
                 appearance: snapshotAppearance,
-                canvasSize: StudioMetrics.livePreviewCanvasSize
+                canvasSize: IconCompositor.canonicalCanvasSize
             )
-            let dockComposite = try IconCompositor.renderMacOSDockComposite(
-                project: snapshotProject,
-                assets: snapshotAssets,
+            let fullBleed = try IconCompositor.resize(
+                fullBleedCanvas,
+                to: StudioMetrics.livePreviewCanvasSize,
+                opaque: true
+            )
+            let dockComposite = try IconCompositor.applyMacOSDockSquircleFrame(
+                to: fullBleedCanvas,
                 appearance: snapshotAppearance,
                 canvasSize: StudioMetrics.dockIconCanvasSize
             )
@@ -682,6 +733,7 @@ final class StudioViewModel {
                 dockComposite,
                 canvasSize: StudioMetrics.dockIconCanvasSize
             )
+            fullBleedCanvasImage = fullBleedCanvas
             fullBleedPreviewImage = fullBleed
             studioPreviewImage = fullBleed
             previewImage = fittedDock
