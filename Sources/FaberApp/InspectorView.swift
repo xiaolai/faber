@@ -15,7 +15,7 @@ struct InspectorView: View {
                     materialSection
                     trayInspectorSection
                 }
-                .padding(.top, StudioMetrics.spaceLG)
+                .padding(.top, StudioMetrics.trafficLightClearance)
                 .padding(.horizontal, StudioMetrics.spaceLG)
                 .padding(.bottom, StudioMetrics.spaceLG)
             }

@@ -12,7 +12,14 @@ struct CenterStageView: View {
     var body: some View {
         VStack(spacing: 0) {
             stageHeader
+                .zIndex(10)
+
             stageBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .contentShape(Rectangle())
+                .scrollEdgeEffectStyle(.none, for: .top)
+
             statusFooter
         }
         .background(Color(nsColor: .textBackgroundColor))
@@ -54,9 +61,11 @@ struct CenterStageView: View {
                 .help("Toggle Apple Keyline / Safe-Zone Grid (⌘G)")
             }
         }
-        .padding(.top, StudioMetrics.spaceMD)
+        .padding(.top, StudioMetrics.trafficLightClearance)
         .padding(.horizontal, StudioMetrics.spaceXL)
         .padding(.bottom, StudioMetrics.spaceSM)
+        .background(Color(nsColor: .textBackgroundColor))
+        .contentShape(Rectangle())
     }
 
     // MARK: - Stage Body

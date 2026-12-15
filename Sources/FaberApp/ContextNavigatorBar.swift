@@ -28,5 +28,6 @@ struct ContextNavigatorBar: View {
                 }
             }
         }
+        .scrollEdgeEffectStyle(.none, for: .all)
     }
 }
