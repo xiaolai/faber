@@ -62,6 +62,12 @@ struct CLIOutput: Sendable {
     let exitCode: Int32
 }
 
+struct CLIErrorReceipt: Codable, Sendable {
+    let ok: Bool
+    let error: String
+    let exitCode: Int32
+}
+
 enum CLIRunner {
     static func run(arguments: [String]) -> CLIOutput {
         let command: CLICommand
@@ -153,14 +159,34 @@ enum CLIRunner {
                     browser: browser,
                     json: json
                 )
+
+            case .routes(let subcommand):
+                return try RoutesCommands.run(subcommand)
+
+            case .live(let subcommand):
+                return try LiveCommands.run(subcommand)
             }
         } catch let error as CLIError {
+            let isV3Command = (arguments.first == "routes" || arguments.first == "live")
+            if isV3Command && arguments.contains("--json") {
+                let payload = CLIErrorReceipt(ok: false, error: error.localizedDescription, exitCode: error.exitCode)
+                if let encoded = try? encodeJSON(payload) {
+                    return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: error.exitCode)
+                }
+            }
             return CLIOutput(
                 stdout: "",
                 stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
                 exitCode: error.exitCode
             )
         } catch {
+            let isV3Command = (arguments.first == "routes" || arguments.first == "live")
+            if isV3Command && arguments.contains("--json") {
+                let payload = CLIErrorReceipt(ok: false, error: error.localizedDescription, exitCode: 1)
+                if let encoded = try? encodeJSON(payload) {
+                    return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: 1)
+                }
+            }
             return CLIOutput(
                 stdout: "",
                 stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",

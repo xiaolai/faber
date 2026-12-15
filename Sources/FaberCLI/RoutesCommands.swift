@@ -1,0 +1,144 @@
+import FaberRuntime
+import Foundation
+
+// MARK: - Subcommand AST
+
+enum RoutesSubcommand: Equatable, Sendable {
+    case list(repoPath: String, json: Bool)
+    case validate(repoPath: String, json: Bool)
+    case initManifest(repoPath: String, appName: String?, scheme: String?, force: Bool, json: Bool)
+}
+
+// MARK: - JSON Receipts
+
+struct RoutesListReceipt: Codable, Sendable {
+    let manifestPath: String
+    let app: String
+    let deepLinkScheme: String
+    let routeCount: Int
+    let flowCount: Int
+    let routes: [RouteDefinition]
+    let flows: [RouteFlow]
+}
+
+struct RoutesInitReceipt: Codable, Sendable {
+    let manifestPath: String
+    let app: String
+    let deepLinkScheme: String
+    let routeCount: Int
+    let flowCount: Int
+}
+
+// MARK: - Routes Command Handlers
+
+enum RoutesCommands {
+    static func run(_ subcommand: RoutesSubcommand) throws -> CLIOutput {
+        switch subcommand {
+        case .list(let repoPath, let json):
+            return try runList(repoPath: repoPath, json: json)
+        case .validate(let repoPath, let json):
+            return try runValidate(repoPath: repoPath, json: json)
+        case .initManifest(let repoPath, let appName, let scheme, let force, let json):
+            return try runInit(repoPath: repoPath, appName: appName, scheme: scheme, force: force, json: json)
+        }
+    }
+
+    private static func runList(repoPath: String, json: Bool) throws -> CLIOutput {
+        let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
+        let manifestURL = RouteManifest.manifestURL(inRepo: repoURL)
+        let manifest = try RouteManifest.load(from: manifestURL)
+
+        let receipt = RoutesListReceipt(
+            manifestPath: manifestURL.path,
+            app: manifest.app,
+            deepLinkScheme: manifest.deepLinkScheme,
+            routeCount: manifest.routes.count,
+            flowCount: manifest.flows.count,
+            routes: manifest.routes,
+            flows: manifest.flows
+        )
+
+        if json {
+            return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+        }
+
+        var lines: [String] = [
+            "Routes for \(manifest.app) (\(manifest.deepLinkScheme)://) — \(manifest.routes.count) routes, \(manifest.flows.count) flows",
+        ]
+        for route in manifest.routes {
+            let platforms = route.platforms.map(\.rawValue).joined(separator: ",")
+            let fixtures = route.fixtures.map(\.name).joined(separator: ",")
+            lines.append("  [\(route.group)] \(route.id) -> \(route.deepLink) (platforms=\(platforms); fixtures=\(fixtures))")
+        }
+        if !manifest.flows.isEmpty {
+            lines.append("Flows:")
+            for flow in manifest.flows {
+                lines.append("  \(flow.id): \(flow.title) (\(flow.steps.count) steps)")
+            }
+        }
+        return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+    }
+
+    private static func runValidate(repoPath: String, json: Bool) throws -> CLIOutput {
+        let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
+        let manifestURL = RouteManifest.manifestURL(inRepo: repoURL)
+        let manifest = try RouteManifest.load(from: manifestURL)
+        let result = RouteValidator.validate(manifest, manifestPath: manifestURL.path)
+        let exitCode: Int32 = result.valid ? 0 : 1
+
+        if json {
+            return CLIOutput(stdout: try CLIRunner.encodeJSON(result) + "\n", stderr: "", exitCode: exitCode)
+        }
+
+        var lines: [String] = [
+            "ROUTES VALIDATE \(result.valid ? "PASS" : "FAIL"): \(manifestURL.path) (routes=\(result.routeCount), flows=\(result.flowCount), errors=\(result.errorCount), warnings=\(result.warningCount))",
+        ]
+        for diag in result.diagnostics {
+            lines.append("  - [\(diag.severity.rawValue.uppercased())] [\(diag.code)] \(diag.path): \(diag.message)")
+        }
+        if result.valid {
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+        }
+        return CLIOutput(stdout: "", stderr: lines.joined(separator: "\n") + "\n", exitCode: 1)
+    }
+
+    private static func runInit(
+        repoPath: String,
+        appName: String?,
+        scheme: String?,
+        force: Bool,
+        json: Bool
+    ) throws -> CLIOutput {
+        let fm = FileManager.default
+        let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
+        let manifestURL = RouteManifest.manifestURL(inRepo: repoURL)
+
+        if fm.fileExists(atPath: manifestURL.path) && !force {
+            throw CLIError.runtime("Route manifest already exists at '\(manifestURL.path)'. Pass --force to overwrite.")
+        }
+
+        let resolvedApp = appName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? appName!
+            : repoURL.lastPathComponent
+        let manifest = RouteManifest.starter(app: resolvedApp, deepLinkScheme: scheme)
+        try manifest.save(to: manifestURL)
+
+        let receipt = RoutesInitReceipt(
+            manifestPath: manifestURL.path,
+            app: manifest.app,
+            deepLinkScheme: manifest.deepLinkScheme,
+            routeCount: manifest.routes.count,
+            flowCount: manifest.flows.count
+        )
+
+        if json {
+            return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+        }
+
+        return CLIOutput(
+            stdout: "Initialized starter route manifest at \(manifestURL.path) (\(manifest.routes.count) routes, \(manifest.flows.count) flows).\n",
+            stderr: "",
+            exitCode: 0
+        )
+    }
+}

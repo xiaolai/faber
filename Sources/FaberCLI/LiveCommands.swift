@@ -1,0 +1,242 @@
+import FaberRuntime
+import Foundation
+
+// MARK: - Subcommand AST
+
+enum LiveSubcommand: Equatable, Sendable {
+    case status(host: String?, json: Bool)
+    case start(
+        platform: LivePlatform,
+        device: String?,
+        posture: DevicePosture?,
+        host: String?,
+        baseURL: String?,
+        json: Bool
+    )
+    case stop(
+        platform: LivePlatform,
+        sessionId: String?,
+        host: String?,
+        json: Bool
+    )
+    case route(
+        routeId: String,
+        repoPath: String,
+        platform: LivePlatform,
+        theme: LiveTheme?,
+        fixture: String?,
+        device: String?,
+        host: String?,
+        json: Bool
+    )
+    case tap(
+        platform: LivePlatform,
+        x: Double?,
+        y: Double?,
+        target: String?,
+        device: String?,
+        host: String?,
+        json: Bool
+    )
+    case typeText(
+        platform: LivePlatform,
+        text: String,
+        target: String?,
+        device: String?,
+        host: String?,
+        json: Bool
+    )
+    case posture(
+        platform: LivePlatform,
+        state: DevicePosture,
+        device: String?,
+        host: String?,
+        json: Bool
+    )
+    case capture(
+        routeSelector: String,
+        repoPath: String,
+        platforms: [LivePlatform],
+        themes: [LiveTheme],
+        fixture: String?,
+        outputDirectory: String,
+        device: String?,
+        host: String?,
+        json: Bool
+    )
+    case flow(
+        flowId: String,
+        repoPath: String,
+        platform: LivePlatform,
+        outputDirectory: String,
+        theme: LiveTheme?,
+        device: String?,
+        host: String?,
+        json: Bool
+    )
+}
+
+// MARK: - Live Command Handlers
+
+enum LiveCommands {
+    static func run(_ subcommand: LiveSubcommand) throws -> CLIOutput {
+        let manager = LiveSessionManager()
+
+        switch subcommand {
+        case .status(let host, let json):
+            let report = try manager.status(host: host)
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+            }
+            var lines: [String] = ["Faber Live OS Status (host=\(report.host))"]
+            for cap in report.capabilities {
+                let state = cap.available ? (cap.implemented ? "READY" : "TOOLS_ONLY") : "UNAVAILABLE"
+                let toolsSummary = cap.tools.map { "\($0.tool)=\($0.available ? "yes" : "no")" }.joined(separator: ", ")
+                lines.append("  [T\(cap.tier)] \(cap.platform.rawValue): \(state) (\(toolsSummary))")
+            }
+            if !report.activeSessions.isEmpty {
+                lines.append("Active Sessions:")
+                for sess in report.activeSessions {
+                    lines.append("  \(sess.sessionId) [\(sess.platform.rawValue)] host=\(sess.host) device=\(sess.device ?? "default")")
+                }
+            }
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+
+        case .start(let platform, let device, let posture, let host, let baseURL, let json):
+            let session = try manager.start(
+                platform: platform,
+                options: LiveStartOptions(device: device, posture: posture, host: host, baseURL: baseURL)
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(session) + "\n", stderr: "", exitCode: 0)
+            }
+            return CLIOutput(
+                stdout: "Started live session \(session.sessionId) on \(session.platform.rawValue) (host=\(session.host), device=\(session.device ?? "default")).\n",
+                stderr: "",
+                exitCode: 0
+            )
+
+        case .stop(let platform, let sessionId, let host, let json):
+            let receipt = try manager.stop(platform: platform, sessionId: sessionId, host: host)
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let json):
+            let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
+            let manifest = try RouteManifest.load(fromRepo: repoURL)
+            let receipt = try manager.navigate(
+                manifest: manifest,
+                routeId: routeId,
+                platform: platform,
+                theme: theme,
+                fixture: fixture,
+                host: host,
+                device: device
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .tap(let platform, let x, let y, let target, let device, let host, let json):
+            let receipt = try manager.input(
+                platform: platform,
+                action: .tap(x: x, y: y, target: target),
+                host: host,
+                device: device
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .typeText(let platform, let text, let target, let device, let host, let json):
+            let receipt = try manager.input(
+                platform: platform,
+                action: .type(text: text, target: target),
+                host: host,
+                device: device
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .posture(let platform, let state, let device, let host, let json):
+            let receipt = try manager.input(
+                platform: platform,
+                action: .posture(state),
+                host: host,
+                device: device
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let json):
+            let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
+            let manifest = try RouteManifest.load(fromRepo: repoURL)
+            let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
+            let report = try manager.captureMatrix(
+                manifest: manifest,
+                routeSelector: routeSelector,
+                platforms: platforms,
+                themes: themes,
+                fixture: fixture,
+                outputDirectory: outURL,
+                host: host,
+                device: device
+            )
+            let exitCode: Int32 = report.ok ? 0 : 1
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: exitCode)
+            }
+            var lines: [String] = [
+                "LIVE CAPTURE \(report.ok ? "PASS" : "FAIL"): \(report.captures.count) screenshots -> \(report.outputDirectory)",
+            ]
+            for cap in report.captures {
+                lines.append("  [\(cap.platform.rawValue)] \(cap.routeId ?? "-") (\(cap.theme?.rawValue ?? "-")) -> \(cap.outputPath) (\(cap.bytes) bytes)")
+            }
+            for err in report.errors {
+                lines.append("  ERROR: \(err)")
+            }
+            return CLIOutput(
+                stdout: report.ok ? lines.joined(separator: "\n") + "\n" : "",
+                stderr: report.ok ? "" : lines.joined(separator: "\n") + "\n",
+                exitCode: exitCode
+            )
+
+        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let json):
+            let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
+            let manifest = try RouteManifest.load(fromRepo: repoURL)
+            let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
+            let report = try manager.runFlow(
+                manifest: manifest,
+                flowId: flowId,
+                platform: platform,
+                outputDirectory: outURL,
+                theme: theme,
+                host: host,
+                device: device
+            )
+            let exitCode: Int32 = report.ok ? 0 : 1
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: exitCode)
+            }
+            var lines: [String] = [
+                "LIVE FLOW \(report.ok ? "PASS" : "FAIL"): \(report.flowId) on \(report.platform.rawValue) (\(report.steps.count) steps)",
+            ]
+            for step in report.steps {
+                lines.append("  [\(step.stepIndex)] \(step.fromRoute) --(\(step.action))--> \(step.toRoute): \(step.ok ? "OK" : "FAIL") \(step.detail)")
+            }
+            return CLIOutput(
+                stdout: report.ok ? lines.joined(separator: "\n") + "\n" : "",
+                stderr: report.ok ? "" : lines.joined(separator: "\n") + "\n",
+                exitCode: exitCode
+            )
+        }
+    }
+}

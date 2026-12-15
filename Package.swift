@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "FaberTokens", targets: ["FaberTokens"]),
         .library(name: "FaberUICompiler", targets: ["FaberUICompiler"]),
         .library(name: "FaberConformance", targets: ["FaberConformance"]),
+        .library(name: "FaberRuntime", targets: ["FaberRuntime"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
         .executable(name: "FaberApp", targets: ["FaberApp"]),
@@ -36,6 +37,11 @@ let package = Package(
             path: "Sources/FaberConformance"
         ),
         .target(
+            name: "FaberRuntime",
+            dependencies: ["FaberSpecRegistry"],
+            path: "Sources/FaberRuntime"
+        ),
+        .target(
             name: "FaberCore",
             dependencies: ["FaberSpecRegistry"],
             path: "Sources/FaberCore"
@@ -48,6 +54,7 @@ let package = Package(
                 "FaberTokens",
                 "FaberUICompiler",
                 "FaberConformance",
+                "FaberRuntime",
             ],
             path: "Sources/FaberCLI"
         ),
@@ -84,6 +91,11 @@ let package = Package(
             name: "FaberConformanceTests",
             dependencies: ["FaberConformance", "FaberUICompiler", "FaberTokens", "FaberSpecRegistry"],
             path: "Tests/FaberConformanceTests"
+        ),
+        .testTarget(
+            name: "FaberRuntimeTests",
+            dependencies: ["FaberRuntime", "FaberSpecRegistry", "FaberCLI"],
+            path: "Tests/FaberRuntimeTests"
         ),
         .testTarget(
             name: "FaberCoreTests",

@@ -1,0 +1,863 @@
+import Foundation
+
+// MARK: - Route Graph & Fixture Contract (contracts/faber.routes.json)
+
+/// Canonical fixture presets supported across Faber live surface runs.
+public enum RouteFixturePreset: String, CaseIterable, Codable, Hashable, Sendable {
+    case light = "Light"
+    case dark = "Dark"
+    case empty = "Empty"
+    case populated = "Populated"
+    case streaming = "Streaming"
+    case error = "Error"
+
+    public static func canonicalName(for raw: String) -> String? {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return allCases.first { $0.rawValue.lowercased() == lower }?.rawValue
+    }
+}
+
+/// Fixture definition on a route. Accepts either a compact string (e.g. `"Populated"`)
+/// or a structured object (`{"name": "Populated", "queryParams": {...}}`) in JSON.
+public struct RouteFixture: Codable, Equatable, Hashable, Sendable {
+    public let name: String
+    public let description: String?
+    public let queryParams: [String: String]?
+    public let seedData: String?
+    public let theme: LiveTheme?
+
+    public init(
+        name: String,
+        description: String? = nil,
+        queryParams: [String: String]? = nil,
+        seedData: String? = nil,
+        theme: LiveTheme? = nil
+    ) {
+        self.name = name
+        self.description = description
+        self.queryParams = queryParams
+        self.seedData = seedData
+        self.theme = theme
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, description, queryParams, seedData, theme
+    }
+
+    public init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(),
+           let stringVal = try? single.decode(String.self) {
+            self.name = stringVal
+            self.description = nil
+            self.queryParams = nil
+            self.seedData = nil
+            self.theme = nil
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.description = try container.decodeIfPresent(String.self, forKey: .description)
+        self.queryParams = try container.decodeIfPresent([String: String].self, forKey: .queryParams)
+        self.seedData = try container.decodeIfPresent(String.self, forKey: .seedData)
+        self.theme = try container.decodeIfPresent(LiveTheme.self, forKey: .theme)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        if description == nil && queryParams == nil && seedData == nil && theme == nil {
+            var single = encoder.singleValueContainer()
+            try single.encode(name)
+            return
+        }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(queryParams, forKey: .queryParams)
+        try container.encodeIfPresent(seedData, forKey: .seedData)
+        try container.encodeIfPresent(theme, forKey: .theme)
+    }
+}
+
+/// Single navigable screen / surface route in an application.
+public struct RouteDefinition: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let group: String
+    public let deepLink: String
+    public let fixtures: [RouteFixture]
+    public let platforms: [LivePlatform]
+    public let description: String?
+
+    public init(
+        id: String,
+        title: String,
+        group: String,
+        deepLink: String,
+        fixtures: [RouteFixture],
+        platforms: [LivePlatform],
+        description: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.group = group
+        self.deepLink = deepLink
+        self.fixtures = fixtures
+        self.platforms = platforms
+        self.description = description
+    }
+}
+
+/// Action kinds executable inside a declarative flow step.
+public enum RouteFlowActionKind: String, CaseIterable, Codable, Hashable, Sendable {
+    case tap
+    case type
+    case swipe
+    case posture
+    case wait
+}
+
+/// Declarative interaction step inside a route flow.
+public struct RouteFlowAction: Codable, Equatable, Hashable, Sendable {
+    public let kind: RouteFlowActionKind
+    public let target: String?
+    public let x: Double?
+    public let y: Double?
+    public let endX: Double?
+    public let endY: Double?
+    public let text: String?
+    public let posture: DevicePosture?
+    public let durationMs: Int?
+
+    public init(
+        kind: RouteFlowActionKind,
+        target: String? = nil,
+        x: Double? = nil,
+        y: Double? = nil,
+        endX: Double? = nil,
+        endY: Double? = nil,
+        text: String? = nil,
+        posture: DevicePosture? = nil,
+        durationMs: Int? = nil
+    ) {
+        self.kind = kind
+        self.target = target
+        self.x = x
+        self.y = y
+        self.endX = endX
+        self.endY = endY
+        self.text = text
+        self.posture = posture
+        self.durationMs = durationMs
+    }
+
+    public func toLiveInputAction() throws -> LiveInputAction {
+        switch kind {
+        case .tap:
+            return .tap(x: x, y: y, target: target)
+        case .type:
+            guard let text, !text.isEmpty else {
+                throw LiveRuntimeError.invalidInput("Flow 'type' action requires non-empty text.")
+            }
+            return .type(text: text, target: target)
+        case .swipe:
+            guard let x, let y, let endX, let endY else {
+                throw LiveRuntimeError.invalidInput("Flow 'swipe' action requires x, y, endX, and endY coordinates.")
+            }
+            return .swipe(x1: x, y1: y, x2: endX, y2: endY, durationMs: durationMs)
+        case .posture:
+            guard let posture else {
+                throw LiveRuntimeError.invalidInput("Flow 'posture' action requires a posture value.")
+            }
+            return .posture(posture)
+        case .wait:
+            return .wait(durationMs: max(0, durationMs ?? 250))
+        }
+    }
+}
+
+/// Directed edge between two routes with an interaction and post-condition assertions.
+public struct RouteFlowStep: Codable, Equatable, Hashable, Sendable {
+    public let fromRoute: String
+    public let action: RouteFlowAction
+    public let toRoute: String
+    public let assertions: [String]
+
+    public init(
+        fromRoute: String,
+        action: RouteFlowAction,
+        toRoute: String,
+        assertions: [String] = []
+    ) {
+        self.fromRoute = fromRoute
+        self.action = action
+        self.toRoute = toRoute
+        self.assertions = assertions
+    }
+}
+
+/// Named multi-step user journey across routes.
+public struct RouteFlow: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let steps: [RouteFlowStep]
+
+    public init(id: String, title: String, steps: [RouteFlowStep]) {
+        self.id = id
+        self.title = title
+        self.steps = steps
+    }
+}
+
+/// Top-level route graph manifest stored at `contracts/faber.routes.json`.
+public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
+    public static let currentVersion = "1.0"
+    public static let defaultRelativePath = "contracts/faber.routes.json"
+
+    public let version: String
+    public let app: String
+    public let deepLinkScheme: String
+    public let routes: [RouteDefinition]
+    public let flows: [RouteFlow]
+
+    public init(
+        version: String = RouteManifest.currentVersion,
+        app: String,
+        deepLinkScheme: String,
+        routes: [RouteDefinition],
+        flows: [RouteFlow] = []
+    ) {
+        self.version = version
+        self.app = app
+        self.deepLinkScheme = deepLinkScheme
+        self.routes = routes
+        self.flows = flows
+    }
+
+    public static func manifestURL(inRepo repoURL: URL) -> URL {
+        repoURL.appendingPathComponent(defaultRelativePath, isDirectory: false)
+    }
+
+    public static func load(fromRepo repoURL: URL) throws -> RouteManifest {
+        try load(from: manifestURL(inRepo: repoURL))
+    }
+
+    public static func load(from fileURL: URL) throws -> RouteManifest {
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Could not read route manifest at '\(fileURL.path)': \(error.localizedDescription)")
+        }
+        let decoder = JSONDecoder()
+        do {
+            return try decoder.decode(RouteManifest.self, from: data)
+        } catch {
+            throw LiveRuntimeError.invalidInput("Invalid JSON in route manifest '\(fileURL.path)': \(error.localizedDescription)")
+        }
+    }
+
+    public func save(to fileURL: URL) throws {
+        let fm = FileManager.default
+        let parent = fileURL.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            let data = try encoder.encode(self)
+            var withNewline = data
+            withNewline.append(0x0A)
+            try withNewline.write(to: fileURL, options: .atomic)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Could not write route manifest to '\(fileURL.path)': \(error.localizedDescription)")
+        }
+    }
+
+    public func route(id: String) -> RouteDefinition? {
+        routes.first { $0.id == id }
+    }
+
+    public func flow(id: String) -> RouteFlow? {
+        flows.first { $0.id == id }
+    }
+
+    /// Resolves a route's deepLink template with optional fixture and theme query parameters.
+    public func resolveDeepLink(
+        for route: RouteDefinition,
+        fixture: String? = nil,
+        theme: LiveTheme? = nil,
+        baseURL: String? = nil
+    ) -> String {
+        var resolved = route.deepLink
+        if resolved.hasPrefix("/") {
+            if let base = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !base.isEmpty {
+                let trimmedBase = base.hasSuffix("/") ? String(base.dropLast()) : base
+                resolved = trimmedBase + resolved
+            } else {
+                let trimmedPath = String(resolved.dropFirst())
+                resolved = "\(deepLinkScheme)://\(trimmedPath)"
+            }
+        }
+
+        var queryItems: [(String, String)] = []
+        if let fixture, !fixture.isEmpty {
+            queryItems.append(("fixture", fixture))
+            if let matchedFixture = route.fixtures.first(where: { $0.name.caseInsensitiveCompare(fixture) == .orderedSame }),
+               let extraParams = matchedFixture.queryParams {
+                for key in extraParams.keys.sorted() {
+                    if let val = extraParams[key] {
+                        queryItems.append((key, val))
+                    }
+                }
+            }
+        }
+        if let theme {
+            queryItems.append(("theme", theme.rawValue))
+        }
+
+        guard !queryItems.isEmpty else { return resolved }
+        let separator = resolved.contains("?") ? "&" : "?"
+        let encoded = queryItems.map { key, value in
+            let k = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
+            let v = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
+            return "\(k)=\(v)"
+        }.joined(separator: "&")
+        return "\(resolved)\(separator)\(encoded)"
+    }
+
+    /// Scaffolds a clean starter manifest suitable for `faber routes init`.
+    public static func starter(app: String, deepLinkScheme: String? = nil) -> RouteManifest {
+        let sanitizedScheme: String = {
+            if let explicit = deepLinkScheme?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !explicit.isEmpty {
+                return explicit
+            }
+            let filtered = app.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }
+            if let first = filtered.first, first.isLetter {
+                return filtered
+            }
+            return "faberapp"
+        }()
+
+        let defaultPlatforms: [LivePlatform] = [.web, .ios, .android]
+        let standardFixtures: [RouteFixture] = [
+            RouteFixture(name: RouteFixturePreset.light.rawValue),
+            RouteFixture(name: RouteFixturePreset.dark.rawValue),
+            RouteFixture(name: RouteFixturePreset.empty.rawValue),
+            RouteFixture(name: RouteFixturePreset.populated.rawValue),
+        ]
+
+        let routes: [RouteDefinition] = [
+            RouteDefinition(
+                id: "home",
+                title: "Home",
+                group: "Primary",
+                deepLink: "\(sanitizedScheme)://home",
+                fixtures: standardFixtures + [
+                    RouteFixture(name: RouteFixturePreset.streaming.rawValue),
+                    RouteFixture(name: RouteFixturePreset.error.rawValue),
+                ],
+                platforms: defaultPlatforms,
+                description: "Primary landing surface."
+            ),
+            RouteDefinition(
+                id: "detail",
+                title: "Detail",
+                group: "Primary",
+                deepLink: "\(sanitizedScheme)://detail/{id}",
+                fixtures: standardFixtures,
+                platforms: defaultPlatforms,
+                description: "Focused item detail view."
+            ),
+            RouteDefinition(
+                id: "settings",
+                title: "Settings",
+                group: "System",
+                deepLink: "\(sanitizedScheme)://settings",
+                fixtures: [
+                    RouteFixture(name: RouteFixturePreset.light.rawValue),
+                    RouteFixture(name: RouteFixturePreset.dark.rawValue),
+                    RouteFixture(name: RouteFixturePreset.populated.rawValue),
+                ],
+                platforms: defaultPlatforms,
+                description: "Application preferences and diagnostics."
+            ),
+        ]
+
+        let flows: [RouteFlow] = [
+            RouteFlow(
+                id: "home-to-settings",
+                title: "Open Settings from Home",
+                steps: [
+                    RouteFlowStep(
+                        fromRoute: "home",
+                        action: RouteFlowAction(kind: .tap, target: "settings-button"),
+                        toRoute: "settings",
+                        assertions: ["route == settings"]
+                    ),
+                ]
+            ),
+            RouteFlow(
+                id: "foldable-posture-check",
+                title: "Verify Foldable Posture Transition",
+                steps: [
+                    RouteFlowStep(
+                        fromRoute: "home",
+                        action: RouteFlowAction(kind: .posture, posture: .unfolded),
+                        toRoute: "home",
+                        assertions: ["layout == two-pane"]
+                    ),
+                ]
+            ),
+        ]
+
+        return RouteManifest(
+            version: currentVersion,
+            app: app,
+            deepLinkScheme: sanitizedScheme,
+            routes: routes,
+            flows: flows
+        )
+    }
+}
+
+// MARK: - Strict Route Validator
+
+public enum RouteValidationSeverity: String, Codable, Equatable, Hashable, Sendable {
+    case error
+    case warning
+}
+
+public struct RouteValidationDiagnostic: Codable, Equatable, Hashable, Sendable {
+    public let code: String
+    public let severity: RouteValidationSeverity
+    public let path: String
+    public let message: String
+
+    public init(code: String, severity: RouteValidationSeverity, path: String, message: String) {
+        self.code = code
+        self.severity = severity
+        self.path = path
+        self.message = message
+    }
+}
+
+public struct RouteValidationResult: Codable, Equatable, Hashable, Sendable {
+    public let valid: Bool
+    public let manifestPath: String?
+    public let app: String
+    public let routeCount: Int
+    public let flowCount: Int
+    public let errorCount: Int
+    public let warningCount: Int
+    public let diagnostics: [RouteValidationDiagnostic]
+
+    public init(
+        valid: Bool,
+        manifestPath: String?,
+        app: String,
+        routeCount: Int,
+        flowCount: Int,
+        diagnostics: [RouteValidationDiagnostic]
+    ) {
+        self.valid = valid
+        self.manifestPath = manifestPath
+        self.app = app
+        self.routeCount = routeCount
+        self.flowCount = flowCount
+        self.errorCount = diagnostics.filter { $0.severity == .error }.count
+        self.warningCount = diagnostics.filter { $0.severity == .warning }.count
+        self.diagnostics = diagnostics
+    }
+}
+
+public enum RouteValidator {
+    private static let schemeRegex = try! NSRegularExpression(pattern: "^[A-Za-z][A-Za-z0-9+.-]*$")
+    private static let idRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
+    public static func validate(_ manifest: RouteManifest, manifestPath: String? = nil) -> RouteValidationResult {
+        var diagnostics: [RouteValidationDiagnostic] = []
+
+        if manifest.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            diagnostics.append(.init(
+                code: "MANIFEST_VERSION_EMPTY",
+                severity: .error,
+                path: "version",
+                message: "Manifest 'version' must not be empty."
+            ))
+        }
+
+        if manifest.app.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            diagnostics.append(.init(
+                code: "MANIFEST_APP_EMPTY",
+                severity: .error,
+                path: "app",
+                message: "Manifest 'app' name must not be empty."
+            ))
+        }
+
+        if !matches(schemeRegex, manifest.deepLinkScheme) {
+            diagnostics.append(.init(
+                code: "INVALID_SCHEME",
+                severity: .error,
+                path: "deepLinkScheme",
+                message: "Invalid deepLinkScheme '\(manifest.deepLinkScheme)': must start with an ASCII letter and contain only [A-Za-z0-9+.-]."
+            ))
+        }
+
+        if manifest.routes.isEmpty {
+            diagnostics.append(.init(
+                code: "ROUTES_EMPTY",
+                severity: .error,
+                path: "routes",
+                message: "Manifest must define at least one route."
+            ))
+        }
+
+        var routeIDs: Set<String> = []
+        for (index, route) in manifest.routes.enumerated() {
+            let prefix = "routes[\(index)]"
+
+            if route.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                diagnostics.append(.init(
+                    code: "ROUTE_ID_EMPTY",
+                    severity: .error,
+                    path: "\(prefix).id",
+                    message: "Route id must not be empty."
+                ))
+            } else {
+                if !matches(idRegex, route.id) {
+                    diagnostics.append(.init(
+                        code: "ROUTE_ID_INVALID",
+                        severity: .error,
+                        path: "\(prefix).id",
+                        message: "Route id '\(route.id)' contains unsupported characters."
+                    ))
+                }
+                if !routeIDs.insert(route.id).inserted {
+                    diagnostics.append(.init(
+                        code: "DUPLICATE_ROUTE_ID",
+                        severity: .error,
+                        path: "\(prefix).id",
+                        message: "Duplicate route id '\(route.id)'."
+                    ))
+                }
+            }
+
+            if route.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                diagnostics.append(.init(
+                    code: "ROUTE_TITLE_EMPTY",
+                    severity: .error,
+                    path: "\(prefix).title",
+                    message: "Route '\(route.id)' must have a non-empty title."
+                ))
+            }
+
+            if route.group.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                diagnostics.append(.init(
+                    code: "ROUTE_GROUP_EMPTY",
+                    severity: .error,
+                    path: "\(prefix).group",
+                    message: "Route '\(route.id)' must have a non-empty group."
+                ))
+            }
+
+            validateDeepLink(
+                route.deepLink,
+                expectedScheme: manifest.deepLinkScheme,
+                platforms: route.platforms,
+                path: "\(prefix).deepLink",
+                routeId: route.id,
+                diagnostics: &diagnostics
+            )
+
+            if route.fixtures.isEmpty {
+                diagnostics.append(.init(
+                    code: "MISSING_FIXTURES",
+                    severity: .error,
+                    path: "\(prefix).fixtures",
+                    message: "Route '\(route.id)' must declare at least one fixture (e.g. Light, Dark, Empty, Populated, Streaming, Error)."
+                ))
+            } else {
+                var fixtureNames: Set<String> = []
+                for (fIdx, fixture) in route.fixtures.enumerated() {
+                    let trimmed = fixture.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        diagnostics.append(.init(
+                            code: "FIXTURE_NAME_EMPTY",
+                            severity: .error,
+                            path: "\(prefix).fixtures[\(fIdx)]",
+                            message: "Fixture name on route '\(route.id)' must not be empty."
+                        ))
+                    } else {
+                        let key = trimmed.lowercased()
+                        if !fixtureNames.insert(key).inserted {
+                            diagnostics.append(.init(
+                                code: "DUPLICATE_FIXTURE",
+                                severity: .error,
+                                path: "\(prefix).fixtures[\(fIdx)]",
+                                message: "Duplicate fixture '\(fixture.name)' on route '\(route.id)'."
+                            ))
+                        }
+                    }
+                }
+            }
+
+            if route.platforms.isEmpty {
+                diagnostics.append(.init(
+                    code: "ROUTE_PLATFORMS_EMPTY",
+                    severity: .error,
+                    path: "\(prefix).platforms",
+                    message: "Route '\(route.id)' must declare at least one target platform."
+                ))
+            } else {
+                var seenPlatforms: Set<LivePlatform> = []
+                for platform in route.platforms where !seenPlatforms.insert(platform).inserted {
+                    diagnostics.append(.init(
+                        code: "DUPLICATE_ROUTE_PLATFORM",
+                        severity: .warning,
+                        path: "\(prefix).platforms",
+                        message: "Duplicate platform '\(platform.rawValue)' declared on route '\(route.id)'."
+                    ))
+                }
+            }
+        }
+
+        var flowIDs: Set<String> = []
+        for (fIndex, flow) in manifest.flows.enumerated() {
+            let prefix = "flows[\(fIndex)]"
+            if flow.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                diagnostics.append(.init(
+                    code: "FLOW_ID_EMPTY",
+                    severity: .error,
+                    path: "\(prefix).id",
+                    message: "Flow id must not be empty."
+                ))
+            } else if !flowIDs.insert(flow.id).inserted {
+                diagnostics.append(.init(
+                    code: "DUPLICATE_FLOW_ID",
+                    severity: .error,
+                    path: "\(prefix).id",
+                    message: "Duplicate flow id '\(flow.id)'."
+                ))
+            }
+
+            if flow.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                diagnostics.append(.init(
+                    code: "FLOW_TITLE_EMPTY",
+                    severity: .error,
+                    path: "\(prefix).title",
+                    message: "Flow '\(flow.id)' must have a non-empty title."
+                ))
+            }
+
+            if flow.steps.isEmpty {
+                diagnostics.append(.init(
+                    code: "FLOW_STEPS_EMPTY",
+                    severity: .error,
+                    path: "\(prefix).steps",
+                    message: "Flow '\(flow.id)' must contain at least one step."
+                ))
+            }
+
+            var previousToRoute: String?
+            for (sIndex, step) in flow.steps.enumerated() {
+                let sPrefix = "\(prefix).steps[\(sIndex)]"
+                if !routeIDs.contains(step.fromRoute) {
+                    diagnostics.append(.init(
+                        code: "BROKEN_FLOW_EDGE",
+                        severity: .error,
+                        path: "\(sPrefix).fromRoute",
+                        message: "Flow '\(flow.id)' step \(sIndex) references unknown fromRoute '\(step.fromRoute)'."
+                    ))
+                }
+                if !routeIDs.contains(step.toRoute) {
+                    diagnostics.append(.init(
+                        code: "BROKEN_FLOW_EDGE",
+                        severity: .error,
+                        path: "\(sPrefix).toRoute",
+                        message: "Flow '\(flow.id)' step \(sIndex) references unknown toRoute '\(step.toRoute)'."
+                    ))
+                }
+                if let prev = previousToRoute, prev != step.fromRoute {
+                    diagnostics.append(.init(
+                        code: "DISCONTINUOUS_FLOW_EDGE",
+                        severity: .error,
+                        path: "\(sPrefix).fromRoute",
+                        message: "Flow '\(flow.id)' step \(sIndex) starts at '\(step.fromRoute)' but previous step ended at '\(prev)'."
+                    ))
+                }
+                previousToRoute = step.toRoute
+
+                validateAction(step.action, path: "\(sPrefix).action", flowId: flow.id, stepIndex: sIndex, diagnostics: &diagnostics)
+            }
+        }
+
+        let hasErrors = diagnostics.contains { $0.severity == .error }
+        return RouteValidationResult(
+            valid: !hasErrors,
+            manifestPath: manifestPath,
+            app: manifest.app,
+            routeCount: manifest.routes.count,
+            flowCount: manifest.flows.count,
+            diagnostics: diagnostics
+        )
+    }
+
+    private static func validateDeepLink(
+        _ deepLink: String,
+        expectedScheme: String,
+        platforms: [LivePlatform],
+        path: String,
+        routeId: String,
+        diagnostics: inout [RouteValidationDiagnostic]
+    ) {
+        let trimmed = deepLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            diagnostics.append(.init(
+                code: "INVALID_DEEPLINK",
+                severity: .error,
+                path: path,
+                message: "Route '\(routeId)' has an empty deepLink template."
+            ))
+            return
+        }
+
+        if deepLink.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+            || deepLink.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            diagnostics.append(.init(
+                code: "INVALID_DEEPLINK",
+                severity: .error,
+                path: path,
+                message: "Route '\(routeId)' deepLink '\(deepLink)' must not contain whitespace or control characters."
+            ))
+            return
+        }
+
+        // Validate balanced template placeholders `{param}`
+        var depth = 0
+        var emptyPlaceholder = false
+        var insideToken = ""
+        for ch in deepLink {
+            if ch == "{" {
+                depth += 1
+                if depth > 1 { break }
+                insideToken = ""
+            } else if ch == "}" {
+                depth -= 1
+                if depth < 0 { break }
+                if insideToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    emptyPlaceholder = true
+                }
+            } else if depth == 1 {
+                insideToken.append(ch)
+            }
+        }
+        if depth != 0 || emptyPlaceholder {
+            diagnostics.append(.init(
+                code: "INVALID_DEEPLINK_TEMPLATE",
+                severity: .error,
+                path: path,
+                message: "Route '\(routeId)' deepLink '\(deepLink)' has malformed '{param}' template braces."
+            ))
+            return
+        }
+
+        if deepLink.hasPrefix("/") {
+            return
+        }
+
+        guard let schemeRange = deepLink.range(of: "://") else {
+            diagnostics.append(.init(
+                code: "INVALID_DEEPLINK",
+                severity: .error,
+                path: path,
+                message: "Route '\(routeId)' deepLink '\(deepLink)' must start with '/' or '<scheme>://'."
+            ))
+            return
+        }
+
+        let scheme = String(deepLink[..<schemeRange.lowerBound]).lowercased()
+        let hostAndPath = String(deepLink[schemeRange.upperBound...])
+        if hostAndPath.isEmpty {
+            diagnostics.append(.init(
+                code: "INVALID_DEEPLINK",
+                severity: .error,
+                path: path,
+                message: "Route '\(routeId)' deepLink '\(deepLink)' is missing host/path after '://'."
+            ))
+        }
+
+        let expected = expectedScheme.lowercased()
+        let isHTTP = (scheme == "http" || scheme == "https")
+        if scheme != expected && !(isHTTP && platforms == [.web]) {
+            diagnostics.append(.init(
+                code: "DEEPLINK_SCHEME_MISMATCH",
+                severity: .error,
+                path: path,
+                message: "Route '\(routeId)' deepLink scheme '\(scheme)' does not match manifest deepLinkScheme '\(expectedScheme)'."
+            ))
+        }
+    }
+
+    private static func validateAction(
+        _ action: RouteFlowAction,
+        path: String,
+        flowId: String,
+        stepIndex: Int,
+        diagnostics: inout [RouteValidationDiagnostic]
+    ) {
+        switch action.kind {
+        case .tap:
+            let hasTarget = !(action.target?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hasCoords = action.x != nil && action.y != nil
+            if !hasTarget && !hasCoords {
+                diagnostics.append(.init(
+                    code: "INVALID_FLOW_ACTION",
+                    severity: .error,
+                    path: path,
+                    message: "Flow '\(flowId)' step \(stepIndex) 'tap' action requires either 'target' or both 'x' and 'y'."
+                ))
+            }
+        case .type:
+            if action.text?.isEmpty ?? true {
+                diagnostics.append(.init(
+                    code: "INVALID_FLOW_ACTION",
+                    severity: .error,
+                    path: path,
+                    message: "Flow '\(flowId)' step \(stepIndex) 'type' action requires non-empty 'text'."
+                ))
+            }
+        case .swipe:
+            if action.x == nil || action.y == nil || action.endX == nil || action.endY == nil {
+                diagnostics.append(.init(
+                    code: "INVALID_FLOW_ACTION",
+                    severity: .error,
+                    path: path,
+                    message: "Flow '\(flowId)' step \(stepIndex) 'swipe' action requires x, y, endX, and endY."
+                ))
+            }
+        case .posture:
+            if action.posture == nil {
+                diagnostics.append(.init(
+                    code: "INVALID_FLOW_ACTION",
+                    severity: .error,
+                    path: path,
+                    message: "Flow '\(flowId)' step \(stepIndex) 'posture' action requires a 'posture' value."
+                ))
+            }
+        case .wait:
+            if let ms = action.durationMs, ms < 0 {
+                diagnostics.append(.init(
+                    code: "INVALID_FLOW_ACTION",
+                    severity: .error,
+                    path: path,
+                    message: "Flow '\(flowId)' step \(stepIndex) 'wait' action durationMs must be >= 0."
+                ))
+            }
+        }
+    }
+
+    private static func matches(_ regex: NSRegularExpression, _ value: String) -> Bool {
+        let range = NSRange(value.startIndex..<value.endIndex, in: value)
+        return regex.firstMatch(in: value, options: [], range: range) != nil
+    }
+}

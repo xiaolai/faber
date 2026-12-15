@@ -1,5 +1,6 @@
 import Foundation
 import FaberCore
+import FaberRuntime
 import FaberSpecRegistry
 import FaberUICompiler
 
@@ -89,6 +90,9 @@ enum CLICommand: Equatable, Sendable {
         browser: String,
         json: Bool
     )
+    // v3 commands
+    case routes(RoutesSubcommand)
+    case live(LiveSubcommand)
 }
 
 enum CLIParser {
@@ -128,6 +132,11 @@ enum CLIParser {
             return try parseGate(Array(arguments.dropFirst()))
         case "audit":
             return try parseAudit(Array(arguments.dropFirst()))
+        // v3 commands
+        case "routes":
+            return try parseRoutes(Array(arguments.dropFirst()))
+        case "live":
+            return try parseLive(Array(arguments.dropFirst()))
         default:
             throw CLIError.usage("Unknown command '\(first)'. Run '\(CLIConstants.toolName) --help' for usage.")
         }
@@ -782,6 +791,644 @@ enum CLIParser {
         )
     }
 
+    // MARK: - v3 Subcommand Parsers (routes & live)
+
+    private static func parseRoutes(_ args: [String]) throws -> CLICommand {
+        guard let sub = args.first else {
+            return .help(subcommand: "routes")
+        }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "-h", "--help", "help":
+            return .help(subcommand: "routes")
+        case "list":
+            var repoPath: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "routes")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--repo":
+                        repoPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'routes list'.")
+                    }
+                } else if repoPath == nil {
+                    repoPath = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'routes list'.")
+                }
+            }
+            guard let repo = repoPath, !repo.isEmpty else {
+                throw CLIError.usage("Missing required --repo <path> option for 'routes list'.")
+            }
+            return .routes(.list(repoPath: repo, json: json))
+
+        case "validate":
+            var repoPath: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "routes")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--repo":
+                        repoPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'routes validate'.")
+                    }
+                } else if repoPath == nil {
+                    repoPath = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'routes validate'.")
+                }
+            }
+            guard let repo = repoPath, !repo.isEmpty else {
+                throw CLIError.usage("Missing required --repo <path> option for 'routes validate'.")
+            }
+            return .routes(.validate(repoPath: repo, json: json))
+
+        case "init":
+            var repoPath: String?
+            var appName: String?
+            var scheme: String?
+            var force = false
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "routes")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if arg == "--force" || arg == "-f" {
+                    force = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--repo":
+                        repoPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--app":
+                        appName = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--scheme":
+                        scheme = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'routes init'.")
+                    }
+                } else if repoPath == nil {
+                    repoPath = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'routes init'.")
+                }
+            }
+            guard let repo = repoPath, !repo.isEmpty else {
+                throw CLIError.usage("Missing required --repo <path> option for 'routes init'.")
+            }
+            return .routes(.initManifest(repoPath: repo, appName: appName, scheme: scheme, force: force, json: json))
+
+        default:
+            throw CLIError.usage("Unknown 'routes' subcommand '\(sub)'. Valid subcommands: list, validate, init.")
+        }
+    }
+
+    private static func parseLive(_ args: [String]) throws -> CLICommand {
+        guard let sub = args.first else {
+            return .help(subcommand: "live")
+        }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "-h", "--help", "help":
+            return .help(subcommand: "live")
+
+        case "status":
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live status'.")
+                    }
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'live status'.")
+                }
+            }
+            return .live(.status(host: host, json: json))
+
+        case "start":
+            var platform: LivePlatform?
+            var device: String?
+            var posture: DevicePosture?
+            var host: String?
+            var baseURL: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--posture":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        posture = try parsePosture(raw)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--base-url":
+                        baseURL = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live start'.")
+                    }
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'live start'.")
+                }
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live start'.")
+            }
+            return .live(.start(platform: resolvedPlatform, device: device, posture: posture, host: host, baseURL: baseURL, json: json))
+
+        case "stop":
+            var platform: LivePlatform?
+            var sessionId: String?
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--session":
+                        sessionId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live stop'.")
+                    }
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'live stop'.")
+                }
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live stop'.")
+            }
+            return .live(.stop(platform: resolvedPlatform, sessionId: sessionId, host: host, json: json))
+
+        case "route":
+            var routeId: String?
+            var repoPath: String?
+            var platform: LivePlatform?
+            var theme: LiveTheme?
+            var fixture: String?
+            var device: String?
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--repo":
+                        repoPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--theme":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        theme = try parseLiveTheme(raw)
+                    case "--fixture":
+                        fixture = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live route'.")
+                    }
+                } else if routeId == nil {
+                    routeId = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'live route'.")
+                }
+            }
+            guard let resolvedRoute = routeId, !resolvedRoute.isEmpty else {
+                throw CLIError.usage("Missing required <route-id> argument for 'live route'.")
+            }
+            guard let repo = repoPath, !repo.isEmpty else {
+                throw CLIError.usage("Missing required --repo <path> option for 'live route'.")
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live route'.")
+            }
+            return .live(.route(
+                routeId: resolvedRoute,
+                repoPath: repo,
+                platform: resolvedPlatform,
+                theme: theme,
+                fixture: fixture,
+                device: device,
+                host: host,
+                json: json
+            ))
+
+        case "tap":
+            var platform: LivePlatform?
+            var x: Double?
+            var y: Double?
+            var target: String?
+            var device: String?
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--x":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let val = Double(raw), val.isFinite else {
+                            throw CLIError.usage("Invalid --x coordinate '\(raw)'.")
+                        }
+                        x = val
+                    case "--y":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let val = Double(raw), val.isFinite else {
+                            throw CLIError.usage("Invalid --y coordinate '\(raw)'.")
+                        }
+                        y = val
+                    case "--target":
+                        target = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live tap'.")
+                    }
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'live tap'.")
+                }
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live tap'.")
+            }
+            if target == nil && (x == nil || y == nil) {
+                throw CLIError.usage("'live tap' requires either --target <id> or both --x <n> and --y <n>.")
+            }
+            return .live(.tap(platform: resolvedPlatform, x: x, y: y, target: target, device: device, host: host, json: json))
+
+        case "type":
+            var platform: LivePlatform?
+            var text: String?
+            var target: String?
+            var device: String?
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--text":
+                        text = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--target":
+                        target = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live type'.")
+                    }
+                } else if text == nil {
+                    text = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'live type'.")
+                }
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live type'.")
+            }
+            guard let resolvedText = text else {
+                throw CLIError.usage("Missing required <text> (or --text <text>) argument for 'live type'.")
+            }
+            return .live(.typeText(platform: resolvedPlatform, text: resolvedText, target: target, device: device, host: host, json: json))
+
+        case "posture":
+            var platform: LivePlatform?
+            var state: DevicePosture?
+            var device: String?
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--state":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        state = try parsePosture(raw)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live posture'.")
+                    }
+                } else if state == nil {
+                    state = try parsePosture(arg)
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'live posture'.")
+                }
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live posture'.")
+            }
+            guard let resolvedState = state else {
+                throw CLIError.usage("Missing required <state> (or --state <state>) argument for 'live posture'.")
+            }
+            return .live(.posture(platform: resolvedPlatform, state: resolvedState, device: device, host: host, json: json))
+
+        case "capture":
+            var routeSelector: String?
+            var repoPath: String?
+            var platforms: [LivePlatform]?
+            var themes: [LiveTheme] = [.light]
+            var fixture: String?
+            var outDir: String?
+            var device: String?
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--repo":
+                        repoPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--platforms", "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platforms = try parseLivePlatformList(raw)
+                    case "--themes", "--theme":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        themes = try parseLiveThemeList(raw)
+                    case "--fixture":
+                        fixture = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--out", "-o":
+                        outDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live capture'.")
+                    }
+                } else if routeSelector == nil {
+                    routeSelector = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'live capture'.")
+                }
+            }
+            guard let selector = routeSelector, !selector.isEmpty else {
+                throw CLIError.usage("Missing required <route-id|all> argument for 'live capture'.")
+            }
+            guard let repo = repoPath, !repo.isEmpty else {
+                throw CLIError.usage("Missing required --repo <path> option for 'live capture'.")
+            }
+            guard let resolvedPlatforms = platforms, !resolvedPlatforms.isEmpty else {
+                throw CLIError.usage("Missing required --platforms <csv> option for 'live capture'.")
+            }
+            guard let out = outDir, !out.isEmpty else {
+                throw CLIError.usage("Missing required --out <dir> option for 'live capture'.")
+            }
+            return .live(.capture(
+                routeSelector: selector,
+                repoPath: repo,
+                platforms: resolvedPlatforms,
+                themes: themes,
+                fixture: fixture,
+                outputDirectory: out,
+                device: device,
+                host: host,
+                json: json
+            ))
+
+        case "flow":
+            var flowId: String?
+            var repoPath: String?
+            var platform: LivePlatform?
+            var outDir: String?
+            var theme: LiveTheme?
+            var device: String?
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--repo":
+                        repoPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--out", "-o":
+                        outDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--theme":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        theme = try parseLiveTheme(raw)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live flow'.")
+                    }
+                } else if flowId == nil {
+                    flowId = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'live flow'.")
+                }
+            }
+            guard let resolvedFlow = flowId, !resolvedFlow.isEmpty else {
+                throw CLIError.usage("Missing required <flow-id> argument for 'live flow'.")
+            }
+            guard let repo = repoPath, !repo.isEmpty else {
+                throw CLIError.usage("Missing required --repo <path> option for 'live flow'.")
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live flow'.")
+            }
+            guard let out = outDir, !out.isEmpty else {
+                throw CLIError.usage("Missing required --out <dir> option for 'live flow'.")
+            }
+            return .live(.flow(
+                flowId: resolvedFlow,
+                repoPath: repo,
+                platform: resolvedPlatform,
+                outputDirectory: out,
+                theme: theme,
+                device: device,
+                host: host,
+                json: json
+            ))
+
+        default:
+            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: status, start, stop, route, tap, type, posture, capture, flow.")
+        }
+    }
+
+    static func parseLivePlatform(_ raw: String) throws -> LivePlatform {
+        if let parsed = LivePlatform.parse(raw) {
+            return parsed
+        }
+        let valid = LivePlatform.allCases.map(\.rawValue).joined(separator: ", ")
+        throw CLIError.usage("Unknown live platform '\(raw)'. Valid platforms: \(valid).")
+    }
+
+    static func parseLivePlatformList(_ raw: String) throws -> [LivePlatform] {
+        let tokens = raw
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else {
+            throw CLIError.usage("Option '--platforms' requires at least one platform.")
+        }
+        var result: [LivePlatform] = []
+        var seen: Set<LivePlatform> = []
+        for token in tokens {
+            if token == "all" {
+                for p in LivePlatform.allCases where seen.insert(p).inserted {
+                    result.append(p)
+                }
+                continue
+            }
+            let p = try parseLivePlatform(token)
+            if seen.insert(p).inserted {
+                result.append(p)
+            }
+        }
+        return result
+    }
+
+    static func parseLiveTheme(_ raw: String) throws -> LiveTheme {
+        if let parsed = LiveTheme.parse(raw) {
+            return parsed
+        }
+        throw CLIError.usage("Unknown theme '\(raw)'. Valid themes: light, dark.")
+    }
+
+    static func parseLiveThemeList(_ raw: String) throws -> [LiveTheme] {
+        let tokens = raw
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else {
+            throw CLIError.usage("Option '--themes' requires at least one theme (light, dark).")
+        }
+        var result: [LiveTheme] = []
+        var seen: Set<LiveTheme> = []
+        for token in tokens {
+            let t = try parseLiveTheme(token)
+            if seen.insert(t).inserted {
+                result.append(t)
+            }
+        }
+        return result
+    }
+
+    static func parsePosture(_ raw: String) throws -> DevicePosture {
+        if let parsed = DevicePosture.parse(raw) {
+            return parsed
+        }
+        let valid = DevicePosture.allCases.map(\.rawValue).joined(separator: ", ")
+        throw CLIError.usage("Unknown posture '\(raw)'. Valid postures: \(valid).")
+    }
+
     // MARK: - Helpers
 
     private static func splitFlag(_ arg: String) -> (flag: String, inlineValue: String?)? {
@@ -1068,6 +1715,31 @@ enum CLIParser {
             or more targets and emits immutable evidence bundles with canonical verdicts
             (PASS, FAIL, SKIPPED, INFRA_ERROR, REVIEW_REQUIRED).
             """
+        case "routes":
+            return """
+            Usage:
+              faber routes init --repo <path> [--app <name>] [--scheme <scheme>] [--force] [--json]
+              faber routes list --repo <path> [--json]
+              faber routes validate --repo <path> [--json]
+
+            Manages and strictly validates the declarative route & fixture graph at
+            <repo>/contracts/faber.routes.json.
+            """
+        case "live":
+            return """
+            Usage:
+              faber live status [--host <ssh>] [--json]
+              faber live start --platform <p> [--device <id>] [--posture phone|folded|half-open|unfolded|tablet|desktop] [--host <ssh>] [--base-url <url>] [--json]
+              faber live stop --platform <p> [--session <id>] [--host <ssh>] [--json]
+              faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--device <id>] [--host <ssh>] [--json]
+              faber live tap --platform <p> (--x <n> --y <n> | --target <id>) [--device <id>] [--host <ssh>] [--json]
+              faber live type <text> --platform <p> [--target <id>] [--device <id>] [--host <ssh>] [--json]
+              faber live posture <state> --platform <p> [--device <id>] [--host <ssh>] [--json]
+              faber live capture <route-id|all> --repo <path> --platforms <csv> [--themes light,dark] [--fixture <name>] --out <dir> [--host <ssh>] [--json]
+              faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--theme light|dark] [--host <ssh>] [--json]
+
+            Platforms: web, ios, android, linux, macos, harmony, windows
+            """
         default:
             let targets = PlatformTarget.allCases.map(\.rawValue).joined(separator: ",")
             return """
@@ -1090,6 +1762,15 @@ enum CLIParser {
               faber spike build <faber.ui.json> [--tokens <tokens.json>] [--targets <csv>] [--out <dir>] [--json]
               faber gate <spike-dir> [--strict] [--require-tier2] [--json]
               faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--json]
+
+            Live OS & Route Engine (v3) Commands:
+              faber routes init | list | validate --repo <path> [--json]
+              faber live status [--host <ssh>] [--json]
+              faber live start | stop --platform <p> [--device <id>] [--posture <state>] [--host <ssh>] [--json]
+              faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--json]
+              faber live tap | type | posture --platform <p> ... [--json]
+              faber live capture <route-id|all> --repo <path> --platforms <csv> --out <dir> [--json]
+              faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--json]
 
             Global Options:
               -h, --help                Show help for faber or a subcommand

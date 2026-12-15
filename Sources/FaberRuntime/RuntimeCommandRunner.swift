@@ -1,0 +1,301 @@
+import Foundation
+
+// MARK: - Subprocess & SSH Execution Abstraction
+
+/// Specification for a single local or SSH-wrapped command invocation.
+/// Uses argv arrays exclusively — never passes user input through local `/bin/sh -c`.
+public struct RuntimeCommandSpec: Equatable, Hashable, Sendable {
+    public let executable: String
+    public let arguments: [String]
+    public let workingDirectory: String?
+    public let environment: [String: String]
+
+    public init(
+        executable: String,
+        arguments: [String],
+        workingDirectory: String? = nil,
+        environment: [String: String] = [:]
+    ) {
+        self.executable = executable
+        self.arguments = arguments
+        self.workingDirectory = workingDirectory
+        self.environment = environment
+    }
+
+    /// Human-readable display string for audit receipts and diagnostics.
+    public var displayString: String {
+        ([executable] + arguments).map { arg in
+            arg.rangeOfCharacter(from: .whitespacesAndNewlines) != nil ? SSHCommandBuilder.shellQuote(arg) : arg
+        }.joined(separator: " ")
+    }
+}
+
+public struct RuntimeCommandOutput: Equatable, Hashable, Sendable {
+    public let exitCode: Int32
+    public let stdout: Data
+    public let stderr: Data
+
+    public init(exitCode: Int32, stdout: Data = Data(), stderr: Data = Data()) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+    }
+
+    public init(exitCode: Int32, stdoutString: String, stderrString: String = "") {
+        self.exitCode = exitCode
+        self.stdout = Data(stdoutString.utf8)
+        self.stderr = Data(stderrString.utf8)
+    }
+
+    public var stdoutString: String {
+        String(data: stdout, encoding: .utf8) ?? ""
+    }
+
+    public var stderrString: String {
+        String(data: stderr, encoding: .utf8) ?? ""
+    }
+}
+
+public protocol RuntimeCommandExecutor: Sendable {
+    func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput
+}
+
+// MARK: - Real Subprocess Executor (#if !FABER_APP_STORE)
+
+public struct ProcessCommandExecutor: RuntimeCommandExecutor {
+    public init() {}
+
+    public func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+        #if FABER_APP_STORE
+        throw LiveRuntimeError.sandboxRestricted(
+            "External runtime process execution ('\(spec.executable)') is disabled in the Mac App Store sandbox build."
+        )
+        #else
+        let process = Process()
+        if spec.executable.hasPrefix("/") {
+            process.executableURL = URL(fileURLWithPath: spec.executable)
+            process.arguments = spec.arguments
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = [spec.executable] + spec.arguments
+        }
+
+        if let cwd = spec.workingDirectory {
+            process.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        }
+
+        if !spec.environment.isEmpty {
+            var env = ProcessInfo.processInfo.environment
+            for (k, v) in spec.environment {
+                env[k] = v
+            }
+            process.environment = env
+        }
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        do {
+            try process.run()
+        } catch {
+            return RuntimeCommandOutput(
+                exitCode: 127,
+                stdoutString: "",
+                stderrString: "Failed to launch '\(spec.executable)': \(error.localizedDescription)"
+            )
+        }
+
+        final class DataBox: @unchecked Sendable {
+            var data = Data()
+        }
+        let outBox = DataBox()
+        let errBox = DataBox()
+        let group = DispatchGroup()
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        process.waitUntilExit()
+        group.wait()
+
+        return RuntimeCommandOutput(
+            exitCode: process.terminationStatus,
+            stdout: outBox.data,
+            stderr: errBox.data
+        )
+        #endif
+    }
+}
+
+// MARK: - Input & SSH Sanitization
+
+public enum RuntimeInputSanitizer {
+    private static let hostRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$")
+    private static let deviceRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
+
+    /// Validates an SSH host alias to prevent option injection (leading `-`) and shell injection.
+    public static func validateRemoteHost(_ host: String) throws -> String {
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("-"),
+              matches(hostRegex, trimmed) else {
+            throw LiveRuntimeError.invalidRemoteHost(host)
+        }
+        return trimmed
+    }
+
+    /// Validates a simulator UDID, emulator AVD name, or ADB device serial.
+    public static func validateDeviceIdentifier(_ device: String) throws -> String {
+        let trimmed = device.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("-"),
+              matches(deviceRegex, trimmed) else {
+            throw LiveRuntimeError.invalidInput(
+                "Invalid device identifier '\(device)': must start with alphanumeric and contain only [A-Za-z0-9._:@-]."
+            )
+        }
+        return trimmed
+    }
+
+    /// Validates a URL / deep link before passing it to simctl/adb/playwright.
+    public static func validateDeepLink(_ url: String) throws -> String {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+            throw LiveRuntimeError.invalidInput("Invalid deep link '\(url)': contains whitespace or control characters.")
+        }
+        return trimmed
+    }
+
+    /// Validates free-form text input (rejects NUL bytes).
+    public static func validateTextInput(_ text: String) throws -> String {
+        guard !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
+            throw LiveRuntimeError.invalidInput("Text input must not contain NUL bytes.")
+        }
+        return text
+    }
+
+    /// Escapes text for `adb shell input text <escaped>`.
+    public static func escapeForADBInputText(_ text: String) -> String {
+        var out = ""
+        for ch in text {
+            switch ch {
+            case " ":
+                out.append("%s")
+            case "\\", "\"", "'", ";", "|", "&", "$", "`", "(", ")", "<", ">", "*", "?", "[", "]", "~", "#", "!":
+                out.append("\\")
+                out.append(ch)
+            default:
+                out.append(ch)
+            }
+        }
+        return out
+    }
+
+    private static func matches(_ regex: NSRegularExpression, _ value: String) -> Bool {
+        let range = NSRange(value.startIndex..<value.endIndex, in: value)
+        return regex.firstMatch(in: value, options: [], range: range) != nil
+    }
+}
+
+/// Safely wraps any `RuntimeCommandSpec` for execution on a remote SSH host via `ssh -o BatchMode=yes`.
+public enum SSHCommandBuilder {
+    /// Strict POSIX single-quote escaping: `'foo'\''bar'`.
+    public static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Wraps `spec` in `ssh -o BatchMode=yes -o ConnectTimeout=8 -- <host> <quoted-cmd>` when `host` is non-nil.
+    public static func wrap(_ spec: RuntimeCommandSpec, host: String?) throws -> RuntimeCommandSpec {
+        guard let rawHost = host, !rawHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return spec
+        }
+        let cleanHost = try RuntimeInputSanitizer.validateRemoteHost(rawHost)
+        var remoteParts: [String] = []
+        if let cwd = spec.workingDirectory, !cwd.isEmpty {
+            remoteParts.append("cd \(shellQuote(cwd)) &&")
+        }
+        for key in spec.environment.keys.sorted() {
+            if let value = spec.environment[key],
+               key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) {
+                remoteParts.append("\(key)=\(shellQuote(value))")
+            }
+        }
+        remoteParts.append(shellQuote(spec.executable))
+        remoteParts.append(contentsOf: spec.arguments.map(shellQuote))
+        let remoteCommand = remoteParts.joined(separator: " ")
+
+        return RuntimeCommandSpec(
+            executable: "/usr/bin/ssh",
+            arguments: [
+                "-o", "BatchMode=yes",
+                "-o", "ConnectTimeout=8",
+                "--",
+                cleanHost,
+                remoteCommand,
+            ]
+        )
+    }
+}
+
+// MARK: - Tool Prober
+
+public struct ToolProber: Sendable {
+    public let executor: any RuntimeCommandExecutor
+
+    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+        self.executor = executor
+    }
+
+    public func probeTool(
+        _ name: String,
+        versionArgs: [String] = ["--version"],
+        host: String? = nil
+    ) -> LiveToolProbe {
+        do {
+            let whichSpec = try SSHCommandBuilder.wrap(
+                RuntimeCommandSpec(executable: "which", arguments: [name]),
+                host: host
+            )
+            let whichOut = try executor.execute(whichSpec)
+            let path = whichOut.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard whichOut.exitCode == 0, !path.isEmpty else {
+                return LiveToolProbe(tool: name, available: false)
+            }
+
+            var version: String?
+            if !versionArgs.isEmpty {
+                let verSpec = try SSHCommandBuilder.wrap(
+                    RuntimeCommandSpec(executable: path, arguments: versionArgs),
+                    host: host
+                )
+                if let verOut = try? executor.execute(verSpec) {
+                    let combined = verOut.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fallback = verOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let firstLine = (combined.isEmpty ? fallback : combined)
+                        .split(whereSeparator: \.isNewline)
+                        .first
+                        .map(String.init)
+                    if let firstLine, !firstLine.isEmpty {
+                        version = firstLine
+                    }
+                }
+            }
+            return LiveToolProbe(tool: name, available: true, path: path, version: version)
+        } catch {
+            return LiveToolProbe(tool: name, available: false)
+        }
+    }
+}
