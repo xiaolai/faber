@@ -266,36 +266,94 @@ public enum TrayRenderingMode: String, Codable, CaseIterable, Sendable, Hashable
     }
 }
 
+/// Optical fitting mode for Tray / Menu Bar / Symbolic icon rendering.
+public enum TrayOpticalFitMode: String, Codable, CaseIterable, Sendable, Hashable {
+    case trimmedInk = "trimmed-ink"
+    case canvasBounds = "canvas-bounds"
+
+    public var displayName: String {
+        switch self {
+        case .trimmedInk: return "Trimmed Ink"
+        case .canvasBounds: return "Canvas Bounds"
+        }
+    }
+}
+
 /// First-class Tray / Menu Bar / Symbolic icon configuration for an `IconProject`.
 public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
-    public static let validScaleRange: ClosedRange<Double> = 0.50...1.0
+    public static let validScaleRange: ClosedRange<Double> = 0.50...0.96
     public static let validAlphaThresholdRange: ClosedRange<Double> = 0.0...0.9
 
     public var source: TrayIconSource
-    /// Optical scale within the tray canvas (`0.50...1.0`, default `0.84`).
+    /// Optical scale within the tray canvas (`0.50...0.96`, default `0.80` calibrated for trimmed ink).
     public var scale: Double
     /// Alpha threshold cutoff for crisp monochrome template edges (`0.0...0.9`, default `0.15`).
     public var alphaThreshold: Double
     /// Template monochrome silhouette vs full-color tray icon.
     public var renderingMode: TrayRenderingMode
+    /// Trims transparent source padding before scaling (`.trimmedInk`, default) vs legacy full-canvas scaling.
+    public var opticalFit: TrayOpticalFitMode
+    /// Applies deterministic shape-factor overshoot (+0–8% for circles/organic/thin glyphs) for visual weight parity.
+    public var opticalWeightCompensation: Bool
+    /// Applies damped alpha-weighted centroid alignment so asymmetric glyphs sit optically centered.
+    public var opticalCentering: Bool
 
     public init(
         source: TrayIconSource = .autoFromForeground,
-        scale: Double = 0.84,
+        scale: Double = 0.80,
         alphaThreshold: Double = 0.15,
-        renderingMode: TrayRenderingMode = .templateMonochrome
+        renderingMode: TrayRenderingMode = .templateMonochrome,
+        opticalFit: TrayOpticalFitMode = .trimmedInk,
+        opticalWeightCompensation: Bool = true,
+        opticalCentering: Bool = true
     ) {
         self.source = source
         self.scale = min(max(scale, Self.validScaleRange.lowerBound), Self.validScaleRange.upperBound)
         self.alphaThreshold = min(max(alphaThreshold, Self.validAlphaThresholdRange.lowerBound), Self.validAlphaThresholdRange.upperBound)
         self.renderingMode = renderingMode
+        self.opticalFit = opticalFit
+        self.opticalWeightCompensation = opticalWeightCompensation
+        self.opticalCentering = opticalCentering
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case source
+        case scale
+        case alphaThreshold
+        case renderingMode
+        case opticalFit
+        case opticalWeightCompensation
+        case opticalCentering
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedSource = try container.decodeIfPresent(TrayIconSource.self, forKey: .source) ?? .autoFromForeground
+        let decodedScale = try container.decodeIfPresent(Double.self, forKey: .scale) ?? 0.80
+        let decodedAlpha = try container.decodeIfPresent(Double.self, forKey: .alphaThreshold) ?? 0.15
+        let decodedMode = try container.decodeIfPresent(TrayRenderingMode.self, forKey: .renderingMode) ?? .templateMonochrome
+        let decodedFit = try container.decodeIfPresent(TrayOpticalFitMode.self, forKey: .opticalFit) ?? .trimmedInk
+        let decodedWeight = try container.decodeIfPresent(Bool.self, forKey: .opticalWeightCompensation) ?? true
+        let decodedCenter = try container.decodeIfPresent(Bool.self, forKey: .opticalCentering) ?? true
+        self.init(
+            source: decodedSource,
+            scale: decodedScale,
+            alphaThreshold: decodedAlpha,
+            renderingMode: decodedMode,
+            opticalFit: decodedFit,
+            opticalWeightCompensation: decodedWeight,
+            opticalCentering: decodedCenter
+        )
     }
 
     public static let `default` = TrayIconSpec(
         source: .autoFromForeground,
-        scale: 0.84,
+        scale: 0.80,
         alphaThreshold: 0.15,
-        renderingMode: .templateMonochrome
+        renderingMode: .templateMonochrome,
+        opticalFit: .trimmedInk,
+        opticalWeightCompensation: true,
+        opticalCentering: true
     )
 }
 

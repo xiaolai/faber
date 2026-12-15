@@ -35,6 +35,7 @@ public enum TrayIconRendererError: Error, Equatable, LocalizedError, Sendable {
 public enum TrayIconRenderer {
     public static let blackTint = SRGBColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
     public static let whiteTint = SRGBColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+    public static let defaultAttentionDotColor = SRGBColor(red: 1.0, green: 0.27, blue: 0.23, alpha: 1.0)
 
     private static var sRGBColorSpace: CGColorSpace {
         CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -54,7 +55,7 @@ public enum TrayIconRenderer {
         let sourceImage = try resolveSourceArtwork(
             project: project,
             assets: assets,
-            referenceCanvasSize: max(size * 2, 256)
+            referenceCanvasSize: max(size * 4, 256)
         )
         return try renderTrayImage(
             from: sourceImage,
@@ -75,28 +76,96 @@ public enum TrayIconRenderer {
             throw TrayIconRendererError.invalidSize(size)
         }
 
-        let clampedScale = min(max(spec.scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
+        let fittedImage: CGImage
+        switch spec.opticalFit {
+        case .trimmedInk:
+            fittedImage = try renderTrimmedOpticalTray(
+                from: sourceImage,
+                spec: spec,
+                size: size
+            )
+        case .canvasBounds:
+            let clampedScale = min(max(spec.scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
+            fittedImage = try CrossPlatformImageCodec.renderScaledOnTransparent(
+                sourceImage,
+                size: size,
+                scale: clampedScale
+            )
+        }
 
         switch spec.renderingMode {
         case .fullColor:
-            return try CrossPlatformImageCodec.renderScaledOnTransparent(
-                sourceImage,
-                size: size,
-                scale: clampedScale
-            )
-
+            return fittedImage
         case .templateMonochrome:
-            let scaled = try CrossPlatformImageCodec.renderScaledOnTransparent(
-                sourceImage,
-                size: size,
-                scale: clampedScale
-            )
             return try applyAlphaThresholdAndTint(
-                scaled,
+                fittedImage,
                 alphaThreshold: spec.alphaThreshold,
                 tintColor: tintColor
             )
         }
+    }
+
+    /// Computes live optical placement diagnostics (measured ink size in points, overshoot %, centroid shift)
+    /// for an `IconProject` at a given tray canvas dimension (default `18` for macOS menu bar).
+    public static func measureTrayPlacement(
+        project: IconProject,
+        assets: [String: Data] = [:],
+        size: Int = 18
+    ) throws -> OpticalTrayPlacement {
+        guard size > 0 else {
+            throw TrayIconRendererError.invalidSize(size)
+        }
+        let sourceImage = try resolveSourceArtwork(
+            project: project,
+            assets: assets,
+            referenceCanvasSize: max(size * 4, 256)
+        )
+        return measureTrayPlacement(from: sourceImage, spec: project.trayIcon, size: size)
+    }
+
+    /// Computes live optical placement diagnostics directly from a resolved transparent source `CGImage`.
+    public static func measureTrayPlacement(
+        from sourceImage: CGImage,
+        spec: TrayIconSpec,
+        size: Int = 18
+    ) -> OpticalTrayPlacement {
+        let measurement = OpticalInkMetrics.measure(sourceImage)
+        return OpticalInkMetrics.computePlacement(for: measurement, spec: spec, targetSize: max(1, size))
+    }
+
+    /// Renders a tray icon with a crisp status/attention alert dot composited at the bottom-right corner
+    /// (with a subtle transparent halo cutout so it remains legible over dense silhouettes).
+    public static func renderAttentionTrayImage(
+        project: IconProject,
+        assets: [String: Data] = [:],
+        size: Int,
+        tintColor: SRGBColor = blackTint,
+        dotColor: SRGBColor = defaultAttentionDotColor
+    ) throws -> CGImage {
+        let base = try renderTrayImage(
+            project: project,
+            assets: assets,
+            size: size,
+            tintColor: tintColor
+        )
+        return try compositeAttentionDot(onto: base, dotColor: dotColor)
+    }
+
+    /// Renders a tray icon with a crisp status/attention alert dot from a resolved source `CGImage`.
+    public static func renderAttentionTrayImage(
+        from sourceImage: CGImage,
+        spec: TrayIconSpec,
+        size: Int,
+        tintColor: SRGBColor = blackTint,
+        dotColor: SRGBColor = defaultAttentionDotColor
+    ) throws -> CGImage {
+        let base = try renderTrayImage(
+            from: sourceImage,
+            spec: spec,
+            size: size,
+            tintColor: tintColor
+        )
+        return try compositeAttentionDot(onto: base, dotColor: dotColor)
     }
 
     /// Encodes a tray `CGImage` into a valid single-page PDF (`18×18pt` default) via `CGPDFContext`
@@ -155,7 +224,127 @@ public enum TrayIconRenderer {
         return data
     }
 
+    /// Emits a dark-mode-aware standalone SVG favicon using `@media (prefers-color-scheme: dark)`
+    /// to switch between `lightImage` and `darkImage`.
+    public static func encodeAdaptiveFaviconSVG(
+        lightImage: CGImage,
+        darkImage: CGImage,
+        viewBoxSize: Int = 32
+    ) throws -> Data {
+        guard viewBoxSize > 0 else {
+            throw TrayIconRendererError.invalidSize(viewBoxSize)
+        }
+
+        let lightBase64 = try CrossPlatformImageCodec.encodePNG(lightImage).base64EncodedString()
+        let darkBase64 = try CrossPlatformImageCodec.encodePNG(darkImage).base64EncodedString()
+        let svg = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 \(viewBoxSize) \(viewBoxSize)" width="\(viewBoxSize)" height="\(viewBoxSize)">
+          <style>
+            .faber-dark { display: none; }
+            @media (prefers-color-scheme: dark) {
+              .faber-light { display: none; }
+              .faber-dark { display: inline; }
+            }
+          </style>
+          <image class="faber-light" width="\(viewBoxSize)" height="\(viewBoxSize)" href="data:image/png;base64,\(lightBase64)" image-rendering="auto"/>
+          <image class="faber-dark" width="\(viewBoxSize)" height="\(viewBoxSize)" href="data:image/png;base64,\(darkBase64)" image-rendering="auto"/>
+        </svg>
+        """
+        guard let data = svg.data(using: .utf8) else {
+            throw TrayIconRendererError.svgEncodingFailed
+        }
+        return data
+    }
+
     // MARK: - Internal Helpers
+
+    private static func renderTrimmedOpticalTray(
+        from sourceImage: CGImage,
+        spec: TrayIconSpec,
+        size: Int
+    ) throws -> CGImage {
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let context = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: sRGBColorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            throw TrayIconRendererError.contextCreationFailed
+        }
+
+        let canvasRect = CGRect(x: 0, y: 0, width: size, height: size)
+        context.clear(canvasRect)
+        context.interpolationQuality = .high
+
+        if let (trimmed, measurement) = OpticalInkMetrics.trimmedImage(sourceImage) {
+            let placement = OpticalInkMetrics.computePlacement(
+                for: measurement,
+                spec: spec,
+                targetSize: size
+            )
+            if placement.drawRect.width > 0 && placement.drawRect.height > 0 {
+                context.draw(trimmed, in: placement.drawRect)
+            }
+        }
+
+        guard let result = context.makeImage() else {
+            throw TrayIconRendererError.imageCreationFailed
+        }
+        return result
+    }
+
+    private static func compositeAttentionDot(
+        onto baseImage: CGImage,
+        dotColor: SRGBColor
+    ) throws -> CGImage {
+        let width = baseImage.width
+        let height = baseImage.height
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: sRGBColorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            throw TrayIconRendererError.contextCreationFailed
+        }
+
+        let fullRect = CGRect(x: 0, y: 0, width: width, height: height)
+        context.clear(fullRect)
+        context.draw(baseImage, in: fullRect)
+
+        let dim = CGFloat(min(width, height))
+        let dotDiameter = max(4.0, (dim * 0.28).rounded())
+        let haloPadding = max(1.0, (dim * 0.06).rounded())
+        let inset = max(0.5, (dim * 0.04).rounded())
+        let dotX = CGFloat(width) - dotDiameter - inset
+        let dotY = inset // Bottom-right in CG bottom-left coordinates.
+        let dotRect = CGRect(x: dotX, y: dotY, width: dotDiameter, height: dotDiameter)
+        let haloRect = dotRect.insetBy(dx: -haloPadding, dy: -haloPadding)
+
+        // Carve a crisp transparent halo around the dot so it separates cleanly from the glyph.
+        context.saveGState()
+        context.setBlendMode(.clear)
+        context.fillEllipse(in: haloRect)
+        context.restoreGState()
+
+        let c = dotColor.clamped
+        context.setFillColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        context.fillEllipse(in: dotRect)
+
+        guard let result = context.makeImage() else {
+            throw TrayIconRendererError.imageCreationFailed
+        }
+        return result
+    }
 
     private static func resolveSourceArtwork(
         project: IconProject,
@@ -294,17 +483,19 @@ public enum TrayIconRenderer {
 
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
             for offset in stride(from: 0, to: bytes.count, by: 4) {
-                let alphaByte = bytes[offset + 3]
-                if alphaByte == 0 || alphaByte < thresholdByte {
+                let rawAlpha = bytes[offset + 3]
+                let crispAlpha = OpticalInkMetrics.smoothstepAlpha(rawAlpha, thresholdByte: thresholdByte)
+                if crispAlpha == 0 {
                     bytes[offset] = 0
                     bytes[offset + 1] = 0
                     bytes[offset + 2] = 0
                     bytes[offset + 3] = 0
                 } else {
-                    let a = Double(alphaByte)
+                    let a = Double(crispAlpha)
                     bytes[offset] = UInt8(min(255.0, max(0.0, (tintR * a).rounded())))
                     bytes[offset + 1] = UInt8(min(255.0, max(0.0, (tintG * a).rounded())))
                     bytes[offset + 2] = UInt8(min(255.0, max(0.0, (tintB * a).rounded())))
+                    bytes[offset + 3] = crispAlpha
                 }
             }
 

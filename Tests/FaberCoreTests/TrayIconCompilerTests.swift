@@ -24,7 +24,65 @@ struct TrayIconCompilerTests {
         #expect(decoded.trayIcon == .default)
         #expect(decoded.trayIcon.source == .autoFromForeground)
         #expect(decoded.trayIcon.renderingMode == .templateMonochrome)
+        #expect(decoded.trayIcon.opticalFit == .trimmedInk)
+        #expect(decoded.trayIcon.opticalWeightCompensation == true)
+        #expect(decoded.trayIcon.opticalCentering == true)
         #expect(decoded.validate().isEmpty)
+    }
+
+    @Test("Legacy TrayIconSpec JSON without optical fields decodes with trimmedInk defaults")
+    func backwardCompatibleTrayIconSpecDecode() throws {
+        let legacyTrayJSON = """
+        {
+          "source": { "autoFromForeground": {} },
+          "scale": 0.84,
+          "alphaThreshold": 0.15,
+          "renderingMode": "template-monochrome"
+        }
+        """
+        let decoded = try JSONDecoder().decode(TrayIconSpec.self, from: Data(legacyTrayJSON.utf8))
+        #expect(decoded.source == .autoFromForeground)
+        #expect(decoded.scale == 0.84)
+        #expect(decoded.alphaThreshold == 0.15)
+        #expect(decoded.renderingMode == .templateMonochrome)
+        #expect(decoded.opticalFit == .trimmedInk)
+        #expect(decoded.opticalWeightCompensation == true)
+        #expect(decoded.opticalCentering == true)
+    }
+
+    @Test("TrayIconRenderer.renderAttentionTrayImage and encodeAdaptiveFaviconSVG emit valid assets")
+    func renderAttentionTrayAndAdaptiveFaviconSVG() throws {
+        let fgData = try makeColoredGlyphPNG(size: 128, r: 0.1, g: 0.2, b: 0.8)
+        let project = IconProject(
+            name: "Attention Demo",
+            foregroundLayers: [ForegroundLayer(name: "Glyph", assetPath: "fg.png", scale: 0.78)]
+        )
+
+        let placement = try TrayIconRenderer.measureTrayPlacement(project: project, assets: ["fg.png": fgData], size: 18)
+        #expect(placement.measuredInkDimension >= 14.0 && placement.measuredInkDimension <= 16.0)
+        #expect(placement.formattedSummary(pointSize: 18).contains("/ 18 pt"))
+
+        let attention36 = try TrayIconRenderer.renderAttentionTrayImage(
+            project: project,
+            assets: ["fg.png": fgData],
+            size: 36,
+            tintColor: TrayIconRenderer.blackTint
+        )
+        #expect(attention36.width == 36)
+        #expect(attention36.height == 36)
+        // Bottom-right attention dot should have vibrant red ink.
+        let dotPixel = try pixelRGBA(in: attention36, x: 30, y: 30)
+        #expect(dotPixel.a > 200)
+        #expect(dotPixel.r > 200 && dotPixel.g < 120)
+
+        let lightTray = try TrayIconRenderer.renderTrayImage(project: project, assets: ["fg.png": fgData], size: 32, tintColor: TrayIconRenderer.blackTint)
+        let darkTray = try TrayIconRenderer.renderTrayImage(project: project, assets: ["fg.png": fgData], size: 32, tintColor: TrayIconRenderer.whiteTint)
+        let adaptiveSVGData = try TrayIconRenderer.encodeAdaptiveFaviconSVG(lightImage: lightTray, darkImage: darkTray, viewBoxSize: 32)
+        let svgText = try #require(String(data: adaptiveSVGData, encoding: .utf8))
+        #expect(svgText.contains("@media (prefers-color-scheme: dark)"))
+        #expect(svgText.contains("faber-light"))
+        #expect(svgText.contains("faber-dark"))
+        #expect(XMLParser(data: adaptiveSVGData).parse() == true)
     }
 
     @Test("IconProject.validate rejects path traversal in custom trayIcon assetPath")
