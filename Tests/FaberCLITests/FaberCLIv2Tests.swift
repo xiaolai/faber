@@ -254,21 +254,21 @@ struct FaberCLIv2Tests {
         let badValJSON = try parseJSONObject(badValRes.stdout)
         #expect(badValJSON["valid"] as? Bool == false)
 
-        // Compile all 6 ecosystems
+        // Compile all 7 ecosystems (including GTK4/Libadwaita CSS)
         let compileOut = tmp.appendingPathComponent("compiled-ds", isDirectory: true)
         let compileRes = try runCLI([
             "tokens", "compile", validURL.path,
-            "--targets", "swift,css,kotlin,xaml,rust,arkts",
+            "--targets", "swift,css,kotlin,xaml,rust,gtk-css,arkts",
             "--out", compileOut.path,
             "--json",
         ])
         #expect(compileRes.exitCode == 0, "stderr: \(compileRes.stderr)")
         let compileJSON = try parseJSONObject(compileRes.stdout)
         let artifacts = compileJSON["artifacts"] as? [[String: Any]] ?? []
-        #expect(artifacts.count == 6)
+        #expect(artifacts.count == 7)
 
         let fm = FileManager.default
-        for fileName in ["DS.swift", "tokens.css", "DSTokens.kt", "DSResources.xaml", "ds_tokens.rs", "DSTokens.ets"] {
+        for fileName in ["DS.swift", "tokens.css", "DSTokens.kt", "DSResources.xaml", "ds_tokens.rs", "gtk-tokens.css", "DSTokens.ets"] {
             #expect(fm.fileExists(atPath: compileOut.appendingPathComponent(fileName).path), "Missing \(fileName)")
         }
     }

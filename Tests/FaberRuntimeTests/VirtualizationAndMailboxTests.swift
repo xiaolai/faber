@@ -221,6 +221,52 @@ struct VirtualizationAndMailboxTests {
         #expect(stopReceipt.ok)
     }
 
+    @Test("LinuxLiveAdapter supports headless Wayland/grim capture via Lima with LiveSessionManager.snapshot")
+    func linuxHeadlessWaylandSnapshotViaLima() throws {
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01])
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "limactl",
+               spec.arguments.contains("mochie-linux"),
+               spec.arguments.last?.contains("grim -") == true {
+                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+            }
+            return RuntimeCommandOutput(exitCode: 1, stdout: Data(), stderr: Data("unexpected".utf8))
+        }
+
+        let adapter = LinuxLiveAdapter(executor: mock)
+        let headlessCmd = try adapter.buildHeadlessCaptureCommand(
+            instance: "mochie-linux",
+            waylandDisplay: "wayland-0",
+            host: nil
+        )
+        #expect(headlessCmd.executable == "limactl")
+        #expect(headlessCmd.arguments.prefix(4) == ["shell", "mochie-linux", "--", "sh"])
+        #expect(headlessCmd.arguments.last?.contains("WAYLAND_DISPLAY=\"wayland-0\"") == true)
+        #expect(headlessCmd.arguments.last?.contains("exec grim -") == true)
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lima-snap-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let outPNG = tmpDir.appendingPathComponent("mochie-linux.png")
+
+        let manager = LiveSessionManager(
+            executor: mock,
+            sessionsFileURL: tmpDir.appendingPathComponent("sessions.json")
+        )
+        let receipt = try manager.snapshot(
+            platform: .linux,
+            outputPath: outPNG.path,
+            theme: .dark,
+            waylandDisplay: "wayland-0",
+            host: nil,
+            device: "mochie-linux"
+        )
+        #expect(receipt.ok)
+        #expect(receipt.platform == .linux)
+        #expect(receipt.bytes == fakePNG.count)
+        #expect(FileManager.default.fileExists(atPath: outPNG.path))
+    }
+
     // MARK: - MacOSLiveAdapter (VZMacOS, 2-VM EULA Guard, APFS CoW, Mailbox, Remote Mini)
 
     @Test("MacOSEULAGuard enforces 2-VM concurrent macOS limit")

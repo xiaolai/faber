@@ -1291,6 +1291,64 @@ enum CLIParser {
                 json: json
             ))
 
+        case "snapshot":
+            var platform: LivePlatform?
+            var outPath: String?
+            var theme: LiveTheme?
+            var waylandDisplay: String?
+            var device: String?
+            var host: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--out", "-o":
+                        outPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--theme":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        theme = try parseLiveTheme(raw)
+                    case "--wayland-display":
+                        waylandDisplay = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live snapshot'.")
+                    }
+                } else if outPath == nil {
+                    outPath = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'live snapshot'.")
+                }
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live snapshot'.")
+            }
+            guard let resolvedOut = outPath, !resolvedOut.isEmpty else {
+                throw CLIError.usage("Missing required --out <png> option for 'live snapshot'.")
+            }
+            return .live(.snapshot(
+                platform: resolvedPlatform,
+                outputPath: resolvedOut,
+                theme: theme,
+                waylandDisplay: waylandDisplay,
+                device: device,
+                host: host,
+                json: json
+            ))
+
         case "flow":
             var flowId: String?
             var repoPath: String?
@@ -1572,6 +1630,10 @@ enum CLIParser {
                 if seen.insert(eco).inserted { result.append(eco) }
                 continue
             }
+            if token == "gtkcss" || token == "adwaita" || token == "gtk4" {
+                if seen.insert(.gtkcss).inserted { result.append(.gtkcss) }
+                continue
+            }
             if let platform = PlatformID(rawValue: token) ?? (token == "harmony" ? .harmonyos : nil) {
                 let eco = platform.primaryTokenEcosystem
                 if seen.insert(eco).inserted { result.append(eco) }
@@ -1684,9 +1746,10 @@ enum CLIParser {
 
             Validates W3C DTCG 2025.10 design tokens (dual WCAG 2.2 AA + APCA Lc contrast,
             CJK+Latin typography leading, concentric radii) and compiles zero-runtime
-            design-system token files across all 6 ecosystems.
+            design-system token files across all 7 ecosystems (including WinUI 3 XAML
+            ThemeDictionaries and GTK4/Libadwaita CSS).
 
-            Targets: swift, css, kotlin, xaml, rust, arkts (or platform names / all)
+            Targets: swift, css, kotlin, xaml, rust, gtk-css, arkts (or platform names / all)
             """
         case "spike":
             return """
@@ -1736,6 +1799,7 @@ enum CLIParser {
               faber live type <text> --platform <p> [--target <id>] [--device <id>] [--host <ssh>] [--json]
               faber live posture <state> --platform <p> [--device <id>] [--host <ssh>] [--json]
               faber live capture <route-id|all> --repo <path> --platforms <csv> [--themes light,dark] [--fixture <name>] --out <dir> [--host <ssh>] [--json]
+              faber live snapshot --platform <p> --out <png> [--device <id>] [--theme light|dark] [--wayland-display <name>] [--host <ssh>] [--json]
               faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--theme light|dark] [--host <ssh>] [--json]
 
             Platforms: web, ios, android, linux, macos, harmony, windows
@@ -1770,6 +1834,7 @@ enum CLIParser {
               faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--json]
               faber live tap | type | posture --platform <p> ... [--json]
               faber live capture <route-id|all> --repo <path> --platforms <csv> --out <dir> [--json]
+              faber live snapshot --platform <p> --out <png> [--device <id>] [--wayland-display <name>] [--json]
               faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--json]
 
             Global Options:

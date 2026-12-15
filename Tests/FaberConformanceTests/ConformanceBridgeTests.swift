@@ -141,4 +141,69 @@ struct ConformanceBridgeTests {
         #expect(receipt.lifecycle.last?.phase == "RESET")
         #expect(!receipt.bundleDigestSHA256.isEmpty)
     }
+
+    @Test("GateBridge enforces Windows WinUI 3 and Linux GTK4/Libadwaita pure-native scar rules")
+    func gateBridgeEnforcesWindowsAndLinuxNativeScars() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-win-linux-scars-\(UUID().uuidString)")
+        let winDir = tempDir.appendingPathComponent("windows-bad")
+        let linuxDir = tempDir.appendingPathComponent("linux-bad")
+        try FileManager.default.createDirectory(at: winDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: linuxDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Bad Windows: missing MicaBackdrop, WebView2 as root window shell, hardcoded SolidColorBrush, C# Color.FromArgb + UseWPF
+        try """
+        <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <WebView2 Source="http://localhost:3000" />
+        </Window>
+        """.write(to: winDir.appendingPathComponent("MainWindow.xaml"), atomically: true, encoding: .utf8)
+        try """
+        <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <SolidColorBrush Color="#F8F9FA" />
+        </ResourceDictionary>
+        """.write(to: winDir.appendingPathComponent("BadTheme.xaml"), atomically: true, encoding: .utf8)
+        try """
+        <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><UseWPF>true</UseWPF></PropertyGroup></Project>
+        """.write(to: winDir.appendingPathComponent("Bad.csproj"), atomically: true, encoding: .utf8)
+        try """
+        public class BadView {
+            public void OnKeyDown() { var c = Color.FromArgb(255, 255, 255, 255); }
+        }
+        """.write(to: winDir.appendingPathComponent("BadView.cs"), atomically: true, encoding: .utf8)
+
+        // Bad Linux: tauri in Cargo.toml, raw gtk4::ApplicationWindow, fake traffic lights, raw hex in GTK @define-color
+        try """
+        [package]
+        name = "bad_linux"
+        [dependencies]
+        tauri = "2"
+        """.write(to: linuxDir.appendingPathComponent("Cargo.toml"), atomically: true, encoding: .utf8)
+        try """
+        fn main() {
+            let _win = gtk4::ApplicationWindow::new(&app);
+            let _traffic_lights = "#FF5F56";
+        }
+        """.write(to: linuxDir.appendingPathComponent("main.rs"), atomically: true, encoding: .utf8)
+        try """
+        @define-color bad_bg #FFFFFF;
+        """.write(to: linuxDir.appendingPathComponent("style.css"), atomically: true, encoding: .utf8)
+
+        let bridge = GateBridge(conformanceDirectory: Self.conformanceDirURL)
+
+        let winReceipt = try bridge.run(targetURL: winDir, options: GateOptions(strict: true))
+        #expect(winReceipt.verdict == .fail)
+        let winRuleIDs = Set(winReceipt.findings.map(\.ruleID))
+        #expect(winRuleIDs.contains("SDK-001"))
+        #expect(winRuleIDs.contains("SDK-004"))
+        #expect(winRuleIDs.contains("TOK-002"))
+        #expect(winRuleIDs.contains("STA-001"))
+
+        let linuxReceipt = try bridge.run(targetURL: linuxDir, options: GateOptions(strict: true))
+        #expect(linuxReceipt.verdict == .fail)
+        let linuxRuleIDs = Set(linuxReceipt.findings.map(\.ruleID))
+        #expect(linuxRuleIDs.contains("SDK-001"))
+        #expect(linuxRuleIDs.contains("SDK-004"))
+        #expect(linuxRuleIDs.contains("TOK-002"))
+    }
 }

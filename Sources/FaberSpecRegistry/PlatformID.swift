@@ -7,6 +7,7 @@ public enum TokenEcosystem: String, CaseIterable, Codable, Hashable, Sendable, I
     case kotlin
     case xaml
     case rust
+    case gtkcss = "gtk-css"
     case arkts
 
     public var id: String { rawValue }
@@ -19,6 +20,7 @@ public enum TokenEcosystem: String, CaseIterable, Codable, Hashable, Sendable, I
         case .kotlin: "DSTokens.kt"
         case .xaml: "DSResources.xaml"
         case .rust: "ds_tokens.rs"
+        case .gtkcss: "gtk-tokens.css"
         case .arkts: "DSTokens.ets"
         }
     }
@@ -30,6 +32,7 @@ public enum TokenEcosystem: String, CaseIterable, Codable, Hashable, Sendable, I
         case .kotlin: "Jetpack Compose (Android)"
         case .xaml: "WinUI 3 XAML (Windows)"
         case .rust: "GTK4 / Libadwaita (Linux Rust)"
+        case .gtkcss: "GTK4 / Libadwaita CSS (Linux)"
         case .arkts: "ArkUI ArkTS (HarmonyOS NEXT)"
         }
     }

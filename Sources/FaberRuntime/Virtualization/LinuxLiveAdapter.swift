@@ -331,8 +331,41 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let outURL = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        let capSpec = try buildCaptureCommand(instance: instance, host: host)
-        let out = try executor.execute(capSpec)
+        let explicitWaylandDisplay = session?.metadata["waylandDisplay"]
+        let forceHeadless = (session?.metadata["headlessWayland"] == "1") || (explicitWaylandDisplay?.isEmpty == false)
+
+        let capSpec: RuntimeCommandSpec
+        var executedCommands: [String] = []
+        var out: RuntimeCommandOutput
+
+        if forceHeadless {
+            capSpec = try buildHeadlessCaptureCommand(
+                instance: instance,
+                waylandDisplay: explicitWaylandDisplay,
+                host: host
+            )
+            executedCommands.append(capSpec.displayString)
+            out = try executor.execute(capSpec)
+        } else {
+            let directSpec = try buildCaptureCommand(instance: instance, host: host)
+            executedCommands.append(directSpec.displayString)
+            let directOut = try executor.execute(directSpec)
+            if directOut.exitCode == 0 && !directOut.stdout.isEmpty {
+                capSpec = directSpec
+                out = directOut
+            } else {
+                // Retry automatically with headless Wayland socket discovery inside Lima guest.
+                let headlessSpec = try buildHeadlessCaptureCommand(
+                    instance: instance,
+                    waylandDisplay: nil,
+                    host: host
+                )
+                executedCommands.append(headlessSpec.displayString)
+                capSpec = headlessSpec
+                out = try executor.execute(headlessSpec)
+            }
+        }
+
         if out.exitCode != 0 || out.stdout.isEmpty {
             throw LiveRuntimeError.commandFailed(
                 command: capSpec.displayString,
@@ -350,7 +383,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             fixture: session?.metadata["fixture"],
             outputPath: outURL.path,
             bytes: out.stdout.count,
-            commands: [capSpec.displayString],
+            commands: executedCommands,
             note: "Captured Wayland frame from Linux instance '\(instance)' via grim."
         )
     }
@@ -439,6 +472,28 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let local = RuntimeCommandSpec(
             executable: "limactl",
             arguments: ["shell", cleanInstance, "--", "grim", "-"]
+        )
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    /// Builds a headless Wayland capture command for Lima guests (`limactl shell <instance>`)
+    /// that ensures `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` are exported before invoking `grim -`.
+    public func buildHeadlessCaptureCommand(
+        instance: String,
+        waylandDisplay: String? = nil,
+        host: String? = nil
+    ) throws -> RuntimeCommandSpec {
+        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let script: String
+        if let waylandDisplay, !waylandDisplay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let cleanDisplay = try RuntimeInputSanitizer.validateDeviceIdentifier(waylandDisplay)
+            script = "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; export WAYLAND_DISPLAY=\"\(cleanDisplay)\"; exec grim -"
+        } else {
+            script = "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; if [ -z \"${WAYLAND_DISPLAY:-}\" ]; then s=$(ls \"$XDG_RUNTIME_DIR\"/wayland-* 2>/dev/null | head -n 1); [ -n \"$s\" ] && export WAYLAND_DISPLAY=\"$(basename \"$s\")\"; fi; exec grim -"
+        }
+        let local = RuntimeCommandSpec(
+            executable: "limactl",
+            arguments: ["shell", cleanInstance, "--", "sh", "-lc", script]
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }

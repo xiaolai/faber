@@ -211,16 +211,30 @@ struct AllPlatformsBackendsTests {
         #expect(androidScreen.contains("imePadding()"))
         #expect(androidScreen.contains("DSTokens.Dimensions."))
 
-        // Linux: gtk4 + libadwaita + ds_tokens.rs
-        let linuxWindow = try #require(results[.linux]?.emittedSpike?.file(at: "App/window.rs")?.content)
+        // Linux: gtk4 + libadwaita + ds_tokens.rs + gtk-tokens.css
+        let linuxSpike = try #require(results[.linux]?.emittedSpike)
+        let linuxWindow = try #require(linuxSpike.file(at: "App/window.rs")?.content)
+        let linuxGTKCSS = try #require(linuxSpike.file(at: "Generated/gtk-tokens.css")?.content)
         #expect(linuxWindow.contains("adw::NavigationSplitView"))
         #expect(linuxWindow.contains("ds_tokens::dimensions::"))
+        #expect(linuxWindow.contains("gtk4::CssProvider::new()"))
+        #expect(linuxWindow.contains("Generated/gtk-tokens.css"))
+        #expect(linuxGTKCSS.contains("@define-color "))
+        #expect(linuxSpike.lockfile.generated["Generated/gtk-tokens.css"] != nil)
 
-        // Windows: WinUI 3 MicaBackdrop + DSResources.xaml + AutomationProperties.Name
-        let winXAML = try #require(results[.windows]?.emittedSpike?.file(at: "App/MainWindow.xaml")?.content)
+        // Windows: WinUI 3 WASDK 1.8 TitleBar + MicaBackdrop + ThemeDictionaries + AutomationProperties.Name
+        let winSpike = try #require(results[.windows]?.emittedSpike)
+        let winCsproj = try #require(winSpike.file(at: "Spike.csproj")?.content)
+        let winXAML = try #require(winSpike.file(at: "App/MainWindow.xaml")?.content)
+        let winCS = try #require(winSpike.file(at: "App/MainWindow.xaml.cs")?.content)
+        let winDS = try #require(winSpike.file(at: "Generated/DSResources.xaml")?.content)
+        #expect(winCsproj.contains("Microsoft.WindowsAppSDK\" Version=\"1.8."))
         #expect(winXAML.contains("MicaBackdrop"))
+        #expect(winXAML.contains("<TitleBar"))
         #expect(winXAML.contains("AutomationProperties.Name"))
         #expect(winXAML.contains("{StaticResource DS"))
+        #expect(winCS.contains("SetTitleBar(this.AppTitleBar)"))
+        #expect(winDS.contains("<ResourceDictionary.ThemeDictionaries>"))
 
         // HarmonyOS: ArkUI $r('sys.*) + DSTokens.ets
         let ohosIndex = try #require(results[.harmonyos]?.emittedSpike?.file(at: "App/Index.ets")?.content)

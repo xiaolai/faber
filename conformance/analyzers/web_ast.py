@@ -76,11 +76,27 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
     findings: List[Finding] = []
     file_str = str(path)
 
-    if path.name == "tokens.css" and "Generated" in path.parts:
+    if path.name in {"tokens.css", "gtk-tokens.css"} and "Generated" in path.parts:
         return findings
 
     raw_lines = source.splitlines()
     code = _strip_css_comments(source)
+
+    # GTK4 @define-color with raw hex outside Generated/gtk-tokens.css
+    for m in re.finditer(r"@define-color\s+([A-Za-z0-9_-]+)\s+([^;]+);", code):
+        val = m.group(2).strip()
+        if HEX_COLOR_RE.search(val):
+            line_no = line_at_offset(code, m.start())
+            if not has_allow_comment(raw_lines, line_no, "raw-color"):
+                findings.append(
+                    make_finding(
+                        "TOK-002",
+                        f"Raw hex color in GTK @define-color '{m.group(1)} {val}' forbidden outside Generated/gtk-tokens.css.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=m.group(0)[:100],
+                    )
+                )
 
     # Parse selector { declarations } blocks structurally
     i = 0

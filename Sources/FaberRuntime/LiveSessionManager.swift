@@ -398,6 +398,41 @@ public final class LiveSessionManager: @unchecked Sendable {
         )
     }
 
+    // MARK: - Direct Single-Frame Snapshot (No Route Manifest Required)
+
+    public func snapshot(
+        platform: LivePlatform,
+        outputPath: String,
+        theme: LiveTheme? = nil,
+        waylandDisplay: String? = nil,
+        host: String? = nil,
+        device: String? = nil
+    ) throws -> LiveCaptureReceipt {
+        let adapter = try self.adapter(for: platform)
+        let (baseSession, _) = try effectiveSession(for: platform, host: host, device: device)
+        var meta = baseSession.metadata
+        if let theme {
+            meta["theme"] = theme.rawValue
+        }
+        if platform == .linux {
+            meta["headlessWayland"] = "1"
+            if let waylandDisplay, !waylandDisplay.isEmpty {
+                meta["waylandDisplay"] = waylandDisplay
+            }
+        }
+        let captureSession = LiveSession(
+            sessionId: baseSession.sessionId,
+            platform: baseSession.platform,
+            device: baseSession.device,
+            posture: baseSession.posture,
+            host: baseSession.host,
+            status: baseSession.status,
+            startedAt: baseSession.startedAt,
+            metadata: meta
+        )
+        return try adapter.capture(outputPath: outputPath, session: captureSession)
+    }
+
     // MARK: - Declarative Flow Execution
 
     public func runFlow(

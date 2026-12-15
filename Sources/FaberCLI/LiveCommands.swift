@@ -64,6 +64,15 @@ enum LiveSubcommand: Equatable, Sendable {
         host: String?,
         json: Bool
     )
+    case snapshot(
+        platform: LivePlatform,
+        outputPath: String,
+        theme: LiveTheme?,
+        waylandDisplay: String?,
+        device: String?,
+        host: String?,
+        json: Bool
+    )
     case flow(
         flowId: String,
         repoPath: String,
@@ -206,6 +215,26 @@ enum LiveCommands {
             return CLIOutput(
                 stdout: report.ok ? lines.joined(separator: "\n") + "\n" : "",
                 stderr: report.ok ? "" : lines.joined(separator: "\n") + "\n",
+                exitCode: exitCode
+            )
+
+        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let json):
+            let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
+            let receipt = try manager.snapshot(
+                platform: platform,
+                outputPath: outURL.path,
+                theme: theme,
+                waylandDisplay: waylandDisplay,
+                host: host,
+                device: device
+            )
+            let exitCode: Int32 = receipt.ok ? 0 : 1
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: exitCode)
+            }
+            return CLIOutput(
+                stdout: "LIVE SNAPSHOT \(receipt.ok ? "PASS" : "FAIL"): [\(receipt.platform.rawValue)] -> \(receipt.outputPath) (\(receipt.bytes) bytes)\n",
+                stderr: "",
                 exitCode: exitCode
             )
 

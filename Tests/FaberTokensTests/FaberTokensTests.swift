@@ -230,8 +230,8 @@ struct FaberTokensTests {
         #expect(codes.contains("GEO-CONCENTRIC-MISMATCH"))
     }
 
-    @Test("TokenEmitter emits all 6 deterministic DS files with matching SHA-256 provenance locks")
-    func emitsAllSixDeterministicEcosystems() throws {
+    @Test("TokenEmitter emits all 7 deterministic DS files with matching SHA-256 provenance locks")
+    func emitsAllSevenDeterministicEcosystems() throws {
         let doc = try DTCGDocument(jsonString: Self.sampleDTCGJSON)
         let resolved = try doc.resolve()
         let emitter = TokenEmitter()
@@ -240,7 +240,7 @@ struct FaberTokensTests {
         #expect(expectedSourceHash.count == 64)
 
         let firstRun = emitter.emitAll(tokens: resolved)
-        #expect(firstRun.count == 6)
+        #expect(firstRun.count == 7)
 
         for eco in TokenEcosystem.allCases {
             let artifact = try #require(firstRun[eco])
@@ -254,8 +254,24 @@ struct FaberTokensTests {
         #expect(firstRun[.swift]?.content.contains("public enum DS: Sendable") == true)
         #expect(firstRun[.css]?.content.contains(":root {") == true)
         #expect(firstRun[.kotlin]?.content.contains("object DSTokens") == true)
-        #expect(firstRun[.xaml]?.content.contains("<ResourceDictionary") == true)
+        let xaml = try #require(firstRun[.xaml]?.content)
+        #expect(xaml.contains("<ResourceDictionary"))
+        #expect(xaml.contains("<ResourceDictionary.ThemeDictionaries>"))
+        #expect(xaml.contains("<ResourceDictionary x:Key=\"Light\">"))
+        #expect(xaml.contains("<ResourceDictionary x:Key=\"Dark\">"))
+        #expect(xaml.contains("<ResourceDictionary x:Key=\"HighContrast\">"))
+        #expect(xaml.contains("<SolidColorBrush x:Key=\"DSColorTextPrimaryBrush\""))
+        #expect(xaml.contains("<CornerRadius x:Key=\"DSRadiusOuter\">"))
+        #expect(xaml.contains("<Thickness x:Key=\"DSSpaceMdThickness\">"))
+        #expect(xaml.contains("<FontFamily x:Key=\"DSTypographyBodyFontFamily\">"))
         #expect(firstRun[.rust]?.content.contains("pub const PROVENANCE_SHA256") == true)
+        let gtkCSS = try #require(firstRun[.gtkcss]?.content)
+        #expect(gtkCSS.contains("@define-color ds_color_text_primary #111318;"))
+        #expect(gtkCSS.contains("@define-color ds_color_text_primary_dark "))
+        #expect(gtkCSS.contains("--ds-color-text-primary: @ds_color_text_primary;"))
+        #expect(gtkCSS.contains("--ds-space-md: 12px;"))
+        #expect(gtkCSS.contains("--ds-radius-outer: 20px;"))
+        #expect(gtkCSS.contains("@media (prefers-color-scheme: dark)"))
         #expect(firstRun[.arkts]?.content.contains("export const DSColors") == true)
 
         // Determinism check: 20 consecutive runs produce byte-identical outputs and SHA-256 digests
@@ -266,5 +282,36 @@ struct FaberTokensTests {
                 #expect(nextRun[eco]?.sha256 == firstRun[eco]?.sha256)
             }
         }
+    }
+
+    @Test("WinUI 3 XAML and GTK4 CSS honor explicit dark and highContrast $extensions overrides")
+    func themeExtensionsOverrideXAMLAndGTKCSS() throws {
+        let themedJSON = """
+        {
+          "color": {
+            "$type": "color",
+            "surface": {
+              "canvas": {
+                "$value": "#FAFAFC",
+                "$extensions": {
+                  "com.faber.dark": "#1E1E22",
+                  "com.faber.highContrast": "#000000"
+                }
+              }
+            }
+          }
+        }
+        """
+        let resolved = try DTCGDocument(jsonString: themedJSON).resolve()
+        let emitter = TokenEmitter()
+
+        let xaml = emitter.emit(tokens: resolved, ecosystem: .xaml).content
+        #expect(xaml.contains("#FFFAFAFC"))
+        #expect(xaml.contains("#FF1E1E22"))
+        #expect(xaml.contains("#FF000000"))
+
+        let gtkCSS = emitter.emit(tokens: resolved, ecosystem: .gtkcss).content
+        #expect(gtkCSS.contains("@define-color ds_color_surface_canvas #FAFAFC;"))
+        #expect(gtkCSS.contains("@define-color ds_color_surface_canvas_dark #1E1E22;"))
     }
 }

@@ -124,17 +124,71 @@ def analyze_rust(path: Path, source: str) -> List[Finding]:
                     )
                 )
 
-    # TOK-002: Raw hex colors in embedded CSS/strings
-    for m in re.finditer(r'"[^"]*(#[0-9a-fA-F]{6,8})[^"]*"', code):
+    # SDK-001: Require AdwApplicationWindow instead of raw gtk4::ApplicationWindow
+    for m in re.finditer(r"\bgtk4::ApplicationWindow::(?:new|builder)\s*\(", code):
+        line_no = line_at_offset(code, m.start())
+        if not has_allow_comment(raw_lines, line_no, "raw-gtk-window"):
+            findings.append(
+                make_finding(
+                    "SDK-001",
+                    f"Use adw::ApplicationWindow + adw::HeaderBar instead of raw '{m.group(0)}' on Linux (Libadwaita HIG).",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
+
+    # SDK-001: Forbid fake macOS traffic light widgets/identifiers on Linux
+    for m in re.finditer(r"\btraffic_lights?\b|\"[^\"]*traffic[-_ ]?light[^\"]*\"", code, re.IGNORECASE):
+        line_no = line_at_offset(code, m.start())
         findings.append(
             make_finding(
-                "TOK-002",
-                f"Raw hex color '{m.group(1)}' forbidden in Rust GTK4 UI; use Libadwaita named colors or ds_tokens.",
+                "SDK-001",
+                "Fake macOS traffic lights are forbidden on Linux GTK4/Libadwaita (use native AdwHeaderBar window buttons).",
                 path=file_str,
-                line=line_at_offset(code, m.start()),
+                line=line_no,
                 snippet=m.group(0)[:100],
             )
         )
+
+    # SDK-004: WebKitGTK is sidecar-only; forbid binding WebView directly as ApplicationWindow root content
+    if re.search(r"\b(?:webkit6::)?WebView::(?:new|builder)\b", code):
+        for m in re.finditer(r"ApplicationWindow::builder\s*\([^;]*\.(?:content|child)\s*\(\s*&?\s*[A-Za-z0-9_]*web_?view[A-Za-z0-9_]*\s*\)", code, re.IGNORECASE | re.DOTALL):
+            line_no = line_at_offset(code, m.start())
+            if not has_allow_comment(raw_lines, line_no, "sidecar-webview"):
+                findings.append(
+                    make_finding(
+                        "SDK-004",
+                        "WebKitGTK WebView is sidecar-only and forbidden as the root ApplicationWindow shell (Decision #197).",
+                        path=file_str,
+                        line=line_no,
+                        snippet=m.group(0)[:100],
+                    )
+                )
+
+    # TOK-002: Raw hex colors in embedded CSS/strings
+    for m in re.finditer(r'"[^"]*(#[0-9a-fA-F]{6,8})[^"]*"', code):
+        hex_upper = m.group(1).upper()
+        if hex_upper in {"#FF5F56", "#FFBD2E", "#27C93F"}:
+            findings.append(
+                make_finding(
+                    "SDK-001",
+                    f"Fake macOS traffic light color '{m.group(1)}' forbidden in Linux GTK4/Libadwaita UI.",
+                    path=file_str,
+                    line=line_at_offset(code, m.start()),
+                    snippet=m.group(0)[:100],
+                )
+            )
+        else:
+            findings.append(
+                make_finding(
+                    "TOK-002",
+                    f"Raw hex color '{m.group(1)}' forbidden in Rust GTK4 UI; use Libadwaita named colors or ds_tokens.",
+                    path=file_str,
+                    line=line_at_offset(code, m.start()),
+                    snippet=m.group(0)[:100],
+                )
+            )
 
     # TOK-003: Stray GTK4 Separator
     for m in re.finditer(r"\b(?:gtk4::)?Separator::(?:new|builder)\s*\(", code):

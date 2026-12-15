@@ -20,6 +20,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from conformance.analyzers import (  # type: ignore[import-not-found]
         analyze_arkts,
+        analyze_csharp,
         analyze_css,
         analyze_kotlin,
         analyze_rust,
@@ -33,6 +34,7 @@ if __package__ in (None, ""):
 else:
     from .analyzers import (
         analyze_arkts,
+        analyze_csharp,
         analyze_css,
         analyze_kotlin,
         analyze_rust,
@@ -68,6 +70,7 @@ EXTENSION_ANALYZERS = {
     ".kt": analyze_kotlin,
     ".ets": analyze_arkts,
     ".xaml": analyze_xaml,
+    ".cs": analyze_csharp,
     ".rs": analyze_rust,
 }
 
@@ -128,6 +131,39 @@ def _check_repo_level_guards(root: Path) -> List[Finding]:
                                 f"Forbidden non-native desktop wrapper dependency '{forbidden}' in package.json.",
                                 path=str(p),
                                 snippet=forbidden,
+                            )
+                        )
+            except Exception:
+                pass
+        elif p.name == "Cargo.toml":
+            try:
+                cargo_text = p.read_text(encoding="utf-8")
+                for forbidden in ("tauri", "tauri-build", "wry"):
+                    if any(
+                        line.strip().startswith(f"{forbidden} ") or line.strip().startswith(f"{forbidden}=")
+                        for line in cargo_text.splitlines()
+                    ):
+                        findings.append(
+                            make_finding(
+                                "SDK-004",
+                                f"Forbidden Tauri/WebView-shell Rust crate '{forbidden}' in Cargo.toml (Decision #197: pure GTK4/Libadwaita only).",
+                                path=str(p),
+                                snippet=forbidden,
+                            )
+                        )
+            except Exception:
+                pass
+        elif p.suffix.lower() == ".csproj":
+            try:
+                csproj_text = p.read_text(encoding="utf-8")
+                for legacy_tag in ("<UseWPF>true</UseWPF>", "<UseWindowsForms>true</UseWindowsForms>"):
+                    if legacy_tag in csproj_text:
+                        findings.append(
+                            make_finding(
+                                "SDK-004",
+                                f"Forbidden legacy Windows UI framework '{legacy_tag}' in {p.name}; use pure WinUI 3 (<UseWinUI>true</UseWinUI>).",
+                                path=str(p),
+                                snippet=legacy_tag,
                             )
                         )
             except Exception:

@@ -108,6 +108,8 @@ public struct TokenEmitter: Sendable {
             content = emitXAML(tokens: tokens, sourceHash: sourceHash)
         case .rust:
             content = emitRust(tokens: tokens, sourceHash: sourceHash)
+        case .gtkcss:
+            content = emitGTKCSS(tokens: tokens, sourceHash: sourceHash)
         case .arkts:
             content = emitArkTS(tokens: tokens, sourceHash: sourceHash)
         }
@@ -278,7 +280,47 @@ public struct TokenEmitter: Sendable {
             "    xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"",
             "    xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">",
             "    <x:String x:Key=\"DSProvenanceSHA256\">\(sourceHash)</x:String>",
+            "",
+            "    <ResourceDictionary.ThemeDictionaries>",
         ]
+
+        let colorTokens: [(token: ResolvedToken, color: SRGBColor)] = tokens.tokens.compactMap { token in
+            if case .color(let c) = token.value { return (token, c) }
+            return nil
+        }
+
+        // Light ThemeDictionary
+        lines.append("        <ResourceDictionary x:Key=\"Light\">")
+        for (token, baseColor) in colorTokens {
+            let key = "DS\(Self.pascalCaseIdentifier(token.path))"
+            let light = Self.resolveThemeColor(token: token, base: baseColor, theme: .light)
+            lines.append("            <Color x:Key=\"\(key)Color\">\(light.xamlHexString)</Color>")
+            lines.append("            <SolidColorBrush x:Key=\"\(key)Brush\" Color=\"{StaticResource \(key)Color}\" />")
+        }
+        lines.append("        </ResourceDictionary>")
+
+        // Dark ThemeDictionary
+        lines.append("        <ResourceDictionary x:Key=\"Dark\">")
+        for (token, baseColor) in colorTokens {
+            let key = "DS\(Self.pascalCaseIdentifier(token.path))"
+            let dark = Self.resolveThemeColor(token: token, base: baseColor, theme: .dark)
+            lines.append("            <Color x:Key=\"\(key)Color\">\(dark.xamlHexString)</Color>")
+            lines.append("            <SolidColorBrush x:Key=\"\(key)Brush\" Color=\"{StaticResource \(key)Color}\" />")
+        }
+        lines.append("        </ResourceDictionary>")
+
+        // HighContrast ThemeDictionary
+        lines.append("        <ResourceDictionary x:Key=\"HighContrast\">")
+        for (token, baseColor) in colorTokens {
+            let key = "DS\(Self.pascalCaseIdentifier(token.path))"
+            let hc = Self.resolveThemeColor(token: token, base: baseColor, theme: .highContrast)
+            lines.append("            <Color x:Key=\"\(key)Color\">\(hc.xamlHexString)</Color>")
+            lines.append("            <SolidColorBrush x:Key=\"\(key)Brush\" Color=\"{StaticResource \(key)Color}\" />")
+        }
+        lines.append("        </ResourceDictionary>")
+        lines.append("    </ResourceDictionary.ThemeDictionaries>")
+        lines.append("")
+
         for token in tokens.tokens {
             let key = "DS\(Self.pascalCaseIdentifier(token.path))"
             switch token.value {
@@ -286,14 +328,23 @@ public struct TokenEmitter: Sendable {
                 lines.append("    <Color x:Key=\"\(key)\">\(c.xamlHexString)</Color>")
             case .dimension(let d):
                 let num = TokenLockHash.formatNumber(d.logicalPoints)
-                if token.path.lowercased().contains("radius") {
+                let lower = token.path.lowercased()
+                if lower.contains("radius") {
                     lines.append("    <CornerRadius x:Key=\"\(key)\">\(num)</CornerRadius>")
                 } else {
                     lines.append("    <x:Double x:Key=\"\(key)\">\(num)</x:Double>")
+                    if lower.contains("space") || lower.contains("padding") || lower.contains("margin") {
+                        lines.append("    <Thickness x:Key=\"\(key)Thickness\">\(num)</Thickness>")
+                    }
                 }
             case .typography(let t):
                 lines.append("    <x:Double x:Key=\"\(key)Size\">\(TokenLockHash.formatNumber(t.fontSize.logicalPoints))</x:Double>")
                 lines.append("    <x:Double x:Key=\"\(key)LineHeight\">\(TokenLockHash.formatNumber(t.lineHeight))</x:Double>")
+                lines.append("    <x:Int32 x:Key=\"\(key)Weight\">\(t.fontWeight)</x:Int32>")
+                if !t.fontFamily.isEmpty {
+                    let families = Self.escapeXMLAttribute(t.fontFamily.joined(separator: ", "))
+                    lines.append("    <FontFamily x:Key=\"\(key)FontFamily\">\(families)</FontFamily>")
+                }
             default:
                 break
             }
@@ -341,6 +392,84 @@ public struct TokenEmitter: Sendable {
             }
         }
         lines.append("}")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    // MARK: - 5b. Linux GTK4 / Libadwaita CSS (`gtk-tokens.css`)
+
+    private func emitGTKCSS(tokens: ResolvedTokenSet, sourceHash: String) -> String {
+        var lines: [String] = [
+            "/* Generated by FaberTokens — DO NOT EDIT MANUALLY. */",
+            "/* provenance-sha256: \(sourceHash) */",
+            "/* GTK4 / Libadwaita semantic color definitions and custom properties */",
+            "",
+        ]
+
+        let colorTokens: [(token: ResolvedToken, color: SRGBColor)] = tokens.tokens.compactMap { token in
+            if case .color(let c) = token.value { return (token, c) }
+            return nil
+        }
+
+        for (token, baseColor) in colorTokens {
+            let gtkName = "ds_\(Self.snakeCaseIdentifier(token.path))"
+            let light = Self.resolveThemeColor(token: token, base: baseColor, theme: .light)
+            let dark = Self.resolveThemeColor(token: token, base: baseColor, theme: .dark)
+            lines.append("@define-color \(gtkName) \(light.hexString);")
+            lines.append("@define-color \(gtkName)_dark \(dark.hexString);")
+        }
+
+        if !colorTokens.isEmpty {
+            lines.append("")
+        }
+
+        lines.append(":root {")
+        lines.append("  --ds-provenance-sha256: \"\(sourceHash)\";")
+        for token in tokens.tokens {
+            let varName = "--ds-\(Self.kebabCaseIdentifier(token.path))"
+            switch token.value {
+            case .color:
+                let gtkName = "ds_\(Self.snakeCaseIdentifier(token.path))"
+                lines.append("  \(varName): @\(gtkName);")
+            case .dimension(let d):
+                let cssUnit = Self.cssUnit(for: d.unit)
+                lines.append("  \(varName): \(TokenLockHash.formatNumber(d.value))\(cssUnit);")
+            case .fontFamily(let f):
+                lines.append("  \(varName): \(f.map { "\"\($0)\"" }.joined(separator: ", "));")
+            case .fontWeight(let w):
+                lines.append("  \(varName): \(w);")
+            case .durationMs(let ms):
+                lines.append("  \(varName): \(TokenLockHash.formatNumber(ms))ms;")
+            case .cubicBezier(let b):
+                lines.append("  \(varName): cubic-bezier(\(b.map(TokenLockHash.formatNumber).joined(separator: ", ")));")
+            case .number(let n):
+                lines.append("  \(varName): \(TokenLockHash.formatNumber(n));")
+            case .typography(let t):
+                let cssUnit = Self.cssUnit(for: t.fontSize.unit)
+                lines.append("  \(varName)-size: \(TokenLockHash.formatNumber(t.fontSize.value))\(cssUnit);")
+                lines.append("  \(varName)-weight: \(t.fontWeight);")
+                lines.append("  \(varName)-line-height: \(TokenLockHash.formatNumber(t.lineHeight));")
+                if !t.fontFamily.isEmpty {
+                    lines.append("  \(varName)-family: \(t.fontFamily.map { "\"\($0)\"" }.joined(separator: ", "));")
+                }
+            case .string(let s):
+                lines.append("  \(varName): \"\(s)\";")
+            }
+        }
+        lines.append("}")
+
+        if !colorTokens.isEmpty {
+            lines.append("")
+            lines.append("@media (prefers-color-scheme: dark) {")
+            lines.append("  :root {")
+            for (token, _) in colorTokens {
+                let varName = "--ds-\(Self.kebabCaseIdentifier(token.path))"
+                let gtkName = "ds_\(Self.snakeCaseIdentifier(token.path))"
+                lines.append("    \(varName): @\(gtkName)_dark;")
+            }
+            lines.append("  }")
+            lines.append("}")
+        }
+
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -416,6 +545,75 @@ public struct TokenEmitter: Sendable {
 
     private static func kebabCaseIdentifier(_ path: String) -> String {
         tokenSegments(path).map { $0.lowercased() }.joined(separator: "-")
+    }
+
+    private static func snakeCaseIdentifier(_ path: String) -> String {
+        let raw = tokenSegments(path).map { $0.lowercased() }.joined(separator: "_")
+        if raw.first?.isNumber == true {
+            return "t_\(raw)"
+        }
+        return raw.isEmpty ? "token" : raw
+    }
+
+    private enum ThemeMode {
+        case light
+        case dark
+        case highContrast
+    }
+
+    private static func resolveThemeColor(token: ResolvedToken, base: SRGBColor, theme: ThemeMode) -> SRGBColor {
+        let ext = token.extensions
+        switch theme {
+        case .light:
+            if let hex = ext["com.faber.light"] ?? ext["modes.light"], let parsed = SRGBColor(hex: hex) {
+                return parsed
+            }
+            return base
+        case .dark:
+            if let hex = ext["com.faber.dark"] ?? ext["modes.dark"], let parsed = SRGBColor(hex: hex) {
+                return parsed
+            }
+            let lower = token.path.lowercased()
+            let lum = base.wcagRelativeLuminance
+            if lower.contains("accent") || lower.contains("brand") || lower.contains("cobalt") || lower.contains("primary") && !lower.contains("text") && !lower.contains("surface") && !lower.contains("bg") {
+                // Lift dark accent colors for dark-mode legibility while preserving hue
+                let lift = lum < 0.35 ? 0.35 : 0.12
+                return SRGBColor(
+                    r: base.r + (1.0 - base.r) * lift,
+                    g: base.g + (1.0 - base.g) * lift,
+                    b: base.b + (1.0 - base.b) * lift,
+                    a: base.a
+                )
+            }
+            if lum > 0.5 {
+                // Light surface/background -> Fluent/Adwaita dark neutral
+                let darkLevel = max(0.11, min(0.22, (1.0 - lum) * 0.4 + 0.12))
+                return SRGBColor(r: darkLevel, g: darkLevel, b: min(1.0, darkLevel + 0.01), a: base.a)
+            } else {
+                // Dark ink/text -> crisp light ink
+                let lightLevel = max(0.84, min(0.96, 1.0 - lum * 0.8))
+                return SRGBColor(r: lightLevel, g: lightLevel, b: lightLevel, a: base.a)
+            }
+        case .highContrast:
+            if let hex = ext["com.faber.highContrast"] ?? ext["modes.highContrast"], let parsed = SRGBColor(hex: hex) {
+                return parsed
+            }
+            let lower = token.path.lowercased()
+            if lower.contains("accent") || lower.contains("brand") || lower.contains("link") {
+                return SRGBColor(r: 0.102, g: 0.922, b: 1.0, a: base.a) // #1AEBFF Fluent HC Hyperlink/Accent
+            }
+            return base.wcagRelativeLuminance > 0.5
+                ? SRGBColor(r: 0.0, g: 0.0, b: 0.0, a: base.a)
+                : SRGBColor(r: 1.0, g: 1.0, b: 1.0, a: base.a)
+        }
+    }
+
+    private static func escapeXMLAttribute(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
     private static func screamingSnakeIdentifier(_ path: String) -> String {

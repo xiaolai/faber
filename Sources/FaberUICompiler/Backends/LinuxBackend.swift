@@ -53,7 +53,8 @@ public struct LinuxBackend: SpikeEmitter, Sendable {
             document: document,
             tokens: tokens,
             rawTokensJSON: rawTokensJSON,
-            extraFiles: extraFiles
+            extraFiles: extraFiles,
+            secondaryTokenEcosystems: [.gtkcss]
         )
         return .emitted(spike)
     }
@@ -215,6 +216,16 @@ public struct LinuxBackend: SpikeEmitter, Sendable {
         use adw::prelude::*;
 
         pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
+            let css_provider = gtk4::CssProvider::new();
+            css_provider.load_from_string(include_str!("../Generated/gtk-tokens.css"));
+            if let Some(display) = gtk4::gdk::Display::default() {
+                gtk4::style_context_add_provider_for_display(
+                    &display,
+                    &css_provider,
+                    gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+            }
+
             let header_bar = adw::HeaderBar::new();
         \(headerButtons)
 
@@ -236,6 +247,7 @@ public struct LinuxBackend: SpikeEmitter, Sendable {
                 .margin_bottom(\(spaceMd) as i32)
                 .margin_start(\(spaceMd) as i32)
                 .margin_end(\(spaceMd) as i32)
+                .css_classes(vec!["card".to_string()])
                 .build();
 
             let title_label = gtk4::Label::builder()
@@ -316,6 +328,7 @@ public struct LinuxBackend: SpikeEmitter, Sendable {
         test -f "faber.ui.json"
         test -f "faber.lock.json"
         test -f "Generated/ds_tokens.rs"
+        test -f "Generated/gtk-tokens.css"
         test -f "Cargo.toml"
         test -f "App/main.rs"
         test -f "App/window.rs"

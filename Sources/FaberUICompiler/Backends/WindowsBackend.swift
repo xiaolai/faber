@@ -75,7 +75,7 @@ public struct WindowsBackend: SpikeEmitter, Sendable {
             <Nullable>enable</Nullable>
           </PropertyGroup>
           <ItemGroup>
-            <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250401001" />
+            <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.250907003" />
           </ItemGroup>
         </Project>
         """ + "\n"
@@ -226,7 +226,20 @@ public struct WindowsBackend: SpikeEmitter, Sendable {
             <Window.SystemBackdrop>
                 <MicaBackdrop />
             </Window.SystemBackdrop>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TitleBar
+                    x:Name="AppTitleBar"
+                    Grid.Row="0"
+                    Title="\(escapeXML(document.app.name))"
+                    Subtitle="\(escapeXML(document.app.subtitle))" />
+                <Grid Grid.Row="1">
         \(bodyXAML)
+                </Grid>
+            </Grid>
         </Window>
         """ + "\n"
     }
@@ -245,6 +258,7 @@ public struct WindowsBackend: SpikeEmitter, Sendable {
             {
                 this.InitializeComponent();
                 this.ExtendsContentIntoTitleBar = true;
+                this.SetTitleBar(this.AppTitleBar);
             }
         }
         """ + "\n"

@@ -52,6 +52,7 @@ GENERATED_DS_NAMES = frozenset({
     "DSTokens.kt",
     "DSResources.xaml",
     "ds_tokens.rs",
+    "gtk-tokens.css",
     "DSTokens.ets",
 })
 

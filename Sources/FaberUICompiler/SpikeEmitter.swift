@@ -147,27 +147,44 @@ public enum CanonicalSpikeBuilder {
         document: FaberUIDocument,
         tokens: ResolvedTokenSet,
         rawTokensJSON: String,
-        extraFiles: [SpikeFile]
+        extraFiles: [SpikeFile],
+        secondaryTokenEcosystems: [TokenEcosystem] = []
     ) throws -> EmittedSpike {
         let scopedDoc = try document.scoped(to: platform)
         let uiIRJSON = try scopedDoc.canonicalJSONString()
         let normalizedTokensJSON = rawTokensJSON.hasSuffix("\n") ? rawTokensJSON : rawTokensJSON + "\n"
 
+        let emitter = TokenEmitter()
         let ecosystem = platform.primaryTokenEcosystem
-        let dsArtifact = TokenEmitter().emit(tokens: tokens, ecosystem: ecosystem)
+        let dsArtifact = emitter.emit(tokens: tokens, ecosystem: ecosystem)
         let generatedRelPath = "Generated/\(dsArtifact.fileName)"
+
+        var lockedGenerated: [String: LockedGeneratedFile] = [
+            generatedRelPath: LockedGeneratedFile(
+                sha256: dsArtifact.sha256,
+                ecosystem: ecosystem.rawValue
+            ),
+        ]
+        var generatedSpikeFiles: [SpikeFile] = [
+            SpikeFile(relativePath: generatedRelPath, content: dsArtifact.content),
+        ]
+
+        for extraEco in secondaryTokenEcosystems where extraEco != ecosystem {
+            let extraArtifact = emitter.emit(tokens: tokens, ecosystem: extraEco)
+            let relPath = "Generated/\(extraArtifact.fileName)"
+            lockedGenerated[relPath] = LockedGeneratedFile(
+                sha256: extraArtifact.sha256,
+                ecosystem: extraEco.rawValue
+            )
+            generatedSpikeFiles.append(SpikeFile(relativePath: relPath, content: extraArtifact.content))
+        }
 
         let lockfile = FaberLockfile(
             platform: platform,
             archetype: document.archetype,
             tokensSHA256: TokenLockHash.sha256Hex(of: normalizedTokensJSON),
             uiIRSHA256: TokenLockHash.sha256Hex(of: uiIRJSON),
-            generated: [
-                generatedRelPath: LockedGeneratedFile(
-                    sha256: dsArtifact.sha256,
-                    ecosystem: ecosystem.rawValue
-                ),
-            ]
+            generated: lockedGenerated
         )
         let lockfileJSON = try lockfile.canonicalJSONString()
 
@@ -175,8 +192,8 @@ public enum CanonicalSpikeBuilder {
             SpikeFile(relativePath: "tokens.json", content: normalizedTokensJSON),
             SpikeFile(relativePath: "faber.ui.json", content: uiIRJSON),
             SpikeFile(relativePath: "faber.lock.json", content: lockfileJSON),
-            SpikeFile(relativePath: generatedRelPath, content: dsArtifact.content),
         ]
+        allFiles.append(contentsOf: generatedSpikeFiles)
         allFiles.append(contentsOf: extraFiles)
 
         return EmittedSpike(
