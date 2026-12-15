@@ -30,6 +30,8 @@ struct ValidationReceipt: Codable, Sendable {
     let appName: String?
     let assetCount: Int
     let issues: [String]
+    let warnings: [String]
+    let opticalCraft: OpticalCraftReport?
 }
 
 struct TargetBuildSummary: Codable, Sendable {
@@ -385,19 +387,27 @@ enum CLIRunner {
         let inputURL = URL(fileURLWithPath: inputPath).standardizedFileURL
         do {
             let loaded = try ProjectLoader.loadAndValidate(from: inputPath)
+            let craftReport = OpticalCraftAuditor.audit(project: loaded.project, assets: loaded.assets)
+            let warningMessages = craftReport.warnings.map { "[\($0.checkID.rawValue)] \($0.message)" }
             let receipt = ValidationReceipt(
                 valid: true,
                 input: loaded.inputURL.path,
                 kind: loaded.kind.rawValue,
                 appName: loaded.project.name,
                 assetCount: loaded.assets.count,
-                issues: []
+                issues: [],
+                warnings: warningMessages,
+                opticalCraft: craftReport
             )
             if json {
                 return CLIOutput(stdout: try encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
             }
+            var lines = ["VALID: \(loaded.inputURL.path) (\(loaded.kind.rawValue), \(loaded.assets.count) asset(s))"]
+            for warning in craftReport.warnings {
+                lines.append("  warning [\(warning.checkID.rawValue)]: \(warning.message)")
+            }
             return CLIOutput(
-                stdout: "VALID: \(loaded.inputURL.path) (\(loaded.kind.rawValue), \(loaded.assets.count) asset(s))\n",
+                stdout: lines.joined(separator: "\n") + "\n",
                 stderr: "",
                 exitCode: 0
             )
@@ -408,7 +418,9 @@ enum CLIRunner {
                 kind: nil,
                 appName: nil,
                 assetCount: 0,
-                issues: issues
+                issues: issues,
+                warnings: [],
+                opticalCraft: nil
             )
             if json {
                 return CLIOutput(stdout: try encodeJSON(receipt) + "\n", stderr: "", exitCode: 1)

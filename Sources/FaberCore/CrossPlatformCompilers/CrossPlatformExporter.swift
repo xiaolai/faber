@@ -101,6 +101,8 @@ public struct IconExportSource: @unchecked Sendable {
     public var foreground: CGImage
     /// Full-bleed opaque background artwork (`CGImageAlphaInfo.noneSkipLast`).
     public var background: CGImage
+    /// Optional Dark-mode full-bleed opaque background artwork for adaptive exports (e.g. `favicon.svg`).
+    public var darkBackground: CGImage?
     /// Foreground scale factor relative to the full canvas (`0.0...1.5`, default `0.78`).
     public var foregroundScale: Double
     /// Web manifest theme color (hex string, e.g. `"#0F172A"`).
@@ -117,6 +119,7 @@ public struct IconExportSource: @unchecked Sendable {
         appId: String,
         foreground: CGImage,
         background: CGImage,
+        darkBackground: CGImage? = nil,
         foregroundScale: Double = 0.78,
         themeColorHex: String = "#FFFFFF",
         backgroundColorHex: String = "#FFFFFF",
@@ -127,6 +130,7 @@ public struct IconExportSource: @unchecked Sendable {
         self.appId = appId
         self.foreground = foreground
         self.background = background
+        self.darkBackground = darkBackground
         self.foregroundScale = foregroundScale
         self.themeColorHex = themeColorHex
         self.backgroundColorHex = backgroundColorHex
@@ -165,18 +169,30 @@ public struct IconExportSource: @unchecked Sendable {
             }
         }
 
-        let resolvedBackground: CGImage
-        switch project.background {
-        case .solid(let color):
-            resolvedBackground = try MaterialPresets.generateSolidImage(color: color, canvasSize: canvasSize)
-        case .gradient(let spec):
-            resolvedBackground = try MaterialPresets.generateGradientImage(spec: spec, canvasSize: canvasSize)
-        case .proceduralMaterial(let preset):
-            resolvedBackground = try MaterialPresets.generateImage(preset: preset, canvasSize: canvasSize)
-        case .fullBleedImage(let assetPath):
-            let data = try loadAsset(assetPath)
-            let decoded = try LayerNormalizer.cgImage(from: data)
-            resolvedBackground = try LayerNormalizer.normalizeFullBleedBackground(cgImage: decoded, canvasSize: canvasSize)
+        let resolveBackground: (BackgroundSpec) throws -> CGImage = { style in
+            switch style {
+            case .solid(let color):
+                return try MaterialPresets.generateSolidImage(color: color, canvasSize: canvasSize)
+            case .gradient(let spec):
+                return try MaterialPresets.generateGradientImage(spec: spec, canvasSize: canvasSize)
+            case .proceduralMaterial(let preset):
+                return try MaterialPresets.generateImage(preset: preset, canvasSize: canvasSize)
+            case .fullBleedImage(let assetPath):
+                let data = try loadAsset(assetPath)
+                let decoded = try LayerNormalizer.cgImage(from: data)
+                return try LayerNormalizer.normalizeFullBleedBackground(cgImage: decoded, canvasSize: canvasSize)
+            }
+        }
+
+        let resolvedBackground = try resolveBackground(project.background)
+        let resolvedDarkBackground: CGImage?
+        if let darkStyle = project.appearanceBackgrounds[.dark] {
+            resolvedDarkBackground = try resolveBackground(darkStyle)
+        } else {
+            resolvedDarkBackground = try? MaterialPresets.generateSolidImage(
+                color: .obsidianBase,
+                canvasSize: canvasSize
+            )
         }
 
         let resolvedForeground = try CrossPlatformImageCodec.renderForegroundStack(
@@ -217,6 +233,7 @@ public struct IconExportSource: @unchecked Sendable {
             appId: derivedAppId,
             foreground: resolvedForeground,
             background: resolvedBackground,
+            darkBackground: resolvedDarkBackground,
             foregroundScale: 1.0,
             themeColorHex: bgHex,
             backgroundColorHex: bgHex,
@@ -236,6 +253,32 @@ public struct IconExportSource: @unchecked Sendable {
         )
     }
 
+    /// Produces a dark-mode flattened opaque square `CGImage` using `darkBackground` (or obsidian fallback).
+    public func darkFlattenedImage(size: Int) throws -> CGImage {
+        let darkBG: CGImage
+        if let existing = darkBackground {
+            darkBG = existing
+        } else {
+            darkBG = try MaterialPresets.generateSolidImage(color: .obsidianBase, canvasSize: max(size, 64))
+        }
+        return try CrossPlatformImageCodec.composite(
+            background: darkBG,
+            foreground: foreground,
+            size: size,
+            foregroundScale: foregroundScale,
+            opaque: true
+        )
+    }
+
+    /// Returns the tight ink-trimmed foreground `CGImage` and its `OpticalInkMeasurement`,
+    /// falling back to the untrimmed `foreground` if completely transparent.
+    public func trimmedForeground() -> (image: CGImage, measurement: OpticalInkMeasurement) {
+        if let trimmed = OpticalInkMetrics.trimmedImage(foreground) {
+            return trimmed
+        }
+        return (foreground, OpticalInkMetrics.measure(foreground))
+    }
+
     /// Renders a tray/status/symbolic `CGImage` at `size×size` using `trayIcon` (or `foreground` fallback)
     /// and `traySpec`.
     public func resolvedTrayImage(
@@ -248,6 +291,59 @@ public struct IconExportSource: @unchecked Sendable {
             spec: traySpec,
             size: size,
             tintColor: tintColor
+        )
+    }
+
+    /// Renders a tray/status/symbolic `CGImage` with an accent attention dot at the bottom-right corner.
+    public func resolvedAttentionTrayImage(
+        size: Int,
+        tintColor: SRGBColor = TrayIconRenderer.blackTint,
+        dotColor: SRGBColor = TrayIconRenderer.defaultAttentionDotColor
+    ) throws -> CGImage {
+        let base = trayIcon ?? foreground
+        return try TrayIconRenderer.renderAttentionTrayImage(
+            from: base,
+            spec: traySpec,
+            size: size,
+            tintColor: tintColor,
+            dotColor: dotColor
+        )
+    }
+
+    /// Renders a pure monochrome trimmed-ink silhouette (default `#FFFFFF` pure white) for OS
+    /// notification icons and badge overlays (`ic_stat_notify`, `BadgeLogo`, `ic_notification`).
+    public func resolvedMonochromeNotificationImage(
+        size: Int,
+        scale: Double = 0.84,
+        tintColor: SRGBColor = TrayIconRenderer.whiteTint
+    ) throws -> CGImage {
+        let base = trayIcon ?? foreground
+        var spec = traySpec
+        spec.renderingMode = .templateMonochrome
+        spec.opticalFit = .trimmedInk
+        spec.scale = min(max(scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
+        return try TrayIconRenderer.renderTrayImage(
+            from: base,
+            spec: spec,
+            size: size,
+            tintColor: tintColor
+        )
+    }
+
+    /// Renders a trimmed-ink transparent-canvas unplated icon (used for Windows `_altform-unplated`
+    /// and `_altform-lightunplated` taskbar icons) preserving full color while eliminating excess padding.
+    public func resolvedUnplatedImage(
+        size: Int,
+        scale: Double = 0.86
+    ) throws -> CGImage {
+        var spec = traySpec
+        spec.renderingMode = .fullColor
+        spec.opticalFit = .trimmedInk
+        spec.scale = min(max(scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
+        return try TrayIconRenderer.renderTrayImage(
+            from: foreground,
+            spec: spec,
+            size: size
         )
     }
 }

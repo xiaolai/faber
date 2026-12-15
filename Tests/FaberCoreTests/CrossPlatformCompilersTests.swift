@@ -7,7 +7,7 @@ import Testing
 struct CrossPlatformCompilersTests {
     // MARK: - Android Adaptive Icon Compiler
 
-    @Test("AndroidAdaptiveCompiler generates all 5 densities, safe-zone layers, monochrome silhouette, and valid XML")
+    @Test("AndroidAdaptiveCompiler generates all 5 densities, trimmed safe-zone layers, monochrome silhouette, ic_stat_notify, and valid XML")
     func androidAdaptiveEndToEnd() throws {
         let dir = try makeTempDirectory(prefix: "android")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -16,38 +16,43 @@ struct CrossPlatformCompilersTests {
         let report = try CrossPlatformExporter.export(target: .android, source: source, outputDirectory: dir)
 
         #expect(report.target == .android)
-        // 5 densities * 5 PNGs (incl. ic_launcher_round.png) + 2 XML descriptors = 27 files
-        #expect(report.generatedFiles.count == 27)
+        // 5 densities * (5 mipmap PNGs + 1 drawable ic_stat_notify.png) + 2 XML descriptors = 32 files
+        #expect(report.generatedFiles.count == 32)
         #expect(report.totalBytes > 0)
 
-        let expectedDensities: [(String, Int, Int)] = [
-            ("mdpi", 108, 48),
-            ("hdpi", 162, 72),
-            ("xhdpi", 216, 96),
-            ("xxhdpi", 324, 144),
-            ("xxxhdpi", 432, 192),
+        let expectedDensities: [(String, Int, Int, Int)] = [
+            ("mdpi", 108, 48, 24),
+            ("hdpi", 162, 72, 36),
+            ("xhdpi", 216, 96, 48),
+            ("xxhdpi", 324, 144, 72),
+            ("xxxhdpi", 432, 192, 96),
         ]
 
-        for (bucket, adaptivePx, legacyPx) in expectedDensities {
+        for (bucket, adaptivePx, legacyPx, notifyPx) in expectedDensities {
             let fgURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_foreground.png")
             let bgURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_background.png")
             let monoURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_monochrome.png")
             let legacyURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher.png")
             let roundURL = dir.appendingPathComponent("res/mipmap-\(bucket)/ic_launcher_round.png")
+            let notifyURL = dir.appendingPathComponent("res/drawable-\(bucket)/ic_stat_notify.png")
 
             try expectPNGDimensions(at: fgURL, width: adaptivePx, height: adaptivePx)
             try expectPNGDimensions(at: bgURL, width: adaptivePx, height: adaptivePx)
             try expectPNGDimensions(at: monoURL, width: adaptivePx, height: adaptivePx)
             try expectPNGDimensions(at: legacyURL, width: legacyPx, height: legacyPx)
             try expectPNGDimensions(at: roundURL, width: legacyPx, height: legacyPx)
+            try expectPNGDimensions(at: notifyURL, width: notifyPx, height: notifyPx)
         }
 
-        // Verify foreground has transparent corner (safe-zone inset) and opaque center
+        // Verify foreground has transparent corner (safe-zone inset), opaque center, and NO double-shrink
         let xxxFg = try decodePNG(at: dir.appendingPathComponent("res/mipmap-xxxhdpi/ic_launcher_foreground.png"))
         let fgCorner = try pixelRGBA(in: xxxFg, x: 2, y: 2)
         let fgCenter = try pixelRGBA(in: xxxFg, x: xxxFg.width / 2, y: xxxFg.height / 2)
         #expect(fgCorner.a == 0)
         #expect(fgCenter.a == 255)
+        let fgMetrics = OpticalInkMetrics.measure(xxxFg)
+        let fgInkRatio = Double(fgMetrics.inkBounds.width) / Double(xxxFg.width)
+        #expect(fgInkRatio >= 0.52 && fgInkRatio <= 0.61)
 
         // Verify background is full-bleed opaque at corners
         let xxxBg = try decodePNG(at: dir.appendingPathComponent("res/mipmap-xxxhdpi/ic_launcher_background.png"))
@@ -61,6 +66,14 @@ struct CrossPlatformCompilersTests {
         #expect(monoCorner.a == 0)
         #expect(monoCenter.a == 255)
         #expect(monoCenter.r == 0 && monoCenter.g == 0 && monoCenter.b == 0)
+
+        // Verify ic_stat_notify.png is a pure-white (#FFFFFF) alpha-only trimmed monochrome silhouette
+        let xxxNotify = try decodePNG(at: dir.appendingPathComponent("res/drawable-xxxhdpi/ic_stat_notify.png"))
+        let notifyCorner = try pixelRGBA(in: xxxNotify, x: 1, y: 1)
+        let notifyCenter = try pixelRGBA(in: xxxNotify, x: xxxNotify.width / 2, y: xxxNotify.height / 2)
+        #expect(notifyCorner.a == 0)
+        #expect(notifyCenter.a == 255)
+        #expect(notifyCenter.r == 255 && notifyCenter.g == 255 && notifyCenter.b == 255)
 
         // Verify both XML manifests parse validly and reference all three drawables
         for xmlName in ["ic_launcher.xml", "ic_launcher_round.xml"] {
@@ -80,7 +93,7 @@ struct CrossPlatformCompilersTests {
 
     // MARK: - Windows Icon Compiler
 
-    @Test("WindowsIconCompiler generates valid 7-frame app.ico and all MSIX/Fluent PNG assets")
+    @Test("WindowsIconCompiler generates valid 7-frame app.ico, dual-theme tray ICOs, unplated targetsizes, and BadgeLogo scales")
     func windowsIconEndToEnd() throws {
         let dir = try makeTempDirectory(prefix: "windows")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -89,8 +102,9 @@ struct CrossPlatformCompilersTests {
         let report = try CrossPlatformExporter.export(target: .windows, source: source, outputDirectory: dir)
 
         #expect(report.target == .windows)
-        // app.ico + tray.ico + 3 tray PNGs + 3 MSIX tiles + 5 targetsize PNGs = 13 files
-        #expect(report.generatedFiles.count == 13)
+        // app.ico + tray.ico + tray-light.ico + tray-dark.ico + 3 tray PNGs
+        // + 3 MSIX tiles + 5 plated + 5 unplated + 5 lightunplated + 5 BadgeLogo = 30 files
+        #expect(report.generatedFiles.count == 30)
 
         // Inspect app.ico binary format
         let icoData = try Data(contentsOf: dir.appendingPathComponent("app.ico"))
@@ -98,16 +112,22 @@ struct CrossPlatformCompilersTests {
         #expect(parsedFrames.map(\.width) == [16, 24, 32, 48, 64, 128, 256])
         #expect(parsedFrames.map(\.height) == [16, 24, 32, 48, 64, 128, 256])
 
-        // Inspect tray.ico binary format (16, 24, 32) + tray-{size}.png
-        let trayICOData = try Data(contentsOf: dir.appendingPathComponent("tray.ico"))
-        let trayFrames = try parseICO(trayICOData)
-        #expect(trayFrames.map(\.width) == [16, 24, 32])
-        #expect(trayFrames.map(\.height) == [16, 24, 32])
+        // Inspect tray.ico, tray-light.ico, and tray-dark.ico binary formats (16, 24, 32) + tray-{size}.png
+        for icoName in ["tray.ico", "tray-light.ico", "tray-dark.ico"] {
+            let trayICOData = try Data(contentsOf: dir.appendingPathComponent(icoName))
+            let trayFrames = try parseICO(trayICOData)
+            #expect(trayFrames.map(\.width) == [16, 24, 32])
+            #expect(trayFrames.map(\.height) == [16, 24, 32])
+        }
+        let lightTrayBytes = try Data(contentsOf: dir.appendingPathComponent("tray-light.ico"))
+        let darkTrayBytes = try Data(contentsOf: dir.appendingPathComponent("tray-dark.ico"))
+        #expect(lightTrayBytes != darkTrayBytes)
+
         for size in [16, 24, 32] {
             try expectPNGDimensions(at: dir.appendingPathComponent("tray-\(size).png"), width: size, height: size)
         }
 
-        // Verify MSIX & targetsize PNG dimensions
+        // Verify MSIX & plated/unplated targetsize PNG dimensions
         try expectPNGDimensions(at: dir.appendingPathComponent("Square44x44Logo.png"), width: 44, height: 44)
         try expectPNGDimensions(at: dir.appendingPathComponent("Square150x150Logo.png"), width: 150, height: 150)
         try expectPNGDimensions(at: dir.appendingPathComponent("StoreLogo.png"), width: 50, height: 50)
@@ -117,12 +137,31 @@ struct CrossPlatformCompilersTests {
                 width: size,
                 height: size
             )
+            let unplatedURL = dir.appendingPathComponent("Square44x44Logo.targetsize-\(size)_altform-unplated.png")
+            let lightUnplatedURL = dir.appendingPathComponent("Square44x44Logo.targetsize-\(size)_altform-lightunplated.png")
+            try expectPNGDimensions(at: unplatedURL, width: size, height: size)
+            try expectPNGDimensions(at: lightUnplatedURL, width: size, height: size)
         }
+
+        // Unplated targetsize must have transparent corner and opaque center
+        let unplated48 = try decodePNG(at: dir.appendingPathComponent("Square44x44Logo.targetsize-48_altform-unplated.png"))
+        #expect(try pixelRGBA(in: unplated48, x: 0, y: 0).a == 0)
+        #expect(try pixelRGBA(in: unplated48, x: 24, y: 24).a == 255)
+
+        // Verify BadgeLogo.scale-{100..400}.png pure-white monochrome silhouettes
+        for (scale, px) in [(100, 24), (125, 30), (150, 36), (200, 48), (400, 96)] {
+            let badgeURL = dir.appendingPathComponent("BadgeLogo.scale-\(scale).png")
+            try expectPNGDimensions(at: badgeURL, width: px, height: px)
+        }
+        let badge48 = try decodePNG(at: dir.appendingPathComponent("BadgeLogo.scale-200.png"))
+        #expect(try pixelRGBA(in: badge48, x: 0, y: 0).a == 0)
+        let badgeCenter = try pixelRGBA(in: badge48, x: 24, y: 24)
+        #expect(badgeCenter.a == 255 && badgeCenter.r == 255 && badgeCenter.g == 255 && badgeCenter.b == 255)
     }
 
     // MARK: - Linux Freedesktop Compiler
 
-    @Test("LinuxFreedesktopCompiler generates all 8 hicolor sizes and rejects path traversal appIds")
+    @Test("LinuxFreedesktopCompiler generates all 8 hicolor sizes, 16..44px symbolic & attention PNGs, and rejects path traversal appIds")
     func linuxFreedesktopEndToEnd() throws {
         let dir = try makeTempDirectory(prefix: "linux")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -131,25 +170,31 @@ struct CrossPlatformCompilersTests {
         let report = try CrossPlatformExporter.export(target: .linux, source: source, outputDirectory: dir)
 
         #expect(report.target == .linux)
-        // 8 app sizes + 22x22/44x44 status symbolic PNGs + scalable symbolic SVG = 11 files
-        #expect(report.generatedFiles.count == 11)
+        // 8 app sizes + 5 symbolic PNGs + 5 attention-symbolic PNGs + 1 scalable symbolic SVG = 19 files
+        #expect(report.generatedFiles.count == 19)
 
         for size in [16, 24, 32, 48, 64, 128, 256, 512] {
             let iconURL = dir.appendingPathComponent("hicolor/\(size)x\(size)/apps/com.lixiaolai.faber.png")
             try expectPNGDimensions(at: iconURL, width: size, height: size)
         }
 
-        // Verify symbolic status PNGs + scalable SVG
-        try expectPNGDimensions(
-            at: dir.appendingPathComponent("hicolor/22x22/status/com.lixiaolai.faber-symbolic.png"),
-            width: 22,
-            height: 22
-        )
-        try expectPNGDimensions(
-            at: dir.appendingPathComponent("hicolor/44x44/status/com.lixiaolai.faber-symbolic.png"),
-            width: 44,
-            height: 44
-        )
+        // Verify symbolic & attention-symbolic status PNGs across 16/22/24/32/44px + scalable SVG
+        for size in [16, 22, 24, 32, 44] {
+            try expectPNGDimensions(
+                at: dir.appendingPathComponent("hicolor/\(size)x\(size)/status/com.lixiaolai.faber-symbolic.png"),
+                width: size,
+                height: size
+            )
+            try expectPNGDimensions(
+                at: dir.appendingPathComponent("hicolor/\(size)x\(size)/status/com.lixiaolai.faber-attention-symbolic.png"),
+                width: size,
+                height: size
+            )
+        }
+        let attention44 = try decodePNG(at: dir.appendingPathComponent("hicolor/44x44/status/com.lixiaolai.faber-attention-symbolic.png"))
+        let dotPixel = try pixelRGBA(in: attention44, x: 36, y: 36)
+        #expect(dotPixel.a > 200 && dotPixel.r > 200 && dotPixel.g < 120)
+
         let symbolicSVGData = try Data(contentsOf: dir.appendingPathComponent("hicolor/scalable/status/com.lixiaolai.faber-symbolic.svg"))
         let symbolicSVG = try #require(String(data: symbolicSVGData, encoding: .utf8))
         #expect(symbolicSVG.contains("<svg"))
@@ -164,7 +209,7 @@ struct CrossPlatformCompilersTests {
 
     // MARK: - HarmonyOS NEXT Compiler
 
-    @Test("HarmonyOSCompiler generates 1024x1024 foreground/background PNGs and valid layered_image.json")
+    @Test("HarmonyOSCompiler generates 1024x1024 foreground/background PNGs, monochrome notification icons, and valid layered_image.json")
     func harmonyOSEndToEnd() throws {
         let dir = try makeTempDirectory(prefix: "harmony")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -173,17 +218,32 @@ struct CrossPlatformCompilersTests {
         let report = try CrossPlatformExporter.export(target: .harmony, source: source, outputDirectory: dir)
 
         #expect(report.target == .harmony)
-        #expect(report.generatedFiles == ["background.png", "foreground.png", "layered_image.json"])
+        #expect(report.generatedFiles == [
+            "background.png",
+            "foreground.png",
+            "ic_notification.png",
+            "ic_notification_24.png",
+            "ic_notification_48.png",
+            "layered_image.json",
+        ])
 
         let fgURL = dir.appendingPathComponent("foreground.png")
         let bgURL = dir.appendingPathComponent("background.png")
         try expectPNGDimensions(at: fgURL, width: 1024, height: 1024)
         try expectPNGDimensions(at: bgURL, width: 1024, height: 1024)
+        try expectPNGDimensions(at: dir.appendingPathComponent("ic_notification_24.png"), width: 24, height: 24)
+        try expectPNGDimensions(at: dir.appendingPathComponent("ic_notification_48.png"), width: 48, height: 48)
+        try expectPNGDimensions(at: dir.appendingPathComponent("ic_notification.png"), width: 72, height: 72)
 
         let fgImage = try decodePNG(at: fgURL)
         let bgImage = try decodePNG(at: bgURL)
         #expect(try pixelRGBA(in: fgImage, x: 4, y: 4).a == 0)
         #expect(try pixelRGBA(in: bgImage, x: 4, y: 4).a == 255)
+
+        let notify72 = try decodePNG(at: dir.appendingPathComponent("ic_notification.png"))
+        #expect(try pixelRGBA(in: notify72, x: 1, y: 1).a == 0)
+        let notifyCenter = try pixelRGBA(in: notify72, x: 36, y: 36)
+        #expect(notifyCenter.a == 255 && notifyCenter.r == 255 && notifyCenter.g == 255 && notifyCenter.b == 255)
 
         let jsonData = try Data(contentsOf: dir.appendingPathComponent("layered_image.json"))
         let decoded = try JSONDecoder().decode(HarmonyOSCompiler.LayeredImageManifest.self, from: jsonData)
@@ -193,7 +253,7 @@ struct CrossPlatformCompilersTests {
 
     // MARK: - Web / PWA Compiler
 
-    @Test("WebPWACompiler generates 3-frame favicon.ico, apple-touch-icon, PWA icons, maskable icon, and site.webmanifest")
+    @Test("WebPWACompiler generates crisp favicons, dark-mode adaptive favicon.svg, 192/512 maskable icons, and site.webmanifest")
     func webPWAEndToEnd() throws {
         let dir = try makeTempDirectory(prefix: "web")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -204,19 +264,26 @@ struct CrossPlatformCompilersTests {
         #expect(report.target == .web)
         #expect(report.generatedFiles == [
             "apple-touch-icon.png",
+            "favicon-16x16.png",
+            "favicon-32x32.png",
             "favicon.ico",
             "favicon.svg",
             "icon-192.png",
             "icon-512.png",
+            "icon-maskable-192.png",
             "icon-maskable-512.png",
             "site.webmanifest",
         ])
 
-        // favicon.svg must be valid SVG with 512x512 viewBox
+        // favicon.svg must be valid XML dark-mode adaptive SVG with 512x512 viewBox
         let faviconSVGData = try Data(contentsOf: dir.appendingPathComponent("favicon.svg"))
         let faviconSVG = try #require(String(data: faviconSVGData, encoding: .utf8))
         #expect(faviconSVG.contains("<svg"))
         #expect(faviconSVG.contains("viewBox=\"0 0 512 512\""))
+        #expect(faviconSVG.contains("@media (prefers-color-scheme: dark)"))
+        #expect(faviconSVG.contains("faber-light"))
+        #expect(faviconSVG.contains("faber-dark"))
+        #expect(XMLParser(data: faviconSVGData).parse() == true)
 
         // favicon.ico must have 3 frames: 16, 32, 48
         let faviconData = try Data(contentsOf: dir.appendingPathComponent("favicon.ico"))
@@ -225,18 +292,24 @@ struct CrossPlatformCompilersTests {
         #expect(faviconFrames.map(\.height) == [16, 32, 48])
 
         // Exact PNG dimensions
+        try expectPNGDimensions(at: dir.appendingPathComponent("favicon-16x16.png"), width: 16, height: 16)
+        try expectPNGDimensions(at: dir.appendingPathComponent("favicon-32x32.png"), width: 32, height: 32)
         try expectPNGDimensions(at: dir.appendingPathComponent("apple-touch-icon.png"), width: 180, height: 180)
         try expectPNGDimensions(at: dir.appendingPathComponent("icon-192.png"), width: 192, height: 192)
         try expectPNGDimensions(at: dir.appendingPathComponent("icon-512.png"), width: 512, height: 512)
+        try expectPNGDimensions(at: dir.appendingPathComponent("icon-maskable-192.png"), width: 192, height: 192)
         try expectPNGDimensions(at: dir.appendingPathComponent("icon-maskable-512.png"), width: 512, height: 512)
 
-        // Maskable icon corner must be opaque background (red=240, green=240, blue=240), center must be blue foreground
+        // Maskable icon corner must be opaque background (red=240, green=240, blue=240), center must be blue foreground,
+        // and trimmed foreground must NOT double-shrink (at x=130, 512*0.254 -> inside the 56% centered square!).
         let maskable = try decodePNG(at: dir.appendingPathComponent("icon-maskable-512.png"))
         let maskCorner = try pixelRGBA(in: maskable, x: 4, y: 4)
         let maskCenter = try pixelRGBA(in: maskable, x: 256, y: 256)
+        let maskMidEdge = try pixelRGBA(in: maskable, x: 130, y: 256)
         #expect(maskCorner.a == 255)
         #expect(maskCorner.r > 200 && maskCorner.g > 200 && maskCorner.b > 200)
         #expect(maskCenter.b > 200 && maskCenter.r < 60)
+        #expect(maskMidEdge.b > 200 && maskMidEdge.r < 60)
 
         // site.webmanifest JSON validation
         let manifestData = try Data(contentsOf: dir.appendingPathComponent("site.webmanifest"))
@@ -246,9 +319,10 @@ struct CrossPlatformCompilersTests {
         #expect(manifest.themeColor == "#111827")
         #expect(manifest.backgroundColor == "#F5F4EE")
         #expect(manifest.display == "standalone")
-        #expect(manifest.icons.count == 3)
+        #expect(manifest.icons.count == 4)
         #expect(manifest.icons.contains { $0.src == "icon-192.png" && $0.sizes == "192x192" && $0.purpose == "any" })
         #expect(manifest.icons.contains { $0.src == "icon-512.png" && $0.sizes == "512x512" && $0.purpose == "any" })
+        #expect(manifest.icons.contains { $0.src == "icon-maskable-192.png" && $0.sizes == "192x192" && $0.purpose == "maskable" })
         #expect(manifest.icons.contains { $0.src == "icon-maskable-512.png" && $0.sizes == "512x512" && $0.purpose == "maskable" })
     }
 

@@ -4,23 +4,27 @@ import Foundation
 /// Compiles an `IconExportSource` into a standard Android Adaptive Icon `res/` bundle.
 ///
 /// Generates:
-/// - `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_foreground.png` (108dp safe-zone scaled on transparent canvas)
+/// - `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_foreground.png` (108dp trimmed-ink safe-zone scaled on transparent canvas)
 /// - `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_background.png` (108dp full-bleed opaque)
-/// - `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_monochrome.png` (108dp alpha-tinted mono silhouette)
+/// - `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_monochrome.png` (108dp trimmed-ink alpha-tinted mono silhouette)
 /// - `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` (48dp flattened legacy launcher icon)
+/// - `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_round.png` (48dp circular legacy launcher icon)
+/// - `res/drawable-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_stat_notify.png` (24dp pure-white `#FFFFFF` monochrome status-bar notification silhouette)
 /// - `res/mipmap-anydpi-v26/ic_launcher.xml`
 /// - `res/mipmap-anydpi-v26/ic_launcher_round.xml`
 public enum AndroidAdaptiveCompiler {
-    /// Standard Android density buckets with exact 108dp adaptive and 48dp legacy pixel dimensions.
+    /// Standard Android density buckets with exact 108dp adaptive, 48dp legacy, and 24dp notification pixel dimensions.
     public struct DensitySpec: Equatable, Sendable {
         public let bucket: String
         public let adaptiveSize: Int
         public let legacySize: Int
+        public let notifySize: Int
 
-        public init(bucket: String, adaptiveSize: Int, legacySize: Int) {
+        public init(bucket: String, adaptiveSize: Int, legacySize: Int, notifySize: Int) {
             self.bucket = bucket
             self.adaptiveSize = adaptiveSize
             self.legacySize = legacySize
+            self.notifySize = notifySize
         }
     }
 
@@ -28,11 +32,11 @@ public enum AndroidAdaptiveCompiler {
     public static let adaptiveSafeZoneRatio: Double = 66.0 / 108.0
 
     public static let densities: [DensitySpec] = [
-        DensitySpec(bucket: "mdpi", adaptiveSize: 108, legacySize: 48),
-        DensitySpec(bucket: "hdpi", adaptiveSize: 162, legacySize: 72),
-        DensitySpec(bucket: "xhdpi", adaptiveSize: 216, legacySize: 96),
-        DensitySpec(bucket: "xxhdpi", adaptiveSize: 324, legacySize: 144),
-        DensitySpec(bucket: "xxxhdpi", adaptiveSize: 432, legacySize: 192),
+        DensitySpec(bucket: "mdpi", adaptiveSize: 108, legacySize: 48, notifySize: 24),
+        DensitySpec(bucket: "hdpi", adaptiveSize: 162, legacySize: 72, notifySize: 36),
+        DensitySpec(bucket: "xhdpi", adaptiveSize: 216, legacySize: 96, notifySize: 48),
+        DensitySpec(bucket: "xxhdpi", adaptiveSize: 324, legacySize: 144, notifySize: 72),
+        DensitySpec(bucket: "xxxhdpi", adaptiveSize: 432, legacySize: 192, notifySize: 96),
     ]
 
     public static func compile(
@@ -42,19 +46,25 @@ public enum AndroidAdaptiveCompiler {
         var generatedFiles: [String] = []
         var totalBytes = 0
 
-        // Scale the foreground strictly inside the 66dp/108dp safe zone so launcher masks never clip.
-        let safeForegroundScale = min(adaptiveSafeZoneRatio, source.foregroundScale * adaptiveSafeZoneRatio)
+        // Trim transparent artboard padding BEFORE fitting inside the 66dp/108dp safe zone
+        // so layered projects never double-shrink (`0.78 × 0.611 = 0.476`).
+        // Dense squares fit at `0.611 × 0.88 ≈ 0.54`; circles/organic shapes receive optical
+        // overshoot up to `0.60` while staying strictly inside the 66dp safe circle.
+        let (trimmedForeground, fgMeasurement) = source.trimmedForeground()
+        let baseSafeScale = adaptiveSafeZoneRatio * 0.88
+        let safeForegroundScale = min(adaptiveSafeZoneRatio * 0.98, baseSafeScale * fgMeasurement.opticalOvershoot)
 
         for density in densities {
-            let dir = "res/mipmap-\(density.bucket)"
+            let mipmapDir = "res/mipmap-\(density.bucket)"
+            let drawableDir = "res/drawable-\(density.bucket)"
 
-            // 1. Adaptive foreground (108dp, transparent canvas, safe-zone scaled)
+            // 1. Adaptive foreground (108dp, transparent canvas, trimmed-ink safe-zone scaled)
             let foregroundImage = try CrossPlatformImageCodec.renderScaledOnTransparent(
-                source.foreground,
+                trimmedForeground,
                 size: density.adaptiveSize,
                 scale: safeForegroundScale
             )
-            let foregroundPath = "\(dir)/ic_launcher_foreground.png"
+            let foregroundPath = "\(mipmapDir)/ic_launcher_foreground.png"
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(foregroundImage),
                 relativePath: foregroundPath,
@@ -69,7 +79,7 @@ public enum AndroidAdaptiveCompiler {
                 height: density.adaptiveSize,
                 opaque: true
             )
-            let backgroundPath = "\(dir)/ic_launcher_background.png"
+            let backgroundPath = "\(mipmapDir)/ic_launcher_background.png"
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(backgroundImage),
                 relativePath: backgroundPath,
@@ -77,14 +87,14 @@ public enum AndroidAdaptiveCompiler {
             )
             generatedFiles.append(backgroundPath)
 
-            // 3. Adaptive monochrome (108dp, alpha-tinted monochrome silhouette)
+            // 3. Adaptive monochrome themed icon (108dp, trimmed-ink alpha-tinted silhouette)
             let monoImage = try CrossPlatformImageCodec.renderMonochromeSilhouette(
-                source.foreground,
+                trimmedForeground,
                 size: density.adaptiveSize,
                 scale: safeForegroundScale,
                 tintColor: SRGBColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
             )
-            let monoPath = "\(dir)/ic_launcher_monochrome.png"
+            let monoPath = "\(mipmapDir)/ic_launcher_monochrome.png"
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(monoImage),
                 relativePath: monoPath,
@@ -94,7 +104,7 @@ public enum AndroidAdaptiveCompiler {
 
             // 4. Legacy flattened launcher icon (48dp, opaque)
             let legacyImage = try source.flattenedImage(size: density.legacySize)
-            let legacyPath = "\(dir)/ic_launcher.png"
+            let legacyPath = "\(mipmapDir)/ic_launcher.png"
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(legacyImage),
                 relativePath: legacyPath,
@@ -104,13 +114,27 @@ public enum AndroidAdaptiveCompiler {
 
             // 4b. Legacy circularly masked round launcher icon (Android 7.1 `android:roundIcon` fallback)
             let roundImage = try renderCircularMask(legacyImage, size: density.legacySize)
-            let roundPath = "\(dir)/ic_launcher_round.png"
+            let roundPath = "\(mipmapDir)/ic_launcher_round.png"
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(roundImage),
                 relativePath: roundPath,
                 rootDirectory: outputDirectory
             )
             generatedFiles.append(roundPath)
+
+            // 5. Status-bar notification icon (24dp, pure `#FFFFFF` alpha-only monochrome silhouette)
+            let notifyImage = try source.resolvedMonochromeNotificationImage(
+                size: density.notifySize,
+                scale: 0.84,
+                tintColor: TrayIconRenderer.whiteTint
+            )
+            let notifyPath = "\(drawableDir)/ic_stat_notify.png"
+            totalBytes += try CrossPlatformImageCodec.writeFile(
+                data: try CrossPlatformImageCodec.encodePNG(notifyImage),
+                relativePath: notifyPath,
+                rootDirectory: outputDirectory
+            )
+            generatedFiles.append(notifyPath)
         }
 
         // 5. Adaptive XML descriptors (`mipmap-anydpi-v26`)

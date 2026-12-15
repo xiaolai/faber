@@ -273,6 +273,29 @@ struct FaberCLITests {
         #expect(validRes.exitCode == 0, "stderr: \(validRes.stderr)")
         let validObj = try JSONSerialization.jsonObject(with: Data(validRes.stdout.utf8)) as? [String: Any]
         #expect(validObj?["valid"] as? Bool == true)
+        #expect(validObj?["warnings"] is [String])
+        #expect(validObj?["opticalCraft"] is [String: Any])
+
+        // A valid project with a tiny low-contrast foreground surfaces non-breaking optical craft warnings.
+        let tinyDir = tmp.appendingPathComponent("TinyCraftApp", isDirectory: true)
+        let tinyInit = try runCLI(["init", tinyDir.path, "--material", "crisp-white"])
+        #expect(tinyInit.exitCode == 0)
+        let tinyJSONURL = tinyDir.appendingPathComponent("faber.json")
+        var tinyProject = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: tinyJSONURL))
+        tinyProject.foregroundLayers[0].scale = 0.20
+        try JSONEncoder().encode(tinyProject).write(to: tinyJSONURL, options: .atomic)
+
+        let tinyValJSON = try runCLI(["validate", tinyJSONURL.path, "--json"])
+        #expect(tinyValJSON.exitCode == 0, "Optical warnings must remain non-breaking")
+        let tinyObj = try JSONSerialization.jsonObject(with: Data(tinyValJSON.stdout.utf8)) as? [String: Any]
+        #expect(tinyObj?["valid"] as? Bool == true)
+        let tinyWarnings = tinyObj?["warnings"] as? [String] ?? []
+        #expect(tinyWarnings.contains { $0.contains("tiny-size-too-small") })
+
+        let tinyValText = try runCLI(["validate", tinyJSONURL.path])
+        #expect(tinyValText.exitCode == 0)
+        #expect(tinyValText.stdout.contains("VALID:"))
+        #expect(tinyValText.stdout.contains("warning [tiny-size-too-small]:"))
 
         // Create an invalid project with path traversal + out-of-bounds scale.
         let badProject = IconProject(
@@ -352,14 +375,23 @@ struct FaberCLITests {
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("apple/AppIcon.appiconset/Contents.json").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("apple/AppIcon.icns").path))
 
-        // Cross-platform spot checks
+        // Cross-platform spot checks (including Wave 2 notification, badge, unplated, attention, and maskable assets)
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("android/res/mipmap-anydpi-v26/ic_launcher.xml").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("android/res/drawable-xxxhdpi/ic_stat_notify.png").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("windows/app.ico").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("windows/tray-light.ico").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("windows/tray-dark.ico").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("windows/BadgeLogo.scale-200.png").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("windows/Square44x44Logo.targetsize-48_altform-unplated.png").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("linux/hicolor/512x512/apps/com.lixiaolai.faber.universal.png").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("linux/hicolor/24x24/status/com.lixiaolai.faber.universal-attention-symbolic.png").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("harmony/layered_image.json").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("harmony/foreground.png").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("harmony/background.png").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("harmony/ic_notification.png").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("web/site.webmanifest").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("web/icon-maskable-192.png").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("web/favicon-32x32.png").path))
 
         // Validate & rebuild directly from the emitted native Apple .icon bundle!
         let validateBundleRes = try runCLI(["validate", appleIconBundle.path, "--json"])
