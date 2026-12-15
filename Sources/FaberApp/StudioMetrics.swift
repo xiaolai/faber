@@ -47,6 +47,17 @@ enum StudioMetrics {
 
     // MARK: - Canvas & Stage Sizing
     static let canvasHeroSize: CGFloat = 384
+    /// True visual squircle dimension on the Studio stage (`824/1024 * 384pt ≈ 310pt`, zero baked Dock padding).
+    static let canvasHeroSquircleSize: CGFloat = 310
+    static let studioHeroShadowOpacity: Double = 0.14
+    static let studioHeroShadowRadius: CGFloat = 22
+    static let studioHeroShadowOffsetY: CGFloat = 12
+    static let studioHeroHairlineWidth: CGFloat = 0.5
+    static let studioHeroHairlineOpacity: Double = 0.06
+    static let opticalTileShadowOpacity: Double = 0.10
+    static let opticalTileShadowRadius: CGFloat = 6
+    static let opticalTileShadowOffsetY: CGFloat = 3
+    static let opticalShadowThresholdPx: Int = 64
     static let canvasKeylineSafeRatio: CGFloat = 0.80
     static let canvasKeylineCircleRatio: CGFloat = 0.68
     static let canvasSquircleInsetRatio: CGFloat = 100.0 / 1024.0

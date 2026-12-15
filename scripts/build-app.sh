@@ -65,7 +65,7 @@ if let grad = CGGradient(colorsSpace: colorSpace, colors: bgColors, locations: [
 let bgImage = bgCtx.makeImage()!
 try writePNG(bgImage, to: assetsDir.appendingPathComponent("bg_plate.png"))
 
-// 2. Centered geometric prism emblem on transparent 1024x1024 canvas.
+// 2. Centered minimalist obsidian-graphite geometric "F" studio monogram on transparent 1024x1024 canvas.
 let fgCtx = CGContext(
     data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
     space: colorSpace,
@@ -73,64 +73,62 @@ let fgCtx = CGContext(
 )!
 fgCtx.clear(bounds)
 let s = CGFloat(size)
-let center = CGPoint(x: s * 0.5, y: s * 0.5)
-let outerRadius = s * 0.44
-let hexPath = CGMutablePath()
-for i in 0..<6 {
-    let angle = CGFloat(i) * (.pi / 3.0) + (.pi / 2.0)
-    let pt = CGPoint(x: center.x + cos(angle) * outerRadius, y: center.y + sin(angle) * outerRadius)
-    if i == 0 { hexPath.move(to: pt) } else { hexPath.addLine(to: pt) }
-}
-hexPath.closeSubpath()
+let left = s * 0.21
+let right = s * 0.79
+let bottom = s * 0.12
+let top = s * 0.88
+let bar = s * 0.175
+let stemRight = left + bar
+let topBarBottom = top - bar
+let midBarHeight = bar * 0.90
+let midBarTop = bottom + (top - bottom) * 0.56
+let midBarBottom = midBarTop - midBarHeight
+let midBarRight = left + (right - left) * 0.74
+let outerCorner = bar * 0.44
+let capRadius = bar * 0.50
+let midCapRadius = midBarHeight * 0.50
+let fillet = bar * 0.20
+
+let monogram = CGMutablePath()
+monogram.move(to: CGPoint(x: left + outerCorner, y: bottom))
+monogram.addLine(to: CGPoint(x: stemRight - capRadius, y: bottom))
+monogram.addQuadCurve(to: CGPoint(x: stemRight, y: bottom + capRadius), control: CGPoint(x: stemRight, y: bottom))
+monogram.addLine(to: CGPoint(x: stemRight, y: midBarBottom - fillet))
+monogram.addQuadCurve(to: CGPoint(x: stemRight + fillet, y: midBarBottom), control: CGPoint(x: stemRight, y: midBarBottom))
+monogram.addLine(to: CGPoint(x: midBarRight - midCapRadius, y: midBarBottom))
+monogram.addArc(center: CGPoint(x: midBarRight - midCapRadius, y: midBarBottom + midCapRadius), radius: midCapRadius, startAngle: -.pi / 2.0, endAngle: .pi / 2.0, clockwise: false)
+monogram.addLine(to: CGPoint(x: stemRight + fillet, y: midBarTop))
+monogram.addQuadCurve(to: CGPoint(x: stemRight, y: midBarTop + fillet), control: CGPoint(x: stemRight, y: midBarTop))
+monogram.addLine(to: CGPoint(x: stemRight, y: topBarBottom - fillet))
+monogram.addQuadCurve(to: CGPoint(x: stemRight + fillet, y: topBarBottom), control: CGPoint(x: stemRight, y: topBarBottom))
+monogram.addLine(to: CGPoint(x: right - capRadius, y: topBarBottom))
+monogram.addArc(center: CGPoint(x: right - capRadius, y: topBarBottom + capRadius), radius: capRadius, startAngle: -.pi / 2.0, endAngle: .pi / 2.0, clockwise: false)
+monogram.addLine(to: CGPoint(x: left + outerCorner, y: top))
+monogram.addQuadCurve(to: CGPoint(x: left, y: top - outerCorner), control: CGPoint(x: left, y: top))
+monogram.addLine(to: CGPoint(x: left, y: bottom + outerCorner))
+monogram.addQuadCurve(to: CGPoint(x: left + outerCorner, y: bottom), control: CGPoint(x: left, y: bottom))
+monogram.closeSubpath()
+
+let counterRadius = bar * 0.21
+let counterCenter = CGPoint(x: left + bar * 0.50, y: top - bar * 0.50)
+monogram.addEllipse(in: CGRect(x: counterCenter.x - counterRadius, y: counterCenter.y - counterRadius, width: counterRadius * 2.0, height: counterRadius * 2.0))
 
 fgCtx.saveGState()
-fgCtx.addPath(hexPath)
-fgCtx.clip()
-let bodyColors = [
-    CGColor(colorSpace: colorSpace, components: [0.16, 0.24, 0.44, 1.0])!,
-    CGColor(colorSpace: colorSpace, components: [0.09, 0.13, 0.26, 1.0])!,
+fgCtx.addPath(monogram)
+fgCtx.clip(using: .evenOdd)
+let obsidianColors = [
+    CGColor(colorSpace: colorSpace, components: [0.145, 0.165, 0.208, 1.0])!,
+    CGColor(colorSpace: colorSpace, components: [0.063, 0.075, 0.098, 1.0])!,
 ] as CFArray
-if let grad = CGGradient(colorsSpace: colorSpace, colors: bodyColors, locations: [0.0, 1.0]) {
-    fgCtx.drawLinearGradient(grad, start: CGPoint(x: center.x, y: center.y + outerRadius), end: CGPoint(x: center.x, y: center.y - outerRadius), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+if let grad = CGGradient(colorsSpace: colorSpace, colors: obsidianColors, locations: [0.0, 1.0]) {
+    fgCtx.drawLinearGradient(grad, start: CGPoint(x: s * 0.5, y: top), end: CGPoint(x: s * 0.5, y: bottom), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
 }
 fgCtx.restoreGState()
-
-let pTop = CGPoint(x: center.x, y: center.y + outerRadius * 0.78)
-let pLeft = CGPoint(x: center.x - outerRadius * 0.68, y: center.y + outerRadius * 0.18)
-let pCenter = CGPoint(x: center.x, y: center.y - outerRadius * 0.06)
-let pRight = CGPoint(x: center.x + outerRadius * 0.68, y: center.y + outerRadius * 0.18)
-let pBottom = CGPoint(x: center.x, y: center.y - outerRadius * 0.78)
-
-let topFacet = CGMutablePath()
-topFacet.move(to: pTop); topFacet.addLine(to: pRight); topFacet.addLine(to: pCenter); topFacet.addLine(to: pLeft); topFacet.closeSubpath()
-fgCtx.saveGState()
-fgCtx.addPath(topFacet)
-fgCtx.clip()
-let goldColors = [
-    CGColor(colorSpace: colorSpace, components: [0.99, 0.85, 0.48, 0.96])!,
-    CGColor(colorSpace: colorSpace, components: [0.94, 0.64, 0.26, 0.92])!,
-] as CFArray
-if let grad = CGGradient(colorsSpace: colorSpace, colors: goldColors, locations: [0.0, 1.0]) {
-    fgCtx.drawLinearGradient(grad, start: pTop, end: pCenter, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-}
-fgCtx.restoreGState()
-
-let leftFacet = CGMutablePath()
-leftFacet.move(to: pLeft); leftFacet.addLine(to: pCenter); leftFacet.addLine(to: pBottom); leftFacet.addLine(to: CGPoint(x: center.x - outerRadius * 0.68, y: center.y - outerRadius * 0.32)); leftFacet.closeSubpath()
-fgCtx.addPath(leftFacet)
-fgCtx.setFillColor(CGColor(colorSpace: colorSpace, components: [0.22, 0.76, 0.68, 0.92])!)
-fgCtx.fillPath()
-
-let rightFacet = CGMutablePath()
-rightFacet.move(to: pRight); rightFacet.addLine(to: CGPoint(x: center.x + outerRadius * 0.68, y: center.y - outerRadius * 0.32)); rightFacet.addLine(to: pBottom); rightFacet.addLine(to: pCenter); rightFacet.closeSubpath()
-fgCtx.addPath(rightFacet)
-fgCtx.setFillColor(CGColor(colorSpace: colorSpace, components: [0.89, 0.94, 1.0, 0.88])!)
-fgCtx.fillPath()
 
 let fgImage = fgCtx.makeImage()!
 try writePNG(fgImage, to: assetsDir.appendingPathComponent("fg_emblem.png"))
 
-// 3. Also render calibrated 824x824 squircle composite for legacy AppIcon.icns fallback.
+// 3. Also render calibrated 824x824 continuous squircle composite for legacy AppIcon.icns fallback (fringe-free).
 let fullCtx = CGContext(
     data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
     space: colorSpace,
@@ -150,27 +148,36 @@ let dockCtx = CGContext(
 dockCtx.clear(bounds)
 let sqRect = CGRect(x: 100, y: 100, width: 824, height: 824)
 let sqPath = CGMutablePath()
-let a = sqRect.width * 0.5, b = sqRect.height * 0.5, cx = sqRect.midX, cy = sqRect.midY
-let exp: CGFloat = 2.0 / 4.8
-for i in 0..<128 {
-    let t = (CGFloat(i) / 128.0) * (.pi * 2.0)
-    let x = cx + a * (cos(t) >= 0 ? 1 : -1) * pow(abs(cos(t)), exp)
-    let y = cy + b * (sin(t) >= 0 ? 1 : -1) * pow(abs(sin(t)), exp)
-    if i == 0 { sqPath.move(to: CGPoint(x: x, y: y)) } else { sqPath.addLine(to: CGPoint(x: x, y: y)) }
-}
+let pFactor: CGFloat = 1.52866483
+let r = sqRect.width * 0.2237
+let p = pFactor * r, c1 = 1.08849323 * r, c2 = 0.86840689 * r
+let p1x = 0.66993427 * r, p1y = 0.06549600 * r, c3x = 0.37282392 * r, c3y = 0.16354185 * r
+let minX = sqRect.minX, maxX = sqRect.maxX, minY = sqRect.minY, maxY = sqRect.maxY
+sqPath.move(to: CGPoint(x: maxX - p, y: minY))
+sqPath.addCurve(to: CGPoint(x: maxX - p1x, y: minY + p1y), control1: CGPoint(x: maxX - c1, y: minY), control2: CGPoint(x: maxX - c2, y: minY))
+sqPath.addCurve(to: CGPoint(x: maxX - p1y, y: minY + p1x), control1: CGPoint(x: maxX - c3x, y: minY + c3y), control2: CGPoint(x: maxX - c3y, y: minY + c3x))
+sqPath.addCurve(to: CGPoint(x: maxX, y: minY + p), control1: CGPoint(x: maxX, y: minY + c2), control2: CGPoint(x: maxX, y: minY + c1))
+sqPath.addLine(to: CGPoint(x: maxX, y: maxY - p))
+sqPath.addCurve(to: CGPoint(x: maxX - p1y, y: maxY - p1x), control1: CGPoint(x: maxX, y: maxY - c1), control2: CGPoint(x: maxX, y: maxY - c2))
+sqPath.addCurve(to: CGPoint(x: maxX - p1x, y: maxY - p1y), control1: CGPoint(x: maxX - c3y, y: maxY - c3x), control2: CGPoint(x: maxX - c3x, y: maxY - c3y))
+sqPath.addCurve(to: CGPoint(x: maxX - p, y: maxY), control1: CGPoint(x: maxX - c2, y: maxY), control2: CGPoint(x: maxX - c1, y: maxY))
+sqPath.addLine(to: CGPoint(x: minX + p, y: maxY))
+sqPath.addCurve(to: CGPoint(x: minX + p1x, y: maxY - p1y), control1: CGPoint(x: minX + c1, y: maxY), control2: CGPoint(x: minX + c2, y: maxY))
+sqPath.addCurve(to: CGPoint(x: minX + p1y, y: maxY - p1x), control1: CGPoint(x: minX + c3x, y: maxY - c3y), control2: CGPoint(x: minX + c3y, y: maxY - c3x))
+sqPath.addCurve(to: CGPoint(x: minX, y: maxY - p), control1: CGPoint(x: minX, y: maxY - c2), control2: CGPoint(x: minX, y: maxY - c1))
+sqPath.addLine(to: CGPoint(x: minX, y: minY + p))
+sqPath.addCurve(to: CGPoint(x: minX + p1y, y: minY + p1x), control1: CGPoint(x: minX, y: minY + c1), control2: CGPoint(x: minX, y: minY + c2))
+sqPath.addCurve(to: CGPoint(x: minX + p1x, y: minY + p1y), control1: CGPoint(x: minX + c3y, y: minY + c3x), control2: CGPoint(x: minX + c3x, y: minY + c3y))
+sqPath.addCurve(to: CGPoint(x: minX + p, y: minY), control1: CGPoint(x: minX + c2, y: minY), control2: CGPoint(x: minX + c1, y: minY))
 sqPath.closeSubpath()
 
 dockCtx.saveGState()
-dockCtx.setShadow(offset: CGSize(width: 0, height: -14), blur: 22, color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0.3])!)
-dockCtx.addPath(sqPath)
-dockCtx.setFillColor(CGColor(colorSpace: colorSpace, components: [0, 0, 0, 1])!)
-dockCtx.fillPath()
-dockCtx.restoreGState()
-
-dockCtx.saveGState()
+dockCtx.setShadow(offset: CGSize(width: 0, height: -10), blur: 18, color: CGColor(colorSpace: colorSpace, components: [0, 0, 0, 0.22])!)
+dockCtx.beginTransparencyLayer(auxiliaryInfo: nil)
 dockCtx.addPath(sqPath)
 dockCtx.clip()
 dockCtx.draw(flattened, in: sqRect)
+dockCtx.endTransparencyLayer()
 dockCtx.restoreGState()
 
 let dockImage = dockCtx.makeImage()!

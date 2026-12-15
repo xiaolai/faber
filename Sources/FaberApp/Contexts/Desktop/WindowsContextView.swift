@@ -348,10 +348,14 @@ struct WindowsContextView: View {
                     .font(.caption.weight(isSelected ? .semibold : .medium))
                     .monospacedDigit()
                     .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Text("\(Int(scale.taskbarIconPoints)) px")
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
         .padding(.horizontal, StudioMetrics.spaceSM)

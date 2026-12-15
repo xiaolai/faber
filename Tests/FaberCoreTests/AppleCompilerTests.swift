@@ -377,4 +377,100 @@ struct AppleCompilerTests {
         #expect(abs(ictoolBounds.maxY - 924) <= 1)
         #expect(readPixel(ictoolFitted, x: 2, y: 2).a == 0)
     }
+
+    @Test("applyMacOSDockSquircleFrame and fitForMacDockTile have zero black fringe or fake white rim on light icons")
+    func zeroBlackFringeAndNoFakeRimOnLightIcons() throws {
+        let tmpDir = try makeTempDirectory(prefix: "faber-nofringe")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        // Pure warm-cream Editorial Paper background (no dark foreground) so any black fringe or fake white stroke stands out immediately.
+        let lightProject = IconProject(
+            name: "FaberLightCheck",
+            bundleIdentifier: "com.example.faber.lightcheck",
+            background: .proceduralMaterial(.editorialPaper),
+            foregroundLayers: []
+        )
+
+        let fullBleed = try IconCompositor.renderFullBleed(
+            project: lightProject,
+            assets: [:],
+            appearance: .defaultLight,
+            canvasSize: 1024
+        )
+
+        // 1. CoreGraphics applyMacOSDockSquircleFrame
+        let dockFramed = try IconCompositor.applyMacOSDockSquircleFrame(
+            to: fullBleed,
+            appearance: .defaultLight,
+            canvasSize: 1024
+        )
+        let framedDarkFringeCount = countDarkFringePixels(in: dockFramed, minAlpha: 128, minExpectedLuma: 140)
+        #expect(framedDarkFringeCount == 0, "applyMacOSDockSquircleFrame must have zero dark/black fringe pixels (found \(framedDarkFringeCount))")
+
+        // Verify no fake bright-white sheen or 2.5px white rim stroke is baked into the top edge of Editorial Paper.
+        let topEdgePixel = readPixel(dockFramed, x: 512, y: 103)
+        let centerPixel = readPixel(dockFramed, x: 512, y: 512)
+        #expect(abs(Int(topEdgePixel.b) - Int(centerPixel.b)) <= 12, "Top edge must not have a fake white sheen/rim baked in")
+
+        // 2. fitForMacDockTile on unmasked fullBleed square
+        let unmaskedFitted = try IconCompositor.fitForMacDockTile(fullBleed, canvasSize: 1024)
+        let unmaskedDarkFringeCount = countDarkFringePixels(in: unmaskedFitted, minAlpha: 128, minExpectedLuma: 140)
+        #expect(unmaskedDarkFringeCount == 0, "fitForMacDockTile(fullBleed) must have zero dark/black fringe pixels (found \(unmaskedDarkFringeCount))")
+
+        // 3. fitForMacDockTile on real pre-squircled Apple ictool output (previously exposed solid #000000 corner crescents!)
+        let bundleURL = tmpDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
+        try AppleIconCompiler.compileIconBundle(project: lightProject, assets: [:], to: bundleURL)
+        let ictoolPNG = tmpDir.appendingPathComponent("ictool_light_1024.png", isDirectory: false)
+        let ictoolResult = try AppleIconCompiler.renderWithIctool(
+            iconBundleURL: bundleURL,
+            appearance: .defaultLight,
+            outputPNG: ictoolPNG,
+            width: 1024,
+            height: 1024,
+            scale: 1
+        )
+        let rawIctool = try LayerNormalizer.cgImage(from: Data(contentsOf: ictoolResult.outputPNGURL))
+        let ictoolFitted = try IconCompositor.fitForMacDockTile(rawIctool, canvasSize: 1024)
+        let ictoolDarkFringeCount = countDarkFringePixels(in: ictoolFitted, minAlpha: 128, minExpectedLuma: 140)
+        #expect(ictoolDarkFringeCount == 0, "fitForMacDockTile(rawIctool) must have zero black corner-crescent fringe pixels (found \(ictoolDarkFringeCount))")
+    }
+
+    private func countDarkFringePixels(in image: CGImage, minAlpha: UInt8, minExpectedLuma: Double) -> Int {
+        let width = image.width
+        let height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return -1
+        }
+        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var darkCount = 0
+        for y in 0..<height {
+            let row = y * width * 4
+            for x in 0..<width {
+                let idx = row + x * 4
+                let a = pixels[idx + 3]
+                guard a >= minAlpha else { continue }
+                let scale = 255.0 / Double(a)
+                let r = min(255.0, Double(pixels[idx]) * scale)
+                let g = min(255.0, Double(pixels[idx + 1]) * scale)
+                let b = min(255.0, Double(pixels[idx + 2]) * scale)
+                let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                if luma < minExpectedLuma {
+                    darkCount += 1
+                }
+            }
+        }
+        return darkCount
+    }
 }

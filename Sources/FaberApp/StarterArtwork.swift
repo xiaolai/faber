@@ -8,8 +8,8 @@ import FaberCore
 enum StarterArtwork {
     static let defaultAssetName = "fg_starter_emblem.png"
 
-    /// Synthesizes a layered geometric prism/anvil emblem on a transparent `1024×1024` canvas,
-    /// trimmed edge-to-edge through `LayerNormalizer.trimForegroundToSquare`.
+    /// Synthesizes a minimalist obsidian-graphite geometric "F" studio monogram on a transparent
+    /// `1024×1024` canvas, trimmed edge-to-edge through `LayerNormalizer.trimForegroundToSquare`.
     static func generateStarterEmblemPNG(canvasSize: Int = IconProject.defaultCanvasSize) throws -> Data {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
@@ -28,105 +28,111 @@ enum StarterArtwork {
         ctx.clear(CGRect(x: 0, y: 0, width: s, height: s))
         ctx.interpolationQuality = .high
 
-        // Outer architectural hexagon emblem (warm obsidian-indigo gradient)
-        let center = CGPoint(x: s * 0.5, y: s * 0.5)
-        let outerRadius = s * 0.44
-        let hexPath = CGMutablePath()
-        for i in 0..<6 {
-            let angle = CGFloat(i) * (.pi / 3.0) + (.pi / 2.0)
-            let pt = CGPoint(
-                x: center.x + cos(angle) * outerRadius,
-                y: center.y + sin(angle) * outerRadius
-            )
-            if i == 0 {
-                hexPath.move(to: pt)
-            } else {
-                hexPath.addLine(to: pt)
-            }
-        }
-        hexPath.closeSubpath()
+        // Architectural geometric "F" monolith proportions (CoreGraphics +Y is upward).
+        let left = s * 0.21
+        let right = s * 0.79
+        let bottom = s * 0.12
+        let top = s * 0.88
+        let bar = s * 0.175
+        let stemRight = left + bar
+        let topBarBottom = top - bar
 
+        let midBarHeight = bar * 0.90
+        let midBarTop = bottom + (top - bottom) * 0.56
+        let midBarBottom = midBarTop - midBarHeight
+        let midBarRight = left + (right - left) * 0.74
+
+        let outerCorner = bar * 0.44
+        let capRadius = bar * 0.50
+        let midCapRadius = midBarHeight * 0.50
+        let fillet = bar * 0.20
+
+        // Single continuous sculpted "F" silhouette path (zero outer stroke).
+        let monogram = CGMutablePath()
+        // Start on bottom edge of stem, trace clockwise visually (counter-clockwise in CG +Y).
+        monogram.move(to: CGPoint(x: left + outerCorner, y: bottom))
+        // Bottom edge of stem -> bottom-right rounded corner
+        monogram.addLine(to: CGPoint(x: stemRight - capRadius, y: bottom))
+        monogram.addQuadCurve(
+            to: CGPoint(x: stemRight, y: bottom + capRadius),
+            control: CGPoint(x: stemRight, y: bottom)
+        )
+        // Up stem right side -> lower fillet into mid-bar
+        monogram.addLine(to: CGPoint(x: stemRight, y: midBarBottom - fillet))
+        monogram.addQuadCurve(
+            to: CGPoint(x: stemRight + fillet, y: midBarBottom),
+            control: CGPoint(x: stemRight, y: midBarBottom)
+        )
+        // Mid-bar bottom edge -> pill-rounded right cap
+        monogram.addLine(to: CGPoint(x: midBarRight - midCapRadius, y: midBarBottom))
+        monogram.addArc(
+            center: CGPoint(x: midBarRight - midCapRadius, y: midBarBottom + midCapRadius),
+            radius: midCapRadius,
+            startAngle: -.pi / 2.0,
+            endAngle: .pi / 2.0,
+            clockwise: false
+        )
+        // Mid-bar top edge -> upper fillet back into stem
+        monogram.addLine(to: CGPoint(x: stemRight + fillet, y: midBarTop))
+        monogram.addQuadCurve(
+            to: CGPoint(x: stemRight, y: midBarTop + fillet),
+            control: CGPoint(x: stemRight, y: midBarTop)
+        )
+        // Up stem right side -> inner fillet under top bar
+        monogram.addLine(to: CGPoint(x: stemRight, y: topBarBottom - fillet))
+        monogram.addQuadCurve(
+            to: CGPoint(x: stemRight + fillet, y: topBarBottom),
+            control: CGPoint(x: stemRight, y: topBarBottom)
+        )
+        // Top bar bottom edge -> pill-rounded right cap
+        monogram.addLine(to: CGPoint(x: right - capRadius, y: topBarBottom))
+        monogram.addArc(
+            center: CGPoint(x: right - capRadius, y: topBarBottom + capRadius),
+            radius: capRadius,
+            startAngle: -.pi / 2.0,
+            endAngle: .pi / 2.0,
+            clockwise: false
+        )
+        // Top bar top edge -> generous top-left rounded corner
+        monogram.addLine(to: CGPoint(x: left + outerCorner, y: top))
+        monogram.addQuadCurve(
+            to: CGPoint(x: left, y: top - outerCorner),
+            control: CGPoint(x: left, y: top)
+        )
+        // Left stem outer edge -> bottom-left rounded corner
+        monogram.addLine(to: CGPoint(x: left, y: bottom + outerCorner))
+        monogram.addQuadCurve(
+            to: CGPoint(x: left + outerCorner, y: bottom),
+            control: CGPoint(x: left, y: bottom)
+        )
+        monogram.closeSubpath()
+
+        // Crisp circular negative-space studio counter centered in the upper-left bar junction.
+        let counterRadius = bar * 0.21
+        let counterCenter = CGPoint(x: left + bar * 0.50, y: top - bar * 0.50)
+        monogram.addEllipse(in: CGRect(
+            x: counterCenter.x - counterRadius,
+            y: counterCenter.y - counterRadius,
+            width: counterRadius * 2.0,
+            height: counterRadius * 2.0
+        ))
+
+        // Refined architectural obsidian-graphite vertical gradient (#252A35 -> #101319).
         ctx.saveGState()
-        ctx.addPath(hexPath)
-        ctx.clip()
-        let bodyColors = [
-            CGColor(colorSpace: colorSpace, components: [0.16, 0.24, 0.44, 1.0])!,
-            CGColor(colorSpace: colorSpace, components: [0.09, 0.13, 0.26, 1.0])!,
+        ctx.addPath(monogram)
+        ctx.clip(using: .evenOdd)
+        let obsidianColors = [
+            CGColor(colorSpace: colorSpace, components: [0.145, 0.165, 0.208, 1.0])!,
+            CGColor(colorSpace: colorSpace, components: [0.063, 0.075, 0.098, 1.0])!,
         ] as CFArray
-        if let bodyGrad = CGGradient(colorsSpace: colorSpace, colors: bodyColors, locations: [0.0, 1.0]) {
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: obsidianColors, locations: [0.0, 1.0]) {
             ctx.drawLinearGradient(
-                bodyGrad,
-                start: CGPoint(x: center.x, y: center.y + outerRadius),
-                end: CGPoint(x: center.x, y: center.y - outerRadius),
+                gradient,
+                start: CGPoint(x: s * 0.5, y: top),
+                end: CGPoint(x: s * 0.5, y: bottom),
                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             )
         }
-        ctx.restoreGState()
-
-        // Upper luminous facet (warm gold-amber glass highlight)
-        let topFacet = CGMutablePath()
-        let pTop = CGPoint(x: center.x, y: center.y + outerRadius * 0.78)
-        let pLeft = CGPoint(x: center.x - outerRadius * 0.68, y: center.y + outerRadius * 0.18)
-        let pCenter = CGPoint(x: center.x, y: center.y - outerRadius * 0.06)
-        let pRight = CGPoint(x: center.x + outerRadius * 0.68, y: center.y + outerRadius * 0.18)
-        topFacet.move(to: pTop)
-        topFacet.addLine(to: pRight)
-        topFacet.addLine(to: pCenter)
-        topFacet.addLine(to: pLeft)
-        topFacet.closeSubpath()
-
-        ctx.saveGState()
-        ctx.addPath(topFacet)
-        ctx.clip()
-        let facetColors = [
-            CGColor(colorSpace: colorSpace, components: [0.99, 0.85, 0.48, 0.96])!,
-            CGColor(colorSpace: colorSpace, components: [0.94, 0.64, 0.26, 0.92])!,
-        ] as CFArray
-        if let facetGrad = CGGradient(colorsSpace: colorSpace, colors: facetColors, locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(
-                facetGrad,
-                start: pTop,
-                end: pCenter,
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-            )
-        }
-        ctx.restoreGState()
-
-        // Lower-left teal prism facet
-        let leftFacet = CGMutablePath()
-        let pBottom = CGPoint(x: center.x, y: center.y - outerRadius * 0.78)
-        leftFacet.move(to: pLeft)
-        leftFacet.addLine(to: pCenter)
-        leftFacet.addLine(to: pBottom)
-        leftFacet.addLine(to: CGPoint(x: center.x - outerRadius * 0.68, y: center.y - outerRadius * 0.32))
-        leftFacet.closeSubpath()
-
-        ctx.saveGState()
-        ctx.addPath(leftFacet)
-        ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [0.22, 0.76, 0.68, 0.92])!)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        // Lower-right crisp pearl facet
-        let rightFacet = CGMutablePath()
-        rightFacet.move(to: pRight)
-        rightFacet.addLine(to: CGPoint(x: center.x + outerRadius * 0.68, y: center.y - outerRadius * 0.32))
-        rightFacet.addLine(to: pBottom)
-        rightFacet.addLine(to: pCenter)
-        rightFacet.closeSubpath()
-
-        ctx.saveGState()
-        ctx.addPath(rightFacet)
-        ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [0.89, 0.94, 1.0, 0.88])!)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        // Subtle inner specular hairline along hexagon edge
-        ctx.saveGState()
-        ctx.addPath(hexPath)
-        ctx.setLineWidth(max(2.0, s * 0.012))
-        ctx.setStrokeColor(CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, 0.32])!)
-        ctx.strokePath()
         ctx.restoreGState()
 
         guard let rawImage = ctx.makeImage() else {

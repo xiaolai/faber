@@ -17,6 +17,7 @@ struct StudioViewModelTests {
         #expect(vm.project.foregroundLayers.count == 1)
         #expect(vm.selectedLayer != nil)
         #expect(vm.previewImage != nil)
+        #expect(vm.studioPreviewImage != nil)
         #expect(vm.fullBleedPreviewImage != nil)
         #expect(vm.trayPreviewLight != nil)
         #expect(vm.trayPreviewDark != nil)
@@ -24,6 +25,13 @@ struct StudioViewModelTests {
         #expect(vm.contextMode == .studio)
         #expect(ContextMode.allCases.count == 8)
         #expect(dockImages.count == 1)
+
+        // Verify studioPreviewImage is pure edge-to-edge (no baked 100px Dock padding).
+        if let studioImage = vm.studioPreviewImage {
+            #expect(studioImage.width == StudioMetrics.livePreviewCanvasSize)
+            #expect(studioImage.height == StudioMetrics.livePreviewCanvasSize)
+            #expect(alphaAt(x: 2, y: 2, in: studioImage) == 255)
+        }
 
         // Verify Dock icon is a calibrated squircle at exact (100..923) inside 1024×1024 — NEVER oversized.
         if let dockImage = dockImages.first {

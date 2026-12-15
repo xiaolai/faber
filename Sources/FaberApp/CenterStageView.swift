@@ -68,25 +68,51 @@ struct CenterStageView: View {
     // MARK: - 1. Studio Stage (Pure Gallery Hero App Icon)
 
     private var studioStage: some View {
-        VStack(spacing: StudioMetrics.spaceLG) {
+        let heroSize = StudioMetrics.canvasHeroSquircleSize
+        let heroShape = RoundedRectangle(
+            cornerRadius: heroSize * StudioMetrics.radiusIOSIconRatio,
+            style: .continuous
+        )
+
+        return VStack(spacing: StudioMetrics.spaceLG) {
             Spacer()
 
             ZStack {
-                if let cgImage = viewModel.previewImage {
-                    Image(decorative: cgImage, scale: 1.0)
+                if let cgImage = viewModel.studioPreviewImage {
+                    let heroImage = Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: StudioMetrics.canvasHeroSize, height: StudioMetrics.canvasHeroSize)
+                        .frame(width: heroSize, height: heroSize)
+
+                    Group {
+                        if viewModel.usedNativeIctool {
+                            heroImage
+                        } else {
+                            heroImage
+                                .clipShape(heroShape)
+                                .overlay(
+                                    heroShape.strokeBorder(
+                                        Color.primary.opacity(StudioMetrics.studioHeroHairlineOpacity),
+                                        lineWidth: StudioMetrics.studioHeroHairlineWidth
+                                    )
+                                )
+                        }
+                    }
+                    .shadow(
+                        color: Color.black.opacity(StudioMetrics.studioHeroShadowOpacity),
+                        radius: StudioMetrics.studioHeroShadowRadius,
+                        y: StudioMetrics.studioHeroShadowOffsetY
+                    )
                 } else {
-                    RoundedRectangle(cornerRadius: StudioMetrics.radiusXL)
+                    heroShape
                         .fill(.quaternary)
-                        .frame(width: StudioMetrics.canvasHeroSize, height: StudioMetrics.canvasHeroSize)
+                        .frame(width: heroSize, height: heroSize)
                 }
 
                 if viewModel.showKeylineGrid {
                     AppleKeylineGridOverlay()
-                        .frame(width: StudioMetrics.canvasHeroSize, height: StudioMetrics.canvasHeroSize)
+                        .frame(width: heroSize, height: heroSize)
                         .allowsHitTesting(false)
                 }
             }
@@ -173,15 +199,37 @@ struct CenterStageView: View {
     }
 
     private func opticalSizeTile(pixelSize: Int, displaySize: CGFloat) -> some View {
-        VStack(spacing: StudioMetrics.spaceSM) {
-            if let cgImage = viewModel.previewImage {
-                Image(decorative: cgImage, scale: 1.0)
+        let tileShape = RoundedRectangle(
+            cornerRadius: displaySize * StudioMetrics.radiusIOSIconRatio,
+            style: .continuous
+        )
+
+        return VStack(spacing: StudioMetrics.spaceSM) {
+            if let cgImage = viewModel.studioPreviewImage {
+                let tileImage = Image(decorative: cgImage, scale: 1.0)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: displaySize, height: displaySize)
+
+                Group {
+                    if viewModel.usedNativeIctool {
+                        tileImage
+                    } else {
+                        tileImage.clipShape(tileShape)
+                    }
+                }
+                .shadow(
+                    color: Color.black.opacity(
+                        pixelSize >= StudioMetrics.opticalShadowThresholdPx
+                            ? StudioMetrics.opticalTileShadowOpacity
+                            : 0
+                    ),
+                    radius: StudioMetrics.opticalTileShadowRadius,
+                    y: StudioMetrics.opticalTileShadowOffsetY
+                )
             } else {
-                RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+                tileShape
                     .fill(.quaternary)
                     .frame(width: displaySize, height: displaySize)
             }
@@ -301,13 +349,17 @@ struct CenterStageView: View {
 }
 
 /// Apple HIG Keyline / Safe-Zone Grid overlay (`68%` optical circle, `80%` safe zone,
-/// continuous `824×824` squircle frame, and center crosshairs).
+/// continuous edge-to-edge squircle frame, and center crosshairs).
 struct AppleKeylineGridOverlay: View {
     var body: some View {
         Canvas { context, size in
-            let inset = size.width * StudioMetrics.canvasSquircleInsetRatio
-            let boxSize = size.width * StudioMetrics.canvasSquircleBoxRatio
-            let squircleRect = CGRect(x: inset, y: inset, width: boxSize, height: boxSize)
+            let boxSize = min(size.width, size.height)
+            let squircleRect = CGRect(
+                x: (size.width - boxSize) * 0.5,
+                y: (size.height - boxSize) * 0.5,
+                width: boxSize,
+                height: boxSize
+            )
 
             let squirclePath = Path(IconCompositor.makeAppleSquirclePath(in: squircleRect))
             context.stroke(
@@ -317,8 +369,9 @@ struct AppleKeylineGridOverlay: View {
             )
 
             let safeSize = boxSize * StudioMetrics.canvasKeylineSafeRatio
-            let safeOrigin = (size.width - safeSize) * 0.5
-            let safeRect = CGRect(x: safeOrigin, y: safeOrigin, width: safeSize, height: safeSize)
+            let safeOriginX = (size.width - safeSize) * 0.5
+            let safeOriginY = (size.height - safeSize) * 0.5
+            let safeRect = CGRect(x: safeOriginX, y: safeOriginY, width: safeSize, height: safeSize)
             context.stroke(
                 Path(roundedRect: safeRect, cornerRadius: safeSize * StudioMetrics.radiusIOSIconRatio),
                 with: .color(Color.orange.opacity(StudioMetrics.stageKeylineSafeOpacity)),
@@ -329,8 +382,9 @@ struct AppleKeylineGridOverlay: View {
             )
 
             let circleSize = boxSize * StudioMetrics.canvasKeylineCircleRatio
-            let circleOrigin = (size.width - circleSize) * 0.5
-            let circleRect = CGRect(x: circleOrigin, y: circleOrigin, width: circleSize, height: circleSize)
+            let circleOriginX = (size.width - circleSize) * 0.5
+            let circleOriginY = (size.height - circleSize) * 0.5
+            let circleRect = CGRect(x: circleOriginX, y: circleOriginY, width: circleSize, height: circleSize)
             context.stroke(
                 Path(ellipseIn: circleRect),
                 with: .color(Color.accentColor.opacity(StudioMetrics.stageKeylineCircleOpacity)),
@@ -338,10 +392,10 @@ struct AppleKeylineGridOverlay: View {
             )
 
             var crosshairs = Path()
-            crosshairs.move(to: CGPoint(x: size.width * 0.5, y: inset))
-            crosshairs.addLine(to: CGPoint(x: size.width * 0.5, y: size.height - inset))
-            crosshairs.move(to: CGPoint(x: inset, y: size.height * 0.5))
-            crosshairs.addLine(to: CGPoint(x: size.width - inset, y: size.height * 0.5))
+            crosshairs.move(to: CGPoint(x: squircleRect.midX, y: squircleRect.minY))
+            crosshairs.addLine(to: CGPoint(x: squircleRect.midX, y: squircleRect.maxY))
+            crosshairs.move(to: CGPoint(x: squircleRect.minX, y: squircleRect.midY))
+            crosshairs.addLine(to: CGPoint(x: squircleRect.maxX, y: squircleRect.midY))
             context.stroke(
                 crosshairs,
                 with: .color(Color.primary.opacity(StudioMetrics.stageKeylineCrosshairOpacity)),

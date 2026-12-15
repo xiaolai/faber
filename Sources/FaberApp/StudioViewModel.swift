@@ -236,7 +236,10 @@ final class StudioViewModel {
     var customTrayAssetName: String?
 
     // MARK: - Preview & Sync Telemetry
+    /// Dock-padded `(100, 100, 824, 824)` macOS icon strictly for `NSApp.applicationIconImage` and `MacOSContextView`.
     private(set) var previewImage: CGImage?
+    /// Pure edge-to-edge Studio & Optical preview (`fullBleed` immediately -> raw untouched `ictool` on debounce).
+    private(set) var studioPreviewImage: CGImage?
     private(set) var fullBleedPreviewImage: CGImage?
     private(set) var backgroundOnlyPreviewImage: CGImage?
     private(set) var foregroundOnlyPreviewImage: CGImage?
@@ -586,6 +589,7 @@ final class StudioViewModel {
                 canvasSize: StudioMetrics.dockIconCanvasSize
             )
             fullBleedPreviewImage = fullBleed
+            studioPreviewImage = fullBleed
             previewImage = fittedDock
             var backgroundOnlyProject = snapshotProject
             backgroundOnlyProject.foregroundLayers = []
@@ -633,6 +637,7 @@ final class StudioViewModel {
         }
 
         isIctoolSynced = false
+        usedNativeIctool = false
         ictoolTask?.cancel()
 
         guard enableDebouncedIctool else {
@@ -657,7 +662,7 @@ final class StudioViewModel {
                 return
             }
 
-            let rendered: (cgImage: CGImage, usedIctool: Bool)? = await Task.detached(priority: .utility) {
+            let rendered: (dockImage: CGImage, studioImage: CGImage, usedIctool: Bool)? = await Task.detached(priority: .utility) {
                 let fm = FileManager.default
                 let tempDir = fm.temporaryDirectory
                     .appendingPathComponent("faber-live-\(UUID().uuidString)", isDirectory: true)
@@ -686,7 +691,7 @@ final class StudioViewModel {
                         rawImage,
                         canvasSize: StudioMetrics.dockIconCanvasSize
                     )
-                    return (fittedDock, result.usedIctool)
+                    return (dockImage: fittedDock, studioImage: rawImage, usedIctool: result.usedIctool)
                 } catch {
                     return nil
                 }
@@ -695,10 +700,13 @@ final class StudioViewModel {
             guard !Task.isCancelled, let self, self.renderGeneration == currentGen else { return }
 
             if let rendered {
-                self.previewImage = rendered.cgImage
+                self.previewImage = rendered.dockImage
+                if rendered.usedIctool {
+                    self.studioPreviewImage = rendered.studioImage
+                }
                 self.isIctoolSynced = true
                 self.usedNativeIctool = rendered.usedIctool
-                self.dockIconUpdater(rendered.cgImage)
+                self.dockIconUpdater(rendered.dockImage)
             }
             self.isSyncingIctool = false
         }

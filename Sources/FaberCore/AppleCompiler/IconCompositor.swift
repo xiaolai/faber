@@ -25,7 +25,7 @@ public enum IconCompositorError: Error, Equatable, LocalizedError, Sendable {
 /// Pure CoreGraphics compositor rendering any `IconProject` into:
 /// - Full-bleed opaque `1024×1024` RGB `CGImage` (for macOS 26+ `.icon` / iOS / watchOS).
 /// - Calibrated macOS Dock/legacy `1024×1024` transparent RGBA `CGImage` with Apple continuous
-///   squircle at `(100, 100, 824, 824)`, subtle Liquid Glass top rim, and HIG Dock drop shadow.
+///   squircle at `(100, 100, 824, 824)` and fringe-free HIG Dock drop shadow.
 public enum IconCompositor {
     /// Canonical macOS canvas dimension (`1024×1024`).
     public static let canonicalCanvasSize: Int = IconProject.defaultCanvasSize
@@ -115,8 +115,8 @@ public enum IconCompositor {
     }
 
     /// Renders a calibrated macOS Dock/legacy `canvasSize × canvasSize` transparent RGBA `CGImage`
-    /// with Apple's continuous squircle at `(100, 100, 824, 824)` (scaled proportionally),
-    /// subtle Liquid Glass top rim, and HIG Dock drop shadow.
+    /// with Apple's continuous squircle at `(100, 100, 824, 824)` (scaled proportionally)
+    /// and a fringe-free HIG Dock drop shadow.
     ///
     /// Suitable for legacy `.icns` export and live `NSApp.applicationIconImage` Dock preview.
     public static func renderMacOSDockComposite(
@@ -146,12 +146,13 @@ public enum IconCompositor {
     }
 
     /// Wraps any full-bleed `CGImage` inside Apple's calibrated `(100, 100, 824, 824)` continuous
-    /// squircle frame with HIG Dock drop shadow and subtle Liquid Glass top rim.
+    /// squircle frame with a fringe-free HIG Dock drop shadow cast via transparency layer.
     public static func applyMacOSDockSquircleFrame(
         to fullBleedImage: CGImage,
         appearance: IconAppearance = .defaultLight,
         canvasSize: Int = IconCompositor.canonicalCanvasSize
     ) throws -> CGImage {
+        _ = appearance
         guard canvasSize > 0 else {
             throw IconCompositorError.invalidCanvasSize(canvasSize)
         }
@@ -180,48 +181,20 @@ public enum IconCompositor {
         let squircleRect = CGRect(x: inset, y: inset, width: boxSize, height: boxSize)
         let squirclePath = makeAppleSquirclePath(in: squircleRect)
 
-        // 1. HIG Dock drop shadow (stays well within the 100px margin so outer corners have alpha == 0).
+        // Fringe-free HIG Dock drop shadow derived directly from the clipped layer's true alpha channel.
         context.saveGState()
-        let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.30])
-            ?? CGColor(gray: 0.0, alpha: 0.30)
+        let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.22])
+            ?? CGColor(gray: 0.0, alpha: 0.22)
         context.setShadow(
-            offset: CGSize(width: 0.0, height: -14.0 * scaleFactor),
-            blur: 22.0 * scaleFactor,
+            offset: CGSize(width: 0.0, height: -10.0 * scaleFactor),
+            blur: 18.0 * scaleFactor,
             color: shadowColor
         )
-        context.addPath(squirclePath)
-        context.setFillColor(CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 1.0])!)
-        context.fillPath()
-        context.restoreGState()
-
-        // 2. Clipped full-bleed artwork inside the continuous squircle.
-        context.saveGState()
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
         context.addPath(squirclePath)
         context.clip()
         context.draw(fullBleedImage, in: squircleRect)
-
-        // 3. Subtle Liquid Glass top sheen & specular rim along the squircle edge.
-        let topSheenAlpha: CGFloat = (appearance == .clear) ? 0.24 : 0.14
-        let sheenColors = [
-            CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, topSheenAlpha])!,
-            CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, 0.0])!,
-        ] as CFArray
-        if let topSheen = CGGradient(colorsSpace: colorSpace, colors: sheenColors, locations: [0.0, 1.0]) {
-            context.drawLinearGradient(
-                topSheen,
-                start: CGPoint(x: squircleRect.midX, y: squircleRect.maxY),
-                end: CGPoint(x: squircleRect.midX, y: squircleRect.maxY - squircleRect.height * 0.22),
-                options: []
-            )
-        }
-
-        // Inner top specular rim stroke.
-        let rimWidth = max(1.0, 2.5 * scaleFactor)
-        let rimAlpha: CGFloat = (appearance == .dark) ? 0.28 : 0.38
-        context.setLineWidth(rimWidth)
-        context.setStrokeColor(CGColor(colorSpace: colorSpace, components: [1.0, 1.0, 1.0, rimAlpha])!)
-        context.addPath(squirclePath)
-        context.strokePath()
+        context.endTransparencyLayer()
         context.restoreGState()
 
         guard let result = context.makeImage() else {
@@ -343,28 +316,44 @@ public enum IconCompositor {
         context.clear(CGRect(x: 0, y: 0, width: size, height: size))
         context.interpolationQuality = .high
 
-        let squirclePath = makeAppleSquirclePath(in: targetRect)
-
-        // Subtle macOS HIG Dock drop shadow cast by the continuous-corner squircle.
-        context.saveGState()
-        let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.30])
-            ?? CGColor(gray: 0.0, alpha: 0.30)
-        context.setShadow(
-            offset: CGSize(width: 0.0, height: -14.0 * scaleFactor),
-            blur: 22.0 * scaleFactor,
-            color: shadowColor
+        let croppedRect = CGRect(
+            origin: .zero,
+            size: CGSize(width: cropped.width, height: cropped.height)
         )
-        context.addPath(squirclePath)
-        context.setFillColor(CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 1.0]) ?? CGColor(gray: 0.0, alpha: 1.0))
-        context.fillPath()
-        context.restoreGState()
+        let alreadySquircleMasked = hasTransparentSquircleCorners(cropped, insetRect: croppedRect)
 
-        // Clip artwork to Apple's continuous-corner squircle mask so unmasked square inputs never leak sharp corners.
-        context.saveGState()
-        context.addPath(squirclePath)
-        context.clip()
-        context.draw(cropped, in: targetRect)
-        context.restoreGState()
+        if alreadySquircleMasked {
+            // Input is already masked to Apple's native continuous squircle (e.g. raw `ictool` output).
+            // Never re-clip or place a black backing behind it; cast shadow directly from its alpha channel.
+            context.saveGState()
+            let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.20])
+                ?? CGColor(gray: 0.0, alpha: 0.20)
+            context.setShadow(
+                offset: CGSize(width: 0.0, height: -10.0 * scaleFactor),
+                blur: 18.0 * scaleFactor,
+                color: shadowColor
+            )
+            context.draw(cropped, in: targetRect)
+            context.restoreGState()
+        } else {
+            // Unmasked square input (e.g. `renderFullBleed`): clip inside a transparency layer so the
+            // Dock drop shadow is derived cleanly from the clipped alpha mask with zero black fringe.
+            let squirclePath = makeAppleSquirclePath(in: targetRect)
+            context.saveGState()
+            let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.22])
+                ?? CGColor(gray: 0.0, alpha: 0.22)
+            context.setShadow(
+                offset: CGSize(width: 0.0, height: -10.0 * scaleFactor),
+                blur: 18.0 * scaleFactor,
+                color: shadowColor
+            )
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            context.addPath(squirclePath)
+            context.clip()
+            context.draw(cropped, in: targetRect)
+            context.endTransparencyLayer()
+            context.restoreGState()
+        }
 
         guard let fitted = context.makeImage() else {
             throw IconCompositorError.imageCreationFailed
@@ -412,30 +401,105 @@ public enum IconCompositor {
         }
     }
 
-    /// Generates an Apple continuous-corner squircle `CGPath` inside `rect` using a
-    /// superellipse (`|x/a|^n + |y/b|^n = 1`, `n = 4.8`), matching macOS Dock icon curvature.
+    /// Generates an exact Apple continuous-corner squircle `CGPath` inside `rect`
+    /// using 3-segment smooth cubic Béziers per corner (`r = 0.2237 * min(w, h)`),
+    /// matching `CALayerCornerCurve.continuous` / SwiftUI `.continuous` to sub-pixel accuracy.
     public static func makeAppleSquirclePath(in rect: CGRect, segments: Int = 128) -> CGPath {
+        _ = segments
         let path = CGMutablePath()
-        let count = max(32, segments)
-        let a = rect.width * 0.5
-        let b = rect.height * 0.5
-        let cx = rect.midX
-        let cy = rect.midY
-        let exponent: CGFloat = 2.0 / 4.8
+        guard rect.width > 0, rect.height > 0 else { return path }
 
-        for i in 0..<count {
-            let theta = (CGFloat(i) / CGFloat(count)) * (.pi * 2.0)
-            let cosT = cos(theta)
-            let sinT = sin(theta)
-            let x = cx + a * (cosT >= 0 ? 1.0 : -1.0) * pow(abs(cosT), exponent)
-            let y = cy + b * (sinT >= 0 ? 1.0 : -1.0) * pow(abs(sinT), exponent)
-            let point = CGPoint(x: x, y: y)
-            if i == 0 {
-                path.move(to: point)
-            } else {
-                path.addLine(to: point)
-            }
-        }
+        let minSide = min(rect.width, rect.height)
+        let pFactor: CGFloat = 1.52866483
+        let r = min(minSide * 0.2237, (minSide * 0.5) / pFactor)
+
+        let p = pFactor * r
+        let c1 = 1.08849323 * r
+        let c2 = 0.86840689 * r
+        let p1x = 0.66993427 * r
+        let p1y = 0.06549600 * r
+        let c3x = 0.37282392 * r
+        let c3y = 0.16354185 * r
+
+        let minX = rect.minX
+        let maxX = rect.maxX
+        let minY = rect.minY
+        let maxY = rect.maxY
+
+        // Start on bottom edge near bottom-right corner, trace counter-clockwise.
+        path.move(to: CGPoint(x: maxX - p, y: minY))
+
+        // Bottom-right corner: (maxX - p, minY) -> (maxX, minY + p)
+        path.addCurve(
+            to: CGPoint(x: maxX - p1x, y: minY + p1y),
+            control1: CGPoint(x: maxX - c1, y: minY),
+            control2: CGPoint(x: maxX - c2, y: minY)
+        )
+        path.addCurve(
+            to: CGPoint(x: maxX - p1y, y: minY + p1x),
+            control1: CGPoint(x: maxX - c3x, y: minY + c3y),
+            control2: CGPoint(x: maxX - c3y, y: minY + c3x)
+        )
+        path.addCurve(
+            to: CGPoint(x: maxX, y: minY + p),
+            control1: CGPoint(x: maxX, y: minY + c2),
+            control2: CGPoint(x: maxX, y: minY + c1)
+        )
+
+        // Right edge -> Top-right corner: (maxX, maxY - p) -> (maxX - p, maxY)
+        path.addLine(to: CGPoint(x: maxX, y: maxY - p))
+        path.addCurve(
+            to: CGPoint(x: maxX - p1y, y: maxY - p1x),
+            control1: CGPoint(x: maxX, y: maxY - c1),
+            control2: CGPoint(x: maxX, y: maxY - c2)
+        )
+        path.addCurve(
+            to: CGPoint(x: maxX - p1x, y: maxY - p1y),
+            control1: CGPoint(x: maxX - c3y, y: maxY - c3x),
+            control2: CGPoint(x: maxX - c3x, y: maxY - c3y)
+        )
+        path.addCurve(
+            to: CGPoint(x: maxX - p, y: maxY),
+            control1: CGPoint(x: maxX - c2, y: maxY),
+            control2: CGPoint(x: maxX - c1, y: maxY)
+        )
+
+        // Top edge -> Top-left corner: (minX + p, maxY) -> (minX, maxY - p)
+        path.addLine(to: CGPoint(x: minX + p, y: maxY))
+        path.addCurve(
+            to: CGPoint(x: minX + p1x, y: maxY - p1y),
+            control1: CGPoint(x: minX + c1, y: maxY),
+            control2: CGPoint(x: minX + c2, y: maxY)
+        )
+        path.addCurve(
+            to: CGPoint(x: minX + p1y, y: maxY - p1x),
+            control1: CGPoint(x: minX + c3x, y: maxY - c3y),
+            control2: CGPoint(x: minX + c3y, y: maxY - c3x)
+        )
+        path.addCurve(
+            to: CGPoint(x: minX, y: maxY - p),
+            control1: CGPoint(x: minX, y: maxY - c2),
+            control2: CGPoint(x: minX, y: maxY - c1)
+        )
+
+        // Left edge -> Bottom-left corner: (minX, minY + p) -> (minX + p, minY)
+        path.addLine(to: CGPoint(x: minX, y: minY + p))
+        path.addCurve(
+            to: CGPoint(x: minX + p1y, y: minY + p1x),
+            control1: CGPoint(x: minX, y: minY + c1),
+            control2: CGPoint(x: minX, y: minY + c2)
+        )
+        path.addCurve(
+            to: CGPoint(x: minX + p1x, y: minY + p1y),
+            control1: CGPoint(x: minX + c3y, y: minY + c3x),
+            control2: CGPoint(x: minX + c3x, y: minY + c3y)
+        )
+        path.addCurve(
+            to: CGPoint(x: minX + p, y: minY),
+            control1: CGPoint(x: minX + c2, y: minY),
+            control2: CGPoint(x: minX + c1, y: minY)
+        )
+
         path.closeSubpath()
         return path
     }
