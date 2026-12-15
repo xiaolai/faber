@@ -16,6 +16,7 @@ struct TokenSmithView: View {
             tokenTreeSidebar
                 .frame(width: WorkbenchMetrics.sidebarWidth)
                 .frame(maxHeight: .infinity)
+                .clipped()
 
             columnSeparator
 
@@ -102,6 +103,7 @@ struct TokenSmithView: View {
                     }
                 }
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.top, WorkbenchMetrics.topClearance)
             .padding(.horizontal, WorkbenchMetrics.spaceLG)
             .padding(.bottom, WorkbenchMetrics.spaceLG)

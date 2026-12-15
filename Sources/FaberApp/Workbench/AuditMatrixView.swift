@@ -14,6 +14,7 @@ struct AuditMatrixView: View {
             runHistorySidebar
                 .frame(width: WorkbenchMetrics.sidebarWidth)
                 .frame(maxHeight: .infinity)
+                .clipped()
 
             columnSeparator
 
@@ -47,6 +48,7 @@ struct AuditMatrixView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
@@ -85,6 +87,7 @@ struct AuditMatrixView: View {
                     }
                 }
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.top, WorkbenchMetrics.topClearance)
             .padding(.horizontal, WorkbenchMetrics.spaceLG)
             .padding(.bottom, WorkbenchMetrics.spaceLG)

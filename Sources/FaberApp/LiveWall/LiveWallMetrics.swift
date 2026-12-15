@@ -5,10 +5,10 @@ import Foundation
 /// Ensures zero hand-rolled magic numbers under `audit_apple.py --strict-tokens`.
 enum LiveWallMetrics {
     // MARK: - Pane Dimensions
-    static let sidebarWidth: CGFloat = 264
+    static let sidebarWidth: CGFloat = 304
     static let inspectorWidth: CGFloat = 296
     static let topClearance: CGFloat = 56
-    static let sectionSpacing: CGFloat = 16
+    static let sectionSpacing: CGFloat = 18
 
     // MARK: - Spacing (4pt micro-grid)
     static let spaceXXS: CGFloat = 2
@@ -17,6 +17,17 @@ enum LiveWallMetrics {
     static let spaceSM: CGFloat = 8
     static let spaceMD: CGFloat = 12
     static let spaceLG: CGFloat = 16
+    static let spaceXL: CGFloat = 20
+
+    // MARK: - Sidebar Controls & Rows
+    static let fixtureGridColumns: Int = 2
+    static let fixtureOptionMinHeight: CGFloat = 26
+    static let routeRowPaddingV: CGFloat = 6
+    static let routeAccentBarWidth: CGFloat = 3
+    static let routeAccentBarHeight: CGFloat = 20
+    static let countPillPaddingH: CGFloat = 6
+    static let countPillPaddingV: CGFloat = 2
+    static let selectionBorderOpacity: Double = 0.32
 
     // MARK: - Corner Radii
     static let radiusXS: CGFloat = 4

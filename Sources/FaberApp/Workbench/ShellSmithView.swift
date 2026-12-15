@@ -16,6 +16,7 @@ struct ShellSmithView: View {
             irTreeSidebar
                 .frame(width: WorkbenchMetrics.sidebarWidth)
                 .frame(maxHeight: .infinity)
+                .clipped()
 
             columnSeparator
 
@@ -59,6 +60,7 @@ struct ShellSmithView: View {
                 irStructureSection
                 sparseFixturesSection
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.top, WorkbenchMetrics.topClearance)
             .padding(.horizontal, WorkbenchMetrics.spaceLG)
             .padding(.bottom, WorkbenchMetrics.spaceLG)

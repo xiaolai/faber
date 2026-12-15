@@ -27,6 +27,7 @@ struct LiveWallView: View {
             routeFlowSidebar
                 .frame(width: LiveWallMetrics.sidebarWidth)
                 .frame(maxHeight: .infinity)
+                .clipped()
 
             columnSeparator
 
@@ -80,9 +81,10 @@ struct LiveWallView: View {
                 groupedRoutesSection
                 flowsStepperSection
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.top, LiveWallMetrics.topClearance)
             .padding(.horizontal, LiveWallMetrics.spaceLG)
-            .padding(.bottom, LiveWallMetrics.spaceLG)
+            .padding(.bottom, LiveWallMetrics.spaceXL)
         }
         .scrollEdgeEffectStyle(.none, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
@@ -93,91 +95,187 @@ struct LiveWallView: View {
         VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
             sectionHeader("Repository")
 
-            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
-                Text(viewModel.repoDisplayName)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text("\(viewModel.manifest.routes.count) routes · \(viewModel.manifest.flows.count) flows")
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: LiveWallMetrics.spaceSM) {
-                Button("Open Repo") {
-                    viewModel.isShowingRepoImporter = true
+            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceMD) {
+                HStack(alignment: .center, spacing: LiveWallMetrics.spaceSM) {
+                    Image(systemName: "folder.fill")
+                        .font(.callout)
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
+                        Text(viewModel.repoDisplayName)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text("\(viewModel.manifest.routes.count) routes · \(viewModel.manifest.flows.count) flows")
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .controlSize(.small)
 
-                Button("Load Gravitas Sample") {
-                    viewModel.loadGravitasSample()
+                HStack(spacing: LiveWallMetrics.spaceSM) {
+                    Button {
+                        viewModel.isShowingRepoImporter = true
+                    } label: {
+                        Label("Open Repo", systemImage: "folder.badge.plus")
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        viewModel.loadGravitasSample()
+                    } label: {
+                        Label("Sample", systemImage: "sparkles")
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Load Gravitas Sample")
                 }
-                .controlSize(.small)
-                .buttonStyle(.bordered)
-            }
 
-            if let error = viewModel.repoLoadError {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !viewModel.validationResult.valid {
-                Text("Route contract has \(viewModel.validationResult.errorCount) validation error(s).")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
+                if let error = viewModel.repoLoadError {
+                    Text(error)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !viewModel.validationResult.valid {
+                    Text("Route contract has \(viewModel.validationResult.errorCount) validation error(s).")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(LiveWallMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(LiveWallMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(LiveWallMetrics.cardBorderOpacity), lineWidth: 1)
             }
         }
     }
 
     private var environmentControlsSection: some View {
-        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceMD) {
-            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
-                sectionHeader("Appearance")
-                Picker("Appearance", selection: $viewModel.appearance) {
-                    Text("Light").tag(LiveTheme.light)
-                    Text("Dark").tag(LiveTheme.dark)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-            }
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            sectionHeader("Environment")
 
-            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
-                sectionHeader("Fixture")
-                Picker("Fixture", selection: $viewModel.fixture) {
-                    ForEach(LiveWallFixtureOption.allCases) { option in
-                        Text(option.displayName).tag(option)
+            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceMD) {
+                HStack(alignment: .center, spacing: LiveWallMetrics.spaceSM) {
+                    Text("Appearance")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Picker("Appearance", selection: $viewModel.appearance) {
+                        Text("Light").tag(LiveTheme.light)
+                        Text("Dark").tag(LiveTheme.dark)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+
+                HStack(alignment: .center, spacing: LiveWallMetrics.spaceSM) {
+                    Text("Posture")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Picker("Foldable Posture", selection: $viewModel.posture) {
+                        ForEach(LiveWallPostureOption.allCases) { option in
+                            Text(option.displayName).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+
+                VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSMTight) {
+                    Text("Fixture State")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    LazyVGrid(
+                        columns: Array(
+                            repeating: GridItem(.flexible(), spacing: LiveWallMetrics.spaceSMTight),
+                            count: LiveWallMetrics.fixtureGridColumns
+                        ),
+                        spacing: LiveWallMetrics.spaceSMTight
+                    ) {
+                        ForEach(LiveWallFixtureOption.allCases) { option in
+                            let isSelected = viewModel.fixture == option
+                            Button {
+                                viewModel.fixture = option
+                            } label: {
+                                HStack(spacing: LiveWallMetrics.spaceXS) {
+                                    Image(systemName: option.symbolName)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                    Text(option.displayName)
+                                        .font(.caption.weight(isSelected ? .semibold : .regular))
+                                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, LiveWallMetrics.spaceSM)
+                                .frame(minHeight: LiveWallMetrics.fixtureOptionMinHeight)
+                                .background(
+                                    isSelected
+                                        ? Color.accentColor.opacity(LiveWallMetrics.selectionFillOpacity)
+                                        : Color(nsColor: .textBackgroundColor),
+                                    in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                                )
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                                        .strokeBorder(
+                                            isSelected
+                                                ? Color.accentColor.opacity(LiveWallMetrics.selectionBorderOpacity)
+                                                : Color.primary.opacity(LiveWallMetrics.cardBorderOpacity),
+                                            lineWidth: 1
+                                        )
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
             }
-
-            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
-                sectionHeader("Foldable Posture")
-                Picker("Foldable Posture", selection: $viewModel.posture) {
-                    ForEach(LiveWallPostureOption.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
+            .padding(LiveWallMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(LiveWallMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(LiveWallMetrics.cardBorderOpacity), lineWidth: 1)
             }
         }
     }
 
     private var groupedRoutesSection: some View {
-        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
-            sectionHeader("Routes (\(viewModel.manifest.routes.count))")
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceMD) {
+            HStack(alignment: .center) {
+                sectionHeader("Routes")
+                Spacer(minLength: 0)
+                countPill(viewModel.manifest.routes.count)
+            }
 
             ForEach(viewModel.groupedRoutes, id: \.group) { groupBucket in
                 VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
                     Text(groupBucket.group)
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                         .textCase(.uppercase)
+                        .padding(.horizontal, LiveWallMetrics.spaceXS)
+                        .padding(.top, LiveWallMetrics.spaceXXS)
 
                     ForEach(groupBucket.routes) { route in
                         let isSelected = viewModel.selectedRouteId == route.id
@@ -185,29 +283,56 @@ struct LiveWallView: View {
                             viewModel.selectRoute(route.id)
                         } label: {
                             HStack(spacing: LiveWallMetrics.spaceSM) {
+                                RoundedRectangle(cornerRadius: LiveWallMetrics.radiusXS)
+                                    .fill(isSelected ? Color.accentColor : Color.clear)
+                                    .frame(
+                                        width: LiveWallMetrics.routeAccentBarWidth,
+                                        height: LiveWallMetrics.routeAccentBarHeight
+                                    )
+
                                 VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
                                     Text(route.title)
-                                        .font(.caption.weight(isSelected ? .semibold : .regular))
+                                        .font(.caption.weight(isSelected ? .semibold : .medium))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
+                                        .truncationMode(.tail)
                                     Text(route.deepLink)
                                         .font(.caption2)
                                         .monospaced()
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
-                                Spacer()
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
                                 Text("\(route.platforms.count)")
-                                    .font(.caption2)
+                                    .font(.caption2.weight(.medium))
                                     .monospacedDigit()
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                    .padding(.horizontal, LiveWallMetrics.countPillPaddingH)
+                                    .padding(.vertical, LiveWallMetrics.countPillPaddingV)
+                                    .background(
+                                        isSelected
+                                            ? Color.accentColor.opacity(LiveWallMetrics.badgeFillOpacity)
+                                            : Color.primary.opacity(LiveWallMetrics.codeBlockFillOpacity),
+                                        in: Capsule()
+                                    )
                             }
-                            .padding(.vertical, LiveWallMetrics.spaceXS)
+                            .padding(.vertical, LiveWallMetrics.routeRowPaddingV)
                             .padding(.horizontal, LiveWallMetrics.spaceSM)
                             .background(
                                 isSelected ? Color.accentColor.opacity(LiveWallMetrics.selectionFillOpacity) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
                             )
+                            .overlay {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                                        .strokeBorder(
+                                            Color.accentColor.opacity(LiveWallMetrics.selectionBorderOpacity),
+                                            lineWidth: 1
+                                        )
+                                }
+                            }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -219,7 +344,11 @@ struct LiveWallView: View {
 
     private var flowsStepperSection: some View {
         VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
-            sectionHeader("Flows (\(viewModel.manifest.flows.count))")
+            HStack(alignment: .center) {
+                sectionHeader("Flows")
+                Spacer(minLength: 0)
+                countPill(viewModel.manifest.flows.count)
+            }
 
             if viewModel.manifest.flows.isEmpty {
                 Text("No declarative flows defined in route manifest.")
@@ -237,22 +366,32 @@ struct LiveWallView: View {
                                 .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                             VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
                                 Text(flow.title)
-                                    .font(.caption.weight(isSelected ? .semibold : .regular))
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
+                                    .truncationMode(.tail)
                                 Text("\(flow.steps.count) step(s)")
                                     .font(.caption2)
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer()
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.vertical, LiveWallMetrics.spaceXS)
+                        .padding(.vertical, LiveWallMetrics.routeRowPaddingV)
                         .padding(.horizontal, LiveWallMetrics.spaceSM)
                         .background(
                             isSelected ? Color.accentColor.opacity(LiveWallMetrics.selectionFillOpacity) : Color.clear,
                             in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
                         )
+                        .overlay {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                                    .strokeBorder(
+                                        Color.accentColor.opacity(LiveWallMetrics.selectionBorderOpacity),
+                                        lineWidth: 1
+                                    )
+                            }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -265,6 +404,19 @@ struct LiveWallView: View {
         }
     }
 
+    private func countPill(_ count: Int) -> some View {
+        Text("\(count)")
+            .font(.caption2.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, LiveWallMetrics.countPillPaddingH)
+            .padding(.vertical, LiveWallMetrics.countPillPaddingV)
+            .background(
+                Color.primary.opacity(LiveWallMetrics.codeBlockFillOpacity),
+                in: Capsule()
+            )
+    }
+
     private func flowStepCard(flow: RouteFlow, step: RouteFlowStep) -> some View {
         VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
             HStack {
@@ -272,7 +424,7 @@ struct LiveWallView: View {
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                Spacer()
+                Spacer(minLength: 0)
                 Text(viewModel.isShowingFlowAfterState ? "After" : "Before")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(viewModel.isShowingFlowAfterState ? Color.green : Color.accentColor)
@@ -289,6 +441,7 @@ struct LiveWallView: View {
                     .foregroundStyle(.secondary)
                 flowPill(step.toRoute, active: viewModel.isShowingFlowAfterState)
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             if !step.assertions.isEmpty {
                 Text(step.assertions.joined(separator: " · "))
@@ -307,7 +460,7 @@ struct LiveWallView: View {
                 .controlSize(.small)
                 .disabled(!viewModel.canStepFlowBackward)
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 Button {
                     viewModel.stepFlowForward()
@@ -318,7 +471,7 @@ struct LiveWallView: View {
                 .disabled(!viewModel.canStepFlowForward)
             }
         }
-        .padding(LiveWallMetrics.spaceSM)
+        .padding(LiveWallMetrics.spaceMD)
         .background(
             Color.primary.opacity(LiveWallMetrics.cardFillOpacity),
             in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
@@ -334,6 +487,7 @@ struct LiveWallView: View {
             .font(.caption2)
             .monospaced()
             .lineLimit(1)
+            .truncationMode(.middle)
             .padding(.horizontal, LiveWallMetrics.flowBadgePaddingH)
             .padding(.vertical, LiveWallMetrics.flowBadgePaddingV)
             .background(

@@ -111,7 +111,7 @@ struct FaberStudioRootView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .navigation) {
+            ToolbarItem(placement: .principal) {
                 Picker(
                     "Workspace Mode",
                     selection: Binding(
@@ -145,6 +145,7 @@ struct StudioWorkspaceView: View {
             SidebarView(viewModel: viewModel)
                 .frame(width: StudioMetrics.sidebarWidth)
                 .frame(maxHeight: .infinity)
+                .clipped()
 
             columnSeparator
 
@@ -165,6 +166,7 @@ struct StudioWorkspaceView: View {
         .ignoresSafeArea(.container, edges: .top)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .scrollEdgeEffectStyle(.soft, for: .top)
+        #if FABER_APP_STORE
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Platform Context", selection: $viewModel.contextMode) {
@@ -177,6 +179,7 @@ struct StudioWorkspaceView: View {
                 .controlSize(.regular)
             }
         }
+        #endif
         .fileImporter(
             isPresented: $viewModel.isImportingForeground,
             allowedContentTypes: [.image],

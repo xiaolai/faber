@@ -19,7 +19,7 @@ struct ContextNavigatorBar: View {
                             .padding(.horizontal, StudioMetrics.contextNavPillHorizontalPadding)
                             .padding(.vertical, StudioMetrics.contextNavPillVerticalPadding)
                             .background(
-                                isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+                                isSelected ? Color.accentColor.opacity(StudioMetrics.stageSelectionFillOpacity) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
                             )
                             .contentShape(Rectangle())

@@ -13,6 +13,15 @@ enum LiveWallFixtureOption: String, CaseIterable, Identifiable, Hashable, Sendab
 
     var id: String { rawValue }
     var displayName: String { rawValue }
+
+    var symbolName: String {
+        switch self {
+        case .empty: "tray"
+        case .populated: "square.stack.3d.up"
+        case .streaming: "waveform"
+        case .error: "exclamationmark.triangle"
+        }
+    }
 }
 
 /// Foldable / adaptive posture presets exposed in the Live Wall sidebar.

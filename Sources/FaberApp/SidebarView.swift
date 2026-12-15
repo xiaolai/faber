@@ -16,6 +16,7 @@ struct SidebarView: View {
                 foregroundLayersSection
                 traySourceSection
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.top, StudioMetrics.trafficLightClearance)
             .padding(.horizontal, StudioMetrics.spaceLG)
             .padding(.bottom, StudioMetrics.spaceLG)

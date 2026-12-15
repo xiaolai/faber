@@ -7,7 +7,7 @@ import SwiftUI
 /// (`audit_apple.py --strict-tokens` / `TOK-001`).
 enum WorkbenchMetrics {
     // MARK: - Pane & Column Sizing
-    static let sidebarWidth: CGFloat = 248
+    static let sidebarWidth: CGFloat = 304
     static let inspectorWidth: CGFloat = 296
     static let columnSeparatorOpacity: Double = 0.08
     static let topClearance: CGFloat = 52

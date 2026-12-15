@@ -183,13 +183,18 @@ struct StudioViewModelTests {
         #expect(fav16?.height == StudioMetrics.favicon16PixelSize)
     }
 
-    @Test("Window default size is 1320x940 with balanced sidepane top padding and StageEnvironmentBar renders across all 8 modes")
+    @Test("Window default size is 1380x940 with unified 304pt sidebars, balanced sidepane top padding, and StageEnvironmentBar renders across all 8 modes")
     @MainActor
     func windowBudgetAndStageEnvironmentBarAllModes() {
-        #expect(StudioMetrics.windowDefaultWidth == 1320)
+        #expect(StudioMetrics.windowDefaultWidth == 1380)
         #expect(StudioMetrics.windowDefaultHeight == 940)
-        #expect(StudioMetrics.windowMinWidth == 1040)
+        #expect(StudioMetrics.windowMinWidth == 1080)
         #expect(StudioMetrics.windowMinHeight == 720)
+        #expect(StudioMetrics.sidebarWidth == 304)
+        #expect(WorkbenchMetrics.sidebarWidth == 304)
+        #if !FABER_APP_STORE
+        #expect(LiveWallMetrics.sidebarWidth == 304)
+        #endif
         #expect(StudioMetrics.inspectorTopPadding == 16)
 
         let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
