@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Aggregate Reports
@@ -241,22 +242,28 @@ public final class LiveSessionManager: @unchecked Sendable {
             session: session
         )
 
-        var updatedMeta = session.metadata
-        updatedMeta["routeId"] = route.id
-        updatedMeta["currentURL"] = deepLink
-        if let theme { updatedMeta["theme"] = theme.rawValue }
-        if let fixture { updatedMeta["fixture"] = fixture }
-        let updatedSession = LiveSession(
+        updateExistingSession(
             sessionId: session.sessionId,
             platform: session.platform,
-            device: session.device,
-            posture: session.posture,
-            host: session.host,
-            status: session.status,
-            startedAt: session.startedAt,
-            metadata: updatedMeta
-        )
-        updateExistingSession(updatedSession, allowInsert: isNewlySynthesized)
+            synthesizedFallback: session,
+            allowInsert: isNewlySynthesized
+        ) { current in
+            var mergedMeta = current.metadata
+            mergedMeta["routeId"] = route.id
+            mergedMeta["currentURL"] = deepLink
+            if let theme { mergedMeta["theme"] = theme.rawValue }
+            if let fixture { mergedMeta["fixture"] = fixture }
+            return LiveSession(
+                sessionId: current.sessionId,
+                platform: current.platform,
+                device: current.device,
+                posture: current.posture,
+                host: current.host,
+                status: current.status,
+                startedAt: current.startedAt,
+                metadata: mergedMeta
+            )
+        }
 
         return receipt
     }
@@ -272,22 +279,28 @@ public final class LiveSessionManager: @unchecked Sendable {
         let receipt = try adapter.input(action: action, session: session)
 
         if case .posture(let newPosture) = action {
-            var updatedMeta = session.metadata
             let vp = newPosture.defaultViewport
-            updatedMeta["posture"] = newPosture.rawValue
-            updatedMeta["viewportWidth"] = "\(vp.width)"
-            updatedMeta["viewportHeight"] = "\(vp.height)"
-            let updated = LiveSession(
+            updateExistingSession(
                 sessionId: session.sessionId,
                 platform: session.platform,
-                device: session.device,
-                posture: newPosture,
-                host: session.host,
-                status: session.status,
-                startedAt: session.startedAt,
-                metadata: updatedMeta
-            )
-            updateExistingSession(updated, allowInsert: isNewlySynthesized)
+                synthesizedFallback: session,
+                allowInsert: isNewlySynthesized
+            ) { current in
+                var mergedMeta = current.metadata
+                mergedMeta["posture"] = newPosture.rawValue
+                mergedMeta["viewportWidth"] = "\(vp.width)"
+                mergedMeta["viewportHeight"] = "\(vp.height)"
+                return LiveSession(
+                    sessionId: current.sessionId,
+                    platform: current.platform,
+                    device: current.device,
+                    posture: newPosture,
+                    host: current.host,
+                    status: current.status,
+                    startedAt: current.startedAt,
+                    metadata: mergedMeta
+                )
+            }
         }
 
         return receipt
@@ -504,7 +517,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         }()
 
         let session = LiveSession(
-            sessionId: existing?.sessionId ?? "\(platform.rawValue)-ephemeral",
+            sessionId: existing?.sessionId ?? "\(platform.rawValue)-ephemeral-\(UUID().uuidString.prefix(8).lowercased())",
             platform: platform,
             device: resolvedDevice,
             posture: existing?.posture,
@@ -519,7 +532,7 @@ public final class LiveSessionManager: @unchecked Sendable {
     private func loadSessions() -> [LiveSession] {
         sessionsLock.lock()
         defer { sessionsLock.unlock() }
-        return loadSessionsUnlocked()
+        return (try? withFileLock(exclusive: false) { loadSessionsUnlocked() }) ?? loadSessionsUnlocked()
     }
 
     private func loadSessionsUnlocked() -> [LiveSession] {
@@ -528,12 +541,6 @@ public final class LiveSessionManager: @unchecked Sendable {
             return []
         }
         return decoded
-    }
-
-    private func saveSessions(_ sessions: [LiveSession]) throws {
-        sessionsLock.lock()
-        defer { sessionsLock.unlock() }
-        try saveSessionsUnlocked(sessions)
     }
 
     private func saveSessionsUnlocked(_ sessions: [LiveSession]) throws {
@@ -545,25 +552,51 @@ public final class LiveSessionManager: @unchecked Sendable {
         try data.write(to: sessionsFileURL, options: .atomic)
     }
 
+    private func withFileLock<T>(exclusive: Bool, _ body: () throws -> T) throws -> T {
+        let fm = FileManager.default
+        let dir = sessionsFileURL.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let lockPath = sessionsFileURL.path + ".lock"
+        let fd = open(lockPath, O_CREAT | O_RDWR, mode_t(0o600))
+        guard fd >= 0 else {
+            return try body()
+        }
+        defer { _ = close(fd) }
+        let lockOp = exclusive ? LOCK_EX : LOCK_SH
+        while flock(fd, lockOp) != 0 {
+            if errno != EINTR { break }
+        }
+        defer { _ = flock(fd, LOCK_UN) }
+        return try body()
+    }
+
     private func mutateSessions(_ transform: ([LiveSession]) -> [LiveSession]) throws {
         sessionsLock.lock()
         defer { sessionsLock.unlock() }
-        let updated = transform(loadSessionsUnlocked())
-        try saveSessionsUnlocked(updated)
+        try withFileLock(exclusive: true) {
+            let updated = transform(loadSessionsUnlocked())
+            try saveSessionsUnlocked(updated)
+        }
     }
 
-    /// Updates a persisted session strictly by `sessionId` so concurrent `start()` replacements
-    /// are never overwritten and concurrently stopped sessions (including persisted ephemerals)
-    /// are never resurrected. Insertion is permitted only for newly synthesized sessions.
-    private func updateExistingSession(_ session: LiveSession, allowInsert: Bool = false) {
+    /// Merges field-level updates into a persisted session strictly by `sessionId` so concurrent
+    /// `start()` replacements, `posture` / `navigate` updates, and `stop()` calls never clobber
+    /// or resurrect each other. Insertion is permitted only for newly synthesized sessions.
+    private func updateExistingSession(
+        sessionId: String,
+        platform: LivePlatform,
+        synthesizedFallback: LiveSession,
+        allowInsert: Bool = false,
+        merge: (LiveSession) -> LiveSession
+    ) {
         try? mutateSessions { current in
-            if let idx = current.firstIndex(where: { $0.sessionId == session.sessionId }) {
+            if let idx = current.firstIndex(where: { $0.sessionId == sessionId }) {
                 var next = current
-                next[idx] = session
+                next[idx] = merge(current[idx])
                 return next
             }
-            if allowInsert, !current.contains(where: { $0.platform == session.platform }) {
-                return current + [session]
+            if allowInsert, !current.contains(where: { $0.platform == platform }) {
+                return current + [merge(synthesizedFallback)]
             }
             return current
         }

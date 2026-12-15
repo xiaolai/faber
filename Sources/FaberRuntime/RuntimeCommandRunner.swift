@@ -218,11 +218,12 @@ public enum RuntimeInputSanitizer {
         var encoded = ""
         encoded.reserveCapacity(raw.utf8.count)
         for byte in raw.utf8 {
-            let isAlnumOrHyphen = (byte >= 0x30 && byte <= 0x39) // 0-9
-                || (byte >= 0x41 && byte <= 0x5A) // A-Z
+            // Only lowercase ASCII [a-z0-9-] pass through verbatim so distinct case-only IDs
+            // (e.g. "Home" vs "home") remain collision-free on case-insensitive APFS.
+            let isLowerAlnumOrHyphen = (byte >= 0x30 && byte <= 0x39) // 0-9
                 || (byte >= 0x61 && byte <= 0x7A) // a-z
                 || byte == 0x2D // '-'
-            if isAlnumOrHyphen {
+            if isLowerAlnumOrHyphen {
                 encoded.unicodeScalars.append(UnicodeScalar(byte))
             } else if byte == 0x5F { // '_'
                 encoded.append("__")

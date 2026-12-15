@@ -232,7 +232,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             } else if (act.kind === 'swipe') {
               const x1 = Number(act.x1 || 0), y1 = Number(act.y1 || 0);
               const x2 = Number(act.x2 || 0), y2 = Number(act.y2 || 0);
-              const dur = Math.max(0, Number(act.durationMs ?? 250));
+              const dur = Math.min(30000, Math.max(0, Number(act.durationMs ?? 250)));
               const steps = Math.max(1, Math.min(60, Math.round(dur / 16) || 1));
               await page.mouse.move(x1, y1);
               await page.mouse.down();

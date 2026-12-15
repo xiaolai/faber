@@ -400,6 +400,8 @@ struct LiveAdaptersAndManagerTests {
 
         // Filename component sanitizer is strictly injective and blocks traversal
         let distinctInputs = [
+            "Home",
+            "home",
             "chat.detail",
             "chat_detail",
             "chat/detail",
@@ -413,6 +415,8 @@ struct LiveAdaptersAndManagerTests {
         ]
         let encodedOutputs = distinctInputs.map(RuntimeInputSanitizer.sanitizeFilenameComponent)
         #expect(Set(encodedOutputs).count == distinctInputs.count)
+        // Distinct even under case-insensitive APFS comparison
+        #expect(Set(encodedOutputs.map { $0.lowercased() }).count == distinctInputs.count)
         for out in encodedOutputs {
             #expect(!out.isEmpty && !out.contains("/") && !out.contains("\\") && out != "." && out != "..")
         }
@@ -523,10 +527,31 @@ struct LiveAdaptersAndManagerTests {
         let ephRaceManager = LiveSessionManager(executor: ephRaceMock, sessionsFileURL: ephRaceFile)
         ephRaceManagerRef = ephRaceManager
         _ = try ephRaceManager.navigate(manifest: navRaceManifest, routeId: "home", platform: .android)
+        let firstEphId = ephRaceManager.activeSession(for: .android)?.sessionId
         #expect(ephRaceManager.activeSession(for: .android)?.status == "ephemeral")
         shouldStopOnNavigate = true
         _ = try ephRaceManager.navigate(manifest: navRaceManifest, routeId: "settings", platform: .android)
         #expect(ephRaceManager.activeSession(for: .android) == nil)
+        shouldStopOnNavigate = false
+        _ = try ephRaceManager.navigate(manifest: navRaceManifest, routeId: "home", platform: .android)
+        #expect(ephRaceManager.activeSession(for: .android)?.sessionId != firstEphId)
+
+        // Concurrent posture update during navigate() preserves both posture and routeId (field-level merge)
+        let mergeRaceFile = tmpDir.appendingPathComponent("merge-race-sessions.json")
+        var mergeRaceManagerRef: LiveSessionManager?
+        let mergeRaceMock = MockCommandExecutor { spec in
+            if spec.executable == "adb" && spec.arguments.contains("start") {
+                _ = try? mergeRaceManagerRef?.input(platform: .android, action: .posture(.unfolded))
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let mergeRaceManager = LiveSessionManager(executor: mergeRaceMock, sessionsFileURL: mergeRaceFile)
+        mergeRaceManagerRef = mergeRaceManager
+        _ = try mergeRaceManager.start(platform: .android, options: LiveStartOptions(posture: .phone))
+        _ = try mergeRaceManager.navigate(manifest: navRaceManifest, routeId: "settings", platform: .android)
+        let merged = mergeRaceManager.activeSession(for: .android)
+        #expect(merged?.posture == .unfolded)
+        #expect(merged?.metadata["routeId"] == "settings")
 
         // WebLiveAdapter Playwright script honors swipe durationMs via pre-step deadline pacing with zero post-endpoint dwell
         let web = WebLiveAdapter(executor: mock)
@@ -603,6 +628,22 @@ struct LiveAdaptersAndManagerTests {
             let zeroEvents = try #require(JSONSerialization.jsonObject(with: zeroOut.stdout) as? [[String: Any]])
             #expect(!zeroEvents.contains { ($0["t"] as? String) == "wait" })
             #expect(zeroEvents.last?["t"] as? String == "up")
+
+            // Huge durationMs (24h) must be capped at 30,000ms
+            let hugeSwipeCmd = try web.buildPlaywrightActionCommand(
+                url: "http://127.0.0.1:5173/home",
+                theme: .light,
+                viewportWidth: 1440,
+                viewportHeight: 900,
+                actionPayload: ["kind": "swipe", "x1": "10", "y1": "20", "x2": "200", "y2": "20", "durationMs": "86400000"],
+                outputPath: nil,
+                host: nil
+            )
+            let hugeOut = try realExec.execute(RuntimeCommandSpec(executable: "node", arguments: ["-e", harness, hugeSwipeCmd.arguments[2]]))
+            try #require(hugeOut.exitCode == 0)
+            let hugeEvents = try #require(JSONSerialization.jsonObject(with: hugeOut.stdout) as? [[String: Any]])
+            try #require(hugeEvents.count >= 4)
+            #expect((hugeEvents.last?["now"] as? Double) == 31000.0)
         }
         #endif
     }
