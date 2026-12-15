@@ -47,7 +47,7 @@ enum AndroidHarmonyMaskMode: String, CaseIterable, Identifiable, Sendable {
         case .materialYouThemed:
             return "Android 13+ Material You · Monochrome foreground tinted on dynamic pastel pill"
         case .harmonyOSLayered:
-            return "HarmonyOS NEXT · Layered foreground + background depth with soft specular sheen"
+            return "HarmonyOS NEXT · Layered foreground + background depth with directional specular sheen"
         }
     }
 
@@ -88,7 +88,8 @@ struct AndroidAdaptiveMaskShape: Shape, Sendable {
     }
 }
 
-/// Realistic Android / HarmonyOS launcher neighbor apps that dynamically morph to the selected mask mode.
+/// Realistic Android / HarmonyOS launcher neighbor apps backed by custom vector artwork
+/// (`AndroidVectorIconView` + custom Material You Clock), dynamically morphing across all 6 mask modes.
 enum AndroidNeighborApp: String, CaseIterable, Identifiable, Sendable {
     case phone
     case messages
@@ -112,176 +113,146 @@ enum AndroidNeighborApp: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var systemImage: String {
+    var vectorKind: AndroidVectorIconKind? {
         switch self {
-        case .phone: return "phone.fill"
-        case .messages: return "message.fill"
-        case .browser: return "globe"
-        case .camera: return "camera.fill"
-        case .gallery: return "photo.fill"
-        case .clock: return "clock.fill"
-        case .settings: return "gearshape.fill"
-        }
-    }
-
-    var plateColor: Color {
-        switch self {
-        case .phone: return .green
-        case .messages: return .blue
-        case .browser: return .teal
-        case .camera: return .indigo
-        case .gallery: return .orange
-        case .clock: return .cyan
-        case .settings: return .gray
+        case .phone: return .phone
+        case .messages: return .messages
+        case .browser: return .chrome
+        case .camera: return .camera
+        case .gallery: return .gallery
+        case .clock: return nil
+        case .settings: return .settings
         }
     }
 }
 
-/// Android Adaptive & HarmonyOS NEXT Context Preview with a live 6-mode adaptive mask switcher.
+/// Photorealistic Android Adaptive & HarmonyOS NEXT Context Preview mounted inside
+/// `HardwareDeviceFrame(.pixel12)` with bundled Material You wallpapers, custom `AndroidVectorIconView`
+/// neighbors, interactive 6-shape mask switcher, and true split-layer live parallax drag testing.
 struct AndroidHarmonyContextView: View {
     @Bindable var viewModel: StudioViewModel
-    @State var maskMode: AndroidHarmonyMaskMode = .circle
-    @State var wallpaperDark: Bool = false
-    @State var showSafeZone: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var parallaxOffset: CGSize = .zero
 
     private let gridColumns = Array(
         repeating: GridItem(.fixed(MobileWebMetrics.androidIconSize), spacing: MobileWebMetrics.androidGridSpacingX),
         count: 4
     )
 
+    private let maskPillColumns = Array(
+        repeating: GridItem(.flexible(), spacing: StudioMetrics.spaceXS),
+        count: MobileWebMetrics.androidMaskPillColumns
+    )
+
+    private var maskMode: AndroidHarmonyMaskMode { viewModel.androidMaskMode }
+    private var wallpaperDark: Bool { viewModel.androidWallpaperDark }
+    private var showSafeZone: Bool { viewModel.androidShowSafeZone }
+
     var body: some View {
         ScrollView(.vertical) {
-            VStack(spacing: StudioMetrics.spaceLG) {
-                maskModeSwitcher
-                secondaryControlsBar
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: StudioMetrics.spaceXXL) {
-                        launcherDeviceFrame
-                        maskInspectorPanel
-                    }
-
-                    VStack(spacing: StudioMetrics.spaceXL) {
-                        launcherDeviceFrame
-                        maskInspectorPanel
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: StudioMetrics.spaceXXL) {
+                    pixelHardwarePhone
+                    maskInspectorPanel
                 }
-                .frame(maxWidth: MobileWebMetrics.stageMaxWidth)
+
+                VStack(spacing: StudioMetrics.spaceXL) {
+                    pixelHardwarePhone
+                    maskInspectorPanel
+                }
             }
+            .frame(maxWidth: MobileWebMetrics.stageMaxWidth)
             .frame(maxWidth: .infinity)
             .padding(StudioMetrics.spaceXL)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - 6-Mode Adaptive Mask Switcher
+    // MARK: - Pixel 12 Hardware Chassis + Live Android / HarmonyOS Launcher
 
-    private var maskModeSwitcher: some View {
-        HStack(spacing: StudioMetrics.spaceXS) {
-            ForEach(AndroidHarmonyMaskMode.allCases) { mode in
-                let isSelected = maskMode == mode
-                Button {
-                    maskMode = mode
-                } label: {
-                    Text(mode.shortLabel)
-                        .font(.caption.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, MobileWebMetrics.modePillHorizontalPadding)
-                        .padding(.vertical, MobileWebMetrics.modePillVerticalPadding)
-                        .background(
-                            isSelected ? Color(nsColor: .textBackgroundColor) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+    private var pixelHardwarePhone: some View {
+        HardwareDeviceFrame(device: .pixel12) {
+            ZStack {
+                androidWallpaperLayer
+
+                VStack(spacing: MobileWebMetrics.zeroSpacing) {
+                    androidStatusBar
+                        .padding(.top, MobileWebMetrics.androidStatusBarTopPadding)
+                        .padding(.horizontal, MobileWebMetrics.androidStatusBarHorizontalPadding)
+
+                    atAGlanceHeader
+                        .padding(.top, MobileWebMetrics.androidAtAGlanceTopPadding)
+                        .padding(.horizontal, MobileWebMetrics.androidAtAGlanceHorizontalPadding)
+
+                    Spacer(minLength: StudioMetrics.spaceLG)
+
+                    LazyVGrid(columns: gridColumns, spacing: MobileWebMetrics.androidGridSpacingY) {
+                        neighborTile(.phone)
+                        neighborTile(.messages)
+                        neighborTile(.browser)
+                        userLauncherTile
+                        neighborTile(.camera)
+                        neighborTile(.gallery)
+                        neighborTile(.clock)
+                        neighborTile(.settings)
+                    }
+                    .padding(.horizontal, MobileWebMetrics.androidGridHorizontalPadding)
+
+                    Spacer(minLength: StudioMetrics.spaceXL)
+
+                    bottomLauncherPill
+                        .padding(.horizontal, MobileWebMetrics.androidSearchPillHorizontalInset)
+                        .padding(.bottom, MobileWebMetrics.androidSearchPillBottomPadding)
+
+                    Capsule()
+                        .fill(launcherForeground.opacity(MobileWebMetrics.iosClearRimOpacity))
+                        .frame(
+                            width: MobileWebMetrics.iosHomeIndicatorWidth,
+                            height: MobileWebMetrics.iosHomeIndicatorHeight
                         )
-                        .contentShape(Rectangle())
+                        .padding(.bottom, MobileWebMetrics.iosHomeIndicatorBottomPadding)
                 }
-                .buttonStyle(.plain)
-                .help(mode.displayName)
             }
-        }
-        .padding(MobileWebMetrics.tinyPadding)
-        .background(
-            .quaternary.opacity(MobileWebMetrics.subtleSurfaceOpacity),
-            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusMD, style: .continuous)
-        )
-    }
-
-    private var secondaryControlsBar: some View {
-        HStack(spacing: MobileWebMetrics.controlBarSpacing) {
-            Picker("Wallpaper", selection: $wallpaperDark) {
-                Text("Light Wallpaper").tag(false)
-                Text("Dark Wallpaper").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-
-            Toggle("66 dp Safe Zone", isOn: $showSafeZone)
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
         }
     }
 
-    // MARK: - Mobile Launcher Frame (316×446 pt)
-
-    private var launcherDeviceFrame: some View {
-        ZStack {
-            LinearGradient(
-                colors: wallpaperDark
-                    ? [MobileWebMetrics.androidDarkWallpaperTop, MobileWebMetrics.androidDarkWallpaperBottom]
-                    : [MobileWebMetrics.androidLightWallpaperTop, MobileWebMetrics.androidLightWallpaperBottom],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            VStack(spacing: 0) {
-                androidStatusBar
-                    .padding(.top, StudioMetrics.spaceMD)
-                    .padding(.horizontal, StudioMetrics.spaceLG)
-
-                searchPillBar
-                    .padding(.top, StudioMetrics.spaceLG)
-                    .padding(.horizontal, StudioMetrics.spaceLG)
-
-                Spacer(minLength: StudioMetrics.spaceLG)
-
-                LazyVGrid(columns: gridColumns, spacing: MobileWebMetrics.androidGridSpacingY) {
-                    neighborTile(.phone)
-                    neighborTile(.messages)
-                    neighborTile(.browser)
-                    userLauncherTile
-                    neighborTile(.camera)
-                    neighborTile(.gallery)
-                    neighborTile(.clock)
-                    neighborTile(.settings)
-                }
-                .padding(.horizontal, StudioMetrics.spaceLG)
-
-                Spacer()
-
-                Capsule()
-                    .fill(launcherForeground.opacity(MobileWebMetrics.iosClearRimOpacity))
+    private var androidWallpaperLayer: some View {
+        ZStack(alignment: .top) {
+            if let cgImage = WallpaperProvider.shared.image(for: wallpaperDark ? .androidDark : .androidLight) {
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
                     .frame(
-                        width: MobileWebMetrics.iosHomeIndicatorWidth,
-                        height: MobileWebMetrics.iosHomeIndicatorHeight
+                        width: HardwareDeviceKind.pixel12.screenSize.width,
+                        height: HardwareDeviceKind.pixel12.screenSize.height
                     )
-                    .padding(.bottom, StudioMetrics.spaceSM)
+                    .clipped()
+            } else {
+                Color(nsColor: .windowBackgroundColor)
             }
+
+            LinearGradient(
+                colors: [
+                    (wallpaperDark ? Color.black : Color.white)
+                        .opacity(MobileWebMetrics.iosStatusScrimOpacity),
+                    Color.clear,
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: MobileWebMetrics.statusScrimHeight)
         }
-        .frame(width: MobileWebMetrics.androidDeviceWidth, height: MobileWebMetrics.androidDeviceHeight)
-        .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.androidDeviceCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: MobileWebMetrics.androidDeviceCornerRadius, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: MobileWebMetrics.subtleStroke)
-        )
-        .shadow(
-            color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
-            radius: StudioMetrics.spaceMD,
-            y: StudioMetrics.spaceXS
-        )
     }
 
     private var launcherForeground: Color {
-        wallpaperDark ? .white : Color(red: 0.12, green: 0.14, blue: 0.13)
+        wallpaperDark ? .white : MobileWebMetrics.androidLightText
+    }
+
+    private var launcherLabelShadow: Color {
+        wallpaperDark
+            ? Color.black.opacity(MobileWebMetrics.iosLabelDarkShadowOpacity)
+            : Color.white.opacity(MobileWebMetrics.iosLabelLightShadowOpacity)
     }
 
     private var androidStatusBar: some View {
@@ -294,7 +265,7 @@ struct AndroidHarmonyContextView: View {
             Spacer()
 
             HStack(spacing: StudioMetrics.spaceXS) {
-                Text(maskMode == .harmonyOSLayered ? "5G" : "5G")
+                Text("5G")
                     .font(.system(size: MobileWebMetrics.iosCalendarDayFontSize, weight: .bold))
                 Image(systemName: "wifi")
                 Image(systemName: "battery.100percent")
@@ -304,38 +275,143 @@ struct AndroidHarmonyContextView: View {
         }
     }
 
-    private var searchPillBar: some View {
+    @ViewBuilder
+    private var atAGlanceHeader: some View {
+        if maskMode == .harmonyOSLayered {
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                Text("09:41")
+                    .font(.system(size: MobileWebMetrics.harmonyClockFontSize, weight: .light))
+                    .monospacedDigit()
+                    .foregroundStyle(launcherForeground)
+                    .shadow(
+                        color: launcherLabelShadow,
+                        radius: MobileWebMetrics.iosLabelShadowRadius,
+                        y: MobileWebMetrics.iosLabelShadowOffsetY
+                    )
+
+                HStack(spacing: MobileWebMetrics.microPadding) {
+                    Text("Tue, Dec 15")
+                    Text("·")
+                    Image(systemName: "sun.max.fill")
+                        .symbolRenderingMode(.multicolor)
+                    Text("22°C")
+                }
+                .font(.system(size: MobileWebMetrics.harmonyDateFontSize, weight: .medium))
+                .foregroundStyle(launcherForeground.opacity(MobileWebMetrics.notificationBannerOpacity))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: MobileWebMetrics.microPadding) {
+                Text("Tue, Dec 15")
+                    .font(.system(size: MobileWebMetrics.androidAtAGlanceDateFontSize, weight: .medium))
+                    .foregroundStyle(launcherForeground)
+                    .shadow(
+                        color: launcherLabelShadow,
+                        radius: MobileWebMetrics.iosLabelShadowRadius,
+                        y: MobileWebMetrics.iosLabelShadowOffsetY
+                    )
+
+                HStack(spacing: MobileWebMetrics.microPadding) {
+                    Image(systemName: "sun.max.fill")
+                        .symbolRenderingMode(.multicolor)
+                    Text("72°F")
+                        .monospacedDigit()
+                }
+                .font(.system(size: MobileWebMetrics.androidAtAGlanceWeatherFontSize, weight: .medium))
+                .foregroundStyle(launcherForeground.opacity(MobileWebMetrics.notificationBannerOpacity))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var bottomLauncherPill: some View {
         HStack(spacing: StudioMetrics.spaceSM) {
-            Image(systemName: maskMode == .harmonyOSLayered ? "magnifyingglass" : "sparkle.magnifyingglass")
+            if maskMode == .harmonyOSLayered {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(launcherForeground.opacity(MobileWebMetrics.notificationBannerOpacity))
+
+                Text("Search HarmonyOS")
+                    .font(.caption)
+                    .foregroundStyle(launcherForeground.opacity(MobileWebMetrics.iosClearRimOpacity))
+
+                Spacer()
+
+                Image(systemName: "waveform")
+                    .font(.caption)
+                    .foregroundStyle(launcherForeground.opacity(MobileWebMetrics.iosClearRimOpacity))
+            } else {
+                Text("G")
+                    .font(.system(size: MobileWebMetrics.androidSearchBadgeFontSize, weight: .bold))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [
+                                AndroidIconMetrics.chromeBlue,
+                                AndroidIconMetrics.chromeRed,
+                                AndroidIconMetrics.chromeYellow,
+                                AndroidIconMetrics.chromeGreen,
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(
+                        width: MobileWebMetrics.androidSearchBadgeSize,
+                        height: MobileWebMetrics.androidSearchBadgeSize
+                    )
+
+                Text("Search")
+                    .font(.caption)
+                    .foregroundStyle(launcherForeground.opacity(MobileWebMetrics.iosClearRimOpacity))
+
+                Spacer()
+
+                HStack(spacing: StudioMetrics.spaceMD) {
+                    Image(systemName: "mic.fill")
+                    Image(systemName: "camera.viewfinder")
+                }
                 .font(.caption)
-                .foregroundStyle(launcherForeground.opacity(0.7))
-
-            Text(maskMode == .harmonyOSLayered ? "Search HarmonyOS apps" : "Search apps & web")
-                .font(.caption)
-                .foregroundStyle(launcherForeground.opacity(0.6))
-
-            Spacer()
-
-            Image(systemName: "mic.fill")
-                .font(.caption2)
-                .foregroundStyle(launcherForeground.opacity(0.6))
+                .foregroundStyle(launcherForeground.opacity(MobileWebMetrics.notificationBannerOpacity))
+            }
         }
         .padding(.horizontal, StudioMetrics.spaceMD)
         .frame(height: MobileWebMetrics.androidSearchPillHeight)
         .background(
-            (wallpaperDark ? Color.white : Color.white).opacity(wallpaperDark ? 0.12 : 0.72),
+            (wallpaperDark ? Color.black : Color.white).opacity(
+                wallpaperDark
+                    ? MobileWebMetrics.androidSearchPillDarkOpacity
+                    : MobileWebMetrics.androidSearchPillLightOpacity
+            ),
             in: Capsule()
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    Color.white.opacity(MobileWebMetrics.iosClearPlateOpacity),
+                    lineWidth: MobileWebMetrics.hairlineStroke
+                )
         )
     }
 
-    // MARK: - User Icon & Neighbor Tiles
+    // MARK: - User Icon & Custom Vector Neighbor Tiles
 
     private var userLauncherTile: some View {
         VStack(spacing: MobileWebMetrics.microPadding) {
-            renderedUserAdaptiveIcon(size: MobileWebMetrics.androidIconSize)
+            renderedUserAdaptiveIcon(size: MobileWebMetrics.androidIconSize, dragOffset: .zero)
+                .shadow(
+                    color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
+                    radius: MobileWebMetrics.iconDropShadowRadius,
+                    y: MobileWebMetrics.iconDropShadowOffsetY
+                )
+
             Text(viewModel.project.name)
                 .font(.system(size: MobileWebMetrics.iosAppLabelFontSize, weight: .medium))
                 .foregroundStyle(launcherForeground)
+                .shadow(
+                    color: launcherLabelShadow,
+                    radius: MobileWebMetrics.iosLabelShadowRadius,
+                    y: MobileWebMetrics.iosLabelShadowOffsetY
+                )
                 .lineLimit(1)
                 .frame(maxWidth: MobileWebMetrics.iosAppLabelMaxWidth)
         }
@@ -344,41 +420,147 @@ struct AndroidHarmonyContextView: View {
     private func neighborTile(_ app: AndroidNeighborApp) -> some View {
         let shape = AndroidAdaptiveMaskShape(mode: maskMode)
         let size = MobileWebMetrics.androidIconSize
-        let containerFill: Color = maskMode.usesMonochromeTint
-            ? (wallpaperDark ? MobileWebMetrics.materialYouDarkContainer : MobileWebMetrics.materialYouLightContainer)
-            : app.plateColor
-        let glyphFill: Color = maskMode.usesMonochromeTint
-            ? (wallpaperDark ? MobileWebMetrics.materialYouDarkGlyph : MobileWebMetrics.materialYouLightGlyph)
-            : .white
+        let monoBg = wallpaperDark
+            ? MobileWebMetrics.materialYouDarkContainer
+            : MobileWebMetrics.materialYouLightContainer
+        let monoFg = wallpaperDark
+            ? MobileWebMetrics.materialYouDarkGlyph
+            : MobileWebMetrics.materialYouLightGlyph
 
         return VStack(spacing: MobileWebMetrics.microPadding) {
-            ZStack {
-                containerFill
-                Image(systemName: app.systemImage)
-                    .font(.system(size: MobileWebMetrics.androidNeighborGlyphSize, weight: .medium))
-                    .foregroundStyle(glyphFill)
-                    .offset(y: maskMode.usesLayeredDepth ? MobileWebMetrics.harmonyForegroundOffsetY : 0)
+            Group {
+                if let vectorKind = app.vectorKind {
+                    AndroidVectorIconView(
+                        kind: vectorKind,
+                        size: size,
+                        isMonochrome: maskMode.usesMonochromeTint,
+                        monochromeBackground: monoBg,
+                        monochromeForeground: monoFg
+                    )
+                } else {
+                    androidClockVectorIcon(
+                        size: size,
+                        isMonochrome: maskMode.usesMonochromeTint,
+                        monochromeBackground: monoBg,
+                        monochromeForeground: monoFg
+                    )
+                }
             }
             .frame(width: size, height: size)
             .clipShape(shape)
+            .overlay {
+                if maskMode.usesLayeredDepth {
+                    shape.stroke(
+                        Color.white.opacity(MobileWebMetrics.iosClearPlateOpacity),
+                        lineWidth: MobileWebMetrics.rimStroke
+                    )
+                }
+            }
+            .shadow(
+                color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
+                radius: MobileWebMetrics.iconDropShadowRadius,
+                y: MobileWebMetrics.iconDropShadowOffsetY
+            )
 
             Text(app.displayName)
                 .font(.system(size: MobileWebMetrics.iosAppLabelFontSize, weight: .medium))
                 .foregroundStyle(launcherForeground)
+                .shadow(
+                    color: launcherLabelShadow,
+                    radius: MobileWebMetrics.iosLabelShadowRadius,
+                    y: MobileWebMetrics.iosLabelShadowOffsetY
+                )
                 .lineLimit(1)
                 .frame(maxWidth: MobileWebMetrics.iosAppLabelMaxWidth)
         }
     }
 
+    /// Bespoke Material You analog Clock vector icon (matches `AndroidVectorIconView` craft & monochrome support).
+    private func androidClockVectorIcon(
+        size: CGFloat,
+        isMonochrome: Bool,
+        monochromeBackground: Color,
+        monochromeForeground: Color
+    ) -> some View {
+        Canvas { context, canvasSize in
+            let s = min(canvasSize.width, canvasSize.height)
+            let center = CGPoint(x: s * 0.5, y: s * 0.5)
+            let fullRect = CGRect(x: 0, y: 0, width: s, height: s)
+
+            if isMonochrome {
+                context.fill(Path(fullRect), with: .color(monochromeBackground))
+            } else {
+                context.fill(
+                    Path(fullRect),
+                    with: .linearGradient(
+                        Gradient(colors: [MobileWebMetrics.androidClockPlateTop, MobileWebMetrics.androidClockPlateBottom]),
+                        startPoint: CGPoint(x: s * 0.5, y: 0),
+                        endPoint: CGPoint(x: s * 0.5, y: s)
+                    )
+                )
+            }
+
+            let dialRadius = s * 0.34
+            let dialRect = CGRect(
+                x: center.x - dialRadius,
+                y: center.y - dialRadius,
+                width: dialRadius * 2,
+                height: dialRadius * 2
+            )
+            if isMonochrome {
+                context.stroke(Path(ellipseIn: dialRect), with: .color(monochromeForeground), lineWidth: s * 0.06)
+            } else {
+                context.fill(Path(ellipseIn: dialRect), with: .color(.white))
+            }
+
+            let handColor: Color = isMonochrome ? monochromeForeground : MobileWebMetrics.androidClockHandDark
+            var hourHand = Path()
+            hourHand.move(to: center)
+            hourHand.addLine(to: CGPoint(x: center.x - s * 0.14, y: center.y - s * 0.08))
+            context.stroke(
+                hourHand,
+                with: .color(handColor),
+                style: StrokeStyle(lineWidth: s * 0.065, lineCap: .round)
+            )
+
+            var minuteHand = Path()
+            minuteHand.move(to: center)
+            minuteHand.addLine(to: CGPoint(x: center.x + s * 0.16, y: center.y - s * 0.14))
+            context.stroke(
+                minuteHand,
+                with: .color(isMonochrome ? monochromeForeground : MobileWebMetrics.androidClockAccent),
+                style: StrokeStyle(lineWidth: s * 0.055, lineCap: .round)
+            )
+
+            let pinRadius = s * 0.045
+            let pinRect = CGRect(
+                x: center.x - pinRadius,
+                y: center.y - pinRadius,
+                width: pinRadius * 2,
+                height: pinRadius * 2
+            )
+            context.fill(Path(ellipseIn: pinRect), with: .color(handColor))
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("Clock")
+    }
+
+    // MARK: - Split-Layer Adaptive Icon Renderer (Zero Double-Foreground Ghosting)
+
     @ViewBuilder
-    private func renderedUserAdaptiveIcon(size: CGFloat) -> some View {
+    private func renderedUserAdaptiveIcon(size: CGFloat, dragOffset: CGSize) -> some View {
         let shape = AndroidAdaptiveMaskShape(mode: maskMode)
+        let bgOffset = CGSize(
+            width: dragOffset.width * MobileWebMetrics.androidParallaxBackgroundFactor,
+            height: dragOffset.height * MobileWebMetrics.androidParallaxBackgroundFactor
+        )
+
         ZStack {
             if maskMode.usesMonochromeTint {
                 // Material You Themed: dynamic pastel container + monochrome tinted foreground glyph
                 (wallpaperDark ? MobileWebMetrics.materialYouDarkContainer : MobileWebMetrics.materialYouLightContainer)
 
-                if let monoImage = viewModel.trayPreviewLight {
+                if let monoImage = viewModel.trayPreviewLight ?? viewModel.foregroundOnlyPreviewImage {
                     Image(decorative: monoImage, scale: 1.0)
                         .renderingMode(.template)
                         .resizable()
@@ -391,50 +573,45 @@ struct AndroidHarmonyContextView: View {
                             width: size * MobileWebMetrics.androidMaterialYouGlyphRatio,
                             height: size * MobileWebMetrics.androidMaterialYouGlyphRatio
                         )
+                        .offset(dragOffset)
                 }
-            } else if maskMode.usesLayeredDepth {
-                // HarmonyOS Layered: full-bleed background + elevated foreground layer with soft specular sheen
-                if let bgImage = viewModel.fullBleedPreviewImage {
-                    Image(decorative: bgImage, scale: 1.0)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    Color.secondary.opacity(MobileWebMetrics.dimSurfaceOpacity)
-                }
+            } else if let bgImage = viewModel.backgroundOnlyPreviewImage,
+                      let fgImage = viewModel.foregroundOnlyPreviewImage {
+                // True Split-Layer Rendering: background shifts at 0.30×, foreground shifts at 1.0× (zero ghosting)
+                Image(decorative: bgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .scaleEffect(dragOffset == .zero ? 1.0 : MobileWebMetrics.androidParallaxBackgroundScale)
+                    .offset(bgOffset)
 
-                if let fgImage = viewModel.trayPreviewColor {
-                    Image(decorative: fgImage, scale: 1.0)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(
-                            width: size * MobileWebMetrics.androidSafeZoneRatio,
-                            height: size * MobileWebMetrics.androidSafeZoneRatio
-                        )
-                        .offset(y: MobileWebMetrics.harmonyForegroundOffsetY)
-                        .shadow(
-                            color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
-                            radius: MobileWebMetrics.harmonyForegroundShadowRadius,
-                            y: MobileWebMetrics.harmonyForegroundShadowY
-                        )
-                }
+                Image(decorative: fgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .offset(
+                        x: dragOffset.width,
+                        y: dragOffset.height + (maskMode.usesLayeredDepth ? MobileWebMetrics.harmonyForegroundOffsetY : 0)
+                    )
+                    .shadow(
+                        color: Color.black.opacity(
+                            maskMode.usesLayeredDepth || dragOffset != .zero ? MobileWebMetrics.shadowOpacity : 0
+                        ),
+                        radius: MobileWebMetrics.harmonyForegroundShadowRadius,
+                        y: MobileWebMetrics.harmonyForegroundShadowY
+                    )
 
-                LinearGradient(
-                    colors: [Color.white.opacity(0.24), Color.clear],
-                    startPoint: .topLeading,
-                    endPoint: .center
-                )
+                if maskMode.usesLayeredDepth {
+                    harmonyDirectionalSheen(dragOffset: dragOffset)
+                }
+            } else if let cgImage = viewModel.fullBleedPreviewImage {
+                // Fallback if split layers are not yet available
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
             } else {
-                // Standard Adaptive Mask (Circle / Squircle / Rounded Square / Teardrop)
-                if let cgImage = viewModel.fullBleedPreviewImage {
-                    Image(decorative: cgImage, scale: 1.0)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    Color.secondary.opacity(MobileWebMetrics.dimSurfaceOpacity)
-                }
+                Color.secondary.opacity(MobileWebMetrics.dimSurfaceOpacity)
             }
         }
         .frame(width: size, height: size)
@@ -442,14 +619,39 @@ struct AndroidHarmonyContextView: View {
         .overlay {
             if maskMode.usesLayeredDepth {
                 shape.stroke(
-                    Color.white.opacity(MobileWebMetrics.iosClearPlateOpacity),
-                    lineWidth: MobileWebMetrics.subtleStroke
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(MobileWebMetrics.iosClearRimOpacity),
+                            Color.white.opacity(MobileWebMetrics.iosClearRimTailOpacity),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: MobileWebMetrics.rimStroke
                 )
             }
         }
     }
 
-    // MARK: - Side Companion Inspector (108×108 dp Magnified Mask & 66 dp Safe Zone)
+    private func harmonyDirectionalSheen(dragOffset: CGSize) -> some View {
+        let maxShift = MobileWebMetrics.androidParallaxMaxOffset
+        let normalizedX = max(-1, min(1, dragOffset.width / maxShift))
+        let normalizedY = max(-1, min(1, dragOffset.height / maxShift))
+        let startPoint = UnitPoint(x: 0.15 - normalizedX * 0.25, y: 0.10 - normalizedY * 0.25)
+        let endPoint = UnitPoint(x: 0.85 - normalizedX * 0.25, y: 0.85 - normalizedY * 0.25)
+
+        return LinearGradient(
+            colors: [
+                Color.white.opacity(MobileWebMetrics.harmonySpecularMaxOpacity),
+                Color.clear,
+            ],
+            startPoint: startPoint,
+            endPoint: endPoint
+        )
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - Side Companion Inspector (6-Shape Switcher + Live Parallax Drag Test + 66 dp Safe Zone)
 
     private var maskInspectorPanel: some View {
         VStack(alignment: .leading, spacing: MobileWebMetrics.sectionGap) {
@@ -462,10 +664,49 @@ struct AndroidHarmonyContextView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack {
-                Spacer()
+            // Compact 6-Shape Interactive Switcher (synced directly with StageEnvironmentBar)
+            LazyVGrid(columns: maskPillColumns, spacing: StudioMetrics.spaceXS) {
+                ForEach(AndroidHarmonyMaskMode.allCases) { mode in
+                    let isSelected = viewModel.androidMaskMode == mode
+                    Button {
+                        viewModel.androidMaskMode = mode
+                    } label: {
+                        Text(mode.shortLabel)
+                            .font(.caption.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, MobileWebMetrics.modePillHorizontalPadding)
+                            .padding(.vertical, MobileWebMetrics.modePillVerticalPadding)
+                            .background(
+                                isSelected ? Color(nsColor: .textBackgroundColor) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(mode.displayName)
+                }
+            }
+            .padding(MobileWebMetrics.tinyPadding)
+            .background(
+                .quaternary.opacity(MobileWebMetrics.subtleSurfaceOpacity),
+                in: RoundedRectangle(cornerRadius: StudioMetrics.radiusMD, style: .continuous)
+            )
+
+            // Interactive 120×120 pt Parallax Drag Stage
+            VStack(spacing: StudioMetrics.spaceMD) {
                 ZStack {
-                    renderedUserAdaptiveIcon(size: MobileWebMetrics.androidInspectorIconSize)
+                    renderedUserAdaptiveIcon(
+                        size: MobileWebMetrics.androidInspectorIconSize,
+                        dragOffset: parallaxOffset
+                    )
+                    .shadow(
+                        color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
+                        radius: StudioMetrics.spaceMD,
+                        y: StudioMetrics.spaceXS
+                    )
+                    .gesture(parallaxDragGesture)
 
                     if showSafeZone {
                         let safeDiameter = MobileWebMetrics.androidInspectorIconSize * MobileWebMetrics.androidSafeZoneRatio
@@ -478,10 +719,15 @@ struct AndroidHarmonyContextView: View {
                                 )
                             )
                             .frame(width: safeDiameter, height: safeDiameter)
+                            .allowsHitTesting(false)
                     }
                 }
-                Spacer()
+
+                Label("Drag icon to test adaptive parallax", systemImage: "hand.draw")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity)
             .padding(StudioMetrics.spaceXL)
             .background(
                 .quaternary.opacity(MobileWebMetrics.subtleSurfaceOpacity),
@@ -494,12 +740,37 @@ struct AndroidHarmonyContextView: View {
                 specRow(
                     label: "Layer Architecture",
                     value: maskMode.usesLayeredDepth
-                        ? "Foreground + Background + Depth"
-                        : (maskMode.usesMonochromeTint ? "Monochrome + Dynamic Pill" : "Full-Bleed Masked")
+                        ? "Split Foreground + Background + Sheen"
+                        : (maskMode.usesMonochromeTint ? "Monochrome + Dynamic Pill" : "Split Adaptive Parallax")
                 )
             }
         }
         .frame(width: MobileWebMetrics.androidInspectorWidth, alignment: .leading)
+    }
+
+    private var parallaxDragGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                let limit = MobileWebMetrics.androidParallaxMaxOffset
+                parallaxOffset = CGSize(
+                    width: max(-limit, min(limit, value.translation.width)),
+                    height: max(-limit, min(limit, value.translation.height))
+                )
+            }
+            .onEnded { _ in
+                if reduceMotion {
+                    parallaxOffset = .zero
+                } else {
+                    withAnimation(
+                        .spring(
+                            response: MobileWebMetrics.androidParallaxSpringResponse,
+                            dampingFraction: MobileWebMetrics.androidParallaxSpringDamping
+                        )
+                    ) {
+                        parallaxOffset = .zero
+                    }
+                }
+            }
     }
 
     private func specRow(label: String, value: String) -> some View {

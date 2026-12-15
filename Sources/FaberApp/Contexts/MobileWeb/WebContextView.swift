@@ -16,84 +16,255 @@ enum WebBrowserTheme: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Realistic Web / PWA Context Preview: Light & Dark Browser Tab Strip (`16×16 px` favicon + `4×` pixel loupe),
-/// Bookmarks Bar, iOS Safari Home Screen Web Clip (`180×180`), and `site.webmanifest` PWA card.
+/// Custom Chrome active tab silhouette with rounded top corners and outward bottom fillets
+/// that merge seamlessly into the toolbar surface.
+struct ChromeActiveTabShape: Shape, Sendable {
+    let topRadius: CGFloat
+    let bottomFillet: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let tr = min(topRadius, rect.height * 0.5, rect.width * 0.25)
+        let bf = min(bottomFillet, rect.height * 0.5, rect.width * 0.25)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX - bf, y: rect.maxY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY - bf),
+            control: CGPoint(x: rect.minX, y: rect.maxY)
+        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + tr))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + tr, y: rect.minY),
+            control: CGPoint(x: rect.minX, y: rect.minY)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY + tr),
+            control: CGPoint(x: rect.maxX, y: rect.minY)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bf))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX + bf, y: rect.maxY),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Photorealistic Web / PWA Context Preview: pixel-accurate Safari & Chrome tab bars
+/// with true `16×16 px` `favicon16PreviewImage` + `4×` nearest-neighbor pixel loupe,
+/// bookmarks bar, bundled-wallpaper `apple-touch-icon` Web Clip, and PWA Maskable `56%` safe-zone card.
 struct WebContextView: View {
     @Bindable var viewModel: StudioViewModel
-    @State var browserTheme: WebBrowserTheme = .light
+
+    private var browserStyle: WebBrowserStyle { viewModel.webBrowserStyle }
+    private var browserTheme: WebBrowserTheme { viewModel.webBrowserTheme }
+    private var isDarkChrome: Bool { browserTheme == .dark }
+    private var chromeBg: Color { isDarkChrome ? MobileWebMetrics.browserDarkChrome : MobileWebMetrics.browserLightChrome }
+    private var activeTabBg: Color { isDarkChrome ? MobileWebMetrics.browserDarkActiveTab : MobileWebMetrics.browserLightActiveTab }
+    private var urlFieldBg: Color { isDarkChrome ? MobileWebMetrics.browserDarkUrlField : MobileWebMetrics.browserLightUrlField }
+    private var safariInactiveTabBg: Color { isDarkChrome ? MobileWebMetrics.browserDarkSafariTab : MobileWebMetrics.browserLightSafariTab }
+    private var primaryChromeText: Color { isDarkChrome ? MobileWebMetrics.browserDarkText : MobileWebMetrics.browserLightText }
+    private var secondaryChromeText: Color { isDarkChrome ? MobileWebMetrics.browserDarkSecondary : MobileWebMetrics.browserLightSecondary }
 
     var body: some View {
         ScrollView(.vertical) {
             VStack(spacing: StudioMetrics.spaceLG) {
-                controlsBar
-
-                VStack(spacing: StudioMetrics.spaceLG) {
-                    browserHeaderWithLoupe
-                    bottomCompanionCards
-                }
-                .frame(maxWidth: MobileWebMetrics.browserMaxWidth)
+                browserHeaderWithLoupe
+                bottomCompanionCards
             }
+            .frame(maxWidth: MobileWebMetrics.browserMaxWidth)
             .frame(maxWidth: .infinity)
             .padding(StudioMetrics.spaceXL)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Controls Bar
-
-    private var controlsBar: some View {
-        HStack(spacing: MobileWebMetrics.controlBarSpacing) {
-            Picker("Browser Theme", selection: $browserTheme) {
-                ForEach(WebBrowserTheme.allCases) { theme in
-                    Text(theme.displayName).tag(theme)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-
-            Text("favicon.ico · favicon.svg · apple-touch-icon.png")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    // MARK: - Realistic Browser Chrome (Tab Strip + URL Bar + Bookmarks Bar) + 4× Loupe
-
-    private var isDarkChrome: Bool { browserTheme == .dark }
-    private var chromeBg: Color { isDarkChrome ? MobileWebMetrics.browserDarkChrome : MobileWebMetrics.browserLightChrome }
-    private var activeTabBg: Color { isDarkChrome ? MobileWebMetrics.browserDarkActiveTab : MobileWebMetrics.browserLightActiveTab }
-    private var urlFieldBg: Color { isDarkChrome ? MobileWebMetrics.browserDarkUrlField : MobileWebMetrics.browserLightUrlField }
-    private var primaryChromeText: Color { isDarkChrome ? MobileWebMetrics.browserDarkText : MobileWebMetrics.browserLightText }
-    private var secondaryChromeText: Color { isDarkChrome ? MobileWebMetrics.browserDarkSecondary : MobileWebMetrics.browserLightSecondary }
+    // MARK: - Browser Chrome (Safari or Chrome) + True 16×16 4× Loupe
 
     private var browserHeaderWithLoupe: some View {
         HStack(alignment: .top, spacing: StudioMetrics.spaceLG) {
-            browserWindowFrame
+            Group {
+                switch browserStyle {
+                case .safari:
+                    safariWindowFrame
+                case .chrome:
+                    chromeWindowFrame
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.browserCornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: MobileWebMetrics.browserCornerRadius, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: MobileWebMetrics.subtleStroke)
+            )
+            .shadow(
+                color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
+                radius: StudioMetrics.spaceSM,
+                y: StudioMetrics.spaceXS
+            )
+
             faviconPixelLoupeCard
         }
     }
 
-    private var browserWindowFrame: some View {
-        VStack(spacing: 0) {
-            // 1. Browser Tab Strip
+    private var trafficLights: some View {
+        HStack(spacing: MobileWebMetrics.browserWindowDotSpacing) {
+            Circle()
+                .fill(MobileWebMetrics.browserTrafficRed)
+                .frame(width: MobileWebMetrics.browserWindowDotSize, height: MobileWebMetrics.browserWindowDotSize)
+            Circle()
+                .fill(MobileWebMetrics.browserTrafficYellow)
+                .frame(width: MobileWebMetrics.browserWindowDotSize, height: MobileWebMetrics.browserWindowDotSize)
+            Circle()
+                .fill(MobileWebMetrics.browserTrafficGreen)
+                .frame(width: MobileWebMetrics.browserWindowDotSize, height: MobileWebMetrics.browserWindowDotSize)
+        }
+    }
+
+    // MARK: - Safari Mode (macOS 26 Unified Toolbar + Tab Bar + Bookmarks)
+
+    private var safariWindowFrame: some View {
+        VStack(spacing: MobileWebMetrics.zeroSpacing) {
+            // 1. Unified Safari Toolbar
+            HStack(spacing: StudioMetrics.spaceMD) {
+                trafficLights
+
+                HStack(spacing: StudioMetrics.spaceSM) {
+                    Image(systemName: "sidebar.leading")
+                    Image(systemName: "chevron.left")
+                    Image(systemName: "chevron.right")
+                }
+                .font(.caption)
+                .foregroundStyle(secondaryChromeText)
+
+                Spacer(minLength: StudioMetrics.spaceXS)
+
+                // Centered Safari URL Capsule
+                HStack(spacing: MobileWebMetrics.microPadding) {
+                    Spacer(minLength: MobileWebMetrics.zeroSpacing)
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                        .foregroundStyle(secondaryChromeText)
+                    Text(suggestedHostString)
+                        .font(.system(size: MobileWebMetrics.browserUrlFontSize, weight: .medium))
+                        .foregroundStyle(primaryChromeText)
+                        .lineLimit(1)
+                    Spacer(minLength: MobileWebMetrics.zeroSpacing)
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption2)
+                        .foregroundStyle(secondaryChromeText)
+                }
+                .padding(.horizontal, MobileWebMetrics.compactPadding)
+                .frame(maxWidth: MobileWebMetrics.browserSafariUrlWidth)
+                .frame(height: MobileWebMetrics.browserUrlBarHeight)
+                .background(urlFieldBg, in: Capsule())
+
+                Spacer(minLength: StudioMetrics.spaceXS)
+
+                HStack(spacing: StudioMetrics.spaceSM) {
+                    Image(systemName: "square.and.arrow.up")
+                    Image(systemName: "plus")
+                    Image(systemName: "square.on.square")
+                }
+                .font(.caption)
+                .foregroundStyle(secondaryChromeText)
+            }
+            .padding(.horizontal, StudioMetrics.spaceMD)
+            .frame(height: MobileWebMetrics.browserSafariToolbarHeight)
+            .background(activeTabBg)
+
+            // 2. Safari Tab Bar
             HStack(spacing: StudioMetrics.spaceXS) {
-                inactiveTab(title: "GitHub — xiaolai", systemImage: "chevron.left.forwardslash.chevron.right")
-                activeUserTab
-                inactiveTab(title: "Developer Docs", systemImage: "book.closed")
+                safariInactiveTab(title: "GitHub — xiaolai", systemImage: "chevron.left.forwardslash.chevron.right")
+                safariActiveUserTab
+                safariInactiveTab(title: "Developer Docs", systemImage: "book.closed")
+            }
+            .padding(.horizontal, StudioMetrics.spaceSM)
+            .padding(.vertical, StudioMetrics.spaceXS)
+            .background(chromeBg)
+
+            // 3. Bookmarks Bar
+            bookmarksBar
+                .background(activeTabBg)
+        }
+    }
+
+    private var safariActiveUserTab: some View {
+        HStack(spacing: MobileWebMetrics.microPadding) {
+            Spacer(minLength: MobileWebMetrics.zeroSpacing)
+            faviconImage(size: MobileWebMetrics.browserFaviconSize, pixelated: false)
+            Text("\(viewModel.project.name) — Studio")
+                .font(.system(size: MobileWebMetrics.browserTabFontSize, weight: .medium))
+                .foregroundStyle(primaryChromeText)
+                .lineLimit(1)
+            Spacer(minLength: MobileWebMetrics.zeroSpacing)
+        }
+        .padding(.horizontal, StudioMetrics.spaceSM)
+        .frame(maxWidth: .infinity)
+        .frame(height: MobileWebMetrics.browserSafariTabBarHeight)
+        .background(
+            activeTabBg,
+            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+                .strokeBorder(
+                    Color(nsColor: .separatorColor).opacity(MobileWebMetrics.subtleSurfaceOpacity),
+                    lineWidth: MobileWebMetrics.hairlineStroke
+                )
+        )
+    }
+
+    private func safariInactiveTab(title: String, systemImage: String) -> some View {
+        HStack(spacing: MobileWebMetrics.microPadding) {
+            Spacer(minLength: MobileWebMetrics.zeroSpacing)
+            Image(systemName: systemImage)
+                .font(.caption2)
+                .foregroundStyle(secondaryChromeText)
+            Text(title)
+                .font(.system(size: MobileWebMetrics.browserTabFontSize))
+                .foregroundStyle(secondaryChromeText)
+                .lineLimit(1)
+            Spacer(minLength: MobileWebMetrics.zeroSpacing)
+        }
+        .padding(.horizontal, StudioMetrics.spaceSM)
+        .frame(maxWidth: .infinity)
+        .frame(height: MobileWebMetrics.browserSafariTabBarHeight)
+        .background(
+            safariInactiveTabBg,
+            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+        )
+    }
+
+    // MARK: - Chrome Mode (Filleted Active Tab + Omnibox + Bookmarks)
+
+    private var chromeWindowFrame: some View {
+        VStack(spacing: MobileWebMetrics.zeroSpacing) {
+            // 1. Chrome Tab Strip
+            HStack(spacing: StudioMetrics.spaceXS) {
+                trafficLights
+                    .padding(.trailing, StudioMetrics.spaceSM)
+
+                chromeInactiveTab(title: "GitHub — xiaolai", systemImage: "chevron.left.forwardslash.chevron.right")
+
+                chromeActiveUserTab
+
+                chromeTabDivider
+
+                chromeInactiveTab(title: "Developer Docs", systemImage: "book.closed")
 
                 Image(systemName: "plus")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(secondaryChromeText)
                     .padding(.leading, StudioMetrics.spaceXS)
 
-                Spacer(minLength: 0)
+                Spacer(minLength: MobileWebMetrics.zeroSpacing)
             }
             .padding(.top, StudioMetrics.spaceSM)
             .padding(.horizontal, StudioMetrics.spaceMD)
             .background(chromeBg)
 
-            // 2. Address / URL Bar
+            // 2. Chrome Omnibox Toolbar
             HStack(spacing: StudioMetrics.spaceSM) {
                 HStack(spacing: StudioMetrics.spaceSM) {
                     Image(systemName: "chevron.left")
@@ -112,40 +283,29 @@ struct WebContextView: View {
                         .foregroundStyle(primaryChromeText)
                         .lineLimit(1)
                     Spacer()
+                    Image(systemName: "star")
+                        .font(.caption2)
+                        .foregroundStyle(secondaryChromeText)
                 }
                 .padding(.horizontal, MobileWebMetrics.compactPadding)
                 .frame(height: MobileWebMetrics.browserUrlBarHeight)
                 .background(urlFieldBg, in: Capsule())
+
+                Image(systemName: "person.crop.circle")
+                    .font(.caption)
+                    .foregroundStyle(secondaryChromeText)
             }
             .padding(.horizontal, StudioMetrics.spaceMD)
             .padding(.vertical, StudioMetrics.spaceSM)
             .background(activeTabBg)
 
             // 3. Bookmarks Bar
-            HStack(spacing: StudioMetrics.spaceSM) {
-                bookmarkPill(title: "GitHub", systemImage: "chevron.left.forwardslash.chevron.right", isUserApp: false)
-                bookmarkPill(title: viewModel.project.name, systemImage: nil, isUserApp: true)
-                bookmarkPill(title: "Design Tokens", systemImage: "swatchpalette", isUserApp: false)
-                bookmarkPill(title: "Docs", systemImage: "doc.text", isUserApp: false)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, StudioMetrics.spaceMD)
-            .padding(.bottom, StudioMetrics.spaceSM)
-            .background(activeTabBg)
+            bookmarksBar
+                .background(activeTabBg)
         }
-        .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.browserCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: MobileWebMetrics.browserCornerRadius, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: MobileWebMetrics.subtleStroke)
-        )
-        .shadow(
-            color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
-            radius: StudioMetrics.spaceSM,
-            y: StudioMetrics.spaceXS
-        )
     }
 
-    private var activeUserTab: some View {
+    private var chromeActiveUserTab: some View {
         HStack(spacing: MobileWebMetrics.microPadding) {
             faviconImage(size: MobileWebMetrics.browserFaviconSize, pixelated: false)
 
@@ -165,19 +325,14 @@ struct WebContextView: View {
         .frame(height: MobileWebMetrics.browserTabHeight)
         .background(
             activeTabBg,
-            in: UnevenRoundedRectangle(
-                cornerRadii: RectangleCornerRadii(
-                    topLeading: MobileWebMetrics.browserTabCornerRadius,
-                    bottomLeading: 0,
-                    bottomTrailing: 0,
-                    topTrailing: MobileWebMetrics.browserTabCornerRadius
-                ),
-                style: .continuous
+            in: ChromeActiveTabShape(
+                topRadius: MobileWebMetrics.browserTabCornerRadius,
+                bottomFillet: MobileWebMetrics.browserChromeFilletRadius
             )
         )
     }
 
-    private func inactiveTab(title: String, systemImage: String) -> some View {
+    private func chromeInactiveTab(title: String, systemImage: String) -> some View {
         HStack(spacing: MobileWebMetrics.microPadding) {
             Image(systemName: systemImage)
                 .font(.caption2)
@@ -189,11 +344,29 @@ struct WebContextView: View {
                 .foregroundStyle(secondaryChromeText)
                 .lineLimit(1)
 
-            Spacer(minLength: 0)
+            Spacer(minLength: MobileWebMetrics.zeroSpacing)
         }
         .padding(.horizontal, StudioMetrics.spaceSM)
         .frame(maxWidth: MobileWebMetrics.browserInactiveTabWidth)
         .frame(height: MobileWebMetrics.browserTabHeight)
+    }
+
+    private var chromeTabDivider: some View {
+        Rectangle()
+            .fill(secondaryChromeText.opacity(MobileWebMetrics.subtleSurfaceOpacity))
+            .frame(width: MobileWebMetrics.subtleStroke, height: MobileWebMetrics.browserTabDividerHeight)
+    }
+
+    private var bookmarksBar: some View {
+        HStack(spacing: StudioMetrics.spaceSM) {
+            bookmarkPill(title: "GitHub", systemImage: "chevron.left.forwardslash.chevron.right", isUserApp: false)
+            bookmarkPill(title: viewModel.project.name, systemImage: nil, isUserApp: true)
+            bookmarkPill(title: "Design Tokens", systemImage: "swatchpalette", isUserApp: false)
+            bookmarkPill(title: "Docs", systemImage: "doc.text", isUserApp: false)
+            Spacer(minLength: MobileWebMetrics.zeroSpacing)
+        }
+        .padding(.horizontal, StudioMetrics.spaceMD)
+        .padding(.vertical, StudioMetrics.spaceSM)
     }
 
     private func bookmarkPill(title: String, systemImage: String?, isUserApp: Bool) -> some View {
@@ -220,7 +393,7 @@ struct WebContextView: View {
         )
     }
 
-    // MARK: - 4× Pixel-Legibility Loupe (16×16 px -> 64×64 pt)
+    // MARK: - True 16×16 px 4× Pixel-Legibility Loupe
 
     private var faviconPixelLoupeCard: some View {
         VStack(spacing: StudioMetrics.spaceSM) {
@@ -236,14 +409,15 @@ struct WebContextView: View {
                 )
 
             VStack(spacing: MobileWebMetrics.tinyPadding) {
-                Text("4× Loupe")
+                Text("4× Pixel Loupe")
                     .font(.caption.weight(.semibold))
-                Text("16×16 px tab")
+                Text("16×16 px · true grid")
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
         }
+        .frame(width: MobileWebMetrics.browserLoupeCardWidth)
         .padding(StudioMetrics.spaceMD)
         .background(
             .quaternary.opacity(MobileWebMetrics.subtleSurfaceOpacity),
@@ -251,7 +425,7 @@ struct WebContextView: View {
         )
     }
 
-    // MARK: - Bottom Companion Cards (iOS Safari Web Clip 180×180 + site.webmanifest PWA Card)
+    // MARK: - Bottom Companion Cards (iOS Safari Web Clip 180×180 + PWA Maskable 56% Safe-Zone Card)
 
     private var bottomCompanionCards: some View {
         ViewThatFits(in: .horizontal) {
@@ -270,19 +444,37 @@ struct WebContextView: View {
     private var safariWebClipCard: some View {
         HStack(spacing: StudioMetrics.spaceLG) {
             ZStack {
-                LinearGradient(
-                    colors: isDarkChrome
-                        ? [MobileWebMetrics.iosDarkWallpaperTop, MobileWebMetrics.iosDarkWallpaperMid]
-                        : [MobileWebMetrics.iosLightWallpaperTop, MobileWebMetrics.iosLightWallpaperMid],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                if let wallpaper = WallpaperProvider.shared.image(for: isDarkChrome ? .iOSDark : .iOSLight) {
+                    Image(decorative: wallpaper, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(
+                            width: MobileWebMetrics.webClipWallpaperSize,
+                            height: MobileWebMetrics.webClipWallpaperSize
+                        )
+                        .clipped()
+                } else {
+                    chromeBg
+                }
 
                 VStack(spacing: MobileWebMetrics.microPadding) {
                     webClipIcon(size: MobileWebMetrics.webClipIconSize)
+                        .shadow(
+                            color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
+                            radius: MobileWebMetrics.iconDropShadowRadius,
+                            y: MobileWebMetrics.iconDropShadowOffsetY
+                        )
                     Text(viewModel.project.name)
                         .font(.system(size: MobileWebMetrics.iosAppLabelFontSize, weight: .medium))
                         .foregroundStyle(isDarkChrome ? Color.white : MobileWebMetrics.browserLightText)
+                        .shadow(
+                            color: isDarkChrome
+                                ? Color.black.opacity(MobileWebMetrics.iosLabelDarkShadowOpacity)
+                                : Color.white.opacity(MobileWebMetrics.iosLabelLightShadowOpacity),
+                            radius: MobileWebMetrics.iosLabelShadowRadius,
+                            y: MobileWebMetrics.iosLabelShadowOffsetY
+                        )
                         .lineLimit(1)
                 }
             }
@@ -303,7 +495,7 @@ struct WebContextView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: MobileWebMetrics.zeroSpacing)
         }
         .padding(MobileWebMetrics.cardPadding)
         .frame(minHeight: MobileWebMetrics.webClipCardHeight)
@@ -317,7 +509,7 @@ struct WebContextView: View {
     private var pwaManifestCard: some View {
         VStack(alignment: .leading, spacing: StudioMetrics.spaceMD) {
             HStack(spacing: StudioMetrics.spaceMD) {
-                pwaIcon(size: MobileWebMetrics.pwaManifestIconSize)
+                pwaMaskablePreview(size: MobileWebMetrics.webMaskablePreviewSize)
 
                 VStack(alignment: .leading, spacing: MobileWebMetrics.tinyPadding) {
                     Text(viewModel.project.name)
@@ -325,12 +517,13 @@ struct WebContextView: View {
                     Text(suggestedURLString)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("site.webmanifest · standalone")
+                    Text("PWA Maskable · 56% Safe Zone")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .foregroundStyle(.orange)
                 }
 
-                Spacer(minLength: 0)
+                Spacer(minLength: MobileWebMetrics.zeroSpacing)
             }
 
             HStack(spacing: StudioMetrics.spaceSM) {
@@ -348,6 +541,35 @@ struct WebContextView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func pwaMaskablePreview(size: CGFloat) -> some View {
+        let safeDiameter = size * MobileWebMetrics.webMaskableSafeZoneRatio
+        return ZStack {
+            if let cgImage = viewModel.fullBleedPreviewImage {
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.pwaManifestIconRadius, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: MobileWebMetrics.pwaManifestIconRadius, style: .continuous)
+                    .fill(.quaternary)
+                    .frame(width: size, height: size)
+            }
+
+            Circle()
+                .stroke(
+                    Color.orange,
+                    style: StrokeStyle(
+                        lineWidth: MobileWebMetrics.accentStroke,
+                        dash: [MobileWebMetrics.safeZoneDashLength, MobileWebMetrics.safeZoneDashGap]
+                    )
+                )
+                .frame(width: safeDiameter, height: safeDiameter)
+        }
+        .frame(width: size, height: size)
+    }
+
     private func manifestBadge(_ label: String) -> some View {
         Text(label)
             .font(.caption2.weight(.medium))
@@ -360,11 +582,11 @@ struct WebContextView: View {
             )
     }
 
-    // MARK: - Image Helpers
+    // MARK: - Image Helpers (True 16×16 px Favicon Bitmap)
 
     @ViewBuilder
     private func faviconImage(size: CGFloat, pixelated: Bool) -> some View {
-        if let cgImage = viewModel.fullBleedPreviewImage {
+        if let cgImage = viewModel.favicon16PreviewImage ?? viewModel.fullBleedPreviewImage {
             Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .interpolation(pixelated ? .none : .high)
@@ -395,27 +617,15 @@ struct WebContextView: View {
         }
     }
 
-    @ViewBuilder
-    private func pwaIcon(size: CGFloat) -> some View {
-        if let cgImage = viewModel.fullBleedPreviewImage {
-            Image(decorative: cgImage, scale: 1.0)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fill)
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.pwaManifestIconRadius, style: .continuous))
-        } else {
-            RoundedRectangle(cornerRadius: MobileWebMetrics.pwaManifestIconRadius, style: .continuous)
-                .fill(.quaternary)
-                .frame(width: size, height: size)
-        }
-    }
-
-    private var suggestedURLString: String {
+    private var suggestedHostString: String {
         let slug = viewModel.project.name
             .lowercased()
             .replacingOccurrences(of: " ", with: "")
             .filter { $0.isLetter || $0.isNumber }
-        return "https://\(slug.isEmpty ? "faber" : slug).app"
+        return "\(slug.isEmpty ? "faber" : slug).app"
+    }
+
+    private var suggestedURLString: String {
+        "https://\(suggestedHostString)"
     }
 }
