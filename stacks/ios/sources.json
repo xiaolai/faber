@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "ios",
+  "authoritativeSources": [
+    {
+      "id": "apple-hig-ios",
+      "title": "Apple Human Interface Guidelines \u2014 iOS & iPadOS 26/27",
+      "kind": "hig",
+      "reference": "https://developer.apple.com/design/human-interface-guidelines/designing-for-ios",
+      "harvestMethod": "swiftinterface-and-actool"
+    },
+    {
+      "id": "swiftui-ios-sdk",
+      "title": "SwiftUI.swiftinterface (iPhoneOS.sdk)",
+      "kind": "sdk-interface",
+      "reference": "iPhoneOS.sdk/System/Library/Frameworks/SwiftUI.framework",
+      "harvestMethod": "swiftinterface-parse"
+    }
+  ]
+}

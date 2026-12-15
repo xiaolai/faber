@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "windows",
+  "displayName": "Windows 11",
+  "designSystem": "Windows 11 Fluent Design 2 (WinUI 3)",
+  "sdkBaseline": "Windows App SDK 1.7 / WinUI 3",
+  "tokenEcosystem": "xaml",
+  "tokenFileName": "DSResources.xaml",
+  "supportedArchetypes": [
+    "studio.three-pane",
+    "list-detail",
+    "settings.grouped"
+  ],
+  "unsupportedArchetypes": [
+    "utility.menu-bar"
+  ],
+  "captureDriver": "stacks/windows/capture.py",
+  "runnerRequirements": [
+    "windows-11-runner",
+    "dotnet-9",
+    "windows-app-sdk-1.7",
+    "flaui-uia3"
+  ],
+  "conformanceProfiles": [
+    "fluent-design-2",
+    "msix-unplated-icons",
+    "wcag-2.2-aa",
+    "apca-lc",
+    "cjk-leading"
+  ]
+}

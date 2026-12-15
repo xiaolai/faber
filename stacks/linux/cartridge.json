@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "linux",
+  "displayName": "Linux (GTK4 / Libadwaita)",
+  "designSystem": "GTK4 / Libadwaita 1.6+ (Rust)",
+  "sdkBaseline": "GTK 4.16 / Libadwaita 1.6 / gtk4-rs 0.9",
+  "tokenEcosystem": "rust",
+  "tokenFileName": "ds_tokens.rs",
+  "supportedArchetypes": [
+    "studio.three-pane",
+    "list-detail",
+    "settings.grouped"
+  ],
+  "unsupportedArchetypes": [
+    "utility.menu-bar"
+  ],
+  "captureDriver": "stacks/linux/capture.py",
+  "runnerRequirements": [
+    "lima-arm64",
+    "rust-1.85",
+    "gtk4-dev",
+    "libadwaita-dev",
+    "cage-or-labwc",
+    "grim"
+  ],
+  "conformanceProfiles": [
+    "gnome-hig",
+    "freedesktop-hicolor",
+    "wcag-2.2-aa",
+    "apca-lc",
+    "cjk-leading"
+  ]
+}

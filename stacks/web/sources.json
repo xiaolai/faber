@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "web",
+  "authoritativeSources": [
+    {
+      "id": "w3c-dtcg-2025",
+      "title": "W3C Design Tokens Format Module 2025.10",
+      "kind": "standard",
+      "reference": "https://www.designtokens.org/tr/drafts/format/",
+      "harvestMethod": "spec-snapshot"
+    },
+    {
+      "id": "w3c-web-manifest",
+      "title": "W3C Web App Manifest & Maskable Icons (80% Safe Circle)",
+      "kind": "standard",
+      "reference": "https://www.w3.org/TR/appmanifest/",
+      "harvestMethod": "mdn-bcd"
+    },
+    {
+      "id": "mdn-bcd",
+      "title": "@mdn/browser-compat-data",
+      "kind": "compat-data",
+      "reference": "https://github.com/mdn/browser-compat-data",
+      "harvestMethod": "mdn-bcd"
+    }
+  ]
+}

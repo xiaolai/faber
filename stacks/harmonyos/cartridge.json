@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "harmonyos",
+  "displayName": "HarmonyOS NEXT",
+  "designSystem": "HarmonyOS NEXT ArkUI (API 12+)",
+  "sdkBaseline": "HarmonyOS NEXT SDK API 12+",
+  "tokenEcosystem": "arkts",
+  "tokenFileName": "DSTokens.ets",
+  "supportedArchetypes": [
+    "studio.three-pane",
+    "list-detail",
+    "settings.grouped"
+  ],
+  "unsupportedArchetypes": [
+    "utility.menu-bar"
+  ],
+  "captureDriver": "stacks/harmonyos/capture.py",
+  "runnerRequirements": [
+    "harmonyos-sdk-api12",
+    "hvigorw",
+    "hdc-device-or-emulator"
+  ],
+  "conformanceProfiles": [
+    "harmonyos-design-api12",
+    "layered-icon-1024",
+    "wcag-2.2-aa",
+    "apca-lc",
+    "cjk-leading"
+  ]
+}

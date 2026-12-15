@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "linux",
+  "authoritativeSources": [
+    {
+      "id": "gnome-hig",
+      "title": "GNOME Human Interface Guidelines & Libadwaita 1.6",
+      "kind": "hig",
+      "reference": "https://developer.gnome.org/hig/",
+      "harvestMethod": "gir-introspection"
+    },
+    {
+      "id": "freedesktop-icon-theme",
+      "title": "Freedesktop Icon Theme Specification 0.13",
+      "kind": "sdk-schema",
+      "reference": "https://specifications.freedesktop.org/icon-theme-spec/latest/",
+      "harvestMethod": "spec-snapshot"
+    },
+    {
+      "id": "adw-gir",
+      "title": "Adw-1.gir & Gtk-4.0.gir Introspection Metadata",
+      "kind": "sdk-interface",
+      "reference": "/usr/share/gir-1.0/Adw-1.gir",
+      "harvestMethod": "gir-introspection"
+    }
+  ]
+}

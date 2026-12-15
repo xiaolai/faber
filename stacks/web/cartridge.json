@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "web",
+  "displayName": "Web / PWA",
+  "designSystem": "Modern Web (HTML5 / CSS Grid / @container)",
+  "sdkBaseline": "Baseline 2025 / W3C DTCG 2025.10 / WCAG 2.2",
+  "tokenEcosystem": "css",
+  "tokenFileName": "tokens.css",
+  "supportedArchetypes": [
+    "studio.three-pane",
+    "list-detail",
+    "settings.grouped"
+  ],
+  "unsupportedArchetypes": [
+    "utility.menu-bar"
+  ],
+  "captureDriver": "stacks/web/capture.py",
+  "runnerRequirements": [
+    "node-22",
+    "playwright-chromium",
+    "playwright-webkit",
+    "axe-core"
+  ],
+  "conformanceProfiles": [
+    "web-baseline-2025",
+    "pwa-maskable-80",
+    "wcag-2.2-aa",
+    "apca-lc",
+    "cjk-leading"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "windows",
+  "lockedAt": "2026-04-15T00:00:00Z",
+  "sdkVersion": "10.0.22621",
+  "compilerPin": "dotnet-9.0",
+  "runtimePins": {
+    "windows-app-sdk": "1.7.0",
+    "winui3": "1.7.0"
+  },
+  "specDigestSHA256": "49a3942c2578859fdd5362258405ea6b524bb934a62442b786a85c2e5be9976c"
+}

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "macos",
+  "authoritativeSources": [
+    {
+      "id": "apple-hig-macos",
+      "title": "Apple Human Interface Guidelines \u2014 macOS 26/27",
+      "kind": "hig",
+      "reference": "https://developer.apple.com/design/human-interface-guidelines/designing-for-macos",
+      "harvestMethod": "swiftinterface-and-actool"
+    },
+    {
+      "id": "apple-icon-composer",
+      "title": "Apple Icon Composer & .icon Bundle Schema",
+      "kind": "sdk-schema",
+      "reference": "xcrun actool --minimum-deployment-target 26.0",
+      "harvestMethod": "actool-probe"
+    },
+    {
+      "id": "swiftui-macos-sdk",
+      "title": "SwiftUI.swiftinterface (MacOSX.sdk)",
+      "kind": "sdk-interface",
+      "reference": "MacOSX.sdk/System/Library/Frameworks/SwiftUI.framework",
+      "harvestMethod": "swiftinterface-parse"
+    }
+  ]
+}

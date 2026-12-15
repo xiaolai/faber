@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "android",
+  "displayName": "Android",
+  "designSystem": "Android 16/17 Material 3 Expressive (Compose)",
+  "sdkBaseline": "Android 16 (API 36) / Compose BOM 2025.10",
+  "tokenEcosystem": "kotlin",
+  "tokenFileName": "DSTokens.kt",
+  "supportedArchetypes": [
+    "studio.three-pane",
+    "list-detail",
+    "settings.grouped"
+  ],
+  "unsupportedArchetypes": [
+    "utility.menu-bar"
+  ],
+  "captureDriver": "stacks/android/capture.py",
+  "runnerRequirements": [
+    "jdk-21",
+    "android-sdk-36",
+    "adb",
+    "arm64-avd-foldable"
+  ],
+  "conformanceProfiles": [
+    "material-3-expressive",
+    "foldable-posture",
+    "wcag-2.2-aa",
+    "apca-lc",
+    "cjk-leading"
+  ]
+}

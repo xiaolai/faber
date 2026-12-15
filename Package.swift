@@ -7,13 +7,25 @@ let package = Package(
         .macOS(.v26),
     ],
     products: [
+        .library(name: "FaberSpecRegistry", targets: ["FaberSpecRegistry"]),
+        .library(name: "FaberTokens", targets: ["FaberTokens"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
         .executable(name: "FaberApp", targets: ["FaberApp"]),
     ],
     targets: [
         .target(
+            name: "FaberSpecRegistry",
+            path: "Sources/FaberSpecRegistry"
+        ),
+        .target(
+            name: "FaberTokens",
+            dependencies: ["FaberSpecRegistry"],
+            path: "Sources/FaberTokens"
+        ),
+        .target(
             name: "FaberCore",
+            dependencies: ["FaberSpecRegistry"],
             path: "Sources/FaberCore"
         ),
         .executableTarget(
@@ -28,6 +40,16 @@ let package = Package(
             resources: [
                 .process("Resources"),
             ]
+        ),
+        .testTarget(
+            name: "FaberSpecRegistryTests",
+            dependencies: ["FaberSpecRegistry"],
+            path: "Tests/FaberSpecRegistryTests"
+        ),
+        .testTarget(
+            name: "FaberTokensTests",
+            dependencies: ["FaberTokens", "FaberSpecRegistry"],
+            path: "Tests/FaberTokensTests"
         ),
         .testTarget(
             name: "FaberCoreTests",
