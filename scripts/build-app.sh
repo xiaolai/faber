@@ -195,6 +195,9 @@ if [[ "${HAS_BACKUP}" -eq 1 && -e "${BACKUP_BUNDLE}" ]]; then
     rm -rf "${BACKUP_BUNDLE}"
 fi
 
+# Touch bundle root so Finder and Dock invalidate cached icon metadata.
+touch "${APP_BUNDLE}"
+
 echo "==> Installing faber CLI to ${CLI_TARGET}..."
 mkdir -p "${CLI_INSTALL_DIR}"
 CLI_STAGED="${CLI_INSTALL_DIR}/.faber.stage.$$"

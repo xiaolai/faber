@@ -356,27 +356,17 @@ struct FullBleedMaskInspectorView: View {
         )
     }
 
-    // MARK: - Masked Icon Helper (Zero Double-Clipping, Decision #215)
+    // MARK: - Masked Icon Helper (1:1 Full-Bleed ↔ OS Mask Alignment)
 
     private func renderedMaskedIcon(
         heroSize: CGFloat,
         platform: FullBleedMaskPlatform,
         maskShape: PlatformMaskShape
     ) -> AnyView? {
-        // When Apple Squircle is active and native `ictool` Liquid Glass rendered `studioPreviewImage`,
-        // display it untouched with zero secondary squircle clip (Decision #215).
-        if platform == .appleSquircle,
-           viewModel.usedNativeIctool,
-           let nativeIctoolImage = viewModel.studioPreviewImage {
-            return AnyView(
-                Image(decorative: nativeIctoolImage, scale: 1.0)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: heroSize, height: heroSize)
-            )
-        }
-
+        // Clip the exact 1024×1024 full-bleed canvas with the true OS mask geometry so
+        // Full-Bleed and OS Masked stay 100% pixel-aligned 1:1 with zero thick white
+        // `ictool` outer bezel or scale mismatch (raw `ictool` Dock rendering stays in
+        // the macOS Dock Context & live Dock icon where Apple's Liquid Glass bezel belongs).
         guard let sourceImage = viewModel.fullBleedCanvasImage ?? viewModel.studioPreviewImage else {
             return nil
         }

@@ -18,13 +18,13 @@
       },
       "glass" : true,
       "id" : "0F4B3E20-1609-4D06-9001-FABEB0000001",
-      "name" : "Icon Template Grid",
+      "name" : "Faber Icon",
       "offsetX" : 0,
       "offsetY" : 0,
       "opacity" : 1,
       "rotationDegrees" : 0,
       "scale" : 0.84,
-      "specular" : true,
+      "specular" : false,
       "translucency" : {
         "enabled" : false,
         "value" : 0.5

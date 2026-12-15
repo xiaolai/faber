@@ -376,7 +376,23 @@ final class StudioViewModel {
 
         var starterAssets: [String: Data] = [:]
         var starterLayers: [ForegroundLayer] = []
-        if let emblemData = try? StarterArtwork.generateStarterEmblemPNG() {
+        if let templateSVG = StarterArtwork.loadIconTemplateSVGData() {
+            starterAssets[StarterArtwork.templateSVGAssetName] = templateSVG
+            starterLayers.append(
+                ForegroundLayer(
+                    name: "Faber Icon",
+                    assetPath: StarterArtwork.templateSVGAssetName,
+                    scale: StarterArtwork.templateDefaultScale,
+                    offsetX: 0,
+                    offsetY: 0,
+                    rotationDegrees: 0,
+                    opacity: 1.0,
+                    glass: true,
+                    specular: false,
+                    contactShadow: .defaultContact
+                )
+            )
+        } else if let emblemData = try? StarterArtwork.generateStarterEmblemPNG() {
             starterAssets[StarterArtwork.defaultAssetName] = emblemData
             starterLayers.append(
                 ForegroundLayer(
@@ -388,7 +404,7 @@ final class StudioViewModel {
                     rotationDegrees: 0,
                     opacity: 1.0,
                     glass: true,
-                    specular: true,
+                    specular: false,
                     contactShadow: .defaultContact
                 )
             )
@@ -543,7 +559,7 @@ final class StudioViewModel {
                         rotationDegrees: 0,
                         opacity: 1.0,
                         glass: true,
-                        specular: true,
+                        specular: false,
                         contactShadow: .defaultContact
                     )
                     return (layer, png, cutout.method)
@@ -570,6 +586,7 @@ final class StudioViewModel {
                 name: "Faber Emblem",
                 assetPath: assetName,
                 scale: StudioMetrics.defaultLayerScale,
+                specular: false,
                 contactShadow: .defaultContact
             )
             assets[assetName] = payload

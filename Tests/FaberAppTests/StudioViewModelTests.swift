@@ -6,7 +6,7 @@ import Testing
 
 @Suite("FaberApp StudioViewModel Tests")
 struct StudioViewModelTests {
-    @Test("StudioViewModel boots with starter emblem, calibrated squircle preview, and live Dock sync")
+    @Test("StudioViewModel boots with Faber Icon starter, specular off, calibrated squircle preview, and live Dock sync")
     @MainActor
     func initialStudioStateAndCalibratedDockSync() {
         var dockImages: [CGImage] = []
@@ -16,8 +16,9 @@ struct StudioViewModelTests {
 
         #expect(vm.project.foregroundLayers.count == 1)
         #expect(vm.selectedLayer != nil)
-        #expect(vm.selectedLayer?.name == "Faber Emblem")
-        #expect(vm.selectedLayer?.assetPath == StarterArtwork.defaultAssetName)
+        #expect(vm.selectedLayer?.name == "Faber Icon")
+        #expect(vm.selectedLayer?.assetPath == StarterArtwork.templateSVGAssetName)
+        #expect(vm.selectedLayer?.specular == false)
         #expect(vm.previewImage != nil)
         #expect(vm.studioPreviewImage != nil)
         #expect(vm.fullBleedPreviewImage != nil)
@@ -103,6 +104,19 @@ struct StudioViewModelTests {
         #expect(vm.selectedLayer?.offsetY == 0)
         #expect(vm.selectedLayer?.rotationDegrees == 0)
         #expect(vm.selectedLayer?.opacity == 1.0)
+    }
+
+    @Test("addStarterEmblem inserts optional Faber Emblem F monogram with specular disabled")
+    @MainActor
+    func addStarterEmblemPresetStillAvailable() {
+        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        #expect(vm.project.foregroundLayers.count == 1)
+        #expect(vm.selectedLayer?.name == "Faber Icon")
+
+        vm.addStarterEmblem()
+        #expect(vm.project.foregroundLayers.count == 2)
+        #expect(vm.selectedLayer?.name == "Faber Emblem")
+        #expect(vm.selectedLayer?.specular == false)
     }
 
     @Test("Universal export writes Apple and Cross-Platform outputs cleanly")

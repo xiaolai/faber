@@ -226,7 +226,7 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         rotationDegrees: Double = 0.0,
         opacity: Double = 1.0,
         glass: Bool = true,
-        specular: Bool = true,
+        specular: Bool = false,
         translucency: TranslucencySpec = TranslucencySpec(enabled: false, value: 0.5),
         contactShadow: ShadowSpec = .defaultContact,
         appearances: [IconAppearance]? = nil
