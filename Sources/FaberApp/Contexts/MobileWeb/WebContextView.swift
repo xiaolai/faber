@@ -192,7 +192,7 @@ struct WebContextView: View {
     private var safariActiveUserTab: some View {
         HStack(spacing: MobileWebMetrics.microPadding) {
             Spacer(minLength: MobileWebMetrics.zeroSpacing)
-            faviconImage(size: MobileWebMetrics.browserFaviconSize, pixelated: false)
+            faviconImage(size: MobileWebMetrics.browserFaviconSize, pixelated: false, showBadge: true)
             Text("\(viewModel.project.name) — Studio")
                 .font(.system(size: MobileWebMetrics.browserTabFontSize, weight: .medium))
                 .foregroundStyle(primaryChromeText)
@@ -307,7 +307,7 @@ struct WebContextView: View {
 
     private var chromeActiveUserTab: some View {
         HStack(spacing: MobileWebMetrics.microPadding) {
-            faviconImage(size: MobileWebMetrics.browserFaviconSize, pixelated: false)
+            faviconImage(size: MobileWebMetrics.browserFaviconSize, pixelated: false, showBadge: true)
 
             Text("\(viewModel.project.name) — Studio")
                 .font(.system(size: MobileWebMetrics.browserTabFontSize, weight: .medium))
@@ -397,7 +397,7 @@ struct WebContextView: View {
 
     private var faviconPixelLoupeCard: some View {
         VStack(spacing: StudioMetrics.spaceSM) {
-            faviconImage(size: MobileWebMetrics.browserLoupeSize, pixelated: true)
+            faviconImage(size: MobileWebMetrics.browserLoupeSize, pixelated: true, showBadge: true)
                 .padding(StudioMetrics.spaceSM)
                 .background(
                     activeTabBg,
@@ -459,12 +459,19 @@ struct WebContextView: View {
                 }
 
                 VStack(spacing: MobileWebMetrics.microPadding) {
-                    webClipIcon(size: MobileWebMetrics.webClipIconSize)
-                        .shadow(
-                            color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
-                            radius: MobileWebMetrics.iconDropShadowRadius,
-                            y: MobileWebMetrics.iconDropShadowOffsetY
-                        )
+                    ZStack(alignment: .topTrailing) {
+                        webClipIcon(size: MobileWebMetrics.webClipIconSize)
+                            .shadow(
+                                color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
+                                radius: MobileWebMetrics.iconDropShadowRadius,
+                                y: MobileWebMetrics.iconDropShadowOffsetY
+                            )
+
+                        if let badgeText = viewModel.previewBadgeMode.badgeText {
+                            pwaBadgePill(text: badgeText)
+                                .offset(x: badgeText.count > 1 ? 8 : 5, y: -5)
+                        }
+                    }
                     Text(viewModel.project.name)
                         .font(.system(size: MobileWebMetrics.iosAppLabelFontSize, weight: .medium))
                         .foregroundStyle(isDarkChrome ? Color.white : MobileWebMetrics.browserLightText)
@@ -543,31 +550,49 @@ struct WebContextView: View {
 
     private func pwaMaskablePreview(size: CGFloat) -> some View {
         let safeDiameter = size * MobileWebMetrics.webMaskableSafeZoneRatio
-        return ZStack {
-            if let cgImage = viewModel.fullBleedPreviewImage {
-                Image(decorative: cgImage, scale: 1.0)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.pwaManifestIconRadius, style: .continuous))
-            } else {
-                RoundedRectangle(cornerRadius: MobileWebMetrics.pwaManifestIconRadius, style: .continuous)
-                    .fill(.quaternary)
-                    .frame(width: size, height: size)
-            }
+        return ZStack(alignment: .topTrailing) {
+            ZStack {
+                if let cgImage = viewModel.fullBleedPreviewImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: size, height: size)
+                        .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.pwaManifestIconRadius, style: .continuous))
+                } else {
+                    RoundedRectangle(cornerRadius: MobileWebMetrics.pwaManifestIconRadius, style: .continuous)
+                        .fill(.quaternary)
+                        .frame(width: size, height: size)
+                }
 
-            Circle()
-                .stroke(
-                    Color.orange,
-                    style: StrokeStyle(
-                        lineWidth: MobileWebMetrics.accentStroke,
-                        dash: [MobileWebMetrics.safeZoneDashLength, MobileWebMetrics.safeZoneDashGap]
+                Circle()
+                    .stroke(
+                        Color.orange,
+                        style: StrokeStyle(
+                            lineWidth: MobileWebMetrics.accentStroke,
+                            dash: [MobileWebMetrics.safeZoneDashLength, MobileWebMetrics.safeZoneDashGap]
+                        )
                     )
-                )
-                .frame(width: safeDiameter, height: safeDiameter)
+                    .frame(width: safeDiameter, height: safeDiameter)
+            }
+            .frame(width: size, height: size)
+
+            if let badgeText = viewModel.previewBadgeMode.badgeText {
+                pwaBadgePill(text: badgeText)
+                    .offset(x: badgeText.count > 1 ? 7 : 4, y: -4)
+            }
         }
-        .frame(width: size, height: size)
+    }
+
+    private func pwaBadgePill(text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, text.count > 1 ? 4.5 : 0)
+            .frame(minWidth: 16, minHeight: 16)
+            .background(Color.red, in: Capsule())
+            .shadow(color: Color.black.opacity(0.24), radius: 2, y: 1)
     }
 
     private func manifestBadge(_ label: String) -> some View {
@@ -585,18 +610,32 @@ struct WebContextView: View {
     // MARK: - Image Helpers (True 16×16 px Favicon Bitmap)
 
     @ViewBuilder
-    private func faviconImage(size: CGFloat, pixelated: Bool) -> some View {
-        if let cgImage = viewModel.favicon16PreviewImage ?? viewModel.fullBleedPreviewImage {
-            Image(decorative: cgImage, scale: 1.0)
-                .resizable()
-                .interpolation(pixelated ? .none : .high)
-                .aspectRatio(contentMode: .fill)
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.browserFaviconRadius, style: .continuous))
-        } else {
-            RoundedRectangle(cornerRadius: MobileWebMetrics.browserFaviconRadius, style: .continuous)
-                .fill(.quaternary)
-                .frame(width: size, height: size)
+    private func faviconImage(size: CGFloat, pixelated: Bool, showBadge: Bool = false) -> some View {
+        let dotSize = max(5, size * 0.30)
+        ZStack(alignment: .topTrailing) {
+            if let cgImage = viewModel.favicon16PreviewImage ?? viewModel.fullBleedPreviewImage {
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(pixelated ? .none : .high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: MobileWebMetrics.browserFaviconRadius, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: MobileWebMetrics.browserFaviconRadius, style: .continuous)
+                    .fill(.quaternary)
+                    .frame(width: size, height: size)
+            }
+
+            if showBadge && viewModel.previewBadgeMode.isEnabled {
+                Circle()
+                    .fill(Color.red)
+                    .frame(width: dotSize, height: dotSize)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(activeTabBg, lineWidth: max(1, size * 0.06))
+                    )
+                    .offset(x: dotSize * 0.28, y: -dotSize * 0.28)
+            }
         }
     }
 

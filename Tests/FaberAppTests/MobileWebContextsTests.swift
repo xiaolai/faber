@@ -79,8 +79,12 @@ struct MobileWebContextsTests {
 
         vm.iosWallpaperDark.toggle()
         #expect(vm.iosWallpaperDark == true)
-        vm.showIOSBadge.toggle()
-        #expect(vm.showIOSBadge == false)
+        #expect(vm.previewBadgeMode == .count3)
+        vm.previewBadgeMode = .count99Plus
+        #expect(vm.previewBadgeMode.badgeText == "99+")
+        vm.previewBadgeMode = .off
+        #expect(vm.previewBadgeMode.badgeText == nil)
+        #expect(vm.previewBadgeMode.isEnabled == false)
 
         let view = IOSContextView(viewModel: vm)
         #expect(view.viewModel.selectedAppearance == IconAppearance.allCases.last)

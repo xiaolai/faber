@@ -83,6 +83,15 @@ struct DesktopContextsTests {
         #expect(vm.fullBleedPreviewImage != nil)
         #expect(vm.trayPreviewLight != nil)
         #expect(vm.trayPreviewDark != nil)
+        #expect(vm.trayPreviewLightAttention != nil)
+        #expect(vm.trayPreviewDarkAttention != nil)
+
+        for badgeMode in PreviewBadgeMode.allCases {
+            vm.previewBadgeMode = badgeMode
+            _ = MacOSContextView(viewModel: vm)
+            _ = WindowsContextView(viewModel: vm)
+            _ = LinuxContextView(viewModel: vm)
+        }
 
         for mode in MacWallpaperMode.allCases {
             vm.macWallpaperMode = mode

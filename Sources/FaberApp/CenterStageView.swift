@@ -184,12 +184,28 @@ struct CenterStageView: View {
                     Text("Tray & Symbolic Crispness Ladder (16px – 32px)")
                         .font(.headline)
                     Spacer()
+                    Text(viewModel.trayOpticalSummary)
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, StudioMetrics.spaceSM)
+                        .padding(.vertical, StudioMetrics.spaceXS)
+                        .background(
+                            .quaternary.opacity(StudioMetrics.stageTileBackgroundOpacity),
+                            in: Capsule()
+                        )
                 }
 
                 HStack(alignment: .bottom, spacing: StudioMetrics.spaceLG) {
                     ForEach(StudioMetrics.trayOpticalSizes, id: \.self) { px in
                         trayOpticalTile(pixelSize: px)
                     }
+                }
+                .frame(maxWidth: .infinity)
+
+                HStack(spacing: StudioMetrics.spaceLG) {
+                    androidNotifyOpticalCard
+                    windowsDualTrayOpticalCard
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -283,6 +299,98 @@ struct CenterStageView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(minWidth: StudioMetrics.trayOpticalTileMinWidth)
+        .padding(StudioMetrics.spaceMD)
+        .background(
+            .quaternary.opacity(StudioMetrics.stageTileBackgroundOpacity),
+            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusMD)
+        )
+    }
+
+    private var androidNotifyOpticalCard: some View {
+        HStack(spacing: StudioMetrics.spaceMD) {
+            HStack(spacing: StudioMetrics.spaceXS) {
+                notifyOpticalSwatch(isDark: false)
+                notifyOpticalSwatch(isDark: true)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Android 24 dp Notification")
+                    .font(.caption.weight(.semibold))
+                Text("ic_stat_notify.png · monochrome")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(StudioMetrics.spaceMD)
+        .background(
+            .quaternary.opacity(StudioMetrics.stageTileBackgroundOpacity),
+            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusMD)
+        )
+    }
+
+    private func notifyOpticalSwatch(isDark: Bool) -> some View {
+        Group {
+            if let img = viewModel.androidNotifyPreviewImage {
+                Image(decorative: img, scale: 1.0)
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .foregroundStyle(isDark ? Color.white : Color.black)
+                    .frame(width: 20, height: 20)
+            } else {
+                Image(systemName: "bell.fill")
+                    .foregroundStyle(isDark ? Color.white : Color.black)
+            }
+        }
+        .frame(width: 30, height: 30)
+        .background(
+            isDark ? Color.black.opacity(StudioMetrics.stageSwatchDarkOpacity) : Color(nsColor: .textBackgroundColor),
+            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+        )
+    }
+
+    private var windowsDualTrayOpticalCard: some View {
+        HStack(spacing: StudioMetrics.spaceMD) {
+            HStack(spacing: StudioMetrics.spaceXS) {
+                if let light = viewModel.trayPreviewLight {
+                    Image(decorative: light, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 16, height: 16)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            Color(nsColor: .textBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+                        )
+                }
+                if let dark = viewModel.trayPreviewDark {
+                    Image(decorative: dark, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 16, height: 16)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            Color.black.opacity(StudioMetrics.stageSwatchDarkOpacity),
+                            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+                        )
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Windows 16 px Dual Tray")
+                    .font(.caption.weight(.semibold))
+                Text("tray-light.ico · tray-dark.ico")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 0)
+        }
         .padding(StudioMetrics.spaceMD)
         .background(
             .quaternary.opacity(StudioMetrics.stageTileBackgroundOpacity),

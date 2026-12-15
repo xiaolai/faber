@@ -220,17 +220,21 @@ struct IOSContextView: View {
                         y: MobileWebMetrics.iconDropShadowOffsetY
                     )
 
-                if viewModel.showIOSBadge {
-                    Text("3")
+                if let badgeText = viewModel.previewBadgeMode.badgeText {
+                    Text(badgeText)
                         .font(.system(size: MobileWebMetrics.iosBadgeFontSize, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
+                        .padding(.horizontal, badgeText.count > 1 ? 5 : 0)
                         .frame(
-                            width: MobileWebMetrics.iosBadgeDiameter,
-                            height: MobileWebMetrics.iosBadgeDiameter
+                            minWidth: MobileWebMetrics.iosBadgeDiameter,
+                            minHeight: MobileWebMetrics.iosBadgeDiameter
                         )
-                        .background(Color.red, in: Circle())
-                        .offset(x: MobileWebMetrics.iosBadgeOffsetX, y: MobileWebMetrics.iosBadgeOffsetY)
+                        .background(Color.red, in: Capsule())
+                        .offset(
+                            x: badgeText.count > 1 ? MobileWebMetrics.iosBadgeOffsetX + 4 : MobileWebMetrics.iosBadgeOffsetX,
+                            y: MobileWebMetrics.iosBadgeOffsetY
+                        )
                 }
             }
 

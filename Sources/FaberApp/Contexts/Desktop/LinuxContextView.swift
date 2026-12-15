@@ -161,11 +161,16 @@ struct LinuxContextView: View {
 
     @ViewBuilder
     private var gnomeSymbolicTrayIcon: some View {
+        let showAlertDot = viewModel.previewBadgeMode.isEnabled
         let trayImage: CGImage? = {
             if viewModel.project.trayIcon.renderingMode == .fullColor {
-                return viewModel.trayPreviewColor ?? viewModel.trayPreviewDark
+                let primary = showAlertDot ? viewModel.trayPreviewColorAttention : viewModel.trayPreviewColor
+                let fallback = showAlertDot ? viewModel.trayPreviewDarkAttention : viewModel.trayPreviewDark
+                return primary ?? fallback
             }
-            return viewModel.trayPreviewDark
+            return showAlertDot
+                ? (viewModel.trayPreviewDarkAttention ?? viewModel.trayPreviewDark)
+                : viewModel.trayPreviewDark
         }()
 
         if let trayImage {
@@ -174,7 +179,7 @@ struct LinuxContextView: View {
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
                 .frame(width: StudioMetrics.trayPreview22Size, height: StudioMetrics.trayPreview22Size)
-                .help("Live 22×22 px GNOME Symbolic Tray Icon")
+                .help(showAlertDot ? "Live 22×22 px GNOME Attention Symbolic Tray Icon" : "Live 22×22 px GNOME Symbolic Tray Icon")
         } else {
             Image(systemName: "app.dashed")
                 .font(.system(size: DesktopContextMetrics.gnomeTopBarSymbolSize))
@@ -258,18 +263,35 @@ struct LinuxContextView: View {
 
     @ViewBuilder
     private var liveUserDashIcon: some View {
-        if let cgImage = viewModel.fullBleedPreviewImage {
-            Image(decorative: cgImage, scale: 1.0)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
-                .clipShape(RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous))
-                .help("\(activeAppName) (48×48 pt GNOME Dash)")
-        } else {
-            RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous)
-                .fill(.quaternary)
-                .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
+        ZStack(alignment: .topTrailing) {
+            if let cgImage = viewModel.fullBleedPreviewImage {
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
+                    .clipShape(RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous))
+                    .help("\(activeAppName) (48×48 pt GNOME Dash)")
+            } else {
+                RoundedRectangle(cornerRadius: DesktopContextMetrics.gnomeDashIconRadius, style: .continuous)
+                    .fill(.quaternary)
+                    .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
+            }
+
+            if let badgeText = viewModel.previewBadgeMode.badgeText {
+                Text(badgeText)
+                    .font(.system(size: 10, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, badgeText.count > 1 ? 4.5 : 0)
+                    .frame(minWidth: 16, minHeight: 16)
+                    .background(Color(red: 0.21, green: 0.52, blue: 0.89), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(DesktopContextMetrics.gnomeDashColor, lineWidth: 1.25)
+                    )
+                    .offset(x: 4, y: -4)
+            }
         }
     }
 

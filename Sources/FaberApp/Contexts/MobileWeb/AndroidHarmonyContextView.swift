@@ -258,10 +258,24 @@ struct AndroidHarmonyContextView: View {
 
     private var androidStatusBar: some View {
         HStack {
-            Text("9:41")
-                .font(.system(size: MobileWebMetrics.iosStatusBarFontSize, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(launcherForeground)
+            HStack(spacing: StudioMetrics.spaceXS) {
+                Text("9:41")
+                    .font(.system(size: MobileWebMetrics.iosStatusBarFontSize, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(launcherForeground)
+
+                if viewModel.previewBadgeMode.isEnabled,
+                   let notifyImage = viewModel.androidNotifyPreviewImage {
+                    Image(decorative: notifyImage, scale: 1.0)
+                        .renderingMode(.template)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .foregroundStyle(launcherForeground)
+                        .frame(width: 12, height: 12)
+                        .help("Live 24 dp Android Status Bar Notification Icon (ic_stat_notify)")
+                }
+            }
 
             Spacer()
 
@@ -398,12 +412,39 @@ struct AndroidHarmonyContextView: View {
 
     private var userLauncherTile: some View {
         VStack(spacing: MobileWebMetrics.microPadding) {
-            renderedUserAdaptiveIcon(size: MobileWebMetrics.androidIconSize, dragOffset: .zero)
-                .shadow(
-                    color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
-                    radius: MobileWebMetrics.iconDropShadowRadius,
-                    y: MobileWebMetrics.iconDropShadowOffsetY
-                )
+            ZStack(alignment: .topTrailing) {
+                renderedUserAdaptiveIcon(size: MobileWebMetrics.androidIconSize, dragOffset: .zero)
+                    .shadow(
+                        color: Color.black.opacity(MobileWebMetrics.shadowOpacity),
+                        radius: MobileWebMetrics.iconDropShadowRadius,
+                        y: MobileWebMetrics.iconDropShadowOffsetY
+                    )
+
+                if let badgeText = viewModel.previewBadgeMode.badgeText {
+                    if maskMode == .harmonyOSLayered {
+                        Text(badgeText)
+                            .font(.system(size: 10, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, badgeText.count > 1 ? 4.5 : 0)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(Color(red: 0.96, green: 0.24, blue: 0.24), in: Capsule())
+                            .offset(x: 4, y: -4)
+                    } else {
+                        Circle()
+                            .fill(wallpaperDark ? MobileWebMetrics.materialYouDarkGlyph : MobileWebMetrics.materialYouLightGlyph)
+                            .frame(width: 11, height: 11)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        wallpaperDark ? Color.black.opacity(0.65) : Color.white.opacity(0.90),
+                                        lineWidth: 1.5
+                                    )
+                            )
+                            .offset(x: 1, y: -1)
+                    }
+                }
+            }
 
             Text(viewModel.project.name)
                 .font(.system(size: MobileWebMetrics.iosAppLabelFontSize, weight: .medium))
@@ -736,6 +777,7 @@ struct AndroidHarmonyContextView: View {
             )
 
             VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+                statusBarNotificationSwatchRow
                 specRow(label: "Adaptive Canvas", value: "108 × 108 dp")
                 specRow(label: "Safe Zone Circle", value: "66 dp (61%)")
                 specRow(
@@ -772,6 +814,58 @@ struct AndroidHarmonyContextView: View {
                     }
                 }
             }
+    }
+
+    private var statusBarNotificationSwatchRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: MobileWebMetrics.tinyPadding) {
+                Text(maskMode == .harmonyOSLayered ? "Notification Icon" : "Status Bar · 24 dp")
+                    .font(.caption.weight(.medium))
+                Text(maskMode == .harmonyOSLayered ? "ic_notification.png" : "ic_stat_notify.png")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            HStack(spacing: StudioMetrics.spaceXS) {
+                notificationSwatchChip(isDark: false)
+                notificationSwatchChip(isDark: true)
+            }
+        }
+        .padding(.horizontal, MobileWebMetrics.compactPadding)
+        .padding(.vertical, MobileWebMetrics.microPadding)
+        .background(
+            .quaternary.opacity(MobileWebMetrics.dimSurfaceOpacity),
+            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+        )
+    }
+
+    private func notificationSwatchChip(isDark: Bool) -> some View {
+        Group {
+            if let notifyImage = viewModel.androidNotifyPreviewImage {
+                Image(decorative: notifyImage, scale: 1.0)
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .foregroundStyle(isDark ? Color.white : Color.black)
+                    .frame(width: 16, height: 16)
+            } else {
+                Image(systemName: "bell.fill")
+                    .font(.caption2)
+                    .foregroundStyle(isDark ? Color.white : Color.black)
+            }
+        }
+        .frame(width: 26, height: 26)
+        .background(
+            isDark ? Color.black.opacity(StudioMetrics.stageSwatchDarkOpacity) : Color(nsColor: .textBackgroundColor),
+            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+                .strokeBorder(.separator, lineWidth: 0.5)
+        )
     }
 
     private func specRow(label: String, value: String) -> some View {

@@ -28,7 +28,7 @@ struct StageEnvironmentBar: View {
             contextControls
         }
         .frame(height: StudioMetrics.stageEnvironmentBarHeight)
-        .padding(.horizontal, StudioMetrics.spaceXL)
+        .padding(.horizontal, StudioMetrics.spaceLG)
         .background(Color(nsColor: .textBackgroundColor))
         .overlay(alignment: .bottom) {
             Rectangle()
@@ -42,6 +42,26 @@ struct StageEnvironmentBar: View {
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
             .fixedSize()
+    }
+
+    private var badgePicker: some View {
+        Menu {
+            Picker("Preview Badge", selection: $viewModel.previewBadgeMode) {
+                ForEach(PreviewBadgeMode.allCases) { mode in
+                    Text(mode.menuTitle).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label(
+                viewModel.previewBadgeMode.compactLabel,
+                systemImage: viewModel.previewBadgeMode.isEnabled ? "app.badge.fill" : "app.badge"
+            )
+        }
+        .menuStyle(.borderedButton)
+        .controlSize(.small)
+        .fixedSize()
+        .help("Preview live OS badge & tray attention dot (Off / 3 / 99+)")
     }
 
     @ViewBuilder
@@ -74,6 +94,8 @@ struct StageEnvironmentBar: View {
                 .controlSize(.small)
                 .fixedSize()
                 .help("Preview backdrop: Tahoe Light, Tahoe Dark, or your current Mac wallpaper")
+
+                badgePicker
             }
 
         case .windows:
@@ -94,10 +116,13 @@ struct StageEnvironmentBar: View {
                         Text(scale.displayName).tag(scale)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
+                .help("Windows Taskbar DPI scaling (100% / 125% / 150%)")
+
+                badgePicker
             }
 
         case .linux:
@@ -112,6 +137,8 @@ struct StageEnvironmentBar: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
+
+                badgePicker
             }
 
         case .iOS:
@@ -127,9 +154,7 @@ struct StageEnvironmentBar: View {
                 .controlSize(.small)
                 .fixedSize()
 
-                Toggle("Badge", isOn: $viewModel.showIOSBadge)
-                    .toggleStyle(.button)
-                    .controlSize(.small)
+                badgePicker
             }
 
         case .android:
@@ -144,8 +169,6 @@ struct StageEnvironmentBar: View {
                 .controlSize(.small)
                 .fixedSize()
 
-                barLabel("Backdrop")
-
                 Picker("Android Backdrop", selection: $viewModel.androidWallpaperDark) {
                     Text("Light").tag(false)
                     Text("Dark").tag(true)
@@ -155,9 +178,13 @@ struct StageEnvironmentBar: View {
                 .controlSize(.small)
                 .fixedSize()
 
-                Toggle("66 dp Safe Zone", isOn: $viewModel.androidShowSafeZone)
+                Toggle("Safe Zone", isOn: $viewModel.androidShowSafeZone)
                     .toggleStyle(.button)
                     .controlSize(.small)
+                    .fixedSize()
+                    .help("Toggle 66 dp Android Adaptive Safe-Zone Circle")
+
+                badgePicker
             }
 
         case .web:
@@ -172,8 +199,6 @@ struct StageEnvironmentBar: View {
                 .controlSize(.small)
                 .fixedSize()
 
-                barLabel("Theme")
-
                 Picker("Web Theme", selection: $viewModel.webBrowserTheme) {
                     Text("Light").tag(WebBrowserTheme.light)
                     Text("Dark").tag(WebBrowserTheme.dark)
@@ -182,6 +207,8 @@ struct StageEnvironmentBar: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
+
+                badgePicker
             }
 
         case .optical:

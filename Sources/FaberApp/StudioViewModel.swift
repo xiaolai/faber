@@ -94,6 +94,51 @@ enum WindowsDPIScale: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Unified live notification/unread badge preview mode across all 6 platform context views.
+enum PreviewBadgeMode: String, CaseIterable, Identifiable, Sendable {
+    case off
+    case count3
+    case count99Plus
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .count3: return "3"
+        case .count99Plus: return "99+"
+        }
+    }
+
+    var compactLabel: String {
+        switch self {
+        case .off: return "Badge"
+        case .count3: return "3"
+        case .count99Plus: return "99+"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .off: return "Badge Off"
+        case .count3: return "Badge: 3"
+        case .count99Plus: return "Badge: 99+"
+        }
+    }
+
+    var badgeText: String? {
+        switch self {
+        case .off: return nil
+        case .count3: return "3"
+        case .count99Plus: return "99+"
+        }
+    }
+
+    var isEnabled: Bool {
+        self != .off
+    }
+}
+
 /// Browser chrome style for Web / PWA Context previews.
 enum WebBrowserStyle: String, CaseIterable, Identifiable, Sendable {
     case safari
@@ -223,7 +268,7 @@ final class StudioViewModel {
     var linuxWallpaperDark: Bool = true
     var iosWallpaperDark: Bool = false
     var showKeylineGrid: Bool = false
-    var showIOSBadge: Bool = true
+    var previewBadgeMode: PreviewBadgeMode = .count3
     var androidMaskMode: AndroidHarmonyMaskMode = .circle
     var androidWallpaperDark: Bool = false
     var androidShowSafeZone: Bool = false
@@ -247,6 +292,21 @@ final class StudioViewModel {
     private(set) var trayPreviewLight: CGImage?
     private(set) var trayPreviewDark: CGImage?
     private(set) var trayPreviewColor: CGImage?
+    private(set) var trayPreviewLightAttention: CGImage?
+    private(set) var trayPreviewDarkAttention: CGImage?
+    private(set) var trayPreviewColorAttention: CGImage?
+    private(set) var androidNotifyPreviewImage: CGImage?
+    private(set) var trayOpticalPlacement: OpticalTrayPlacement?
+    private(set) var craftAuditReport: OpticalCraftReport = .emptyClean
+
+    var trayOpticalSummary: String {
+        trayOpticalPlacement?.formattedSummary(pointSize: Double(StudioMetrics.trayPreview18Size)) ?? "—"
+    }
+
+    var craftAuditWarnings: [OpticalCraftWarning] {
+        craftAuditReport.warnings
+    }
+
     private(set) var isIctoolSynced: Bool = false
     private(set) var usedNativeIctool: Bool = false
     private(set) var isSyncingIctool: Bool = false
@@ -662,6 +722,42 @@ final class StudioViewModel {
                 assets: snapshotAssets,
                 size: StudioMetrics.trayRenderPixels,
                 tintColor: TrayIconRenderer.blackTint
+            )
+            trayPreviewLightAttention = try? TrayIconRenderer.renderAttentionTrayImage(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.blackTint
+            )
+            trayPreviewDarkAttention = try? TrayIconRenderer.renderAttentionTrayImage(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.whiteTint
+            )
+            trayPreviewColorAttention = try? TrayIconRenderer.renderAttentionTrayImage(
+                project: colorProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.blackTint
+            )
+            var notifyProject = snapshotProject
+            notifyProject.trayIcon.renderingMode = .templateMonochrome
+            notifyProject.trayIcon.opticalFit = .trimmedInk
+            androidNotifyPreviewImage = try? TrayIconRenderer.renderTrayImage(
+                project: notifyProject,
+                assets: snapshotAssets,
+                size: StudioMetrics.trayRenderPixels,
+                tintColor: TrayIconRenderer.whiteTint
+            )
+            trayOpticalPlacement = try? TrayIconRenderer.measureTrayPlacement(
+                project: snapshotProject,
+                assets: snapshotAssets,
+                size: Int(StudioMetrics.trayPreview18Size)
+            )
+            craftAuditReport = OpticalCraftAuditor.audit(
+                project: snapshotProject,
+                assets: snapshotAssets
             )
             dockIconUpdater(fittedDock)
             errorMessage = nil

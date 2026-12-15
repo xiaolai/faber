@@ -14,6 +14,7 @@ struct InspectorView: View {
                     layerTransformSection
                     materialSection
                     trayInspectorSection
+                    craftAuditSection
                 }
                 .padding(.top, StudioMetrics.inspectorTopPadding)
                 .padding(.horizontal, StudioMetrics.spaceLG)
@@ -258,6 +259,58 @@ struct InspectorView: View {
                 Spacer()
             }
 
+            HStack(spacing: StudioMetrics.spaceXS) {
+                Text("Optical Ink")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(viewModel.trayOpticalSummary)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, StudioMetrics.spaceSM)
+            .padding(.vertical, StudioMetrics.spaceXS + 2)
+            .background(
+                .quaternary.opacity(StudioMetrics.stageTileBackgroundOpacity),
+                in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+            )
+
+            toggleRow(
+                title: "Trimmed Ink",
+                isOn: Binding(
+                    get: { traySpec.opticalFit == .trimmedInk },
+                    set: { enabled in
+                        viewModel.updateTraySpec {
+                            $0.opticalFit = enabled ? .trimmedInk : .canvasBounds
+                        }
+                    }
+                )
+            )
+
+            if traySpec.opticalFit == .trimmedInk {
+                toggleRow(
+                    title: "Weight Compensation",
+                    isOn: Binding(
+                        get: { traySpec.opticalWeightCompensation },
+                        set: { enabled in
+                            viewModel.updateTraySpec { $0.opticalWeightCompensation = enabled }
+                        }
+                    )
+                )
+
+                toggleRow(
+                    title: "Optical Centering",
+                    isOn: Binding(
+                        get: { traySpec.opticalCentering },
+                        set: { enabled in
+                            viewModel.updateTraySpec { $0.opticalCentering = enabled }
+                        }
+                    )
+                )
+            }
+
             Picker(
                 "Tray Mode",
                 selection: Binding(
@@ -298,6 +351,62 @@ struct InspectorView: View {
                     ),
                     range: StudioMetrics.trayAlphaThresholdRange
                 )
+            }
+        }
+    }
+
+    // MARK: - Optical Craft Audit Section
+
+    private var craftAuditSection: some View {
+        let warnings = viewModel.craftAuditWarnings
+        return VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+            HStack {
+                sectionHeader("Optical Craft")
+                Spacer()
+                if warnings.isEmpty {
+                    Label("Pass", systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, StudioMetrics.spaceSM)
+                        .padding(.vertical, 2)
+                        .background(Color.green.opacity(0.12), in: Capsule())
+                } else {
+                    Label("\(warnings.count)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, StudioMetrics.spaceSM)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.14), in: Capsule())
+                }
+            }
+
+            if warnings.isEmpty {
+                Text("16px legibility, 18pt stroke survival, safe zones, and contrast look crisp.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                    ForEach(warnings) { warning in
+                        HStack(alignment: .top, spacing: StudioMetrics.spaceXS) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .padding(.top, 2)
+                            Text(warning.message)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(StudioMetrics.spaceSM)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            Color.orange.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
+                        )
+                    }
+                }
             }
         }
     }

@@ -235,9 +235,19 @@ struct MacOSContextView: View {
 
     @ViewBuilder
     private var menuBarTrayIcon: some View {
+        let showAlertDot = viewModel.previewBadgeMode.isEnabled
         let trayImage: CGImage? = {
             if viewModel.project.trayIcon.renderingMode == .fullColor {
-                return viewModel.trayPreviewColor ?? (isDarkChrome ? viewModel.trayPreviewDark : viewModel.trayPreviewLight)
+                let primary = showAlertDot ? viewModel.trayPreviewColorAttention : viewModel.trayPreviewColor
+                let fallback = showAlertDot
+                    ? (isDarkChrome ? viewModel.trayPreviewDarkAttention : viewModel.trayPreviewLightAttention)
+                    : (isDarkChrome ? viewModel.trayPreviewDark : viewModel.trayPreviewLight)
+                return primary ?? fallback
+            }
+            if showAlertDot {
+                return isDarkChrome
+                    ? (viewModel.trayPreviewDarkAttention ?? viewModel.trayPreviewDark)
+                    : (viewModel.trayPreviewLightAttention ?? viewModel.trayPreviewLight)
             }
             return isDarkChrome ? viewModel.trayPreviewDark : viewModel.trayPreviewLight
         }()
@@ -248,7 +258,7 @@ struct MacOSContextView: View {
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
                 .frame(width: StudioMetrics.trayPreview18Size, height: StudioMetrics.trayPreview18Size)
-                .help("Live 18×18 pt Menu Bar Icon")
+                .help(showAlertDot ? "Live 18×18 pt Menu Bar Icon (Active Alert Dot)" : "Live 18×18 pt Menu Bar Icon")
         } else {
             Image(systemName: "app.dashed")
                 .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .medium))
@@ -361,16 +371,23 @@ struct MacOSContextView: View {
         let isHovered = hoveredTileID == tileID
 
         return VStack(spacing: DesktopContextMetrics.macDockDotSpacing) {
-            if let cgImage = viewModel.previewImage {
-                Image(decorative: cgImage, scale: 1.0)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: StudioMetrics.dockTileFrameSize, height: StudioMetrics.dockTileFrameSize)
-            } else {
-                RoundedRectangle(cornerRadius: StudioMetrics.radiusMD, style: .continuous)
-                    .fill(.quaternary)
-                    .frame(width: StudioMetrics.dockIconSize, height: StudioMetrics.dockIconSize)
+            ZStack(alignment: .topTrailing) {
+                if let cgImage = viewModel.previewImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: StudioMetrics.dockTileFrameSize, height: StudioMetrics.dockTileFrameSize)
+                } else {
+                    RoundedRectangle(cornerRadius: StudioMetrics.radiusMD, style: .continuous)
+                        .fill(.quaternary)
+                        .frame(width: StudioMetrics.dockIconSize, height: StudioMetrics.dockIconSize)
+                }
+
+                if let badgeText = viewModel.previewBadgeMode.badgeText {
+                    macOSDockBadgePill(text: badgeText)
+                        .offset(x: -1, y: 1)
+                }
             }
 
             dockRunningDot(isActive: true)
@@ -384,6 +401,17 @@ struct MacOSContextView: View {
             hoveredTileID = hovering ? tileID : (hoveredTileID == tileID ? nil : hoveredTileID)
         }
         .help("\(activeAppName) (Live 52×52 pt)")
+    }
+
+    private func macOSDockBadgePill(text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, text.count > 1 ? 5 : 0)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Color(red: 1.0, green: 0.23, blue: 0.19), in: Capsule())
+            .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
     }
 
     private func dockRunningDot(isActive: Bool) -> some View {

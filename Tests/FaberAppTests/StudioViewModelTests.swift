@@ -276,6 +276,45 @@ struct StudioViewModelTests {
         }
     }
 
+    @Test("Wave 3 unified PreviewBadgeMode, Optical Ink diagnostics, and Craft Auditor state")
+    @MainActor
+    func unifiedBadgeModeOpticalMetricsAndCraftAudit() {
+        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+
+        #expect(PreviewBadgeMode.allCases == [.off, .count3, .count99Plus])
+        #expect(vm.previewBadgeMode == .count3)
+        #expect(vm.previewBadgeMode.badgeText == "3")
+        #expect(vm.previewBadgeMode.isEnabled == true)
+
+        #expect(vm.trayPreviewLightAttention != nil)
+        #expect(vm.trayPreviewDarkAttention != nil)
+        #expect(vm.trayPreviewColorAttention != nil)
+        #expect(vm.androidNotifyPreviewImage != nil)
+
+        // Default trimmed-ink optical placement should land in Apple HIG 14-16pt range inside 18pt.
+        #expect(vm.trayOpticalPlacement != nil)
+        #expect(vm.trayOpticalSummary.contains("pt / 18 pt"))
+        let trimmedMeasured = vm.trayOpticalPlacement?.measuredInkDimension ?? 0
+        #expect(trimmedMeasured >= 13.5 && trimmedMeasured <= 17.0)
+
+        // Toggling to legacy canvasBounds shrinks rendered ink measurably vs trimmedInk.
+        vm.updateTraySpec { $0.opticalFit = .canvasBounds }
+        let legacyMeasured = vm.trayOpticalPlacement?.measuredInkDimension ?? 0
+        #expect(legacyMeasured < trimmedMeasured)
+
+        // Toggling back to trimmedInk restores optical measurement.
+        vm.updateTraySpec {
+            $0.opticalFit = .trimmedInk
+            $0.opticalWeightCompensation = true
+            $0.opticalCentering = true
+        }
+        #expect(vm.trayOpticalPlacement?.measuredInkDimension == trimmedMeasured)
+
+        // Craft audit report is populated cleanly.
+        #expect(vm.craftAuditReport.inkCoverage16px >= 0.0)
+        #expect(vm.craftAuditReport.strokeSurvival18px >= 0.0)
+    }
+
     private func alphaAt(x: Int, y: Int, in image: CGImage) -> UInt8 {
         let width = image.width
         let height = image.height

@@ -110,7 +110,7 @@ struct WindowsContextView: View {
                     FluentVectorIconView(kind: .terminal, size: DesktopContextMetrics.winTaskbarIconSize)
                 }
                 taskbarButton(isActive: true, activeFill: activeTileFill, pillColor: activePillColor) {
-                    liveUserTaskbarIcon(size: DesktopContextMetrics.winTaskbarIconSize)
+                    liveUserTaskbarIcon(size: DesktopContextMetrics.winTaskbarIconSize, showBadgeOverlay: true)
                 }
                 taskbarButton(isActive: false, activeFill: activeTileFill, pillColor: activePillColor) {
                     FluentVectorIconView(kind: .settings, size: DesktopContextMetrics.winTaskbarIconSize)
@@ -213,28 +213,65 @@ struct WindowsContextView: View {
     }
 
     @ViewBuilder
-    private func liveUserTaskbarIcon(size: CGFloat) -> some View {
+    private func liveUserTaskbarIcon(size: CGFloat, showBadgeOverlay: Bool = false) -> some View {
         let cornerRadius = size * DesktopContextMetrics.winDPIBadgeCornerScaleRatio
-        if let cgImage = viewModel.fullBleedPreviewImage {
-            Image(decorative: cgImage, scale: 1.0)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .help("\(activeAppName) (\(Int(size))×\(Int(size)) px Taskbar)")
-        } else {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.quaternary)
-                .frame(width: size, height: size)
+        ZStack(alignment: .bottomTrailing) {
+            if let cgImage = viewModel.fullBleedPreviewImage {
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .help("\(activeAppName) (\(Int(size))×\(Int(size)) px Taskbar)")
+            } else {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.quaternary)
+                    .frame(width: size, height: size)
+            }
+
+            if showBadgeOverlay, let badgeText = viewModel.previewBadgeMode.badgeText {
+                windowsTaskbarBadgeOverlay(text: badgeText)
+                    .offset(x: 5, y: 4)
+            }
         }
+    }
+
+    private func windowsTaskbarBadgeOverlay(text: String) -> some View {
+        let accent: Color = isDarkWallpaper
+            ? DesktopContextMetrics.winAccentDark
+            : DesktopContextMetrics.winAccentLight
+        return Text(text)
+            .font(.system(size: text.count > 1 ? 7.5 : 8.5, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(isDarkWallpaper ? Color.black : Color.white)
+            .padding(.horizontal, text.count > 1 ? 3 : 0)
+            .frame(minWidth: 14, minHeight: 14)
+            .background(accent, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isDarkWallpaper ? DesktopContextMetrics.winMicaDarkSurface : DesktopContextMetrics.winMicaLightSurface,
+                        lineWidth: 1.25
+                    )
+            )
     }
 
     @ViewBuilder
     private func windowsTrayIcon(size: CGFloat, nearestNeighbor: Bool) -> some View {
+        let showAlertDot = viewModel.previewBadgeMode.isEnabled
         let trayImage: CGImage? = {
             if viewModel.project.trayIcon.renderingMode == .fullColor {
-                return viewModel.trayPreviewColor ?? (isDarkWallpaper ? viewModel.trayPreviewDark : viewModel.trayPreviewLight)
+                let primary = showAlertDot ? viewModel.trayPreviewColorAttention : viewModel.trayPreviewColor
+                let fallback = showAlertDot
+                    ? (isDarkWallpaper ? viewModel.trayPreviewDarkAttention : viewModel.trayPreviewLightAttention)
+                    : (isDarkWallpaper ? viewModel.trayPreviewDark : viewModel.trayPreviewLight)
+                return primary ?? fallback
+            }
+            if showAlertDot {
+                return isDarkWallpaper
+                    ? (viewModel.trayPreviewDarkAttention ?? viewModel.trayPreviewDark)
+                    : (viewModel.trayPreviewLightAttention ?? viewModel.trayPreviewLight)
             }
             return isDarkWallpaper ? viewModel.trayPreviewDark : viewModel.trayPreviewLight
         }()
