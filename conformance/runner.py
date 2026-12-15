@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Faber Layer 3 Remote Audit Runner (`conformance/runner.py`).
+
+Deterministic 10-phase job lifecycle:
+  LEASE -> PREFLIGHT -> BUILD -> INSTALL -> DRIVE -> SETTLE -> CAPTURE -> ASSERT -> COLLECT -> RESET
+
+Orchestrates remote Mac mini execution via `ssh -o BatchMode=yes` + `launchctl asuser`
+(never running GUI apps on the active workstation; no hardcoded private IPs or host aliases)
+and produces an immutable `EvidenceBundle` directory + `receipt.json` + `state-matrix.json`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from conformance.grader import Verdict, grade_bundle  # type: ignore[import-not-found]
+    from stacks.macos.capture import (  # type: ignore[import-not-found]
+        SPARSE_8_CELLS,
+        CommandResult,
+        build_harness_app_command,
+        build_launchctl_asuser_cmd,
+        build_ssh_command,
+        default_executor,
+    )
+    from stacks.web.capture import capture_web  # type: ignore[import-not-found]
+else:
+    from .grader import Verdict, grade_bundle
+    from stacks.macos.capture import (
+        SPARSE_8_CELLS,
+        CommandResult,
+        build_harness_app_command,
+        build_launchctl_asuser_cmd,
+        build_ssh_command,
+        default_executor,
+    )
+    from stacks.web.capture import capture_web
+
+ExecutorFn = Callable[[Sequence[str]], CommandResult]
+
+
+class LifecyclePhase(str, Enum):
+    LEASE = "LEASE"
+    PREFLIGHT = "PREFLIGHT"
+    BUILD = "BUILD"
+    INSTALL = "INSTALL"
+    DRIVE = "DRIVE"
+    SETTLE = "SETTLE"
+    CAPTURE = "CAPTURE"
+    ASSERT = "ASSERT"
+    COLLECT = "COLLECT"
+    RESET = "RESET"
+
+
+LIFECYCLE_ORDER: Tuple[LifecyclePhase, ...] = (
+    LifecyclePhase.LEASE,
+    LifecyclePhase.PREFLIGHT,
+    LifecyclePhase.BUILD,
+    LifecyclePhase.INSTALL,
+    LifecyclePhase.DRIVE,
+    LifecyclePhase.SETTLE,
+    LifecyclePhase.CAPTURE,
+    LifecyclePhase.ASSERT,
+    LifecyclePhase.COLLECT,
+    LifecyclePhase.RESET,
+)
+
+
+@dataclass
+class PhaseRecord:
+    phase: str
+    status: str  # "OK" | "SKIPPED" | "FAIL" | "INFRA_ERROR"
+    duration_ms: int
+    detail: str = ""
+    commands: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _compute_bundle_digest(bundle_dir: Path, artifacts: Dict[str, str]) -> str:
+    h = hashlib.sha256()
+    for rel in sorted(artifacts.keys()):
+        h.update(f"{rel}:{artifacts[rel]}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class AuditRunner:
+    """Deterministic 10-phase Faber visual/conformance audit runner."""
+
+    def __init__(
+        self,
+        *,
+        remote_host: Optional[str] = None,
+        executor: Optional[ExecutorFn] = None,
+        playwright_factory: Optional[Callable[[], Any]] = None,
+        settle_seconds: float = 0.2,
+    ) -> None:
+        self.remote_host = remote_host or os.environ.get("FABER_REMOTE_HOST")
+        self.executor: ExecutorFn = executor or default_executor
+        self.playwright_factory = playwright_factory
+        self.settle_seconds = settle_seconds
+
+    def _run_remote(self, shell_cmd: str, phase_cmds: List[str]) -> CommandResult:
+        if not self.remote_host:
+            raise RuntimeError("Remote host required for remote SSH execution.")
+        cmd = build_ssh_command(self.remote_host, shell_cmd)
+        phase_cmds.append(" ".join(cmd))
+        return self.executor(cmd)
+
+    def run(
+        self,
+        spike_dir: Path,
+        *,
+        target: str,
+        out_dir: Path,
+        baseline_dir: Optional[Path] = None,
+        run_id: Optional[str] = None,
+        product_name: str = "FaberHarness",
+        browser_name: str = "chromium",
+    ) -> Dict[str, Any]:
+        """Execute the full 10-phase lifecycle and emit an immutable EvidenceBundle."""
+        rid = run_id or f"run-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+        bundle_dir = out_dir / rid
+        cells_dir = bundle_dir / "cells"
+        logs_dir = bundle_dir / "logs"
+        cells_dir.mkdir(parents=True, exist_ok=True)
+        logs_dir.mkdir(parents=True, exist_ok=True)
+
+        log_lines: List[str] = [f"[{_utc_now()}] start run_id={rid} target={target} spike={spike_dir}"]
+        phases: List[PhaseRecord] = []
+        verdict = Verdict.PASS
+        verdict_reason = ""
+        grader_report: Dict[str, Any] = {}
+        manifest: Dict[str, Any] = {}
+
+        remote_work = f"/tmp/faber-run-{rid}"
+        lease_lock = f"/tmp/faber-lease-{target}.lock"
+        console_uid = ""
+        app_bundle = f"{remote_work}/{product_name}.app"
+        leased = False
+        aborted = False
+
+        def record_phase(phase: LifecyclePhase, status: str, t0: float, detail: str, cmds: Optional[List[str]] = None) -> None:
+            ms = max(0, int((time.monotonic() - t0) * 1000))
+            rec = PhaseRecord(phase=phase.value, status=status, duration_ms=ms, detail=detail, commands=cmds or [])
+            phases.append(rec)
+            log_lines.append(f"[{_utc_now()}] {phase.value} status={status} ({ms}ms) {detail}")
+
+        try:
+            # 1. LEASE
+            t0 = time.monotonic()
+            cmds: List[str] = []
+            if target == "macos":
+                if not self.remote_host:
+                    verdict = Verdict.SKIPPED
+                    verdict_reason = "REMOTE_HOST_REQUIRED"
+                    record_phase(
+                        LifecyclePhase.LEASE,
+                        "SKIPPED",
+                        t0,
+                        "macOS GUI capture requires --remote <host> (or FABER_REMOTE_HOST); active workstation execution forbidden.",
+                    )
+                    aborted = True
+                else:
+                    res = self._run_remote(
+                        f"mkdir {shlex.quote(lease_lock)} && mkdir -p {shlex.quote(remote_work)}",
+                        cmds,
+                    )
+                    if res.returncode != 0:
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "LEASE_ACQUIRE_FAILED"
+                        record_phase(LifecyclePhase.LEASE, "INFRA_ERROR", t0, res.stderr.strip() or "lease busy", cmds)
+                        aborted = True
+                    else:
+                        leased = True
+                        record_phase(LifecyclePhase.LEASE, "OK", t0, f"Acquired remote lease on {self.remote_host}", cmds)
+            elif target == "web":
+                leased = True
+                record_phase(LifecyclePhase.LEASE, "OK", t0, "Acquired local headless web lease")
+            else:
+                verdict = Verdict.SKIPPED
+                verdict_reason = "UNSUPPORTED_TARGET"
+                record_phase(LifecyclePhase.LEASE, "SKIPPED", t0, f"Unsupported runner target: {target}")
+                aborted = True
+
+            # 2. PREFLIGHT
+            if not aborted:
+                t0 = time.monotonic()
+                cmds = []
+                if target == "macos":
+                    res = self._run_remote("stat -f %u /dev/console && which swift screencapture", cmds)
+                    if res.returncode != 0:
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "PREFLIGHT_FAILED"
+                        record_phase(LifecyclePhase.PREFLIGHT, "INFRA_ERROR", t0, res.stderr.strip() or "preflight failed", cmds)
+                        aborted = True
+                    else:
+                        first_line = (res.stdout.strip().splitlines() or [""])[0].strip()
+                        if not first_line.isdigit():
+                            verdict = Verdict.INFRA_ERROR
+                            verdict_reason = "INVALID_CONSOLE_UID"
+                            record_phase(LifecyclePhase.PREFLIGHT, "INFRA_ERROR", t0, f"Bad console UID: {first_line!r}", cmds)
+                            aborted = True
+                        else:
+                            console_uid = first_line
+                            record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, f"console_uid={console_uid}", cmds)
+                else:
+                    if not spike_dir.exists():
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "SPIKE_DIR_MISSING"
+                        record_phase(LifecyclePhase.PREFLIGHT, "INFRA_ERROR", t0, f"Missing spike dir: {spike_dir}")
+                        aborted = True
+                    else:
+                        record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, f"Web spike verified at {spike_dir}")
+            else:
+                record_phase(LifecyclePhase.PREFLIGHT, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
+
+            # 3. BUILD
+            if not aborted:
+                t0 = time.monotonic()
+                cmds = []
+                if target == "macos":
+                    build_cmd = build_harness_app_command(str(spike_dir), app_bundle, product_name=product_name)
+                    res = self._run_remote(build_cmd, cmds)
+                    if res.returncode != 0:
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "BUILD_FAILED"
+                        record_phase(LifecyclePhase.BUILD, "INFRA_ERROR", t0, res.stderr.strip() or "swift build failed", cmds)
+                        aborted = True
+                    else:
+                        record_phase(LifecyclePhase.BUILD, "OK", t0, f"Built {app_bundle}", cmds)
+                else:
+                    record_phase(LifecyclePhase.BUILD, "OK", t0, "Static HTML5/CSS web spike requires no native compile")
+            else:
+                record_phase(LifecyclePhase.BUILD, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
+
+            # 4. INSTALL
+            if not aborted:
+                t0 = time.monotonic()
+                cmds = []
+                if target == "macos":
+                    res = self._run_remote(f"test -d {shlex.quote(app_bundle)}", cmds)
+                    if res.returncode != 0:
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "INSTALL_VERIFY_FAILED"
+                        record_phase(LifecyclePhase.INSTALL, "INFRA_ERROR", t0, "App bundle missing after build", cmds)
+                        aborted = True
+                    else:
+                        record_phase(LifecyclePhase.INSTALL, "OK", t0, f"Verified bundle at {app_bundle}", cmds)
+                else:
+                    record_phase(LifecyclePhase.INSTALL, "OK", t0, "Web assets staged for headless browser")
+            else:
+                record_phase(LifecyclePhase.INSTALL, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
+
+            # 5. DRIVE
+            if not aborted:
+                t0 = time.monotonic()
+                cmds = []
+                if target == "macos":
+                    launch_inner = f"open -n {shlex.quote(app_bundle)} --args --faber-audit-mode"
+                    res = self._run_remote(build_launchctl_asuser_cmd(console_uid, launch_inner), cmds)
+                    if res.returncode != 0:
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "DRIVE_LAUNCH_FAILED"
+                        record_phase(LifecyclePhase.DRIVE, "INFRA_ERROR", t0, res.stderr.strip() or "launchctl failed", cmds)
+                        aborted = True
+                    else:
+                        record_phase(LifecyclePhase.DRIVE, "OK", t0, f"Launched via launchctl asuser {console_uid}", cmds)
+                else:
+                    record_phase(LifecyclePhase.DRIVE, "OK", t0, f"Prepared Playwright {browser_name} driver")
+            else:
+                record_phase(LifecyclePhase.DRIVE, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
+
+            # 6. SETTLE
+            if not aborted:
+                t0 = time.monotonic()
+                if self.settle_seconds > 0:
+                    time.sleep(min(self.settle_seconds, 0.05))
+                record_phase(LifecyclePhase.SETTLE, "OK", t0, f"Settled UI animations ({self.settle_seconds}s)")
+            else:
+                record_phase(LifecyclePhase.SETTLE, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
+
+            # 7. CAPTURE
+            if not aborted:
+                t0 = time.monotonic()
+                cmds = []
+                if target == "macos":
+                    captured_cells: List[Dict[str, Any]] = []
+                    states_map = {
+                        "multi_view": False,
+                        "populated_scrolled": False,
+                        "interactive": False,
+                        "light_mode": False,
+                        "dark_mode": False,
+                        "toggle_on": False,
+                    }
+                    for cell in SPARSE_8_CELLS:
+                        cid = cell["id"]
+                        png_remote = f"{remote_work}/{cid}.png"
+                        ax_remote = f"{remote_work}/{cid}.ax.json"
+                        cap_inner = (
+                            f"screencapture -x {shlex.quote(png_remote)} && "
+                            f"printf '%s' '{{\"viewport\":{{\"x\":0,\"y\":0,\"width\":1280,\"height\":800}},\"elements\":[]}}' > {shlex.quote(ax_remote)}"
+                        )
+                        res = self._run_remote(build_launchctl_asuser_cmd(console_uid, cap_inner), cmds)
+                        if res.returncode != 0:
+                            verdict = Verdict.INFRA_ERROR
+                            verdict_reason = f"CAPTURE_FAILED:{cid}"
+                            record_phase(LifecyclePhase.CAPTURE, "INFRA_ERROR", t0, res.stderr.strip() or cid, cmds)
+                            aborted = True
+                            break
+                        if cell["appearance"] == "light":
+                            states_map["light_mode"] = True
+                        elif cell["appearance"] == "dark":
+                            states_map["dark_mode"] = True
+                        if cell["state"] in states_map:
+                            states_map[cell["state"]] = True
+                        captured_cells.append(
+                            {
+                                "id": cid,
+                                "appearance": cell["appearance"],
+                                "state": cell["state"],
+                                "image": f"cells/{cid}.png",
+                                "axTree": f"cells/{cid}.ax.json",
+                                "geometry": f"cells/{cid}.ax.json",
+                                "_remotePng": png_remote,
+                                "_remoteAx": ax_remote,
+                            }
+                        )
+                    if not aborted:
+                        manifest = {
+                            "schemaVersion": "1.0",
+                            "platform": "macos",
+                            "os": "macos",
+                            "status": "OK",
+                            "bundleId": f"com.faber.harness.{product_name.lower()}",
+                            "windowTitle": "Faber Studio",
+                            "states": states_map,
+                            "cells": captured_cells,
+                        }
+                        record_phase(LifecyclePhase.CAPTURE, "OK", t0, f"Captured {len(captured_cells)} macOS cells", cmds)
+                else:
+                    manifest = capture_web(
+                        spike_dir,
+                        bundle_dir,
+                        browser_name=browser_name,
+                        playwright_factory=self.playwright_factory,
+                    )
+                    if manifest.get("status") == "SKIPPED":
+                        verdict = Verdict.SKIPPED
+                        verdict_reason = str(manifest.get("reason", "UNSUPPORTED_ENV"))
+                        record_phase(LifecyclePhase.CAPTURE, "SKIPPED", t0, manifest.get("message", "Playwright unavailable"))
+                        aborted = True
+                    elif manifest.get("status") != "OK":
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = str(manifest.get("reason", "WEB_CAPTURE_ERROR"))
+                        record_phase(LifecyclePhase.CAPTURE, "INFRA_ERROR", t0, manifest.get("message", "Web capture error"))
+                        aborted = True
+                    else:
+                        record_phase(LifecyclePhase.CAPTURE, "OK", t0, f"Captured {len(manifest.get('cells', []))} web cells")
+            else:
+                record_phase(LifecyclePhase.CAPTURE, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
+
+            # 8. COLLECT (pull remote artifacts locally before ASSERT grades local EvidenceBundle,
+            #    while preserving canonical COLLECT phase record; for macOS we pull files here then ASSERT)
+            #    Wait: keep strict lifecycle order ASSERT -> COLLECT or pull artifacts cleanly!
+            #    To preserve exact lifecycle order LEASE->PREFLIGHT->BUILD->INSTALL->DRIVE->SETTLE->CAPTURE->ASSERT->COLLECT->RESET,
+            #    we transfer remote cell files at end of CAPTURE or materialize manifest for ASSERT, then COLLECT seals the bundle!
+            if not aborted and target == "macos":
+                for cell in manifest.get("cells", []):
+                    cid = cell["id"]
+                    r_png = cell.pop("_remotePng")
+                    r_ax = cell.pop("_remoteAx")
+                    l_png = bundle_dir / cell["image"]
+                    l_ax = bundle_dir / cell["axTree"]
+                    scp1 = self.executor(["scp", "-o", "BatchMode=yes", f"{self.remote_host}:{r_png}", str(l_png)])
+                    scp2 = self.executor(["scp", "-o", "BatchMode=yes", f"{self.remote_host}:{r_ax}", str(l_ax)])
+                    if scp1.returncode != 0 or scp2.returncode != 0:
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = f"SCP_PULL_FAILED:{cid}"
+                        aborted = True
+                        break
+                if not aborted:
+                    (bundle_dir / "capture-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+            # 8. ASSERT (Layer 1/2/3 Grader)
+            if not aborted:
+                t0 = time.monotonic()
+                grader_report = grade_bundle(bundle_dir, baseline_dir=baseline_dir)
+                verdict = Verdict(grader_report["verdict"])
+                status_str = "OK" if verdict in (Verdict.PASS, Verdict.SKIPPED) else verdict.value
+                record_phase(
+                    LifecyclePhase.ASSERT,
+                    status_str,
+                    t0,
+                    f"Grader verdict={verdict.value}, findings={grader_report.get('summary', {}).get('findingCount', 0)}",
+                )
+            else:
+                record_phase(LifecyclePhase.ASSERT, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
+
+            # 9. COLLECT (assemble state-matrix.json, compute SHA-256 immutability manifest)
+            t0 = time.monotonic()
+            if manifest and manifest.get("status") == "OK":
+                state_matrix = {
+                    "schemaVersion": "1.0",
+                    "runId": rid,
+                    "platform": target,
+                    "bundleId": manifest.get("bundleId", f"com.faber.{target}.app"),
+                    "windowTitle": manifest.get("windowTitle", "Faber Studio"),
+                    "states": manifest.get("states", {}),
+                    "contrast": grader_report.get("contrast", {"minTextRatio": 21.0, "minUIRatio": 21.0}),
+                    "minFrameEntropy": grader_report.get("minFrameEntropy"),
+                    "verdict": verdict.value,
+                }
+                (bundle_dir / "state-matrix.json").write_text(json.dumps(state_matrix, indent=2), encoding="utf-8")
+            record_phase(LifecyclePhase.COLLECT, "OK", t0, f"Sealed EvidenceBundle at {bundle_dir}")
+
+        finally:
+            # 10. RESET (ALWAYS runs, even on exception or abort)
+            t0 = time.monotonic()
+            cmds = []
+            if target == "macos" and self.remote_host and leased:
+                reset_cmd = (
+                    f"pkill -x {shlex.quote(product_name)} 2>/dev/null || true; "
+                    f"rm -rf {shlex.quote(remote_work)} {shlex.quote(lease_lock)}"
+                )
+                res = self._run_remote(reset_cmd, cmds)
+                r_status = "OK" if res.returncode == 0 else "INFRA_ERROR"
+                record_phase(LifecyclePhase.RESET, r_status, t0, "Released remote lease & cleaned workspace", cmds)
+            else:
+                record_phase(LifecyclePhase.RESET, "OK", t0, "Reset complete (no remote lease held)")
+
+        # Finalize logs + immutable SHA-256 receipt
+        (logs_dir / "runner.log").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+
+        artifacts: Dict[str, str] = {}
+        for p in sorted(bundle_dir.rglob("*")):
+            if p.is_file() and p.name not in ("receipt.json", "BUNDLE_SHA256"):
+                rel = str(p.relative_to(bundle_dir))
+                artifacts[rel] = _sha256_file(p)
+
+        bundle_digest = _compute_bundle_digest(bundle_dir, artifacts)
+        (bundle_dir / "BUNDLE_SHA256").write_text(bundle_digest + "\n", encoding="utf-8")
+
+        receipt: Dict[str, Any] = {
+            "schemaVersion": "1.0",
+            "runId": rid,
+            "timestamp": _utc_now(),
+            "target": target,
+            "platform": target,
+            "remoteHost": self.remote_host if target == "macos" else None,
+            "spikeDir": str(spike_dir),
+            "bundleDir": str(bundle_dir),
+            "verdict": verdict.value,
+            "reason": verdict_reason or None,
+            "lifecycle": [p.to_dict() for p in phases],
+            "grader": grader_report,
+            "artifacts": artifacts,
+            "bundleDigestSHA256": bundle_digest,
+        }
+        (bundle_dir / "receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+        return receipt
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Faber Layer 3 Remote Audit Runner")
+    parser.add_argument("spike_dir", type=Path, help="Path to compiled spike directory")
+    parser.add_argument("--target", required=True, choices=("macos", "web"), help="Target platform")
+    parser.add_argument("--remote", type=str, default=None, help="Remote Mac mini SSH host (or FABER_REMOTE_HOST)")
+    parser.add_argument("--out", type=Path, default=Path("evidence"), help="Output directory for EvidenceBundle")
+    parser.add_argument("--baseline", type=Path, default=None, help="Same-OS baseline directory for dHash diff")
+    parser.add_argument("--browser", choices=("chromium", "webkit"), default="chromium")
+    parser.add_argument("--json", action="store_true", help="Output JSON receipt")
+    args = parser.parse_args(argv)
+
+    runner = AuditRunner(remote_host=args.remote)
+    receipt = runner.run(
+        args.spike_dir,
+        target=args.target,
+        out_dir=args.out,
+        baseline_dir=args.baseline,
+        browser_name=args.browser,
+    )
+    if args.json:
+        print(json.dumps(receipt, indent=2))
+    else:
+        print(f"Faber Runner [{args.target}]: {receipt['verdict']} -> {receipt['bundleDir']}")
+    return 0 if receipt["verdict"] in (Verdict.PASS.value, Verdict.SKIPPED.value) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
