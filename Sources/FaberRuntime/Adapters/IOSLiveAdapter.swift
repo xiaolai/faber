@@ -13,7 +13,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
 
     public func probe(host: String?) -> LiveCapabilityStatus {
         let prober = ToolProber(executor: executor)
-        let hostLabel = host?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? host! : "local"
+        let hostLabel = normalizedHostLabel(host)
         let simctlProbe = probeSimctl(host: host)
         let idbProbe = prober.probeTool("idb", versionArgs: ["--version"], host: host)
         let devices = simctlProbe.available ? discoverSimulators(host: host) : []
@@ -102,27 +102,13 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
 
         if let theme {
             let themeSpec = try buildAppearanceCommand(device: device, theme: theme, host: host)
-            let themeOut = try executor.execute(themeSpec)
             executed.append(themeSpec.displayString)
-            if themeOut.exitCode != 0 {
-                throw LiveRuntimeError.commandFailed(
-                    command: themeSpec.displayString,
-                    exitCode: themeOut.exitCode,
-                    stderr: themeOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
+            try executor.executeChecked(themeSpec)
         }
 
         let openSpec = try buildOpenURLCommand(device: device, url: deepLink, host: host)
-        let openOut = try executor.execute(openSpec)
         executed.append(openSpec.displayString)
-        if openOut.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: openSpec.displayString,
-                exitCode: openOut.exitCode,
-                stderr: openOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(openSpec)
 
         return LiveActionReceipt(
             ok: true,
@@ -139,17 +125,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         let host = sessionHost(session)
 
         if case .wait(let ms) = action {
-            if ms > 0 {
-                Thread.sleep(forTimeInterval: Double(min(ms, 30_000)) / 1000.0)
-            }
-            return LiveActionReceipt(
-                ok: true,
-                platform: .ios,
-                sessionId: session?.sessionId,
-                action: "wait",
-                detail: "Waited \(ms)ms on iOS simulator.",
-                commands: []
-            )
+            return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "iOS simulator")
         }
 
         if case .posture(let posture) = action {
@@ -164,14 +140,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         let spec = try buildIDBInputCommand(device: device, action: action, host: host)
-        let out = try executor.execute(spec)
-        if out.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(spec)
         return LiveActionReceipt(
             ok: true,
             platform: .ios,
@@ -351,15 +320,5 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
     private func resolveDevice(_ session: LiveSession?) throws -> String {
         guard let dev = session?.device, !dev.isEmpty else { return "booted" }
         return try RuntimeInputSanitizer.validateDeviceIdentifier(dev)
-    }
-
-    private func normalizedRemoteHost(_ host: String?) -> String? {
-        guard let host else { return nil }
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed.isEmpty || trimmed == "local") ? nil : trimmed
-    }
-
-    private func sessionHost(_ session: LiveSession?) -> String? {
-        normalizedRemoteHost(session?.host)
     }
 }

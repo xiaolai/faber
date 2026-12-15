@@ -121,6 +121,7 @@ public struct LiveFlowReport: Codable, Equatable, Hashable, Sendable {
 public final class LiveSessionManager: @unchecked Sendable {
     public let adapters: [LivePlatform: any LiveSurfaceAdapter]
     public let sessionsFileURL: URL
+    private let sessionsLock = NSLock()
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
@@ -335,8 +336,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             let platformRoutes = targetRoutes.filter { $0.platforms.contains(platform) }
             for route in platformRoutes {
                 for theme in resolvedThemes {
-                    let safeRoute = route.id.replacingOccurrences(of: "/", with: "_")
-                    let fixtureSuffix = fixture.map { "-\($0.lowercased())" } ?? ""
+                    let safeRoute = RuntimeInputSanitizer.sanitizeFilenameComponent(route.id)
+                    let fixtureSuffix = fixture.map { "-\(RuntimeInputSanitizer.sanitizeFilenameComponent($0.lowercased()))" } ?? ""
                     let fileName = "\(safeRoute)-\(platform.rawValue)-\(theme.rawValue)\(fixtureSuffix).png"
                     let outFile = outputDirectory.appendingPathComponent(fileName, isDirectory: false)
 
@@ -427,7 +428,9 @@ public final class LiveSessionManager: @unchecked Sendable {
                 )
                 commands.append(contentsOf: actReceipt.commands)
 
-                let shotName = String(format: "%@-step-%02d-%@.png", flow.id, idx + 1, step.toRoute.replacingOccurrences(of: "/", with: "_"))
+                let safeFlow = RuntimeInputSanitizer.sanitizeFilenameComponent(flow.id)
+                let safeToRoute = RuntimeInputSanitizer.sanitizeFilenameComponent(step.toRoute)
+                let shotName = String(format: "%@-step-%02d-%@.png", safeFlow, idx + 1, safeToRoute)
                 let shotURL = outputDirectory.appendingPathComponent(shotName, isDirectory: false)
                 let session = try effectiveSession(for: platform, host: host, device: device)
                 let cap = try adapter.capture(outputPath: shotURL.path, session: session)
@@ -506,6 +509,12 @@ public final class LiveSessionManager: @unchecked Sendable {
     }
 
     private func loadSessions() -> [LiveSession] {
+        sessionsLock.lock()
+        defer { sessionsLock.unlock() }
+        return loadSessionsUnlocked()
+    }
+
+    private func loadSessionsUnlocked() -> [LiveSession] {
         guard let data = try? Data(contentsOf: sessionsFileURL),
               let decoded = try? JSONDecoder().decode([LiveSession].self, from: data) else {
             return []
@@ -514,6 +523,12 @@ public final class LiveSessionManager: @unchecked Sendable {
     }
 
     private func saveSessions(_ sessions: [LiveSession]) throws {
+        sessionsLock.lock()
+        defer { sessionsLock.unlock() }
+        try saveSessionsUnlocked(sessions)
+    }
+
+    private func saveSessionsUnlocked(_ sessions: [LiveSession]) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: sessionsFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
@@ -523,8 +538,10 @@ public final class LiveSessionManager: @unchecked Sendable {
     }
 
     private func upsertSession(_ session: LiveSession) {
-        var sessions = loadSessions().filter { $0.platform != session.platform }
+        sessionsLock.lock()
+        defer { sessionsLock.unlock() }
+        var sessions = loadSessionsUnlocked().filter { $0.platform != session.platform }
         sessions.append(session)
-        try? saveSessions(sessions)
+        try? saveSessionsUnlocked(sessions)
     }
 }

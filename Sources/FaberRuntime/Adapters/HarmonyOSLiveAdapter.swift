@@ -60,14 +60,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         let posture = options.posture ?? .phone
 
         let startSpec = try buildStartEmulatorCommand(emulatorName: emulatorName, host: host)
-        let startOut = try executor.execute(startSpec)
-        if startOut.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: startSpec.displayString,
-                exitCode: startOut.exitCode,
-                stderr: startOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(startSpec)
 
         let metadata: [String: String] = [
             "emulatorName": emulatorName,
@@ -118,27 +111,13 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
 
         if let theme {
             let themeSpec = try buildThemeCommand(target: target, theme: theme, host: host)
-            let themeOut = try executor.execute(themeSpec)
             executed.append(themeSpec.displayString)
-            if themeOut.exitCode != 0 {
-                throw LiveRuntimeError.commandFailed(
-                    command: themeSpec.displayString,
-                    exitCode: themeOut.exitCode,
-                    stderr: themeOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
+            try executor.executeChecked(themeSpec)
         }
 
         let navSpec = try buildDeepLinkCommand(target: target, url: deepLink, host: host)
-        let navOut = try executor.execute(navSpec)
         executed.append(navSpec.displayString)
-        if navOut.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: navSpec.displayString,
-                exitCode: navOut.exitCode,
-                stderr: navOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(navSpec)
 
         return LiveActionReceipt(
             ok: true,
@@ -155,28 +134,11 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         let host = sessionHost(session)
 
         if case .wait(let ms) = action {
-            if ms > 0 {
-                Thread.sleep(forTimeInterval: Double(min(ms, 30_000)) / 1000.0)
-            }
-            return LiveActionReceipt(
-                ok: true,
-                platform: .harmony,
-                sessionId: session?.sessionId,
-                action: "wait",
-                detail: "Waited \(ms)ms on HarmonyOS NEXT surface.",
-                commands: []
-            )
+            return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "HarmonyOS NEXT surface")
         }
 
         let spec = try buildInputCommand(target: target, action: action, host: host)
-        let out = try executor.execute(spec)
-        if out.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(spec)
 
         return LiveActionReceipt(
             ok: true,
@@ -192,24 +154,10 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         let target = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
         let snapSpec = try buildSnapshotCommand(target: target, remotePath: Self.remoteSnapshotPath, host: host)
-        let snapOut = try executor.execute(snapSpec)
-        if snapOut.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: snapSpec.displayString,
-                exitCode: snapOut.exitCode,
-                stderr: snapOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(snapSpec)
 
         let pullSpec = try buildPullSnapshotCommand(target: target, remotePath: Self.remoteSnapshotPath, host: host)
-        let pullOut = try executor.execute(pullSpec)
-        if pullOut.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: pullSpec.displayString,
-                exitCode: pullOut.exitCode,
-                stderr: pullOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        let pullOut = try executor.executeChecked(pullSpec)
 
         let outURL = URL(fileURLWithPath: outputPath)
         do {
@@ -299,7 +247,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
                 host: host
             )
         case .key(let name):
-            let clean = try RuntimeInputSanitizer.validateTextInput(name)
+            let clean = try RuntimeInputSanitizer.validateKeyName(name)
             return try buildHDCCommand(
                 target: target,
                 args: ["shell", "uitest", "uiInput", "keyEvent", clean],
@@ -379,20 +327,6 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         } catch {
             return []
         }
-    }
-
-    private func normalizedRemoteHost(_ host: String?) -> String? {
-        guard let host else { return nil }
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed.isEmpty || trimmed == "local") ? nil : trimmed
-    }
-
-    private func normalizedHostLabel(_ host: String?) -> String {
-        normalizedRemoteHost(host) ?? "local"
-    }
-
-    private func sessionHost(_ session: LiveSession?) -> String? {
-        normalizedRemoteHost(session?.host)
     }
 }
 

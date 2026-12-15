@@ -146,10 +146,10 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     public func probe(host: String?) -> LiveCapabilityStatus {
         let prober = ToolProber(executor: executor)
         let lima = prober.probeTool("limactl", versionArgs: ["--version"], host: host)
-        let vz = probeVirtualizationFramework(host: host)
+        let vz = prober.probeVirtualizationFramework(host: host)
         let gvproxy = prober.probeTool("gvproxy", versionArgs: ["-version"], host: host)
         let instances = lima.available ? discoverLimaInstances(host: host) : []
-        let label = normalizedRemoteHost(host) ?? "local"
+        let label = normalizedHostLabel(host)
 
         let note: String = {
             if lima.available && vz.available {
@@ -249,15 +249,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
         if let theme {
             let themeSpec = try buildThemeCommand(instance: instance, theme: theme, host: host)
-            let themeOut = try executor.execute(themeSpec)
             executed.append(themeSpec.displayString)
-            if themeOut.exitCode != 0 {
-                throw LiveRuntimeError.commandFailed(
-                    command: themeSpec.displayString,
-                    exitCode: themeOut.exitCode,
-                    stderr: themeOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
+            try executor.executeChecked(themeSpec)
         }
 
         if let mailboxPath = session?.metadata["mailboxPath"], !mailboxPath.isEmpty {
@@ -282,15 +275,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         }
 
         let openSpec = try buildOpenURLCommand(instance: instance, url: deepLink, host: host)
-        let openOut = try executor.execute(openSpec)
         executed.append(openSpec.displayString)
-        if openOut.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: openSpec.displayString,
-                exitCode: openOut.exitCode,
-                stderr: openOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(openSpec)
 
         return LiveActionReceipt(
             ok: true,
@@ -309,17 +295,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let host = sessionHost(session)
 
         if case .wait(let ms) = action {
-            if ms > 0 {
-                Thread.sleep(forTimeInterval: Double(min(ms, 30_000)) / 1000.0)
-            }
-            return LiveActionReceipt(
-                ok: true,
-                platform: .linux,
-                sessionId: session?.sessionId,
-                action: "wait",
-                detail: "Waited \(ms)ms on Linux live surface.",
-                commands: []
-            )
+            return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "Linux live surface")
         }
 
         if case .posture(let posture) = action {
@@ -335,14 +311,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         }
 
         let spec = try buildInputCommand(instance: instance, action: action, host: host)
-        let out = try executor.execute(spec)
-        if out.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(spec)
 
         return LiveActionReceipt(
             ok: true,
@@ -476,35 +445,6 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     // MARK: - Private Helpers
 
-    private func probeVirtualizationFramework(host: String?) -> LiveToolProbe {
-        #if FABER_APP_STORE
-        return LiveToolProbe(
-            tool: "Virtualization.framework",
-            available: false,
-            path: nil,
-            version: "disabled-in-app-store-sandbox"
-        )
-        #else
-        do {
-            let spec = try SSHCommandBuilder.wrap(
-                RuntimeCommandSpec(executable: "sysctl", arguments: ["-n", "kern.hv_support"]),
-                host: host
-            )
-            let out = try executor.execute(spec)
-            let val = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
-            let supported = (out.exitCode == 0 && val == "1")
-            return LiveToolProbe(
-                tool: "Virtualization.framework",
-                available: supported,
-                path: supported ? "/System/Library/Frameworks/Virtualization.framework" : nil,
-                version: supported ? "hv_support=1" : nil
-            )
-        } catch {
-            return LiveToolProbe(tool: "Virtualization.framework", available: false)
-        }
-        #endif
-    }
-
     private func discoverLimaInstances(host: String?) -> [String] {
         do {
             let spec = try SSHCommandBuilder.wrap(
@@ -530,16 +470,5 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             return try RuntimeInputSanitizer.validateDeviceIdentifier(meta)
         }
         return Self.defaultInstanceName
-    }
-
-    private func sessionHost(_ session: LiveSession?) -> String? {
-        normalizedRemoteHost(session?.host)
-    }
-
-    private func normalizedRemoteHost(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed == "local" { return nil }
-        return trimmed
     }
 }

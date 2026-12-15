@@ -66,14 +66,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             transport: "freerdp",
             host: host
         )
-        let out = try executor.execute(startSpec)
-        if out.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: startSpec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(startSpec)
 
         let rdpSpec = try buildFreeRDPCommand(
             targetHost: host ?? "127.0.0.1",
@@ -131,27 +124,13 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
 
         if let theme {
             let themeSpec = try buildThemeCommand(theme: theme, host: host)
-            let themeOut = try executor.execute(themeSpec)
             executed.append(themeSpec.displayString)
-            if themeOut.exitCode != 0 {
-                throw LiveRuntimeError.commandFailed(
-                    command: themeSpec.displayString,
-                    exitCode: themeOut.exitCode,
-                    stderr: themeOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
+            try executor.executeChecked(themeSpec)
         }
 
         let navSpec = try buildNavigateCommand(url: deepLink, fixture: fixture, host: host)
-        let navOut = try executor.execute(navSpec)
         executed.append(navSpec.displayString)
-        if navOut.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: navSpec.displayString,
-                exitCode: navOut.exitCode,
-                stderr: navOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(navSpec)
 
         return LiveActionReceipt(
             ok: true,
@@ -167,28 +146,11 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         let host = sessionHost(session)
 
         if case .wait(let ms) = action {
-            if ms > 0 {
-                Thread.sleep(forTimeInterval: Double(min(ms, 30_000)) / 1000.0)
-            }
-            return LiveActionReceipt(
-                ok: true,
-                platform: .windows,
-                sessionId: session?.sessionId,
-                action: "wait",
-                detail: "Waited \(ms)ms on Windows 11 surface.",
-                commands: []
-            )
+            return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "Windows 11 surface")
         }
 
         let spec = try buildInputCommand(action: action, host: host)
-        let out = try executor.execute(spec)
-        if out.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(spec)
 
         return LiveActionReceipt(
             ok: true,
@@ -203,14 +165,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
         let host = sessionHost(session)
         let spec = try buildCaptureCommand(host: host)
-        let out = try executor.execute(spec)
-        if out.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        let out = try executor.executeChecked(spec)
 
         let outURL = URL(fileURLWithPath: outputPath)
         do {
@@ -353,21 +308,5 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             args: ["capture", "--backend", "dxgi", "--format", "png", "--stdout"],
             host: host
         )
-    }
-
-    // MARK: - Private Helpers
-
-    private func normalizedRemoteHost(_ host: String?) -> String? {
-        guard let host else { return nil }
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed.isEmpty || trimmed == "local") ? nil : trimmed
-    }
-
-    private func normalizedHostLabel(_ host: String?) -> String {
-        normalizedRemoteHost(host) ?? "local"
-    }
-
-    private func sessionHost(_ session: LiveSession?) -> String? {
-        normalizedRemoteHost(session?.host)
     }
 }

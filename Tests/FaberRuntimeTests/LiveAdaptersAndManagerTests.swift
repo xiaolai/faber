@@ -375,4 +375,46 @@ struct LiveAdaptersAndManagerTests {
         #expect(loaded.flows.count == 4)
         #expect(loaded == RouteManifest.gravitasStarter())
     }
+
+    @Test("Hardened input sanitization blocks option injection, key shell injection, and filename traversal")
+    func hardenedInputSanitization() throws {
+        // Leading '-' deep link rejected
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try RuntimeInputSanitizer.validateDeepLink("--open-file=/etc/passwd")
+        }
+
+        // Shell metacharacters rejected in Android & HarmonyOS key commands
+        let mock = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) }
+        let android = AndroidLiveAdapter(executor: mock)
+        let harmony = HarmonyOSLiveAdapter(executor: mock)
+        for badKey in ["KEYCODE_HOME; rm -rf /", "-bad", "ENTER && id", "$(whoami)"] {
+            #expect(throws: LiveRuntimeError.self) {
+                _ = try android.buildInputCommand(device: nil, action: .key(name: badKey), host: nil)
+            }
+            #expect(throws: LiveRuntimeError.self) {
+                _ = try harmony.buildInputCommand(target: nil, action: .key(name: badKey), host: nil)
+            }
+        }
+        let validAndroidKey = try android.buildInputCommand(device: nil, action: .key(name: "KEYCODE_ENTER"), host: nil)
+        #expect(validAndroidKey.arguments.last == "KEYCODE_ENTER")
+
+        // Filename component sanitizer blocks traversal
+        #expect(RuntimeInputSanitizer.sanitizeFilenameComponent("../../etc/passwd") == "etc_passwd")
+        #expect(RuntimeInputSanitizer.sanitizeFilenameComponent("..") == "item")
+        #expect(RuntimeInputSanitizer.sanitizeFilenameComponent("chat/populated") == "chat_populated")
+
+        // WebLiveAdapter Playwright script supports swipe actions
+        let web = WebLiveAdapter(executor: mock)
+        let swipeCmd = try web.buildPlaywrightActionCommand(
+            url: "http://127.0.0.1:5173/home",
+            theme: .light,
+            viewportWidth: 1440,
+            viewportHeight: 900,
+            actionPayload: ["kind": "swipe", "x1": "10", "y1": "20", "x2": "200", "y2": "20"],
+            outputPath: nil,
+            host: nil
+        )
+        #expect(swipeCmd.arguments[1].contains("act.kind === 'swipe'"))
+        #expect(swipeCmd.arguments[1].contains("page.mouse.down()"))
+    }
 }

@@ -101,7 +101,8 @@ def _check_repo_level_guards(root: Path) -> List[Finding]:
         return findings
 
     for p in sorted(root.rglob("*")):
-        if any(part in IGNORED_DIRS for part in p.parts):
+        rel_parts = p.relative_to(root).parts
+        if any(part in IGNORED_DIRS for part in rel_parts):
             continue
         if p.name == "tauri.conf.json":
             findings.append(
@@ -141,7 +142,8 @@ def _collect_source_files(target: Path) -> List[Path]:
     for p in sorted(target.rglob("*")):
         if not p.is_file():
             continue
-        if any(part in IGNORED_DIRS for part in p.parts):
+        rel_parts = p.relative_to(target).parts
+        if any(part in IGNORED_DIRS for part in rel_parts):
             continue
         if p.suffix.lower() in EXTENSION_ANALYZERS:
             files.append(p)

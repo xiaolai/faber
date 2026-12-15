@@ -147,7 +147,7 @@ public enum LiveRuntimeError: Error, LocalizedError, Equatable, Sendable {
         case .invalidRemoteHost(let host):
             return "Invalid SSH host alias '\(host)': must match ^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$ with no shell metacharacters or leading '-'."
         case .adapterNotImplemented(let platform, let note):
-            return "Live adapter for '\(platform.rawValue)' is not yet implemented in Phase 1: \(note)"
+            return "Live adapter for '\(platform.rawValue)' is not implemented: \(note)"
         case .missingTool(let platform, let tool, let detail):
             return "Missing required tool '\(tool)' for '\(platform.rawValue)': \(detail)"
         case .routeNotFound(let id):
@@ -370,4 +370,34 @@ public protocol LiveSurfaceAdapter: Sendable {
     ) throws -> LiveActionReceipt
     func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt
     func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt
+}
+
+public extension LiveSurfaceAdapter {
+    func normalizedRemoteHost(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed.isEmpty || trimmed == "local") ? nil : trimmed
+    }
+
+    func normalizedHostLabel(_ raw: String?) -> String {
+        normalizedRemoteHost(raw) ?? "local"
+    }
+
+    func sessionHost(_ session: LiveSession?) -> String? {
+        normalizedRemoteHost(session?.host)
+    }
+
+    func executeWaitAction(milliseconds ms: Int, session: LiveSession?, surfaceLabel: String) -> LiveActionReceipt {
+        if ms > 0 {
+            Thread.sleep(forTimeInterval: Double(min(ms, 30_000)) / 1000.0)
+        }
+        return LiveActionReceipt(
+            ok: true,
+            platform: platform,
+            sessionId: session?.sessionId,
+            action: "wait",
+            detail: "Waited \(ms)ms on \(surfaceLabel).",
+            commands: []
+        )
+    }
 }

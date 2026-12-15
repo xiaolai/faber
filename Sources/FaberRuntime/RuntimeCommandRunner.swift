@@ -60,6 +60,22 @@ public protocol RuntimeCommandExecutor: Sendable {
     func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput
 }
 
+public extension RuntimeCommandExecutor {
+    /// Executes `spec` and throws `LiveRuntimeError.commandFailed` if `exitCode != 0`.
+    @discardableResult
+    func executeChecked(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+        let out = try execute(spec)
+        if out.exitCode != 0 {
+            throw LiveRuntimeError.commandFailed(
+                command: spec.displayString,
+                exitCode: out.exitCode,
+                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+        return out
+    }
+}
+
 // MARK: - Real Subprocess Executor (#if !FABER_APP_STORE)
 
 public struct ProcessCommandExecutor: RuntimeCommandExecutor {
@@ -143,6 +159,7 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
 public enum RuntimeInputSanitizer {
     private static let hostRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$")
     private static let deviceRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
+    private static let keyNameRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 
     /// Validates an SSH host alias to prevent option injection (leading `-`) and shell injection.
     public static func validateRemoteHost(_ host: String) throws -> String {
@@ -172,11 +189,39 @@ public enum RuntimeInputSanitizer {
     public static func validateDeepLink(_ url: String) throws -> String {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("-"),
               trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
               !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
-            throw LiveRuntimeError.invalidInput("Invalid deep link '\(url)': contains whitespace or control characters.")
+            throw LiveRuntimeError.invalidInput("Invalid deep link '\(url)': must not be empty, start with '-', or contain whitespace/control characters.")
         }
         return trimmed
+    }
+
+    /// Validates a key name / keycode before passing it to shell-invoked input commands.
+    public static func validateKeyName(_ name: String) throws -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("-"),
+              matches(keyNameRegex, trimmed) else {
+            throw LiveRuntimeError.invalidInput(
+                "Invalid key name '\(name)': must start with alphanumeric and contain only [A-Za-z0-9._+-]."
+            )
+        }
+        return trimmed
+    }
+
+    /// Sanitizes an arbitrary route/fixture/flow identifier into a safe single filename component
+    /// with zero path separators or traversal segments.
+    public static func sanitizeFilenameComponent(_ raw: String) -> String {
+        let replaced = raw.map { ch -> Character in
+            if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_") {
+                return ch
+            }
+            return "_"
+        }
+        let collapsed = String(replaced)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        return collapsed.isEmpty ? "item" : collapsed
     }
 
     /// Validates free-form text input (rejects NUL bytes).
@@ -229,7 +274,9 @@ public enum SSHCommandBuilder {
         }
         for key in spec.environment.keys.sorted() {
             if let value = spec.environment[key],
-               key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) {
+               let first = key.first,
+               ((first.isASCII && first.isLetter) || first == "_"),
+               key.allSatisfy({ ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "_" }) {
                 remoteParts.append("\(key)=\(shellQuote(value))")
             }
         }
@@ -297,5 +344,35 @@ public struct ToolProber: Sendable {
         } catch {
             return LiveToolProbe(tool: name, available: false)
         }
+    }
+
+    /// Probes Apple `Virtualization.framework` hypervisor availability (`kern.hv_support=1`).
+    public func probeVirtualizationFramework(host: String? = nil) -> LiveToolProbe {
+        #if FABER_APP_STORE
+        return LiveToolProbe(
+            tool: "Virtualization.framework",
+            available: false,
+            path: nil,
+            version: "disabled-in-app-store-sandbox"
+        )
+        #else
+        do {
+            let spec = try SSHCommandBuilder.wrap(
+                RuntimeCommandSpec(executable: "sysctl", arguments: ["-n", "kern.hv_support"]),
+                host: host
+            )
+            let out = try executor.execute(spec)
+            let val = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let supported = (out.exitCode == 0 && val == "1")
+            return LiveToolProbe(
+                tool: "Virtualization.framework",
+                available: supported,
+                path: supported ? "/System/Library/Frameworks/Virtualization.framework" : nil,
+                version: supported ? "hv_support=1" : nil
+            )
+        } catch {
+            return LiveToolProbe(tool: "Virtualization.framework", available: false)
+        }
+        #endif
     }
 }

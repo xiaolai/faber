@@ -108,6 +108,12 @@ public struct ConformanceProcessRunner: Sendable {
         workingDirectory: URL? = nil,
         environmentOverrides: [String: String] = [:]
     ) throws -> ConformanceProcessOutput {
+        #if FABER_APP_STORE
+        throw ConformanceBridgeError.launchFailed(
+            script: scriptName,
+            underlying: "External conformance subprocess execution is disabled in the Mac App Store sandbox build."
+        )
+        #else
         let scriptURL = try resolveScript(named: scriptName)
 
         let process = Process()
@@ -165,5 +171,6 @@ public struct ConformanceProcessRunner: Sendable {
             stdout: outBox.data,
             stderr: errBox.data
         )
+        #endif
     }
 }

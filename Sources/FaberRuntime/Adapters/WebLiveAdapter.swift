@@ -13,7 +13,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
 
     public func probe(host: String?) -> LiveCapabilityStatus {
         let prober = ToolProber(executor: executor)
-        let hostLabel = host?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? host! : "local"
+        let hostLabel = normalizedHostLabel(host)
         let nodeProbe = prober.probeTool("node", versionArgs: ["--version"], host: host)
         let playwrightProbe = probePlaywright(host: host, prober: prober)
         let available = nodeProbe.available && playwrightProbe.available
@@ -94,14 +94,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             outputPath: nil,
             host: host
         )
-        let out = try executor.execute(spec)
-        guard out.exitCode == 0 else {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(spec)
         return LiveActionReceipt(
             ok: true,
             platform: .web,
@@ -128,17 +121,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         }
 
         if case .wait(let ms) = action {
-            if ms > 0 {
-                Thread.sleep(forTimeInterval: Double(min(ms, 30_000)) / 1000.0)
-            }
-            return LiveActionReceipt(
-                ok: true,
-                platform: .web,
-                sessionId: session?.sessionId,
-                action: "wait",
-                detail: "Waited \(ms)ms on Web surface.",
-                commands: []
-            )
+            return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "Web surface")
         }
 
         let url = try resolveWebURL(deepLink: session?.metadata["currentURL"] ?? session?.metadata["baseURL"] ?? "http://127.0.0.1:3000", session: session)
@@ -155,14 +138,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             outputPath: nil,
             host: host
         )
-        let out = try executor.execute(spec)
-        guard out.exitCode == 0 else {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(spec)
         return LiveActionReceipt(
             ok: true,
             platform: .web,
@@ -181,6 +157,8 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         )
         let viewport = resolveViewport(session: session)
         let theme = session?.metadata["theme"].flatMap(LiveTheme.parse) ?? .light
+        let outURL = URL(fileURLWithPath: outputPath)
+        try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let spec = try buildPlaywrightActionCommand(
             url: url,
             theme: theme,
@@ -190,14 +168,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             outputPath: outputPath,
             host: host
         )
-        let out = try executor.execute(spec)
-        guard out.exitCode == 0 else {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(spec)
         let attrs = try? FileManager.default.attributesOfItem(atPath: outputPath)
         let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? 0
         return LiveCaptureReceipt(
@@ -258,6 +229,11 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
               else { await page.keyboard.type(act.text || ''); }
             } else if (act.kind === 'key') {
               await page.keyboard.press(act.name || 'Enter');
+            } else if (act.kind === 'swipe') {
+              await page.mouse.move(Number(act.x1 || 0), Number(act.y1 || 0));
+              await page.mouse.down();
+              await page.mouse.move(Number(act.x2 || 0), Number(act.y2 || 0), { steps: 10 });
+              await page.mouse.up();
             }
             if (cfg.outputPath) {
               await page.screenshot({ path: cfg.outputPath, fullPage: true });
@@ -361,14 +337,9 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
     }
 
     private func resolvedHostLabel(_ host: String?) throws -> String {
-        guard let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let clean = normalizedRemoteHost(host) else {
             return "local"
         }
-        return try RuntimeInputSanitizer.validateRemoteHost(host)
-    }
-
-    private func sessionHost(_ session: LiveSession?) -> String? {
-        guard let host = session?.host, host != "local" else { return nil }
-        return host
+        return try RuntimeInputSanitizer.validateRemoteHost(clean)
     }
 }

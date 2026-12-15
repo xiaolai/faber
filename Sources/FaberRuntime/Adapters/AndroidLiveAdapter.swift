@@ -14,7 +14,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
 
     public func probe(host: String?) -> LiveCapabilityStatus {
         let prober = ToolProber(executor: executor)
-        let hostLabel = host?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? host! : "local"
+        let hostLabel = normalizedHostLabel(host)
         let adbProbe = prober.probeTool("adb", versionArgs: ["version"], host: host)
         let emulatorProbe = prober.probeTool("emulator", versionArgs: ["-version"], host: host)
         let scrcpyProbe = prober.probeTool("scrcpy", versionArgs: ["--version"], host: host)
@@ -67,14 +67,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
 
         if let postureOverride = options.posture {
             let postureSpec = try buildPostureCommand(device: device, posture: postureOverride, host: host)
-            let out = try executor.execute(postureSpec)
-            if out.exitCode != 0 {
-                throw LiveRuntimeError.commandFailed(
-                    command: postureSpec.displayString,
-                    exitCode: out.exitCode,
-                    stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
+            try executor.executeChecked(postureSpec)
         }
 
         return LiveSession(
@@ -120,27 +113,13 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
 
         if let theme {
             let themeSpec = try buildThemeCommand(device: device, theme: theme, host: host)
-            let themeOut = try executor.execute(themeSpec)
             executed.append(themeSpec.displayString)
-            if themeOut.exitCode != 0 {
-                throw LiveRuntimeError.commandFailed(
-                    command: themeSpec.displayString,
-                    exitCode: themeOut.exitCode,
-                    stderr: themeOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
+            try executor.executeChecked(themeSpec)
         }
 
         let navSpec = try buildDeepLinkCommand(device: device, url: deepLink, host: host)
-        let navOut = try executor.execute(navSpec)
         executed.append(navSpec.displayString)
-        if navOut.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: navSpec.displayString,
-                exitCode: navOut.exitCode,
-                stderr: navOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(navSpec)
 
         return LiveActionReceipt(
             ok: true,
@@ -157,28 +136,11 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         let host = sessionHost(session)
 
         if case .wait(let ms) = action {
-            if ms > 0 {
-                Thread.sleep(forTimeInterval: Double(min(ms, 30_000)) / 1000.0)
-            }
-            return LiveActionReceipt(
-                ok: true,
-                platform: .android,
-                sessionId: session?.sessionId,
-                action: "wait",
-                detail: "Waited \(ms)ms on Android surface.",
-                commands: []
-            )
+            return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "Android surface")
         }
 
         let spec = try buildInputCommand(device: device, action: action, host: host)
-        let out = try executor.execute(spec)
-        if out.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
+        try executor.executeChecked(spec)
         return LiveActionReceipt(
             ok: true,
             platform: .android,
@@ -286,7 +248,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
                 host: host
             )
         case .key(let name):
-            let clean = try RuntimeInputSanitizer.validateTextInput(name)
+            let clean = try RuntimeInputSanitizer.validateKeyName(name)
             return try buildADBCommand(
                 device: device,
                 args: ["shell", "input", "keyevent", clean],
@@ -348,15 +310,5 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         } catch {
             return []
         }
-    }
-
-    private func normalizedRemoteHost(_ host: String?) -> String? {
-        guard let host else { return nil }
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed.isEmpty || trimmed == "local") ? nil : trimmed
-    }
-
-    private func sessionHost(_ session: LiveSession?) -> String? {
-        normalizedRemoteHost(session?.host)
     }
 }
