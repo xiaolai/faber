@@ -1,37 +1,50 @@
 import FaberCore
 import SwiftUI
 
-/// Authentic Windows 11 desktop context preview:
-/// - Bloom Light & Dark layered petal wallpaper switcher
-/// - Centered Fluent Taskbar with crisp Start, Explorer, Edge, Terminal, Settings vector icons
-///   and the user's live app icon at exact `24×24pt` taskbar scale with active underline pill
-/// - Bottom-right System Tray with live `16×16px` tray icon, chevron, Wi-Fi, Volume, and Clock.
+/// Designer-grade Windows 11 desktop context preview:
+/// - Bundled `windows-bloom-light/dark.jpg` photographic wallpapers (controlled by `StageEnvironmentBar`)
+/// - Pixel-accurate `48px` Fluent 2 Mica Taskbar with `40×40pt` buttons, custom `FluentVectorIconView` neighbors,
+///   active Fluent accent pill, and bottom-right System Tray (`16×16px` `tray.ico`, Wi-Fi, Volume, Battery, Clock)
+/// - Below-viewport `100% / 125% / 150%` DPI crispness inspector strip + `2×` nearest-neighbor `16×16px` tray loupe.
 struct WindowsContextView: View {
     @Bindable var viewModel: StudioViewModel
-    @State private var isDarkWallpaper = false
+    private let wallpaperProvider = WallpaperProvider.shared
+
+    private var isDarkWallpaper: Bool {
+        viewModel.windowsWallpaperDark
+    }
+
+    private var activeAppName: String {
+        let trimmed = viewModel.project.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Faber" : trimmed
+    }
 
     var body: some View {
         VStack(spacing: StudioMetrics.spaceLG) {
             Spacer(minLength: 0)
 
-            controlsBar
-
             desktopViewport
                 .frame(
-                    maxWidth: StudioMetrics.contextViewportMaxWidth,
-                    minHeight: StudioMetrics.contextViewportHeight,
-                    maxHeight: StudioMetrics.contextViewportHeight
+                    maxWidth: DesktopContextMetrics.desktopViewportMaxWidth,
+                    minHeight: DesktopContextMetrics.desktopViewportHeight,
+                    maxHeight: DesktopContextMetrics.desktopViewportHeight
                 )
                 .clipShape(RoundedRectangle(cornerRadius: DesktopContextMetrics.viewportCornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: DesktopContextMetrics.viewportCornerRadius, style: .continuous)
                         .strokeBorder(
-                            Color(nsColor: .separatorColor).opacity(0.45),
+                            Color(nsColor: .separatorColor).opacity(DesktopContextMetrics.viewportBorderOpacity),
                             lineWidth: DesktopContextMetrics.viewportBorderWidth
                         )
                 )
+                .shadow(
+                    color: Color.black.opacity(DesktopContextMetrics.viewportShadowOpacity),
+                    radius: DesktopContextMetrics.viewportShadowRadius,
+                    y: DesktopContextMetrics.viewportShadowOffsetY
+                )
 
-            captionFooter
+            dpiCrispnessStrip
+                .frame(maxWidth: DesktopContextMetrics.desktopViewportMaxWidth)
 
             Spacer(minLength: 0)
         }
@@ -39,49 +52,11 @@ struct WindowsContextView: View {
         .padding(StudioMetrics.spaceXL)
     }
 
-    // MARK: - Controls & Caption
-
-    private var controlsBar: some View {
-        HStack(spacing: StudioMetrics.spaceMD) {
-            Text("Windows 11 Desktop")
-                .font(.headline)
-
-            Spacer(minLength: 0)
-
-            Picker("Wallpaper", selection: $isDarkWallpaper) {
-                Text("Bloom Light").tag(false)
-                Text("Bloom Dark").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: DesktopContextMetrics.controlsPickerWidth + StudioMetrics.spaceXXL)
-        }
-        .frame(maxWidth: StudioMetrics.contextViewportMaxWidth)
-    }
-
-    private var captionFooter: some View {
-        HStack(spacing: StudioMetrics.spaceMD) {
-            Text("24×24 pt Centered Taskbar")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-
-            Text("•")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-
-            Text("16×16 px System Tray (tray.ico)")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-    }
-
     // MARK: - Simulated Windows 11 Desktop
 
     private var desktopViewport: some View {
         ZStack {
-            windowsBloomWallpaper(isDark: isDarkWallpaper)
+            windowsBloomWallpaper
 
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
@@ -90,104 +65,55 @@ struct WindowsContextView: View {
         }
     }
 
-    private func windowsBloomWallpaper(isDark: Bool) -> some View {
-        ZStack {
-            LinearGradient(
-                colors: isDark
-                    ? [
-                        Color(red: 0.03, green: 0.06, blue: 0.14),
-                        Color(red: 0.04, green: 0.11, blue: 0.24),
-                        Color(red: 0.02, green: 0.05, blue: 0.12),
-                    ]
-                    : [
-                        Color(red: 0.85, green: 0.92, blue: 0.99),
-                        Color(red: 0.75, green: 0.87, blue: 0.98),
-                        Color(red: 0.88, green: 0.94, blue: 0.99),
-                    ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            // Stylized Windows 11 Bloom layered petals
-            ZStack {
-                Ellipse()
-                    .fill(
-                        LinearGradient(
-                            colors: isDark
-                                ? [Color(red: 0.06, green: 0.32, blue: 0.78), Color(red: 0.12, green: 0.62, blue: 0.95)]
-                                : [Color(red: 0.18, green: 0.52, blue: 0.96), Color(red: 0.42, green: 0.78, blue: 0.99)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: DesktopContextMetrics.bloomPetalWidth, height: DesktopContextMetrics.bloomPetalHeight)
-                    .rotationEffect(.degrees(DesktopContextMetrics.bloomPetalAngleA))
-                    .offset(x: -StudioMetrics.spaceXXL, y: -StudioMetrics.spaceLG)
-                    .opacity(isDark ? 0.85 : 0.78)
-
-                Ellipse()
-                    .fill(
-                        LinearGradient(
-                            colors: isDark
-                                ? [Color(red: 0.14, green: 0.48, blue: 0.92), Color(red: 0.04, green: 0.18, blue: 0.46)]
-                                : [Color(red: 0.10, green: 0.42, blue: 0.90), Color(red: 0.30, green: 0.66, blue: 0.98)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: DesktopContextMetrics.bloomPetalWidth, height: DesktopContextMetrics.bloomPetalHeight)
-                    .rotationEffect(.degrees(DesktopContextMetrics.bloomPetalAngleB))
-                    .offset(x: StudioMetrics.spaceXXL, y: StudioMetrics.spaceSM)
-                    .opacity(isDark ? 0.82 : 0.74)
-
-                Ellipse()
-                    .fill(
-                        LinearGradient(
-                            colors: isDark
-                                ? [Color(red: 0.24, green: 0.74, blue: 0.98), Color(red: 0.10, green: 0.36, blue: 0.84)]
-                                : [Color(red: 0.52, green: 0.84, blue: 1.0), Color(red: 0.16, green: 0.50, blue: 0.94)],
-                            startPoint: .topTrailing,
-                            endPoint: .bottomLeading
-                        )
-                    )
-                    .frame(width: DesktopContextMetrics.wallpaperOrbSmall, height: DesktopContextMetrics.bloomPetalHeight)
-                    .rotationEffect(.degrees(DesktopContextMetrics.bloomPetalAngleC))
-                    .offset(y: -StudioMetrics.spaceSM)
-                    .opacity(0.90)
+    private var windowsBloomWallpaper: some View {
+        GeometryReader { proxy in
+            if let cgImage = wallpaperProvider.image(for: isDarkWallpaper ? .windowsDark : .windowsLight) {
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+            } else {
+                Rectangle()
+                    .fill(isDarkWallpaper ? DesktopContextMetrics.winMicaDarkSurface : DesktopContextMetrics.winMicaLightSurface)
             }
-            .blur(radius: StudioMetrics.spaceSM)
         }
     }
 
-    // MARK: - Windows 11 Taskbar & System Tray
+    // MARK: - Pixel-Accurate 48px Fluent 2 Mica Taskbar
 
     private var windowsTaskbar: some View {
-        let inkColor: Color = isDarkWallpaper ? .white : Color.black.opacity(0.86)
-        let activeTileFill: Color = isDarkWallpaper ? Color.white.opacity(0.11) : Color.white.opacity(0.65)
+        let inkColor: Color = isDarkWallpaper
+            ? .white
+            : Color.black.opacity(DesktopContextMetrics.winTaskbarInkLightOpacity)
+        let activeTileFill: Color = isDarkWallpaper
+            ? Color.white.opacity(DesktopContextMetrics.winActiveTileDarkOpacity)
+            : Color.white.opacity(DesktopContextMetrics.winActiveTileLightOpacity)
         let activePillColor: Color = isDarkWallpaper
-            ? Color(red: 0.38, green: 0.80, blue: 1.0)
-            : Color(red: 0.00, green: 0.42, blue: 0.82)
+            ? DesktopContextMetrics.winAccentDark
+            : DesktopContextMetrics.winAccentLight
 
         return ZStack {
-            // Centered App Icons
+            // Centered Fluent 2 App Icons
             HStack(spacing: DesktopContextMetrics.winTaskbarItemSpacing) {
                 taskbarButton(isActive: false, activeFill: activeTileFill, pillColor: activePillColor) {
-                    windowsStartIcon
+                    FluentVectorIconView(kind: .start, size: DesktopContextMetrics.winTaskbarIconSize)
                 }
                 taskbarButton(isActive: false, activeFill: activeTileFill, pillColor: activePillColor) {
-                    windowsExplorerIcon
+                    FluentVectorIconView(kind: .fileExplorer, size: DesktopContextMetrics.winTaskbarIconSize)
                 }
                 taskbarButton(isActive: false, activeFill: activeTileFill, pillColor: activePillColor) {
-                    windowsEdgeIcon
+                    FluentVectorIconView(kind: .edge, size: DesktopContextMetrics.winTaskbarIconSize)
                 }
                 taskbarButton(isActive: false, activeFill: activeTileFill, pillColor: activePillColor) {
-                    windowsTerminalIcon
+                    FluentVectorIconView(kind: .terminal, size: DesktopContextMetrics.winTaskbarIconSize)
                 }
                 taskbarButton(isActive: true, activeFill: activeTileFill, pillColor: activePillColor) {
-                    liveUserTaskbarIcon
+                    liveUserTaskbarIcon(size: DesktopContextMetrics.winTaskbarIconSize)
                 }
                 taskbarButton(isActive: false, activeFill: activeTileFill, pillColor: activePillColor) {
-                    windowsSettingsIcon
+                    FluentVectorIconView(kind: .settings, size: DesktopContextMetrics.winTaskbarIconSize)
                 }
             }
 
@@ -198,9 +124,9 @@ struct WindowsContextView: View {
                 HStack(spacing: DesktopContextMetrics.winTraySpacing) {
                     Image(systemName: "chevron.up")
                         .font(.system(size: DesktopContextMetrics.winTrayStatusSymbolSize, weight: .medium))
-                        .foregroundStyle(inkColor.opacity(0.85))
+                        .foregroundStyle(inkColor.opacity(DesktopContextMetrics.winTaskbarSecondaryInkOpacity))
 
-                    windowsTrayIcon
+                    windowsTrayIcon(size: DesktopContextMetrics.winTrayIconSize, nearestNeighbor: false)
 
                     Image(systemName: "wifi")
                         .font(.system(size: DesktopContextMetrics.winTrayStatusSymbolSize, weight: .medium))
@@ -210,27 +136,39 @@ struct WindowsContextView: View {
                         .font(.system(size: DesktopContextMetrics.winTrayStatusSymbolSize, weight: .medium))
                         .foregroundStyle(inkColor)
 
+                    Image(systemName: "battery.100percent")
+                        .font(.system(size: DesktopContextMetrics.winTrayStatusSymbolSize, weight: .medium))
+                        .foregroundStyle(inkColor)
+
                     VStack(alignment: .trailing, spacing: DesktopContextMetrics.winTrayClockSpacing) {
                         Text("9:41 AM")
                             .font(.system(size: DesktopContextMetrics.winTrayClockFontSize, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(inkColor)
-                        Text("12/14/2026")
+                        Text("12/15/2026")
                             .font(.system(size: DesktopContextMetrics.winTrayClockFontSize, weight: .regular))
                             .monospacedDigit()
-                            .foregroundStyle(inkColor.opacity(0.85))
+                            .foregroundStyle(inkColor.opacity(DesktopContextMetrics.winTaskbarSecondaryInkOpacity))
                     }
                 }
                 .padding(.trailing, DesktopContextMetrics.winTaskbarHorizontalPadding)
             }
         }
         .frame(height: DesktopContextMetrics.winTaskbarHeight)
-        .background(isDarkWallpaper ? Color(red: 0.11, green: 0.12, blue: 0.15).opacity(0.84) : Color(red: 0.95, green: 0.97, blue: 0.99).opacity(0.82))
+        .background(
+            isDarkWallpaper
+                ? DesktopContextMetrics.winMicaDarkSurface.opacity(DesktopContextMetrics.winMicaDarkOpacity)
+                : DesktopContextMetrics.winMicaLightSurface.opacity(DesktopContextMetrics.winMicaLightOpacity)
+        )
         .background(.ultraThinMaterial)
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(isDarkWallpaper ? Color.white.opacity(0.12) : Color.black.opacity(0.08))
-                .frame(height: 0.5)
+                .fill(
+                    isDarkWallpaper
+                        ? Color.white.opacity(DesktopContextMetrics.winTaskbarBorderDarkOpacity)
+                        : Color.black.opacity(DesktopContextMetrics.winTaskbarBorderLightOpacity)
+                )
+                .frame(height: DesktopContextMetrics.hairlineWidth)
         }
     }
 
@@ -246,8 +184,14 @@ struct WindowsContextView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: DesktopContextMetrics.winTaskbarButtonRadius, style: .continuous)
                         .strokeBorder(
-                            isActive ? Color.white.opacity(isDarkWallpaper ? 0.12 : 0.45) : .clear,
-                            lineWidth: 0.5
+                            isActive
+                                ? Color.white.opacity(
+                                    isDarkWallpaper
+                                        ? DesktopContextMetrics.winActiveTileRimDarkOpacity
+                                        : DesktopContextMetrics.winActiveTileRimLightOpacity
+                                )
+                                : .clear,
+                            lineWidth: DesktopContextMetrics.hairlineWidth
                         )
                 )
 
@@ -269,24 +213,25 @@ struct WindowsContextView: View {
     }
 
     @ViewBuilder
-    private var liveUserTaskbarIcon: some View {
+    private func liveUserTaskbarIcon(size: CGFloat) -> some View {
+        let cornerRadius = size * DesktopContextMetrics.winDPIBadgeCornerScaleRatio
         if let cgImage = viewModel.fullBleedPreviewImage {
             Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
-                .frame(width: DesktopContextMetrics.winTaskbarIconSize, height: DesktopContextMetrics.winTaskbarIconSize)
-                .clipShape(RoundedRectangle(cornerRadius: DesktopContextMetrics.winTaskbarIconCornerRadius, style: .continuous))
-                .help("\(viewModel.project.name) (24×24 pt Taskbar)")
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .help("\(activeAppName) (\(Int(size))×\(Int(size)) px Taskbar)")
         } else {
-            RoundedRectangle(cornerRadius: DesktopContextMetrics.winTaskbarIconCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(.quaternary)
-                .frame(width: DesktopContextMetrics.winTaskbarIconSize, height: DesktopContextMetrics.winTaskbarIconSize)
+                .frame(width: size, height: size)
         }
     }
 
     @ViewBuilder
-    private var windowsTrayIcon: some View {
+    private func windowsTrayIcon(size: CGFloat, nearestNeighbor: Bool) -> some View {
         let trayImage: CGImage? = {
             if viewModel.project.trayIcon.renderingMode == .fullColor {
                 return viewModel.trayPreviewColor ?? (isDarkWallpaper ? viewModel.trayPreviewDark : viewModel.trayPreviewLight)
@@ -297,133 +242,123 @@ struct WindowsContextView: View {
         if let trayImage {
             Image(decorative: trayImage, scale: 1.0)
                 .resizable()
-                .interpolation(.high)
+                .interpolation(nearestNeighbor ? .none : .high)
                 .aspectRatio(contentMode: .fit)
-                .frame(width: DesktopContextMetrics.winTrayIconSize, height: DesktopContextMetrics.winTrayIconSize)
-                .help("Live 16×16 px Windows System Tray Icon")
+                .frame(width: size, height: size)
+                .help("Live 16×16 px Windows System Tray Icon (tray.ico)")
         } else {
             Image(systemName: "app.dashed")
                 .font(.system(size: DesktopContextMetrics.winTrayStatusSymbolSize))
-                .frame(width: DesktopContextMetrics.winTrayIconSize, height: DesktopContextMetrics.winTrayIconSize)
+                .frame(width: size, height: size)
         }
     }
 
-    // MARK: - Crisp Windows 11 Vector Neighbor Icons
+    // MARK: - DPI Crispness Inspector Strip (100% / 125% / 150% + 2× 16px Tray Loupe)
 
-    private var windowsStartIcon: some View {
-        let paneFill = LinearGradient(
-            colors: [
-                Color(red: 0.25, green: 0.74, blue: 1.0),
-                Color(red: 0.00, green: 0.47, blue: 0.84),
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        return VStack(spacing: DesktopContextMetrics.winStartPaneGap) {
-            HStack(spacing: DesktopContextMetrics.winStartPaneGap) {
-                RoundedRectangle(cornerRadius: DesktopContextMetrics.winStartPaneRadius)
-                    .fill(paneFill)
-                    .frame(width: DesktopContextMetrics.winStartPaneSize, height: DesktopContextMetrics.winStartPaneSize)
-                RoundedRectangle(cornerRadius: DesktopContextMetrics.winStartPaneRadius)
-                    .fill(paneFill)
-                    .frame(width: DesktopContextMetrics.winStartPaneSize, height: DesktopContextMetrics.winStartPaneSize)
+    private var dpiCrispnessStrip: some View {
+        HStack(spacing: StudioMetrics.spaceLG) {
+            HStack(spacing: StudioMetrics.spaceMD) {
+                ForEach(WindowsDPIScale.allCases) { scale in
+                    dpiScaleBadge(scale)
+                }
             }
-            HStack(spacing: DesktopContextMetrics.winStartPaneGap) {
-                RoundedRectangle(cornerRadius: DesktopContextMetrics.winStartPaneRadius)
-                    .fill(paneFill)
-                    .frame(width: DesktopContextMetrics.winStartPaneSize, height: DesktopContextMetrics.winStartPaneSize)
-                RoundedRectangle(cornerRadius: DesktopContextMetrics.winStartPaneRadius)
-                    .fill(paneFill)
-                    .frame(width: DesktopContextMetrics.winStartPaneSize, height: DesktopContextMetrics.winStartPaneSize)
-            }
-        }
-    }
 
-    private var windowsExplorerIcon: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            RoundedRectangle(cornerRadius: DesktopContextMetrics.winStartPaneRadius)
-                .fill(Color(red: 0.92, green: 0.68, blue: 0.14))
-                .frame(width: DesktopContextMetrics.winFolderTabWidth, height: DesktopContextMetrics.winFolderTabHeight)
-            ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: DesktopContextMetrics.winFolderCornerRadius)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 1.0, green: 0.84, blue: 0.30),
-                                Color(red: 0.94, green: 0.70, blue: 0.14),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
+            Spacer(minLength: StudioMetrics.spaceSM)
+
+            HStack(spacing: StudioMetrics.spaceSM) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: DesktopContextMetrics.winTrayLoupeRadius, style: .continuous)
+                        .fill(
+                            isDarkWallpaper
+                                ? DesktopContextMetrics.winMicaDarkSurface
+                                : DesktopContextMetrics.winMicaLightSurface
                         )
-                    )
-                    .frame(width: DesktopContextMetrics.winTaskbarIconSize - StudioMetrics.spaceXS, height: DesktopContextMetrics.winFolderBodyHeight)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DesktopContextMetrics.winTrayLoupeRadius, style: .continuous)
+                                .strokeBorder(
+                                    Color.primary.opacity(DesktopContextMetrics.winDPIStripBorderOpacity),
+                                    lineWidth: DesktopContextMetrics.hairlineWidth
+                                )
+                        )
 
-                RoundedRectangle(cornerRadius: DesktopContextMetrics.winStartPaneRadius)
-                    .fill(Color(red: 0.08, green: 0.48, blue: 0.86))
-                    .frame(width: DesktopContextMetrics.winFolderTabWidth, height: DesktopContextMetrics.winActivePillHeight)
-                    .padding(.bottom, DesktopContextMetrics.winActivePillBottomInset)
+                    windowsTrayIcon(size: DesktopContextMetrics.winTrayLoupeSize, nearestNeighbor: true)
+                }
+                .frame(
+                    width: DesktopContextMetrics.winTrayLoupeBoxSize,
+                    height: DesktopContextMetrics.winTrayLoupeBoxSize
+                )
+
+                VStack(alignment: .leading, spacing: DesktopContextMetrics.winTrayClockSpacing) {
+                    Text("2× Tray Loupe")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text("16×16 px · tray.ico")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
             }
         }
+        .padding(.horizontal, DesktopContextMetrics.winDPIStripHorizontalPadding)
+        .padding(.vertical, DesktopContextMetrics.winDPIStripVerticalPadding)
+        .background(
+            Color(nsColor: .controlBackgroundColor).opacity(DesktopContextMetrics.winDPIStripBackgroundOpacity),
+            in: RoundedRectangle(cornerRadius: DesktopContextMetrics.winDPIStripCornerRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesktopContextMetrics.winDPIStripCornerRadius, style: .continuous)
+                .strokeBorder(
+                    Color.primary.opacity(DesktopContextMetrics.winDPIStripBorderOpacity),
+                    lineWidth: DesktopContextMetrics.hairlineWidth
+                )
+        )
     }
 
-    private var windowsEdgeIcon: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.20, green: 0.86, blue: 0.64),
-                            Color(red: 0.06, green: 0.52, blue: 0.90),
-                            Color(red: 0.05, green: 0.30, blue: 0.68),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            Image(systemName: "globe")
-                .font(.system(size: DesktopContextMetrics.winVectorSymbolSize, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.92))
-        }
-        .frame(width: DesktopContextMetrics.winTaskbarIconSize, height: DesktopContextMetrics.winTaskbarIconSize)
-    }
+    private func dpiScaleBadge(_ scale: WindowsDPIScale) -> some View {
+        let isSelected = viewModel.windowsDPIScale == scale
+        let accent: Color = isDarkWallpaper ? DesktopContextMetrics.winAccentDark : DesktopContextMetrics.winAccentLight
 
-    private var windowsTerminalIcon: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: DesktopContextMetrics.winVectorBadgeRadius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.22, green: 0.24, blue: 0.28),
-                            Color(red: 0.10, green: 0.11, blue: 0.14),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+        return HStack(spacing: StudioMetrics.spaceSM) {
+            ZStack {
+                RoundedRectangle(cornerRadius: DesktopContextMetrics.winDPIBadgeRadius, style: .continuous)
+                    .fill(
+                        isDarkWallpaper
+                            ? DesktopContextMetrics.winMicaDarkSurface
+                            : DesktopContextMetrics.winMicaLightSurface
                     )
-                )
-            Text(">_")
-                .font(.system(size: DesktopContextMetrics.winTerminalFontSize, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white)
-        }
-        .frame(width: DesktopContextMetrics.winTaskbarIconSize, height: DesktopContextMetrics.winTaskbarIconSize)
-    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DesktopContextMetrics.winDPIBadgeRadius, style: .continuous)
+                            .strokeBorder(
+                                isSelected
+                                    ? accent.opacity(DesktopContextMetrics.winDPIActiveBorderOpacity)
+                                    : Color.primary.opacity(DesktopContextMetrics.winDPIStripBorderOpacity),
+                                lineWidth: isSelected ? DesktopContextMetrics.viewportBorderWidth : DesktopContextMetrics.hairlineWidth
+                            )
+                    )
 
-    private var windowsSettingsIcon: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.62, green: 0.68, blue: 0.76),
-                            Color(red: 0.36, green: 0.42, blue: 0.50),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            Image(systemName: "gearshape.fill")
-                .font(.system(size: DesktopContextMetrics.winVectorSymbolSize, weight: .medium))
-                .foregroundStyle(.white)
+                liveUserTaskbarIcon(size: scale.taskbarIconPoints)
+            }
+            .frame(
+                width: DesktopContextMetrics.winDPIBadgeSlotSize,
+                height: DesktopContextMetrics.winDPIBadgeSlotSize
+            )
+
+            VStack(alignment: .leading, spacing: DesktopContextMetrics.winTrayClockSpacing) {
+                Text(scale.displayName)
+                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                Text("\(Int(scale.taskbarIconPoints)) px")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
         }
-        .frame(width: DesktopContextMetrics.winTaskbarIconSize, height: DesktopContextMetrics.winTaskbarIconSize)
+        .padding(.horizontal, StudioMetrics.spaceSM)
+        .padding(.vertical, StudioMetrics.spaceXS)
+        .background(
+            isSelected ? accent.opacity(DesktopContextMetrics.winDPIActiveAccentOpacity) : .clear,
+            in: RoundedRectangle(cornerRadius: DesktopContextMetrics.winDPIBadgeRadius, style: .continuous)
+        )
     }
 }

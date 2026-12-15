@@ -1,34 +1,60 @@
 import FaberCore
 import SwiftUI
 
-/// Authentic macOS desktop context preview:
-/// - Light & Dark multi-stop aurora/mesh wallpaper switcher
-/// - Top Menu Bar with Apple logo, `Finder  File  Edit  View`, live `18×18pt` Menu Bar Tray icon, Wi-Fi, Battery, Control Center, and Clock
-/// - Bottom Liquid Glass Dock with real `NSWorkspace` Finder, Safari, Terminal, Notes, and System Settings icons
+/// Designer-grade macOS 26/27 desktop context preview:
+/// - Bundled `macos-tahoe-light/dark.jpg` photographic wallpapers + optional live `NSWorkspace` Desktop wallpaper
+/// - Translucent `26pt` Menu Bar with active app name, standard menus, live `18×18pt` Tray icon, and status cluster
+/// - Floating macOS 26/27 Liquid Glass Dock with `0.75pt` top-specular inner rim, subtle hover lift,
+///   and real `NSWorkspace` neighbor icons (`Finder`, `Safari`, `Messages`, `Notes`, `Terminal` | `System Settings`)
 ///   side-by-side with the user's live app icon at exact 1:1 `52×52pt` scale.
 struct MacOSContextView: View {
     @Bindable var viewModel: StudioViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var liveDesktopWallpaper: CGImage?
+    @State private var hoveredTileID: String?
+
     private let iconProvider = SystemIconProvider.shared
+    private let wallpaperProvider = WallpaperProvider.shared
+
+    private var isDarkChrome: Bool {
+        viewModel.macWallpaperMode != .light
+    }
+
+    private var activeAppName: String {
+        let trimmed = viewModel.project.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Faber" : trimmed
+    }
+
+    private var wallpaperCaption: String {
+        switch viewModel.macWallpaperMode {
+        case .light: return "Tahoe Light"
+        case .dark: return "Tahoe Dark"
+        case .desktop: return "Live Desktop"
+        }
+    }
 
     var body: some View {
         VStack(spacing: StudioMetrics.spaceLG) {
             Spacer(minLength: 0)
 
-            controlsBar
-
             desktopViewport
                 .frame(
-                    maxWidth: StudioMetrics.contextViewportMaxWidth,
-                    minHeight: StudioMetrics.contextViewportHeight,
-                    maxHeight: StudioMetrics.contextViewportHeight
+                    maxWidth: DesktopContextMetrics.desktopViewportMaxWidth,
+                    minHeight: DesktopContextMetrics.desktopViewportHeight,
+                    maxHeight: DesktopContextMetrics.desktopViewportHeight
                 )
                 .clipShape(RoundedRectangle(cornerRadius: DesktopContextMetrics.viewportCornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: DesktopContextMetrics.viewportCornerRadius, style: .continuous)
                         .strokeBorder(
-                            Color(nsColor: .separatorColor).opacity(0.45),
+                            Color(nsColor: .separatorColor).opacity(DesktopContextMetrics.viewportBorderOpacity),
                             lineWidth: DesktopContextMetrics.viewportBorderWidth
                         )
+                )
+                .shadow(
+                    color: Color.black.opacity(DesktopContextMetrics.viewportShadowOpacity),
+                    radius: DesktopContextMetrics.viewportShadowRadius,
+                    y: DesktopContextMetrics.viewportShadowOffsetY
                 )
 
             captionFooter
@@ -40,27 +66,13 @@ struct MacOSContextView: View {
         .onAppear {
             iconProvider.preloadAll()
         }
-    }
-
-    // MARK: - Controls & Caption
-
-    private var controlsBar: some View {
-        HStack(spacing: StudioMetrics.spaceMD) {
-            Text("macOS Desktop")
-                .font(.headline)
-
-            Spacer(minLength: 0)
-
-            Picker("Wallpaper", selection: $viewModel.dockWallpaperDark) {
-                Text("Light").tag(false)
-                Text("Dark").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: DesktopContextMetrics.controlsPickerWidth)
+        .task(id: viewModel.macWallpaperMode) {
+            guard viewModel.macWallpaperMode == .desktop else { return }
+            liveDesktopWallpaper = await wallpaperProvider.loadLiveDesktopWallpaper()
         }
-        .frame(maxWidth: StudioMetrics.contextViewportMaxWidth)
     }
+
+    // MARK: - Caption Footer
 
     private var captionFooter: some View {
         HStack(spacing: StudioMetrics.spaceMD) {
@@ -85,6 +97,14 @@ struct MacOSContextView: View {
                 .font(.caption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+
+            Text("•")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+
+            Text(wallpaperCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -92,7 +112,7 @@ struct MacOSContextView: View {
 
     private var desktopViewport: some View {
         ZStack {
-            macOSWallpaper(isDark: viewModel.dockWallpaperDark)
+            macOSWallpaper
 
             VStack(spacing: 0) {
                 topMenuBar
@@ -103,116 +123,80 @@ struct MacOSContextView: View {
         }
     }
 
-    private func macOSWallpaper(isDark: Bool) -> some View {
-        ZStack {
-            LinearGradient(
-                colors: isDark
-                    ? [
-                        Color(red: 0.05, green: 0.07, blue: 0.16),
-                        Color(red: 0.09, green: 0.14, blue: 0.28),
-                        Color(red: 0.13, green: 0.24, blue: 0.36),
-                        Color(red: 0.06, green: 0.10, blue: 0.18),
-                    ]
-                    : [
-                        Color(red: 0.56, green: 0.78, blue: 0.96),
-                        Color(red: 0.73, green: 0.87, blue: 0.97),
-                        Color(red: 0.94, green: 0.86, blue: 0.78),
-                        Color(red: 0.64, green: 0.79, blue: 0.88),
-                    ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: isDark
-                            ? [Color(red: 0.18, green: 0.64, blue: 0.72).opacity(0.65), .clear]
-                            : [Color(red: 0.98, green: 0.76, blue: 0.52).opacity(0.75), .clear],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: DesktopContextMetrics.wallpaperOrbLarge * 0.5
-                    )
-                )
-                .frame(width: DesktopContextMetrics.wallpaperOrbLarge, height: DesktopContextMetrics.wallpaperOrbLarge)
-                .offset(x: -DesktopContextMetrics.wallpaperOffsetMid, y: -DesktopContextMetrics.wallpaperOffsetVertical)
-                .blur(radius: DesktopContextMetrics.wallpaperBlurLarge)
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: isDark
-                            ? [Color(red: 0.54, green: 0.24, blue: 0.74).opacity(0.55), .clear]
-                            : [Color(red: 0.32, green: 0.64, blue: 0.96).opacity(0.58), .clear],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: DesktopContextMetrics.wallpaperOrbMedium * 0.5
-                    )
-                )
-                .frame(width: DesktopContextMetrics.wallpaperOrbMedium, height: DesktopContextMetrics.wallpaperOrbMedium)
-                .offset(x: DesktopContextMetrics.wallpaperOffsetFar, y: -DesktopContextMetrics.wallpaperOffsetVertical * 0.5)
-                .blur(radius: DesktopContextMetrics.wallpaperBlurLarge)
-
-            Ellipse()
-                .fill(
-                    LinearGradient(
-                        colors: isDark
-                            ? [
-                                Color(red: 0.90, green: 0.36, blue: 0.52).opacity(0.32),
-                                Color(red: 0.12, green: 0.44, blue: 0.62).opacity(0.42),
-                            ]
-                            : [
-                                Color(red: 0.28, green: 0.56, blue: 0.76).opacity(0.40),
-                                Color(red: 0.96, green: 0.80, blue: 0.68).opacity(0.45),
-                            ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(maxWidth: StudioMetrics.contextViewportMaxWidth)
-                .frame(height: DesktopContextMetrics.wallpaperOrbSmall)
-                .offset(y: DesktopContextMetrics.wallpaperOffsetMid)
-                .blur(radius: DesktopContextMetrics.wallpaperBlurMedium)
+    private var resolvedWallpaperImage: CGImage? {
+        switch viewModel.macWallpaperMode {
+        case .light:
+            return wallpaperProvider.image(for: .macOSLight)
+        case .dark:
+            return wallpaperProvider.image(for: .macOSDark)
+        case .desktop:
+            return liveDesktopWallpaper ?? wallpaperProvider.image(for: .macOSDark)
         }
     }
 
-    // MARK: - Top Menu Bar
+    private var macOSWallpaper: some View {
+        GeometryReader { proxy in
+            if let cgImage = resolvedWallpaperImage {
+                Image(decorative: cgImage, scale: 1.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+            } else {
+                Rectangle()
+                    .fill(isDarkChrome ? Color.black : Color(nsColor: .windowBackgroundColor))
+            }
+        }
+    }
+
+    // MARK: - Translucent 26pt Menu Bar
 
     private var topMenuBar: some View {
-        let isDark = viewModel.dockWallpaperDark
-        let inkColor: Color = isDark ? .white : Color.black.opacity(0.88)
+        let inkColor: Color = isDarkChrome
+            ? .white
+            : Color.black.opacity(DesktopContextMetrics.macMenuBarInkLightOpacity)
 
         return HStack(spacing: DesktopContextMetrics.macMenuBarItemSpacing) {
             Image(systemName: "apple.logo")
                 .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .semibold))
                 .foregroundStyle(inkColor)
 
-            Text("Finder")
+            Text(activeAppName)
                 .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .semibold))
                 .foregroundStyle(inkColor)
+                .lineLimit(1)
 
             Text("File")
                 .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
-                .foregroundStyle(inkColor.opacity(0.92))
+                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
 
             Text("Edit")
                 .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
-                .foregroundStyle(inkColor.opacity(0.92))
+                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
 
             Text("View")
                 .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
-                .foregroundStyle(inkColor.opacity(0.92))
+                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
+
+            Text("Window")
+                .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
+                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
+
+            Text("Help")
+                .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .regular))
+                .foregroundStyle(inkColor.opacity(DesktopContextMetrics.macMenuBarItemSecondaryOpacity))
 
             Spacer(minLength: 0)
 
             HStack(spacing: DesktopContextMetrics.macMenuBarStatusSpacing) {
-                menuBarTrayIcon(isDark: isDark)
+                menuBarTrayIcon
 
                 Image(systemName: "wifi")
                     .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .medium))
                     .foregroundStyle(inkColor)
 
-                Image(systemName: "battery.100percent")
+                Image(systemName: "magnifyingglass")
                     .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .medium))
                     .foregroundStyle(inkColor)
 
@@ -220,7 +204,11 @@ struct MacOSContextView: View {
                     .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .medium))
                     .foregroundStyle(inkColor)
 
-                Text("Tue 9:41 AM")
+                Image(systemName: "battery.100percent")
+                    .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .medium))
+                    .foregroundStyle(inkColor)
+
+                Text("Tue Dec 15  9:41 AM")
                     .font(.system(size: DesktopContextMetrics.macMenuBarFontSize, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(inkColor)
@@ -228,17 +216,30 @@ struct MacOSContextView: View {
         }
         .padding(.horizontal, DesktopContextMetrics.macMenuBarHorizontalPadding)
         .frame(height: DesktopContextMetrics.macMenuBarHeight)
-        .background(isDark ? Color.black.opacity(0.32) : Color.white.opacity(0.55))
+        .background(
+            isDarkChrome
+                ? Color.black.opacity(DesktopContextMetrics.macMenuBarDarkTintOpacity)
+                : Color.white.opacity(DesktopContextMetrics.macMenuBarLightTintOpacity)
+        )
         .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(
+                    isDarkChrome
+                        ? Color.white.opacity(DesktopContextMetrics.macMenuBarHairlineDarkOpacity)
+                        : Color.black.opacity(DesktopContextMetrics.macMenuBarHairlineLightOpacity)
+                )
+                .frame(height: DesktopContextMetrics.hairlineWidth)
+        }
     }
 
     @ViewBuilder
-    private func menuBarTrayIcon(isDark: Bool) -> some View {
+    private var menuBarTrayIcon: some View {
         let trayImage: CGImage? = {
             if viewModel.project.trayIcon.renderingMode == .fullColor {
-                return viewModel.trayPreviewColor ?? (isDark ? viewModel.trayPreviewDark : viewModel.trayPreviewLight)
+                return viewModel.trayPreviewColor ?? (isDarkChrome ? viewModel.trayPreviewDark : viewModel.trayPreviewLight)
             }
-            return isDark ? viewModel.trayPreviewDark : viewModel.trayPreviewLight
+            return isDarkChrome ? viewModel.trayPreviewDark : viewModel.trayPreviewLight
         }()
 
         if let trayImage {
@@ -251,7 +252,7 @@ struct MacOSContextView: View {
         } else {
             Image(systemName: "app.dashed")
                 .font(.system(size: DesktopContextMetrics.macMenuBarSymbolSize, weight: .medium))
-                .foregroundStyle(isDark ? Color.white : Color.black)
+                .foregroundStyle(isDarkChrome ? Color.white : Color.black)
                 .frame(width: StudioMetrics.trayPreview18Size, height: StudioMetrics.trayPreview18Size)
         }
     }
@@ -259,14 +260,19 @@ struct MacOSContextView: View {
     // MARK: - Bottom Liquid Glass Dock
 
     private var bottomDock: some View {
+        let dockShape = RoundedRectangle(cornerRadius: DesktopContextMetrics.macDockCornerRadius, style: .continuous)
         let dockContent = HStack(alignment: .center, spacing: StudioMetrics.dockIconSpacing) {
             systemDockTile(.finder, isActive: true)
             systemDockTile(.safari, isActive: false)
-            systemDockTile(.terminal, isActive: false)
+            systemDockTile(.messages, isActive: false)
+            systemDockTile(.notes, isActive: false)
 
             liveUserDockTile
 
-            systemDockTile(.notes, isActive: false)
+            systemDockTile(.terminal, isActive: false)
+
+            dockDivider
+
             systemDockTile(.systemSettings, isActive: false)
         }
         .padding(.horizontal, StudioMetrics.dockTrayHorizontalPadding)
@@ -275,31 +281,56 @@ struct MacOSContextView: View {
         return Group {
             if #available(macOS 26, *) {
                 dockContent
-                    .glassEffect(
-                        .regular,
-                        in: RoundedRectangle(cornerRadius: StudioMetrics.radiusDockTray, style: .continuous)
-                    )
+                    .glassEffect(.regular, in: dockShape)
             } else {
                 dockContent
-                    .background(
-                        .ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: StudioMetrics.radiusDockTray, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: StudioMetrics.radiusDockTray, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
-                    )
+                    .background(.ultraThinMaterial, in: dockShape)
             }
         }
+        .overlay {
+            dockShape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(DesktopContextMetrics.macDockSpecularTopOpacity),
+                            Color.white.opacity(DesktopContextMetrics.macDockSpecularBottomOpacity),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: DesktopContextMetrics.specularRimWidth
+                )
+        }
         .shadow(
-            color: Color.black.opacity(viewModel.dockWallpaperDark ? 0.36 : 0.18),
+            color: Color.black.opacity(
+                isDarkChrome
+                    ? DesktopContextMetrics.macDockShadowDarkOpacity
+                    : DesktopContextMetrics.macDockShadowLightOpacity
+            ),
             radius: DesktopContextMetrics.macDockShadowRadius,
             y: DesktopContextMetrics.macDockShadowOffsetY
         )
     }
 
+    private var dockDivider: some View {
+        Rectangle()
+            .fill(
+                isDarkChrome
+                    ? Color.white.opacity(DesktopContextMetrics.macDockSeparatorDarkOpacity)
+                    : Color.black.opacity(DesktopContextMetrics.macDockSeparatorLightOpacity)
+            )
+            .frame(
+                width: DesktopContextMetrics.macDockSeparatorWidth,
+                height: DesktopContextMetrics.macDockSeparatorHeight
+            )
+            .padding(.horizontal, DesktopContextMetrics.macDockSeparatorHorizontalPadding)
+    }
+
     private func systemDockTile(_ app: SystemAppIcon, isActive: Bool) -> some View {
-        VStack(spacing: DesktopContextMetrics.macDockDotSpacing) {
+        let tileID = app.id
+        let isHovered = hoveredTileID == tileID
+
+        return VStack(spacing: DesktopContextMetrics.macDockDotSpacing) {
             if let cgImage = iconProvider.icon(for: app) {
                 Image(decorative: cgImage, scale: 1.0)
                     .resizable()
@@ -314,11 +345,22 @@ struct MacOSContextView: View {
 
             dockRunningDot(isActive: isActive)
         }
+        .scaleEffect(isHovered && !reduceMotion ? DesktopContextMetrics.macDockHoverScale : 1.0, anchor: .bottom)
+        .animation(
+            reduceMotion ? nil : .spring(duration: DesktopContextMetrics.macDockHoverDuration),
+            value: isHovered
+        )
+        .onHover { hovering in
+            hoveredTileID = hovering ? tileID : (hoveredTileID == tileID ? nil : hoveredTileID)
+        }
         .help(app.displayName)
     }
 
     private var liveUserDockTile: some View {
-        VStack(spacing: DesktopContextMetrics.macDockDotSpacing) {
+        let tileID = "faber.live.user.icon"
+        let isHovered = hoveredTileID == tileID
+
+        return VStack(spacing: DesktopContextMetrics.macDockDotSpacing) {
             if let cgImage = viewModel.previewImage {
                 Image(decorative: cgImage, scale: 1.0)
                     .resizable()
@@ -333,12 +375,24 @@ struct MacOSContextView: View {
 
             dockRunningDot(isActive: true)
         }
-        .help("\(viewModel.project.name) (Live 52×52 pt)")
+        .scaleEffect(isHovered && !reduceMotion ? DesktopContextMetrics.macDockHoverScale : 1.0, anchor: .bottom)
+        .animation(
+            reduceMotion ? nil : .spring(duration: DesktopContextMetrics.macDockHoverDuration),
+            value: isHovered
+        )
+        .onHover { hovering in
+            hoveredTileID = hovering ? tileID : (hoveredTileID == tileID ? nil : hoveredTileID)
+        }
+        .help("\(activeAppName) (Live 52×52 pt)")
     }
 
     private func dockRunningDot(isActive: Bool) -> some View {
         Circle()
-            .fill(viewModel.dockWallpaperDark ? Color.white.opacity(0.88) : Color.black.opacity(0.75))
+            .fill(
+                isDarkChrome
+                    ? Color.white.opacity(DesktopContextMetrics.macDockRunningDotDarkOpacity)
+                    : Color.black.opacity(DesktopContextMetrics.macDockRunningDotLightOpacity)
+            )
             .frame(width: StudioMetrics.dockDotSize, height: StudioMetrics.dockDotSize)
             .opacity(isActive ? 1 : 0)
     }
