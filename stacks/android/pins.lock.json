@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "android",
+  "lockedAt": "2026-04-15T00:00:00Z",
+  "sdkVersion": "36",
+  "compilerPin": "kotlin-2.1",
+  "runtimePins": {
+    "compose-bom": "2025.10.00",
+    "material3": "1.4.0",
+    "window": "1.4.0"
+  },
+  "specDigestSHA256": "f8f972f181495248ef543b50ce664e42979e53e21281d7787c3bd26b8841f4ae"
+}

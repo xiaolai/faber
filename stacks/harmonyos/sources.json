@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "harmonyos",
+  "authoritativeSources": [
+    {
+      "id": "harmonyos-ux",
+      "title": "HarmonyOS NEXT Design System (API 12+)",
+      "kind": "hig",
+      "reference": "https://developer.huawei.com/consumer/cn/design/",
+      "harvestMethod": "sdk-dts-parse"
+    },
+    {
+      "id": "harmonyos-layered-icon",
+      "title": "HarmonyOS NEXT Layered App Icon Spec (1024x1024)",
+      "kind": "sdk-schema",
+      "reference": "layered_image.json (foreground + background)",
+      "harvestMethod": "sdk-dts-parse"
+    }
+  ]
+}

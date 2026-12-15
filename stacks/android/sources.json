@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "android",
+  "authoritativeSources": [
+    {
+      "id": "m3-expressive",
+      "title": "Material Design 3 Expressive Guidelines",
+      "kind": "hig",
+      "reference": "https://m3.material.io/",
+      "harvestMethod": "maven-metadata"
+    },
+    {
+      "id": "android-adaptive-icons",
+      "title": "Android Adaptive Icons Specification (108dp/72dp/66dp)",
+      "kind": "sdk-schema",
+      "reference": "https://developer.android.com/develop/ui/views/launch/icon_design_adaptive",
+      "harvestMethod": "sdk-probe"
+    },
+    {
+      "id": "androidx-window",
+      "title": "AndroidX WindowManager FoldingFeature API",
+      "kind": "sdk-interface",
+      "reference": "androidx.window:window:1.4.0",
+      "harvestMethod": "maven-metadata"
+    }
+  ]
+}

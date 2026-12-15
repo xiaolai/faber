@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "ios",
+  "lockedAt": "2026-04-15T00:00:00Z",
+  "sdkVersion": "26.0",
+  "compilerPin": "swift-6.2",
+  "runtimePins": {
+    "swiftui": "iOS-26.0",
+    "simctl": "xcode-26"
+  },
+  "specDigestSHA256": "6cd88821cf2d303e1e11e8706448adfaf0c3336df3bf86f7122460a2b433edf2"
+}

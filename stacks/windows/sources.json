@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "windows",
+  "authoritativeSources": [
+    {
+      "id": "fluent-2-windows",
+      "title": "Windows 11 Fluent Design 2 Guidelines",
+      "kind": "hig",
+      "reference": "https://learn.microsoft.com/windows/apps/design/",
+      "harvestMethod": "nuget-metadata"
+    },
+    {
+      "id": "msix-icon-spec",
+      "title": "Windows App Icon Plated & Unplated MSIX Specification",
+      "kind": "sdk-schema",
+      "reference": "https://learn.microsoft.com/windows/apps/design/style/iconography/app-icon-construction",
+      "harvestMethod": "nuget-metadata"
+    }
+  ]
+}

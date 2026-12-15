@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "harmonyos",
+  "lockedAt": "2026-04-15T00:00:00Z",
+  "sdkVersion": "api-12",
+  "compilerPin": "arkts-5.0",
+  "runtimePins": {
+    "arkui": "api-12",
+    "sys-resources": "$r('sys.*')"
+  },
+  "specDigestSHA256": "614687a02447b91f4b1efb840855ee2fcf1227d67f7daad19258fc432393158b"
+}

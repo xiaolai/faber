@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "ios",
+  "displayName": "iOS / iPadOS",
+  "designSystem": "iOS / iPadOS 26/27 Liquid Glass (SwiftUI)",
+  "sdkBaseline": "iOS 26.0 / Xcode 26",
+  "tokenEcosystem": "swift",
+  "tokenFileName": "DS.swift",
+  "supportedArchetypes": [
+    "studio.three-pane",
+    "list-detail",
+    "settings.grouped"
+  ],
+  "unsupportedArchetypes": [
+    "utility.menu-bar"
+  ],
+  "captureDriver": "stacks/ios/capture.py",
+  "runnerRequirements": [
+    "macos-arm64",
+    "xcode-26",
+    "simctl",
+    "xcuitest"
+  ],
+  "conformanceProfiles": [
+    "apple-hig-26",
+    "pure-swiftui",
+    "wcag-2.2-aa",
+    "apca-lc",
+    "cjk-leading",
+    "adaptive-size-classes"
+  ]
+}
