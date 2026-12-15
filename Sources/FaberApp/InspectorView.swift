@@ -15,7 +15,7 @@ struct InspectorView: View {
                     materialSection
                     trayInspectorSection
                 }
-                .padding(.top, StudioMetrics.trafficLightClearance)
+                .padding(.top, StudioMetrics.inspectorTopPadding)
                 .padding(.horizontal, StudioMetrics.spaceLG)
                 .padding(.bottom, StudioMetrics.spaceLG)
             }
@@ -238,7 +238,7 @@ struct InspectorView: View {
     private var trayInspectorSection: some View {
         let traySpec = viewModel.project.trayIcon
         return VStack(alignment: .leading, spacing: StudioMetrics.spaceMD) {
-            sectionHeader("Tray / Menu Bar")
+            sectionHeader("Tray Tuning")
 
             HStack(spacing: StudioMetrics.spaceSM) {
                 inspectorTraySwatch(
@@ -321,7 +321,7 @@ struct InspectorView: View {
             }
             .frame(width: StudioMetrics.trayLoupeSize, height: StudioMetrics.trayLoupeSize)
             .background(
-                isDark ? Color.black.opacity(0.84) : Color(nsColor: .textBackgroundColor),
+                isDark ? Color.black.opacity(StudioMetrics.stageSwatchDarkOpacity) : Color(nsColor: .textBackgroundColor),
                 in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
             )
             .overlay(

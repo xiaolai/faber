@@ -84,14 +84,17 @@ struct StudioWorkspaceView: View {
         .background(Color(nsColor: .textBackgroundColor))
         .ignoresSafeArea(.container, edges: .top)
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Color.clear
-                    .frame(width: 1, height: 1)
-                    .accessibilityHidden(true)
+            ToolbarItem(placement: .principal) {
+                Picker("Platform Context", selection: $viewModel.contextMode) {
+                    ForEach(ContextMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.regular)
             }
-            .sharedBackgroundVisibility(.hidden)
         }
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .fileImporter(
             isPresented: $viewModel.isImportingForeground,
             allowedContentTypes: [.image],

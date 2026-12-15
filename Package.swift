@@ -24,7 +24,10 @@ let package = Package(
         .executableTarget(
             name: "FaberApp",
             dependencies: ["FaberCore"],
-            path: "Sources/FaberApp"
+            path: "Sources/FaberApp",
+            resources: [
+                .process("Resources"),
+            ]
         ),
         .testTarget(
             name: "FaberCoreTests",

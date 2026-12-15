@@ -2,8 +2,8 @@ import FaberCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Left column of the permanent full-height 3-column Studio dashboard:
-/// Appearance switcher, Background Presets + Texture Sampler, and Foreground Layers stack.
+/// Left column of the permanent full-height 3-column Studio dashboard — Assets ONLY:
+/// Background Presets + Texture Sampler, Foreground Layers stack, and Tray Source selector.
 struct SidebarView: View {
     @Bindable var viewModel: StudioViewModel
     @State private var isDropTargeted = false
@@ -11,10 +11,9 @@ struct SidebarView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: StudioMetrics.sectionSpacing) {
-                appearanceSection
                 backgroundSection
                 foregroundLayersSection
-                trayMenuBarSection
+                traySourceSection
             }
             .padding(.top, StudioMetrics.trafficLightClearance)
             .padding(.horizontal, StudioMetrics.spaceLG)
@@ -33,24 +32,6 @@ struct SidebarView: View {
             .font(.caption.weight(.semibold))
             .textCase(.uppercase)
             .foregroundStyle(.secondary)
-    }
-
-    // MARK: - Appearance Switcher
-
-    private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
-            sectionHeader("Appearance")
-
-            Picker("Appearance", selection: $viewModel.selectedAppearance) {
-                ForEach(IconAppearance.allCases, id: \.self) { appearance in
-                    Text(appearance.displayName)
-                        .tag(appearance)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-        }
     }
 
     // MARK: - Background Presets & Texture Sampler
@@ -80,7 +61,7 @@ struct SidebarView: View {
                         .padding(.vertical, StudioMetrics.spaceXS)
                         .padding(.horizontal, StudioMetrics.spaceXS)
                         .background(
-                            selected ? Color.accentColor.opacity(0.10) : Color.clear,
+                            selected ? Color.accentColor.opacity(StudioMetrics.stagePresetSelectionOpacity) : Color.clear,
                             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
                         )
                         .contentShape(Rectangle())
@@ -168,32 +149,26 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: - Tray / Menu Bar Source
+    // MARK: - Tray Source (Zero Thumbnail Previews — Live Previews Live in Right Inspector)
 
-    private var trayMenuBarSection: some View {
+    private var traySourceSection: some View {
         VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
-            sectionHeader("Tray / Menu Bar")
+            sectionHeader("Tray Source")
 
             HStack(spacing: StudioMetrics.spaceSM) {
-                trayPreviewPill(image: viewModel.trayPreviewLight, isDark: false)
-                trayPreviewPill(image: viewModel.trayPreviewDark, isDark: true)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(isCustomTraySource ? (viewModel.customTrayAssetName ?? "Custom Glyph") : "Auto Foreground")
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                    Text("18 pt • 22 px")
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
+                Image(systemName: "menubar.rectangle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Text(isCustomTraySource ? (viewModel.customTrayAssetName ?? "Custom Glyph") : "Auto from Foreground")
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
             }
 
             HStack(spacing: StudioMetrics.spaceSM) {
                 Button {
                     viewModel.isImportingCustomTray = true
                 } label: {
-                    Label("Custom Glyph…", systemImage: "menubar.rectangle")
+                    Label("Custom Glyph…", systemImage: "square.and.arrow.down")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -214,31 +189,6 @@ struct SidebarView: View {
             return true
         }
         return false
-    }
-
-    private func trayPreviewPill(image: CGImage?, isDark: Bool) -> some View {
-        Group {
-            if let image {
-                Image(decorative: image, scale: 1.0)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: StudioMetrics.trayPreview18Size, height: StudioMetrics.trayPreview18Size)
-            } else {
-                Image(systemName: "menubar.rectangle")
-                    .font(.caption)
-                    .foregroundStyle(isDark ? Color.white : Color.primary)
-            }
-        }
-        .frame(width: StudioMetrics.trayPillWidth, height: StudioMetrics.trayPillHeight)
-        .background(
-            isDark ? Color.black.opacity(0.84) : Color(nsColor: .textBackgroundColor),
-            in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
-                .strokeBorder(.separator, lineWidth: 0.5)
-        )
     }
 
     private func layerRow(_ layer: ForegroundLayer) -> some View {
@@ -270,7 +220,7 @@ struct SidebarView: View {
             }
             .frame(width: StudioMetrics.layerThumbSize, height: StudioMetrics.layerThumbSize)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM))
-            .opacity(isVisible ? 1.0 : 0.4)
+            .opacity(isVisible ? 1.0 : StudioMetrics.stageHiddenLayerOpacity)
 
             VStack(alignment: .leading, spacing: 0) {
                 Text(layer.name)
@@ -300,7 +250,7 @@ struct SidebarView: View {
         .padding(.horizontal, StudioMetrics.spaceXS)
         .background(
             isSelected
-                ? Color.accentColor.opacity(0.12)
+                ? Color.accentColor.opacity(StudioMetrics.stageSelectionFillOpacity)
                 : Color.clear,
             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
         )
