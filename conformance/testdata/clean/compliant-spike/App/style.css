@@ -1,0 +1,10 @@
+.workspace {
+  padding: var(--ds-space-md);
+  gap: var(--ds-space-md);
+  background: var(--surface-bg);
+}
+
+input:focus {
+  border-color: var(--border-field);
+  box-shadow: var(--elevation-focus);
+}

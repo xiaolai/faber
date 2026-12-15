@@ -1,0 +1,11 @@
+{
+  "bundleId": "com.lixiaolai.faber.macOS",
+  "windowTitle": "Faber Studio",
+  "states": {
+    "multi_view": "a.png",
+    "populated_scrolled": "b.png",
+    "interactive": "c.png",
+    "light_mode": "d.png",
+    "dark_mode": ""
+  }
+}

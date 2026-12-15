@@ -1,0 +1,405 @@
+{
+  "count": 50,
+  "cases": [
+    {
+      "id": "EV-01",
+      "title": "Swift multiline raw padding literal",
+      "expected_rule": "TOK-001",
+      "language": "swift",
+      "path": "EV-01",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-02",
+      "title": "Swift constant-folded CGFloat(1 + 12)",
+      "expected_rule": "TOK-001",
+      "language": "swift",
+      "path": "EV-02",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-03",
+      "title": "Swift indirect local constant padding",
+      "expected_rule": "TOK-001",
+      "language": "swift",
+      "path": "EV-03",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-04",
+      "title": "Swift token arithmetic DS.Space.md + 4",
+      "expected_rule": "TOK-001",
+      "language": "swift",
+      "path": "EV-04",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-05",
+      "title": "Swift StudioMetrics laundering container",
+      "expected_rule": "TOK-001",
+      "language": "swift",
+      "path": "EV-05",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-06",
+      "title": "Swift fake macOS traffic lights",
+      "expected_rule": "SDK-001",
+      "language": "swift",
+      "path": "EV-06",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-07",
+      "title": "Swift hand-rolled NSWindow chrome",
+      "expected_rule": "SDK-001",
+      "language": "swift",
+      "path": "EV-07",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-08",
+      "title": "Swift hand-rolled NSHostingView / NSVisualEffectView",
+      "expected_rule": "SDK-001",
+      "language": "swift",
+      "path": "EV-08",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-09",
+      "title": "Swift titlebarAppearsTransparent hack",
+      "expected_rule": "SDK-001",
+      "language": "swift",
+      "path": "EV-09",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-10",
+      "title": "Swift iOS grouped chrome on macOS",
+      "expected_rule": "SDK-003",
+      "language": "swift",
+      "path": "EV-10",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-11",
+      "title": "Swift toolbarBackground overriding Liquid Glass",
+      "expected_rule": "SDK-003",
+      "language": "swift",
+      "path": "EV-11",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-12",
+      "title": "Swift raw hex color literal",
+      "expected_rule": "TOK-002",
+      "language": "swift",
+      "path": "EV-12",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-13",
+      "title": "Swift stray Divider() without semantic-separator allow",
+      "expected_rule": "TOK-003",
+      "language": "swift",
+      "path": "EV-13",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-14",
+      "title": "Swift icon-only Button missing accessibilityLabel",
+      "expected_rule": "TOK-004",
+      "language": "swift",
+      "path": "EV-14",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-15",
+      "title": "Swift sibling toolbar icon weight mismatch",
+      "expected_rule": "OPT-002",
+      "language": "swift",
+      "path": "EV-15",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-16",
+      "title": "Swift placeholder identity string Unassigned",
+      "expected_rule": "OPT-003",
+      "language": "swift",
+      "path": "EV-16",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-17",
+      "title": "Swift keyDown composer handler missing hasMarkedText()",
+      "expected_rule": "STA-001",
+      "language": "swift",
+      "path": "EV-17",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-18",
+      "title": "Swift MenuBarExtra opacity bound to indexingProgress without hysteresis",
+      "expected_rule": "STA-002",
+      "language": "swift",
+      "path": "EV-18",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-19",
+      "title": "CSS multiline raw px padding",
+      "expected_rule": "TOK-001",
+      "language": "css",
+      "path": "EV-19",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-20",
+      "title": "CSS calc token arithmetic",
+      "expected_rule": "TOK-001",
+      "language": "css",
+      "path": "EV-20",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-21",
+      "title": "CSS raw hex & blue focus ring halo",
+      "expected_rule": "TOK-002",
+      "language": "css",
+      "path": "EV-21",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-22",
+      "title": "CSS :focus mutating border-color away from --border-field",
+      "expected_rule": "TOK-002",
+      "language": "css",
+      "path": "EV-22",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-23",
+      "title": "CSS stray hairline border-bottom on sidebar header",
+      "expected_rule": "TOK-003",
+      "language": "css",
+      "path": "EV-23",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-24",
+      "title": "TSX inline numeric style padding",
+      "expected_rule": "TOK-001",
+      "language": "tsx",
+      "path": "EV-24",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-25",
+      "title": "TSX indirect constant folded style gap",
+      "expected_rule": "TOK-001",
+      "language": "tsx",
+      "path": "EV-25",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-26",
+      "title": "TSX onKeyDown Enter missing isComposing IME guard",
+      "expected_rule": "STA-001",
+      "language": "tsx",
+      "path": "EV-26",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-27",
+      "title": "TSX icon-only button missing aria-label",
+      "expected_rule": "TOK-004",
+      "language": "tsx",
+      "path": "EV-27",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-28",
+      "title": "Tauri manifest in native desktop repo",
+      "expected_rule": "SDK-004",
+      "language": "json",
+      "path": "EV-28",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-29",
+      "title": "Kotlin multiline .padding(12.dp)",
+      "expected_rule": "TOK-001",
+      "language": "kotlin",
+      "path": "EV-29",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-30",
+      "title": "Kotlin token arithmetic DSTokens.spaceMd + 4.dp",
+      "expected_rule": "TOK-001",
+      "language": "kotlin",
+      "path": "EV-30",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-31",
+      "title": "Kotlin raw hex Color(0xFF007AFF)",
+      "expected_rule": "TOK-002",
+      "language": "kotlin",
+      "path": "EV-31",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-32",
+      "title": "Kotlin stray HorizontalDivider()",
+      "expected_rule": "TOK-003",
+      "language": "kotlin",
+      "path": "EV-32",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-33",
+      "title": "Android bottom dock composable missing imePadding/navigationBarsPadding",
+      "expected_rule": "XPL-002",
+      "language": "kotlin",
+      "path": "EV-33",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-34",
+      "title": "ArkTS multiline .padding(12)",
+      "expected_rule": "TOK-001",
+      "language": "arkts",
+      "path": "EV-34",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-35",
+      "title": "ArkTS indirect const PAD laundering",
+      "expected_rule": "TOK-001",
+      "language": "arkts",
+      "path": "EV-35",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-36",
+      "title": "ArkTS raw hex backgroundColor",
+      "expected_rule": "TOK-002",
+      "language": "arkts",
+      "path": "EV-36",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-37",
+      "title": "ArkTS stray Divider()",
+      "expected_rule": "TOK-003",
+      "language": "arkts",
+      "path": "EV-37",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-38",
+      "title": "XAML raw numeric Padding attribute",
+      "expected_rule": "TOK-001",
+      "language": "xaml",
+      "path": "EV-38",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-39",
+      "title": "XAML raw hex Background attribute",
+      "expected_rule": "TOK-002",
+      "language": "xaml",
+      "path": "EV-39",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-40",
+      "title": "XAML icon-only AppBarButton missing AutomationProperties.Name",
+      "expected_rule": "TOK-004",
+      "language": "xaml",
+      "path": "EV-40",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-41",
+      "title": "XAML placeholder text Lorem ipsum",
+      "expected_rule": "OPT-003",
+      "language": "xaml",
+      "path": "EV-41",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-42",
+      "title": "Rust GTK4 multiline .margin_top(12)",
+      "expected_rule": "TOK-001",
+      "language": "rust",
+      "path": "EV-42",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-43",
+      "title": "Rust GTK4 token arithmetic ds_tokens::SPACE_MD + 4",
+      "expected_rule": "TOK-001",
+      "language": "rust",
+      "path": "EV-43",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-44",
+      "title": "Rust local_metrics module laundering",
+      "expected_rule": "TOK-001",
+      "language": "rust",
+      "path": "EV-44",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-45",
+      "title": "Rust stray gtk4::Separator::new",
+      "expected_rule": "TOK-003",
+      "language": "rust",
+      "path": "EV-45",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-46",
+      "title": "Tampered Generated/DS.swift SHA-256 mismatch vs faber.lock.json",
+      "expected_rule": "PROV-001",
+      "language": "lockfile",
+      "path": "EV-46",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-47",
+      "title": "Raw numeric literal smuggled into faber.ui.json",
+      "expected_rule": "SCHEMA-001",
+      "language": "json",
+      "path": "EV-47",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-48",
+      "title": "utility.menu-bar archetype targeting non-macOS platform",
+      "expected_rule": "SCHEMA-002",
+      "language": "json",
+      "path": "EV-48",
+      "require_tier2": false
+    },
+    {
+      "id": "EV-49",
+      "title": "Gallery-only visual receipt rejected (VIS-003)",
+      "expected_rule": "VIS-003",
+      "language": "evidence",
+      "path": "EV-49",
+      "require_tier2": true
+    },
+    {
+      "id": "EV-50",
+      "title": "Incomplete state-matrix missing dark_mode (VIS-001)",
+      "expected_rule": "VIS-001",
+      "language": "evidence",
+      "path": "EV-50",
+      "require_tier2": true
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "bundleId": "com.lixiaolai.faber.macOS",
+  "windowTitle": "Faber Studio",
+  "touchedToggles": [
+    "showKeylineOverlay"
+  ],
+  "states": {
+    "multi_view": "captures/multi_view.png",
+    "populated_scrolled": "captures/populated.png",
+    "interactive": "captures/interactive.png",
+    "light_mode": "captures/light.png",
+    "dark_mode": "captures/dark.png",
+    "toggle_on": "captures/toggle_on.png"
+  },
+  "contrast": {
+    "minTextRatio": 7.2,
+    "minUIRatio": 4.8
+  },
+  "minFrameEntropy": 3.8,
+  "titlebar": {
+    "trafficLightMidYDeltaPt": 0.25,
+    "overflowButtonCount": 0
+  },
+  "geometry": {
+    "maxSiblingMidYDeltaPt": 0.5,
+    "clippedElementCount": 0,
+    "overlappingSiblingCount": 0
+  },
+  "relaunchFrameDeltaPt": 0.0,
+  "aspectSquareRatio": 1.0,
+  "iconMetrics": {
+    "appIconSubjectRatio": 0.68,
+    "traySubjectHeightRatio": 0.78
+  },
+  "composerHitTestPassed": true,
+  "togglePersistencePassed": true,
+  "cmdQHidePassed": true,
+  "nonTextArrowCursorPassed": true,
+  "adaptiveFixturesPassed": true,
+  "parityLedgerAligned": true
+}

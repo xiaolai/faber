@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1",
+  "archetype": "studio.three-pane",
+  "targets": [
+    "macos",
+    "web",
+    "android",
+    "harmonyos",
+    "windows",
+    "linux"
+  ],
+  "regions": {
+    "sidebar": "token.pane.sidebar",
+    "content": "token.pane.content",
+    "inspector": "token.pane.inspector"
+  }
+}
