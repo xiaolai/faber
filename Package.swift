@@ -66,6 +66,7 @@ let package = Package(
                 "FaberTokens",
                 "FaberUICompiler",
                 "FaberConformance",
+                "FaberRuntime",
             ],
             path: "Sources/FaberApp",
             resources: [
@@ -109,7 +110,7 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberAppTests",
-            dependencies: ["FaberApp", "FaberCore"],
+            dependencies: ["FaberApp", "FaberCore", "FaberRuntime"],
             path: "Tests/FaberAppTests"
         ),
     ]

@@ -10,6 +10,7 @@ struct FaberApp: App {
     @State private var viewModel = StudioViewModel()
     #if !FABER_APP_STORE
     @State private var workbenchViewModel = WorkbenchViewModel()
+    @State private var liveWallViewModel = LiveWallViewModel()
     #endif
 
     var body: some Scene {
@@ -23,7 +24,8 @@ struct FaberApp: App {
             #else
             FaberStudioRootView(
                 studioViewModel: viewModel,
-                workbenchViewModel: workbenchViewModel
+                workbenchViewModel: workbenchViewModel,
+                liveWallViewModel: liveWallViewModel
             )
             .frame(
                 minWidth: StudioMetrics.windowMinWidth,
@@ -91,6 +93,7 @@ struct FaberApp: App {
 struct FaberStudioRootView: View {
     @Bindable var studioViewModel: StudioViewModel
     @Bindable var workbenchViewModel: WorkbenchViewModel
+    @Bindable var liveWallViewModel: LiveWallViewModel
 
     var body: some View {
         Group {
@@ -103,6 +106,8 @@ struct FaberStudioRootView: View {
                 ShellSmithView(workbench: workbenchViewModel)
             case .auditMatrix:
                 AuditMatrixView(workbench: workbenchViewModel)
+            case .liveWall:
+                LiveWallView(viewModel: liveWallViewModel)
             }
         }
         .toolbar {

@@ -15,6 +15,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case tokenSmith
     case shellSmith
     case auditMatrix
+    case liveWall
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .tokenSmith: "Token Smith"
         case .shellSmith: "Shell Smith"
         case .auditMatrix: "Audit Matrix"
+        case .liveWall: "Live"
         }
     }
 
@@ -33,6 +35,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .tokenSmith: "paintpalette"
         case .shellSmith: "macwindow"
         case .auditMatrix: "checkmark.shield"
+        case .liveWall: "play.rectangle.on.rectangle"
         }
     }
 
@@ -42,6 +45,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .tokenSmith: "2"
         case .shellSmith: "3"
         case .auditMatrix: "4"
+        case .liveWall: "5"
         }
     }
 

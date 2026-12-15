@@ -1,0 +1,809 @@
+#if !FABER_APP_STORE
+import AppKit
+import FaberRuntime
+import SwiftUI
+import UniformTypeIdentifiers
+#if canImport(Virtualization)
+import Virtualization
+#endif
+
+/// Faber Studio Live Wall 3-column workspace (`#if !FABER_APP_STORE`):
+/// - Left column: Repo & Route Flow Map (Open Repo, Appearance, Fixture, Posture, Grouped Routes, Flows stepper)
+/// - Center stage: Cross-Platform Live Wall Matrix (`WKWebView`, `VZVirtualMachineView`, capture frames + Click-to-Pin Issue)
+/// - Right inspector: Live `faber live status` capability badges, active Route/Fixture JSON preview, and Export Pinned Issues.
+struct LiveWallView: View {
+    @Bindable var viewModel: LiveWallViewModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            routeFlowSidebar
+                .frame(width: LiveWallMetrics.sidebarWidth)
+                .frame(maxHeight: .infinity)
+
+            columnSeparator
+
+            liveWallStage
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+
+            columnSeparator
+
+            telemetryInspector
+                .frame(width: LiveWallMetrics.inspectorWidth)
+                .frame(maxHeight: .infinity)
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .ignoresSafeArea(.container, edges: .top)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .scrollEdgeEffectStyle(.none, for: .top)
+        .fileImporter(
+            isPresented: $viewModel.isShowingRepoImporter,
+            allowedContentTypes: [.folder, .json],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    let granted = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if granted { url.stopAccessingSecurityScopedResource() }
+                    }
+                    viewModel.loadRepository(at: url)
+                }
+            case .failure(let error):
+                viewModel.repoLoadError = error.localizedDescription
+            }
+        }
+        .task {
+            if viewModel.statusReport == nil {
+                viewModel.refreshCapabilities()
+            }
+        }
+    }
+
+    // MARK: - Left Column: Repo & Route Flow Map
+
+    private var routeFlowSidebar: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: LiveWallMetrics.sectionSpacing) {
+                repoHeaderSection
+                environmentControlsSection
+                groupedRoutesSection
+                flowsStepperSection
+            }
+            .padding(.top, LiveWallMetrics.topClearance)
+            .padding(.horizontal, LiveWallMetrics.spaceLG)
+            .padding(.bottom, LiveWallMetrics.spaceLG)
+        }
+        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.none, for: .bottom)
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private var repoHeaderSection: some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            sectionHeader("Repository")
+
+            HStack(spacing: LiveWallMetrics.spaceSM) {
+                VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
+                    Text(viewModel.repoDisplayName)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("\(viewModel.manifest.routes.count) routes · \(viewModel.manifest.flows.count) flows")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Open Repo") {
+                    viewModel.isShowingRepoImporter = true
+                }
+                .controlSize(.small)
+            }
+
+            if let error = viewModel.repoLoadError {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !viewModel.validationResult.valid {
+                Text("Route contract has \(viewModel.validationResult.errorCount) validation error(s).")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var environmentControlsSection: some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceMD) {
+            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
+                sectionHeader("Appearance")
+                Picker("Appearance", selection: $viewModel.appearance) {
+                    Text("Light").tag(LiveTheme.light)
+                    Text("Dark").tag(LiveTheme.dark)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+            }
+
+            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
+                sectionHeader("Fixture")
+                Picker("Fixture", selection: $viewModel.fixture) {
+                    ForEach(LiveWallFixtureOption.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+            }
+
+            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
+                sectionHeader("Foldable Posture")
+                Picker("Foldable Posture", selection: $viewModel.posture) {
+                    ForEach(LiveWallPostureOption.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private var groupedRoutesSection: some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            sectionHeader("Routes (\(viewModel.manifest.routes.count))")
+
+            ForEach(viewModel.groupedRoutes, id: \.group) { groupBucket in
+                VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
+                    Text(groupBucket.group)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+
+                    ForEach(groupBucket.routes) { route in
+                        let isSelected = viewModel.selectedRouteId == route.id
+                        Button {
+                            viewModel.selectRoute(route.id)
+                        } label: {
+                            HStack(spacing: LiveWallMetrics.spaceSM) {
+                                VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
+                                    Text(route.title)
+                                        .font(.caption.weight(isSelected ? .semibold : .regular))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(route.deepLink)
+                                        .font(.caption2)
+                                        .monospaced()
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Text("\(route.platforms.count)")
+                                    .font(.caption2)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, LiveWallMetrics.spaceXS)
+                            .padding(.horizontal, LiveWallMetrics.spaceSM)
+                            .background(
+                                isSelected ? Color.accentColor.opacity(LiveWallMetrics.selectionFillOpacity) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var flowsStepperSection: some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            sectionHeader("Flows (\(viewModel.manifest.flows.count))")
+
+            if viewModel.manifest.flows.isEmpty {
+                Text("No declarative flows defined in route manifest.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(viewModel.manifest.flows) { flow in
+                    let isSelected = viewModel.selectedFlowId == flow.id
+                    Button {
+                        viewModel.selectFlow(flow.id)
+                    } label: {
+                        HStack(spacing: LiveWallMetrics.spaceSM) {
+                            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                                .font(.caption)
+                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
+                                Text(flow.title)
+                                    .font(.caption.weight(isSelected ? .semibold : .regular))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text("\(flow.steps.count) step(s)")
+                                    .font(.caption2)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, LiveWallMetrics.spaceXS)
+                        .padding(.horizontal, LiveWallMetrics.spaceSM)
+                        .background(
+                            isSelected ? Color.accentColor.opacity(LiveWallMetrics.selectionFillOpacity) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if let step = viewModel.currentFlowStep, let flow = viewModel.selectedFlow {
+                    flowStepCard(flow: flow, step: step)
+                }
+            }
+        }
+    }
+
+    private func flowStepCard(flow: RouteFlow, step: RouteFlowStep) -> some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            HStack {
+                Text("Step \(viewModel.activeFlowStepIndex + 1)/\(flow.steps.count)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(viewModel.isShowingFlowAfterState ? "After" : "Before")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(viewModel.isShowingFlowAfterState ? Color.green : Color.accentColor)
+            }
+
+            HStack(spacing: LiveWallMetrics.spaceXS) {
+                flowPill(step.fromRoute, active: !viewModel.isShowingFlowAfterState)
+                Image(systemName: "arrow.right")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                flowPill(step.action.kind.rawValue, active: false)
+                Image(systemName: "arrow.right")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                flowPill(step.toRoute, active: viewModel.isShowingFlowAfterState)
+            }
+
+            if !step.assertions.isEmpty {
+                Text(step.assertions.joined(separator: " · "))
+                    .font(.caption2)
+                    .monospaced()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: LiveWallMetrics.spaceSM) {
+                Button {
+                    viewModel.stepFlowBackward()
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .controlSize(.small)
+                .disabled(!viewModel.canStepFlowBackward)
+
+                Spacer()
+
+                Button {
+                    viewModel.stepFlowForward()
+                } label: {
+                    Label("Next", systemImage: "chevron.right")
+                }
+                .controlSize(.small)
+                .disabled(!viewModel.canStepFlowForward)
+            }
+        }
+        .padding(LiveWallMetrics.spaceSM)
+        .background(
+            Color.primary.opacity(LiveWallMetrics.cardFillOpacity),
+            in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
+                .strokeBorder(Color.primary.opacity(LiveWallMetrics.cardBorderOpacity), lineWidth: 1)
+        }
+    }
+
+    private func flowPill(_ label: String, active: Bool) -> some View {
+        Text(label)
+            .font(.caption2)
+            .monospaced()
+            .lineLimit(1)
+            .padding(.horizontal, LiveWallMetrics.flowBadgePaddingH)
+            .padding(.vertical, LiveWallMetrics.flowBadgePaddingV)
+            .background(
+                active ? Color.accentColor.opacity(LiveWallMetrics.badgeFillOpacity) : Color.primary.opacity(LiveWallMetrics.codeBlockFillOpacity),
+                in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusXS)
+            )
+    }
+
+    // MARK: - Center Stage: Cross-Platform Live Wall Matrix
+
+    private var liveWallStage: some View {
+        VStack(spacing: 0) {
+            stageControlBar
+                .padding(.top, LiveWallMetrics.topClearance)
+                .padding(.horizontal, LiveWallMetrics.spaceLG)
+                .padding(.bottom, LiveWallMetrics.spaceMD)
+
+            ScrollView(.vertical, showsIndicators: true) {
+                let columns = [
+                    GridItem(
+                        .adaptive(minimum: LiveWallMetrics.gridMinCardWidth),
+                        spacing: LiveWallMetrics.gridSpacing
+                    ),
+                ]
+                LazyVGrid(columns: columns, spacing: LiveWallMetrics.gridSpacing) {
+                    ForEach(viewModel.orderedSelectedPlatforms) { platform in
+                        liveSurfaceCard(for: platform)
+                    }
+                }
+                .padding(.horizontal, LiveWallMetrics.spaceLG)
+                .padding(.bottom, LiveWallMetrics.spaceLG)
+            }
+            .scrollEdgeEffectStyle(.none, for: .top)
+            .scrollEdgeEffectStyle(.none, for: .bottom)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var stageControlBar: some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            HStack(spacing: LiveWallMetrics.spaceSM) {
+                ForEach(LivePlatform.allCases) { platform in
+                    let isOn = viewModel.selectedPlatforms.contains(platform)
+                    Button {
+                        viewModel.togglePlatform(platform)
+                    } label: {
+                        Label(platform.shortTitle, systemImage: platform.symbolName)
+                            .font(.caption.weight(isOn ? .semibold : .regular))
+                            .padding(.horizontal, LiveWallMetrics.spaceSM)
+                            .padding(.vertical, LiveWallMetrics.spaceXS)
+                            .background(
+                                isOn ? Color.accentColor.opacity(LiveWallMetrics.selectionFillOpacity) : Color.primary.opacity(LiveWallMetrics.cardFillOpacity),
+                                in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                Toggle(isOn: $viewModel.isPinModeEnabled) {
+                    Label("Pin Issue", systemImage: "mappin.and.ellipse")
+                        .font(.caption.weight(.medium))
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+            }
+
+            HStack(spacing: LiveWallMetrics.spaceSM) {
+                TextField("Web Base URL (e.g. http://127.0.0.1:5173)", text: $viewModel.webBaseURL)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+
+                if viewModel.isPinModeEnabled {
+                    TextField("Pin note (applied on click)", text: $viewModel.draftPinNote)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func liveSurfaceCard(for platform: LivePlatform) -> some View {
+        let cap = viewModel.capability(for: platform)
+        let pins = viewModel.pinnedIssues(for: platform)
+        let deepLink = viewModel.resolvedDeepLink(for: platform)
+
+        return VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            HStack(spacing: LiveWallMetrics.spaceSM) {
+                Image(systemName: platform.symbolName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(platform.shortTitle)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                capabilityPill(for: cap, platform: platform)
+            }
+
+            ZStack {
+                surfaceContent(for: platform, deepLink: deepLink, capability: cap)
+                    .frame(height: LiveWallMetrics.surfaceFrameHeight)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM))
+
+                pinOverlay(for: platform, pins: pins)
+                    .frame(height: LiveWallMetrics.surfaceFrameHeight)
+                    .frame(maxWidth: .infinity)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                    .strokeBorder(
+                        viewModel.isPinModeEnabled ? Color.accentColor : Color.primary.opacity(LiveWallMetrics.cardBorderOpacity),
+                        lineWidth: 1
+                    )
+            }
+
+            HStack(spacing: LiveWallMetrics.spaceXS) {
+                Text(deepLink)
+                    .font(.caption2)
+                    .monospaced()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                if !pins.isEmpty {
+                    Text("\(pins.count) pin(s)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+        }
+        .padding(LiveWallMetrics.spaceMD)
+        .background(
+            Color(nsColor: .textBackgroundColor),
+            in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD)
+                .strokeBorder(Color.primary.opacity(LiveWallMetrics.cardBorderOpacity), lineWidth: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func surfaceContent(
+        for platform: LivePlatform,
+        deepLink: String,
+        capability: LiveCapabilityStatus?
+    ) -> some View {
+        if platform == .web {
+            LiveWebSurfaceView(
+                urlString: deepLink,
+                routeTitle: viewModel.selectedRoute?.title ?? "Route",
+                fixtureName: viewModel.fixture.rawValue,
+                theme: viewModel.appearance
+            )
+        } else if (platform == .macos || platform == .linux),
+                  let attachedVM = attachedVirtualMachine(for: platform) {
+            #if canImport(Virtualization)
+            LiveVMSurfaceView(virtualMachine: attachedVM)
+            #else
+            EmptyView()
+            #endif
+        } else if let path = viewModel.capturedFramePaths[platform],
+                  let image = NSImage(contentsOfFile: path) {
+            Image(nsImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .controlBackgroundColor))
+        } else {
+            VStack(spacing: LiveWallMetrics.spaceSM) {
+                Image(systemName: platform.symbolName)
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text(viewModel.selectedRoute?.title ?? "No Route Selected")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+                Text("\(viewModel.fixture.rawValue) · \(viewModel.appearance.rawValue) · \(viewModel.posture.displayName)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                if let notes = capability?.notes {
+                    Text(notes)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, LiveWallMetrics.spaceMD)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .controlBackgroundColor))
+        }
+    }
+
+    #if canImport(Virtualization)
+    private func attachedVirtualMachine(for platform: LivePlatform) -> VZVirtualMachine? {
+        viewModel.attachedVirtualMachines[platform]
+    }
+    #else
+    private func attachedVirtualMachine(for platform: LivePlatform) -> AnyObject? {
+        nil
+    }
+    #endif
+
+    private func pinOverlay(for platform: LivePlatform, pins: [PinnedIssue]) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                if viewModel.isPinModeEnabled {
+                    Color.accentColor.opacity(LiveWallMetrics.pinOverlayTintOpacity)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            SpatialTapGesture()
+                                .onEnded { value in
+                                    let w = max(proxy.size.width, 1)
+                                    let h = max(proxy.size.height, 1)
+                                    let nx = Double(value.location.x / w)
+                                    let ny = Double(value.location.y / h)
+                                    viewModel.addPinnedIssue(
+                                        platform: platform,
+                                        normalizedX: nx,
+                                        normalizedY: ny
+                                    )
+                                }
+                        )
+                }
+
+                ForEach(Array(pins.enumerated()), id: \.element.id) { index, pin in
+                    let px = CGFloat(pin.normalizedPoint.x) * proxy.size.width
+                    let py = CGFloat(pin.normalizedPoint.y) * proxy.size.height
+                    ZStack {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: LiveWallMetrics.pinMarkerSize, height: LiveWallMetrics.pinMarkerSize)
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(Color(nsColor: .textBackgroundColor), lineWidth: LiveWallMetrics.pinBorderWidth)
+                            }
+                            .shadow(
+                                color: Color.black.opacity(LiveWallMetrics.pinShadowOpacity),
+                                radius: LiveWallMetrics.pinShadowRadius
+                            )
+                        Text("\(index + 1)")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                    }
+                    .position(x: px, y: py)
+                    .help("\(pin.note) \(pin.normalizedPoint.formattedLabel)")
+                }
+            }
+        }
+    }
+
+    private func capabilityPill(for cap: LiveCapabilityStatus?, platform: LivePlatform) -> some View {
+        let label: String
+        let tint: Color
+        if let cap {
+            if cap.implemented && cap.available {
+                label = "Ready"
+                tint = .green
+            } else if cap.implemented {
+                label = "Implemented"
+                tint = .orange
+            } else {
+                label = "Tier \(cap.tier) Stub"
+                tint = .secondary
+            }
+        } else {
+            label = "Tier \(platform.tier)"
+            tint = .secondary
+        }
+
+        return HStack(spacing: LiveWallMetrics.spaceXS) {
+            Circle()
+                .fill(tint)
+                .frame(width: LiveWallMetrics.statusDotSize, height: LiveWallMetrics.statusDotSize)
+            Text(label)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, LiveWallMetrics.spaceSM)
+        .padding(.vertical, LiveWallMetrics.spaceXXS)
+        .background(
+            tint.opacity(LiveWallMetrics.badgeFillOpacity),
+            in: Capsule()
+        )
+    }
+
+    // MARK: - Right Inspector: Session Telemetry & Pinned Issues
+
+    private var telemetryInspector: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: LiveWallMetrics.sectionSpacing) {
+                capabilitiesSection
+                activeContextJSONSection
+                pinnedIssuesSection
+            }
+            .padding(.top, LiveWallMetrics.topClearance)
+            .padding(.horizontal, LiveWallMetrics.spaceLG)
+            .padding(.bottom, LiveWallMetrics.spaceLG)
+        }
+        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.none, for: .bottom)
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private var capabilitiesSection: some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            HStack {
+                sectionHeader("Live Capabilities")
+                Spacer()
+                Button {
+                    viewModel.refreshCapabilities()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Refresh Live Capabilities")
+                .disabled(viewModel.isRefreshingStatus)
+            }
+
+            TextField("SSH Host (empty = local)", text: $viewModel.remoteHost)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .onSubmit {
+                    viewModel.refreshCapabilities()
+                }
+
+            if let error = viewModel.statusError {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+            }
+
+            if let report = viewModel.statusReport {
+                ForEach(report.capabilities, id: \.platform) { cap in
+                    HStack(spacing: LiveWallMetrics.spaceSM) {
+                        Circle()
+                            .fill(cap.implemented ? (cap.available ? Color.green : Color.orange) : Color.secondary)
+                            .frame(width: LiveWallMetrics.statusDotSize, height: LiveWallMetrics.statusDotSize)
+                        Text(cap.platform.shortTitle)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(cap.implemented ? (cap.available ? "Ready" : "Installed: No") : "Phase 3")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, LiveWallMetrics.spaceXXS)
+                }
+            } else {
+                Text(viewModel.isRefreshingStatus ? "Probing runtime adapters…" : "Click Refresh to probe adapters.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var activeContextJSONSection: some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            sectionHeader("Active Route & Fixture JSON")
+
+            ScrollView([.vertical, .horizontal], showsIndicators: true) {
+                Text(viewModel.activeContextJSONPreview)
+                    .font(.caption2)
+                    .monospaced()
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(LiveWallMetrics.spaceSM)
+            }
+            .frame(maxHeight: LiveWallMetrics.jsonPreviewMaxHeight)
+            .background(
+                Color.primary.opacity(LiveWallMetrics.codeBlockFillOpacity),
+                in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+            )
+        }
+    }
+
+    private var pinnedIssuesSection: some View {
+        VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            HStack {
+                sectionHeader("Pinned Issues (\(viewModel.pinnedIssues.count))")
+                Spacer()
+                if !viewModel.pinnedIssues.isEmpty {
+                    Button("Clear") {
+                        viewModel.clearPinnedIssues()
+                    }
+                    .font(.caption2)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                }
+            }
+
+            Picker("Export Format", selection: $viewModel.exportFormat) {
+                ForEach(PinnedIssueExportFormat.allCases) { format in
+                    Text(format.displayName).tag(format)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+
+            Button {
+                viewModel.copyPinnedIssuesToPasteboard()
+            } label: {
+                Label("Export Pinned Issues", systemImage: "doc.on.clipboard")
+                    .frame(maxWidth: .infinity)
+            }
+            .controlSize(.regular)
+            .disabled(viewModel.pinnedIssues.isEmpty)
+
+            if let feedback = viewModel.lastExportFeedback {
+                Text(feedback)
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+            }
+
+            if viewModel.pinnedIssues.isEmpty {
+                Text("Toggle \"Pin Issue\" and click any live surface frame to record coordinates and notes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(viewModel.pinnedIssues) { issue in
+                    VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXS) {
+                        HStack {
+                            Text("\(issue.platform.shortTitle) · \(issue.routeId)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(issue.normalizedPoint.formattedLabel)
+                                .font(.caption2)
+                                .monospaced()
+                                .foregroundStyle(.secondary)
+                            Button {
+                                viewModel.removePinnedIssue(id: issue.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Remove Pinned Issue")
+                        }
+
+                        Text("\(issue.fixture) · \(issue.theme.rawValue) · \(issue.posture.rawValue)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+
+                        Text(issue.note)
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(LiveWallMetrics.spaceSM)
+                    .background(
+                        Color.primary.opacity(LiveWallMetrics.cardFillOpacity),
+                        in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: - Shared Helpers
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(.uppercase)
+    }
+
+    private var columnSeparator: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(LiveWallMetrics.columnSeparatorOpacity))
+            .frame(width: 1)
+            .ignoresSafeArea(.container, edges: .top)
+    }
+}
+#endif

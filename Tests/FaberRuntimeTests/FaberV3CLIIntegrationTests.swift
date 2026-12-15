@@ -137,6 +137,9 @@ struct FaberV3CLIIntegrationTests {
         #expect(report.capabilities.count == 7)
         let platforms = Set(report.capabilities.map(\.platform))
         #expect(platforms == Set(LivePlatform.allCases))
+        let implemented = Set(report.capabilities.filter(\.implemented).map(\.platform))
+        #expect(implemented.contains(.linux))
+        #expect(implemented.contains(.macos))
     }
 
     @Test("faber live status rejects malicious --host with non-zero exit and JSON error")
@@ -147,9 +150,9 @@ struct FaberV3CLIIntegrationTests {
         #expect(obj?["ok"] as? Bool == false)
     }
 
-    @Test("faber live start on Phase 2 stub returns structured JSON error and non-zero exit")
+    @Test("faber live start on Phase 3 stub returns structured JSON error and non-zero exit")
     func liveStartStubError() throws {
-        let res = try runCLI(["live", "start", "--platform", "linux", "--json"])
+        let res = try runCLI(["live", "start", "--platform", "harmony", "--json"])
         #expect(res.exitCode != 0)
         let obj = try JSONSerialization.jsonObject(with: Data(res.stdout.utf8)) as? [String: Any]
         #expect(obj?["ok"] as? Bool == false)

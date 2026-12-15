@@ -175,7 +175,7 @@ struct LiveAdaptersAndManagerTests {
         let status = try manager.status()
         #expect(status.capabilities.count == 7)
         let implementedPlatforms = Set(status.capabilities.filter(\.implemented).map(\.platform))
-        #expect(implementedPlatforms == [.web, .ios, .android])
+        #expect(implementedPlatforms == [.web, .ios, .android, .linux, .macos])
 
         // 2. Start Android foldable session
         let session = try manager.start(
@@ -217,11 +217,11 @@ struct LiveAdaptersAndManagerTests {
         #expect(manager.activeSession(for: .android) == nil)
     }
 
-    @Test("Phase 2 and Phase 3 stub adapters report capability status and throw adapterNotImplemented on start")
+    @Test("Phase 3 stub adapters report capability status and throw adapterNotImplemented on start")
     func stubAdaptersBehavior() {
         let mock = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 1, stdoutString: "") }
         let manager = LiveSessionManager(executor: mock)
-        for platform in [LivePlatform.linux, .macos, .harmony, .windows] {
+        for platform in [LivePlatform.harmony, .windows] {
             #expect(throws: LiveRuntimeError.self) {
                 _ = try manager.start(platform: platform)
             }

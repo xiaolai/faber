@@ -12,7 +12,7 @@ struct WorkbenchTests {
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber - an icon smith")
         #else
         #expect(WorkbenchMode.isAppStoreBuild == false)
-        #expect(WorkbenchMode.availableModes == [.iconStudio, .tokenSmith, .shellSmith, .auditMatrix])
+        #expect(WorkbenchMode.availableModes == [.iconStudio, .tokenSmith, .shellSmith, .auditMatrix, .liveWall])
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber Studio")
         #endif
     }
