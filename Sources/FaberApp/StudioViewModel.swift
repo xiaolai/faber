@@ -432,9 +432,9 @@ final class StudioViewModel {
         return isSyncingIctool ? "Syncing Liquid Glass…" : "Live Preview"
     }
 
-    /// Clamps and updates the draggable Split Wipe divider ratio (`0.05...0.95`).
+    /// Clamps and updates the draggable Split Wipe divider ratio (`0.0...1.0`).
     func setMaskSplitWipePosition(_ ratio: Double) {
-        maskSplitWipePosition = min(max(ratio, 0.05), 0.95)
+        maskSplitWipePosition = min(max(ratio, 0.0), 1.0)
     }
 
     /// Returns safe-zone overflow percentage for circular-safe-zone platforms when audited.

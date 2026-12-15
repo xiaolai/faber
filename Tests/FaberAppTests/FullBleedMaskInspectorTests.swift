@@ -128,11 +128,15 @@ struct FullBleedMaskInspectorTests {
         #expect(vm.maskSplitWipePosition == 0.5)
         #expect(!vm.showKeylineGrid)
 
-        // Split Wipe position clamping bounds.
+        // Split Wipe position clamping bounds (full 0.0...1.0 edge-to-edge range).
         vm.setMaskSplitWipePosition(-0.5)
-        #expect(vm.maskSplitWipePosition == 0.05)
+        #expect(vm.maskSplitWipePosition == 0.0)
+        vm.setMaskSplitWipePosition(0.0)
+        #expect(vm.maskSplitWipePosition == 0.0)
         vm.setMaskSplitWipePosition(1.5)
-        #expect(vm.maskSplitWipePosition == 0.95)
+        #expect(vm.maskSplitWipePosition == 1.0)
+        vm.setMaskSplitWipePosition(1.0)
+        #expect(vm.maskSplitWipePosition == 1.0)
         vm.setMaskSplitWipePosition(0.42)
         #expect(abs(vm.maskSplitWipePosition - 0.42) < 0.0001)
 

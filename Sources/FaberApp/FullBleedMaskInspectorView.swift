@@ -154,6 +154,7 @@ struct FullBleedMaskInspectorView: View {
     private func splitWipeStage(heroSize: CGFloat, platform: FullBleedMaskPlatform) -> some View {
         let maskShape = PlatformMaskShape(platform: platform)
         let splitX = heroSize * CGFloat(viewModel.maskSplitWipePosition)
+        let handleHalfWidth = StudioMetrics.controlIconWidth * 0.5
 
         ZStack(alignment: .leading) {
             // Right side: OS-masked output + crisp corner-trim indicator over transparency mat.
@@ -212,21 +213,28 @@ struct FullBleedMaskInspectorView: View {
                 .frame(width: heroSize, height: heroSize)
                 .allowsHitTesting(false)
 
-            // Interactive vertical split handle.
+            // Interactive vertical split handle (centered on `splitX`, extending cleanly into studioMatPadding at 0% / 100%).
             splitWipeHandle(heroSize: heroSize)
-                .offset(x: splitX - StudioMetrics.controlIconWidth * 0.5)
+                .offset(x: splitX - handleHalfWidth)
         }
         .frame(width: heroSize, height: heroSize)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    guard heroSize > 0 else { return }
-                    viewModel.setMaskSplitWipePosition(Double(value.location.x / heroSize))
+        .overlay {
+            // Extended horizontal hit target so the circular knob remains fully grabbable at 0% and 100%.
+            Color.clear
+                .frame(width: heroSize + StudioMetrics.controlIconWidth, height: heroSize)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard heroSize > 0 else { return }
+                            viewModel.setMaskSplitWipePosition(
+                                Double((value.location.x - handleHalfWidth) / heroSize)
+                            )
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    viewModel.setMaskSplitWipePosition(0.5)
                 }
-        )
-        .onTapGesture(count: 2) {
-            viewModel.setMaskSplitWipePosition(0.5)
         }
         .shadow(
             color: Color.black.opacity(StudioMetrics.studioHeroShadowOpacity),
