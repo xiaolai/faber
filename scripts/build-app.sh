@@ -3,13 +3,61 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-INSTALL_DIR="${1:-${HOME}/Applications}"
+APP_STORE_ONLY=0
+INSTALL_DIR="${HOME}/Applications"
+CLI_INSTALL_DIR="${HOME}/.local/bin"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --app-store)
+            APP_STORE_ONLY=1
+            shift
+            ;;
+        --cli-dir)
+            if [[ $# -lt 2 ]]; then
+                echo "ERROR: --cli-dir requires a path argument." >&2
+                exit 1
+            fi
+            CLI_INSTALL_DIR="$2"
+            shift 2
+            ;;
+        --help|-h)
+            cat <<'USAGE'
+Usage: scripts/build-app.sh [--app-store] [--cli-dir <dir>] [install_dir]
+
+Options:
+  --app-store        Verify the sandboxed Mac App Store build (-DFABER_APP_STORE) and exit.
+  --cli-dir <dir>    Destination directory for the `faber` CLI binary (default: ~/.local/bin).
+  install_dir        Destination directory for Faber.app (default: ~/Applications).
+USAGE
+            exit 0
+            ;;
+        -*)
+            echo "ERROR: Unknown option: $1" >&2
+            exit 1
+            ;;
+        *)
+            INSTALL_DIR="$1"
+            shift
+            ;;
+    esac
+done
+
+cd "${REPO_ROOT}"
+
+if [[ "${APP_STORE_ONLY}" -eq 1 ]]; then
+    echo "==> Verifying sandboxed Mac App Store build (-DFABER_APP_STORE)..."
+    swift build -Xswiftc -DFABER_APP_STORE --product FaberApp
+    echo "OK: Verified Mac App Store build (Faber - an icon smith, Icon Studio only)"
+    exit 0
+fi
+
 APP_NAME="Faber.app"
 APP_BUNDLE="${INSTALL_DIR}/${APP_NAME}"
+CLI_TARGET="${CLI_INSTALL_DIR}/faber"
 SELF_ICON_PROJECT="${REPO_ROOT}/Assets/FaberSelfIcon/faber.json"
 
 echo "==> Building faber CLI and FaberApp (release)..."
-cd "${REPO_ROOT}"
 swift build -c release --product faber
 swift build -c release --product FaberApp
 
@@ -94,9 +142,9 @@ cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>0.2.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>
@@ -147,5 +195,12 @@ if [[ "${HAS_BACKUP}" -eq 1 && -e "${BACKUP_BUNDLE}" ]]; then
     rm -rf "${BACKUP_BUNDLE}"
 fi
 
-echo "OK: Built and verified ${APP_BUNDLE} (icon compiled via faber CLI)"
-ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+echo "==> Installing faber CLI to ${CLI_TARGET}..."
+mkdir -p "${CLI_INSTALL_DIR}"
+CLI_STAGED="${CLI_INSTALL_DIR}/.faber.stage.$$"
+cp "${FABER_CLI}" "${CLI_STAGED}"
+chmod +x "${CLI_STAGED}"
+mv -f "${CLI_STAGED}" "${CLI_TARGET}"
+
+echo "OK: Built and verified ${APP_BUNDLE} and installed ${CLI_TARGET}"
+ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" "${CLI_TARGET}"
