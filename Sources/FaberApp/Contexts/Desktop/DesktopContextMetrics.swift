@@ -139,4 +139,13 @@ enum DesktopContextMetrics {
     static let gnomeShowAppsDotSpacing: CGFloat = 4
     static let gnomeShowAppsDotOpacity: Double = 0.88
     static let gnomeShowAppsGridRange: Range<Int> = 0..<3
+
+    // MARK: - Desktop Notification Badge Pills
+    static let macDockBadgeFontSize: CGFloat = 11
+    static let macDockBadgeHorizontalPadding: CGFloat = 5
+    static let gnomeBadgeFontSize: CGFloat = 10
+    static let gnomeBadgeHorizontalPadding: CGFloat = 4.5
+    static let winBadgeSingleFontSize: CGFloat = 8.5
+    static let winBadgeMultiFontSize: CGFloat = 7.5
+    static let winBadgeHorizontalPadding: CGFloat = 3
 }

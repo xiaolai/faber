@@ -271,7 +271,7 @@ struct InspectorView: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, StudioMetrics.spaceSM)
-            .padding(.vertical, StudioMetrics.spaceXS + 2)
+            .padding(.vertical, StudioMetrics.spaceSMTight)
             .background(
                 .quaternary.opacity(StudioMetrics.stageTileBackgroundOpacity),
                 in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
@@ -368,7 +368,7 @@ struct InspectorView: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.green)
                         .padding(.horizontal, StudioMetrics.spaceSM)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, StudioMetrics.spaceXXS)
                         .background(Color.green.opacity(0.12), in: Capsule())
                 } else {
                     Label("\(warnings.count)", systemImage: "exclamationmark.triangle.fill")
@@ -376,7 +376,7 @@ struct InspectorView: View {
                         .monospacedDigit()
                         .foregroundStyle(.orange)
                         .padding(.horizontal, StudioMetrics.spaceSM)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, StudioMetrics.spaceXXS)
                         .background(Color.orange.opacity(0.14), in: Capsule())
                 }
             }
@@ -393,18 +393,19 @@ struct InspectorView: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.caption2)
                                 .foregroundStyle(.orange)
-                                .padding(.top, 2)
+                                .padding(.top, StudioMetrics.spaceXXS)
                             Text(warning.message)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
                         }
                         .padding(StudioMetrics.spaceSM)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             Color.orange.opacity(0.08),
                             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM, style: .continuous)
                         )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }

@@ -242,10 +242,10 @@ struct WindowsContextView: View {
             ? DesktopContextMetrics.winAccentDark
             : DesktopContextMetrics.winAccentLight
         return Text(text)
-            .font(.system(size: text.count > 1 ? 7.5 : 8.5, weight: .bold))
+            .font(.system(size: text.count > 1 ? DesktopContextMetrics.winBadgeMultiFontSize : DesktopContextMetrics.winBadgeSingleFontSize, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(isDarkWallpaper ? Color.black : Color.white)
-            .padding(.horizontal, text.count > 1 ? 3 : 0)
+            .padding(.horizontal, text.count > 1 ? DesktopContextMetrics.winBadgeHorizontalPadding : 0)
             .frame(minWidth: 14, minHeight: 14)
             .background(accent, in: Capsule())
             .overlay(

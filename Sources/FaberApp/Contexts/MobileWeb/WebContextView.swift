@@ -586,10 +586,10 @@ struct WebContextView: View {
 
     private func pwaBadgePill(text: String) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .bold))
+            .font(.system(size: MobileWebMetrics.pwaBadgeFontSize, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, text.count > 1 ? 4.5 : 0)
+            .padding(.horizontal, text.count > 1 ? MobileWebMetrics.pwaBadgeHorizontalPadding : 0)
             .frame(minWidth: 16, minHeight: 16)
             .background(Color.red, in: Capsule())
             .shadow(color: Color.black.opacity(0.24), radius: 2, y: 1)

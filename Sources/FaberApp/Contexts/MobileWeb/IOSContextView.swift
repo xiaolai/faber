@@ -225,7 +225,7 @@ struct IOSContextView: View {
                         .font(.system(size: MobileWebMetrics.iosBadgeFontSize, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
-                        .padding(.horizontal, badgeText.count > 1 ? 5 : 0)
+                        .padding(.horizontal, badgeText.count > 1 ? MobileWebMetrics.iosBadgeHorizontalPadding : 0)
                         .frame(
                             minWidth: MobileWebMetrics.iosBadgeDiameter,
                             minHeight: MobileWebMetrics.iosBadgeDiameter

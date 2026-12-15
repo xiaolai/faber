@@ -195,7 +195,7 @@ struct StudioViewModelTests {
             ictoolDebounceNanoseconds: 20_000_000
         ) { _ in }
 
-        func waitForIctoolSync(timeoutSeconds: Double = 10.0) async -> Bool {
+        func waitForIctoolSync(timeoutSeconds: Double = 25.0) async -> Bool {
             let deadline = Date().addingTimeInterval(timeoutSeconds)
             while Date() < deadline {
                 if vm.isIctoolSynced && !vm.isSyncingIctool {

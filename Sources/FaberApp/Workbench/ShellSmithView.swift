@@ -306,11 +306,12 @@ struct ShellSmithView: View {
                         Text(file.content)
                             .font(.caption)
                             .monospaced()
+                            .multilineTextAlignment(.leading)
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(WorkbenchMetrics.spaceMD)
                     }
+                    .defaultScrollAnchor(.topLeading)
                     .frame(minHeight: WorkbenchMetrics.codeViewerMinHeight)
                     .background(
                         Color.primary.opacity(WorkbenchMetrics.codeBlockFillOpacity),

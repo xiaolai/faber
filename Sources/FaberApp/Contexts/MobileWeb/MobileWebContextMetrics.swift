@@ -195,4 +195,11 @@ enum MobileWebMetrics {
     static let notificationBannerOpacity: Double = 0.84
     static let iconDropShadowRadius: CGFloat = 4
     static let iconDropShadowOffsetY: CGFloat = 2
+
+    // MARK: - Mobile & PWA Notification Badge Pills
+    static let iosBadgeHorizontalPadding: CGFloat = 5
+    static let harmonyBadgeFontSize: CGFloat = 10
+    static let harmonyBadgeHorizontalPadding: CGFloat = 4.5
+    static let pwaBadgeFontSize: CGFloat = 10
+    static let pwaBadgeHorizontalPadding: CGFloat = 4.5
 }

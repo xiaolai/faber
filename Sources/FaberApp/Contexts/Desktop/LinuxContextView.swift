@@ -280,10 +280,10 @@ struct LinuxContextView: View {
 
             if let badgeText = viewModel.previewBadgeMode.badgeText {
                 Text(badgeText)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: DesktopContextMetrics.gnomeBadgeFontSize, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
-                    .padding(.horizontal, badgeText.count > 1 ? 4.5 : 0)
+                    .padding(.horizontal, badgeText.count > 1 ? DesktopContextMetrics.gnomeBadgeHorizontalPadding : 0)
                     .frame(minWidth: 16, minHeight: 16)
                     .background(Color(red: 0.21, green: 0.52, blue: 0.89), in: Capsule())
                     .overlay(

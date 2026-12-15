@@ -405,10 +405,10 @@ struct MacOSContextView: View {
 
     private func macOSDockBadgePill(text: String) -> some View {
         Text(text)
-            .font(.system(size: 11, weight: .bold))
+            .font(.system(size: DesktopContextMetrics.macDockBadgeFontSize, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, text.count > 1 ? 5 : 0)
+            .padding(.horizontal, text.count > 1 ? DesktopContextMetrics.macDockBadgeHorizontalPadding : 0)
             .frame(minWidth: 18, minHeight: 18)
             .background(Color(red: 1.0, green: 0.23, blue: 0.19), in: Capsule())
             .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 /// Centralized layout, sizing, corner-radius, opacity, and typography metrics for Faber Studio Workbench views.
 /// Keeping all numeric literals inside `*Metrics.swift` enforces zero hand-rolled magic numbers
@@ -69,4 +70,12 @@ enum WorkbenchMetrics {
     static let sampleConcentricOuterRadius: CGFloat = 16
     static let sampleConcentricInset: CGFloat = 6
     static let sampleConcentricInnerRadius: CGFloat = 10
+
+    // MARK: - Explicit Light/Dark Contact Sheet Cell Preview Surfaces
+    static let cellLightSurface = Color(red: 0.969, green: 0.976, blue: 0.988)
+    static let cellLightPrimaryText = Color(red: 0.090, green: 0.106, blue: 0.145)
+    static let cellLightSecondaryText = Color(red: 0.345, green: 0.388, blue: 0.463)
+    static let cellDarkSurface = Color(red: 0.118, green: 0.125, blue: 0.145)
+    static let cellDarkPrimaryText = Color(red: 0.945, green: 0.957, blue: 0.976)
+    static let cellDarkSecondaryText = Color(red: 0.620, green: 0.655, blue: 0.722)
 }

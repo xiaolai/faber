@@ -30,7 +30,9 @@ enum StudioMetrics {
     static let exportSheetIdealHeight: CGFloat = 500
 
     // MARK: - Spacing & Padding (4pt micro-grid)
+    static let spaceXXS: CGFloat = 2
     static let spaceXS: CGFloat = 4
+    static let spaceSMTight: CGFloat = 6
     static let spaceSM: CGFloat = 8
     static let spaceMD: CGFloat = 12
     static let spaceLG: CGFloat = 16

@@ -178,7 +178,7 @@ struct AuditMatrixView: View {
                         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
                             ZStack(alignment: .topLeading) {
                                 RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
-                                    .fill(cell.appearance == .dark ? Color(nsColor: .controlTextColor) : Color(nsColor: .textBackgroundColor))
+                                    .fill(cell.appearance == .dark ? WorkbenchMetrics.cellDarkSurface : WorkbenchMetrics.cellLightSurface)
                                     .frame(height: WorkbenchMetrics.contactCellPreviewHeight)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
@@ -188,11 +188,11 @@ struct AuditMatrixView: View {
                                 VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                                     Text(cell.state.displayTitle)
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(cell.appearance == .dark ? Color(nsColor: .textBackgroundColor) : .primary)
+                                        .foregroundStyle(cell.appearance == .dark ? WorkbenchMetrics.cellDarkPrimaryText : WorkbenchMetrics.cellLightPrimaryText)
                                     Text(cell.locale)
                                         .font(.caption2)
                                         .monospaced()
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(cell.appearance == .dark ? WorkbenchMetrics.cellDarkSecondaryText : WorkbenchMetrics.cellLightSecondaryText)
                                 }
                                 .padding(WorkbenchMetrics.spaceSM)
                             }

@@ -423,10 +423,10 @@ struct AndroidHarmonyContextView: View {
                 if let badgeText = viewModel.previewBadgeMode.badgeText {
                     if maskMode == .harmonyOSLayered {
                         Text(badgeText)
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: MobileWebMetrics.harmonyBadgeFontSize, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(.white)
-                            .padding(.horizontal, badgeText.count > 1 ? 4.5 : 0)
+                            .padding(.horizontal, badgeText.count > 1 ? MobileWebMetrics.harmonyBadgeHorizontalPadding : 0)
                             .frame(minWidth: 16, minHeight: 16)
                             .background(Color(red: 0.96, green: 0.24, blue: 0.24), in: Capsule())
                             .offset(x: 4, y: -4)
