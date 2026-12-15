@@ -169,7 +169,8 @@ struct MacOSContextView: View {
                         endPoint: .trailing
                     )
                 )
-                .frame(width: StudioMetrics.contextViewportMaxWidth, height: DesktopContextMetrics.wallpaperOrbSmall)
+                .frame(maxWidth: StudioMetrics.contextViewportMaxWidth)
+                .frame(height: DesktopContextMetrics.wallpaperOrbSmall)
                 .offset(y: DesktopContextMetrics.wallpaperOffsetMid)
                 .blur(radius: DesktopContextMetrics.wallpaperBlurMedium)
         }

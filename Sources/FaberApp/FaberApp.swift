@@ -3,23 +3,21 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Pure declarative SwiftUI macOS 26+ Faber Studio dashboard.
-/// Native NavigationSplitView + Inspector workspace with zero hand-rolled AppKit window chrome.
+/// Permanent full-height all-white 3-column workspace with native macOS 26+ unified toolbar traffic lights.
 @main
 struct FaberApp: App {
     @State private var viewModel = StudioViewModel()
-    @State private var isInspectorPresented = true
 
     var body: some Scene {
         WindowGroup("Faber") {
-            StudioWorkspaceView(
-                viewModel: viewModel,
-                isInspectorPresented: $isInspectorPresented
-            )
-            .frame(
-                minWidth: StudioMetrics.windowMinWidth,
-                minHeight: StudioMetrics.windowMinHeight
-            )
+            StudioWorkspaceView(viewModel: viewModel)
+                .frame(
+                    minWidth: StudioMetrics.windowMinWidth,
+                    minHeight: StudioMetrics.windowMinHeight
+                )
         }
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .windowBackgroundDragBehavior(.enabled)
         .defaultSize(
             width: StudioMetrics.windowDefaultWidth,
             height: StudioMetrics.windowDefaultHeight
@@ -56,41 +54,44 @@ struct FaberApp: App {
 
                 Toggle("Show Apple Keyline Grid", isOn: $viewModel.showKeylineGrid)
                     .keyboardShortcut("g", modifiers: .command)
-
-                Toggle("Show Inspector", isOn: $isInspectorPresented)
-                    .keyboardShortcut("i", modifiers: [.command, .option])
             }
         }
     }
 }
 
-/// Native 3-column Studio dashboard: NavigationSplitView (Sidebar + Center Stage) + native Inspector.
+/// Permanent full-height all-white 3-column Studio dashboard: Left Sidebar + Center Stage + Right Inspector.
 struct StudioWorkspaceView: View {
     @Bindable var viewModel: StudioViewModel
-    @Binding var isInspectorPresented: Bool
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        HStack(spacing: 0) {
             SidebarView(viewModel: viewModel)
-                .navigationSplitViewColumnWidth(
-                    min: StudioMetrics.sidebarMinWidth,
-                    ideal: StudioMetrics.sidebarWidth,
-                    max: StudioMetrics.sidebarMaxWidth
-                )
-        } detail: {
+                .frame(width: StudioMetrics.sidebarWidth)
+                .frame(maxHeight: .infinity)
+
+            columnSeparator
+
             CenterStageView(viewModel: viewModel)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .textBackgroundColor))
-        }
-        .inspector(isPresented: $isInspectorPresented) {
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+
+            columnSeparator
+
             InspectorView(viewModel: viewModel)
-                .inspectorColumnWidth(
-                    min: StudioMetrics.inspectorMinWidth,
-                    ideal: StudioMetrics.inspectorWidth,
-                    max: StudioMetrics.inspectorMaxWidth
-                )
+                .frame(width: StudioMetrics.inspectorWidth)
+                .frame(maxHeight: .infinity)
         }
+        .background(Color(nsColor: .textBackgroundColor))
+        .ignoresSafeArea(.container, edges: .top)
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityHidden(true)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .fileImporter(
             isPresented: $viewModel.isImportingForeground,
             allowedContentTypes: [.image],
@@ -136,5 +137,12 @@ struct StudioWorkspaceView: View {
         .sheet(isPresented: $viewModel.isShowingExportSheet) {
             ExportSheetView(viewModel: viewModel)
         }
+    }
+
+    private var columnSeparator: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(StudioMetrics.columnSeparatorOpacity))
+            .frame(width: 1)
+            .ignoresSafeArea(.container, edges: .top)
     }
 }

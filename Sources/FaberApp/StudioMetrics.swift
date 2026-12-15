@@ -16,7 +16,7 @@ enum StudioMetrics {
     static let inspectorWidth: CGFloat = 272
     static let inspectorMinWidth: CGFloat = 240
     static let inspectorMaxWidth: CGFloat = 340
-    static let trafficLightClearance: CGFloat = 36
+    static let trafficLightClearance: CGFloat = 52
     static let sectionSpacing: CGFloat = 18
     static let columnSeparatorOpacity: Double = 0.08
 
