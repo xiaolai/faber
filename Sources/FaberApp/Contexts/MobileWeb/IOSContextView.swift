@@ -45,7 +45,7 @@ struct IOSContextView: View {
     var body: some View {
         ScrollView(.vertical) {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: StudioMetrics.spaceXXL) {
+                HStack(alignment: .center, spacing: StudioMetrics.spaceLG) {
                     iosHardwarePhone
                     iosSmallContextStrip
                 }
@@ -57,7 +57,8 @@ struct IOSContextView: View {
             }
             .frame(maxWidth: MobileWebMetrics.stageMaxWidth)
             .frame(maxWidth: .infinity)
-            .padding(StudioMetrics.spaceXL)
+            .padding(.horizontal, StudioMetrics.spaceLG)
+            .padding(.vertical, StudioMetrics.spaceMD)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

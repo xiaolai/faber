@@ -60,7 +60,7 @@ enum MobileWebMetrics {
     static let iosTintedWallpaperOverlayOpacity: Double = 0.16
 
     // MARK: - iOS Small Context Strip (Settings 29pt & Notification 20pt)
-    static let iosCompanionWidth: CGFloat = 300
+    static let iosCompanionWidth: CGFloat = 264
     static let iosSettingsIconSize: CGFloat = 29
     static let iosSettingsIconRadiusRatio: CGFloat = 0.2237
     static let iosSettingsDividerLeading: CGFloat = 53
@@ -89,7 +89,7 @@ enum MobileWebMetrics {
     static let androidSearchPillBottomPadding: CGFloat = 16
     static let androidSearchBadgeSize: CGFloat = 20
     static let androidSearchBadgeFontSize: CGFloat = 12
-    static let androidInspectorWidth: CGFloat = 304
+    static let androidInspectorWidth: CGFloat = 268
     static let androidInspectorIconSize: CGFloat = 120
     static let androidSafeZoneRatio: CGFloat = 66.0 / 108.0
     static let androidRoundedSquareRatio: CGFloat = 0.22
