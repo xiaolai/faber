@@ -124,6 +124,35 @@ enum CLIRunner {
                     appIdOverride: appId,
                     json: json
                 )
+
+            case .spec(let subcommand):
+                return try SpecCommands.run(subcommand)
+
+            case .tokens(let subcommand):
+                return try TokensCommands.run(subcommand)
+
+            case .spike(let subcommand):
+                return try SpikeCommands.run(subcommand)
+
+            case .gate(let targetPath, let strict, let requireTier2, let allowlistPath, let json):
+                return try GateAuditCommands.runGate(
+                    targetPath: targetPath,
+                    strict: strict,
+                    requireTier2: requireTier2,
+                    allowlistPath: allowlistPath,
+                    json: json
+                )
+
+            case .audit(let spikeDirPath, let targets, let remoteHost, let outputDirectory, let baselineDirectory, let browser, let json):
+                return try GateAuditCommands.runAudit(
+                    spikeDirPath: spikeDirPath,
+                    targets: targets,
+                    remoteHost: remoteHost,
+                    outputDirectory: outputDirectory,
+                    baselineDirectory: baselineDirectory,
+                    browser: browser,
+                    json: json
+                )
             }
         } catch let error as CLIError {
             return CLIOutput(
@@ -690,13 +719,13 @@ enum CLIRunner {
         return (files.sorted(), totalBytes)
     }
 
-    private static func encodeJSONData<T: Encodable>(_ value: T) throws -> Data {
+    static func encodeJSONData<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(value)
     }
 
-    private static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
+    static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
         let data = try encodeJSONData(value)
         return String(data: data, encoding: .utf8) ?? "{}"
     }

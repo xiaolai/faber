@@ -1,5 +1,7 @@
 import Foundation
 import FaberCore
+import FaberSpecRegistry
+import FaberUICompiler
 
 enum CLIConstants {
     static let version = "0.1.0"
@@ -67,6 +69,26 @@ enum CLICommand: Equatable, Sendable {
         appId: String?,
         json: Bool
     )
+    // v2 commands
+    case spec(SpecSubcommand)
+    case tokens(TokensSubcommand)
+    case spike(SpikeSubcommand)
+    case gate(
+        targetPath: String,
+        strict: Bool,
+        requireTier2: Bool,
+        allowlistPath: String?,
+        json: Bool
+    )
+    case audit(
+        spikeDirPath: String,
+        targets: [PlatformID],
+        remoteHost: String?,
+        outputDirectory: String?,
+        baselineDirectory: String?,
+        browser: String,
+        json: Bool
+    )
 }
 
 enum CLIParser {
@@ -93,6 +115,19 @@ enum CLIParser {
             return try parseValidate(Array(arguments.dropFirst()))
         case "build":
             return try parseBuild(Array(arguments.dropFirst()))
+        // v2 commands
+        case "spec":
+            return try parseSpec(Array(arguments.dropFirst()))
+        case "harvest":
+            return try parseSpecHarvest(Array(arguments.dropFirst()))
+        case "tokens":
+            return try parseTokens(Array(arguments.dropFirst()))
+        case "spike":
+            return try parseSpike(Array(arguments.dropFirst()))
+        case "gate":
+            return try parseGate(Array(arguments.dropFirst()))
+        case "audit":
+            return try parseAudit(Array(arguments.dropFirst()))
         default:
             throw CLIError.usage("Unknown command '\(first)'. Run '\(CLIConstants.toolName) --help' for usage.")
         }
@@ -348,6 +383,405 @@ enum CLIParser {
         )
     }
 
+    // MARK: - v2 Subcommand Parsers
+
+    private static func parseSpec(_ args: [String]) throws -> CLICommand {
+        guard let sub = args.first else {
+            return .help(subcommand: "spec")
+        }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "-h", "--help", "help":
+            return .help(subcommand: "spec")
+        case "list":
+            var json = false
+            for arg in rest {
+                switch arg {
+                case "-h", "--help": return .help(subcommand: "spec")
+                case "--json": json = true
+                default: throw CLIError.usage("Unexpected argument '\(arg)' for 'spec list'.")
+                }
+            }
+            return .spec(.list(json: json))
+        case "inspect":
+            var platformRaw: String?
+            var json = false
+            for arg in rest {
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "spec")
+                } else if arg == "--json" {
+                    json = true
+                } else if arg.hasPrefix("-") {
+                    throw CLIError.usage("Unknown option '\(arg)' for 'spec inspect'.")
+                } else if platformRaw == nil {
+                    platformRaw = arg
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'spec inspect'.")
+                }
+            }
+            guard let raw = platformRaw, !raw.isEmpty else {
+                throw CLIError.usage("Missing required <platform> argument for 'spec inspect'.")
+            }
+            let platform = try parsePlatformID(raw)
+            return .spec(.inspect(platform: platform, json: json))
+        case "check-freshness":
+            var minMacOSSDK = 26.0
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "spec")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--min-macos-sdk":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let val = Double(raw), val.isFinite, val > 0 else {
+                            throw CLIError.usage("Invalid --min-macos-sdk value '\(raw)': expected a positive number.")
+                        }
+                        minMacOSSDK = val
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'spec check-freshness'.")
+                    }
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'spec check-freshness'.")
+                }
+            }
+            return .spec(.checkFreshness(minMacOSSDK: minMacOSSDK, json: json))
+        case "harvest":
+            return try parseSpecHarvest(rest)
+        default:
+            throw CLIError.usage("Unknown 'spec' subcommand '\(sub)'. Valid subcommands: list, inspect, check-freshness, harvest.")
+        }
+    }
+
+    private static func parseSpecHarvest(_ args: [String]) throws -> CLICommand {
+        var stacksDir: String?
+        var lockfilePath: String?
+        var outPath: String?
+        var json = false
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "spec")
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg) {
+                switch flag {
+                case "--stacks-dir":
+                    stacksDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--lockfile":
+                    lockfilePath = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--out", "-o":
+                    outPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                default:
+                    throw CLIError.usage("Unknown option '\(flag)' for 'spec harvest'.")
+                }
+            } else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'spec harvest'.")
+            }
+        }
+        return .spec(.harvest(
+            stacksDirectory: stacksDir,
+            lockfilePath: lockfilePath,
+            outputReportPath: outPath,
+            json: json
+        ))
+    }
+
+    private static func parseTokens(_ args: [String]) throws -> CLICommand {
+        guard let sub = args.first else {
+            return .help(subcommand: "tokens")
+        }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "-h", "--help", "help":
+            return .help(subcommand: "tokens")
+        case "validate":
+            var inputPath: String?
+            var json = false
+            for arg in rest {
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "tokens")
+                } else if arg == "--json" {
+                    json = true
+                } else if arg.hasPrefix("-") {
+                    throw CLIError.usage("Unknown option '\(arg)' for 'tokens validate'.")
+                } else if inputPath == nil {
+                    inputPath = arg
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'tokens validate'.")
+                }
+            }
+            guard let path = inputPath, !path.isEmpty else {
+                throw CLIError.usage("Missing required <tokens.json> argument for 'tokens validate'.")
+            }
+            return .tokens(.validate(inputPath: path, json: json))
+        case "compile":
+            var inputPath: String?
+            var ecosystems: [TokenEcosystem]?
+            var outDir: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "tokens")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--targets", "-t":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        ecosystems = try parseTokenEcosystemList(raw)
+                    case "--out", "-o":
+                        outDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'tokens compile'.")
+                    }
+                } else if inputPath == nil {
+                    inputPath = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'tokens compile'.")
+                }
+            }
+            guard let path = inputPath, !path.isEmpty else {
+                throw CLIError.usage("Missing required <tokens.json> argument for 'tokens compile'.")
+            }
+            guard let targets = ecosystems, !targets.isEmpty else {
+                throw CLIError.usage("Missing required --targets <csv> option for 'tokens compile'.")
+            }
+            guard let out = outDir, !out.isEmpty else {
+                throw CLIError.usage("Missing required --out <dir> option for 'tokens compile'.")
+            }
+            return .tokens(.compile(inputPath: path, ecosystems: targets, outputDirectory: out, json: json))
+        default:
+            throw CLIError.usage("Unknown 'tokens' subcommand '\(sub)'. Valid subcommands: validate, compile.")
+        }
+    }
+
+    private static func parseSpike(_ args: [String]) throws -> CLICommand {
+        guard let sub = args.first else {
+            return .help(subcommand: "spike")
+        }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "-h", "--help", "help":
+            return .help(subcommand: "spike")
+        case "init":
+            var archetypeRaw: String?
+            var targets: [PlatformID]?
+            var outDir: String?
+            var appName: String?
+            var bundleId: String?
+            var json = false
+
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "spike")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--targets", "-t":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        targets = try parsePlatformIDList(raw)
+                    case "--out", "-o":
+                        outDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--name":
+                        appName = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--app-id":
+                        bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'spike init'.")
+                    }
+                } else if archetypeRaw == nil {
+                    archetypeRaw = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'spike init'.")
+                }
+            }
+            guard let raw = archetypeRaw, !raw.isEmpty else {
+                throw CLIError.usage("Missing required <archetype> argument for 'spike init'.")
+            }
+            guard let archetype = UIArchetype(rawValue: raw) else {
+                let valid = UIArchetype.allCases.map(\.rawValue).joined(separator: ", ")
+                throw CLIError.usage("Unknown archetype '\(raw)'. Valid archetypes: \(valid).")
+            }
+            let resolvedOut = outDir ?? "\(raw)-spike"
+            return .spike(.initSpike(
+                archetype: archetype,
+                targets: targets,
+                outputDirectory: resolvedOut,
+                appName: appName,
+                bundleId: bundleId,
+                json: json
+            ))
+        case "build":
+            var uiIRPath: String?
+            var tokensPath: String?
+            var targets: [PlatformID]?
+            var outDir: String?
+            var json = false
+
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "spike")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--tokens":
+                        tokensPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--targets", "-t":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        targets = try parsePlatformIDList(raw)
+                    case "--out", "-o":
+                        outDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'spike build'.")
+                    }
+                } else if uiIRPath == nil {
+                    uiIRPath = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'spike build'.")
+                }
+            }
+            guard let path = uiIRPath, !path.isEmpty else {
+                throw CLIError.usage("Missing required <faber.ui.json> argument for 'spike build'.")
+            }
+            return .spike(.buildSpike(
+                uiIRPath: path,
+                tokensPath: tokensPath,
+                targets: targets,
+                outputDirectory: outDir,
+                json: json
+            ))
+        default:
+            throw CLIError.usage("Unknown 'spike' subcommand '\(sub)'. Valid subcommands: init, build.")
+        }
+    }
+
+    private static func parseGate(_ args: [String]) throws -> CLICommand {
+        var targetPath: String?
+        var strict = false
+        var requireTier2 = false
+        var allowlistPath: String?
+        var json = false
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "gate")
+            } else if arg == "--strict" {
+                strict = true
+                i += 1
+            } else if arg == "--require-tier2" {
+                requireTier2 = true
+                i += 1
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg) {
+                switch flag {
+                case "--allowlist":
+                    allowlistPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                default:
+                    throw CLIError.usage("Unknown option '\(flag)' for 'gate'.")
+                }
+            } else if targetPath == nil {
+                targetPath = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'gate'.")
+            }
+        }
+        guard let path = targetPath, !path.isEmpty else {
+            throw CLIError.usage("Missing required <spike-dir> argument for 'gate'.")
+        }
+        return .gate(
+            targetPath: path,
+            strict: strict,
+            requireTier2: requireTier2,
+            allowlistPath: allowlistPath,
+            json: json
+        )
+    }
+
+    private static func parseAudit(_ args: [String]) throws -> CLICommand {
+        var spikeDirPath: String?
+        var targets: [PlatformID]?
+        var remoteHost: String?
+        var outDir: String?
+        var baselineDir: String?
+        var browser = "chromium"
+        var json = false
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "audit")
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg) {
+                switch flag {
+                case "--targets", "-t":
+                    let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    targets = try parsePlatformIDList(raw)
+                case "--remote":
+                    remoteHost = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--out", "-o":
+                    outDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--baseline":
+                    baselineDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--browser":
+                    browser = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                default:
+                    throw CLIError.usage("Unknown option '\(flag)' for 'audit'.")
+                }
+            } else if spikeDirPath == nil {
+                spikeDirPath = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'audit'.")
+            }
+        }
+        guard let path = spikeDirPath, !path.isEmpty else {
+            throw CLIError.usage("Missing required <spike-dir> argument for 'audit'.")
+        }
+        guard let resolvedTargets = targets, !resolvedTargets.isEmpty else {
+            throw CLIError.usage("Missing required --targets <csv> option for 'audit'.")
+        }
+        return .audit(
+            spikeDirPath: path,
+            targets: resolvedTargets,
+            remoteHost: remoteHost,
+            outputDirectory: outDir,
+            baselineDirectory: baselineDir,
+            browser: browser,
+            json: json
+        )
+    }
+
     // MARK: - Helpers
 
     private static func splitFlag(_ arg: String) -> (flag: String, inlineValue: String?)? {
@@ -433,6 +867,78 @@ enum CLIParser {
         return result
     }
 
+    static func parsePlatformID(_ raw: String) throws -> PlatformID {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let platform = PlatformID(rawValue: normalized) {
+            return platform
+        }
+        if normalized == "harmony" {
+            return .harmonyos
+        }
+        let valid = PlatformID.allCases.map(\.rawValue).joined(separator: ", ")
+        throw CLIError.usage("Unknown platform '\(raw)'. Valid platforms: \(valid).")
+    }
+
+    static func parsePlatformIDList(_ raw: String) throws -> [PlatformID] {
+        let tokens = raw
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else {
+            throw CLIError.usage("Option '--targets' requires at least one platform target.")
+        }
+        var result: [PlatformID] = []
+        var seen: Set<PlatformID> = []
+        for token in tokens {
+            if token == "all" {
+                for p in PlatformID.allCases where seen.insert(p).inserted {
+                    result.append(p)
+                }
+                continue
+            }
+            let platform = try parsePlatformID(token)
+            if seen.insert(platform).inserted {
+                result.append(platform)
+            }
+        }
+        return result
+    }
+
+    static func parseTokenEcosystemList(_ raw: String) throws -> [TokenEcosystem] {
+        let tokens = raw
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else {
+            throw CLIError.usage("Option '--targets' requires at least one token ecosystem or platform.")
+        }
+        var result: [TokenEcosystem] = []
+        var seen: Set<TokenEcosystem> = []
+        for token in tokens {
+            if token == "all" {
+                for eco in TokenEcosystem.allCases where seen.insert(eco).inserted {
+                    result.append(eco)
+                }
+                continue
+            }
+            if let eco = TokenEcosystem(rawValue: token) {
+                if seen.insert(eco).inserted { result.append(eco) }
+                continue
+            }
+            if let platform = PlatformID(rawValue: token) ?? (token == "harmony" ? .harmonyos : nil) {
+                let eco = platform.primaryTokenEcosystem
+                if seen.insert(eco).inserted { result.append(eco) }
+                continue
+            }
+            let validEco = TokenEcosystem.allCases.map(\.rawValue).joined(separator: ", ")
+            let validPlat = PlatformID.allCases.map(\.rawValue).joined(separator: ", ")
+            throw CLIError.usage(
+                "Unknown token target '\(token)'. Valid ecosystems: \(validEco) (or platforms: \(validPlat), all)."
+            )
+        }
+        return result
+    }
+
     static func helpText(for subcommand: String?) -> String {
         switch subcommand?.lowercased() {
         case "init":
@@ -510,19 +1016,80 @@ enum CLIParser {
 
             Lists all supported export platform targets.
             """
+        case "spec", "harvest":
+            return """
+            Usage:
+              faber spec list [--json]
+              faber spec inspect <platform> [--json]
+              faber spec check-freshness [--min-macos-sdk <ver>] [--json]
+              faber spec harvest [--stacks-dir <dir>] [--lockfile <file>] [--out <file>] [--json]
+
+            Inspects the Faber Living Spec Registry (7 platforms), audits local Xcode/SDK
+            freshness, or runs the read-only structured SDK Spec Harvester.
+
+            Platforms: macos, ios, android, windows, linux, harmonyos, web
+            """
+        case "tokens":
+            return """
+            Usage:
+              faber tokens validate <tokens.json> [--json]
+              faber tokens compile <tokens.json> --targets <csv> --out <dir> [--json]
+
+            Validates W3C DTCG 2025.10 design tokens (dual WCAG 2.2 AA + APCA Lc contrast,
+            CJK+Latin typography leading, concentric radii) and compiles zero-runtime
+            design-system token files across all 6 ecosystems.
+
+            Targets: swift, css, kotlin, xaml, rust, arkts (or platform names / all)
+            """
+        case "spike":
+            return """
+            Usage:
+              faber spike init <archetype> [--targets <csv>] [--out <dir>] [--name <appName>] [--app-id <bundleId>] [--json]
+              faber spike build <faber.ui.json> [--tokens <tokens.json>] [--targets <csv>] [--out <dir>] [--json]
+
+            Scaffolds or compiles standalone zero-Faber-runtime native UI spikes across
+            all 7 target platforms (macos, ios, android, windows, linux, harmonyos, web).
+
+            Archetypes: studio.three-pane, list-detail, settings.grouped, utility.menu-bar
+            """
+        case "gate":
+            return """
+            Usage: faber gate <spike-dir> [--strict] [--require-tier2] [--allowlist <file>] [--json]
+
+            Runs the 3-tier fail-closed conformance gate (Tier 0 schema & hash-locked
+            Generated/DS.* provenance, Tier 1 21-rule AST/structural scar lint, Tier 2 evidence).
+            Exits 0 on PASS, 1 on FAIL.
+            """
+        case "audit":
+            return """
+            Usage: faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--json]
+
+            Executes the deterministic 10-phase visual & conformance audit runner for one
+            or more targets and emits immutable evidence bundles with canonical verdicts
+            (PASS, FAIL, SKIPPED, INFRA_ERROR, REVIEW_REQUIRED).
+            """
         default:
             let targets = PlatformTarget.allCases.map(\.rawValue).joined(separator: ",")
             return """
-            faber \(CLIConstants.version) — Universal All-Platform Icon Factory (Faber - an icon smith)
-            Targets: \(targets)
+            faber \(CLIConstants.version) — Unified Icon Smith & v2 Native UI Spike Compiler
+            Icon Targets: \(targets)
 
-            Usage:
+            Icon Smith (v1) Commands:
               faber init <dir> [--name <appName>] [--material editorial|glass|obsidian|emerald|white] [--app-id <id>] [--json]
               faber import-foreground <image> --out <png> [--size <px>] [--no-vision] [--json]
               faber sample-background <image> --out <png> [--size <px>] [--grain <strength>] [--json]
               faber validate <project.json|.icon> [--json]
               faber build <project.json|.icon> [--targets apple,android,windows,linux,harmony,web] --out <dir> [--app-id <id>] [--json]
               faber targets [--json]
+
+            Native UI Spike Compiler (v2) Commands:
+              faber spec list | inspect <platform> | check-freshness | harvest [--json]
+              faber tokens validate <tokens.json> [--json]
+              faber tokens compile <tokens.json> --targets <csv> --out <dir> [--json]
+              faber spike init <archetype> [--targets <csv>] [--out <dir>] [--json]
+              faber spike build <faber.ui.json> [--tokens <tokens.json>] [--targets <csv>] [--out <dir>] [--json]
+              faber gate <spike-dir> [--strict] [--require-tier2] [--json]
+              faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--json]
 
             Global Options:
               -h, --help                Show help for faber or a subcommand
