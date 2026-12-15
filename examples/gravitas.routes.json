@@ -1,0 +1,400 @@
+{
+  "app": "Gravitas",
+  "deepLinkScheme": "gravitas",
+  "flows": [
+    {
+      "id": "onboarding-to-permissions",
+      "steps": [
+        {
+          "action": {
+            "kind": "tap",
+            "target": "onboarding-continue-button"
+          },
+          "assertions": [
+            "route == onboarding-permissions",
+            "permissions.microphone.visible == true"
+          ],
+          "fromRoute": "onboarding-welcome",
+          "toRoute": "onboarding-permissions"
+        },
+        {
+          "action": {
+            "kind": "tap",
+            "target": "permissions-grant-and-finish"
+          },
+          "assertions": [
+            "route == chat-empty",
+            "composer.focused == true"
+          ],
+          "fromRoute": "onboarding-permissions",
+          "toRoute": "chat-empty"
+        }
+      ],
+      "title": "Onboarding to Permissions & Ready Chat"
+    },
+    {
+      "id": "composer-engine-model-effort",
+      "steps": [
+        {
+          "action": {
+            "kind": "tap",
+            "target": "composer-engine-pill"
+          },
+          "assertions": [
+            "sheet.engineSelector.presented == true",
+            "tiers == [engine, model, effort]"
+          ],
+          "fromRoute": "chat-populated",
+          "toRoute": "composer-engine-sheet"
+        },
+        {
+          "action": {
+            "kind": "tap",
+            "target": "effort-tier-high"
+          },
+          "assertions": [
+            "route == chat-streaming",
+            "composer.effort == high"
+          ],
+          "fromRoute": "composer-engine-sheet",
+          "toRoute": "chat-streaming"
+        }
+      ],
+      "title": "Unified Engine -> Model -> Effort Sheet"
+    },
+    {
+      "id": "message-bottom-action-delete",
+      "steps": [
+        {
+          "action": {
+            "kind": "tap",
+            "target": "message-bubble-latest"
+          },
+          "assertions": [
+            "actionBar.visible == true",
+            "actionBar.actions contains delete"
+          ],
+          "fromRoute": "chat-populated",
+          "toRoute": "message-action-bar"
+        },
+        {
+          "action": {
+            "kind": "tap",
+            "target": "message-action-delete"
+          },
+          "assertions": [
+            "dialog.confirmDelete.visible == true"
+          ],
+          "fromRoute": "message-action-bar",
+          "toRoute": "message-delete-confirm"
+        },
+        {
+          "action": {
+            "kind": "tap",
+            "target": "confirm-delete-destructive"
+          },
+          "assertions": [
+            "route == chat-populated",
+            "message.deleted == true"
+          ],
+          "fromRoute": "message-delete-confirm",
+          "toRoute": "chat-populated"
+        }
+      ],
+      "title": "Message Bottom Action Bar + Confirmed Delete"
+    },
+    {
+      "id": "info-card-orbit-to-sidecar",
+      "steps": [
+        {
+          "action": {
+            "durationMs": 320,
+            "endX": 360,
+            "endY": 220,
+            "kind": "swipe",
+            "x": 180,
+            "y": 220
+          },
+          "assertions": [
+            "hud.mode == edge-glide",
+            "edgeTab.docked == trailing"
+          ],
+          "fromRoute": "info-card-orbit",
+          "toRoute": "info-card-edge-glide"
+        },
+        {
+          "action": {
+            "kind": "tap",
+            "target": "edge-glide-open-sidecars"
+          },
+          "assertions": [
+            "route == sidecars-workspace",
+            "sidecars.activeCount >= 1"
+          ],
+          "fromRoute": "info-card-edge-glide",
+          "toRoute": "sidecars-workspace"
+        }
+      ],
+      "title": "Info Card Orbit -> Edge Glide -> Sidecars"
+    }
+  ],
+  "routes": [
+    {
+      "deepLink": "gravitas://onboarding/welcome",
+      "description": "First-run Gravitas / Mochie welcome screen with brand mark and workspace intro.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Empty"
+      ],
+      "group": "Onboarding",
+      "id": "onboarding-welcome",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Onboarding Welcome"
+    },
+    {
+      "deepLink": "gravitas://onboarding/permissions",
+      "description": "Microphone, Accessibility, and Local Network permission checklist during onboarding.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated",
+        "Error"
+      ],
+      "group": "Onboarding",
+      "id": "onboarding-permissions",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Onboarding Permissions"
+    },
+    {
+      "deepLink": "gravitas://chat/empty",
+      "description": "Clean new conversation canvas with starter prompts and docked bottom composer.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Empty"
+      ],
+      "group": "Chat",
+      "id": "chat-empty",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Chat Empty"
+    },
+    {
+      "deepLink": "gravitas://chat/thread",
+      "description": "Populated multi-turn conversation thread with code blocks, tool cards, and timestamps.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated",
+        "Error"
+      ],
+      "group": "Chat",
+      "id": "chat-populated",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Chat Populated"
+    },
+    {
+      "deepLink": "gravitas://chat/streaming",
+      "description": "Live token-streaming assistant reply with active stop trigger and reasoning progress.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Streaming"
+      ],
+      "group": "Chat",
+      "id": "chat-streaming",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Chat Streaming"
+    },
+    {
+      "deepLink": "gravitas://composer/engine-model-effort",
+      "description": "Unified Engine -> Model -> Effort selector sheet presented from the composer bar.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated"
+      ],
+      "group": "Composer",
+      "id": "composer-engine-sheet",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Engine -> Model -> Effort Sheet"
+    },
+    {
+      "deepLink": "gravitas://chat/message/actions",
+      "description": "Message bottom action bar with Copy, Branch, Regenerate, Speak, and Delete controls.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated"
+      ],
+      "group": "Chat",
+      "id": "message-action-bar",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Message Bottom Action Bar"
+    },
+    {
+      "deepLink": "gravitas://chat/message/delete-confirm",
+      "description": "Destructive confirmation dialog before removing a message pair from the thread.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated"
+      ],
+      "group": "Chat",
+      "id": "message-delete-confirm",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Message Confirmed Delete"
+    },
+    {
+      "deepLink": "gravitas://hud/info-card-orbit",
+      "description": "Floating Info Card Orbit HUD displaying active subagent telemetry and status cards.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated",
+        "Streaming"
+      ],
+      "group": "HUD",
+      "id": "info-card-orbit",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Info Card Orbit"
+    },
+    {
+      "deepLink": "gravitas://hud/info-card-edge-glide",
+      "description": "Collapsed Edge Glide tab docked cleanly to the trailing viewport edge.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated"
+      ],
+      "group": "HUD",
+      "id": "info-card-edge-glide",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Info Card Edge Glide"
+    },
+    {
+      "deepLink": "gravitas://settings",
+      "description": "Grouped 6-category Settings hub: General, Engines, Voice, Appearance, Privacy, and Advanced.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated"
+      ],
+      "group": "Settings",
+      "id": "settings-hub",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Settings (6 Categories)"
+    },
+    {
+      "deepLink": "gravitas://sidecars/workspace",
+      "description": "Unified Sidecars pane hosting Legion Board, Alan Fleet, and embedded localhost tools.",
+      "fixtures": [
+        "Light",
+        "Dark",
+        "Populated",
+        "Error"
+      ],
+      "group": "Sidecars",
+      "id": "sidecars-workspace",
+      "platforms": [
+        "web",
+        "ios",
+        "android",
+        "linux",
+        "macos",
+        "harmony",
+        "windows"
+      ],
+      "title": "Sidecars Workspace"
+    }
+  ],
+  "version": "1.0"
+}

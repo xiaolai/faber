@@ -175,7 +175,7 @@ struct LiveAdaptersAndManagerTests {
         let status = try manager.status()
         #expect(status.capabilities.count == 7)
         let implementedPlatforms = Set(status.capabilities.filter(\.implemented).map(\.platform))
-        #expect(implementedPlatforms == [.web, .ios, .android, .linux, .macos])
+        #expect(implementedPlatforms == Set(LivePlatform.allCases))
 
         // 2. Start Android foldable session
         let session = try manager.start(
@@ -217,14 +217,162 @@ struct LiveAdaptersAndManagerTests {
         #expect(manager.activeSession(for: .android) == nil)
     }
 
-    @Test("Phase 3 stub adapters report capability status and throw adapterNotImplemented on start")
-    func stubAdaptersBehavior() {
-        let mock = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 1, stdoutString: "") }
-        let manager = LiveSessionManager(executor: mock)
-        for platform in [LivePlatform.harmony, .windows] {
-            #expect(throws: LiveRuntimeError.self) {
-                _ = try manager.start(platform: platform)
+    // MARK: - Tier 3 Adapters (HarmonyOS NEXT & Windows 11)
+
+    @Test("HarmonyOSLiveAdapter builds DevEco headless emulator, hdc deep-link, uitest uiInput, dark mode, snapshot_display, and SSH commands")
+    func harmonyAdapterCommandBuildersAndLifecycle() throws {
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/deveco/bin/\(spec.arguments.first ?? "hdc")\n")
             }
+            if spec.executable == "hdc" && spec.arguments.contains("cat") {
+                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+            }
+            if spec.executable == "hdc" && spec.arguments == ["list", "targets"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "127.0.0.1:5555\n")
+            }
+            if spec.executable == "Emulator" && spec.arguments == ["-list"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Huawei_Mate_XT\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
         }
+
+        let adapter = HarmonyOSLiveAdapter(executor: mock)
+        #expect(adapter.isImplemented)
+
+        let cap = adapter.probe(host: nil)
+        #expect(cap.platform == .harmony)
+        #expect(cap.implemented)
+        #expect(cap.available)
+        #expect(cap.devices.contains("127.0.0.1:5555"))
+        #expect(cap.devices.contains("emulator:Huawei_Mate_XT"))
+
+        let startCmd = try adapter.buildStartEmulatorCommand(emulatorName: "Huawei_Mate_XT", host: "build-mini")
+        #expect(startCmd.executable == "/usr/bin/ssh")
+        #expect(startCmd.arguments.last?.contains("'Emulator' '-start' 'Huawei_Mate_XT' '-headLess' 'true' '-streamOutput' 'true'") == true)
+
+        let navCmd = try adapter.buildDeepLinkCommand(target: "127.0.0.1:5555", url: "gravitas://chat/thread", host: nil)
+        #expect(navCmd.executable == "hdc")
+        #expect(navCmd.arguments == ["-t", "127.0.0.1:5555", "shell", "aa", "start", "-U", "gravitas://chat/thread"])
+
+        let clickCmd = try adapter.buildInputCommand(target: "127.0.0.1:5555", action: .tap(x: 200, y: 400, target: nil), host: nil)
+        #expect(clickCmd.arguments == ["-t", "127.0.0.1:5555", "shell", "uitest", "uiInput", "click", "200", "400"])
+
+        let textCmd = try adapter.buildInputCommand(target: nil, action: .type(text: "Hello Harmony", target: nil), host: "build-mini")
+        #expect(textCmd.executable == "/usr/bin/ssh")
+        #expect(textCmd.arguments.last?.contains("'uitest' 'uiInput' 'inputText' '0' '0' 'Hello Harmony'") == true)
+
+        let darkCmd = try adapter.buildThemeCommand(target: nil, theme: .dark, host: nil)
+        #expect(darkCmd.arguments == ["shell", "param", "set", "persist.sys.darkmode", "dark"])
+
+        let snapCmd = try adapter.buildSnapshotCommand(target: nil, remotePath: "/data/local/tmp/cap.png", host: nil)
+        #expect(snapCmd.arguments == ["shell", "snapshot_display", "-f", "/data/local/tmp/cap.png"])
+
+        // Full lifecycle through adapter
+        let session = try adapter.start(options: LiveStartOptions(device: "Huawei_Mate_XT", posture: .unfolded))
+        #expect(session.platform == .harmony)
+        #expect(session.status == "running")
+        #expect(session.metadata["headless"] == "true")
+        #expect(session.metadata["streamOutput"] == "true")
+
+        let route = RouteManifest.gravitasStarter().route(id: "chat-populated")!
+        let navReceipt = try adapter.navigate(route: route, deepLink: route.deepLink, fixture: "Populated", theme: .dark, session: session)
+        #expect(navReceipt.ok)
+        #expect(navReceipt.commands.count == 2)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("harmony-shot-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let capReceipt = try adapter.capture(outputPath: tmp.path, session: session)
+        #expect(capReceipt.ok)
+        #expect(capReceipt.bytes == fakePNG.count)
+
+        let stopReceipt = try adapter.stop(sessionId: session.sessionId, host: nil)
+        #expect(stopReceipt.ok)
+    }
+
+    @Test("WindowsLiveAdapter builds FreeRDP, DXGI/UIA faber-win-agent start/stop/navigate/input/capture/theme, and SSH commands")
+    func windowsAdapterCommandBuildersAndLifecycle() throws {
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "xfreerdp")\n")
+            }
+            if spec.executable == "faber-win-agent" && spec.arguments.first == "capture" {
+                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+            }
+            if spec.executable == "/usr/bin/ssh" && (spec.arguments.last?.contains("'capture'") == true) {
+                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+
+        let adapter = WindowsLiveAdapter(executor: mock)
+        #expect(adapter.isImplemented)
+
+        let cap = adapter.probe(host: nil)
+        #expect(cap.platform == .windows)
+        #expect(cap.implemented)
+        #expect(cap.available)
+
+        let rdpCmd = try adapter.buildFreeRDPCommand(targetHost: "win11-node", width: 1440, height: 900)
+        #expect(rdpCmd.executable == "xfreerdp")
+        #expect(rdpCmd.arguments.contains("/v:win11-node"))
+        #expect(rdpCmd.arguments.contains("/size:1440x900"))
+
+        let navCmd = try adapter.buildNavigateCommand(url: "gravitas://settings", fixture: "Populated", host: "win11-node")
+        #expect(navCmd.executable == "/usr/bin/ssh")
+        #expect(navCmd.arguments.last?.contains("'faber-win-agent' 'navigate' '--url' 'gravitas://settings' '--fixture' 'Populated'") == true)
+
+        let themeCmd = try adapter.buildThemeCommand(theme: .dark, host: "win11-node")
+        #expect(themeCmd.arguments.last?.contains("'faber-win-agent' 'theme' '--mode' 'dark'") == true)
+
+        let clickCmd = try adapter.buildInputCommand(action: .tap(x: nil, y: nil, target: "ComposerSendButton"), host: nil)
+        #expect(clickCmd.executable == "faber-win-agent")
+        #expect(clickCmd.arguments == ["input", "click", "--automation-id", "ComposerSendButton"])
+
+        let capCmd = try adapter.buildCaptureCommand(host: "win11-node")
+        #expect(capCmd.executable == "/usr/bin/ssh")
+        #expect(capCmd.arguments.last?.contains("'capture' '--backend' 'dxgi' '--format' 'png' '--stdout'") == true)
+
+        // Full lifecycle through adapter
+        let session = try adapter.start(options: LiveStartOptions(posture: .desktop, host: "win11-node"))
+        #expect(session.platform == .windows)
+        #expect(session.host == "win11-node")
+        #expect(session.status == "running")
+        #expect(session.metadata["agent"] == "faber-win-agent")
+
+        let route = RouteManifest.gravitasStarter().route(id: "settings-hub")!
+        let navReceipt = try adapter.navigate(route: route, deepLink: route.deepLink, fixture: "Populated", theme: .light, session: session)
+        #expect(navReceipt.ok)
+        #expect(navReceipt.commands.count == 2)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("windows-shot-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let capReceipt = try adapter.capture(outputPath: tmp.path, session: session)
+        #expect(capReceipt.ok)
+        #expect(capReceipt.bytes == fakePNG.count)
+
+        let stopReceipt = try adapter.stop(sessionId: session.sessionId, host: "win11-node")
+        #expect(stopReceipt.ok)
+    }
+
+    @Test("examples/gravitas.routes.json validates cleanly with 12 routes, 4 flows, and matches RouteManifest.gravitasStarter()")
+    func gravitasExampleManifestValidates() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let exampleURL = packageRoot.appendingPathComponent("examples/gravitas.routes.json")
+        let loaded = try RouteManifest.load(from: exampleURL)
+        let validation = RouteValidator.validate(loaded, manifestPath: exampleURL.path)
+
+        #expect(validation.valid)
+        #expect(validation.errorCount == 0)
+        #expect(loaded.app == "Gravitas")
+        #expect(loaded.deepLinkScheme == "gravitas")
+        #expect(loaded.routes.count == 12)
+        #expect(loaded.flows.count == 4)
+        #expect(loaded == RouteManifest.gravitasStarter())
     }
 }

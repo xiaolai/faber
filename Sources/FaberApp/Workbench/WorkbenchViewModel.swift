@@ -255,6 +255,17 @@ final class WorkbenchViewModel {
 
         compileCurrentSpike()
         seedBaselineAuditRecord()
+
+        if let launchMode = ProcessInfo.processInfo.environment["FABER_LAUNCH_MODE"]?.lowercased() {
+            switch launchMode {
+            case "live", "livewall": selectMode(.liveWall)
+            case "tokens", "tokensmith": selectMode(.tokenSmith)
+            case "shell", "shellsmith": selectMode(.shellSmith)
+            case "audit", "auditmatrix": selectMode(.auditMatrix)
+            case "icon", "iconstudio": selectMode(.iconStudio)
+            default: break
+            }
+        }
     }
 
     // MARK: - Token Smith Computed Helpers

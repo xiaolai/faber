@@ -138,8 +138,19 @@ struct FaberV3CLIIntegrationTests {
         let platforms = Set(report.capabilities.map(\.platform))
         #expect(platforms == Set(LivePlatform.allCases))
         let implemented = Set(report.capabilities.filter(\.implemented).map(\.platform))
-        #expect(implemented.contains(.linux))
-        #expect(implemented.contains(.macos))
+        #expect(implemented == Set(LivePlatform.allCases))
+    }
+
+    @Test("faber routes validate passes 100% on examples/gravitas.routes.json")
+    func routesValidateGravitasExample() throws {
+        let examplePath = Self.packageRootURL.appendingPathComponent("examples/gravitas.routes.json").path
+        let res = try runCLI(["routes", "validate", "--repo", examplePath, "--json"])
+        #expect(res.exitCode == 0, "stderr: \(res.stderr)")
+        let decoded = try JSONDecoder().decode(RouteValidationResult.self, from: Data(res.stdout.utf8))
+        #expect(decoded.valid)
+        #expect(decoded.routeCount == 12)
+        #expect(decoded.flowCount == 4)
+        #expect(decoded.errorCount == 0)
     }
 
     @Test("faber live status rejects malicious --host with non-zero exit and JSON error")
@@ -150,9 +161,9 @@ struct FaberV3CLIIntegrationTests {
         #expect(obj?["ok"] as? Bool == false)
     }
 
-    @Test("faber live start on Phase 3 stub returns structured JSON error and non-zero exit")
-    func liveStartStubError() throws {
-        let res = try runCLI(["live", "start", "--platform", "harmony", "--json"])
+    @Test("faber live start on Tier 3 platform without local emulator returns structured JSON error")
+    func liveStartMissingBinaryError() throws {
+        let res = try runCLI(["live", "start", "--platform", "windows", "--host", "nonexistent.invalid", "--json"])
         #expect(res.exitCode != 0)
         let obj = try JSONSerialization.jsonObject(with: Data(res.stdout.utf8)) as? [String: Any]
         #expect(obj?["ok"] as? Bool == false)

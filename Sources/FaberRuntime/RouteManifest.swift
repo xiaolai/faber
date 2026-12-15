@@ -417,6 +417,253 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
             flows: flows
         )
     }
+
+    /// Rich 12-route / 4-flow Gravitas & Mochie starter manifest matching `examples/gravitas.routes.json`.
+    /// Used by Faber Studio Live Wall as the instant Quick-Start fallback when no repo is opened yet.
+    public static func gravitasStarter() -> RouteManifest {
+        let allPlatforms = LivePlatform.allCases
+        let lightDark: [RouteFixture] = [
+            RouteFixture(name: RouteFixturePreset.light.rawValue),
+            RouteFixture(name: RouteFixturePreset.dark.rawValue),
+        ]
+        let routes: [RouteDefinition] = [
+            RouteDefinition(
+                id: "onboarding-welcome",
+                title: "Onboarding Welcome",
+                group: "Onboarding",
+                deepLink: "gravitas://onboarding/welcome",
+                fixtures: lightDark + [RouteFixture(name: RouteFixturePreset.empty.rawValue)],
+                platforms: allPlatforms,
+                description: "First-run Gravitas / Mochie welcome screen with brand mark and workspace intro."
+            ),
+            RouteDefinition(
+                id: "onboarding-permissions",
+                title: "Onboarding Permissions",
+                group: "Onboarding",
+                deepLink: "gravitas://onboarding/permissions",
+                fixtures: lightDark + [
+                    RouteFixture(name: RouteFixturePreset.populated.rawValue),
+                    RouteFixture(name: RouteFixturePreset.error.rawValue),
+                ],
+                platforms: allPlatforms,
+                description: "Microphone, Accessibility, and Local Network permission checklist during onboarding."
+            ),
+            RouteDefinition(
+                id: "chat-empty",
+                title: "Chat Empty",
+                group: "Chat",
+                deepLink: "gravitas://chat/empty",
+                fixtures: lightDark + [RouteFixture(name: RouteFixturePreset.empty.rawValue)],
+                platforms: allPlatforms,
+                description: "Clean new conversation canvas with starter prompts and docked bottom composer."
+            ),
+            RouteDefinition(
+                id: "chat-populated",
+                title: "Chat Populated",
+                group: "Chat",
+                deepLink: "gravitas://chat/thread",
+                fixtures: lightDark + [
+                    RouteFixture(name: RouteFixturePreset.populated.rawValue),
+                    RouteFixture(name: RouteFixturePreset.error.rawValue),
+                ],
+                platforms: allPlatforms,
+                description: "Populated multi-turn conversation thread with code blocks, tool cards, and timestamps."
+            ),
+            RouteDefinition(
+                id: "chat-streaming",
+                title: "Chat Streaming",
+                group: "Chat",
+                deepLink: "gravitas://chat/streaming",
+                fixtures: lightDark + [RouteFixture(name: RouteFixturePreset.streaming.rawValue)],
+                platforms: allPlatforms,
+                description: "Live token-streaming assistant reply with active stop trigger and reasoning progress."
+            ),
+            RouteDefinition(
+                id: "composer-engine-sheet",
+                title: "Engine -> Model -> Effort Sheet",
+                group: "Composer",
+                deepLink: "gravitas://composer/engine-model-effort",
+                fixtures: lightDark + [RouteFixture(name: RouteFixturePreset.populated.rawValue)],
+                platforms: allPlatforms,
+                description: "Unified Engine -> Model -> Effort selector sheet presented from the composer bar."
+            ),
+            RouteDefinition(
+                id: "message-action-bar",
+                title: "Message Bottom Action Bar",
+                group: "Chat",
+                deepLink: "gravitas://chat/message/actions",
+                fixtures: lightDark + [RouteFixture(name: RouteFixturePreset.populated.rawValue)],
+                platforms: allPlatforms,
+                description: "Message bottom action bar with Copy, Branch, Regenerate, Speak, and Delete controls."
+            ),
+            RouteDefinition(
+                id: "message-delete-confirm",
+                title: "Message Confirmed Delete",
+                group: "Chat",
+                deepLink: "gravitas://chat/message/delete-confirm",
+                fixtures: lightDark + [RouteFixture(name: RouteFixturePreset.populated.rawValue)],
+                platforms: allPlatforms,
+                description: "Destructive confirmation dialog before removing a message pair from the thread."
+            ),
+            RouteDefinition(
+                id: "info-card-orbit",
+                title: "Info Card Orbit",
+                group: "HUD",
+                deepLink: "gravitas://hud/info-card-orbit",
+                fixtures: lightDark + [
+                    RouteFixture(name: RouteFixturePreset.populated.rawValue),
+                    RouteFixture(name: RouteFixturePreset.streaming.rawValue),
+                ],
+                platforms: allPlatforms,
+                description: "Floating Info Card Orbit HUD displaying active subagent telemetry and status cards."
+            ),
+            RouteDefinition(
+                id: "info-card-edge-glide",
+                title: "Info Card Edge Glide",
+                group: "HUD",
+                deepLink: "gravitas://hud/info-card-edge-glide",
+                fixtures: lightDark + [RouteFixture(name: RouteFixturePreset.populated.rawValue)],
+                platforms: allPlatforms,
+                description: "Collapsed Edge Glide tab docked cleanly to the trailing viewport edge."
+            ),
+            RouteDefinition(
+                id: "settings-hub",
+                title: "Settings (6 Categories)",
+                group: "Settings",
+                deepLink: "gravitas://settings",
+                fixtures: lightDark + [RouteFixture(name: RouteFixturePreset.populated.rawValue)],
+                platforms: allPlatforms,
+                description: "Grouped 6-category Settings hub: General, Engines, Voice, Appearance, Privacy, and Advanced."
+            ),
+            RouteDefinition(
+                id: "sidecars-workspace",
+                title: "Sidecars Workspace",
+                group: "Sidecars",
+                deepLink: "gravitas://sidecars/workspace",
+                fixtures: lightDark + [
+                    RouteFixture(name: RouteFixturePreset.populated.rawValue),
+                    RouteFixture(name: RouteFixturePreset.error.rawValue),
+                ],
+                platforms: allPlatforms,
+                description: "Unified Sidecars pane hosting Legion Board, Alan Fleet, and embedded localhost tools."
+            ),
+        ]
+
+        let flows: [RouteFlow] = [
+            RouteFlow(
+                id: "onboarding-to-permissions",
+                title: "Onboarding to Permissions & Ready Chat",
+                steps: [
+                    RouteFlowStep(
+                        fromRoute: "onboarding-welcome",
+                        action: RouteFlowAction(kind: .tap, target: "onboarding-continue-button"),
+                        toRoute: "onboarding-permissions",
+                        assertions: [
+                            "route == onboarding-permissions",
+                            "permissions.microphone.visible == true",
+                        ]
+                    ),
+                    RouteFlowStep(
+                        fromRoute: "onboarding-permissions",
+                        action: RouteFlowAction(kind: .tap, target: "permissions-grant-and-finish"),
+                        toRoute: "chat-empty",
+                        assertions: [
+                            "route == chat-empty",
+                            "composer.focused == true",
+                        ]
+                    ),
+                ]
+            ),
+            RouteFlow(
+                id: "composer-engine-model-effort",
+                title: "Unified Engine -> Model -> Effort Sheet",
+                steps: [
+                    RouteFlowStep(
+                        fromRoute: "chat-populated",
+                        action: RouteFlowAction(kind: .tap, target: "composer-engine-pill"),
+                        toRoute: "composer-engine-sheet",
+                        assertions: [
+                            "sheet.engineSelector.presented == true",
+                            "tiers == [engine, model, effort]",
+                        ]
+                    ),
+                    RouteFlowStep(
+                        fromRoute: "composer-engine-sheet",
+                        action: RouteFlowAction(kind: .tap, target: "effort-tier-high"),
+                        toRoute: "chat-streaming",
+                        assertions: [
+                            "route == chat-streaming",
+                            "composer.effort == high",
+                        ]
+                    ),
+                ]
+            ),
+            RouteFlow(
+                id: "message-bottom-action-delete",
+                title: "Message Bottom Action Bar + Confirmed Delete",
+                steps: [
+                    RouteFlowStep(
+                        fromRoute: "chat-populated",
+                        action: RouteFlowAction(kind: .tap, target: "message-bubble-latest"),
+                        toRoute: "message-action-bar",
+                        assertions: [
+                            "actionBar.visible == true",
+                            "actionBar.actions contains delete",
+                        ]
+                    ),
+                    RouteFlowStep(
+                        fromRoute: "message-action-bar",
+                        action: RouteFlowAction(kind: .tap, target: "message-action-delete"),
+                        toRoute: "message-delete-confirm",
+                        assertions: [
+                            "dialog.confirmDelete.visible == true",
+                        ]
+                    ),
+                    RouteFlowStep(
+                        fromRoute: "message-delete-confirm",
+                        action: RouteFlowAction(kind: .tap, target: "confirm-delete-destructive"),
+                        toRoute: "chat-populated",
+                        assertions: [
+                            "route == chat-populated",
+                            "message.deleted == true",
+                        ]
+                    ),
+                ]
+            ),
+            RouteFlow(
+                id: "info-card-orbit-to-sidecar",
+                title: "Info Card Orbit -> Edge Glide -> Sidecars",
+                steps: [
+                    RouteFlowStep(
+                        fromRoute: "info-card-orbit",
+                        action: RouteFlowAction(kind: .swipe, x: 180, y: 220, endX: 360, endY: 220, durationMs: 320),
+                        toRoute: "info-card-edge-glide",
+                        assertions: [
+                            "hud.mode == edge-glide",
+                            "edgeTab.docked == trailing",
+                        ]
+                    ),
+                    RouteFlowStep(
+                        fromRoute: "info-card-edge-glide",
+                        action: RouteFlowAction(kind: .tap, target: "edge-glide-open-sidecars"),
+                        toRoute: "sidecars-workspace",
+                        assertions: [
+                            "route == sidecars-workspace",
+                            "sidecars.activeCount >= 1",
+                        ]
+                    ),
+                ]
+            ),
+        ]
+
+        return RouteManifest(
+            version: currentVersion,
+            app: "Gravitas",
+            deepLinkScheme: "gravitas",
+            routes: routes,
+            flows: flows
+        )
+    }
 }
 
 // MARK: - Strict Route Validator

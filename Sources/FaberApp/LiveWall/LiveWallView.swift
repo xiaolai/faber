@@ -14,6 +14,14 @@ import Virtualization
 struct LiveWallView: View {
     @Bindable var viewModel: LiveWallViewModel
 
+    private var launchPreferredColorScheme: ColorScheme? {
+        switch ProcessInfo.processInfo.environment["FABER_LAUNCH_APPEARANCE"]?.lowercased() {
+        case "dark": .dark
+        case "light": .light
+        default: nil
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             routeFlowSidebar
@@ -33,6 +41,7 @@ struct LiveWallView: View {
                 .frame(maxHeight: .infinity)
         }
         .background(Color(nsColor: .textBackgroundColor))
+        .preferredColorScheme(launchPreferredColorScheme)
         .ignoresSafeArea(.container, edges: .top)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .scrollEdgeEffectStyle(.none, for: .top)
@@ -84,22 +93,27 @@ struct LiveWallView: View {
         VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
             sectionHeader("Repository")
 
+            VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
+                Text(viewModel.repoDisplayName)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text("\(viewModel.manifest.routes.count) routes · \(viewModel.manifest.flows.count) flows")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
             HStack(spacing: LiveWallMetrics.spaceSM) {
-                VStack(alignment: .leading, spacing: LiveWallMetrics.spaceXXS) {
-                    Text(viewModel.repoDisplayName)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text("\(viewModel.manifest.routes.count) routes · \(viewModel.manifest.flows.count) flows")
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
                 Button("Open Repo") {
                     viewModel.isShowingRepoImporter = true
                 }
                 .controlSize(.small)
+
+                Button("Load Gravitas Sample") {
+                    viewModel.loadGravitasSample()
+                }
+                .controlSize(.small)
+                .buttonStyle(.bordered)
             }
 
             if let error = viewModel.repoLoadError {

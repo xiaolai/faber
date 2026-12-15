@@ -59,7 +59,7 @@ final class LiveWallViewModel {
     private let sessionManager: LiveSessionManager
 
     init(
-        manifest: RouteManifest = RouteManifest.starter(app: "Faber", deepLinkScheme: "faber"),
+        manifest: RouteManifest = RouteManifest.gravitasStarter(),
         sessionManager: LiveSessionManager = LiveSessionManager()
     ) {
         self.manifest = manifest
@@ -67,6 +67,30 @@ final class LiveWallViewModel {
         self.selectedRouteId = manifest.routes.first?.id ?? ""
         self.selectedFlowId = manifest.flows.first?.id
         self.sessionManager = sessionManager
+
+        let env = ProcessInfo.processInfo.environment
+        if let rawAppearance = env["FABER_LAUNCH_APPEARANCE"]?.lowercased(),
+           let parsedTheme = LiveTheme.parse(rawAppearance) {
+            self.appearance = parsedTheme
+        }
+        if env["FABER_LAUNCH_DEMO_PIN"] == "1" {
+            self.isPinModeEnabled = true
+            if manifest.route(id: "chat-populated") != nil {
+                self.selectedRouteId = "chat-populated"
+            }
+            _ = self.addPinnedIssue(
+                platform: .web,
+                normalizedX: 0.42,
+                normalizedY: 0.68,
+                note: "Verify composer glass edge fade in populated thread"
+            )
+            _ = self.addPinnedIssue(
+                platform: .macos,
+                normalizedX: 0.74,
+                normalizedY: 0.24,
+                note: "Check Info Card Orbit trailing clearance"
+            )
+        }
     }
 
     // MARK: - Computed Projections
@@ -163,6 +187,19 @@ final class LiveWallViewModel {
         } catch {
             self.repoLoadError = error.localizedDescription
         }
+    }
+
+    /// Loads the built-in 12-route / 4-flow Gravitas & Mochie starter manifest.
+    func loadGravitasSample() {
+        let sample = RouteManifest.gravitasStarter()
+        self.manifest = sample
+        self.repoURL = nil
+        self.validationResult = RouteValidator.validate(sample)
+        self.repoLoadError = nil
+        self.selectedRouteId = sample.routes.first?.id ?? ""
+        self.selectedFlowId = sample.flows.first?.id
+        self.activeFlowStepIndex = 0
+        self.isShowingFlowAfterState = false
     }
 
     // MARK: - Route & Flow Stepping

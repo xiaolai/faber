@@ -136,7 +136,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                 .android: AndroidLiveAdapter(executor: executor),
                 .linux: LinuxLiveAdapter(executor: executor),
                 .macos: MacOSLiveAdapter(executor: executor),
-                .harmony: HarmonyLiveAdapter(executor: executor),
+                .harmony: HarmonyOSLiveAdapter(executor: executor),
                 .windows: WindowsLiveAdapter(executor: executor),
             ]
         }

@@ -43,9 +43,16 @@ enum RoutesCommands {
         }
     }
 
+    private static func resolveManifestURL(from path: String) -> URL {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        if url.pathExtension.lowercased() == "json" {
+            return url
+        }
+        return RouteManifest.manifestURL(inRepo: url)
+    }
+
     private static func runList(repoPath: String, json: Bool) throws -> CLIOutput {
-        let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
-        let manifestURL = RouteManifest.manifestURL(inRepo: repoURL)
+        let manifestURL = resolveManifestURL(from: repoPath)
         let manifest = try RouteManifest.load(from: manifestURL)
 
         let receipt = RoutesListReceipt(
@@ -80,8 +87,7 @@ enum RoutesCommands {
     }
 
     private static func runValidate(repoPath: String, json: Bool) throws -> CLIOutput {
-        let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
-        let manifestURL = RouteManifest.manifestURL(inRepo: repoURL)
+        let manifestURL = resolveManifestURL(from: repoPath)
         let manifest = try RouteManifest.load(from: manifestURL)
         let result = RouteValidator.validate(manifest, manifestPath: manifestURL.path)
         let exitCode: Int32 = result.valid ? 0 : 1
