@@ -11,6 +11,8 @@ enum LiveSubcommand: Equatable, Sendable {
         device: String?,
         posture: DevicePosture?,
         host: String?,
+        port: Int?,
+        proxyJump: String?,
         baseURL: String?,
         bundleId: String?,
         json: Bool
@@ -29,6 +31,8 @@ enum LiveSubcommand: Equatable, Sendable {
         fixture: String?,
         device: String?,
         host: String?,
+        port: Int?,
+        proxyJump: String?,
         json: Bool
     )
     case tap(
@@ -38,6 +42,8 @@ enum LiveSubcommand: Equatable, Sendable {
         target: String?,
         device: String?,
         host: String?,
+        port: Int?,
+        proxyJump: String?,
         json: Bool
     )
     case typeText(
@@ -46,6 +52,8 @@ enum LiveSubcommand: Equatable, Sendable {
         target: String?,
         device: String?,
         host: String?,
+        port: Int?,
+        proxyJump: String?,
         json: Bool
     )
     case posture(
@@ -64,6 +72,8 @@ enum LiveSubcommand: Equatable, Sendable {
         outputDirectory: String,
         device: String?,
         host: String?,
+        port: Int?,
+        proxyJump: String?,
         bundleId: String?,
         settleMs: Int?,
         json: Bool
@@ -75,7 +85,19 @@ enum LiveSubcommand: Equatable, Sendable {
         waylandDisplay: String?,
         device: String?,
         host: String?,
+        port: Int?,
+        proxyJump: String?,
         bundleId: String?,
+        json: Bool
+    )
+    case axTree(
+        platform: LivePlatform,
+        process: String?,
+        title: String?,
+        maxDepth: Int?,
+        host: String?,
+        port: Int?,
+        proxyJump: String?,
         json: Bool
     )
     case flow(
@@ -86,6 +108,8 @@ enum LiveSubcommand: Equatable, Sendable {
         theme: LiveTheme?,
         device: String?,
         host: String?,
+        port: Int?,
+        proxyJump: String?,
         bundleId: String?,
         settleMs: Int?,
         json: Bool
@@ -126,13 +150,15 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
-        case .start(let platform, let device, let posture, let host, let baseURL, let bundleId, let json):
+        case .start(let platform, let device, let posture, let host, let port, let proxyJump, let baseURL, let bundleId, let json):
             let session = try manager.start(
                 platform: platform,
                 options: LiveStartOptions(
                     device: device,
                     posture: posture,
                     host: host,
+                    port: port,
+                    proxyJump: proxyJump,
                     baseURL: baseURL,
                     bundleId: bundleId
                 )
@@ -153,7 +179,7 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let json):
+        case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let port, let proxyJump, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let receipt = try manager.navigate(
@@ -163,31 +189,37 @@ enum LiveCommands {
                 theme: theme,
                 fixture: fixture,
                 host: host,
-                device: device
+                device: device,
+                port: port,
+                proxyJump: proxyJump
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .tap(let platform, let x, let y, let target, let device, let host, let json):
+        case .tap(let platform, let x, let y, let target, let device, let host, let port, let proxyJump, let json):
             let receipt = try manager.input(
                 platform: platform,
                 action: .tap(x: x, y: y, target: target),
                 host: host,
-                device: device
+                device: device,
+                port: port,
+                proxyJump: proxyJump
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .typeText(let platform, let text, let target, let device, let host, let json):
+        case .typeText(let platform, let text, let target, let device, let host, let port, let proxyJump, let json):
             let receipt = try manager.input(
                 platform: platform,
                 action: .type(text: text, target: target),
                 host: host,
-                device: device
+                device: device,
+                port: port,
+                proxyJump: proxyJump
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
@@ -206,7 +238,7 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let bundleId, let settleMs, let json):
+        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -220,7 +252,9 @@ enum LiveCommands {
                 host: host,
                 device: device,
                 bundleId: bundleId,
-                settleMs: settleMs
+                settleMs: settleMs,
+                port: port,
+                proxyJump: proxyJump
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {
@@ -241,7 +275,7 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let bundleId, let json):
+        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let json):
             let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
             let receipt = try manager.snapshot(
                 platform: platform,
@@ -250,7 +284,9 @@ enum LiveCommands {
                 waylandDisplay: waylandDisplay,
                 host: host,
                 device: device,
-                bundleId: bundleId
+                bundleId: bundleId,
+                port: port,
+                proxyJump: proxyJump
             )
             let exitCode: Int32 = receipt.ok ? 0 : 1
             if json {
@@ -262,7 +298,32 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let bundleId, let settleMs, let json):
+        case .axTree(let platform, let process, let title, let maxDepth, let host, let port, let proxyJump, let json):
+            let receipt = try manager.axTree(
+                platform: platform,
+                process: process,
+                title: title,
+                maxDepth: maxDepth,
+                host: host,
+                port: port,
+                proxyJump: proxyJump
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            var lines: [String] = [
+                "LIVE AX-TREE [\(receipt.platform.rawValue)] host=\(receipt.host) root=\(receipt.tree.controlType) '\(receipt.tree.name)' (id=\(receipt.tree.automationId))",
+            ]
+            func appendTree(_ node: WindowsAXNode, indent: String) {
+                lines.append("\(indent)- \(node.controlType) name='\(node.name)' id='\(node.automationId)' bounds=(\(node.bounds.x),\(node.bounds.y),\(node.bounds.width)x\(node.bounds.height)) enabled=\(node.isEnabled)")
+                for child in node.children {
+                    appendTree(child, indent: indent + "  ")
+                }
+            }
+            appendTree(receipt.tree, indent: "  ")
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+
+        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -275,7 +336,9 @@ enum LiveCommands {
                 host: host,
                 device: device,
                 bundleId: bundleId,
-                settleMs: settleMs
+                settleMs: settleMs,
+                port: port,
+                proxyJump: proxyJump
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {

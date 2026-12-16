@@ -1,0 +1,1101 @@
+﻿<#
+.SYNOPSIS
+    faber-win-agent.ps1 — Zero-dependency Windows 11 live UI automation & capture agent for Faber.
+.DESCRIPTION
+    Self-contained PowerShell 5.1 / 7 + inline C# (.NET / Win32 / UIAutomationClient / System.Drawing)
+    agent executed locally or over OpenSSH by Faber's WindowsLiveAdapter.
+
+    Commands:
+      --version | version
+      health
+      theme <light|dark> | theme --mode <light|dark>
+      open <uri-or-exe> [--args <str>]
+      navigate --url <uri> [--fixture <name>]
+      capture [--process <name>] [--title <substr>] [--out <path>] [--stdout] [--base64] [--backend <auto|gdi|dxgi>] [--format png]
+      ax-tree [--process <name>] [--title <substr>] [--max-depth <n>]
+      tap --target <automationId|name|x,y> [--x <n> --y <n>] [--process <name>]
+      type [--target <automationId|name>] --text <str> [--process <name>]
+      key --name <key>
+      input click|type|key|drag|resize ...
+      start --session <id> [--width <n>] [--height <n>] [--transport <str>]
+      stop --session <id>
+#>
+
+[CmdletBinding()]
+param(
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$RawArgs
+)
+
+$ErrorActionPreference = 'Stop'
+$AgentVersion = '1.0.0'
+
+try {
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+} catch {
+    # Non-interactive stream without console handle
+}
+
+function Write-JsonOut {
+    param([Parameter(Mandatory = $true)]$Object)
+    $json = $Object | ConvertTo-Json -Depth 32 -Compress
+    [Console]::Out.WriteLine($json)
+}
+
+function Fail-Agent {
+    param(
+        [Parameter(Mandatory = $true)][string]$Message,
+        [int]$ExitCode = 1
+    )
+    $errObj = [ordered]@{
+        ok    = $false
+        error = $Message
+    }
+    [Console]::Error.WriteLine(($errObj | ConvertTo-Json -Compress))
+    exit $ExitCode
+}
+
+function Parse-Options {
+    param([string[]]$Tokens)
+    $opts = @{}
+    $pos = New-Object System.Collections.Generic.List[string]
+    $i = 0
+    while ($i -lt $Tokens.Count) {
+        $tok = $Tokens[$i]
+        if ($tok -like '--*') {
+            $eqIdx = $tok.IndexOf('=')
+            if ($eqIdx -gt 2) {
+                $k = $tok.Substring(2, $eqIdx - 2)
+                $v = $tok.Substring($eqIdx + 1)
+                $opts[$k] = $v
+                $i++
+            } else {
+                $k = $tok.Substring(2)
+                if (($i + 1) -lt $Tokens.Count -and -not ($Tokens[$i + 1] -like '--*')) {
+                    $opts[$k] = $Tokens[$i + 1]
+                    $i += 2
+                } else {
+                    $opts[$k] = $true
+                    $i++
+                }
+            }
+        } else {
+            $pos.Add($tok)
+            $i++
+        }
+    }
+    return @{ Options = $opts; Positional = $pos.ToArray() }
+}
+
+function Ensure-NativeBridge {
+    if ('FaberWinAgent.NativeBridge' -as [type]) {
+        return
+    }
+
+    $refPaths = New-Object System.Collections.Generic.List[string]
+    foreach ($asmName in @('System.Drawing', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase')) {
+        try {
+            $loaded = [System.Reflection.Assembly]::LoadWithPartialName($asmName)
+            if ($loaded -and $loaded.Location) {
+                $refPaths.Add($loaded.Location)
+            }
+        } catch {
+            # Ignore optional assembly load failure on partial environments
+        }
+    }
+    try {
+        Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+        Add-Type -AssemblyName UIAutomationClient -ErrorAction SilentlyContinue
+        Add-Type -AssemblyName UIAutomationTypes -ErrorAction SilentlyContinue
+        Add-Type -AssemblyName WindowsBase -ErrorAction SilentlyContinue
+    } catch {}
+
+    # Also add System.Drawing.Common / Primitives on PowerShell 7 if present
+    foreach ($asm in [AppDomain]::CurrentDomain.GetAssemblies()) {
+        $n = $asm.GetName().Name
+        if ($n -in @('System.Drawing', 'System.Drawing.Common', 'System.Drawing.Primitives', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase', 'System.Runtime', 'System.Diagnostics.Process', 'System.ComponentModel.Primitives')) {
+            if ($asm.Location -and -not $refPaths.Contains($asm.Location)) {
+                $refPaths.Add($asm.Location)
+            }
+        }
+    }
+
+    $csharp = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Automation;
+
+namespace FaberWinAgent
+{
+    public static class NativeBridge
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct INPUT
+        {
+            public uint type;
+            public InputUnion U;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        public struct InputUnion
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        private const uint INPUT_MOUSE = 0;
+        private const uint INPUT_KEYBOARD = 1;
+        private const uint MOUSEEVENTF_MOVE = 0x0001;
+        private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+        private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+        private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+        private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+        private const uint KEYEVENTF_UNICODE = 0x0004;
+        private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+        private const uint PW_RENDERFULLCONTENT = 0x00000002;
+        private const uint WM_SETTINGCHANGE = 0x001A;
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
+        private const int SW_RESTORE = 9;
+        private const int SM_CXSCREEN = 0;
+        private const int SM_CYSCREEN = 1;
+        private const int SM_XVIRTUALSCREEN = 76;
+        private const int SM_YVIRTUALSCREEN = 77;
+        private const int SM_CXVIRTUALSCREEN = 78;
+        private const int SM_CYVIRTUALSCREEN = 79;
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForSystem();
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        private static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr SendMessageTimeout(
+            IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam,
+            uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+
+        public static void EnableDpiAwareness()
+        {
+            try
+            {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+                if (!SetProcessDpiAwarenessContext(new IntPtr(-4)))
+                {
+                    SetProcessDPIAware();
+                }
+            }
+            catch
+            {
+                try { SetProcessDPIAware(); } catch { }
+            }
+        }
+
+        public static double GetDpiScale()
+        {
+            EnableDpiAwareness();
+            try
+            {
+                uint dpi = GetDpiForSystem();
+                if (dpi > 0) return Math.Round(dpi / 96.0, 2);
+            }
+            catch { }
+            return 1.0;
+        }
+
+        public static void BroadcastThemeChange()
+        {
+            UIntPtr result;
+            SendMessageTimeout(
+                new IntPtr(0xffff),
+                WM_SETTINGCHANGE,
+                UIntPtr.Zero,
+                "ImmersiveColorSet",
+                SMTO_ABORTIFHUNG,
+                2000,
+                out result
+            );
+        }
+
+        public static IntPtr FindWindow(string processName, string titleSubstr)
+        {
+            string normProc = string.IsNullOrWhiteSpace(processName)
+                ? null
+                : processName.Trim().ToLowerInvariant();
+            if (normProc != null && normProc.EndsWith(".exe"))
+            {
+                normProc = normProc.Substring(0, normProc.Length - 4);
+            }
+            string normTitle = string.IsNullOrWhiteSpace(titleSubstr)
+                ? null
+                : titleSubstr.Trim().ToLowerInvariant();
+
+            IntPtr found = IntPtr.Zero;
+            int bestArea = -1;
+
+            EnumWindows((hWnd, lParam) =>
+            {
+                if (!IsWindowVisible(hWnd)) return true;
+
+                RECT r;
+                if (!GetWindowBounds(hWnd, out r)) return true;
+                int w = r.Right - r.Left;
+                int h = r.Bottom - r.Top;
+                if (w < 40 || h < 40) return true;
+
+                if (normProc != null)
+                {
+                    uint pid;
+                    GetWindowThreadProcessId(hWnd, out pid);
+                    if (pid == 0) return true;
+                    try
+                    {
+                        var proc = Process.GetProcessById((int)pid);
+                        var pname = (proc.ProcessName ?? "").ToLowerInvariant();
+                        if (pname != normProc && !pname.Contains(normProc))
+                        {
+                            return true;
+                        }
+                    }
+                    catch
+                    {
+                        return true;
+                    }
+                }
+
+                if (normTitle != null)
+                {
+                    var sb = new StringBuilder(512);
+                    GetWindowText(hWnd, sb, sb.Capacity);
+                    var title = sb.ToString().ToLowerInvariant();
+                    if (!title.Contains(normTitle)) return true;
+                }
+
+                int area = w * h;
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    found = hWnd;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            return found;
+        }
+
+        public static bool GetWindowBounds(IntPtr hWnd, out RECT rect)
+        {
+            rect = new RECT();
+            try
+            {
+                int hr = DwmGetWindowAttribute(hWnd, DWMWA_EXTENDED_FRAME_BOUNDS, out rect, Marshal.SizeOf(typeof(RECT)));
+                if (hr == 0 && (rect.Right - rect.Left) > 0 && (rect.Bottom - rect.Top) > 0)
+                {
+                    return true;
+                }
+            }
+            catch { }
+            return GetWindowRect(hWnd, out rect);
+        }
+
+        public static byte[] CapturePng(string processName, string titleSubstr)
+        {
+            EnableDpiAwareness();
+
+            if (!string.IsNullOrWhiteSpace(processName) || !string.IsNullOrWhiteSpace(titleSubstr))
+            {
+                IntPtr hWnd = FindWindow(processName, titleSubstr);
+                if (hWnd == IntPtr.Zero)
+                {
+                    throw new InvalidOperationException("No visible window matched process='" + (processName ?? "") + "' title='" + (titleSubstr ?? "") + "'.");
+                }
+                RECT bounds;
+                if (!GetWindowBounds(hWnd, out bounds))
+                {
+                    throw new InvalidOperationException("Failed to read target window bounds.");
+                }
+                int width = Math.Max(1, bounds.Right - bounds.Left);
+                int height = Math.Max(1, bounds.Bottom - bounds.Top);
+
+                using (var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb))
+                {
+                    bool printed = false;
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        IntPtr hdc = g.GetHdc();
+                        try
+                        {
+                            printed = PrintWindow(hWnd, hdc, PW_RENDERFULLCONTENT);
+                        }
+                        finally
+                        {
+                            g.ReleaseHdc(hdc);
+                        }
+                    }
+
+                    if (!printed || IsMostlyEmpty(bmp))
+                    {
+                        using (var g = Graphics.FromImage(bmp))
+                        {
+                            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new System.Drawing.Size(width, height), CopyPixelOperation.SourceCopy);
+                        }
+                    }
+
+                    using (var ms = new MemoryStream())
+                    {
+                        bmp.Save(ms, ImageFormat.Png);
+                        return ms.ToArray();
+                    }
+                }
+            }
+            else
+            {
+                int width = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
+                int height = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
+                using (var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb))
+                {
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.CopyFromScreen(0, 0, 0, 0, new System.Drawing.Size(width, height), CopyPixelOperation.SourceCopy);
+                    }
+                    using (var ms = new MemoryStream())
+                    {
+                        bmp.Save(ms, ImageFormat.Png);
+                        return ms.ToArray();
+                    }
+                }
+            }
+        }
+
+        private static bool IsMostlyEmpty(Bitmap bmp)
+        {
+            int stepX = Math.Max(1, bmp.Width / 8);
+            int stepY = Math.Max(1, bmp.Height / 8);
+            for (int y = stepY / 2; y < bmp.Height; y += stepY)
+            {
+                for (int x = stepX / 2; x < bmp.Width; x += stepX)
+                {
+                    Color c = bmp.GetPixel(x, y);
+                    if (c.A > 0 && (c.R > 0 || c.G > 0 || c.B > 0))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        public static void ResizeWindow(string processName, string titleSubstr, int width, int height)
+        {
+            IntPtr hWnd = (!string.IsNullOrWhiteSpace(processName) || !string.IsNullOrWhiteSpace(titleSubstr))
+                ? FindWindow(processName, titleSubstr)
+                : GetForegroundWindow();
+            if (hWnd == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("No target window found for resize.");
+            }
+            RECT bounds;
+            GetWindowRect(hWnd, out bounds);
+            ShowWindow(hWnd, SW_RESTORE);
+            MoveWindow(hWnd, bounds.Left, bounds.Top, Math.Max(320, width), Math.Max(320, height), true);
+        }
+
+        public static void ClickAt(int x, int y)
+        {
+            EnableDpiAwareness();
+            MovePointerAbsolute(x, y);
+            var inputs = new INPUT[2];
+            inputs[0].type = INPUT_MOUSE;
+            inputs[0].U.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            inputs[1].type = INPUT_MOUSE;
+            inputs[1].U.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        public static void Drag(int x1, int y1, int x2, int y2, int durationMs)
+        {
+            EnableDpiAwareness();
+            int steps = Math.Max(4, Math.Min(30, durationMs / 16));
+            MovePointerAbsolute(x1, y1);
+            var down = new INPUT[1];
+            down[0].type = INPUT_MOUSE;
+            down[0].U.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            SendInput(1, down, Marshal.SizeOf(typeof(INPUT)));
+
+            int stepDelay = steps > 0 ? Math.Max(0, durationMs / steps) : 0;
+            for (int i = 1; i <= steps; i++)
+            {
+                int cx = x1 + ((x2 - x1) * i) / steps;
+                int cy = y1 + ((y2 - y1) * i) / steps;
+                MovePointerAbsolute(cx, cy);
+                if (stepDelay > 0) Thread.Sleep(stepDelay);
+            }
+
+            var up = new INPUT[1];
+            up[0].type = INPUT_MOUSE;
+            up[0].U.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            SendInput(1, up, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private static void MovePointerAbsolute(int x, int y)
+        {
+            int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            int vw = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+            int vh = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            int absX = (int)Math.Round(((double)(x - vx) * 65535.0) / Math.Max(1, vw - 1));
+            int absY = (int)Math.Round(((double)(y - vy) * 65535.0) / Math.Max(1, vh - 1));
+            var move = new INPUT[1];
+            move[0].type = INPUT_MOUSE;
+            move[0].U.mi.dx = absX;
+            move[0].U.mi.dy = absY;
+            move[0].U.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+            SendInput(1, move, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        public static void SendUnicodeText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            var list = new List<INPUT>(text.Length * 2);
+            foreach (char ch in text)
+            {
+                var down = new INPUT();
+                down.type = INPUT_KEYBOARD;
+                down.U.ki.wScan = ch;
+                down.U.ki.dwFlags = KEYEVENTF_UNICODE;
+                list.Add(down);
+
+                var up = new INPUT();
+                up.type = INPUT_KEYBOARD;
+                up.U.ki.wScan = ch;
+                up.U.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+                list.Add(up);
+            }
+            SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        public static void SendVirtualKey(string keyName)
+        {
+            ushort vk = ResolveVirtualKey(keyName);
+            var inputs = new INPUT[2];
+            inputs[0].type = INPUT_KEYBOARD;
+            inputs[0].U.ki.wVk = vk;
+            inputs[1].type = INPUT_KEYBOARD;
+            inputs[1].U.ki.wVk = vk;
+            inputs[1].U.ki.dwFlags = KEYEVENTF_KEYUP;
+            SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private static ushort ResolveVirtualKey(string name)
+        {
+            switch ((name ?? "").Trim().ToLowerInvariant())
+            {
+                case "enter": case "return": return 0x0D;
+                case "tab": return 0x09;
+                case "esc": case "escape": return 0x1B;
+                case "space": return 0x20;
+                case "backspace": case "back": return 0x08;
+                case "delete": case "del": return 0x2E;
+                case "left": return 0x25;
+                case "up": return 0x26;
+                case "right": return 0x27;
+                case "down": return 0x28;
+                case "home": return 0x24;
+                case "end": return 0x23;
+                case "pageup": return 0x21;
+                case "pagedown": return 0x22;
+                default:
+                    if (!string.IsNullOrEmpty(name) && name.Length == 1)
+                    {
+                        char c = char.ToUpperInvariant(name[0]);
+                        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return (ushort)c;
+                    }
+                    throw new ArgumentException("Unsupported key name: " + name);
+            }
+        }
+
+        public static AutomationElement ResolveRootElement(string processName, string titleSubstr)
+        {
+            if (!string.IsNullOrWhiteSpace(processName) || !string.IsNullOrWhiteSpace(titleSubstr))
+            {
+                IntPtr hWnd = FindWindow(processName, titleSubstr);
+                if (hWnd == IntPtr.Zero)
+                {
+                    throw new InvalidOperationException("No visible window matched process='" + (processName ?? "") + "' title='" + (titleSubstr ?? "") + "'.");
+                }
+                return AutomationElement.FromHandle(hWnd);
+            }
+            IntPtr fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero)
+            {
+                try { return AutomationElement.FromHandle(fg); } catch { }
+            }
+            return AutomationElement.RootElement;
+        }
+
+        public static AutomationElement FindTargetElement(string target, string processName, string titleSubstr)
+        {
+            var root = ResolveRootElement(processName, titleSubstr);
+            var byId = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, target));
+            if (byId != null) return byId;
+
+            var byName = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, target));
+            if (byName != null) return byName;
+
+            // Case-insensitive substring fallback across descendants (bounded)
+            string needle = target.ToLowerInvariant();
+            var all = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            for (int i = 0; i < all.Count && i < 2000; i++)
+            {
+                var el = all[i];
+                try
+                {
+                    string id = (el.Current.AutomationId ?? "").ToLowerInvariant();
+                    string nm = (el.Current.Name ?? "").ToLowerInvariant();
+                    if (id == needle || nm == needle || (!string.IsNullOrEmpty(nm) && nm.Contains(needle)))
+                    {
+                        return el;
+                    }
+                }
+                catch { }
+            }
+            throw new InvalidOperationException("UIAutomation target not found: '" + target + "'.");
+        }
+
+        public static string InvokeTarget(string target, string processName, string titleSubstr)
+        {
+            var el = FindTargetElement(target, processName, titleSubstr);
+            object patternObj;
+            if (el.TryGetCurrentPattern(InvokePattern.Pattern, out patternObj))
+            {
+                ((InvokePattern)patternObj).Invoke();
+                return "invoke-pattern";
+            }
+            if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out patternObj))
+            {
+                ((SelectionItemPattern)patternObj).Select();
+                return "selection-item-pattern";
+            }
+            if (el.TryGetCurrentPattern(TogglePattern.Pattern, out patternObj))
+            {
+                ((TogglePattern)patternObj).Toggle();
+                return "toggle-pattern";
+            }
+            var rect = el.Current.BoundingRectangle;
+            if (!rect.IsEmpty && rect.Width > 0 && rect.Height > 0)
+            {
+                int cx = (int)Math.Round(rect.Left + rect.Width / 2.0);
+                int cy = (int)Math.Round(rect.Top + rect.Height / 2.0);
+                ClickAt(cx, cy);
+                return "bounds-click(" + cx + "," + cy + ")";
+            }
+            throw new InvalidOperationException("Target '" + target + "' has no invokable pattern or visible bounds.");
+        }
+
+        public static string TypeIntoTarget(string target, string text, string processName, string titleSubstr)
+        {
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                SendUnicodeText(text);
+                return "focused-sendinput";
+            }
+            var el = FindTargetElement(target, processName, titleSubstr);
+            object patternObj;
+            if (el.TryGetCurrentPattern(ValuePattern.Pattern, out patternObj))
+            {
+                var vp = (ValuePattern)patternObj;
+                if (!vp.Current.IsReadOnly)
+                {
+                    vp.SetValue(text);
+                    return "value-pattern";
+                }
+            }
+            try { el.SetFocus(); } catch { }
+            Thread.Sleep(50);
+            SendUnicodeText(text);
+            return "focus-sendinput";
+        }
+
+        public static Dictionary<string, object> BuildAxTree(string processName, string titleSubstr, int maxDepth)
+        {
+            var root = ResolveRootElement(processName, titleSubstr);
+            return WalkNode(root, 0, Math.Max(1, Math.Min(maxDepth, 16)));
+        }
+
+        private static Dictionary<string, object> WalkNode(AutomationElement el, int depth, int maxDepth)
+        {
+            string autoId = "";
+            string name = "";
+            string ctrlType = "Unknown";
+            bool isEnabled = false;
+            bool hasFocus = false;
+            int bx = 0, by = 0, bw = 0, bh = 0;
+
+            try { autoId = el.Current.AutomationId ?? ""; } catch { }
+            try { name = el.Current.Name ?? ""; } catch { }
+            try
+            {
+                var ct = el.Current.ControlType;
+                if (ct != null && ct.ProgrammaticName != null)
+                {
+                    ctrlType = ct.ProgrammaticName.Replace("ControlType.", "");
+                }
+            }
+            catch { }
+            try { isEnabled = el.Current.IsEnabled; } catch { }
+            try { hasFocus = el.Current.HasKeyboardFocus; } catch { }
+            try
+            {
+                var r = el.Current.BoundingRectangle;
+                if (!r.IsEmpty && !double.IsInfinity(r.Left) && !double.IsInfinity(r.Top) && !double.IsInfinity(r.Width) && !double.IsInfinity(r.Height))
+                {
+                    bx = (int)Math.Round(r.Left);
+                    by = (int)Math.Round(r.Top);
+                    bw = (int)Math.Round(r.Width);
+                    bh = (int)Math.Round(r.Height);
+                }
+            }
+            catch { }
+
+            var children = new List<Dictionary<string, object>>();
+            if (depth < maxDepth)
+            {
+                try
+                {
+                    var walker = TreeWalker.ControlViewWalker;
+                    var child = walker.GetFirstChild(el);
+                    int count = 0;
+                    while (child != null && count < 128)
+                    {
+                        children.Add(WalkNode(child, depth + 1, maxDepth));
+                        child = walker.GetNextSibling(child);
+                        count++;
+                    }
+                }
+                catch { }
+            }
+
+            var bounds = new Dictionary<string, object>();
+            bounds["x"] = bx;
+            bounds["y"] = by;
+            bounds["width"] = bw;
+            bounds["height"] = bh;
+
+            var node = new Dictionary<string, object>();
+            node["automationId"] = autoId;
+            node["name"] = name;
+            node["controlType"] = ctrlType;
+            node["bounds"] = bounds;
+            node["isEnabled"] = isEnabled;
+            node["hasKeyboardFocus"] = hasFocus;
+            node["children"] = children;
+            return node;
+        }
+    }
+}
+'@
+
+    if ($refPaths.Count -gt 0) {
+        Add-Type -TypeDefinition $csharp -Language CSharp -ReferencedAssemblies ($refPaths.ToArray())
+    } else {
+        Add-Type -TypeDefinition $csharp -Language CSharp -ReferencedAssemblies @('System.Drawing', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase')
+    }
+}
+
+function Get-CurrentTheme {
+    try {
+        $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+        $val = (Get-ItemProperty -Path $regPath -Name 'AppsUseLightTheme' -ErrorAction Stop).AppsUseLightTheme
+        if ($val -eq 0) { return 'dark' }
+        return 'light'
+    } catch {
+        return 'light'
+    }
+}
+
+# MARK: - Dispatch
+
+if (-not $RawArgs -or $RawArgs.Count -eq 0) {
+    Fail-Agent "Missing command. Expected: health|theme|open|navigate|capture|ax-tree|tap|type|key|input|start|stop|version"
+}
+
+$cmd = $RawArgs[0].ToLowerInvariant()
+$rest = @()
+if ($RawArgs.Count -gt 1) {
+    $rest = $RawArgs[1..($RawArgs.Count - 1)]
+}
+
+try {
+    switch ($cmd) {
+        { $_ -in @('--version', '-v', 'version') } {
+            [Console]::Out.WriteLine("faber-win-agent $AgentVersion")
+            exit 0
+        }
+
+        'health' {
+            Ensure-NativeBridge
+            $osVer = [System.Environment]::OSVersion.VersionString
+            $arch = if ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() }
+            $dpi = [FaberWinAgent.NativeBridge]::GetDpiScale()
+            $theme = Get-CurrentTheme
+            $dotnetVer = [System.Environment]::Version.ToString()
+            $psVer = $PSVersionTable.PSVersion.ToString()
+            Write-JsonOut ([ordered]@{
+                ok                = $true
+                agentVersion      = $AgentVersion
+                osVersion         = $osVer
+                arch              = $arch
+                dpiScale          = $dpi
+                theme             = $theme
+                dotnetVersion     = $dotnetVer
+                powershellVersion = $psVer
+                hostname          = $env:COMPUTERNAME
+            })
+            exit 0
+        }
+
+        'theme' {
+            $parsed = Parse-Options $rest
+            $mode = if ($parsed.Options.ContainsKey('mode')) { [string]$parsed.Options['mode'] } elseif ($parsed.Positional.Count -gt 0) { $parsed.Positional[0] } else { '' }
+            $mode = $mode.Trim().ToLowerInvariant()
+            if ($mode -notin @('light', 'dark')) {
+                Fail-Agent "Invalid theme '$mode'. Expected 'light' or 'dark'."
+            }
+            $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+            if (-not (Test-Path $regPath)) {
+                New-Item -Path $regPath -Force | Out-Null
+            }
+            $value = if ($mode -eq 'light') { 1 } else { 0 }
+            Set-ItemProperty -Path $regPath -Name 'AppsUseLightTheme' -Value $value -Type DWord
+            Set-ItemProperty -Path $regPath -Name 'SystemUsesLightTheme' -Value $value -Type DWord
+            Ensure-NativeBridge
+            [FaberWinAgent.NativeBridge]::BroadcastThemeChange()
+            Write-JsonOut ([ordered]@{
+                ok    = $true
+                theme = $mode
+            })
+            exit 0
+        }
+
+        { $_ -in @('open', 'navigate') } {
+            $parsed = Parse-Options $rest
+            $target = if ($parsed.Options.ContainsKey('url')) {
+                [string]$parsed.Options['url']
+            } elseif ($parsed.Positional.Count -gt 0) {
+                $parsed.Positional[0]
+            } else {
+                ''
+            }
+            if ([string]::IsNullOrWhiteSpace($target)) {
+                Fail-Agent "Missing target URI or executable for '$cmd'."
+            }
+            if ($target -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
+                Start-Process -FilePath $target
+            } elseif ($target -like 'shell:AppsFolder\*') {
+                Start-Process -FilePath 'explorer.exe' -ArgumentList $target
+            } else {
+                if ($parsed.Options.ContainsKey('args')) {
+                    Start-Process -FilePath $target -ArgumentList ([string]$parsed.Options['args'])
+                } else {
+                    Start-Process -FilePath $target
+                }
+            }
+            Write-JsonOut ([ordered]@{
+                ok      = $true
+                action  = $cmd
+                target  = $target
+                fixture = if ($parsed.Options.ContainsKey('fixture')) { [string]$parsed.Options['fixture'] } else { $null }
+            })
+            exit 0
+        }
+
+        'capture' {
+            $parsed = Parse-Options $rest
+            Ensure-NativeBridge
+            $procName = if ($parsed.Options.ContainsKey('process')) { [string]$parsed.Options['process'] } else { $null }
+            $titleSub = if ($parsed.Options.ContainsKey('title')) { [string]$parsed.Options['title'] } else { $null }
+            $pngBytes = [FaberWinAgent.NativeBridge]::CapturePng($procName, $titleSub)
+
+            if ($parsed.Options.ContainsKey('out')) {
+                $outPath = [string]$parsed.Options['out']
+                $parent = Split-Path -Path $outPath -Parent
+                if ($parent -and -not (Test-Path $parent)) {
+                    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+                }
+                [System.IO.File]::WriteAllBytes($outPath, $pngBytes)
+                Write-JsonOut ([ordered]@{
+                    ok         = $true
+                    outputPath = $outPath
+                    bytes      = $pngBytes.Length
+                })
+            } elseif ($parsed.Options.ContainsKey('base64')) {
+                [Console]::Out.WriteLine([Convert]::ToBase64String($pngBytes))
+            } else {
+                # Raw binary PNG to stdout
+                $stdoutStream = [Console]::OpenStandardOutput()
+                $stdoutStream.Write($pngBytes, 0, $pngBytes.Length)
+                $stdoutStream.Flush()
+            }
+            exit 0
+        }
+
+        'ax-tree' {
+            $parsed = Parse-Options $rest
+            Ensure-NativeBridge
+            $procName = if ($parsed.Options.ContainsKey('process')) { [string]$parsed.Options['process'] } else { $null }
+            $titleSub = if ($parsed.Options.ContainsKey('title')) { [string]$parsed.Options['title'] } else { $null }
+            $maxDepth = if ($parsed.Options.ContainsKey('max-depth')) { [int]$parsed.Options['max-depth'] } else { 8 }
+            $tree = [FaberWinAgent.NativeBridge]::BuildAxTree($procName, $titleSub, $maxDepth)
+            Write-JsonOut $tree
+            exit 0
+        }
+
+        'tap' {
+            $parsed = Parse-Options $rest
+            Ensure-NativeBridge
+            $procName = if ($parsed.Options.ContainsKey('process')) { [string]$parsed.Options['process'] } else { $null }
+            $titleSub = if ($parsed.Options.ContainsKey('title')) { [string]$parsed.Options['title'] } else { $null }
+            $target = if ($parsed.Options.ContainsKey('target')) {
+                [string]$parsed.Options['target']
+            } elseif ($parsed.Options.ContainsKey('automation-id')) {
+                [string]$parsed.Options['automation-id']
+            } elseif ($parsed.Positional.Count -gt 0) {
+                $parsed.Positional[0]
+            } else {
+                $null
+            }
+
+            if ($target -and $target -match '^\s*(-?\d+)\s*,\s*(-?\d+)\s*$') {
+                $cx = [int]$Matches[1]
+                $cy = [int]$Matches[2]
+                [FaberWinAgent.NativeBridge]::ClickAt($cx, $cy)
+                Write-JsonOut ([ordered]@{ ok = $true; action = 'tap'; method = 'coords'; x = $cx; y = $cy })
+            } elseif ($target) {
+                $method = [FaberWinAgent.NativeBridge]::InvokeTarget($target, $procName, $titleSub)
+                Write-JsonOut ([ordered]@{ ok = $true; action = 'tap'; target = $target; method = $method })
+            } elseif ($parsed.Options.ContainsKey('x') -and $parsed.Options.ContainsKey('y')) {
+                $cx = [int]$parsed.Options['x']
+                $cy = [int]$parsed.Options['y']
+                [FaberWinAgent.NativeBridge]::ClickAt($cx, $cy)
+                Write-JsonOut ([ordered]@{ ok = $true; action = 'tap'; method = 'coords'; x = $cx; y = $cy })
+            } else {
+                Fail-Agent "tap requires --target <automationId|name|x,y> or --x <n> --y <n>."
+            }
+            exit 0
+        }
+
+        'type' {
+            $parsed = Parse-Options $rest
+            Ensure-NativeBridge
+            $procName = if ($parsed.Options.ContainsKey('process')) { [string]$parsed.Options['process'] } else { $null }
+            $titleSub = if ($parsed.Options.ContainsKey('title')) { [string]$parsed.Options['title'] } else { $null }
+            $target = if ($parsed.Options.ContainsKey('target')) {
+                [string]$parsed.Options['target']
+            } elseif ($parsed.Options.ContainsKey('automation-id')) {
+                [string]$parsed.Options['automation-id']
+            } else {
+                $null
+            }
+            $text = if ($parsed.Options.ContainsKey('text')) {
+                [string]$parsed.Options['text']
+            } elseif ($parsed.Positional.Count -gt 0) {
+                $parsed.Positional[0]
+            } else {
+                $null
+            }
+            if ($null -eq $text) {
+                Fail-Agent "type requires --text <str>."
+            }
+            $method = [FaberWinAgent.NativeBridge]::TypeIntoTarget($target, $text, $procName, $titleSub)
+            Write-JsonOut ([ordered]@{ ok = $true; action = 'type'; target = $target; method = $method; length = $text.Length })
+            exit 0
+        }
+
+        'key' {
+            $parsed = Parse-Options $rest
+            Ensure-NativeBridge
+            $keyName = if ($parsed.Options.ContainsKey('name')) { [string]$parsed.Options['name'] } elseif ($parsed.Positional.Count -gt 0) { $parsed.Positional[0] } else { '' }
+            if ([string]::IsNullOrWhiteSpace($keyName)) {
+                Fail-Agent "key requires --name <key>."
+            }
+            [FaberWinAgent.NativeBridge]::SendVirtualKey($keyName)
+            Write-JsonOut ([ordered]@{ ok = $true; action = 'key'; name = $keyName })
+            exit 0
+        }
+
+        'input' {
+            if ($rest.Count -eq 0) { Fail-Agent "input requires a sub-action: click|type|key|drag|resize." }
+            $sub = $rest[0].ToLowerInvariant()
+            $subRest = if ($rest.Count -gt 1) { $rest[1..($rest.Count - 1)] } else { @() }
+            $parsed = Parse-Options $subRest
+            Ensure-NativeBridge
+            switch ($sub) {
+                'click' {
+                    $procName = if ($parsed.Options.ContainsKey('process')) { [string]$parsed.Options['process'] } else { $null }
+                    $titleSub = if ($parsed.Options.ContainsKey('title')) { [string]$parsed.Options['title'] } else { $null }
+                    $target = if ($parsed.Options.ContainsKey('automation-id')) { [string]$parsed.Options['automation-id'] } elseif ($parsed.Options.ContainsKey('target')) { [string]$parsed.Options['target'] } else { $null }
+                    if ($target) {
+                        $method = [FaberWinAgent.NativeBridge]::InvokeTarget($target, $procName, $titleSub)
+                        Write-JsonOut ([ordered]@{ ok = $true; action = 'click'; target = $target; method = $method })
+                    } elseif ($parsed.Options.ContainsKey('x') -and $parsed.Options.ContainsKey('y')) {
+                        $cx = [int]$parsed.Options['x']
+                        $cy = [int]$parsed.Options['y']
+                        [FaberWinAgent.NativeBridge]::ClickAt($cx, $cy)
+                        Write-JsonOut ([ordered]@{ ok = $true; action = 'click'; x = $cx; y = $cy })
+                    } else {
+                        Fail-Agent "input click requires --automation-id/--target or --x/--y."
+                    }
+                }
+                'type' {
+                    $procName = if ($parsed.Options.ContainsKey('process')) { [string]$parsed.Options['process'] } else { $null }
+                    $titleSub = if ($parsed.Options.ContainsKey('title')) { [string]$parsed.Options['title'] } else { $null }
+                    $target = if ($parsed.Options.ContainsKey('automation-id')) { [string]$parsed.Options['automation-id'] } elseif ($parsed.Options.ContainsKey('target')) { [string]$parsed.Options['target'] } else { $null }
+                    $text = if ($parsed.Options.ContainsKey('text')) { [string]$parsed.Options['text'] } else { '' }
+                    $method = [FaberWinAgent.NativeBridge]::TypeIntoTarget($target, $text, $procName, $titleSub)
+                    Write-JsonOut ([ordered]@{ ok = $true; action = 'type'; target = $target; method = $method })
+                }
+                'key' {
+                    $name = if ($parsed.Options.ContainsKey('name')) { [string]$parsed.Options['name'] } else { '' }
+                    [FaberWinAgent.NativeBridge]::SendVirtualKey($name)
+                    Write-JsonOut ([ordered]@{ ok = $true; action = 'key'; name = $name })
+                }
+                'drag' {
+                    $x1 = [int]$parsed.Options['x1']
+                    $y1 = [int]$parsed.Options['y1']
+                    $x2 = [int]$parsed.Options['x2']
+                    $y2 = [int]$parsed.Options['y2']
+                    $dur = if ($parsed.Options.ContainsKey('duration-ms')) { [int]$parsed.Options['duration-ms'] } else { 250 }
+                    [FaberWinAgent.NativeBridge]::Drag($x1, $y1, $x2, $y2, $dur)
+                    Write-JsonOut ([ordered]@{ ok = $true; action = 'drag'; x1 = $x1; y1 = $y1; x2 = $x2; y2 = $y2; durationMs = $dur })
+                }
+                'resize' {
+                    $procName = if ($parsed.Options.ContainsKey('process')) { [string]$parsed.Options['process'] } else { $null }
+                    $titleSub = if ($parsed.Options.ContainsKey('title')) { [string]$parsed.Options['title'] } else { $null }
+                    $w = [int]$parsed.Options['width']
+                    $h = [int]$parsed.Options['height']
+                    [FaberWinAgent.NativeBridge]::ResizeWindow($procName, $titleSub, $w, $h)
+                    Write-JsonOut ([ordered]@{ ok = $true; action = 'resize'; width = $w; height = $h })
+                }
+                default {
+                    Fail-Agent "Unknown input sub-action '$sub'."
+                }
+            }
+            exit 0
+        }
+
+        'start' {
+            $parsed = Parse-Options $rest
+            Ensure-NativeBridge
+            $sessionId = if ($parsed.Options.ContainsKey('session')) { [string]$parsed.Options['session'] } else { 'windows-session' }
+            $dpi = [FaberWinAgent.NativeBridge]::GetDpiScale()
+            Write-JsonOut ([ordered]@{
+                ok           = $true
+                action       = 'start'
+                session      = $sessionId
+                agentVersion = $AgentVersion
+                dpiScale     = $dpi
+                theme        = Get-CurrentTheme
+            })
+            exit 0
+        }
+
+        'stop' {
+            $parsed = Parse-Options $rest
+            $sessionId = if ($parsed.Options.ContainsKey('session')) { [string]$parsed.Options['session'] } else { 'windows-session' }
+            Write-JsonOut ([ordered]@{
+                ok      = $true
+                action  = 'stop'
+                session = $sessionId
+            })
+            exit 0
+        }
+
+        default {
+            Fail-Agent "Unknown command '$cmd'."
+        }
+    }
+} catch {
+    Fail-Agent $_.Exception.Message
+}

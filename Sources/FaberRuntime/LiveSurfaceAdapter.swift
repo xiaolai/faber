@@ -218,6 +218,8 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
     public let device: String?
     public let posture: DevicePosture?
     public let host: String?
+    public let port: Int?
+    public let proxyJump: String?
     public let baseURL: String?
     public let viewportWidth: Int?
     public let viewportHeight: Int?
@@ -227,6 +229,8 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
         device: String? = nil,
         posture: DevicePosture? = nil,
         host: String? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil,
         baseURL: String? = nil,
         viewportWidth: Int? = nil,
         viewportHeight: Int? = nil,
@@ -235,6 +239,8 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
         self.device = device
         self.posture = posture
         self.host = host
+        self.port = port
+        self.proxyJump = proxyJump
         self.baseURL = baseURL
         self.viewportWidth = viewportWidth
         self.viewportHeight = viewportHeight

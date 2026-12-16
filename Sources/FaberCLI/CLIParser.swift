@@ -1003,6 +1003,8 @@ enum CLIParser {
             var device: String?
             var posture: DevicePosture?
             var host: String?
+            var port: Int?
+            var proxyJump: String?
             var baseURL: String?
             var bundleId: String?
             var json = false
@@ -1026,6 +1028,11 @@ enum CLIParser {
                         posture = try parsePosture(raw)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        port = try parseSSHPort(raw)
+                    case "--proxy-jump", "-J":
+                        proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--base-url":
                         baseURL = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--bundle-id":
@@ -1040,7 +1047,7 @@ enum CLIParser {
             guard let resolvedPlatform = platform else {
                 throw CLIError.usage("Missing required --platform <p> option for 'live start'.")
             }
-            return .live(.start(platform: resolvedPlatform, device: device, posture: posture, host: host, baseURL: baseURL, bundleId: bundleId, json: json))
+            return .live(.start(platform: resolvedPlatform, device: device, posture: posture, host: host, port: port, proxyJump: proxyJump, baseURL: baseURL, bundleId: bundleId, json: json))
 
         case "stop":
             var platform: LivePlatform?
@@ -1084,6 +1091,8 @@ enum CLIParser {
             var fixture: String?
             var device: String?
             var host: String?
+            var port: Int?
+            var proxyJump: String?
             var json = false
             var i = 0
             while i < rest.count {
@@ -1109,6 +1118,11 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        port = try parseSSHPort(raw)
+                    case "--proxy-jump", "-J":
+                        proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     default:
                         throw CLIError.usage("Unknown option '\(flag)' for 'live route'.")
                     }
@@ -1136,6 +1150,8 @@ enum CLIParser {
                 fixture: fixture,
                 device: device,
                 host: host,
+                port: port,
+                proxyJump: proxyJump,
                 json: json
             ))
 
@@ -1146,6 +1162,8 @@ enum CLIParser {
             var target: String?
             var device: String?
             var host: String?
+            var port: Int?
+            var proxyJump: String?
             var json = false
             var i = 0
             while i < rest.count {
@@ -1178,6 +1196,11 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        port = try parseSSHPort(raw)
+                    case "--proxy-jump", "-J":
+                        proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     default:
                         throw CLIError.usage("Unknown option '\(flag)' for 'live tap'.")
                     }
@@ -1191,7 +1214,7 @@ enum CLIParser {
             if target == nil && (x == nil || y == nil) {
                 throw CLIError.usage("'live tap' requires either --target <id> or both --x <n> and --y <n>.")
             }
-            return .live(.tap(platform: resolvedPlatform, x: x, y: y, target: target, device: device, host: host, json: json))
+            return .live(.tap(platform: resolvedPlatform, x: x, y: y, target: target, device: device, host: host, port: port, proxyJump: proxyJump, json: json))
 
         case "type":
             var platform: LivePlatform?
@@ -1199,6 +1222,8 @@ enum CLIParser {
             var target: String?
             var device: String?
             var host: String?
+            var port: Int?
+            var proxyJump: String?
             var json = false
             var i = 0
             while i < rest.count {
@@ -1221,6 +1246,11 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        port = try parseSSHPort(raw)
+                    case "--proxy-jump", "-J":
+                        proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     default:
                         throw CLIError.usage("Unknown option '\(flag)' for 'live type'.")
                     }
@@ -1237,7 +1267,7 @@ enum CLIParser {
             guard let resolvedText = text else {
                 throw CLIError.usage("Missing required <text> (or --text <text>) argument for 'live type'.")
             }
-            return .live(.typeText(platform: resolvedPlatform, text: resolvedText, target: target, device: device, host: host, json: json))
+            return .live(.typeText(platform: resolvedPlatform, text: resolvedText, target: target, device: device, host: host, port: port, proxyJump: proxyJump, json: json))
 
         case "posture":
             var platform: LivePlatform?
@@ -1292,6 +1322,8 @@ enum CLIParser {
             var outDir: String?
             var device: String?
             var host: String?
+            var port: Int?
+            var proxyJump: String?
             var bundleId: String?
             var settleMs: Int?
             var json = false
@@ -1321,6 +1353,11 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        port = try parseSSHPort(raw)
+                    case "--proxy-jump", "-J":
+                        proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--bundle-id":
                         bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--settle-ms":
@@ -1360,6 +1397,8 @@ enum CLIParser {
                 outputDirectory: out,
                 device: device,
                 host: host,
+                port: port,
+                proxyJump: proxyJump,
                 bundleId: bundleId,
                 settleMs: settleMs,
                 json: json
@@ -1372,6 +1411,8 @@ enum CLIParser {
             var waylandDisplay: String?
             var device: String?
             var host: String?
+            var port: Int?
+            var proxyJump: String?
             var bundleId: String?
             var json = false
             var i = 0
@@ -1398,6 +1439,11 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        port = try parseSSHPort(raw)
+                    case "--proxy-jump", "-J":
+                        proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--bundle-id":
                         bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     default:
@@ -1423,7 +1469,69 @@ enum CLIParser {
                 waylandDisplay: waylandDisplay,
                 device: device,
                 host: host,
+                port: port,
+                proxyJump: proxyJump,
                 bundleId: bundleId,
+                json: json
+            ))
+
+        case "ax-tree":
+            var platform: LivePlatform?
+            var process: String?
+            var title: String?
+            var maxDepth: Int?
+            var host: String?
+            var port: Int?
+            var proxyJump: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--process", "--bundle-id":
+                        process = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--title":
+                        title = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--max-depth":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let parsed = Int(raw), (1...16).contains(parsed) else {
+                            throw CLIError.usage("Invalid --max-depth value '\(raw)': expected an integer in 1...16.")
+                        }
+                        maxDepth = parsed
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        port = try parseSSHPort(raw)
+                    case "--proxy-jump", "-J":
+                        proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live ax-tree'.")
+                    }
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'live ax-tree'.")
+                }
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required --platform <p> option for 'live ax-tree'.")
+            }
+            return .live(.axTree(
+                platform: resolvedPlatform,
+                process: process,
+                title: title,
+                maxDepth: maxDepth,
+                host: host,
+                port: port,
+                proxyJump: proxyJump,
                 json: json
             ))
 
@@ -1435,6 +1543,8 @@ enum CLIParser {
             var theme: LiveTheme?
             var device: String?
             var host: String?
+            var port: Int?
+            var proxyJump: String?
             var bundleId: String?
             var settleMs: Int?
             var json = false
@@ -1462,6 +1572,11 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        port = try parseSSHPort(raw)
+                    case "--proxy-jump", "-J":
+                        proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--bundle-id":
                         bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--settle-ms":
@@ -1500,6 +1615,8 @@ enum CLIParser {
                 theme: theme,
                 device: device,
                 host: host,
+                port: port,
+                proxyJump: proxyJump,
                 bundleId: bundleId,
                 settleMs: settleMs,
                 json: json
@@ -1570,8 +1687,15 @@ enum CLIParser {
             return .live(.runners(json: json))
 
         default:
-            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: status, runners, start, stop, route, tap, type, posture, capture, snapshot, flow, diff.")
+            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: status, runners, start, stop, route, tap, type, posture, capture, snapshot, ax-tree, flow, diff.")
         }
+    }
+
+    static func parseSSHPort(_ raw: String) throws -> Int {
+        guard let parsed = Int(raw), (1...65535).contains(parsed) else {
+            throw CLIError.usage("Invalid --port value '\(raw)': expected an integer in 1...65535.")
+        }
+        return parsed
     }
 
     static func parseLivePlatform(_ raw: String) throws -> LivePlatform {
@@ -1949,15 +2073,16 @@ enum CLIParser {
             Usage:
               faber live status [--host <ssh>] [--json]
               faber live runners [--json]
-              faber live start --platform <p> [--device <id>] [--posture phone|folded|half-open|unfolded|tablet|desktop] [--host <ssh>] [--base-url <url>] [--json]
+              faber live start --platform <p> [--device <id>] [--posture phone|folded|half-open|unfolded|tablet|desktop] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--base-url <url>] [--json]
               faber live stop --platform <p> [--session <id>] [--host <ssh>] [--json]
-              faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--device <id>] [--host <ssh>] [--json]
-              faber live tap --platform <p> (--x <n> --y <n> | --target <id>) [--device <id>] [--host <ssh>] [--json]
-              faber live type <text> --platform <p> [--target <id>] [--device <id>] [--host <ssh>] [--json]
+              faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--device <id>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--json]
+              faber live tap --platform <p> (--x <n> --y <n> | --target <id>) [--device <id>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--json]
+              faber live type <text> --platform <p> [--target <id>] [--device <id>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--json]
               faber live posture <state> --platform <p> [--device <id>] [--host <ssh>] [--json]
-              faber live capture <route-id|all> --repo <path> --platforms <csv> [--themes light,dark] [--fixture <name>] --out <dir> [--host <ssh>] [--json]
-              faber live snapshot --platform <p> --out <png> [--device <id>] [--theme light|dark] [--wayland-display <name>] [--host <ssh>] [--json]
-              faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--theme light|dark] [--host <ssh>] [--json]
+              faber live capture <route-id|all> --repo <path> --platforms <csv> [--themes light,dark] [--fixture <name>] --out <dir> [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--settle-ms <ms>] [--json]
+              faber live snapshot --platform <p> --out <png> [--device <id>] [--theme light|dark] [--wayland-display <name>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--json]
+              faber live ax-tree --platform windows [--process <name>|--bundle-id <name>] [--title <substr>] [--max-depth <n>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--json]
+              faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--theme light|dark] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--settle-ms <ms>] [--json]
               faber live diff <before> <after> [--out <contact-sheet.png>] [--threshold <float>] [--json]
 
             Platforms: web, ios, android, linux, macos, harmony, windows

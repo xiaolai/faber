@@ -256,7 +256,7 @@ public final class LiveSessionManager: @unchecked Sendable {
     public func status(host: String? = nil) throws -> LiveStatusReport {
         let normalizedHost: String?
         if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, host != "local" {
-            normalizedHost = try RuntimeInputSanitizer.validateRemoteHost(host)
+            normalizedHost = try SSHConnectionSpec.parse(host).canonicalHostString
         } else {
             normalizedHost = nil
         }
@@ -327,6 +327,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             device: resolvedDevice,
             posture: options.posture,
             host: resolvedHost,
+            port: options.port,
+            proxyJump: options.proxyJump,
             baseURL: options.baseURL,
             viewportWidth: options.viewportWidth,
             viewportHeight: options.viewportHeight,
@@ -368,7 +370,9 @@ public final class LiveSessionManager: @unchecked Sendable {
         theme: LiveTheme? = nil,
         fixture: String? = nil,
         host: String? = nil,
-        device: String? = nil
+        device: String? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
     ) throws -> LiveActionReceipt {
         guard let route = manifest.route(id: routeId) else {
             throw LiveRuntimeError.routeNotFound(routeId)
@@ -378,7 +382,13 @@ public final class LiveSessionManager: @unchecked Sendable {
         }
 
         let adapter = try adapter(for: platform)
-        let (session, isNewlySynthesized) = try effectiveSession(for: platform, host: host, device: device)
+        let (session, isNewlySynthesized) = try effectiveSession(
+            for: platform,
+            host: host,
+            device: device,
+            port: port,
+            proxyJump: proxyJump
+        )
         let baseURL = session.metadata["baseURL"]
         let deepLink = manifest.resolveDeepLink(for: route, fixture: fixture, theme: theme, baseURL: baseURL)
 
@@ -420,10 +430,18 @@ public final class LiveSessionManager: @unchecked Sendable {
         platform: LivePlatform,
         action: LiveInputAction,
         host: String? = nil,
-        device: String? = nil
+        device: String? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
     ) throws -> LiveActionReceipt {
         let adapter = try adapter(for: platform)
-        let (session, isNewlySynthesized) = try effectiveSession(for: platform, host: host, device: device)
+        let (session, isNewlySynthesized) = try effectiveSession(
+            for: platform,
+            host: host,
+            device: device,
+            port: port,
+            proxyJump: proxyJump
+        )
         let receipt = try adapter.input(action: action, session: session)
 
         if case .posture(let newPosture) = action {
@@ -466,7 +484,9 @@ public final class LiveSessionManager: @unchecked Sendable {
         host: String? = nil,
         device: String? = nil,
         bundleId: String? = nil,
-        settleMs: Int? = nil
+        settleMs: Int? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
     ) throws -> LiveCaptureMatrixReport {
         let cleanBundleId = try normalizedBundleId(bundleId)
         let resolvedSettleMs = try validatedSettleMs(settleMs)
@@ -518,12 +538,20 @@ public final class LiveSessionManager: @unchecked Sendable {
                             theme: theme,
                             fixture: fixture,
                             host: host,
-                            device: device
+                            device: device,
+                            port: port,
+                            proxyJump: proxyJump
                         )
                         if resolvedSettleMs > 0 {
                             Thread.sleep(forTimeInterval: Double(resolvedSettleMs) / 1000.0)
                         }
-                        let (baseSession, _) = try effectiveSession(for: platform, host: host, device: device)
+                        let (baseSession, _) = try effectiveSession(
+                            for: platform,
+                            host: host,
+                            device: device,
+                            port: port,
+                            proxyJump: proxyJump
+                        )
                         let session = sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                         let receipt = try adapter.capture(outputPath: outFile.path, session: session)
                         let normalizedReceipt = LiveCaptureReceipt(
@@ -603,11 +631,19 @@ public final class LiveSessionManager: @unchecked Sendable {
         waylandDisplay: String? = nil,
         host: String? = nil,
         device: String? = nil,
-        bundleId: String? = nil
+        bundleId: String? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
     ) throws -> LiveCaptureReceipt {
         let cleanBundleId = try normalizedBundleId(bundleId)
         let adapter = try self.adapter(for: platform)
-        let (baseSession, _) = try effectiveSession(for: platform, host: host, device: device)
+        let (baseSession, _) = try effectiveSession(
+            for: platform,
+            host: host,
+            device: device,
+            port: port,
+            proxyJump: proxyJump
+        )
         var meta = baseSession.metadata
         if let theme {
             meta["theme"] = theme.rawValue
@@ -634,6 +670,49 @@ public final class LiveSessionManager: @unchecked Sendable {
         return try adapter.capture(outputPath: outputPath, session: captureSession)
     }
 
+    /// Queries the live UI accessibility tree on platforms supporting structured AX inspection.
+    public func axTree(
+        platform: LivePlatform,
+        process: String? = nil,
+        title: String? = nil,
+        maxDepth: Int? = nil,
+        host: String? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
+    ) throws -> WindowsAXTreeReceipt {
+        guard platform == .windows else {
+            throw LiveRuntimeError.adapterNotImplemented(
+                platform: platform,
+                note: "Structured 'live ax-tree' is currently implemented for --platform windows."
+            )
+        }
+        guard let winAdapter = adapters[.windows] as? WindowsLiveAdapter else {
+            throw LiveRuntimeError.adapterNotImplemented(
+                platform: .windows,
+                note: "Registered Windows adapter does not support axTree."
+            )
+        }
+        let (session, _) = try effectiveSession(
+            for: .windows,
+            host: host,
+            device: nil,
+            port: port,
+            proxyJump: proxyJump
+        )
+        let resolvedHost = session.host == "local" ? nil : session.host
+        let resolvedPort = port ?? session.metadata["port"].flatMap(Int.init)
+        let resolvedJump = proxyJump ?? session.metadata["proxyJump"]
+        let resolvedProcess = process ?? session.metadata["bundleId"]
+        return try winAdapter.axTree(
+            process: resolvedProcess,
+            title: title,
+            maxDepth: maxDepth,
+            host: resolvedHost,
+            port: resolvedPort,
+            proxyJump: resolvedJump
+        )
+    }
+
     // MARK: - Declarative Flow Execution
 
     public func runFlow(
@@ -645,7 +724,9 @@ public final class LiveSessionManager: @unchecked Sendable {
         host: String? = nil,
         device: String? = nil,
         bundleId: String? = nil,
-        settleMs: Int? = nil
+        settleMs: Int? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
     ) throws -> LiveFlowReport {
         let cleanBundleId = try normalizedBundleId(bundleId)
         let resolvedSettleMs = try validatedSettleMs(settleMs)
@@ -670,7 +751,9 @@ public final class LiveSessionManager: @unchecked Sendable {
                         theme: theme,
                         fixture: nil,
                         host: host,
-                        device: device
+                        device: device,
+                        port: port,
+                        proxyJump: proxyJump
                     )
                     commands.append(contentsOf: nav.commands)
                 }
@@ -680,7 +763,9 @@ public final class LiveSessionManager: @unchecked Sendable {
                     platform: platform,
                     action: liveAction,
                     host: host,
-                    device: device
+                    device: device,
+                    port: port,
+                    proxyJump: proxyJump
                 )
                 commands.append(contentsOf: actReceipt.commands)
 
@@ -697,7 +782,13 @@ public final class LiveSessionManager: @unchecked Sendable {
                     fileExtension: "png"
                 )
                 let shotURL = outputDirectory.appendingPathComponent(shotName, isDirectory: false)
-                let (baseSession, _) = try effectiveSession(for: platform, host: host, device: device)
+                let (baseSession, _) = try effectiveSession(
+                    for: platform,
+                    host: host,
+                    device: device,
+                    port: port,
+                    proxyJump: proxyJump
+                )
                 let session = sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                 let cap = try adapter.capture(outputPath: shotURL.path, session: session)
                 commands.append(contentsOf: cap.commands)
@@ -785,7 +876,9 @@ public final class LiveSessionManager: @unchecked Sendable {
     private func effectiveSession(
         for platform: LivePlatform,
         host: String?,
-        device: String?
+        device: String?,
+        port: Int? = nil,
+        proxyJump: String? = nil
     ) throws -> (session: LiveSession, isNewlySynthesized: Bool) {
         let existing = activeSession(for: platform)
         let resolvedHost: String = try {
@@ -807,6 +900,17 @@ public final class LiveSessionManager: @unchecked Sendable {
             return try runnerRegistry.resolvedDevice(for: platform, explicitDevice: nil)
         }()
 
+        var meta = existing?.metadata ?? [:]
+        if let port {
+            guard (1...65535).contains(port) else {
+                throw LiveRuntimeError.invalidInput("Invalid SSH port '\(port)': expected 1...65535.")
+            }
+            meta["port"] = "\(port)"
+        }
+        if let proxyJump, !proxyJump.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            meta["proxyJump"] = try RuntimeInputSanitizer.validateRemoteHost(proxyJump)
+        }
+
         let session = LiveSession(
             sessionId: existing?.sessionId ?? "\(platform.rawValue)-ephemeral-\(UUID().uuidString.prefix(8).lowercased())",
             platform: platform,
@@ -815,7 +919,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             host: resolvedHost,
             status: existing?.status ?? "ephemeral",
             startedAt: existing?.startedAt ?? ISO8601DateFormatter().string(from: Date()),
-            metadata: existing?.metadata ?? [:]
+            metadata: meta
         )
         return (session, existing == nil)
     }

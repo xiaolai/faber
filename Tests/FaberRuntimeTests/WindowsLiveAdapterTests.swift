@@ -1,0 +1,333 @@
+import FaberRuntime
+import Foundation
+import Testing
+
+@Suite("WindowsLiveAdapter & faber-win-agent.ps1 Tests")
+struct WindowsLiveAdapterTests {
+    // MARK: - SSH Connection Parsing & Security
+
+    @Test("SSHConnectionSpec parses standard host, user@host:port, ssh:// URI, explicit port, and ProxyJump")
+    func sshConnectionSpecParsing() throws {
+        let simple = try SSHConnectionSpec.parse("win11-vm")
+        #expect(simple.host == "win11-vm")
+        #expect(simple.port == nil)
+        #expect(simple.proxyJump == nil)
+        #expect(simple.canonicalHostString == "win11-vm")
+
+        let hostPort = try SSHConnectionSpec.parse("faber@127.0.0.1:2222")
+        #expect(hostPort.host == "faber@127.0.0.1")
+        #expect(hostPort.port == 2222)
+        #expect(hostPort.canonicalHostString == "faber@127.0.0.1:2222")
+
+        let sshURI = try SSHConnectionSpec.parse("ssh://faber@127.0.0.1:2222", explicitProxyJump: "m4-mini")
+        #expect(sshURI.host == "faber@127.0.0.1")
+        #expect(sshURI.port == 2222)
+        #expect(sshURI.proxyJump == "m4-mini")
+
+        let explicitOverride = try SSHConnectionSpec.parse("faber@127.0.0.1:2222", explicitPort: 2200)
+        #expect(explicitOverride.port == 2200)
+    }
+
+    @Test("SSHConnectionSpec rejects malicious hosts, invalid ports, and bad ProxyJump values")
+    func sshConnectionSpecRejectsInvalid() {
+        let badInputs = [
+            "-oProxyCommand=id",
+            "faber@127.0.0.1:0",
+            "faber@127.0.0.1:70000",
+            "faber@127.0.0.1:abc",
+            "host;whoami",
+            "host && id",
+            "",
+        ]
+        for bad in badInputs {
+            #expect(throws: LiveRuntimeError.self) {
+                _ = try SSHConnectionSpec.parse(bad)
+            }
+        }
+
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try SSHConnectionSpec(host: "faber@127.0.0.1", port: 2222, proxyJump: "-oEvil=1")
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try SSHConnectionSpec(host: "faber@127.0.0.1", port: -1)
+        }
+    }
+
+    // MARK: - PowerShell Quoting & UTF-16LE Encoding
+
+    @Test("PowerShell single quoting and UTF-16LE EncodedCommand round-trip safely")
+    func powerShellQuotingAndEncoding() throws {
+        let tricky = "O'Brien $(rm -rf /) `calc` ; | & 中文"
+        let quoted = WindowsLiveAdapter.powerShellQuote(tricky)
+        #expect(quoted == "'O''Brien $(rm -rf /) `calc` ; | & 中文'")
+
+        let encoded = WindowsLiveAdapter.encodePowerShellCommand(quoted)
+        // Base64 contains strictly [A-Za-z0-9+/=] — zero cmd.exe or sh metacharacters
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
+        #expect(encoded.unicodeScalars.allSatisfy { allowed.contains($0) })
+
+        let decoded = try #require(WindowsLiveAdapter.decodePowerShellCommand(encoded))
+        #expect(decoded == quoted)
+    }
+
+    // MARK: - SSH Port & ProxyJump Command Generation
+
+    @Test("WindowsLiveAdapter emits ssh -o BatchMode=yes -p 2222 -J <jump> with PowerShell EncodedCommand")
+    func sshPortAndProxyJumpCommandGeneration() throws {
+        let adapter = WindowsLiveAdapter(executor: MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) })
+
+        let cmd = try adapter.buildCaptureCommand(
+            process: "Mochie",
+            title: "Settings",
+            host: "faber@127.0.0.1",
+            port: 2222,
+            proxyJump: "m4-runner"
+        )
+        #expect(cmd.executable == "/usr/bin/ssh")
+        #expect(cmd.arguments.prefix(10) == [
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=8",
+            "-p", "2222",
+            "-J", "m4-runner",
+            "--", "faber@127.0.0.1",
+        ])
+
+        let remote = try #require(cmd.arguments.last)
+        #expect(remote.hasPrefix("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "))
+        let b64 = String(remote.dropFirst("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ".count))
+        let decoded = try #require(WindowsLiveAdapter.decodePowerShellCommand(b64))
+        #expect(decoded.contains("faber-win-agent.ps1"))
+        #expect(decoded.contains("'capture' '--base64' '--process' 'Mochie' '--title' 'Settings'"))
+    }
+
+    @Test("WindowsLiveAdapter command builders cover health, theme, open, tap, type, key, swipe, posture, ax-tree, install")
+    func allCommandBuilders() throws {
+        let adapter = WindowsLiveAdapter(
+            executor: MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) },
+            agentScriptPath: "C:\\Users\\faber\\.faber\\faber-win-agent.ps1"
+        )
+
+        func decode(_ spec: RuntimeCommandSpec) throws -> String {
+            let remote = try #require(spec.arguments.last)
+            let b64 = remote.components(separatedBy: "-EncodedCommand ").last ?? remote
+            return try #require(WindowsLiveAdapter.decodePowerShellCommand(b64))
+        }
+
+        let health = try decode(adapter.buildHealthCommand(host: "faber@127.0.0.1:2222"))
+        #expect(health.contains("'C:\\Users\\faber\\.faber\\faber-win-agent.ps1' 'health'"))
+
+        let theme = try decode(adapter.buildThemeCommand(theme: .dark, host: "faber@127.0.0.1:2222"))
+        #expect(theme.contains("'theme' 'dark'"))
+
+        let nav = try decode(adapter.buildNavigateCommand(url: "mochie://settings?tab=audio", fixture: nil, host: "faber@127.0.0.1:2222"))
+        #expect(nav.contains("'open' 'mochie://settings?tab=audio'"))
+
+        let tapCoords = try decode(adapter.buildInputCommand(action: .tap(x: 120.4, y: 240.6, target: nil), process: "Mochie", host: "faber@127.0.0.1:2222"))
+        #expect(tapCoords.contains("'tap' '--target' '120,241' '--process' 'Mochie'"))
+
+        let typeCmd = try decode(adapter.buildInputCommand(action: .type(text: "Hello 'Win11'", target: "SearchBox"), process: "Mochie", host: "faber@127.0.0.1:2222"))
+        #expect(typeCmd.contains("'type' '--text' 'Hello ''Win11''' '--target' 'SearchBox' '--process' 'Mochie'"))
+
+        let keyCmd = try decode(adapter.buildInputCommand(action: .key(name: "Enter"), host: "faber@127.0.0.1:2222"))
+        #expect(keyCmd.contains("'key' '--name' 'Enter'"))
+
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try adapter.buildInputCommand(action: .key(name: "Enter; calc.exe"), host: "faber@127.0.0.1:2222")
+        }
+
+        let dragCmd = try decode(adapter.buildInputCommand(action: .swipe(x1: 10, y1: 20, x2: 300, y2: 20, durationMs: 300), host: "faber@127.0.0.1:2222"))
+        #expect(dragCmd.contains("'input' 'drag' '--x1' '10' '--y1' '20' '--x2' '300' '--y2' '20' '--duration-ms' '300'"))
+
+        let postureCmd = try decode(adapter.buildInputCommand(action: .posture(.desktop), process: "Mochie", host: "faber@127.0.0.1:2222"))
+        #expect(postureCmd.contains("'input' 'resize' '--width' '1440' '--height' '900' '--process' 'Mochie'"))
+
+        let axCmd = try decode(adapter.buildAXTreeCommand(process: "Mochie", title: nil, maxDepth: 6, host: "faber@127.0.0.1:2222"))
+        #expect(axCmd.contains("'ax-tree' '--process' 'Mochie' '--max-depth' '6'"))
+
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try adapter.buildAXTreeCommand(maxDepth: 99, host: "faber@127.0.0.1:2222")
+        }
+
+        let installSpec = try adapter.buildInstallAgentCommand(
+            scriptContent: "# test agent\nWrite-Output 'ok'\n",
+            host: "faber@127.0.0.1",
+            port: 2222,
+            proxyJump: "m4-runner"
+        )
+        #expect(installSpec.executable == "/usr/bin/ssh")
+        #expect(installSpec.arguments.contains("-p"))
+        #expect(installSpec.arguments.contains("2222"))
+        #expect(installSpec.arguments.contains("-J"))
+        #expect(installSpec.arguments.contains("m4-runner"))
+        let installDecoded = try decode(installSpec)
+        #expect(installDecoded.contains("faber-win-agent.ps1"))
+        #expect(installDecoded.contains("FromBase64String"))
+    }
+
+    // MARK: - JSON & PNG Protocol Round-Trips
+
+    @Test("Health JSON, AX tree JSON, and raw/base64 PNG decoding handle valid payloads and reject malformed output")
+    func protocolParsingAndErrors() throws {
+        // UTF-8 BOM + health JSON
+        let bomHealth = "\u{FEFF}{\"ok\":true,\"agentVersion\":\"1.0.0\",\"osVersion\":\"Windows 11\",\"arch\":\"ARM64\",\"dpiScale\":2.0,\"theme\":\"light\",\"dotnetVersion\":\"9.0.0\",\"hostname\":\"WIN-VM\"}\r\n"
+        let health = try WindowsLiveAdapter.parseHealthJSON(Data(bomHealth.utf8))
+        #expect(health.ok)
+        #expect(health.arch == "ARM64")
+        #expect(health.dpiScale == 2.0)
+        #expect(health.theme == "light")
+        #expect(health.hostname == "WIN-VM")
+
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try WindowsLiveAdapter.parseHealthJSON(Data("not json".utf8))
+        }
+
+        // Nested AX tree JSON
+        let axJSON = """
+        {
+          "automationId": "MainWindow",
+          "name": "Mochie",
+          "controlType": "Window",
+          "bounds": { "x": 100, "y": 50, "width": 1200, "height": 800 },
+          "isEnabled": true,
+          "hasKeyboardFocus": false,
+          "children": [
+            {
+              "automationId": "RecordButton",
+              "name": "Start Recording",
+              "controlType": "Button",
+              "bounds": { "x": 140, "y": 120, "width": 120, "height": 36 },
+              "isEnabled": true,
+              "hasKeyboardFocus": true,
+              "children": []
+            }
+          ]
+        }
+        """
+        let tree = try WindowsLiveAdapter.parseAXTreeJSON(Data(axJSON.utf8))
+        #expect(tree.automationId == "MainWindow")
+        #expect(tree.bounds == WindowsAXBounds(x: 100, y: 50, width: 1200, height: 800))
+        #expect(tree.children.count == 1)
+        #expect(tree.children[0].automationId == "RecordButton")
+        #expect(tree.children[0].hasKeyboardFocus)
+
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try WindowsLiveAdapter.parseAXTreeJSON(Data("{}".utf8))
+        }
+
+        // PNG decoding: both raw and base64 with CRLF
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03])
+        #expect(try WindowsLiveAdapter.decodeCapturedPNG(png) == png)
+        let b64WithCRLF = Data((png.base64EncodedString() + "\r\n").utf8)
+        #expect(try WindowsLiveAdapter.decodeCapturedPNG(b64WithCRLF) == png)
+
+        // Reject invalid PNG / non-PNG base64
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try WindowsLiveAdapter.decodeCapturedPNG(Data("hello world".utf8))
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try WindowsLiveAdapter.decodeCapturedPNG(Data(Data("not a png".utf8).base64EncodedString().utf8))
+        }
+    }
+
+    @Test("LiveSessionManager orchestrates Windows axTree, start with port/proxyJump, captureMatrix, and error propagation")
+    func sessionManagerWindowsIntegration() throws {
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xAA, 0xBB])
+        let axJSON = """
+        {"automationId":"Root","name":"Mochie","controlType":"Window","bounds":{"x":0,"y":0,"width":1440,"height":900},"isEnabled":true,"hasKeyboardFocus":true,"children":[]}
+        """
+
+        let mock = MockCommandExecutor { spec in
+            if let remote = spec.arguments.last,
+               let range = remote.range(of: "-EncodedCommand ") {
+                let decoded = WindowsLiveAdapter.decodePowerShellCommand(String(remote[range.upperBound...])) ?? ""
+                if decoded.contains("'ax-tree'") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: axJSON)
+                }
+                if decoded.contains("'capture'") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: fakePNG.base64EncodedString())
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "{\"ok\":true}\n")
+            }
+            return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "unexpected non-SSH command")
+        }
+
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-win-mgr-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let manager = LiveSessionManager(
+            executor: mock,
+            sessionsFileURL: tmp.appendingPathComponent("sessions.json")
+        )
+
+        let session = try manager.start(
+            platform: .windows,
+            options: LiveStartOptions(
+                posture: .desktop,
+                host: "faber@127.0.0.1",
+                port: 2222,
+                proxyJump: "m4-runner",
+                bundleId: "Mochie"
+            )
+        )
+        #expect(session.host == "faber@127.0.0.1:2222")
+        #expect(session.metadata["port"] == "2222")
+        #expect(session.metadata["proxyJump"] == "m4-runner")
+        #expect(session.metadata["bundleId"] == "Mochie")
+
+        let axReceipt = try manager.axTree(platform: .windows)
+        #expect(axReceipt.ok)
+        #expect(axReceipt.tree.name == "Mochie")
+        #expect(axReceipt.process == "Mochie")
+        #expect(axReceipt.commands.first?.contains("-p 2222") == true)
+        #expect(axReceipt.commands.first?.contains("-J m4-runner") == true)
+
+        let manifest = RouteManifest(
+            app: "Mochie",
+            deepLinkScheme: "mochie",
+            routes: [
+                RouteDefinition(id: "home", title: "Home", group: "Main", deepLink: "mochie://home", fixtures: [], platforms: [.windows]),
+            ]
+        )
+        let matrix = try manager.captureMatrix(
+            manifest: manifest,
+            routeSelector: "home",
+            platforms: [LivePlatform.windows],
+            themes: [LiveTheme.light, LiveTheme.dark],
+            outputDirectory: tmp.appendingPathComponent("out", isDirectory: true)
+        )
+        #expect(matrix.ok)
+        #expect(matrix.captures.count == 2)
+        #expect(matrix.captures.allSatisfy { $0.bytes == fakePNG.count })
+    }
+
+    @Test("Bundled scripts/win-agent/faber-win-agent.ps1 exists and implements all required subcommands")
+    func bundledAgentScriptIntegrity() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let scriptURL = packageRoot.appendingPathComponent("scripts/win-agent/faber-win-agent.ps1")
+        let content = try String(contentsOf: scriptURL, encoding: .utf8)
+
+        for required in [
+            "'health'",
+            "'theme'",
+            "ImmersiveColorSet",
+            "AppsUseLightTheme",
+            "SystemUsesLightTheme",
+            "DWMWA_EXTENDED_FRAME_BOUNDS",
+            "PrintWindow",
+            "CopyFromScreen",
+            "'ax-tree'",
+            "UIAutomationClient",
+            "'tap'",
+            "'type'",
+            "InvokePattern",
+            "ValuePattern",
+            "SendInput",
+        ] {
+            #expect(content.contains(required), "faber-win-agent.ps1 missing required token: \(required)")
+        }
+    }
+}

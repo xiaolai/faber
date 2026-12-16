@@ -541,7 +541,7 @@ struct VirtualizationAndMailboxTests {
             "--settle-ms", "750",
             "--json",
         ])
-        if case .live(.capture(_, _, _, _, _, _, _, _, let bundleId, let settleMs, let json)) = capCmd {
+        if case .live(.capture(_, _, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let json)) = capCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
             #expect(settleMs == 750)
             #expect(json == true)
@@ -555,7 +555,7 @@ struct VirtualizationAndMailboxTests {
             "--out", "/tmp/snap.png",
             "--bundle-id", "com.lixiaolai.mochie",
         ])
-        if case .live(.snapshot(_, _, _, _, _, _, let bundleId, _)) = snapCmd {
+        if case .live(.snapshot(_, _, _, _, _, _, _, _, let bundleId, _)) = snapCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
         } else {
             Issue.record("Expected .live(.snapshot) command")
@@ -569,11 +569,33 @@ struct VirtualizationAndMailboxTests {
             "--bundle-id", "com.lixiaolai.mochie",
             "--settle-ms", "250",
         ])
-        if case .live(.flow(_, _, _, _, _, _, _, let bundleId, let settleMs, _)) = flowCmd {
+        if case .live(.flow(_, _, _, _, _, _, _, _, _, let bundleId, let settleMs, _)) = flowCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
             #expect(settleMs == 250)
         } else {
             Issue.record("Expected .live(.flow) command")
+        }
+
+        let axCmd = try CLIParser.parse([
+            "live", "ax-tree",
+            "--platform", "windows",
+            "--host", "faber@127.0.0.1",
+            "--port", "2222",
+            "--proxy-jump", "m4-runner",
+            "--process", "Mochie",
+            "--max-depth", "6",
+            "--json",
+        ])
+        if case .live(.axTree(let platform, let process, _, let maxDepth, let host, let port, let proxyJump, let json)) = axCmd {
+            #expect(platform == .windows)
+            #expect(process == "Mochie")
+            #expect(maxDepth == 6)
+            #expect(host == "faber@127.0.0.1")
+            #expect(port == 2222)
+            #expect(proxyJump == "m4-runner")
+            #expect(json == true)
+        } else {
+            Issue.record("Expected .live(.axTree) command")
         }
 
         #expect(throws: CLIError.self) {

@@ -294,7 +294,7 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
             if let rawHost = entry.host?.trimmingCharacters(in: .whitespacesAndNewlines),
                !rawHost.isEmpty,
                rawHost != "local" {
-                normalizedHost = try RuntimeInputSanitizer.validateRemoteHost(rawHost)
+                normalizedHost = try SSHConnectionSpec.parse(rawHost).canonicalHostString
             } else {
                 normalizedHost = nil
             }
@@ -354,7 +354,7 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
             if trimmed.isEmpty || trimmed == "local" {
                 return nil
             }
-            return try RuntimeInputSanitizer.validateRemoteHost(trimmed)
+            return try SSHConnectionSpec.parse(trimmed).canonicalHostString
         }
 
         let prof = profile(for: platform)
@@ -365,7 +365,7 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         guard !trimmed.isEmpty, trimmed != "local" else {
             return nil
         }
-        return try RuntimeInputSanitizer.validateRemoteHost(trimmed)
+        return try SSHConnectionSpec.parse(trimmed).canonicalHostString
     }
 
     /// Resolves the effective device identifier for a platform (explicit `--device` overrides profile default).

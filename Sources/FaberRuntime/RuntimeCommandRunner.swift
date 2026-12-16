@@ -301,6 +301,73 @@ public enum RuntimeInputSanitizer {
     }
 }
 
+/// Validated SSH connection target supporting standard host aliases, `user@host:port`,
+/// `ssh://user@host:port`, explicit `--port`, and ProxyJump (`-J`).
+public struct SSHConnectionSpec: Codable, Equatable, Hashable, Sendable {
+    public let host: String
+    public let port: Int?
+    public let proxyJump: String?
+
+    public init(host: String, port: Int? = nil, proxyJump: String? = nil) throws {
+        self.host = try RuntimeInputSanitizer.validateRemoteHost(host)
+        if let port {
+            guard (1...65535).contains(port) else {
+                throw LiveRuntimeError.invalidInput("Invalid SSH port '\(port)': expected 1...65535.")
+            }
+            self.port = port
+        } else {
+            self.port = nil
+        }
+        if let proxyJump, !proxyJump.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self.proxyJump = try RuntimeInputSanitizer.validateRemoteHost(proxyJump)
+        } else {
+            self.proxyJump = nil
+        }
+    }
+
+    /// Parses a host string such as `win11-node`, `faber@127.0.0.1:2222`, or `ssh://faber@127.0.0.1:2222`.
+    public static func parse(
+        _ raw: String,
+        explicitPort: Int? = nil,
+        explicitProxyJump: String? = nil
+    ) throws -> SSHConnectionSpec {
+        var working = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if working.lowercased().hasPrefix("ssh://") {
+            working = String(working.dropFirst("ssh://".count))
+        }
+        guard !working.isEmpty else {
+            throw LiveRuntimeError.invalidRemoteHost(raw)
+        }
+
+        var parsedHost = working
+        var parsedPort: Int? = nil
+        if let colonIdx = working.lastIndex(of: ":") {
+            let portSlice = String(working[working.index(after: colonIdx)...])
+            let hostSlice = String(working[..<colonIdx])
+            if let numericPort = Int(portSlice), !hostSlice.isEmpty {
+                parsedHost = hostSlice
+                parsedPort = numericPort
+            } else {
+                throw LiveRuntimeError.invalidRemoteHost(raw)
+            }
+        }
+
+        return try SSHConnectionSpec(
+            host: parsedHost,
+            port: explicitPort ?? parsedPort,
+            proxyJump: explicitProxyJump
+        )
+    }
+
+    /// Canonical string representation (`host` or `host:port`) for session persistence.
+    public var canonicalHostString: String {
+        if let port {
+            return "\(host):\(port)"
+        }
+        return host
+    }
+}
+
 /// Safely wraps any `RuntimeCommandSpec` for execution on a remote SSH host via `ssh -o BatchMode=yes`.
 public enum SSHCommandBuilder {
     /// Strict POSIX single-quote escaping: `'foo'\''bar'`.
@@ -308,12 +375,17 @@ public enum SSHCommandBuilder {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// Wraps `spec` in `ssh -o BatchMode=yes -o ConnectTimeout=8 -- <host> <quoted-cmd>` when `host` is non-nil.
-    public static func wrap(_ spec: RuntimeCommandSpec, host: String?) throws -> RuntimeCommandSpec {
+    /// Wraps `spec` in `ssh -o BatchMode=yes -o ConnectTimeout=8 [-p <port>] [-J <jump>] -- <host> <quoted-cmd>` when `host` is non-nil.
+    public static func wrap(
+        _ spec: RuntimeCommandSpec,
+        host: String?,
+        port: Int? = nil,
+        proxyJump: String? = nil
+    ) throws -> RuntimeCommandSpec {
         guard let rawHost = host, !rawHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return spec
         }
-        let cleanHost = try RuntimeInputSanitizer.validateRemoteHost(rawHost)
+        let target = try SSHConnectionSpec.parse(rawHost, explicitPort: port, explicitProxyJump: proxyJump)
         var remoteParts: [String] = []
         if let cwd = spec.workingDirectory, !cwd.isEmpty {
             remoteParts.append("cd \(shellQuote(cwd)) &&")
@@ -330,16 +402,27 @@ public enum SSHCommandBuilder {
         remoteParts.append(contentsOf: spec.arguments.map(shellQuote))
         let remoteCommand = remoteParts.joined(separator: " ")
 
-        return RuntimeCommandSpec(
-            executable: "/usr/bin/ssh",
-            arguments: [
-                "-o", "BatchMode=yes",
-                "-o", "ConnectTimeout=8",
-                "--",
-                cleanHost,
-                remoteCommand,
-            ]
-        )
+        return wrapRawCommand(remoteCommand, target: target)
+    }
+
+    /// Wraps a pre-formatted remote command string (e.g. `powershell.exe -EncodedCommand <b64>`)
+    /// in `ssh -o BatchMode=yes -o ConnectTimeout=8 [-p <port>] [-J <jump>] -- <host> <remoteCommand>`.
+    public static func wrapRawCommand(
+        _ remoteCommand: String,
+        target: SSHConnectionSpec
+    ) -> RuntimeCommandSpec {
+        var args: [String] = [
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=8",
+        ]
+        if let port = target.port {
+            args += ["-p", "\(port)"]
+        }
+        if let jump = target.proxyJump {
+            args += ["-J", jump]
+        }
+        args += ["--", target.host, remoteCommand]
+        return RuntimeCommandSpec(executable: "/usr/bin/ssh", arguments: args)
     }
 }
 

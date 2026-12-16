@@ -291,29 +291,47 @@ struct LiveAdaptersAndManagerTests {
         #expect(stopReceipt.ok)
     }
 
-    @Test("WindowsLiveAdapter builds FreeRDP, DXGI/UIA faber-win-agent start/stop/navigate/input/capture/theme, and SSH commands")
+    @Test("WindowsLiveAdapter builds SSH PowerShell EncodedCommand invocations for faber-win-agent.ps1 lifecycle")
     func windowsAdapterCommandBuildersAndLifecycle() throws {
-        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D])
+        let healthJSON = """
+        {"ok":true,"agentVersion":"1.0.0","osVersion":"Microsoft Windows NT 10.0.26100.0","arch":"ARM64","dpiScale":1.5,"theme":"dark","dotnetVersion":"4.0.30319.42000","powershellVersion":"5.1.26100.0","hostname":"WIN11-ARM64"}
+        """
         let mock = MockCommandExecutor { spec in
-            if spec.executable == "which" {
-                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "xfreerdp")\n")
+            if let lastArg = spec.arguments.last,
+               let range = lastArg.range(of: "-EncodedCommand ") {
+                let encoded = String(lastArg[range.upperBound...])
+                let decoded = WindowsLiveAdapter.decodePowerShellCommand(encoded) ?? ""
+                if decoded.contains("'health'") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: healthJSON)
+                }
+                if decoded.contains("'capture'") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: fakePNG.base64EncodedString() + "\r\n")
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "{\"ok\":true}\n")
             }
-            if spec.executable == "faber-win-agent" && spec.arguments.first == "capture" {
-                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+            if spec.executable == "pwsh",
+               let idx = spec.arguments.firstIndex(of: "-EncodedCommand"),
+               idx + 1 < spec.arguments.count {
+                let decoded = WindowsLiveAdapter.decodePowerShellCommand(spec.arguments[idx + 1]) ?? ""
+                if decoded.contains("'health'") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: healthJSON)
+                }
+                if decoded.contains("'capture'") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: fakePNG.base64EncodedString() + "\r\n")
+                }
             }
-            if spec.executable == "/usr/bin/ssh" && (spec.arguments.last?.contains("'capture'") == true) {
-                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
-            }
-            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "{\"ok\":true}\n")
         }
 
         let adapter = WindowsLiveAdapter(executor: mock)
         #expect(adapter.isImplemented)
 
-        let cap = adapter.probe(host: nil)
+        let cap = adapter.probe(host: "win11-node")
         #expect(cap.platform == .windows)
         #expect(cap.implemented)
         #expect(cap.available)
+        #expect(cap.devices == ["WIN11-ARM64"])
 
         let rdpCmd = try adapter.buildFreeRDPCommand(targetHost: "win11-node", width: 1440, height: 900)
         #expect(rdpCmd.executable == "xfreerdp")
@@ -322,25 +340,31 @@ struct LiveAdaptersAndManagerTests {
 
         let navCmd = try adapter.buildNavigateCommand(url: "gravitas://settings", fixture: "Populated", host: "win11-node")
         #expect(navCmd.executable == "/usr/bin/ssh")
-        #expect(navCmd.arguments.last?.contains("'faber-win-agent' 'navigate' '--url' 'gravitas://settings' '--fixture' 'Populated'") == true)
+        #expect(navCmd.arguments.contains("BatchMode=yes"))
+        let navEncoded = try #require(navCmd.arguments.last?.components(separatedBy: "-EncodedCommand ").last)
+        let navDecoded = try #require(WindowsLiveAdapter.decodePowerShellCommand(navEncoded))
+        #expect(navDecoded.contains("'open' 'gravitas://settings' '--fixture' 'Populated'"))
 
         let themeCmd = try adapter.buildThemeCommand(theme: .dark, host: "win11-node")
-        #expect(themeCmd.arguments.last?.contains("'faber-win-agent' 'theme' '--mode' 'dark'") == true)
+        let themeEncoded = try #require(themeCmd.arguments.last?.components(separatedBy: "-EncodedCommand ").last)
+        #expect(WindowsLiveAdapter.decodePowerShellCommand(themeEncoded)?.contains("'theme' 'dark'") == true)
 
         let clickCmd = try adapter.buildInputCommand(action: .tap(x: nil, y: nil, target: "ComposerSendButton"), host: nil)
-        #expect(clickCmd.executable == "faber-win-agent")
-        #expect(clickCmd.arguments == ["input", "click", "--automation-id", "ComposerSendButton"])
+        #expect(clickCmd.executable == "pwsh")
+        let clickDecoded = try #require(WindowsLiveAdapter.decodePowerShellCommand(clickCmd.arguments.last ?? ""))
+        #expect(clickDecoded.contains("'tap' '--target' 'ComposerSendButton'"))
 
         let capCmd = try adapter.buildCaptureCommand(host: "win11-node")
         #expect(capCmd.executable == "/usr/bin/ssh")
-        #expect(capCmd.arguments.last?.contains("'capture' '--backend' 'dxgi' '--format' 'png' '--stdout'") == true)
+        let capEncoded = try #require(capCmd.arguments.last?.components(separatedBy: "-EncodedCommand ").last)
+        #expect(WindowsLiveAdapter.decodePowerShellCommand(capEncoded)?.contains("'capture' '--base64'") == true)
 
         // Full lifecycle through adapter
         let session = try adapter.start(options: LiveStartOptions(posture: .desktop, host: "win11-node"))
         #expect(session.platform == .windows)
         #expect(session.host == "win11-node")
         #expect(session.status == "running")
-        #expect(session.metadata["agent"] == "faber-win-agent")
+        #expect(session.metadata["agent"] == "faber-win-agent.ps1")
 
         let route = RouteManifest.gravitasStarter().route(id: "settings-hub")!
         let navReceipt = try adapter.navigate(route: route, deepLink: route.deepLink, fixture: "Populated", theme: .light, session: session)
