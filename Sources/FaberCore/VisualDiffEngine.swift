@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -12,6 +13,8 @@ public enum VisualDiffError: Error, LocalizedError, Equatable, Sendable {
     case contextCreationFailed
     case imageCreationFailed
     case noComparableImages(String, String)
+    case invalidIgnoreRegion(String)
+    case noContactSheetInputs
 
     public var errorDescription: String? {
         switch self {
@@ -27,7 +30,132 @@ public enum VisualDiffError: Error, LocalizedError, Equatable, Sendable {
             return "Failed to materialize contact sheet image."
         case .noComparableImages(let runA, let runB):
             return "No comparable PNG screenshots found between '\(runA)' and '\(runB)'."
+        case .invalidIgnoreRegion(let raw):
+            return "Invalid ignore region '\(raw)': expected 'x,y,width,height' with non-negative integers and positive width/height."
+        case .noContactSheetInputs:
+            return "Contact sheet requires at least one PNG input."
         }
+    }
+}
+
+// MARK: - Ignore Region & Contact Sheet Models
+
+public struct IgnoreRegion: Codable, Equatable, Hashable, Sendable {
+    public let x: Int
+    public let y: Int
+    public let width: Int
+    public let height: Int
+
+    public init(x: Int, y: Int, width: Int, height: Int) {
+        self.x = max(0, x)
+        self.y = max(0, y)
+        self.width = max(0, width)
+        self.height = max(0, height)
+    }
+
+    public func contains(px: Int, py: Int) -> Bool {
+        px >= x && px < (x + width) && py >= y && py < (y + height)
+    }
+
+    public static func parse(_ raw: String) throws -> IgnoreRegion {
+        let parts = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 4,
+              let x = Int(parts[0]),
+              let y = Int(parts[1]),
+              let w = Int(parts[2]),
+              let h = Int(parts[3]),
+              x >= 0, y >= 0, w > 0, h > 0
+        else {
+            throw VisualDiffError.invalidIgnoreRegion(raw)
+        }
+        return IgnoreRegion(x: x, y: y, width: w, height: h)
+    }
+}
+
+public struct ContactSheetInput: Equatable, Hashable, Sendable {
+    public let label: String
+    public let platform: String?
+    public let imageURL: URL
+    public let subtitle: String?
+    public let badge: String?
+
+    public init(
+        label: String,
+        platform: String? = nil,
+        imageURL: URL,
+        subtitle: String? = nil,
+        badge: String? = nil
+    ) {
+        self.label = label
+        self.platform = platform
+        self.imageURL = imageURL
+        self.subtitle = subtitle
+        self.badge = badge
+    }
+}
+
+public struct ContactSheetCellMeta: Codable, Equatable, Hashable, Sendable {
+    public let label: String
+    public let platform: String?
+    public let sourcePath: String
+    public let sourceWidth: Int
+    public let sourceHeight: Int
+    public let row: Int
+    public let column: Int
+    public let badge: String?
+
+    public init(
+        label: String,
+        platform: String?,
+        sourcePath: String,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        row: Int,
+        column: Int,
+        badge: String?
+    ) {
+        self.label = label
+        self.platform = platform
+        self.sourcePath = sourcePath
+        self.sourceWidth = sourceWidth
+        self.sourceHeight = sourceHeight
+        self.row = row
+        self.column = column
+        self.badge = badge
+    }
+}
+
+public struct ContactSheetReceipt: Codable, Equatable, Hashable, Sendable {
+    public let ok: Bool
+    public let outputPath: String
+    public let width: Int
+    public let height: Int
+    public let columns: Int
+    public let rows: Int
+    public let cellCount: Int
+    public let title: String?
+    public let cells: [ContactSheetCellMeta]
+
+    public init(
+        ok: Bool = true,
+        outputPath: String,
+        width: Int,
+        height: Int,
+        columns: Int,
+        rows: Int,
+        cellCount: Int,
+        title: String? = nil,
+        cells: [ContactSheetCellMeta]
+    ) {
+        self.ok = ok
+        self.outputPath = outputPath
+        self.width = width
+        self.height = height
+        self.columns = columns
+        self.rows = rows
+        self.cellCount = cellCount
+        self.title = title
+        self.cells = cells
     }
 }
 
@@ -76,6 +204,8 @@ public struct StructuralBoundsDelta: Codable, Equatable, Hashable, Sendable {
 
 public struct VisualDiffReceipt: Codable, Equatable, Hashable, Sendable {
     public let passed: Bool
+    public let ssim: Double
+    public let ssimThreshold: Double?
     public let pixelDiffRatio: Double
     public let pixelDiffPercent: Double
     public let threshold: Double
@@ -86,11 +216,15 @@ public struct VisualDiffReceipt: Codable, Equatable, Hashable, Sendable {
     public let afterSize: ImageDimensions
     public let before: String
     public let after: String
+    public let heatmapPath: String?
     public let contactSheetPath: String?
+    public let ignoredRegionCount: Int
     public let structuralDelta: StructuralBoundsDelta?
 
     public init(
         passed: Bool,
+        ssim: Double = 1.0,
+        ssimThreshold: Double? = nil,
         pixelDiffRatio: Double,
         pixelDiffPercent: Double,
         threshold: Double,
@@ -101,10 +235,14 @@ public struct VisualDiffReceipt: Codable, Equatable, Hashable, Sendable {
         afterSize: ImageDimensions,
         before: String,
         after: String,
+        heatmapPath: String? = nil,
         contactSheetPath: String? = nil,
+        ignoredRegionCount: Int = 0,
         structuralDelta: StructuralBoundsDelta? = nil
     ) {
         self.passed = passed
+        self.ssim = ssim
+        self.ssimThreshold = ssimThreshold
         self.pixelDiffRatio = pixelDiffRatio
         self.pixelDiffPercent = pixelDiffPercent
         self.threshold = threshold
@@ -115,7 +253,9 @@ public struct VisualDiffReceipt: Codable, Equatable, Hashable, Sendable {
         self.afterSize = afterSize
         self.before = before
         self.after = after
+        self.heatmapPath = heatmapPath
         self.contactSheetPath = contactSheetPath
+        self.ignoredRegionCount = ignoredRegionCount
         self.structuralDelta = structuralDelta
     }
 }
@@ -134,6 +274,9 @@ public struct AuditRunDiffItem: Codable, Equatable, Hashable, Sendable {
 
 public struct AuditDiffReceipt: Codable, Equatable, Hashable, Sendable {
     public let passed: Bool
+    public let minSSIM: Double
+    public let meanSSIM: Double
+    public let ssimThreshold: Double?
     public let pixelDiffRatio: Double
     public let maxPixelDiffRatio: Double
     public let threshold: Double
@@ -148,6 +291,9 @@ public struct AuditDiffReceipt: Codable, Equatable, Hashable, Sendable {
 
     public init(
         passed: Bool,
+        minSSIM: Double = 1.0,
+        meanSSIM: Double = 1.0,
+        ssimThreshold: Double? = nil,
         pixelDiffRatio: Double,
         maxPixelDiffRatio: Double,
         threshold: Double,
@@ -161,6 +307,9 @@ public struct AuditDiffReceipt: Codable, Equatable, Hashable, Sendable {
         items: [AuditRunDiffItem] = []
     ) {
         self.passed = passed
+        self.minSSIM = minSSIM
+        self.meanSSIM = meanSSIM
+        self.ssimThreshold = ssimThreshold
         self.pixelDiffRatio = pixelDiffRatio
         self.maxPixelDiffRatio = maxPixelDiffRatio
         self.threshold = threshold
@@ -177,23 +326,32 @@ public struct AuditDiffReceipt: Codable, Equatable, Hashable, Sendable {
 
 // MARK: - VisualDiffEngine
 
-/// CoreGraphics-backed pixel diff, 64-bit dHash perceptual distance, structural bounds delta,
-/// and 3-panel side-by-side + heatmap contact-sheet renderer.
+/// CoreGraphics-backed perceptual SSIM, pixel diff, 64-bit dHash perceptual distance,
+/// structural bounds delta, standalone heatmap, 3-panel diff strip, and multi-platform grid contact-sheet renderer.
 public enum VisualDiffEngine {
     public static let defaultThreshold: Double = 0.01
+    public static let defaultSSIMThreshold: Double = 0.95
     public static let defaultChannelTolerance: UInt8 = 2
 
-    /// Compares two image files, computes pixel diff ratio + dHash Hamming distance + optional
-    /// sidecar structural bounds delta, and optionally renders a side-by-side + heatmap contact sheet PNG.
+    /// Compares two image files, computes perceptual SSIM + pixel diff ratio + dHash Hamming distance + optional
+    /// sidecar structural bounds delta, and optionally renders a standalone heatmap PNG and/or 3-panel contact sheet PNG.
     public static func diffImages(
         beforeURL: URL,
         afterURL: URL,
         outputContactSheetURL: URL? = nil,
+        heatmapOutputURL: URL? = nil,
         threshold: Double = defaultThreshold,
-        channelTolerance: UInt8 = defaultChannelTolerance
+        ssimThreshold: Double? = nil,
+        channelTolerance: UInt8 = defaultChannelTolerance,
+        ignoreRegions: [IgnoreRegion] = []
     ) throws -> VisualDiffReceipt {
         guard threshold.isFinite, threshold >= 0.0, threshold <= 1.0 else {
             throw VisualDiffError.invalidThreshold(threshold)
+        }
+        if let ssimThreshold {
+            guard ssimThreshold.isFinite, ssimThreshold >= 0.0, ssimThreshold <= 1.0 else {
+                throw VisualDiffError.invalidThreshold(ssimThreshold)
+            }
         }
         let fm = FileManager.default
         let resolvedBefore = beforeURL.standardizedFileURL
@@ -233,52 +391,95 @@ public enum VisualDiffEngine {
         let afterRGBA = try renderRGBA(image: afterImage, canvasWidth: canvasWidth, canvasHeight: canvasHeight)
 
         let totalPixels = canvasWidth * canvasHeight
+        var evaluatedPixels = 0
         var diffPixels = 0
         var heatmapRGBA = [UInt8](repeating: 0, count: totalPixels * 4)
+        let hasIgnore = !ignoreRegions.isEmpty
 
-        for idx in 0..<totalPixels {
-            let offset = idx * 4
-            let dr = abs(Int(beforeRGBA[offset]) - Int(afterRGBA[offset]))
-            let dg = abs(Int(beforeRGBA[offset + 1]) - Int(afterRGBA[offset + 1]))
-            let db = abs(Int(beforeRGBA[offset + 2]) - Int(afterRGBA[offset + 2]))
-            let da = abs(Int(beforeRGBA[offset + 3]) - Int(afterRGBA[offset + 3]))
-            let maxDelta = max(max(dr, dg), max(db, da))
+        for py in 0..<canvasHeight {
+            let rowBase = py * canvasWidth
+            for px in 0..<canvasWidth {
+                let idx = rowBase + px
+                let offset = idx * 4
 
-            if maxDelta > Int(channelTolerance) {
-                diffPixels += 1
-                // Vivid crimson/magenta highlight scaled by delta intensity.
-                let intensity = min(1.0, max(0.45, Double(maxDelta) / 255.0))
-                heatmapRGBA[offset] = 255
-                heatmapRGBA[offset + 1] = UInt8(clamping: Int((1.0 - intensity) * 70.0))
-                heatmapRGBA[offset + 2] = UInt8(clamping: Int(85.0 + (1.0 - intensity) * 60.0))
-                heatmapRGBA[offset + 3] = 255
-            } else {
-                // Dimmed grayscale backdrop of after image for spatial context.
-                let lum = Int(
-                    0.299 * Double(afterRGBA[offset])
-                    + 0.587 * Double(afterRGBA[offset + 1])
-                    + 0.114 * Double(afterRGBA[offset + 2])
-                )
-                let dimmed = UInt8(clamping: Int(Double(lum) * 0.28) + 14)
-                heatmapRGBA[offset] = dimmed
-                heatmapRGBA[offset + 1] = dimmed
-                heatmapRGBA[offset + 2] = dimmed
-                heatmapRGBA[offset + 3] = 255
+                if hasIgnore && ignoreRegions.contains(where: { $0.contains(px: px, py: py) }) {
+                    // Cool slate-blue tint indicating an ignored dynamic region.
+                    heatmapRGBA[offset] = 48
+                    heatmapRGBA[offset + 1] = 62
+                    heatmapRGBA[offset + 2] = 84
+                    heatmapRGBA[offset + 3] = 255
+                    continue
+                }
+
+                evaluatedPixels += 1
+                let dr = abs(Int(beforeRGBA[offset]) - Int(afterRGBA[offset]))
+                let dg = abs(Int(beforeRGBA[offset + 1]) - Int(afterRGBA[offset + 1]))
+                let db = abs(Int(beforeRGBA[offset + 2]) - Int(afterRGBA[offset + 2]))
+                let da = abs(Int(beforeRGBA[offset + 3]) - Int(afterRGBA[offset + 3]))
+                let maxDelta = max(max(dr, dg), max(db, da))
+
+                if maxDelta > Int(channelTolerance) {
+                    diffPixels += 1
+                    // Vivid crimson/magenta highlight scaled by delta intensity.
+                    let intensity = min(1.0, max(0.45, Double(maxDelta) / 255.0))
+                    heatmapRGBA[offset] = 255
+                    heatmapRGBA[offset + 1] = UInt8(clamping: Int((1.0 - intensity) * 70.0))
+                    heatmapRGBA[offset + 2] = UInt8(clamping: Int(85.0 + (1.0 - intensity) * 60.0))
+                    heatmapRGBA[offset + 3] = 255
+                } else {
+                    // Dimmed grayscale backdrop of after image for spatial context.
+                    let lum = Int(
+                        0.299 * Double(afterRGBA[offset])
+                        + 0.587 * Double(afterRGBA[offset + 1])
+                        + 0.114 * Double(afterRGBA[offset + 2])
+                    )
+                    let dimmed = UInt8(clamping: Int(Double(lum) * 0.28) + 14)
+                    heatmapRGBA[offset] = dimmed
+                    heatmapRGBA[offset + 1] = dimmed
+                    heatmapRGBA[offset + 2] = dimmed
+                    heatmapRGBA[offset + 3] = 255
+                }
             }
         }
 
-        let pixelDiffRatio = totalPixels > 0 ? Double(diffPixels) / Double(totalPixels) : 0.0
+        let pixelDiffRatio = evaluatedPixels > 0 ? Double(diffPixels) / Double(evaluatedPixels) : 0.0
         let roundedRatio = (pixelDiffRatio * 1_000_000.0).rounded() / 1_000_000.0
         let roundedPercent = (pixelDiffRatio * 10_000.0).rounded() / 100.0
+
+        let rawSSIM = computeSSIM(
+            beforeRGBA: beforeRGBA,
+            afterRGBA: afterRGBA,
+            width: canvasWidth,
+            height: canvasHeight,
+            ignoreRegions: ignoreRegions
+        )
+        let roundedSSIM = (rawSSIM * 1_000_000.0).rounded() / 1_000_000.0
 
         let hashBefore = try computeDHash64(image: beforeImage)
         let hashAfter = try computeDHash64(image: afterImage)
         let dhashDist = (hashBefore ^ hashAfter).nonzeroBitCount
 
+        var cachedHeatmapImage: CGImage?
+        var writtenHeatmapPath: String?
+        if let heatmapOutputURL {
+            let resolvedHeatmap = heatmapOutputURL.standardizedFileURL
+            let hm = try makeCGImage(fromRGBA: heatmapRGBA, width: canvasWidth, height: canvasHeight)
+            cachedHeatmapImage = hm
+            let pngBytes = try LayerNormalizer.pngData(from: hm)
+            try fm.createDirectory(at: resolvedHeatmap.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try pngBytes.write(to: resolvedHeatmap, options: .atomic)
+            writtenHeatmapPath = resolvedHeatmap.path
+        }
+
         var writtenContactSheetPath: String?
         if let outputContactSheetURL {
             let resolvedOut = outputContactSheetURL.standardizedFileURL
-            let heatmapImage = try makeCGImage(fromRGBA: heatmapRGBA, width: canvasWidth, height: canvasHeight)
+            let heatmapImage: CGImage
+            if let cachedHeatmapImage {
+                heatmapImage = cachedHeatmapImage
+            } else {
+                heatmapImage = try makeCGImage(fromRGBA: heatmapRGBA, width: canvasWidth, height: canvasHeight)
+            }
             let contactSheet = try renderContactSheet(
                 before: beforeImage,
                 after: afterImage,
@@ -291,10 +492,14 @@ public enum VisualDiffEngine {
         }
 
         let structuralDelta = computeOptionalStructuralDelta(beforeURL: resolvedBefore, afterURL: resolvedAfter)
-        let passed = pixelDiffRatio <= threshold
+        let pixelPassed = pixelDiffRatio <= threshold
+        let ssimPassed = ssimThreshold.map { rawSSIM >= $0 } ?? true
+        let passed = pixelPassed && ssimPassed
 
         return VisualDiffReceipt(
             passed: passed,
+            ssim: roundedSSIM,
+            ssimThreshold: ssimThreshold,
             pixelDiffRatio: roundedRatio,
             pixelDiffPercent: roundedPercent,
             threshold: threshold,
@@ -305,9 +510,121 @@ public enum VisualDiffEngine {
             afterSize: ImageDimensions(width: afterImage.width, height: afterImage.height),
             before: resolvedBefore.path,
             after: resolvedAfter.path,
+            heatmapPath: writtenHeatmapPath,
             contactSheetPath: writtenContactSheetPath,
+            ignoredRegionCount: ignoreRegions.count,
             structuralDelta: structuralDelta
         )
+    }
+
+    /// Computes Wang et al. (2004) Structural Similarity Index (SSIM) averaged across R, G, B channels
+    /// using sliding 8x8 windows with standard constants C1 = (0.01 * 255)^2, C2 = (0.03 * 255)^2.
+    /// Evaluating all three RGB channels catches both luminance/structural shifts and iso-luminant UI color regressions.
+    public static func computeSSIM(
+        beforeRGBA: [UInt8],
+        afterRGBA: [UInt8],
+        width: Int,
+        height: Int,
+        ignoreRegions: [IgnoreRegion] = []
+    ) -> Double {
+        let totalPixels = width * height
+        guard totalPixels > 0,
+              beforeRGBA.count >= totalPixels * 4,
+              afterRGBA.count >= totalPixels * 4
+        else {
+            return 0.0
+        }
+
+        let c1 = 6.5025   // (0.01 * 255)^2
+        let c2 = 58.5225  // (0.03 * 255)^2
+
+        var ignoredMask = ignoreRegions.isEmpty ? [Bool]() : [Bool](repeating: false, count: totalPixels)
+        let hasIgnore = !ignoreRegions.isEmpty
+        if hasIgnore {
+            for py in 0..<height {
+                let rowBase = py * width
+                for px in 0..<width {
+                    if ignoreRegions.contains(where: { $0.contains(px: px, py: py) }) {
+                        ignoredMask[rowBase + px] = true
+                    }
+                }
+            }
+        }
+
+        let windowSize = min(8, min(width, height))
+        let stride: Int
+        if max(width, height) >= 512 {
+            stride = 4
+        } else if max(width, height) >= 128 {
+            stride = 2
+        } else {
+            stride = 1
+        }
+
+        var ssimSum = 0.0
+        var windowCount = 0
+
+        var y = 0
+        while y <= height - windowSize {
+            var x = 0
+            while x <= width - windowSize {
+                var sumAR = 0.0, sumBR = 0.0, sumAAR = 0.0, sumBBR = 0.0, sumABR = 0.0
+                var sumAG = 0.0, sumBG = 0.0, sumAAG = 0.0, sumBBG = 0.0, sumABG = 0.0
+                var sumABl = 0.0, sumBBl = 0.0, sumAABl = 0.0, sumBBBl = 0.0, sumABBl = 0.0
+                var count = 0
+
+                for wy in 0..<windowSize {
+                    let rowBase = (y + wy) * width + x
+                    for wx in 0..<windowSize {
+                        let idx = rowBase + wx
+                        if hasIgnore && ignoredMask[idx] {
+                            continue
+                        }
+                        let off = idx * 4
+                        let aR = Double(beforeRGBA[off])
+                        let aG = Double(beforeRGBA[off + 1])
+                        let aB = Double(beforeRGBA[off + 2])
+                        let bR = Double(afterRGBA[off])
+                        let bG = Double(afterRGBA[off + 1])
+                        let bB = Double(afterRGBA[off + 2])
+
+                        sumAR += aR; sumBR += bR; sumAAR += aR * aR; sumBBR += bR * bR; sumABR += aR * bR
+                        sumAG += aG; sumBG += bG; sumAAG += aG * aG; sumBBG += bG * bG; sumABG += aG * bG
+                        sumABl += aB; sumBBl += bB; sumAABl += aB * aB; sumBBBl += bB * bB; sumABBl += aB * bB
+                        count += 1
+                    }
+                }
+
+                if count > 0 {
+                    let invN = 1.0 / Double(count)
+
+                    func channelSSIM(_ sA: Double, _ sB: Double, _ sAA: Double, _ sBB: Double, _ sAB: Double) -> Double {
+                        let muA = sA * invN
+                        let muB = sB * invN
+                        let varA = max(0.0, sAA * invN - muA * muA)
+                        let varB = max(0.0, sBB * invN - muB * muB)
+                        let covAB = sAB * invN - muA * muB
+                        let num = (2.0 * muA * muB + c1) * (2.0 * covAB + c2)
+                        let den = (muA * muA + muB * muB + c1) * (varA + varB + c2)
+                        return den > 0.0 ? max(0.0, min(1.0, num / den)) : 1.0
+                    }
+
+                    let rSSIM = channelSSIM(sumAR, sumBR, sumAAR, sumBBR, sumABR)
+                    let gSSIM = channelSSIM(sumAG, sumBG, sumAAG, sumBBG, sumABG)
+                    let bSSIM = channelSSIM(sumABl, sumBBl, sumAABl, sumBBBl, sumABBl)
+                    ssimSum += (rSSIM + gSSIM + bSSIM) / 3.0
+                    windowCount += 1
+                }
+
+                x += stride
+            }
+            y += stride
+        }
+
+        guard windowCount > 0 else {
+            return 1.0
+        }
+        return max(0.0, min(1.0, ssimSum / Double(windowCount)))
     }
 
     /// Compares two audit run directories (or two direct image files) and emits an aggregate `AuditDiffReceipt`.
@@ -315,10 +632,18 @@ public enum VisualDiffEngine {
         runAURL: URL,
         runBURL: URL,
         outputPathURL: URL? = nil,
-        threshold: Double = defaultThreshold
+        heatmapOutputURL: URL? = nil,
+        threshold: Double = defaultThreshold,
+        ssimThreshold: Double? = nil,
+        ignoreRegions: [IgnoreRegion] = []
     ) throws -> AuditDiffReceipt {
         guard threshold.isFinite, threshold >= 0.0, threshold <= 1.0 else {
             throw VisualDiffError.invalidThreshold(threshold)
+        }
+        if let ssimThreshold {
+            guard ssimThreshold.isFinite, ssimThreshold >= 0.0, ssimThreshold <= 1.0 else {
+                throw VisualDiffError.invalidThreshold(ssimThreshold)
+            }
         }
         let fm = FileManager.default
         let resolvedA = runAURL.standardizedFileURL
@@ -339,10 +664,16 @@ public enum VisualDiffEngine {
                 beforeURL: resolvedA,
                 afterURL: resolvedB,
                 outputContactSheetURL: outputPathURL,
-                threshold: threshold
+                heatmapOutputURL: heatmapOutputURL,
+                threshold: threshold,
+                ssimThreshold: ssimThreshold,
+                ignoreRegions: ignoreRegions
             )
             return AuditDiffReceipt(
                 passed: single.passed,
+                minSSIM: single.ssim,
+                meanSSIM: single.ssim,
+                ssimThreshold: ssimThreshold,
                 pixelDiffRatio: single.pixelDiffRatio,
                 maxPixelDiffRatio: single.pixelDiffRatio,
                 threshold: threshold,
@@ -369,6 +700,8 @@ public enum VisualDiffEngine {
 
         var items: [AuditRunDiffItem] = []
         var ratioSum = 0.0
+        var ssimSum = 0.0
+        var minSSIM = 1.0
         var matchedCount = 0
         var maxRatio = 0.0
         var maxDHash = 0
@@ -399,12 +732,16 @@ public enum VisualDiffEngine {
                     beforeURL: urlA,
                     afterURL: urlB,
                     outputContactSheetURL: contactOut,
-                    threshold: threshold
+                    threshold: threshold,
+                    ssimThreshold: ssimThreshold,
+                    ignoreRegions: ignoreRegions
                 )
                 if firstContactSheet == nil {
                     firstContactSheet = diff.contactSheetPath
                 }
                 ratioSum += diff.pixelDiffRatio
+                ssimSum += diff.ssim
+                minSSIM = min(minSSIM, diff.ssim)
                 matchedCount += 1
                 maxRatio = max(maxRatio, diff.pixelDiffRatio)
                 maxDHash = max(maxDHash, diff.dhashDistance)
@@ -425,10 +762,14 @@ public enum VisualDiffEngine {
         }
 
         let meanRatio = matchedCount > 0 ? ((ratioSum / Double(matchedCount)) * 1_000_000.0).rounded() / 1_000_000.0 : 1.0
+        let meanSSIM = matchedCount > 0 ? ((ssimSum / Double(matchedCount)) * 1_000_000.0).rounded() / 1_000_000.0 : 0.0
         let structuralDelta = computeDirectoryStructuralDelta(runA: resolvedA, runB: resolvedB)
 
         return AuditDiffReceipt(
             passed: allPassed && matchedCount > 0,
+            minSSIM: matchedCount > 0 ? minSSIM : 0.0,
+            meanSSIM: meanSSIM,
+            ssimThreshold: ssimThreshold,
             pixelDiffRatio: meanRatio,
             maxPixelDiffRatio: maxRatio,
             threshold: threshold,
@@ -441,6 +782,272 @@ public enum VisualDiffEngine {
             structuralDelta: structuralDelta,
             items: items
         )
+    }
+
+    // MARK: - Multi-Platform Labeled Grid Contact Sheet
+
+    /// Renders a multi-platform labeled N-cell composite grid PNG contact sheet with crisp CoreText labels,
+    /// platform color-coded accent bars, dimensions, and optional title banner.
+    public static func renderGridContactSheet(
+        items: [ContactSheetInput],
+        outputURL: URL,
+        columns: Int? = nil,
+        cellWidth: Int = 480,
+        cellHeight: Int = 320,
+        title: String? = nil
+    ) throws -> ContactSheetReceipt {
+        guard !items.isEmpty else {
+            throw VisualDiffError.noContactSheetInputs
+        }
+
+        let fm = FileManager.default
+        let resolvedOut = outputURL.standardizedFileURL
+
+        struct LoadedCell {
+            let input: ContactSheetInput
+            let image: CGImage
+        }
+
+        var loaded: [LoadedCell] = []
+        loaded.reserveCapacity(items.count)
+        for item in items {
+            let resolved = item.imageURL.standardizedFileURL
+            guard fm.fileExists(atPath: resolved.path) else {
+                throw VisualDiffError.fileNotFound(resolved.path)
+            }
+            let data = try Data(contentsOf: resolved)
+            let cgImage: CGImage
+            do {
+                cgImage = try LayerNormalizer.cgImage(from: data)
+            } catch {
+                throw VisualDiffError.imageDecodingFailed(resolved.path)
+            }
+            loaded.append(LoadedCell(input: item, image: cgImage))
+        }
+
+        let safeCellW = max(160, cellWidth)
+        let safeCellH = max(120, cellHeight)
+        let resolvedCols: Int
+        if let columns, columns > 0 {
+            resolvedCols = min(columns, loaded.count)
+        } else if loaded.count <= 3 {
+            resolvedCols = loaded.count
+        } else if loaded.count <= 6 {
+            resolvedCols = 3
+        } else {
+            resolvedCols = 4
+        }
+        let rows = (loaded.count + resolvedCols - 1) / resolvedCols
+
+        let outerPadding = 24
+        let gutter = 16
+        let accentH = 5
+        let headerH = 34
+        let titleBannerH = (title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? 48 : 0
+        let cellTotalH = accentH + headerH + safeCellH
+
+        let sheetW = outerPadding * 2 + resolvedCols * safeCellW + max(0, resolvedCols - 1) * gutter
+        let sheetH = outerPadding * 2 + titleBannerH + rows * cellTotalH + max(0, rows - 1) * gutter
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: sheetW,
+            height: sheetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw VisualDiffError.contextCreationFailed
+        }
+
+        // Deep charcoal background.
+        ctx.setFillColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: sheetW, height: sheetH))
+        ctx.interpolationQuality = .high
+
+        // Optional top title banner (in CG coordinates, y=0 is bottom, so top is sheetH).
+        if let titleText = title?.trimmingCharacters(in: .whitespacesAndNewlines), !titleText.isEmpty {
+            let bannerY = sheetH - outerPadding - titleBannerH + 12
+            drawTextLine(
+                ctx: ctx,
+                text: titleText,
+                x: CGFloat(outerPadding),
+                y: CGFloat(bannerY),
+                fontSize: 20,
+                bold: true,
+                color: (0.95, 0.96, 0.98)
+            )
+            let countLabel = "\(loaded.count) platform\(loaded.count == 1 ? "" : "s") • \(resolvedCols)×\(rows) grid"
+            drawTextLine(
+                ctx: ctx,
+                text: countLabel,
+                x: CGFloat(sheetW - outerPadding - 210),
+                y: CGFloat(bannerY + 3),
+                fontSize: 13,
+                bold: false,
+                color: (0.62, 0.66, 0.74)
+            )
+        }
+
+        var cellMetas: [ContactSheetCellMeta] = []
+        cellMetas.reserveCapacity(loaded.count)
+
+        for (index, cell) in loaded.enumerated() {
+            let row = index / resolvedCols
+            let col = index % resolvedCols
+
+            let cellX = outerPadding + col * (safeCellW + gutter)
+            // Top-down row layout converted to CoreGraphics bottom-up Y.
+            let cellTopFromTop = outerPadding + titleBannerH + row * (cellTotalH + gutter)
+            let cellBottomY = sheetH - cellTopFromTop - cellTotalH
+
+            let cardRect = CGRect(x: cellX, y: cellBottomY, width: safeCellW, height: cellTotalH)
+            let imageAreaRect = CGRect(x: cellX, y: cellBottomY, width: safeCellW, height: safeCellH)
+            let headerRect = CGRect(x: cellX, y: cellBottomY + safeCellH, width: safeCellW, height: headerH)
+            let accentRect = CGRect(x: cellX, y: cellBottomY + safeCellH + headerH, width: safeCellW, height: accentH)
+
+            // Card & image backdrop.
+            ctx.setFillColor(red: 0.13, green: 0.14, blue: 0.17, alpha: 1.0)
+            ctx.fill(cardRect)
+            ctx.setFillColor(red: 0.10, green: 0.11, blue: 0.14, alpha: 1.0)
+            ctx.fill(imageAreaRect)
+
+            // Header strip fill.
+            ctx.setFillColor(red: 0.15, green: 0.16, blue: 0.20, alpha: 1.0)
+            ctx.fill(headerRect)
+
+            // Platform color accent bar.
+            let accent = platformAccentColor(cell.input.platform ?? cell.input.label)
+            ctx.setFillColor(red: accent.0, green: accent.1, blue: accent.2, alpha: 1.0)
+            ctx.fill(accentRect)
+
+            // Draw aspect-fit screenshot inside imageAreaRect with 8px inner padding.
+            let pad: Double = 8.0
+            let availW = max(1.0, Double(safeCellW) - pad * 2.0)
+            let availH = max(1.0, Double(safeCellH) - pad * 2.0)
+            let imgW = Double(cell.image.width)
+            let imgH = Double(cell.image.height)
+            let fitScale = min(availW / max(1.0, imgW), availH / max(1.0, imgH))
+            let drawW = imgW * fitScale
+            let drawH = imgH * fitScale
+            let drawRect = CGRect(
+                x: Double(cellX) + (Double(safeCellW) - drawW) / 2.0,
+                y: Double(cellBottomY) + (Double(safeCellH) - drawH) / 2.0,
+                width: drawW,
+                height: drawH
+            )
+            ctx.draw(cell.image, in: drawRect)
+
+            // Crisp cell label + dimensions in header strip.
+            let dims = "\(cell.image.width)×\(cell.image.height)"
+            let headerText = cell.input.subtitle.map { "\(cell.input.label)  •  \($0)" }
+                ?? "\(cell.input.label)  •  \(dims)"
+            drawTextLine(
+                ctx: ctx,
+                text: headerText,
+                x: CGFloat(cellX + 12),
+                y: CGFloat(cellBottomY + safeCellH + 11),
+                fontSize: 13,
+                bold: true,
+                color: (0.94, 0.96, 0.99)
+            )
+
+            // Optional status badge on right of header.
+            if let badge = cell.input.badge, !badge.isEmpty {
+                let badgeUpper = badge.uppercased()
+                let badgeColor: (CGFloat, CGFloat, CGFloat) = badgeUpper.contains("FAIL")
+                    ? (0.95, 0.30, 0.38)
+                    : (0.24, 0.80, 0.54)
+                drawTextLine(
+                    ctx: ctx,
+                    text: badge,
+                    x: CGFloat(cellX + safeCellW - max(58, badge.count * 8 + 14)),
+                    y: CGFloat(cellBottomY + safeCellH + 11),
+                    fontSize: 12,
+                    bold: true,
+                    color: badgeColor
+                )
+            }
+
+            // Crisp card border.
+            ctx.setStrokeColor(red: 0.25, green: 0.27, blue: 0.33, alpha: 1.0)
+            ctx.setLineWidth(1.0)
+            ctx.stroke(cardRect.insetBy(dx: 0.5, dy: 0.5))
+
+            cellMetas.append(ContactSheetCellMeta(
+                label: cell.input.label,
+                platform: cell.input.platform,
+                sourcePath: cell.input.imageURL.standardizedFileURL.path,
+                sourceWidth: cell.image.width,
+                sourceHeight: cell.image.height,
+                row: row,
+                column: col,
+                badge: cell.input.badge
+            ))
+        }
+
+        guard let sheetImage = ctx.makeImage() else {
+            throw VisualDiffError.imageCreationFailed
+        }
+        let pngBytes = try LayerNormalizer.pngData(from: sheetImage)
+        try fm.createDirectory(at: resolvedOut.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try pngBytes.write(to: resolvedOut, options: .atomic)
+
+        return ContactSheetReceipt(
+            ok: true,
+            outputPath: resolvedOut.path,
+            width: sheetW,
+            height: sheetH,
+            columns: resolvedCols,
+            rows: rows,
+            cellCount: cellMetas.count,
+            title: title,
+            cells: cellMetas
+        )
+    }
+
+    private static func platformAccentColor(_ raw: String) -> (CGFloat, CGFloat, CGFloat) {
+        let lower = raw.lowercased()
+        if lower.contains("macos") || lower.contains("mac") { return (0.35, 0.65, 0.98) }
+        if lower.contains("ios") || lower.contains("iphone") || lower.contains("ipad") { return (0.58, 0.48, 0.98) }
+        if lower.contains("android") { return (0.24, 0.82, 0.52) }
+        if lower.contains("web") || lower.contains("chrome") || lower.contains("safari") { return (0.98, 0.66, 0.24) }
+        if lower.contains("windows") || lower.contains("win") { return (0.18, 0.72, 0.96) }
+        if lower.contains("linux") { return (0.94, 0.44, 0.28) }
+        if lower.contains("harmony") { return (0.96, 0.34, 0.56) }
+        return (0.45, 0.68, 0.92)
+    }
+
+    private static func drawTextLine(
+        ctx: CGContext,
+        text: String,
+        x: CGFloat,
+        y: CGFloat,
+        fontSize: CGFloat,
+        bold: Bool,
+        color: (CGFloat, CGFloat, CGFloat)
+    ) {
+        let fontName: CFString = (bold ? "HelveticaNeue-Bold" : "HelveticaNeue") as CFString
+        let font = CTFontCreateWithName(fontName, fontSize, nil)
+        let cgColor = CGColor(
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            components: [color.0, color.1, color.2, 1.0]
+        )
+        var attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(rawValue: kCTFontAttributeName as String): font,
+        ]
+        if let cgColor {
+            attrs[NSAttributedString.Key(rawValue: kCTForegroundColorAttributeName as String)] = cgColor
+        }
+        let attrString = NSAttributedString(string: text, attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attrString)
+        ctx.saveGState()
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: x, y: y)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
     }
 
     // MARK: - dHash (64-bit Difference Hash)

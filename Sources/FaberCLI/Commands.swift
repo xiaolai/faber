@@ -183,6 +183,38 @@ enum CLIRunner {
 
             case .vm(let subcommand):
                 return try VMCommands.run(subcommand)
+
+            case .diff(let beforePath, let afterPath, let outputSheetPath, let heatmapPath, let threshold, let minSSIM, let ignoreRegions, let json):
+                return try VisualCommands.runDiff(
+                    beforePath: beforePath,
+                    afterPath: afterPath,
+                    outputSheetPath: outputSheetPath,
+                    heatmapPath: heatmapPath,
+                    threshold: threshold,
+                    minSSIM: minSSIM,
+                    ignoreRegions: ignoreRegions,
+                    json: json
+                )
+
+            case .baseline(let subcommand):
+                return try VisualCommands.runBaseline(subcommand)
+
+            case .contactSheet(let inputs, let directoryPath, let fromLiveState, let outputPath, let columns, let cellWidth, let cellHeight, let title, let json):
+                return try VisualCommands.runContactSheet(
+                    inputs: inputs,
+                    directoryPath: directoryPath,
+                    fromLiveState: fromLiveState,
+                    outputPath: outputPath,
+                    columns: columns,
+                    cellWidth: cellWidth,
+                    cellHeight: cellHeight,
+                    title: title,
+                    json: json
+                )
+
+            case .mcp:
+                MCPServer.runStdio()
+                return CLIOutput(stdout: "", stderr: "", exitCode: 0)
             }
         } catch let error as CLIError {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: error.exitCode, json: wantsJSON)

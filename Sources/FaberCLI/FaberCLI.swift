@@ -3,7 +3,8 @@ import Foundation
 @main
 struct FaberCLI {
     static func main() {
-        let output = CLIRunner.run(arguments: Array(CommandLine.arguments.dropFirst()))
+        let args = Array(CommandLine.arguments.dropFirst())
+        let output = CLIRunner.run(arguments: args)
         if !output.stdout.isEmpty {
             fputs(output.stdout, stdout)
         }
