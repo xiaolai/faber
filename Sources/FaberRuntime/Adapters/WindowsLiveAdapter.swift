@@ -54,6 +54,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     /// Optional explicit path to `faber-win-agent.ps1` on the target Windows machine.
     /// Defaults to `%USERPROFILE%\.faber\faber-win-agent.ps1` when `nil`.
     public let agentScriptPath: String?
+    public let activationSettleMilliseconds: Int
 
     public static let defaultViewportWidth = 1440
     public static let defaultViewportHeight = 900
@@ -63,10 +64,12 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
-        agentScriptPath: String? = nil
+        agentScriptPath: String? = nil,
+        activationSettleMilliseconds: Int = 1200
     ) {
         self.executor = executor
         self.agentScriptPath = agentScriptPath
+        self.activationSettleMilliseconds = max(0, activationSettleMilliseconds)
     }
 
     // MARK: - Probe & Health
@@ -378,7 +381,13 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
         let conn = connectionParams(from: session)
-        let processName = session?.metadata["bundleId"] ?? session?.metadata["process"]
+        let rawCurrentURL = session?.metadata["currentURL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentURL: String? = (rawCurrentURL?.isEmpty == false) ? rawCurrentURL : nil
+        let explicitProcess = (session?.metadata["bundleId"] ?? session?.metadata["process"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let processName: String? = (explicitProcess?.isEmpty == false)
+            ? explicitProcess
+            : Self.inferredProcessName(fromDeepLink: currentURL)
         let titleSubstr = session?.metadata["windowTitle"]
         let spec = try buildCaptureCommand(
             process: processName,
@@ -387,7 +396,37 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             port: conn.port,
             proxyJump: conn.proxyJump
         )
-        let out = try executor.executeChecked(spec)
+
+        var executedCommands: [String] = [spec.displayString]
+        let out: RuntimeCommandOutput
+        do {
+            out = try executor.executeChecked(spec)
+        } catch let initialError {
+            // If the target app window isn't open/visible yet and we have a deep link,
+            // launch & foreground the app via `faber-win-agent.ps1 open <url>` and retry capture once.
+            if let currentURL,
+               let navSpec = try? buildNavigateCommand(
+                   url: currentURL,
+                   fixture: session?.metadata["fixture"],
+                   host: conn.host,
+                   port: conn.port,
+                   proxyJump: conn.proxyJump
+               ) {
+                executedCommands.append(navSpec.displayString)
+                let navOut = try executor.execute(navSpec)
+                if navOut.exitCode == 0 {
+                    if activationSettleMilliseconds > 0 {
+                        Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
+                    }
+                    executedCommands.append(spec.displayString)
+                    out = try executor.executeChecked(spec)
+                } else {
+                    throw initialError
+                }
+            } else {
+                throw initialError
+            }
+        }
         let pngData = try Self.decodeCapturedPNG(out.stdout)
 
         let outURL = URL(fileURLWithPath: outputPath)
@@ -406,8 +445,25 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             fixture: session?.metadata["fixture"],
             outputPath: outputPath,
             bytes: pngData.count,
-            commands: [spec.displayString]
+            commands: executedCommands
         )
+    }
+
+    /// Infers a Windows process name from a custom app deep-link scheme (e.g. `mochie://route/auth` -> `mochie`),
+    /// returning `nil` for web/shell schemes (`http`, `https`, `file`, `mailto`, `shell`).
+    public static func inferredProcessName(fromDeepLink url: String?) -> String? {
+        guard let trimmed = url?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              let schemeRange = trimmed.range(of: "://") else {
+            return nil
+        }
+        let scheme = String(trimmed[..<schemeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = scheme.lowercased()
+        let ignoredSchemes: Set<String> = ["http", "https", "file", "mailto", "shell", "ms-settings"]
+        guard !lower.isEmpty, !ignoredSchemes.contains(lower) else {
+            return nil
+        }
+        return scheme
     }
 
     // MARK: - PowerShell & SSH Command Builders (Public for Deterministic Unit Tests)

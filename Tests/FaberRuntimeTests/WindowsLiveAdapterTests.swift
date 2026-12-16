@@ -330,4 +330,55 @@ struct WindowsLiveAdapterTests {
             #expect(content.contains(required), "faber-win-agent.ps1 missing required token: \(required)")
         }
     }
+
+    @Test("WindowsLiveAdapter infers process from custom deep-link scheme and auto-launches on missing window")
+    func windowsCaptureInfersProcessAndRetriesViaDeepLink() throws {
+        #expect(WindowsLiveAdapter.inferredProcessName(fromDeepLink: "mochie://route/auth?fixture=Populated") == "mochie")
+        #expect(WindowsLiveAdapter.inferredProcessName(fromDeepLink: "https://app.mochie.cn/auth") == nil)
+        #expect(WindowsLiveAdapter.inferredProcessName(fromDeepLink: nil) == nil)
+
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D])
+        var captureAttempts = 0
+        var openCount = 0
+        let mock = MockCommandExecutor { spec in
+            let remote = spec.arguments.last ?? ""
+            let b64 = remote.components(separatedBy: "-EncodedCommand ").last ?? ""
+            let decoded = WindowsLiveAdapter.decodePowerShellCommand(b64) ?? ""
+            if decoded.contains("'capture'") {
+                #expect(decoded.contains("'--process' 'mochie'"))
+                captureAttempts += 1
+                if captureAttempts == 1 {
+                    return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "No visible window matched process='mochie'")
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: fakePNG.base64EncodedString(), stderrString: "")
+            }
+            if decoded.contains("'open'") {
+                #expect(decoded.contains("mochie://route/auth"))
+                openCount += 1
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "{\"ok\":true}", stderrString: "")
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+
+        let adapter = WindowsLiveAdapter(executor: mock, activationSettleMilliseconds: 0)
+        let session = LiveSession(
+            sessionId: "windows-retry-test",
+            platform: .windows,
+            device: "win-vm",
+            posture: .desktop,
+            host: "win-runner",
+            status: "running",
+            startedAt: "2026-12-16T00:00:00Z",
+            metadata: ["currentURL": "mochie://route/auth?fixture=Populated&theme=light"]
+        )
+        let tmpOut = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-win-retry-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmpOut) }
+
+        let receipt = try adapter.capture(outputPath: tmpOut.path, session: session)
+        #expect(receipt.ok)
+        #expect(receipt.bytes == fakePNG.count)
+        #expect(captureAttempts == 2)
+        #expect(openCount == 1)
+    }
 }

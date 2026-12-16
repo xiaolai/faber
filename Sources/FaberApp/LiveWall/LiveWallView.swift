@@ -579,7 +579,8 @@ struct LiveWallView: View {
                             ? (activeTabPlatform == platform)
                             : viewModel.selectedPlatforms.contains(platform)
                         let cap = viewModel.capability(for: platform)
-                        let hasError = (viewModel.platformErrors[platform] != nil)
+                        let isNotConfigured = viewModel.isPlatformNotConfigured(platform)
+                        let hasError = !isNotConfigured && (viewModel.platformErrors[platform] != nil)
                         Button {
                             if layoutMode == .tab {
                                 activeTabPlatformRaw = platform.rawValue
@@ -669,6 +670,7 @@ struct LiveWallView: View {
         let deepLink = viewModel.resolvedDeepLink(for: platform)
         let activeSession = viewModel.activeSession(for: platform)
         let isBusy = viewModel.isPlatformBusy(platform)
+        let isNotConfigured = viewModel.isPlatformNotConfigured(platform)
         let hasFrameOrSession = (viewModel.capturedFramePaths[platform] != nil || activeSession != nil)
 
         return VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
@@ -709,7 +711,7 @@ struct LiveWallView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .disabled(isBusy)
+                .disabled(isBusy || isNotConfigured)
 
                 Button {
                     Task {
@@ -721,7 +723,7 @@ struct LiveWallView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .disabled(isBusy || viewModel.selectedRoute == nil)
+                .disabled(isBusy || isNotConfigured || viewModel.selectedRoute == nil)
 
                 Button {
                     Task {
@@ -733,7 +735,7 @@ struct LiveWallView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .disabled(isBusy)
+                .disabled(isBusy || isNotConfigured)
 
                 if platform != .web && hasFrameOrSession {
                     Button {
@@ -948,6 +950,8 @@ struct LiveWallView: View {
             #endif
         } else if let image = frameImage {
             frameSurfaceImage(platform: platform, image: image, frameKey: frameKey, error: platformError)
+        } else if let cap = capability, LiveWallViewModel.isNotConfigured(capability: cap) {
+            notConfiguredCard(platform: platform, capability: cap)
         } else if let platformError {
             platformErrorCard(platform: platform, message: platformError)
         } else {
@@ -1051,6 +1055,25 @@ struct LiveWallView: View {
                 .fill(Color.accentColor)
                 .frame(width: LiveWallMetrics.tapRippleDotSize, height: LiveWallMetrics.tapRippleDotSize)
         }
+    }
+
+    private func notConfiguredCard(platform: LivePlatform, capability: LiveCapabilityStatus) -> some View {
+        VStack(spacing: LiveWallMetrics.spaceSM) {
+            Image(systemName: platform.symbolName)
+                .font(.system(size: LiveWallMetrics.errorIconSize))
+                .foregroundStyle(.secondary)
+            Text("\(platform.shortTitle) Not Configured")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.primary)
+            Text(capability.notes ?? "Configure a \(platform.shortTitle) runner in ~/.config/faber/runners.json to enable live capture.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(4)
+                .padding(.horizontal, LiveWallMetrics.spaceMD)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor))
     }
 
     private func platformErrorCard(platform: LivePlatform, message: String) -> some View {

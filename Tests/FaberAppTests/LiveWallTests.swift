@@ -1204,7 +1204,69 @@ struct LiveWallTests {
 
         #expect(vm.platformErrors[.windows] == nil)
         #expect(vm.platformErrors[.macos] == nil)
-        #expect(vm.platformErrors[.harmony] != nil)
+        #expect(vm.platformErrors[.harmony] == nil)
+        #expect(LiveWallViewModel.isNotConfigured(capability: report.capabilities[2]))
+    }
+
+    @Test("LiveWallViewModel skips Not Configured platforms without recording red capture errors and clears stale -1743 errors")
+    @MainActor
+    func notConfiguredPlatformsSkippedCleanly() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-not-configured-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let manager = LiveSessionManager(
+            executor: StubLiveWallExecutor(),
+            sessionsFileURL: tmp.appendingPathComponent("sessions.json"),
+            liveWallStateURL: tmp.appendingPathComponent("live-wall-state.json")
+        )
+        let vm = LiveWallViewModel(manifest: RouteManifest.sampleStarter(), sessionManager: manager)
+        let report = LiveStatusReport(
+            host: "local",
+            activeSessions: [],
+            capabilities: [
+                LiveCapabilityStatus(
+                    platform: .macos,
+                    tier: 2,
+                    available: true,
+                    implemented: true,
+                    host: "remote-mac",
+                    tools: [],
+                    devices: [],
+                    notes: "Ready"
+                ),
+                LiveCapabilityStatus(
+                    platform: .harmony,
+                    tier: 3,
+                    available: false,
+                    implemented: true,
+                    host: "local",
+                    tools: [],
+                    devices: [],
+                    notes: "Configure a HarmonyOS runner in ~/.config/faber/runners.json"
+                ),
+            ]
+        )
+        vm.statusReport = report
+        vm.platformErrors[.macos] = "Not authorized to send Apple events to System Events. (-1743)"
+        vm.platformErrors[.harmony] = "Missing required tool 'hdc' for 'harmony'"
+
+        vm.reconcileStalePlatformErrors(against: report)
+        #expect(vm.platformErrors[.macos] == nil)
+        #expect(vm.platformErrors[.harmony] == nil)
+        #expect(vm.isPlatformNotConfigured(.harmony))
+        #expect(!vm.isPlatformNotConfigured(.macos))
+
+        // Attempting Start/Navigate/Capture on a Not Configured platform is a clean no-op with zero red errors.
+        let started = await vm.startSession(for: .harmony)
+        let navigated = await vm.navigate(platform: .harmony)
+        let captured = await vm.captureSnapshot(for: .harmony)
+        #expect(started == nil)
+        #expect(navigated == nil)
+        #expect(captured == nil)
+        #expect(vm.platformErrors[.harmony] == nil)
+        #expect(vm.lastSessionError == nil)
     }
 }
 #endif

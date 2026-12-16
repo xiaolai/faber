@@ -519,9 +519,15 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let effectiveTargetHost = try resolveIsolatedTargetHost(session: session)
 
         if let theme {
-            let themeSpec = try buildThemeCommand(theme: theme, host: effectiveTargetHost)
+            let themeSpec = try buildThemeCommand(
+                theme: theme,
+                bundleId: session?.metadata["bundleId"],
+                host: effectiveTargetHost
+            )
             executed.append(themeSpec.displayString)
-            try executor.executeChecked(themeSpec)
+            // Best-effort defaults update: never fail navigation on unsupported SSH appearance toggles
+            // (and `defaults delete` exits 1 when AppleInterfaceStyle is already absent in Light mode).
+            _ = try? executor.execute(themeSpec)
         }
 
         let openSpec = try buildOpenURLCommand(url: deepLink, host: effectiveTargetHost)
@@ -869,9 +875,19 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func buildThemeCommand(theme: LiveTheme, host: String?) throws -> RuntimeCommandSpec {
-        let darkBool = (theme == .dark) ? "true" : "false"
-        let script = "tell application \"System Events\" to tell appearance preferences to set dark mode to \(darkBool)"
-        let local = RuntimeCommandSpec(executable: "/usr/bin/osascript", arguments: ["-e", script])
+        try buildThemeCommand(theme: theme, bundleId: nil, host: host)
+    }
+
+    public func buildThemeCommand(theme: LiveTheme, bundleId: String?, host: String?) throws -> RuntimeCommandSpec {
+        let cleanBundleId: String? = try bundleId
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+            .map(RuntimeInputSanitizer.validateBundleIdentifier)
+        let domain = cleanBundleId ?? "NSGlobalDomain"
+        let args: [String] = (theme == .dark)
+            ? ["write", domain, "AppleInterfaceStyle", "-string", "Dark"]
+            : ["delete", domain, "AppleInterfaceStyle"]
+        let local = RuntimeCommandSpec(executable: "/usr/bin/defaults", arguments: args)
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 

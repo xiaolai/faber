@@ -447,6 +447,21 @@ final class LiveWallViewModel {
         statusReport?.capabilities.first { $0.platform == platform }
     }
 
+    /// Returns `true` when `platform` is currently unconfigured (e.g. HarmonyOS with no local SDK or SSH runner).
+    func isPlatformNotConfigured(_ platform: LivePlatform) -> Bool {
+        guard let cap = capability(for: platform) else { return false }
+        return Self.isNotConfigured(capability: cap)
+    }
+
+    nonisolated static func isNotConfigured(capability cap: LiveCapabilityStatus) -> Bool {
+        guard cap.implemented, !cap.available else { return false }
+        let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
+        if remoteTarget != nil {
+            return false
+        }
+        return cap.platform == .harmony || cap.platform == .macos || cap.platform == .windows
+    }
+
     /// Resolves the effective SSH host for `platform`:
     /// non-empty UI `remoteHost` overrides per-platform `runners.json` profiles (`"local"` forces local),
     /// while an empty `remoteHost` falls back to `sessionManager.runnerRegistry`.
@@ -753,6 +768,10 @@ final class LiveWallViewModel {
     /// and automatically captures an initial PNG frame (surfacing capture errors inside the card).
     @discardableResult
     func startSession(for platform: LivePlatform, device: String? = nil) async -> LiveSession? {
+        if isPlatformNotConfigured(platform) {
+            platformErrors.removeValue(forKey: platform)
+            return nil
+        }
         let manager = self.sessionManager
         let resolvedBaseURL: String? = (platform == .web)
             ? (effectiveWebBaseURL ?? manifest.effectiveDefaultWebBaseURL)
@@ -841,6 +860,10 @@ final class LiveWallViewModel {
     /// and automatically captures an updated live PNG frame.
     @discardableResult
     func navigate(to routeId: String? = nil, platform: LivePlatform) async -> LiveActionReceipt? {
+        if isPlatformNotConfigured(platform) {
+            platformErrors.removeValue(forKey: platform)
+            return nil
+        }
         guard let targetRouteId = routeId ?? selectedRoute?.id, !targetRouteId.isEmpty else {
             let msg = "No route selected to navigate."
             lastSessionError = msg
@@ -909,6 +932,10 @@ final class LiveWallViewModel {
     /// Captures a live PNG snapshot for `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
     @discardableResult
     func captureSnapshot(for platform: LivePlatform) async -> LiveCaptureReceipt? {
+        if isPlatformNotConfigured(platform) {
+            platformErrors.removeValue(forKey: platform)
+            return nil
+        }
         busyPlatforms.insert(platform)
         lastSessionError = nil
         platformErrors.removeValue(forKey: platform)
@@ -1067,7 +1094,9 @@ final class LiveWallViewModel {
         let host = effectiveRemoteHost
         let device = activeSessions[platform]?.device
         let bundleId = effectiveBundleId(for: platform)
-        let captureURL: String? = (platform == .web || platform == .macos) ? resolvedDeepLink(for: platform) : nil
+        let captureURL: String? = (platform == .web || platform == .macos || platform == .windows)
+            ? resolvedDeepLink(for: platform)
+            : nil
         let currentRepoPath = repoURL?.standardizedFileURL.path
         let hostWindowOptIn = allowHostWindow
 
@@ -1252,9 +1281,9 @@ final class LiveWallViewModel {
         }
     }
 
-    /// Executes the selected declarative flow across all active platforms in `orderedSelectedPlatforms`.
+    /// Executes the selected declarative flow across all configured active platforms in `orderedSelectedPlatforms`.
     func runFlowAcrossSelectedPlatforms(flowId: String? = nil) async {
-        let targets = orderedSelectedPlatforms
+        let targets = orderedSelectedPlatforms.filter { !isPlatformNotConfigured($0) }
         for platform in targets {
             _ = await runFlow(flowId: flowId, platform: platform)
         }
@@ -1321,6 +1350,12 @@ final class LiveWallViewModel {
         let lower = errorMessage.lowercased()
         let activeHost = capability.host.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        // 0. Unconfigured platforms (e.g. HarmonyOS without SDK/SSH runner) render a neutral
+        //    "Not Configured" state instead of a stale red capture failure card.
+        if Self.isNotConfigured(capability: capability) {
+            return true
+        }
+
         // 1. Stale SSH resolution / connectivity error from a different host (e.g. test host `nonexistent.invalid`)
         //    when the currently configured runner is live and ready.
         if capability.available {
@@ -1331,6 +1366,10 @@ final class LiveWallViewModel {
                !activeHost.isEmpty,
                activeHost != "local",
                !lower.contains(activeHost.lowercased()) {
+                return true
+            }
+            if capability.platform == .macos,
+               lower.contains("not authorized to send apple events to system events") || lower.contains("(-1743)") {
                 return true
             }
         }

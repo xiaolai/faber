@@ -822,6 +822,7 @@ struct VirtualizationAndMailboxTests {
             if !spyState.expectOptInHostCalls,
                bin == "open"
                 || bin == "osascript"
+                || bin == "defaults"
                 || bin == "cliclick"
                 || bin == "screencapture"
                 || bin == "swift" {
@@ -1212,5 +1213,60 @@ struct VirtualizationAndMailboxTests {
         } else {
             Issue.record("Expected .live(.axTree)")
         }
+    }
+
+    @Test("MacOSLiveAdapter theme command avoids System Events osascript (-1743) and navigate tolerates defaults exit 1")
+    func macOSThemeCommandUsesDefaultsAndNeverFailsNavigate() throws {
+        var executedSpecs: [RuntimeCommandSpec] = []
+        let mock = MockCommandExecutor { spec in
+            executedSpecs.append(spec)
+            if spec.displayString.contains("defaults") {
+                return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "Domain/default pair does not exist")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "", stderrString: "")
+        }
+        let adapter = MacOSLiveAdapter(executor: mock, activationSettleMilliseconds: 0)
+
+        let darkCmd = try adapter.buildThemeCommand(theme: .dark, bundleId: "im.mochie.app", host: "remote-mac")
+        #expect(darkCmd.executable == "/usr/bin/ssh")
+        #expect(!darkCmd.displayString.contains("osascript"))
+        #expect(!darkCmd.displayString.contains("System Events"))
+        #expect(darkCmd.displayString.contains("/usr/bin/defaults"))
+        #expect(darkCmd.displayString.contains("im.mochie.app"))
+        #expect(darkCmd.displayString.contains("AppleInterfaceStyle"))
+
+        let lightCmd = try adapter.buildThemeCommand(theme: .light, bundleId: "im.mochie.app", host: "remote-mac")
+        #expect(!lightCmd.displayString.contains("osascript"))
+        #expect(lightCmd.displayString.contains("delete"))
+
+        let session = LiveSession(
+            sessionId: "macos-remote-test",
+            platform: .macos,
+            device: "faber-macos",
+            posture: .desktop,
+            host: "remote-mac",
+            status: "running",
+            startedAt: "2026-12-16T00:00:00Z",
+            metadata: ["mode": "remote-host", "bundleId": "im.mochie.app"]
+        )
+        let route = RouteDefinition(
+            id: "auth",
+            title: "Auth",
+            group: "Onboarding",
+            deepLink: "mochie://route/auth",
+            fixtures: [RouteFixture(name: "Populated")],
+            platforms: [.macos]
+        )
+        let receipt = try adapter.navigate(
+            route: route,
+            deepLink: "mochie://route/auth?fixture=Populated&theme=light",
+            fixture: "Populated",
+            theme: .light,
+            session: session
+        )
+        #expect(receipt.ok)
+        #expect(executedSpecs.count == 2)
+        #expect(executedSpecs[0].displayString.contains("/usr/bin/defaults"))
+        #expect(executedSpecs[1].displayString.contains("/usr/bin/open"))
     }
 }
