@@ -541,9 +541,10 @@ struct VirtualizationAndMailboxTests {
             "--settle-ms", "750",
             "--json",
         ])
-        if case .live(.capture(_, _, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let json)) = capCmd {
+        if case .live(.capture(_, _, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let allowHostWindow, let json)) = capCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
             #expect(settleMs == 750)
+            #expect(allowHostWindow == false)
             #expect(json == true)
         } else {
             Issue.record("Expected .live(.capture) command")
@@ -555,10 +556,12 @@ struct VirtualizationAndMailboxTests {
             "--out", "/tmp/snap.png",
             "--bundle-id", "com.lixiaolai.mochie",
             "--url", "https://app.mochie.cn",
+            "--allow-host-window",
         ])
-        if case .live(.snapshot(_, _, _, _, _, _, _, _, let bundleId, let snapURL, _, _)) = snapCmd {
+        if case .live(.snapshot(_, _, _, _, _, _, _, _, let bundleId, let snapURL, _, let allowHostWindow, _)) = snapCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
             #expect(snapURL == "https://app.mochie.cn")
+            #expect(allowHostWindow == true)
         } else {
             Issue.record("Expected .live(.snapshot) command")
         }
@@ -571,9 +574,10 @@ struct VirtualizationAndMailboxTests {
             "--bundle-id", "com.lixiaolai.mochie",
             "--settle-ms", "250",
         ])
-        if case .live(.flow(_, _, _, _, _, _, _, _, _, let bundleId, let settleMs, _)) = flowCmd {
+        if case .live(.flow(_, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let allowHostWindow, _)) = flowCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
             #expect(settleMs == 250)
+            #expect(allowHostWindow == false)
         } else {
             Issue.record("Expected .live(.flow) command")
         }
@@ -658,6 +662,7 @@ struct VirtualizationAndMailboxTests {
             metadata: [
                 "bundleId": "im.mochie.app",
                 "currentURL": "mochie://route/auth?fixture=Populated&theme=light",
+                "allowHostWindow": "1",
             ]
         )
 
@@ -763,5 +768,201 @@ struct VirtualizationAndMailboxTests {
         } catch let error as LiveRuntimeError {
             #expect(error.localizedDescription.contains("Wayland compositor"))
         }
+    }
+
+    @Test("Decision #254: MacOSLiveAdapter refuses host-desktop hijack by default across start, navigate, input, and capture unless --allow-host-window is passed")
+    func macOSRefusesHostHijackByDefault() throws {
+        final class SpyState: @unchecked Sendable {
+            var expectOptInHostCalls = false
+        }
+        let spyState = SpyState()
+
+        let hostSpyMock = MockCommandExecutor { spec in
+            let bin = URL(fileURLWithPath: spec.executable).lastPathComponent
+            if bin == "which" {
+                let tool = spec.arguments.first ?? ""
+                if tool == "tart" || tool == "gvproxy" {
+                    return RuntimeCommandOutput(exitCode: 127, stdoutString: "", stderrString: "\(tool): not found")
+                }
+                if tool == "screencapture" {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/sbin/screencapture\n")
+                }
+                return RuntimeCommandOutput(exitCode: 127, stdoutString: "", stderrString: "\(tool): not found")
+            }
+            if bin == "sysctl" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "1\n")
+            }
+            if bin == "tart" {
+                return RuntimeCommandOutput(exitCode: 127, stdoutString: "", stderrString: "tart: not found")
+            }
+            if !spyState.expectOptInHostCalls,
+               bin == "open"
+                || bin == "osascript"
+                || bin == "cliclick"
+                || bin == "screencapture"
+                || bin == "swift" {
+                Issue.record("Forbidden host desktop side effect executed without --allow-host-window: \(spec.displayString)")
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+
+        let adapter = MacOSLiveAdapter(executor: hostSpyMock, activationSettleMilliseconds: 0)
+        let cap = adapter.probe(host: nil)
+        #expect(cap.available == false)
+        #expect(cap.notes?.contains("faber vm setup macos") == true)
+
+        // 1. start without tart or allowHostWindow refuses cleanly
+        do {
+            _ = try adapter.start(options: LiveStartOptions(bundleId: "im.mochie.app"))
+            Issue.record("Expected start to refuse host desktop without --allow-host-window")
+        } catch let err as LiveRuntimeError {
+            #expect(err.localizedDescription.contains("faber vm setup macos"))
+            #expect(err.localizedDescription.contains("--allow-host-window"))
+        }
+
+        // 2. navigate / input / capture on non-opt-in local session also refuse cleanly with zero host calls
+        let ephemeralLocalSession = LiveSession(
+            sessionId: "macos-ephemeral",
+            platform: .macos,
+            device: "faber-macos",
+            posture: .desktop,
+            host: "local",
+            status: "ephemeral",
+            startedAt: "2026-12-16T00:00:00Z",
+            metadata: ["bundleId": "im.mochie.app"]
+        )
+        let route = RouteManifest.starter(app: "Mochie").routes[0]
+
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try adapter.navigate(route: route, deepLink: "mochie://route/auth", fixture: nil, theme: .dark, session: ephemeralLocalSession)
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try adapter.input(action: .tap(x: 10, y: 10, target: nil), session: ephemeralLocalSession)
+        }
+        let tmpOut = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-no-hijack-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmpOut) }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try adapter.capture(outputPath: tmpOut.path, session: ephemeralLocalSession)
+        }
+
+        // 3. Explicit allowHostWindow opt-in permits local-window session
+        spyState.expectOptInHostCalls = true
+        let optInSession = try adapter.start(options: LiveStartOptions(bundleId: "im.mochie.app", allowHostWindow: true))
+        #expect(optInSession.metadata["mode"] == "local-window")
+        #expect(optInSession.metadata["allowHostWindow"] == "1")
+    }
+
+    @Test("LocalVMManager status, list, setup, start, and stop orchestrate macOS, Linux, and Windows isolated VMs")
+    func localVMManagerLifecycleAndIsolation() throws {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-vm-root-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        final class VMState: @unchecked Sendable {
+            var tartCloned = false
+            var tartRunning = false
+            var qemuRunning = false
+        }
+        let state = VMState()
+
+        let mock = MockCommandExecutor { spec in
+            let bin = URL(fileURLWithPath: spec.executable).lastPathComponent
+            if bin == "which" {
+                let tool = spec.arguments.first ?? ""
+                if ["tart", "limactl", "qemu-system-aarch64", "qemu-img"].contains(tool) {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/homebrew/bin/\(tool)\n")
+                }
+                return RuntimeCommandOutput(exitCode: 127)
+            }
+            if bin == "sysctl" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "1\n")
+            }
+            if bin == "tart" {
+                if spec.arguments == ["--version"] { return RuntimeCommandOutput(exitCode: 0, stdoutString: "2.22.0\n") }
+                if spec.arguments == ["list", "--format", "name"] {
+                    return RuntimeCommandOutput(
+                        exitCode: 0,
+                        stdoutString: state.tartCloned ? "faber-macos\n" : ""
+                    )
+                }
+                if spec.arguments == ["list"] {
+                    return RuntimeCommandOutput(
+                        exitCode: 0,
+                        stdoutString: state.tartCloned ? "local\tfaber-macos\t50\t20\t\(state.tartRunning ? "running" : "stopped")\n" : ""
+                    )
+                }
+                if spec.arguments.first == "clone" {
+                    state.tartCloned = true
+                    return RuntimeCommandOutput(exitCode: 0)
+                }
+                if spec.arguments.first == "run" {
+                    state.tartRunning = true
+                    return RuntimeCommandOutput(exitCode: 0)
+                }
+                if spec.arguments.first == "stop" {
+                    state.tartRunning = false
+                    return RuntimeCommandOutput(exitCode: 0)
+                }
+            }
+            if bin == "limactl" {
+                if spec.arguments == ["--version"] { return RuntimeCommandOutput(exitCode: 0, stdoutString: "2.3.0\n") }
+                if spec.arguments.first == "list" {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "faber-linux\tRunning\taarch64\t4\t4GiB\t100GiB\n")
+                }
+            }
+            if bin == "qemu-system-aarch64" {
+                if spec.arguments == ["--version"] { return RuntimeCommandOutput(exitCode: 0, stdoutString: "QEMU emulator 9.2.0\n") }
+                state.qemuRunning = true
+                if let pidIdx = spec.arguments.firstIndex(of: "-pidfile"), pidIdx + 1 < spec.arguments.count {
+                    try? "999999".write(to: URL(fileURLWithPath: spec.arguments[pidIdx + 1]), atomically: true, encoding: .utf8)
+                }
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            if bin == "qemu-img" {
+                if spec.arguments == ["--version"] { return RuntimeCommandOutput(exitCode: 0, stdoutString: "qemu-img 9.2.0\n") }
+                if spec.arguments.first == "create", spec.arguments.count >= 4 {
+                    let diskPath = spec.arguments[3]
+                    try? Data(repeating: 0, count: 1024).write(to: URL(fileURLWithPath: diskPath))
+                    return RuntimeCommandOutput(exitCode: 0)
+                }
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+
+        let vmManager = LocalVMManager(executor: mock, vmRootDirectory: tmpRoot)
+
+        // 1. Initial status lists macos, linux, windows with isolated VM metadata.
+        let initialStatus = vmManager.status()
+        #expect(initialStatus.vms.map(\.platform) == [.macos, .linux, .windows])
+        #expect(initialStatus.vms.allSatisfy { $0.hostIsolation == "isolated-vm" })
+        #expect(initialStatus.vms.first(where: { $0.platform == .linux })?.state == "running")
+        #expect(initialStatus.vms.first(where: { $0.platform == .macos })?.provisioned == false)
+
+        // 2. Setup macOS & Windows VMs cleanly in isolated vmRoot.
+        let macSetup = try vmManager.setup(platform: .macos)
+        #expect(macSetup.ok)
+        #expect(macSetup.backend == "tart")
+        #expect(macSetup.commands.contains(where: { $0.contains("tart clone") }))
+
+        let winSetup = try vmManager.setup(platform: .windows)
+        #expect(winSetup.ok)
+        #expect(winSetup.backend == "qemu-hvf")
+        #expect(FileManager.default.fileExists(atPath: tmpRoot.appendingPathComponent("windows/faber-windows.json").path))
+        #expect(FileManager.default.fileExists(atPath: tmpRoot.appendingPathComponent("windows/faber-windows.qcow2").path))
+
+        // 3. Start & stop isolated macOS & Windows VMs cleanly.
+        let macStart = try vmManager.start(platform: .macos)
+        #expect(macStart.ok && macStart.state == "running")
+        let macStop = try vmManager.stop(platform: .macos)
+        #expect(macStop.ok && macStop.state == "stopped")
+
+        let winStart = try vmManager.start(platform: .windows)
+        #expect(winStart.ok && winStart.state == "running")
+        #expect(state.qemuRunning == true)
+
+        let listReport = vmManager.list()
+        #expect(listReport.vms.contains(where: { $0.platform == .macos && $0.vmName == "faber-macos" }))
+        #expect(listReport.vms.contains(where: { $0.platform == .linux && $0.vmName == "faber-linux" }))
     }
 }

@@ -174,9 +174,12 @@ enum CLIRunner {
 
             case .live(let subcommand):
                 return try LiveCommands.run(subcommand)
+
+            case .vm(let subcommand):
+                return try VMCommands.run(subcommand)
             }
         } catch let error as CLIError {
-            let isV3Command = (arguments.first == "routes" || arguments.first == "live")
+            let isV3Command = (arguments.first == "routes" || arguments.first == "live" || arguments.first == "vm")
             if isV3Command && arguments.contains("--json") {
                 let payload = CLIErrorReceipt(ok: false, error: error.localizedDescription, exitCode: error.exitCode)
                 if let encoded = try? encodeJSON(payload) {
@@ -189,7 +192,7 @@ enum CLIRunner {
                 exitCode: error.exitCode
             )
         } catch {
-            let isV3Command = (arguments.first == "routes" || arguments.first == "live")
+            let isV3Command = (arguments.first == "routes" || arguments.first == "live" || arguments.first == "vm")
             if isV3Command && arguments.contains("--json") {
                 let payload = CLIErrorReceipt(ok: false, error: error.localizedDescription, exitCode: 1)
                 if let encoded = try? encodeJSON(payload) {

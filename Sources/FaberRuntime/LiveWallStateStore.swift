@@ -200,6 +200,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     public var posture: DevicePosture?
     public var webBaseURL: String?
     public var targetBundleId: String?
+    public var allowHostWindow: Bool?
     public var remoteHost: String?
     public var activePlatforms: [LivePlatform]?
     public var capturedFrames: [String: LiveWallCapturedFrame]
@@ -219,6 +220,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
         posture: DevicePosture? = nil,
         webBaseURL: String? = nil,
         targetBundleId: String? = nil,
+        allowHostWindow: Bool? = nil,
         remoteHost: String? = nil,
         activePlatforms: [LivePlatform]? = nil,
         capturedFrames: [String: LiveWallCapturedFrame] = [:],
@@ -237,6 +239,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
         self.posture = posture
         self.webBaseURL = webBaseURL
         self.targetBundleId = targetBundleId
+        self.allowHostWindow = allowHostWindow
         self.remoteHost = remoteHost
         self.activePlatforms = activePlatforms
         self.capturedFrames = capturedFrames

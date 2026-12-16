@@ -626,9 +626,17 @@ struct LiveWallView: View {
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
 
-                TextField("macOS Bundle ID (optional window capture)", text: $viewModel.targetBundleId)
+                TextField("macOS Bundle ID (isolated VM / optional host)", text: $viewModel.targetBundleId)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
+
+                Toggle(isOn: $viewModel.allowHostWindow) {
+                    Label("Host Window", systemImage: "macwindow")
+                        .font(.caption.weight(.medium))
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+                .help("Explicit opt-in: capture/open bundle on host macOS desktop instead of isolated VM (--allow-host-window)")
 
                 if viewModel.isPinModeEnabled {
                     TextField("Pin note (applied on click)", text: $viewModel.draftPinNote)

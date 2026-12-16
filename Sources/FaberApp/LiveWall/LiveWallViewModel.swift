@@ -52,6 +52,7 @@ final class LiveWallViewModel {
     var lastSessionError: String?
     var lastFlowReport: LiveFlowReport?
     var targetBundleId: String = ""
+    var allowHostWindow: Bool = false
     var settleMs: Int = 500
 
     // MARK: - Web Live Rendering State
@@ -470,7 +471,7 @@ final class LiveWallViewModel {
             }
             return remoteTarget.map { "Ready (\($0))" } ?? "Ready"
         }
-        if cap.platform == .harmony {
+        if cap.platform == .harmony || cap.platform == .macos || cap.platform == .windows {
             return remoteTarget.map { "Offline (\($0))" } ?? "Not Configured"
         }
         return remoteTarget.map { "Offline (\($0))" } ?? "Installed: No"
@@ -487,7 +488,7 @@ final class LiveWallViewModel {
             return remoteTarget.map { "Ready · \($0)" } ?? "Ready"
         }
         if cap.implemented {
-            if cap.platform == .harmony {
+            if cap.platform == .harmony || cap.platform == .macos || cap.platform == .windows {
                 let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
                 return remoteTarget.map { "Offline · \($0)" } ?? "Not Configured"
             }
@@ -570,6 +571,9 @@ final class LiveWallViewModel {
         }
         if let incomingBundle = state.targetBundleId?.trimmingCharacters(in: .whitespacesAndNewlines), !incomingBundle.isEmpty {
             targetBundleId = incomingBundle
+        }
+        if let incomingAllowHost = state.allowHostWindow {
+            allowHostWindow = incomingAllowHost
         }
         if let incomingHost = state.remoteHost {
             remoteHost = incomingHost
@@ -657,6 +661,7 @@ final class LiveWallViewModel {
             state.posture = posture.devicePosture
             state.webBaseURL = effectiveWebBaseURL
             state.targetBundleId = effectiveBundleId
+            state.allowHostWindow = allowHostWindow
             state.remoteHost = effectiveRemoteHost
             state.activePlatforms = orderedSelectedPlatforms
             if let actionMessage {
@@ -747,7 +752,8 @@ final class LiveWallViewModel {
             posture: posture.devicePosture,
             host: effectiveRemoteHost,
             baseURL: resolvedBaseURL,
-            bundleId: effectiveBundleId(for: platform)
+            bundleId: effectiveBundleId(for: platform),
+            allowHostWindow: allowHostWindow
         )
 
         busyPlatforms.insert(platform)
@@ -839,6 +845,7 @@ final class LiveWallViewModel {
         let device = activeSessions[platform]?.device
         let explicitBase = (platform == .web) ? effectiveWebBaseURL : nil
         let currentRepoPath = repoURL?.standardizedFileURL.path
+        let hostWindowOptIn = allowHostWindow
 
         busyPlatforms.insert(platform)
         lastSessionError = nil
@@ -856,6 +863,7 @@ final class LiveWallViewModel {
                     device: device,
                     baseURL: explicitBase,
                     repoPath: currentRepoPath,
+                    allowHostWindow: hostWindowOptIn,
                     source: "studio"
                 )
             }
@@ -984,6 +992,7 @@ final class LiveWallViewModel {
         let manager = self.sessionManager
         let host = effectiveRemoteHost
         let device = activeSessions[platform]?.device
+        let hostWindowOptIn = allowHostWindow
 
         busyPlatforms.insert(platform)
         lastSessionError = nil
@@ -1005,6 +1014,7 @@ final class LiveWallViewModel {
                         y: Int(y!.rounded()),
                         host: host,
                         device: device,
+                        allowHostWindow: hostWindowOptIn,
                         source: "studio"
                     )
                 default:
@@ -1013,6 +1023,7 @@ final class LiveWallViewModel {
                         action: action,
                         host: host,
                         device: device,
+                        allowHostWindow: hostWindowOptIn,
                         source: "studio"
                     )
                 }
@@ -1048,6 +1059,7 @@ final class LiveWallViewModel {
         let bundleId = effectiveBundleId(for: platform)
         let captureURL: String? = (platform == .web || platform == .macos) ? resolvedDeepLink(for: platform) : nil
         let currentRepoPath = repoURL?.standardizedFileURL.path
+        let hostWindowOptIn = allowHostWindow
 
         let result: Result<LiveCaptureReceipt, Error> = await Task.detached(priority: .userInitiated) {
             Result {
@@ -1061,6 +1073,7 @@ final class LiveWallViewModel {
                     bundleId: bundleId,
                     url: captureURL,
                     repoPath: currentRepoPath,
+                    allowHostWindow: hostWindowOptIn,
                     source: "studio"
                 )
             }
@@ -1138,6 +1151,7 @@ final class LiveWallViewModel {
             state.posture = posture.devicePosture
             state.webBaseURL = effectiveWebBaseURL
             state.targetBundleId = effectiveBundleId
+            state.allowHostWindow = allowHostWindow
             state.remoteHost = effectiveRemoteHost
             state.activePlatforms = orderedSelectedPlatforms
             state.recordError(
@@ -1175,6 +1189,7 @@ final class LiveWallViewModel {
         let bundleId = effectiveBundleId(for: platform)
         let currentSettleMs = settleMs
         let currentRepoPath = repoURL?.standardizedFileURL.path
+        let hostWindowOptIn = allowHostWindow
 
         busyPlatforms.insert(platform)
         lastSessionError = nil
@@ -1194,6 +1209,7 @@ final class LiveWallViewModel {
                     bundleId: bundleId,
                     settleMs: currentSettleMs,
                     repoPath: currentRepoPath,
+                    allowHostWindow: hostWindowOptIn,
                     source: "studio"
                 )
             }

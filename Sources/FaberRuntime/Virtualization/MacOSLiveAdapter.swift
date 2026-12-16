@@ -253,6 +253,8 @@ public struct MacOSVMConfigurationSpec: Codable, Equatable, Hashable, Sendable {
 /// and `screencapture` / `ScreenCaptureKit`.
 public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     public static let defaultVMName = "faber-macos"
+    public static let noLocalVMProvisionedMessage =
+        "No local macOS VM provisioned — run 'faber vm setup macos' (or pass --allow-host-window to explicitly target your host desktop)."
 
     public let platform: LivePlatform = .macos
     public let isImplemented: Bool = true
@@ -277,24 +279,31 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let screencapture = prober.probeTool("screencapture", versionArgs: [], host: host)
         let vms = tart.available ? discoverTartVMs(host: host) : []
         let label = normalizedHostLabel(host)
+        let isRemote = (host != nil)
 
         let note: String = {
-            if vz.available && tart.available {
-                return "Virtualization.framework (VZMacOSBootLoader, 2-VM EULA guard) + Tart + screencapture ready."
+            if isRemote {
+                if screencapture.available {
+                    return "Remote macOS host offload (open + screencapture) ready via --host."
+                }
+                return "Remote macOS host requires screencapture."
+            }
+            if tart.available && !vms.isEmpty {
+                return "Isolated macOS VM(s) ready via Tart / Virtualization.framework (\(vms.joined(separator: ", ")))."
+            }
+            if tart.available {
+                return "Tart installed; run 'faber vm setup macos' to provision '\(Self.defaultVMName)' (or pass --allow-host-window to target host desktop)."
             }
             if vz.available {
-                return "Virtualization.framework (VZMacOSBootLoader + VirtioFSMailbox) & remote macOS ScreenCaptureKit/open offload ready."
+                return Self.noLocalVMProvisionedMessage
             }
-            if screencapture.available {
-                return "Remote macOS host offload (open + screencapture) ready via --host <ssh>."
-            }
-            return "Requires Apple Silicon macOS host (Virtualization.framework) or --host <remote-mac-mini>."
+            return "Requires Apple Silicon host (Virtualization.framework + Tart) or optional --host <ssh>."
         }()
 
         return LiveCapabilityStatus(
             platform: .macos,
             tier: platform.tier,
-            available: vz.available || tart.available || screencapture.available,
+            available: isRemote ? screencapture.available : (tart.available && !vms.isEmpty),
             implemented: true,
             host: label,
             tools: [vz, tart, gvproxy, screencapture],
@@ -347,13 +356,50 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
-        // Local VM start if `tart` is installed; otherwise attach local screencapture window session.
-        let prober = ToolProber(executor: executor)
-        if prober.probeTool("tart", versionArgs: ["--version"], host: nil).available {
-            // Local VM start: enforce 2-VM Apple EULA guard before launching.
-            let runningVMs = countRunningTartVMs(host: nil)
-            try MacOSEULAGuard.validateCanStart(activeMacOSVMCount: runningVMs)
+        // Explicit opt-in ONLY: allowHostWindow (--allow-host-window) targets local host desktop windows.
+        if options.allowHostWindow {
+            if let cleanBundleId {
+                if (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil,
+                   let activateSpec = try? buildActivateBundleCommand(bundleId: cleanBundleId, host: nil) {
+                    _ = try? executor.execute(activateSpec)
+                }
+            }
+            var localWindowMeta: [String: String] = [
+                "mode": "local-window",
+                "allowHostWindow": "1",
+                "vmName": cleanBundleId ?? "local-macos",
+            ]
+            if let cleanBundleId {
+                localWindowMeta["bundleId"] = cleanBundleId
+            }
+            return LiveSession(
+                sessionId: "macos-\(UUID().uuidString.prefix(8).lowercased())",
+                platform: .macos,
+                device: cleanBundleId ?? "local-macos",
+                posture: options.posture ?? .desktop,
+                host: hostLabel,
+                status: "running",
+                startedAt: ISO8601DateFormatter().string(from: Date()),
+                metadata: localWindowMeta
+            )
+        }
 
+        // Default local-first isolated macOS VM (`tart` / Virtualization.framework); NEVER hijack host desktop.
+        let prober = ToolProber(executor: executor)
+        guard prober.probeTool("tart", versionArgs: ["--version"], host: nil).available else {
+            throw LiveRuntimeError.invalidInput(Self.noLocalVMProvisionedMessage)
+        }
+
+        let runningVMs = countRunningTartVMs(host: nil)
+        try MacOSEULAGuard.validateCanStart(activeMacOSVMCount: runningVMs)
+
+        let existingVMs = discoverTartVMs(host: nil)
+        guard existingVMs.contains(vmName) else {
+            throw LiveRuntimeError.invalidInput(Self.noLocalVMProvisionedMessage)
+        }
+
+        let isAlreadyRunning = isTartVMRunning(vmName: vmName, host: nil)
+        if !isAlreadyRunning {
             let startSpec = try buildStartCommand(vmName: vmName, host: nil)
             let out = try executor.execute(startSpec)
             if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
@@ -363,49 +409,24 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                     stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
             }
-
-            var localMeta: [String: String] = [
-                "mode": "vz-vm",
-                "vmName": vmName,
-            ]
-            if let cleanBundleId {
-                localMeta["bundleId"] = cleanBundleId
-            }
-            return LiveSession(
-                sessionId: "macos-\(UUID().uuidString.prefix(8).lowercased())",
-                platform: .macos,
-                device: vmName,
-                posture: options.posture ?? .desktop,
-                host: hostLabel,
-                status: "running",
-                startedAt: ISO8601DateFormatter().string(from: Date()),
-                metadata: localMeta
-            )
         }
 
-        if let cleanBundleId {
-            // Verify target app has an on-screen window or activate tray-first app cleanly.
-            if (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil,
-               let activateSpec = try? buildActivateBundleCommand(bundleId: cleanBundleId, host: nil) {
-                _ = try? executor.execute(activateSpec)
-            }
-        }
-        var localWindowMeta: [String: String] = [
-            "mode": "local-window",
-            "vmName": cleanBundleId ?? "local-macos",
+        var localMeta: [String: String] = [
+            "mode": "vz-vm",
+            "vmName": vmName,
         ]
         if let cleanBundleId {
-            localWindowMeta["bundleId"] = cleanBundleId
+            localMeta["bundleId"] = cleanBundleId
         }
         return LiveSession(
             sessionId: "macos-\(UUID().uuidString.prefix(8).lowercased())",
             platform: .macos,
-            device: cleanBundleId ?? "local-macos",
+            device: vmName,
             posture: options.posture ?? .desktop,
             host: hostLabel,
             status: "running",
             startedAt: ISO8601DateFormatter().string(from: Date()),
-            metadata: localWindowMeta
+            metadata: localMeta
         )
     }
 
@@ -462,7 +483,6 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         theme: LiveTheme?,
         session: LiveSession?
     ) throws -> LiveActionReceipt {
-        let host = sessionHost(session)
         var executed: [String] = []
 
         if let mailboxPath = session?.metadata["mailboxPath"], !mailboxPath.isEmpty {
@@ -486,13 +506,15 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
+        let effectiveTargetHost = try resolveIsolatedTargetHost(session: session)
+
         if let theme {
-            let themeSpec = try buildThemeCommand(theme: theme, host: host)
+            let themeSpec = try buildThemeCommand(theme: theme, host: effectiveTargetHost)
             executed.append(themeSpec.displayString)
             try executor.executeChecked(themeSpec)
         }
 
-        let openSpec = try buildOpenURLCommand(url: deepLink, host: host)
+        let openSpec = try buildOpenURLCommand(url: deepLink, host: effectiveTargetHost)
         executed.append(openSpec.displayString)
         try executor.executeChecked(openSpec)
 
@@ -501,7 +523,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             platform: .macos,
             sessionId: session?.sessionId,
             action: "navigate",
-            detail: "Opened '\(deepLink)' on macOS target '\(host ?? "local")' (route=\(route.id)).",
+            detail: "Opened '\(deepLink)' on macOS target '\(effectiveTargetHost ?? "local")' (route=\(route.id)).",
             commands: executed
         )
     }
@@ -509,8 +531,6 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     // MARK: - Input
 
     public func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
-        let host = sessionHost(session)
-
         if case .wait(let ms) = action {
             return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "macOS live surface")
         }
@@ -542,7 +562,8 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
-        let spec = try buildInputCommand(action: action, host: host)
+        let effectiveTargetHost = try resolveIsolatedTargetHost(session: session)
+        let spec = try buildInputCommand(action: action, host: effectiveTargetHost)
         try executor.executeChecked(spec)
 
         return LiveActionReceipt(
@@ -550,7 +571,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             platform: .macos,
             sessionId: session?.sessionId,
             action: action.actionName,
-            detail: "Executed macOS '\(action.actionName)' input on '\(host ?? "local")'.",
+            detail: "Executed macOS '\(action.actionName)' input on '\(effectiveTargetHost ?? "local")'.",
             commands: [spec.displayString]
         )
     }
@@ -558,7 +579,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     // MARK: - Capture
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
-        let host = sessionHost(session)
+        let targetHost = try resolveIsolatedTargetHost(session: session)
         let outURL = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
@@ -568,13 +589,13 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         var resolvedWindowID: Int?
         var prefixCommands: [String] = []
         if let targetBundleId {
-            let resolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: host)
+            let resolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: targetHost)
             prefixCommands.append(resolveSpec.displayString)
             do {
-                resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: host)
+                resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
             } catch LiveRuntimeError.invalidInput {
                 // Tray-first apps (e.g. Decision #245 Mochie.app) launch with no visible window until activated.
-                let activateSpec = try buildActivateBundleCommand(bundleId: targetBundleId, host: host)
+                let activateSpec = try buildActivateBundleCommand(bundleId: targetBundleId, host: targetHost)
                 prefixCommands.append(activateSpec.displayString)
                 try executor.executeChecked(activateSpec)
 
@@ -582,7 +603,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                    !rawCurrentURL.isEmpty {
                     let lowerURL = rawCurrentURL.lowercased()
                     if !lowerURL.hasPrefix("http://") && !lowerURL.hasPrefix("https://"),
-                       let openSpec = try? buildOpenURLCommand(url: rawCurrentURL, host: host) {
+                       let openSpec = try? buildOpenURLCommand(url: rawCurrentURL, host: targetHost) {
                         prefixCommands.append(openSpec.displayString)
                         _ = try? executor.execute(openSpec)
                     }
@@ -592,9 +613,9 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                     Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
                 }
 
-                let retryResolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: host)
+                let retryResolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: targetHost)
                 prefixCommands.append(retryResolveSpec.displayString)
-                resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: host)
+                resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
             }
         }
 
@@ -605,7 +626,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             return ""
         }()
 
-        if let host {
+        if let host = targetHost {
             let remoteTmp = "/tmp/faber-macos-cap-\(UUID().uuidString.lowercased()).png"
             let capSpec = try buildCaptureCommand(outputPath: remoteTmp, host: host, windowID: resolvedWindowID)
             let capOut = try executor.execute(capSpec)
@@ -857,6 +878,64 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         case .wait(let durationMs):
             return ["durationMs": "\(durationMs)"]
         }
+    }
+
+    /// Ensures non-remote macOS actions never touch the host desktop unless `--allow-host-window` is enabled.
+    /// Returns the SSH target host (`remoteHost` or isolated Tart guest IP) or `nil` ONLY when explicit `allowHostWindow` opt-in is set.
+    private func resolveIsolatedTargetHost(session: LiveSession?) throws -> String? {
+        if let remoteHost = sessionHost(session) {
+            return remoteHost
+        }
+        if session?.metadata["allowHostWindow"] == "1" {
+            return nil
+        }
+
+        let prober = ToolProber(executor: executor)
+        let vmName = session?.metadata["vmName"] ?? session?.device ?? Self.defaultVMName
+        if prober.probeTool("tart", versionArgs: ["--version"], host: nil).available,
+           discoverTartVMs(host: nil).contains(vmName) {
+            if let guestIP = resolveTartGuestIP(vmName: vmName) {
+                return "admin@\(guestIP)"
+            }
+            throw LiveRuntimeError.invalidInput(
+                "Isolated macOS VM '\(vmName)' is provisioned, but guest SSH is not reachable yet (enable Remote Login or pass --allow-host-window to explicitly target host desktop)."
+            )
+        }
+
+        throw LiveRuntimeError.invalidInput(Self.noLocalVMProvisionedMessage)
+    }
+
+    private func isTartVMRunning(vmName: String, host: String?) -> Bool {
+        do {
+            let spec = try SSHCommandBuilder.wrap(
+                RuntimeCommandSpec(executable: "tart", arguments: ["list"]),
+                host: host
+            )
+            let out = try executor.execute(spec)
+            guard out.exitCode == 0 else { return false }
+            for line in out.stdoutString.split(whereSeparator: \.isNewline) {
+                let cols = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+                let matchedName = cols.contains(vmName)
+                if matchedName && line.localizedCaseInsensitiveContains("running") {
+                    return true
+                }
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    private func resolveTartGuestIP(vmName: String) -> String? {
+        guard let cleanName = try? RuntimeInputSanitizer.validateDeviceIdentifier(vmName) else {
+            return nil
+        }
+        let spec = RuntimeCommandSpec(executable: "tart", arguments: ["ip", "--wait", "2", cleanName])
+        guard let out = try? executor.execute(spec), out.exitCode == 0 else {
+            return nil
+        }
+        let ip = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ip.isEmpty ? nil : ip
     }
 
     private func discoverTartVMs(host: String?) -> [String] {

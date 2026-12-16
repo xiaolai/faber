@@ -147,6 +147,54 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         let normalizedHost = normalizedRemoteHost(host)
         let hostLabel = normalizedHost ?? "local"
 
+        if normalizedHost == nil {
+            let prober = ToolProber(executor: executor)
+            let qemu = prober.probeTool("qemu-system-aarch64", versionArgs: ["--version"], host: nil)
+            let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
+            let vmInfo = LocalVMManager(executor: executor).probeWindowsDefaultVM()
+
+            if vmInfo.provisioned && vmInfo.state == "running",
+               let status = try? health(host: "127.0.0.1", port: port ?? 2222, proxyJump: nil) {
+                let agentProbe = LiveToolProbe(
+                    tool: Self.agentExecutable,
+                    available: status.ok,
+                    path: Self.defaultRemoteScriptExpression,
+                    version: "v\(status.agentVersion ?? "1") \(status.arch)"
+                )
+                return LiveCapabilityStatus(
+                    platform: .windows,
+                    tier: platform.tier,
+                    available: status.ok,
+                    implemented: true,
+                    host: hostLabel,
+                    tools: [qemu, utm, agentProbe],
+                    devices: [vmInfo.vmName],
+                    notes: "Local Windows 11 ARM64 VM '\(vmInfo.vmName)' (\(vmInfo.backend)) ready (\(status.osVersion))."
+                )
+            }
+
+            let note: String = {
+                if vmInfo.provisioned {
+                    return "Local Windows 11 ARM64 VM '\(vmInfo.vmName)' (\(vmInfo.backend)) \(vmInfo.state). Run 'faber vm start windows' (or pass --host <ssh>)."
+                }
+                if vmInfo.hypervisorInstalled {
+                    return "QEMU/UTM ready; run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
+                }
+                return "Install QEMU (`brew install qemu`) or UTM and run 'faber vm setup windows', or pass --host <ssh>."
+            }()
+
+            return LiveCapabilityStatus(
+                platform: .windows,
+                tier: platform.tier,
+                available: vmInfo.provisioned && vmInfo.state == "running",
+                implemented: true,
+                host: hostLabel,
+                tools: [qemu, utm],
+                devices: vmInfo.provisioned ? [vmInfo.vmName] : [],
+                notes: note
+            )
+        }
+
         do {
             let status = try health(host: normalizedHost, port: port, proxyJump: proxyJump)
             let versionSummary = [
@@ -187,7 +235,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                 host: hostLabel,
                 tools: [agentProbe],
                 devices: [],
-                notes: "Connect a Windows 11 SSH target (--host user@host[:port] [--port <n>] [--proxy-jump <jump>]) with faber-win-agent.ps1 installed. (\(error.localizedDescription))"
+                notes: "Remote Windows 11 SSH target unreachable: \(error.localizedDescription)"
             )
         }
     }
@@ -241,7 +289,24 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         if let rawHost {
             sshSpec = try SSHConnectionSpec.parse(rawHost, explicitPort: options.port, explicitProxyJump: options.proxyJump)
         } else {
-            sshSpec = nil
+            let vmManager = LocalVMManager(executor: executor)
+            let vmName = options.device ?? "faber-windows"
+            let vmInfo = vmManager.probeWindowsDefaultVM()
+            if vmInfo.provisioned {
+                if vmInfo.state != "running" {
+                    _ = try vmManager.start(platform: .windows, name: vmName)
+                }
+                let localSSH = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: options.port ?? 2222, explicitProxyJump: nil)
+                sshSpec = localSSH
+            } else {
+                let prober = ToolProber(executor: executor)
+                guard prober.probeTool("pwsh", versionArgs: ["--version"], host: nil).available else {
+                    throw LiveRuntimeError.invalidInput(
+                        "No local Windows 11 ARM64 VM provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
+                    )
+                }
+                sshSpec = nil
+            }
         }
         let hostLabel = sshSpec?.canonicalHostString ?? "local"
         let device = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)

@@ -137,7 +137,18 @@ struct FaberV3CLIIntegrationTests {
 
     @Test("faber live status --json reports all 7 platforms deterministically")
     func liveStatusJSON() throws {
-        let res = try runCLI(["live", "status", "--json"])
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-status-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let res = try runCLI(
+            ["live", "status", "--json"],
+            extraEnvironment: [
+                "FABER_LIVE_SESSIONS_PATH": tmp.appendingPathComponent("sessions.json").path,
+                "FABER_LIVE_WALL_STATE_PATH": tmp.appendingPathComponent("live-wall-state.json").path,
+            ]
+        )
         #expect(res.exitCode == 0, "stderr: \(res.stderr)")
         let report = try JSONDecoder().decode(LiveStatusReport.self, from: Data(res.stdout.utf8))
         #expect(report.host == "local")
@@ -162,7 +173,18 @@ struct FaberV3CLIIntegrationTests {
 
     @Test("faber live status rejects malicious --host with non-zero exit and JSON error")
     func liveStatusRejectsMaliciousHost() throws {
-        let res = try runCLI(["live", "status", "--host", ";rm -rf /", "--json"])
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-badhost-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let res = try runCLI(
+            ["live", "status", "--host", ";rm -rf /", "--json"],
+            extraEnvironment: [
+                "FABER_LIVE_SESSIONS_PATH": tmp.appendingPathComponent("sessions.json").path,
+                "FABER_LIVE_WALL_STATE_PATH": tmp.appendingPathComponent("live-wall-state.json").path,
+            ]
+        )
         #expect(res.exitCode != 0)
         let obj = try JSONSerialization.jsonObject(with: Data(res.stdout.utf8)) as? [String: Any]
         #expect(obj?["ok"] as? Bool == false)
@@ -170,7 +192,18 @@ struct FaberV3CLIIntegrationTests {
 
     @Test("faber live start on Tier 3 platform without local emulator returns structured JSON error")
     func liveStartMissingBinaryError() throws {
-        let res = try runCLI(["live", "start", "--platform", "windows", "--host", "nonexistent.invalid", "--json"])
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-winerr-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let res = try runCLI(
+            ["live", "start", "--platform", "windows", "--host", "nonexistent.invalid", "--json"],
+            extraEnvironment: [
+                "FABER_LIVE_SESSIONS_PATH": tmp.appendingPathComponent("sessions.json").path,
+                "FABER_LIVE_WALL_STATE_PATH": tmp.appendingPathComponent("live-wall-state.json").path,
+            ]
+        )
         #expect(res.exitCode != 0)
         let obj = try JSONSerialization.jsonObject(with: Data(res.stdout.utf8)) as? [String: Any]
         #expect(obj?["ok"] as? Bool == false)
@@ -386,5 +419,53 @@ struct FaberV3CLIIntegrationTests {
         // Invalid --limit fails with usage error (exit 2).
         let badLimitRes = try runCLI(["live", "errors", "--limit", "999"], extraEnvironment: env)
         #expect(badLimitRes.exitCode == 2)
+    }
+
+    @Test("CLI end-to-end: faber vm status/list --json and macOS host-desktop refusal persisted into live errors --json")
+    func vmCLIAuditAndMacOSIsolation() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-vm-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let env = [
+            "FABER_VM_ROOT": tmp.appendingPathComponent("vms", isDirectory: true).path,
+            "FABER_LIVE_SESSIONS_PATH": tmp.appendingPathComponent("sessions.json").path,
+            "FABER_LIVE_WALL_STATE_PATH": tmp.appendingPathComponent("live-wall-state.json").path,
+        ]
+
+        // 1. faber vm status --json
+        let vmStatusRes = try runCLI(["vm", "status", "--json"], extraEnvironment: env)
+        #expect(vmStatusRes.exitCode == 0, "stderr: \(vmStatusRes.stderr)")
+        let vmStatus = try JSONDecoder().decode(LocalVMStatusReport.self, from: Data(vmStatusRes.stdout.utf8))
+        #expect(vmStatus.ok == true)
+        #expect(vmStatus.vms.map(\.platform) == [.macos, .linux, .windows])
+        #expect(vmStatus.vms.allSatisfy { $0.hostIsolation == "isolated-vm" })
+
+        // 2. faber vm list --json
+        let vmListRes = try runCLI(["vm", "list", "--json"], extraEnvironment: env)
+        #expect(vmListRes.exitCode == 0, "stderr: \(vmListRes.stderr)")
+        let vmList = try JSONDecoder().decode(LocalVMListReport.self, from: Data(vmListRes.stdout.utf8))
+        #expect(vmList.ok == true)
+        #expect(vmList.vms.count >= 3)
+
+        // 3. Running macOS snapshot without local VM or --allow-host-window refuses cleanly and logs to live errors --json
+        let outPNG = tmp.appendingPathComponent("mac-out.png").path
+        let macSnapRes = try runCLI(
+            ["live", "snapshot", "--platform", "macos", "--bundle-id", "im.mochie.app", "--out", outPNG, "--json"],
+            extraEnvironment: env
+        )
+        // Unless this host happens to have a pre-provisioned `faber-macos` tart VM, macOS must refuse host hijack.
+        if macSnapRes.exitCode != 0 {
+            let errJSON = try JSONSerialization.jsonObject(with: Data(macSnapRes.stdout.utf8)) as? [String: Any]
+            let errText = errJSON?["error"] as? String ?? ""
+            #expect(errText.contains("faber vm setup macos") || errText.contains("tart"))
+
+            let errorsRes = try runCLI(["live", "errors", "--platform", "macos", "--json"], extraEnvironment: env)
+            #expect(errorsRes.exitCode == 0)
+            let errorsReport = try JSONDecoder().decode(LiveWallErrorsReport.self, from: Data(errorsRes.stdout.utf8))
+            #expect(errorsReport.ok == false)
+            #expect(errorsReport.platformErrors.first?.platform == .macos)
+        }
     }
 }

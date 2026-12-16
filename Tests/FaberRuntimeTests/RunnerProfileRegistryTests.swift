@@ -102,10 +102,12 @@ struct RunnerProfileRegistryTests {
         #expect(registry.configExists == false)
         #expect(registry.source == "default")
         #expect(registry.profiles.count == LivePlatform.allCases.count)
-        #expect(registry.profile(for: .macos).transport == .local)
+        #expect(registry.profile(for: .macos).transport == .vm)
+        #expect(registry.profile(for: .macos).vmName == "faber-macos")
         #expect(registry.profile(for: .linux).transport == .vm)
-        #expect(registry.profile(for: .windows).transport == .ssh)
-        #expect(registry.profile(for: .windows).enabled == false)
+        #expect(registry.profile(for: .windows).transport == .vm)
+        #expect(registry.profile(for: .windows).vmName == "faber-windows")
+        #expect(registry.profile(for: .windows).enabled == true)
         #expect(try registry.resolvedHost(for: .macos, explicitHost: nil) == nil)
         #expect(try registry.resolvedHost(for: .windows, explicitHost: nil) == nil)
     }
@@ -206,8 +208,10 @@ struct RunnerProfileRegistryTests {
         #expect(macEntry.configured == true)
         #expect(macEntry.available == true)
         let winEntry = try #require(report.runners.first { $0.platform == .windows })
-        #expect(winEntry.enabled == false)
-        #expect(winEntry.available == false)
+        #expect(winEntry.transport == .vm)
+        #expect(winEntry.vmName == "faber-windows")
+        #expect(winEntry.enabled == true)
+        #expect(winEntry.host == "local")
     }
 
     @Test("LiveSessionManager.status resolves per-platform hosts from runners.json and honors explicit overrides")

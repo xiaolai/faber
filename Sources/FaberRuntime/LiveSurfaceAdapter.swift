@@ -23,7 +23,7 @@ public enum LivePlatform: String, CaseIterable, Codable, Hashable, Sendable, Ide
         case .linux: "Linux (Lima / Virtualization)"
         case .macos: "macOS (Virtualization / Tart)"
         case .harmony: "HarmonyOS NEXT (DevEco / HDC)"
-        case .windows: "Windows 11 (Remote FreeRDP)"
+        case .windows: "Windows 11 (Local VM / Optional SSH)"
         }
     }
 
@@ -224,6 +224,7 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
     public let viewportWidth: Int?
     public let viewportHeight: Int?
     public let bundleId: String?
+    public let allowHostWindow: Bool
 
     public init(
         device: String? = nil,
@@ -234,7 +235,8 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
         baseURL: String? = nil,
         viewportWidth: Int? = nil,
         viewportHeight: Int? = nil,
-        bundleId: String? = nil
+        bundleId: String? = nil,
+        allowHostWindow: Bool = false
     ) {
         self.device = device
         self.posture = posture
@@ -245,6 +247,7 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
         self.viewportWidth = viewportWidth
         self.viewportHeight = viewportHeight
         self.bundleId = bundleId
+        self.allowHostWindow = allowHostWindow
     }
 }
 

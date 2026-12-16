@@ -15,6 +15,7 @@ enum LiveSubcommand: Equatable, Sendable {
         posture: DevicePosture?,
         host: String?,
         platforms: [LivePlatform]?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case status(host: String?, json: Bool)
@@ -27,6 +28,7 @@ enum LiveSubcommand: Equatable, Sendable {
         proxyJump: String?,
         baseURL: String?,
         bundleId: String?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case stop(
@@ -45,6 +47,7 @@ enum LiveSubcommand: Equatable, Sendable {
         host: String?,
         port: Int?,
         proxyJump: String?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case tap(
@@ -56,6 +59,7 @@ enum LiveSubcommand: Equatable, Sendable {
         host: String?,
         port: Int?,
         proxyJump: String?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case typeText(
@@ -66,6 +70,7 @@ enum LiveSubcommand: Equatable, Sendable {
         host: String?,
         port: Int?,
         proxyJump: String?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case posture(
@@ -88,6 +93,7 @@ enum LiveSubcommand: Equatable, Sendable {
         proxyJump: String?,
         bundleId: String?,
         settleMs: Int?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case snapshot(
@@ -102,6 +108,7 @@ enum LiveSubcommand: Equatable, Sendable {
         bundleId: String?,
         url: String?,
         repoPath: String?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case axTree(
@@ -126,6 +133,7 @@ enum LiveSubcommand: Equatable, Sendable {
         proxyJump: String?,
         bundleId: String?,
         settleMs: Int?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case diff(
@@ -147,7 +155,7 @@ enum LiveCommands {
         let manager = LiveSessionManager()
 
         switch subcommand {
-        case .open(let repoPath, let webBaseURL, let bundleId, let routeId, let theme, let fixture, let posture, let host, let platforms, let json):
+        case .open(let repoPath, let webBaseURL, let bundleId, let routeId, let theme, let fixture, let posture, let host, let platforms, let allowHostWindow, let json):
             let resolvedRepoPath: String
             if let repoPath, !repoPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 resolvedRepoPath = repoPath
@@ -166,7 +174,8 @@ enum LiveCommands {
                 fixture: fixture,
                 posture: posture,
                 host: host,
-                platforms: platforms
+                platforms: platforms,
+                allowHostWindow: allowHostWindow
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
@@ -208,7 +217,7 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
-        case .start(let platform, let device, let posture, let host, let port, let proxyJump, let baseURL, let bundleId, let json):
+        case .start(let platform, let device, let posture, let host, let port, let proxyJump, let baseURL, let bundleId, let allowHostWindow, let json):
             let session = try manager.start(
                 platform: platform,
                 options: LiveStartOptions(
@@ -218,7 +227,8 @@ enum LiveCommands {
                     port: port,
                     proxyJump: proxyJump,
                     baseURL: baseURL,
-                    bundleId: bundleId
+                    bundleId: bundleId,
+                    allowHostWindow: allowHostWindow
                 )
             )
             if json {
@@ -237,7 +247,7 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let port, let proxyJump, let json):
+        case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let receipt = try manager.navigate(
@@ -250,35 +260,38 @@ enum LiveCommands {
                 device: device,
                 port: port,
                 proxyJump: proxyJump,
-                repoPath: repoURL.path
+                repoPath: repoURL.path,
+                allowHostWindow: allowHostWindow
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .tap(let platform, let x, let y, let target, let device, let host, let port, let proxyJump, let json):
+        case .tap(let platform, let x, let y, let target, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             let receipt = try manager.input(
                 platform: platform,
                 action: .tap(x: x, y: y, target: target),
                 host: host,
                 device: device,
                 port: port,
-                proxyJump: proxyJump
+                proxyJump: proxyJump,
+                allowHostWindow: allowHostWindow
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .typeText(let platform, let text, let target, let device, let host, let port, let proxyJump, let json):
+        case .typeText(let platform, let text, let target, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             let receipt = try manager.input(
                 platform: platform,
                 action: .type(text: text, target: target),
                 host: host,
                 device: device,
                 port: port,
-                proxyJump: proxyJump
+                proxyJump: proxyJump,
+                allowHostWindow: allowHostWindow
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
@@ -297,7 +310,7 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let json):
+        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -314,7 +327,8 @@ enum LiveCommands {
                 settleMs: settleMs,
                 port: port,
                 proxyJump: proxyJump,
-                repoPath: repoURL.path
+                repoPath: repoURL.path,
+                allowHostWindow: allowHostWindow
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {
@@ -335,7 +349,7 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let url, let repoPath, let json):
+        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let url, let repoPath, let allowHostWindow, let json):
             let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
             let resolvedRepoPath = repoPath.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
             let receipt = try manager.snapshot(
@@ -349,7 +363,8 @@ enum LiveCommands {
                 port: port,
                 proxyJump: proxyJump,
                 url: url,
-                repoPath: resolvedRepoPath
+                repoPath: resolvedRepoPath,
+                allowHostWindow: allowHostWindow
             )
             let exitCode: Int32 = receipt.ok ? 0 : 1
             if json {
@@ -386,7 +401,7 @@ enum LiveCommands {
             appendTree(receipt.tree, indent: "  ")
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
-        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let json):
+        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -402,7 +417,8 @@ enum LiveCommands {
                 settleMs: settleMs,
                 port: port,
                 proxyJump: proxyJump,
-                repoPath: repoURL.path
+                repoPath: repoURL.path,
+                allowHostWindow: allowHostWindow
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {

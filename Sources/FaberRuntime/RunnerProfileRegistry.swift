@@ -153,17 +153,18 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
             .appendingPathComponent("runners.json", isDirectory: false)
     }
 
-    /// Clean default runner schema covering all 7 platforms with zero hardcoded private hosts.
+    /// Clean default runner schema covering all 7 platforms with local-first isolation (Decision #254).
+    /// Remote SSH hosts remain strictly optional overrides in `~/.config/faber/runners.json` or via `--host`.
     public static var defaultProfiles: [LivePlatform: RunnerProfile] {
         [
             .macos: RunnerProfile(
                 platform: .macos,
-                transport: .local,
+                transport: .vm,
                 host: nil,
-                vmName: nil,
+                vmName: "faber-macos",
                 device: nil,
                 enabled: true,
-                notes: "Local macOS host (configure SSH host for remote Mac mini offload)"
+                notes: "Isolated local macOS VM via Tart / Virtualization.framework (optional SSH host override)"
             ),
             .ios: RunnerProfile(
                 platform: .ios,
@@ -190,7 +191,7 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
                 vmName: "faber-linux",
                 device: nil,
                 enabled: true,
-                notes: "Linux VM (Lima / Virtualization)"
+                notes: "Isolated local Linux VM via Lima / Virtualization.framework"
             ),
             .web: RunnerProfile(
                 platform: .web,
@@ -203,21 +204,21 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
             ),
             .windows: RunnerProfile(
                 platform: .windows,
-                transport: .ssh,
+                transport: .vm,
                 host: nil,
-                vmName: nil,
+                vmName: "faber-windows",
                 device: nil,
-                enabled: false,
-                notes: "Configure SSH host in ~/.config/faber/runners.json for Windows 11 runner"
+                enabled: true,
+                notes: "Isolated local Windows 11 ARM64 VM via QEMU+HVF / UTM (optional SSH host override)"
             ),
             .harmony: RunnerProfile(
                 platform: .harmony,
-                transport: .ssh,
+                transport: .local,
                 host: nil,
                 vmName: nil,
                 device: nil,
-                enabled: false,
-                notes: "Configure SSH host in ~/.config/faber/runners.json for HarmonyOS runner"
+                enabled: true,
+                notes: "Local DevEco Studio / HDC (optional SSH host override)"
             ),
         ]
     }

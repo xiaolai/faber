@@ -378,6 +378,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         posture: DevicePosture? = nil,
         host: String? = nil,
         platforms: [LivePlatform]? = nil,
+        allowHostWindow: Bool = false,
         source: String = "cli"
     ) throws -> LiveOpenWorkspaceReceipt {
         let manifestURL: URL
@@ -434,6 +435,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                     if let posture { state.posture = posture }
                     if let finalBaseURL { state.webBaseURL = finalBaseURL }
                     if let finalBundleId { state.targetBundleId = finalBundleId }
+                    state.allowHostWindow = allowHostWindow
                     if let resolvedHostValue { state.remoteHost = resolvedHostValue == "local" ? "" : resolvedHostValue }
                     state.activePlatforms = finalPlatforms
                     state.clearBannerErrorIfMatching(platform: nil)
@@ -490,7 +492,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             baseURL: effectiveBaseURL,
             viewportWidth: options.viewportWidth,
             viewportHeight: options.viewportHeight,
-            bundleId: effectiveBundleId
+            bundleId: effectiveBundleId,
+            allowHostWindow: options.allowHostWindow
         )
         do {
             let session = try adapter.start(options: effectiveOptions)
@@ -604,6 +607,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         proxyJump: String? = nil,
         baseURL explicitBaseURL: String? = nil,
         repoPath: String? = nil,
+        allowHostWindow: Bool = false,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         guard let route = manifest.route(id: routeId) else {
@@ -619,7 +623,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             host: host,
             device: device,
             port: port,
-            proxyJump: proxyJump
+            proxyJump: proxyJump,
+            allowHostWindow: allowHostWindow
         )
         let wallState = liveWallStateStore.loadIfExists()
         let baseURL = RouteManifest.normalizedWebBaseURL(explicitBaseURL)
@@ -717,6 +722,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         device: String? = nil,
         port: Int? = nil,
         proxyJump: String? = nil,
+        allowHostWindow: Bool = false,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         do {
@@ -726,7 +732,8 @@ public final class LiveSessionManager: @unchecked Sendable {
                 host: host,
                 device: device,
                 port: port,
-                proxyJump: proxyJump
+                proxyJump: proxyJump,
+                allowHostWindow: allowHostWindow
             )
             let receipt = try adapter.input(action: action, session: session)
 
@@ -790,6 +797,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         device: String? = nil,
         port: Int? = nil,
         proxyJump: String? = nil,
+        allowHostWindow: Bool = false,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         try input(
@@ -799,6 +807,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             device: device,
             port: port,
             proxyJump: proxyJump,
+            allowHostWindow: allowHostWindow,
             source: source
         )
     }
@@ -812,6 +821,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         device: String? = nil,
         port: Int? = nil,
         proxyJump: String? = nil,
+        allowHostWindow: Bool = false,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         try input(
@@ -821,6 +831,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             device: device,
             port: port,
             proxyJump: proxyJump,
+            allowHostWindow: allowHostWindow,
             source: source
         )
     }
@@ -841,6 +852,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         port: Int? = nil,
         proxyJump: String? = nil,
         repoPath: String? = nil,
+        allowHostWindow: Bool = false,
         source: String = "cli"
     ) throws -> LiveCaptureMatrixReport {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -900,6 +912,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                             port: port,
                             proxyJump: proxyJump,
                             repoPath: repoPath,
+                            allowHostWindow: allowHostWindow,
                             source: source
                         )
                         if resolvedSettleMs > 0 {
@@ -910,7 +923,8 @@ public final class LiveSessionManager: @unchecked Sendable {
                             host: host,
                             device: device,
                             port: port,
-                            proxyJump: proxyJump
+                            proxyJump: proxyJump,
+                            allowHostWindow: allowHostWindow
                         )
                         let session = sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                         let receipt = try adapter.capture(outputPath: outFile.path, session: session)
@@ -1031,6 +1045,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         proxyJump: String? = nil,
         url: String? = nil,
         repoPath: String? = nil,
+        allowHostWindow: Bool = false,
         source: String = "cli"
     ) throws -> LiveCaptureReceipt {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -1047,7 +1062,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             host: host,
             device: device,
             port: port,
-            proxyJump: proxyJump
+            proxyJump: proxyJump,
+            allowHostWindow: allowHostWindow
         )
         var meta = baseSession.metadata
         if let theme {
@@ -1226,6 +1242,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         port: Int? = nil,
         proxyJump: String? = nil,
         repoPath: String? = nil,
+        allowHostWindow: Bool = false,
         source: String = "cli"
     ) throws -> LiveFlowReport {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -1255,6 +1272,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                         port: port,
                         proxyJump: proxyJump,
                         repoPath: repoPath,
+                        allowHostWindow: allowHostWindow,
                         source: source
                     )
                     commands.append(contentsOf: nav.commands)
@@ -1267,7 +1285,9 @@ public final class LiveSessionManager: @unchecked Sendable {
                     host: host,
                     device: device,
                     port: port,
-                    proxyJump: proxyJump
+                    proxyJump: proxyJump,
+                    allowHostWindow: allowHostWindow,
+                    source: source
                 )
                 commands.append(contentsOf: actReceipt.commands)
 
@@ -1289,7 +1309,8 @@ public final class LiveSessionManager: @unchecked Sendable {
                     host: host,
                     device: device,
                     port: port,
-                    proxyJump: proxyJump
+                    proxyJump: proxyJump,
+                    allowHostWindow: allowHostWindow
                 )
                 let session = sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                 let cap = try adapter.capture(outputPath: shotURL.path, session: session)
@@ -1440,7 +1461,8 @@ public final class LiveSessionManager: @unchecked Sendable {
         host: String?,
         device: String?,
         port: Int? = nil,
-        proxyJump: String? = nil
+        proxyJump: String? = nil,
+        allowHostWindow: Bool = false
     ) throws -> (session: LiveSession, isNewlySynthesized: Bool) {
         let existing = activeSession(for: platform)
         let resolvedHost: String = try {
@@ -1463,6 +1485,9 @@ public final class LiveSessionManager: @unchecked Sendable {
         }()
 
         var meta = existing?.metadata ?? [:]
+        if allowHostWindow {
+            meta["allowHostWindow"] = "1"
+        }
         if let port {
             guard (1...65535).contains(port) else {
                 throw LiveRuntimeError.invalidInput("Invalid SSH port '\(port)': expected 1...65535.")
