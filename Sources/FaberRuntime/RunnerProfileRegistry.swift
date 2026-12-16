@@ -145,9 +145,14 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
     public let profiles: [LivePlatform: RunnerProfile]
     public let configuredPlatforms: Set<LivePlatform>
 
-    /// Default path: `~/.config/faber/runners.json`.
+    /// Default path: `$FABER_RUNNERS_CONFIG_PATH` or `~/.config/faber/runners.json`.
     public static var defaultConfigURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        if let envPath = ProcessInfo.processInfo.environment["FABER_RUNNERS_CONFIG_PATH"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envPath.isEmpty {
+            return URL(fileURLWithPath: envPath).standardizedFileURL
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config", isDirectory: true)
             .appendingPathComponent("faber", isDirectory: true)
             .appendingPathComponent("runners.json", isDirectory: false)

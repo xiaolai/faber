@@ -50,23 +50,57 @@ public struct ConformanceProcessRunner: Sendable {
     }
 
     /// Resolves `conformance/<scriptName>` from explicit directory, `FABER_CONFORMANCE_DIR`,
-    /// or by walking up from `FileManager.default.currentDirectoryPath` and `#filePath`.
+    /// bundled app/CLI resource directories, current working directory, and finally `#filePath`.
     public func resolveScript(named scriptName: String) throws -> URL {
         let fm = FileManager.default
         var candidates: [URL] = []
+
+        func appendRoot(_ root: URL) {
+            candidates.append(root.appendingPathComponent("conformance").appendingPathComponent(scriptName))
+            candidates.append(root.appendingPathComponent(scriptName))
+        }
 
         if let explicit = conformanceDirectory {
             candidates.append(explicit.appendingPathComponent(scriptName))
             candidates.append(explicit.appendingPathComponent("conformance").appendingPathComponent(scriptName))
         }
 
-        if let envDir = ProcessInfo.processInfo.environment["FABER_CONFORMANCE_DIR"], !envDir.isEmpty {
+        if let envDir = ProcessInfo.processInfo.environment["FABER_CONFORMANCE_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envDir.isEmpty {
             let envURL = URL(fileURLWithPath: envDir)
             candidates.append(envURL.appendingPathComponent(scriptName))
             candidates.append(envURL.appendingPathComponent("conformance").appendingPathComponent(scriptName))
         }
 
-        // Walk up from current working directory
+        // App bundle / resource bundle locations (`Faber.app/Contents/Resources/conformance`).
+        if let mainRes = Bundle.main.resourceURL {
+            appendRoot(mainRes)
+        }
+        for bundle in Bundle.allBundles {
+            if let resURL = bundle.resourceURL {
+                appendRoot(resURL)
+            }
+        }
+
+        // Executable-relative locations (supports `/Applications/Faber.app/Contents/Helpers/faber`
+        // and standalone `~/.local/bin/faber` -> `~/.local/share/faber/conformance`).
+        var executableURLs: [URL] = []
+        if let mainExe = Bundle.main.executableURL {
+            executableURLs.append(mainExe.resolvingSymlinksInPath())
+        }
+        if let argv0 = CommandLine.arguments.first, !argv0.isEmpty {
+            executableURLs.append(URL(fileURLWithPath: argv0).resolvingSymlinksInPath())
+        }
+        for exe in executableURLs {
+            let binDir = exe.deletingLastPathComponent()
+            let parentDir = binDir.deletingLastPathComponent()
+            candidates.append(binDir.appendingPathComponent("conformance").appendingPathComponent(scriptName))
+            candidates.append(parentDir.appendingPathComponent("Resources").appendingPathComponent("conformance").appendingPathComponent(scriptName))
+            candidates.append(parentDir.appendingPathComponent("share").appendingPathComponent("faber").appendingPathComponent("conformance").appendingPathComponent(scriptName))
+        }
+
+        // Walk up from current working directory.
         var cwd = URL(fileURLWithPath: fm.currentDirectoryPath).standardizedFileURL
         for _ in 0..<6 {
             candidates.append(cwd.appendingPathComponent("conformance").appendingPathComponent(scriptName))
@@ -75,7 +109,13 @@ public struct ConformanceProcessRunner: Sendable {
             cwd = parent
         }
 
-        // Walk up from package source root (#filePath -> Sources/FaberConformance/ConformanceProcessRunner.swift)
+        // Standard installed user/app locations fallback (for out-of-repo CLI runs).
+        let home = fm.homeDirectoryForCurrentUser
+        candidates.append(home.appendingPathComponent(".local/share/faber/conformance", isDirectory: true).appendingPathComponent(scriptName))
+        candidates.append(URL(fileURLWithPath: "/Applications/Faber.app/Contents/Resources/conformance", isDirectory: true).appendingPathComponent(scriptName))
+        candidates.append(home.appendingPathComponent("Applications/Faber.app/Contents/Resources/conformance", isDirectory: true).appendingPathComponent(scriptName))
+
+        // Development fallback from package source root (#filePath -> Sources/FaberConformance/ConformanceProcessRunner.swift).
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()

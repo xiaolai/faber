@@ -1,5 +1,6 @@
 import CryptoKit
 import Darwin
+import FaberConformance
 import Foundation
 
 // MARK: - Aggregate Reports
@@ -145,6 +146,18 @@ public struct LiveCaptureMatrixReport: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct LiveFlowAssertionResult: Codable, Equatable, Hashable, Sendable {
+    public let expression: String
+    public let passed: Bool
+    public let detail: String
+
+    public init(expression: String, passed: Bool, detail: String) {
+        self.expression = expression
+        self.passed = passed
+        self.detail = detail
+    }
+}
+
 public struct LiveFlowStepReceipt: Codable, Equatable, Hashable, Sendable {
     public let stepIndex: Int
     public let fromRoute: String
@@ -155,6 +168,8 @@ public struct LiveFlowStepReceipt: Codable, Equatable, Hashable, Sendable {
     public let detail: String
     public let screenshotPath: String?
     public let commands: [String]
+    public let assertionResults: [LiveFlowAssertionResult]?
+    public let visualGrade: GraderReceipt?
 
     public init(
         stepIndex: Int,
@@ -165,7 +180,9 @@ public struct LiveFlowStepReceipt: Codable, Equatable, Hashable, Sendable {
         ok: Bool,
         detail: String,
         screenshotPath: String?,
-        commands: [String]
+        commands: [String],
+        assertionResults: [LiveFlowAssertionResult]? = nil,
+        visualGrade: GraderReceipt? = nil
     ) {
         self.stepIndex = stepIndex
         self.fromRoute = fromRoute
@@ -176,6 +193,8 @@ public struct LiveFlowStepReceipt: Codable, Equatable, Hashable, Sendable {
         self.detail = detail
         self.screenshotPath = screenshotPath
         self.commands = commands
+        self.assertionResults = assertionResults
+        self.visualGrade = visualGrade
     }
 }
 
@@ -216,6 +235,7 @@ public final class LiveSessionManager: @unchecked Sendable {
     public let sessionsFileURL: URL
     public let runnerRegistry: RunnerProfileRegistry
     public let liveWallStateStore: LiveWallStateStore
+    public let grader: GraderBridge
     private let sessionsLock = NSLock()
 
     public init(
@@ -223,9 +243,11 @@ public final class LiveSessionManager: @unchecked Sendable {
         sessionsFileURL: URL? = nil,
         customAdapters: [LivePlatform: any LiveSurfaceAdapter]? = nil,
         runnerRegistry: RunnerProfileRegistry? = nil,
-        liveWallStateURL: URL? = nil
+        liveWallStateURL: URL? = nil,
+        conformanceDirectory: URL? = nil
     ) {
         self.runnerRegistry = runnerRegistry ?? RunnerProfileRegistry.loadOrDefault()
+        self.grader = GraderBridge(conformanceDirectory: conformanceDirectory)
         if let customAdapters {
             self.adapters = customAdapters
         } else {
@@ -239,9 +261,16 @@ public final class LiveSessionManager: @unchecked Sendable {
                 .windows: WindowsLiveAdapter(executor: executor),
             ]
         }
+
+        let envWallPath = ProcessInfo.processInfo.environment["FABER_LIVE_WALL_STATE_PATH"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let envWallURL = (envWallPath?.isEmpty == false)
+            ? URL(fileURLWithPath: envWallPath!).standardizedFileURL
+            : nil
+
         if let sessionsFileURL {
             self.sessionsFileURL = sessionsFileURL
-            let resolvedWallURL = liveWallStateURL ?? sessionsFileURL
+            let resolvedWallURL = liveWallStateURL ?? envWallURL ?? sessionsFileURL
                 .deletingLastPathComponent()
                 .appendingPathComponent("live-wall-state.json", isDirectory: false)
             self.liveWallStateStore = LiveWallStateStore(fileURL: resolvedWallURL)
@@ -249,7 +278,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                   !envSessions.isEmpty {
             let envURL = URL(fileURLWithPath: envSessions).standardizedFileURL
             self.sessionsFileURL = envURL
-            let resolvedWallURL = liveWallStateURL ?? envURL
+            let resolvedWallURL = liveWallStateURL ?? envWallURL ?? envURL
                 .deletingLastPathComponent()
                 .appendingPathComponent("live-wall-state.json", isDirectory: false)
             self.liveWallStateStore = LiveWallStateStore(fileURL: resolvedWallURL)
@@ -258,7 +287,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             self.sessionsFileURL = home
                 .appendingPathComponent(".faber", isDirectory: true)
                 .appendingPathComponent("live-sessions.json", isDirectory: false)
-            self.liveWallStateStore = LiveWallStateStore(fileURL: liveWallStateURL)
+            self.liveWallStateStore = LiveWallStateStore(fileURL: liveWallStateURL ?? envWallURL)
         }
     }
 
@@ -853,6 +882,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         proxyJump: String? = nil,
         repoPath: String? = nil,
         allowHostWindow: Bool = false,
+        verifyVisual: Bool = false,
         source: String = "cli"
     ) throws -> LiveCaptureMatrixReport {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -928,8 +958,23 @@ public final class LiveSessionManager: @unchecked Sendable {
                         )
                         let session = sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                         let receipt = try adapter.capture(outputPath: outFile.path, session: session)
+                        let cellId = "\(route.id)-\(platform.rawValue)-\(theme.rawValue)\(fixture.map { "-\($0.lowercased())" } ?? "")"
+                        var visualGrade: GraderReceipt?
+                        if verifyVisual {
+                            let grade = try grader.gradeCapture(
+                                imageURL: URL(fileURLWithPath: receipt.outputPath),
+                                platform: platform.rawValue,
+                                cellId: cellId
+                            )
+                            visualGrade = grade
+                            if grade.failed {
+                                let detail = grade.findings.first?.message ?? "Visual grader verdict: \(grade.verdict)"
+                                errors.append("[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(detail)")
+                                platformFailureDetails.append((platform, detail))
+                            }
+                        }
                         let normalizedReceipt = LiveCaptureReceipt(
-                            ok: receipt.ok,
+                            ok: receipt.ok && !(visualGrade?.failed ?? false),
                             platform: platform,
                             routeId: route.id,
                             theme: theme,
@@ -937,11 +982,11 @@ public final class LiveSessionManager: @unchecked Sendable {
                             outputPath: receipt.outputPath,
                             bytes: receipt.bytes,
                             commands: receipt.commands,
-                            note: receipt.note
+                            note: receipt.note,
+                            visualGrade: visualGrade
                         )
                         captures.append(normalizedReceipt)
 
-                        let cellId = "\(route.id)-\(platform.rawValue)-\(theme.rawValue)\(fixture.map { "-\($0.lowercased())" } ?? "")"
                         let fileSHA = Self.sha256Hex(ofFileAtPath: normalizedReceipt.outputPath)
                         let effectiveBundleId = cleanBundleId ?? session.metadata["bundleId"]
                         matrixCells.append(StateMatrixCellReceipt(
@@ -1046,6 +1091,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         url: String? = nil,
         repoPath: String? = nil,
         allowHostWindow: Bool = false,
+        verifyVisual: Bool = false,
         source: String = "cli"
     ) throws -> LiveCaptureReceipt {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -1105,10 +1151,35 @@ public final class LiveSessionManager: @unchecked Sendable {
         )
 
         do {
-            let receipt = try adapter.capture(outputPath: outputPath, session: captureSession)
-            guard receipt.ok && receipt.bytes > 0 else {
+            let rawReceipt = try adapter.capture(outputPath: outputPath, session: captureSession)
+            guard rawReceipt.ok && rawReceipt.bytes > 0 else {
                 throw LiveRuntimeError.ioFailed("Snapshot on '\(platform.rawValue)' produced an empty frame at '\(outputPath)'.")
             }
+            var visualGrade: GraderReceipt?
+            if verifyVisual {
+                let grade = try grader.gradeCapture(
+                    imageURL: URL(fileURLWithPath: rawReceipt.outputPath),
+                    platform: platform.rawValue,
+                    cellId: "snapshot-\(platform.rawValue)"
+                )
+                visualGrade = grade
+                if grade.failed {
+                    let detail = grade.findings.first?.message ?? "Visual grader returned \(grade.verdict)"
+                    throw LiveRuntimeError.ioFailed("Visual grading failed for '\(platform.rawValue)': \(detail)")
+                }
+            }
+            let receipt = LiveCaptureReceipt(
+                ok: rawReceipt.ok,
+                platform: rawReceipt.platform,
+                routeId: rawReceipt.routeId,
+                theme: rawReceipt.theme,
+                fixture: rawReceipt.fixture,
+                outputPath: rawReceipt.outputPath,
+                bytes: rawReceipt.bytes,
+                commands: rawReceipt.commands,
+                note: rawReceipt.note,
+                visualGrade: visualGrade
+            )
             if source != "studio" {
                 if !isNewlySynthesized || cleanURL != nil {
                     updateExistingSession(
@@ -1243,6 +1314,8 @@ public final class LiveSessionManager: @unchecked Sendable {
         proxyJump: String? = nil,
         repoPath: String? = nil,
         allowHostWindow: Bool = false,
+        verifyVisual: Bool = false,
+        assertionFacts: [String: String] = [:],
         source: String = "cli"
     ) throws -> LiveFlowReport {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -1315,6 +1388,69 @@ public final class LiveSessionManager: @unchecked Sendable {
                 let session = sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                 let cap = try adapter.capture(outputPath: shotURL.path, session: session)
                 commands.append(contentsOf: cap.commands)
+                guard cap.ok && cap.bytes > 0 else {
+                    throw LiveRuntimeError.ioFailed("Flow step capture on '\(platform.rawValue)' produced an empty frame at '\(shotURL.path)'.")
+                }
+
+                let needsVisualGrade = verifyVisual || step.assertions.contains { expr in
+                    let trimmed = expr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    return trimmed.hasPrefix("visual.") || trimmed.hasPrefix("entropy")
+                }
+                var visualGrade: GraderReceipt?
+                if needsVisualGrade {
+                    visualGrade = try grader.gradeCapture(
+                        imageURL: shotURL,
+                        platform: platform.rawValue,
+                        cellId: shotName
+                    )
+                }
+
+                let windowsTree: WindowsAXTreeReceipt? = (platform == .windows)
+                    ? (try? axTree(
+                        platform: .windows,
+                        process: cleanBundleId,
+                        host: host,
+                        port: port,
+                        proxyJump: proxyJump
+                    ))
+                    : nil
+
+                let effectiveTheme = theme ?? session.metadata["theme"].flatMap(LiveTheme.parse)
+                let context = FlowAssertionContext(
+                    platform: platform,
+                    fromRoute: step.fromRoute,
+                    toRoute: step.toRoute,
+                    actionKind: step.action.kind,
+                    session: session,
+                    theme: effectiveTheme,
+                    screenshotPath: cap.outputPath,
+                    captureBytes: cap.bytes,
+                    visualGrade: visualGrade,
+                    windowsAXTree: windowsTree,
+                    facts: assertionFacts
+                )
+
+                var assertionResults: [LiveFlowAssertionResult] = []
+                var stepFailures: [String] = []
+                for expr in step.assertions {
+                    let evaluated = Self.evaluateFlowAssertion(expr, context: context)
+                    assertionResults.append(evaluated)
+                    if !evaluated.passed {
+                        stepFailures.append(evaluated.detail)
+                    }
+                }
+                if verifyVisual, let visualGrade, visualGrade.failed {
+                    let gradeDetail = visualGrade.findings.first?.message
+                        ?? "Visual grader returned \(visualGrade.verdict)."
+                    stepFailures.append("Visual grade failed: \(gradeDetail)")
+                }
+
+                let stepOK = stepFailures.isEmpty
+                if !stepOK {
+                    for failure in stepFailures {
+                        errors.append("Step \(idx) (\(step.fromRoute) -> \(step.toRoute)): \(failure)")
+                    }
+                }
 
                 stepReceipts.append(LiveFlowStepReceipt(
                     stepIndex: idx,
@@ -1322,11 +1458,16 @@ public final class LiveSessionManager: @unchecked Sendable {
                     action: step.action.kind.rawValue,
                     toRoute: step.toRoute,
                     assertions: step.assertions,
-                    ok: true,
-                    detail: actReceipt.detail,
+                    ok: stepOK,
+                    detail: stepOK ? actReceipt.detail : stepFailures.joined(separator: "; "),
                     screenshotPath: cap.outputPath,
-                    commands: commands
+                    commands: commands,
+                    assertionResults: assertionResults,
+                    visualGrade: visualGrade
                 ))
+                if !stepOK {
+                    break
+                }
             } catch {
                 errors.append("Step \(idx) (\(step.fromRoute) -> \(step.toRoute)): \(error.localizedDescription)")
                 stepReceipts.append(LiveFlowStepReceipt(
@@ -1338,7 +1479,9 @@ public final class LiveSessionManager: @unchecked Sendable {
                     ok: false,
                     detail: error.localizedDescription,
                     screenshotPath: nil,
-                    commands: commands
+                    commands: commands,
+                    assertionResults: nil,
+                    visualGrade: nil
                 ))
                 break
             }
@@ -1582,5 +1725,227 @@ public final class LiveSessionManager: @unchecked Sendable {
             }
             return current
         }
+    }
+
+    // MARK: - Declarative Assertion Evaluation
+
+    public struct FlowAssertionContext: Sendable {
+        public let platform: LivePlatform
+        public let fromRoute: String
+        public let toRoute: String
+        public let actionKind: RouteFlowActionKind
+        public let session: LiveSession
+        public let theme: LiveTheme?
+        public let screenshotPath: String
+        public let captureBytes: Int
+        public let visualGrade: GraderReceipt?
+        public let windowsAXTree: WindowsAXTreeReceipt?
+        public let facts: [String: String]
+
+        public init(
+            platform: LivePlatform,
+            fromRoute: String,
+            toRoute: String,
+            actionKind: RouteFlowActionKind,
+            session: LiveSession,
+            theme: LiveTheme?,
+            screenshotPath: String,
+            captureBytes: Int,
+            visualGrade: GraderReceipt? = nil,
+            windowsAXTree: WindowsAXTreeReceipt? = nil,
+            facts: [String: String] = [:]
+        ) {
+            self.platform = platform
+            self.fromRoute = fromRoute
+            self.toRoute = toRoute
+            self.actionKind = actionKind
+            self.session = session
+            self.theme = theme
+            self.screenshotPath = screenshotPath
+            self.captureBytes = captureBytes
+            self.visualGrade = visualGrade
+            self.windowsAXTree = windowsAXTree
+            self.facts = facts
+        }
+    }
+
+    public static func evaluateFlowAssertion(
+        _ rawExpression: String,
+        context: FlowAssertionContext
+    ) -> LiveFlowAssertionResult {
+        let expr = rawExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expr.isEmpty else {
+            return LiveFlowAssertionResult(expression: rawExpression, passed: false, detail: "Empty assertion expression.")
+        }
+
+        let operators = ["==", "!=", ">=", "<=", ">", "<", " contains "]
+        var matchedOp: String?
+        var splitRange: Range<String.Index>?
+        for op in operators {
+            if let range = expr.range(of: op) {
+                matchedOp = op.trimmingCharacters(in: .whitespaces)
+                splitRange = range
+                break
+            }
+        }
+
+        guard let op = matchedOp, let range = splitRange else {
+            return LiveFlowAssertionResult(
+                expression: expr,
+                passed: false,
+                detail: "Unsupported assertion syntax '\(expr)'."
+            )
+        }
+
+        let lhs = expr[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawRHS = expr[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let rhs = stripOuterQuotes(rawRHS)
+
+        guard let actualRaw = resolveAssertionValue(for: lhs, context: context) else {
+            return LiveFlowAssertionResult(
+                expression: expr,
+                passed: false,
+                detail: "Assertion '\(expr)' failed: unable to verify '\(lhs)' from live runtime or AX state on \(context.platform.rawValue)."
+            )
+        }
+
+        let actual = stripOuterQuotes(actualRaw)
+        let passed: Bool
+        switch op {
+        case "==":
+            passed = (actual.caseInsensitiveCompare(rhs) == .orderedSame)
+        case "!=":
+            passed = (actual.caseInsensitiveCompare(rhs) != .orderedSame)
+        case "contains":
+            passed = actual.localizedCaseInsensitiveContains(rhs)
+        case ">=", "<=", ">", "<":
+            guard let lhsNum = Double(actual), let rhsNum = Double(rhs) else {
+                return LiveFlowAssertionResult(
+                    expression: expr,
+                    passed: false,
+                    detail: "Assertion '\(expr)' failed: expected numeric comparison, got '\(actual)' vs '\(rhs)'."
+                )
+            }
+            switch op {
+            case ">=": passed = lhsNum >= rhsNum
+            case "<=": passed = lhsNum <= rhsNum
+            case ">": passed = lhsNum > rhsNum
+            case "<": passed = lhsNum < rhsNum
+            default: passed = false
+            }
+        default:
+            passed = false
+        }
+
+        let detail = passed
+            ? "Assertion '\(expr)' passed (actual='\(actual)')."
+            : "Assertion '\(expr)' failed: expected \(op) '\(rhs)', got '\(actual)'."
+        return LiveFlowAssertionResult(expression: expr, passed: passed, detail: detail)
+    }
+
+    private static func stripOuterQuotes(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count >= 2,
+           ((trimmed.hasPrefix("\"") && trimmed.hasSuffix("\""))
+            || (trimmed.hasPrefix("'") && trimmed.hasSuffix("'"))) {
+            return String(trimmed.dropFirst().dropLast())
+        }
+        return trimmed
+    }
+
+    private static func resolveAssertionValue(for key: String, context: FlowAssertionContext) -> String? {
+        if let explicit = context.facts[key] {
+            return explicit
+        }
+
+        let lowerKey = key.lowercased()
+        switch lowerKey {
+        case "route", "currentroute":
+            return context.facts["observedRoute"]
+                ?? context.session.metadata["observedRoute"]
+                ?? (context.actionKind == .posture && context.fromRoute == context.toRoute ? context.fromRoute : context.toRoute)
+        case "fromroute":
+            return context.fromRoute
+        case "toroute":
+            return context.toRoute
+        case "platform":
+            return context.platform.rawValue
+        case "action":
+            return context.actionKind.rawValue
+        case "posture":
+            return context.session.posture?.rawValue
+        case "layout":
+            guard let posture = context.session.posture else { return nil }
+            switch posture {
+            case .unfolded, .tablet, .desktop, .halfOpen:
+                return "two-pane"
+            case .phone, .folded:
+                return "single-pane"
+            }
+        case "theme", "appearance":
+            return context.theme?.rawValue
+        case "bytes", "capture.bytes", "screenshot.bytes":
+            return String(context.captureBytes)
+        case "screenshot.exists", "capture.exists":
+            return FileManager.default.fileExists(atPath: context.screenshotPath) ? "true" : "false"
+        case "screenshot.nonempty", "capture.nonempty":
+            return context.captureBytes > 8 ? "true" : "false"
+        case "visual.verdict", "visual.grade":
+            return context.visualGrade?.verdict.lowercased()
+        case "visual.entropy", "entropy":
+            return context.visualGrade?.minFrameEntropy.map { String($0) }
+        case "visual.findingcount":
+            return context.visualGrade?.summary.map { String($0.findingCount) }
+        default:
+            if let axTree = context.windowsAXTree {
+                return resolveAXAssertionValue(key: key, tree: axTree.tree)
+            }
+            return nil
+        }
+    }
+
+    private static func resolveAXAssertionValue(key: String, tree: WindowsAXNode) -> String? {
+        let components = key.split(separator: ".").map(String.init)
+        guard !components.isEmpty else { return nil }
+
+        let targetId: String
+        let property: String
+        if components.count >= 2 {
+            property = components.last!.lowercased()
+            targetId = components.dropLast().joined(separator: ".")
+        } else {
+            targetId = components[0]
+            property = "visible"
+        }
+
+        guard let node = findAXNode(matching: targetId, in: tree) else {
+            return (property == "visible") ? "false" : nil
+        }
+
+        switch property {
+        case "visible":
+            return (node.bounds.width > 0 && node.bounds.height > 0) ? "true" : "false"
+        case "enabled":
+            return node.isEnabled ? "true" : "false"
+        case "name", "text", "title":
+            return node.name
+        case "controltype", "role":
+            return node.controlType
+        default:
+            return nil
+        }
+    }
+
+    private static func findAXNode(matching target: String, in node: WindowsAXNode) -> WindowsAXNode? {
+        let lowerTarget = target.lowercased()
+        if node.automationId.lowercased() == lowerTarget || node.name.lowercased() == lowerTarget {
+            return node
+        }
+        for child in node.children {
+            if let found = findAXNode(matching: target, in: child) {
+                return found
+            }
+        }
+        return nil
     }
 }

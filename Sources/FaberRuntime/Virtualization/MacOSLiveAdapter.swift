@@ -1,3 +1,7 @@
+#if canImport(AppKit)
+import AppKit
+#endif
+import CoreGraphics
 import Darwin
 import Foundation
 #if !FABER_APP_STORE && canImport(Virtualization)
@@ -260,13 +264,16 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
     public let activationSettleMilliseconds: Int
+    public let localWindowIDResolver: (@Sendable (String) -> Int?)?
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
-        activationSettleMilliseconds: Int = 600
+        activationSettleMilliseconds: Int = 600,
+        localWindowIDResolver: (@Sendable (String) -> Int?)? = nil
     ) {
         self.executor = executor
         self.activationSettleMilliseconds = max(0, activationSettleMilliseconds)
+        self.localWindowIDResolver = localWindowIDResolver
     }
 
     // MARK: - Probe
@@ -589,8 +596,10 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         var resolvedWindowID: Int?
         var prefixCommands: [String] = []
         if let targetBundleId {
-            let resolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: targetHost)
-            prefixCommands.append(resolveSpec.displayString)
+            let resolveDisplay = targetHost == nil
+                ? "CGWindowListCopyWindowInfo(bundleId=\(targetBundleId))"
+                : try buildResolveWindowIDCommand(bundleId: targetBundleId, host: targetHost).displayString
+            prefixCommands.append(resolveDisplay)
             do {
                 resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
             } catch LiveRuntimeError.invalidInput {
@@ -613,8 +622,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                     Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
                 }
 
-                let retryResolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: targetHost)
-                prefixCommands.append(retryResolveSpec.displayString)
+                prefixCommands.append(resolveDisplay)
                 resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
             }
         }
@@ -690,8 +698,19 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     }
 
     /// Resolves the primary on-screen `CGWindowID` for a running macOS app matching `bundleId`.
+    /// Uses native `CoreGraphics` + `NSRunningApplication` locally (`host == nil`) instead of spawning `/usr/bin/swift -e`.
     public func resolveWindowID(bundleId: String, host: String?) throws -> Int {
         let cleanBundleId = try RuntimeInputSanitizer.validateBundleIdentifier(bundleId)
+        if host == nil {
+            let resolver = localWindowIDResolver ?? Self.nativeLocalWindowID
+            guard let windowID = resolver(cleanBundleId), windowID > 0 else {
+                throw LiveRuntimeError.invalidInput(
+                    "No on-screen macOS window found for bundle ID '\(cleanBundleId)' on host 'local'."
+                )
+            }
+            return windowID
+        }
+
         let spec = try buildResolveWindowIDCommand(bundleId: cleanBundleId, host: host)
         let out = try executor.execute(spec)
         if out.exitCode != 0 {
@@ -711,6 +730,33 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
         return windowID
+    }
+
+    public static func nativeLocalWindowID(bundleId: String) -> Int? {
+        #if canImport(AppKit)
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).map(\.processIdentifier))
+        guard !pids.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        let matchingWindows = list.filter { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                  let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                  let bounds = info[kCGWindowBounds as String] as? [String: Double],
+                  (bounds["Width"] ?? 0) > 10, (bounds["Height"] ?? 0) > 10 else {
+                return false
+            }
+            return true
+        }
+        let best = matchingWindows.max { a, b in
+            let ba = a[kCGWindowBounds as String] as? [String: Double] ?? [:]
+            let bb = b[kCGWindowBounds as String] as? [String: Double] ?? [:]
+            return ((ba["Width"] ?? 0) * (ba["Height"] ?? 0)) < ((bb["Width"] ?? 0) * (bb["Height"] ?? 0))
+        }
+        return best?[kCGWindowNumber as String] as? Int
+        #else
+        return nil
+        #endif
     }
 
     // MARK: - Deterministic Command Builders (Testable without invoking live VMs)

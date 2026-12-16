@@ -249,5 +249,13 @@ struct WorkbenchTests {
 
         let vis001 = auditRecord?.scarRuleReceipts.first { $0.rule.id == "VIS-001" }
         #expect(vis001?.status == .pass)
+
+        // 3. Changing selectedAuditTarget away from activeTargetPlatform compiles the matching target spike cleanly
+        vm.activeTargetPlatform = .macos
+        vm.selectActiveTarget(.macos)
+        vm.selectedAuditTarget = .web
+        let webAuditRecord = await vm.runVisualAuditOnCurrentSpikeAsync(outputDirectory: tmpOut)
+        #expect(webAuditRecord?.targetPlatform == .web)
+        #expect(webAuditRecord?.passed == true)
     }
 }

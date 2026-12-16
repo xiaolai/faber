@@ -206,4 +206,71 @@ struct ConformanceBridgeTests {
         #expect(linuxRuleIDs.contains("SDK-004"))
         #expect(linuxRuleIDs.contains("TOK-002"))
     }
+
+    @Test("GraderBridge grades captured PNGs via conformance/grader.py and ConformanceProcessRunner resolves out-of-repo directories")
+    func graderBridgeAndOutOfRepoResolution() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-grader-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Copy conformance/ + stacks/ into isolated out-of-repo directory and confirm runner resolves scripts cleanly.
+        let copiedRoot = tempDir.appendingPathComponent("portable", isDirectory: true)
+        let copiedConformance = copiedRoot.appendingPathComponent("conformance", isDirectory: true)
+        let copiedStacks = copiedRoot.appendingPathComponent("stacks", isDirectory: true)
+        try FileManager.default.createDirectory(at: copiedRoot, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: Self.conformanceDirURL, to: copiedConformance)
+        try FileManager.default.copyItem(
+            at: Self.conformanceDirURL.deletingLastPathComponent().appendingPathComponent("stacks"),
+            to: copiedStacks
+        )
+
+        let runner = ConformanceProcessRunner(conformanceDirectory: copiedConformance)
+        let resolvedGrader = try runner.resolveScript(named: "grader.py")
+        #expect(resolvedGrader.standardizedFileURL.path == copiedConformance.appendingPathComponent("grader.py").standardizedFileURL.path)
+
+        // 2. Write two 64x64 PNGs using Python/zlib or ImageIO: blank white (entropy 0 -> FAIL) and checkerboard (high entropy -> PASS).
+        let blankPNG = tempDir.appendingPathComponent("blank.png")
+        let richPNG = tempDir.appendingPathComponent("rich.png")
+        let genScript = """
+        import struct, zlib, sys
+        from pathlib import Path
+
+        def write_png(path, rows):
+            h = len(rows)
+            w = len(rows[0]) // 4
+            raw = b''.join(b'\\x00' + r for r in rows)
+            def chunk(tag, data):
+                return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+            ihdr = struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)
+            png = b'\\x89PNG\\r\\n\\x1a\\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+            Path(path).write_bytes(png)
+
+        blank_row = b'\\xff\\xff\\xff\\xff' * 64
+        write_png(sys.argv[1], [blank_row] * 64)
+
+        rich_rows = []
+        for y in range(64):
+            row = bytearray()
+            for x in range(64):
+                row.extend([(x * 4) % 256, (y * 4) % 256, ((x + y) * 7) % 256, 255])
+            rich_rows.append(bytes(row))
+        write_png(sys.argv[2], rich_rows)
+        """
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3", "-c", genScript, blankPNG.path, richPNG.path]
+        try proc.run()
+        proc.waitUntilExit()
+        #expect(proc.terminationStatus == 0)
+
+        let bridge = GraderBridge(conformanceDirectory: copiedConformance)
+        let blankReceipt = try bridge.gradeCapture(imageURL: blankPNG, platform: "web", cellId: "blank-cell")
+        #expect(blankReceipt.failed == true)
+        #expect(blankReceipt.verdict == "FAIL")
+
+        let richReceipt = try bridge.gradeCapture(imageURL: richPNG, platform: "web", cellId: "rich-cell")
+        #expect(richReceipt.passed == true)
+        #expect(richReceipt.verdict == "PASS")
+    }
 }

@@ -70,21 +70,14 @@ struct CLIErrorReceipt: Codable, Sendable {
 
 enum CLIRunner {
     static func run(arguments: [String]) -> CLIOutput {
+        let wantsJSON = arguments.contains("--json")
         let command: CLICommand
         do {
             command = try CLIParser.parse(arguments)
         } catch let error as CLIError {
-            return CLIOutput(
-                stdout: "",
-                stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
-                exitCode: error.exitCode
-            )
+            return formattedErrorOutput(message: error.localizedDescription, exitCode: error.exitCode, json: wantsJSON)
         } catch {
-            return CLIOutput(
-                stdout: "",
-                stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
-                exitCode: 1
-            )
+            return formattedErrorOutput(message: error.localizedDescription, exitCode: 1, json: wantsJSON)
         }
 
         do {
@@ -179,32 +172,24 @@ enum CLIRunner {
                 return try VMCommands.run(subcommand)
             }
         } catch let error as CLIError {
-            let isV3Command = (arguments.first == "routes" || arguments.first == "live" || arguments.first == "vm")
-            if isV3Command && arguments.contains("--json") {
-                let payload = CLIErrorReceipt(ok: false, error: error.localizedDescription, exitCode: error.exitCode)
-                if let encoded = try? encodeJSON(payload) {
-                    return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: error.exitCode)
-                }
-            }
-            return CLIOutput(
-                stdout: "",
-                stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
-                exitCode: error.exitCode
-            )
+            return formattedErrorOutput(message: error.localizedDescription, exitCode: error.exitCode, json: wantsJSON)
         } catch {
-            let isV3Command = (arguments.first == "routes" || arguments.first == "live" || arguments.first == "vm")
-            if isV3Command && arguments.contains("--json") {
-                let payload = CLIErrorReceipt(ok: false, error: error.localizedDescription, exitCode: 1)
-                if let encoded = try? encodeJSON(payload) {
-                    return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: 1)
-                }
-            }
-            return CLIOutput(
-                stdout: "",
-                stderr: "\(CLIConstants.toolName): \(error.localizedDescription)\n",
-                exitCode: 1
-            )
+            return formattedErrorOutput(message: error.localizedDescription, exitCode: 1, json: wantsJSON)
         }
+    }
+
+    private static func formattedErrorOutput(message: String, exitCode: Int32, json: Bool) -> CLIOutput {
+        if json {
+            let payload = CLIErrorReceipt(ok: false, error: message, exitCode: exitCode)
+            if let encoded = try? encodeJSON(payload) {
+                return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: exitCode)
+            }
+        }
+        return CLIOutput(
+            stdout: "",
+            stderr: "\(CLIConstants.toolName): \(message)\n",
+            exitCode: exitCode
+        )
     }
 
     // MARK: - targets

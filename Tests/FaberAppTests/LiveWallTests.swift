@@ -995,5 +995,68 @@ struct LiveWallTests {
         #expect(reportAfterRecover.platformErrors.isEmpty)
         #expect(reportAfterRecover.errorHistory.count == 2)
     }
+
+    @Test("LiveWallViewModel persists Web navigation errors to liveWallStateStore and runs flow across all selected platforms")
+    @MainActor
+    func webNavErrorPersistenceAndMultiPlatformFlow() async throws {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-wave1-\(UUID().uuidString)", isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+
+        let manager = LiveSessionManager(
+            executor: StubLiveWallExecutor(),
+            sessionsFileURL: tmpRoot.appendingPathComponent("sessions.json"),
+            liveWallStateURL: tmpRoot.appendingPathComponent("live-wall-state.json")
+        )
+        let vm = LiveWallViewModel(
+            sessionManager: manager,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("captures", isDirectory: true),
+            userDefaults: defaults
+        )
+        vm.selectedPlatforms = [.android, .linux]
+        vm.manifest = RouteManifest(
+            version: "1.0",
+            app: "Sample",
+            deepLinkScheme: "sample",
+            routes: [
+                RouteDefinition(id: "home", title: "Home", group: "Primary", deepLink: "sample://home", fixtures: [], platforms: [.android, .linux]),
+            ],
+            flows: [
+                RouteFlow(
+                    id: "posture-flow",
+                    title: "Posture Flow",
+                    steps: [
+                        RouteFlowStep(
+                            fromRoute: "home",
+                            action: RouteFlowAction(kind: .posture, posture: .unfolded),
+                            toRoute: "home",
+                            assertions: ["posture == unfolded"]
+                        ),
+                    ]
+                ),
+            ]
+        )
+
+        // 1. Web navigation error is persisted into shared live-wall-state.json and cleared when resolved.
+        vm.updateWebNavigationState(isLoading: false, error: "Could not connect to server")
+        #expect(vm.platformErrors[.web] == "Could not connect to server")
+        let errReport = try manager.wallErrorsReport(platform: .web)
+        #expect(errReport.platformErrors.first?.message == "Could not connect to server")
+
+        vm.updateWebNavigationState(isLoading: false, error: nil)
+        #expect(vm.platformErrors[.web] == nil)
+        let clearedReport = try manager.wallErrorsReport(platform: .web)
+        #expect(clearedReport.platformErrors.isEmpty)
+
+        // 2. Run Flow across selected platforms populates frames for both Android and Linux.
+        await vm.runFlowAcrossSelectedPlatforms(flowId: "posture-flow")
+        #expect(vm.capturedFramePaths[.android] != nil)
+        #expect(vm.capturedFramePaths[.linux] != nil)
+    }
 }
 #endif

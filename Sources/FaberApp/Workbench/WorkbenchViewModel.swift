@@ -1,4 +1,7 @@
 import FaberConformance
+#if !FABER_APP_STORE
+import FaberRuntime
+#endif
 import FaberSpecRegistry
 import FaberTokens
 import FaberUICompiler
@@ -717,18 +720,42 @@ final class WorkbenchViewModel {
         visualAuditError = "Tier 2 visual audit subprocess execution is unavailable in the Mac App Store distribution."
         return nil
         #else
-        guard let spike = compiledResult?.emittedSpike else {
-            visualAuditError = "Compile a supported platform spike before running a Tier 2 visual audit."
-            return nil
+        let target = self.selectedAuditTarget
+        let targetSpike: EmittedSpike
+        if let existing = compiledResult?.emittedSpike, existing.platform == target {
+            targetSpike = existing
+        } else {
+            do {
+                let compiled = try SpikeCompilerRegistry.default.compile(
+                    document: uiDocument,
+                    tokens: resolvedTokenSet,
+                    rawTokensJSON: tokensJSON,
+                    target: target
+                )
+                guard let emitted = compiled.emittedSpike else {
+                    visualAuditError = "Target '\(target.displayName)' is unsupported for the current UI archetype."
+                    return nil
+                }
+                targetSpike = emitted
+            } catch {
+                visualAuditError = "Unable to compile '\(target.displayName)' spike for Tier 2 audit: \(error.localizedDescription)"
+                return nil
+            }
         }
         isRunningVisualAudit = true
         visualAuditError = nil
         defer { isRunningVisualAudit = false }
 
         let executor = self.auditExecutor
-        let target = self.selectedAuditTarget
         let trimmedHost = self.auditRemoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let remoteHost: String? = trimmedHost.isEmpty ? nil : trimmedHost
+        let remoteHost: String?
+        if !trimmedHost.isEmpty {
+            remoteHost = trimmedHost
+        } else if let livePlatform = LivePlatform.parse(target.rawValue) {
+            remoteHost = try? RunnerProfileRegistry.loadOrDefault().resolvedHost(for: livePlatform, explicitHost: nil)
+        } else {
+            remoteHost = nil
+        }
         let browser = self.auditBrowser
         let outDir = outputDirectory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-visual-audit-\(UUID().uuidString)", isDirectory: true)
@@ -739,7 +766,7 @@ final class WorkbenchViewModel {
             defer { try? FileManager.default.removeItem(at: spikeDir) }
             return Result {
                 try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-                try spike.write(to: spikeDir)
+                try targetSpike.write(to: spikeDir)
                 let options = AuditOptions(
                     target: target,
                     outputDirectory: outDir,
@@ -754,7 +781,7 @@ final class WorkbenchViewModel {
         switch result {
         case .success(let receipt):
             let sha = receipt.bundleDigestSHA256.isEmpty
-                ? spike.lockfile.tokensSHA256
+                ? targetSpike.lockfile.tokensSHA256
                 : receipt.bundleDigestSHA256
             return recordAuditReceipt(receipt, provenanceSHA: sha, target: target)
         case .failure(let error):

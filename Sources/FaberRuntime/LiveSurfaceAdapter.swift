@@ -1,4 +1,5 @@
 import FaberSpecRegistry
+import FaberConformance
 import Foundation
 
 // MARK: - Core Live Runtime Types
@@ -340,6 +341,7 @@ public struct LiveCaptureReceipt: Codable, Equatable, Hashable, Sendable {
     public let bytes: Int
     public let commands: [String]
     public let note: String?
+    public let visualGrade: GraderReceipt?
 
     public init(
         ok: Bool,
@@ -350,7 +352,8 @@ public struct LiveCaptureReceipt: Codable, Equatable, Hashable, Sendable {
         outputPath: String,
         bytes: Int,
         commands: [String] = [],
-        note: String? = nil
+        note: String? = nil,
+        visualGrade: GraderReceipt? = nil
     ) {
         self.ok = ok
         self.platform = platform
@@ -361,6 +364,7 @@ public struct LiveCaptureReceipt: Codable, Equatable, Hashable, Sendable {
         self.bytes = bytes
         self.commands = commands
         self.note = note
+        self.visualGrade = visualGrade
     }
 }
 

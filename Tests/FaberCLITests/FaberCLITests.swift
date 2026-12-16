@@ -416,18 +416,23 @@ struct FaberCLITests {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let fm = FileManager.default
 
-        // 1. Missing option value before another flag returns usage error (exit 2) before I/O.
+        // 1. Missing option value before another flag returns usage error (exit 2) with JSON envelope when --json is set.
         let missingVal = try runCLI(["build", "nonexistent.json", "--out", "--json"])
         #expect(missingVal.exitCode == 2)
+        let missingValJSON = try JSONSerialization.jsonObject(with: Data(missingVal.stdout.utf8)) as? [String: Any]
+        #expect(missingValJSON?["ok"] as? Bool == false)
+        #expect((missingValJSON?["exitCode"] as? Int) == 2)
 
-        // 2. Running init twice refuses to overwrite without --force; succeeds with --force.
+        // 2. Running init twice refuses to overwrite without --force; emits structured JSON error with --json; succeeds with --force.
         let projDir = tmp.appendingPathComponent("proj", isDirectory: true)
         let init1 = try runCLI(["init", projDir.path, "--name", "SafeApp", "--json"])
         #expect(init1.exitCode == 0)
 
         let init2 = try runCLI(["init", projDir.path, "--name", "SafeApp", "--json"])
         #expect(init2.exitCode != 0)
-        #expect(init2.stderr.contains("--force"))
+        let init2JSON = try JSONSerialization.jsonObject(with: Data(init2.stdout.utf8)) as? [String: Any]
+        #expect(init2JSON?["ok"] as? Bool == false)
+        #expect((init2JSON?["error"] as? String)?.contains("--force") == true)
 
         let initForce = try runCLI(["init", projDir.path, "--name", "SafeApp", "--force", "--json"])
         #expect(initForce.exitCode == 0)

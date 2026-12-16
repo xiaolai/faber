@@ -379,8 +379,13 @@ final class StudioViewModel {
     @ObservationIgnored
     private let dockIconUpdater: @MainActor (CGImage) -> Void
 
-    /// Default live Studio session directory (`~/Library/Application Support/Faber/session`).
+    /// Default live Studio session directory (`$FABER_STUDIO_SESSION_DIR` or `~/Library/Application Support/Faber/session`).
     static var defaultSessionDirectoryURL: URL {
+        if let envDir = ProcessInfo.processInfo.environment["FABER_STUDIO_SESSION_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envDir.isEmpty {
+            return URL(fileURLWithPath: envDir, isDirectory: true).standardizedFileURL
+        }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
@@ -1117,7 +1122,7 @@ final class StudioViewModel {
                 return
             }
 
-            let rendered: (dockImage: CGImage, studioImage: CGImage, usedIctool: Bool)? = await Task.detached(priority: .utility) {
+            let rendered: (dockImage: CGImage, studioImage: CGImage, usedIctool: Bool)? = await Task.detached(priority: .userInitiated) {
                 guard !Task.isCancelled else { return nil }
                 let fm = FileManager.default
                 let tempDir = fm.temporaryDirectory

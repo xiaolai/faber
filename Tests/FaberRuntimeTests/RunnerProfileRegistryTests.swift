@@ -318,11 +318,33 @@ struct RunnerProfileRegistryTests {
         #expect(auditJSON["passed"] as? Bool == true)
         #expect(auditJSON["pixelDiffRatio"] as? Double == 0.0)
 
-        // 4. faber live runners --json
-        let runnersRes = try Self.runCLI(executable: executable, args: ["live", "runners", "--json"])
+        // 4. faber live runners --json (isolated via FABER_RUNNERS_CONFIG_PATH)
+        let customRunnersURL = dir.appendingPathComponent("custom-runners.json")
+        let customDoc = RunnerProfilesDocument(
+            schemaVersion: "1.0",
+            runners: [
+                "windows": RunnerProfileEntry(
+                    transport: .ssh,
+                    host: "custom-win-box.local",
+                    enabled: true,
+                    notes: "Custom override"
+                ),
+            ]
+        )
+        let encodedDoc = try JSONEncoder().encode(customDoc)
+        try encodedDoc.write(to: customRunnersURL, options: .atomic)
+
+        let runnersEnv = [
+            "FABER_RUNNERS_CONFIG_PATH": customRunnersURL.path,
+            "FABER_LIVE_SESSIONS_PATH": dir.appendingPathComponent("sessions.json").path,
+            "FABER_LIVE_WALL_STATE_PATH": dir.appendingPathComponent("wall-state.json").path,
+        ]
+        let runnersRes = try Self.runCLI(executable: executable, args: ["live", "runners", "--json"], extraEnvironment: runnersEnv)
         #expect(runnersRes.exitCode == 0)
         let runnersReport = try JSONDecoder().decode(LiveRunnersReport.self, from: Data(runnersRes.stdout.utf8))
         #expect(runnersReport.runners.count == LivePlatform.allCases.count)
+        #expect(runnersReport.source == "file")
+        #expect(runnersReport.runners.first(where: { $0.platform == .windows })?.host == "custom-win-box.local")
     }
 
     // MARK: - Helpers
@@ -351,11 +373,22 @@ struct RunnerProfileRegistryTests {
         throw MissingBinaryError()
     }
 
-    private static func runCLI(executable: URL, args: [String]) throws -> (exitCode: Int32, stdout: String, stderr: String) {
+    private static func runCLI(
+        executable: URL,
+        args: [String],
+        extraEnvironment: [String: String] = [:]
+    ) throws -> (exitCode: Int32, stdout: String, stderr: String) {
         let process = Process()
         process.executableURL = executable
         process.arguments = args
         process.currentDirectoryURL = packageRootURL
+        var env = ProcessInfo.processInfo.environment
+        if !extraEnvironment.isEmpty {
+            for (k, v) in extraEnvironment {
+                env[k] = v
+            }
+        }
+        process.environment = env
 
         let outPipe = Pipe()
         let errPipe = Pipe()

@@ -40,19 +40,31 @@ struct FaberV3CLIIntegrationTests {
         throw MissingBinaryError()
     }
 
-    private func runCLI(_ arguments: [String], extraEnvironment: [String: String] = [:]) throws -> CLIResult {
+    private func runCLI(
+        _ arguments: [String],
+        extraEnvironment: [String: String] = [:],
+        currentDirectoryURL: URL? = nil
+    ) throws -> CLIResult {
         let executable = try cliExecutableURL()
+        let autoTmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-v3cli-iso-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: autoTmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: autoTmp) }
+
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        process.currentDirectoryURL = Self.packageRootURL
-        if !extraEnvironment.isEmpty {
-            var env = ProcessInfo.processInfo.environment
-            for (k, v) in extraEnvironment {
-                env[k] = v
-            }
-            process.environment = env
+        process.currentDirectoryURL = currentDirectoryURL ?? Self.packageRootURL
+
+        var env = ProcessInfo.processInfo.environment
+        env["FABER_LIVE_SESSIONS_PATH"] = extraEnvironment["FABER_LIVE_SESSIONS_PATH"] ?? autoTmp.appendingPathComponent("sessions.json").path
+        env["FABER_LIVE_WALL_STATE_PATH"] = extraEnvironment["FABER_LIVE_WALL_STATE_PATH"] ?? autoTmp.appendingPathComponent("live-wall-state.json").path
+        env["FABER_RUNNERS_CONFIG_PATH"] = extraEnvironment["FABER_RUNNERS_CONFIG_PATH"] ?? autoTmp.appendingPathComponent("runners.json").path
+        env["FABER_VM_ROOT"] = extraEnvironment["FABER_VM_ROOT"] ?? autoTmp.appendingPathComponent("vms", isDirectory: true).path
+        for (k, v) in extraEnvironment {
+            env[k] = v
         }
+        process.environment = env
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
@@ -467,5 +479,52 @@ struct FaberV3CLIIntegrationTests {
             #expect(errorsReport.ok == false)
             #expect(errorsReport.platformErrors.first?.platform == .macos)
         }
+    }
+
+    @Test("Wave 1 CLI isolation & portability: explicit FABER_LIVE_WALL_STATE_PATH respected alongside FABER_LIVE_SESSIONS_PATH and faber gate runs out-of-repo")
+    func stateIsolationAndOutOfRepoConformanceCLI() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-wave1-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        // 1. Custom FABER_LIVE_WALL_STATE_PATH filename must NOT be clobbered by FABER_LIVE_SESSIONS_PATH directory.
+        let sessionsPath = tmp.appendingPathComponent("sess-dir/custom-sessions.json").path
+        let wallStatePath = tmp.appendingPathComponent("wall-dir/custom-wall-state.json").path
+        let stateRes = try runCLI(
+            ["live", "state", "--json"],
+            extraEnvironment: [
+                "FABER_LIVE_SESSIONS_PATH": sessionsPath,
+                "FABER_LIVE_WALL_STATE_PATH": wallStatePath,
+            ]
+        )
+        #expect(stateRes.exitCode == 0)
+        let stateReport = try JSONDecoder().decode(LiveWallStateReport.self, from: Data(stateRes.stdout.utf8))
+        #expect(stateReport.stateFilePath == URL(fileURLWithPath: wallStatePath).standardizedFileURL.path)
+
+        // 2. Out-of-repo execution from /tmp works using FABER_CONFORMANCE_DIR (independent of #filePath or cwd).
+        let outDir = tmp.appendingPathComponent("spike-out", isDirectory: true)
+        let initRes = try runCLI(["spike", "init", "studio.three-pane", "--targets", "macos", "--out", outDir.path, "--json"])
+        #expect(initRes.exitCode == 0, "stderr: \(initRes.stderr)")
+
+        let portableDir = tmp.appendingPathComponent("portable-share", isDirectory: true)
+        try FileManager.default.createDirectory(at: portableDir, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: Self.packageRootURL.appendingPathComponent("conformance"),
+            to: portableDir.appendingPathComponent("conformance")
+        )
+        try FileManager.default.copyItem(
+            at: Self.packageRootURL.appendingPathComponent("stacks"),
+            to: portableDir.appendingPathComponent("stacks")
+        )
+
+        let gateRes = try runCLI(
+            ["gate", outDir.path, "--strict", "--json"],
+            extraEnvironment: ["FABER_CONFORMANCE_DIR": portableDir.appendingPathComponent("conformance").path],
+            currentDirectoryURL: tmp
+        )
+        #expect(gateRes.exitCode == 0, "stdout: \(gateRes.stdout)\nstderr: \(gateRes.stderr)")
+        let gateObj = try JSONSerialization.jsonObject(with: Data(gateRes.stdout.utf8)) as? [String: Any]
+        #expect(gateObj?["verdict"] as? String == "PASS")
     }
 }

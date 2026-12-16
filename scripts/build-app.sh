@@ -173,11 +173,18 @@ if [[ -d "${APP_BIN_DIR}/Faber_FaberApp.bundle" ]]; then
     cp -R "${APP_BIN_DIR}/Faber_FaberApp.bundle" "${STAGED_BUNDLE}/Contents/Resources/"
 fi
 
-# Direct distribution bundles the headless CLI in Contents/Helpers/faber (for Homebrew Cask).
+# Direct distribution bundles the headless CLI in Contents/Helpers/faber (for Homebrew Cask)
+# plus conformance/ & stacks/ assets so packaged Faber.app works outside the source repository.
 if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
     mkdir -p "${STAGED_BUNDLE}/Contents/Helpers"
     cp "${FABER_CLI}" "${STAGED_BUNDLE}/Contents/Helpers/faber"
     chmod +x "${STAGED_BUNDLE}/Contents/Helpers/faber"
+    for asset_dir in conformance stacks; do
+        if [[ -d "${REPO_ROOT}/${asset_dir}" ]]; then
+            cp -R "${REPO_ROOT}/${asset_dir}" "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}"
+            find "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -exec rm -rf {} + 2>/dev/null || true
+        fi
+    done
 fi
 
 cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<PLIST
@@ -322,6 +329,15 @@ fi
 if [[ "${INSTALL_CLI}" -eq 1 ]]; then
     echo "==> Installing faber CLI to ${CLI_TARGET}..."
     mkdir -p "${CLI_INSTALL_DIR}"
+    CLI_SHARE_DIR="$(cd "${CLI_INSTALL_DIR}/.." && pwd)/share/faber"
+    mkdir -p "${CLI_SHARE_DIR}"
+    for asset_dir in conformance stacks; do
+        if [[ -d "${REPO_ROOT}/${asset_dir}" ]]; then
+            rm -rf "${CLI_SHARE_DIR}/${asset_dir}"
+            cp -R "${REPO_ROOT}/${asset_dir}" "${CLI_SHARE_DIR}/${asset_dir}"
+            find "${CLI_SHARE_DIR}/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -exec rm -rf {} + 2>/dev/null || true
+        fi
+    done
     CLI_STAGED="${CLI_INSTALL_DIR}/.faber.stage.$$"
     cp "${FABER_CLI}" "${CLI_STAGED}"
     chmod +x "${CLI_STAGED}"

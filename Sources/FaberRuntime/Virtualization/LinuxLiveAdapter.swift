@@ -452,27 +452,35 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
-    public func buildThemeCommand(instance: String, theme: LiveTheme, host: String?) throws -> RuntimeCommandSpec {
+    private func buildGuestWaylandShellCommand(
+        instance: String,
+        body: String,
+        host: String?
+    ) throws -> RuntimeCommandSpec {
         let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
-        let schemeValue = (theme == .dark) ? "prefer-dark" : "default"
+        let prefix = """
+        export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; \
+        if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"; fi; \
+        if [ -z "${WAYLAND_DISPLAY:-}" ]; then for s in "$XDG_RUNTIME_DIR"/wayland-*; do case "$s" in *.lock) continue;; esac; [ -S "$s" ] && export WAYLAND_DISPLAY="$(basename "$s")" && break; done; fi;
+        """
+        let script = "\(prefix) \(body)"
         let local = RuntimeCommandSpec(
             executable: "limactl",
-            arguments: [
-                "shell", cleanInstance, "--",
-                "gsettings", "set", "org.gnome.desktop.interface", "color-scheme", schemeValue,
-            ]
+            arguments: ["shell", cleanInstance, "--", "sh", "-lc", script]
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
+    public func buildThemeCommand(instance: String, theme: LiveTheme, host: String?) throws -> RuntimeCommandSpec {
+        let schemeValue = (theme == .dark) ? "prefer-dark" : "default"
+        let body = "gsettings set org.gnome.desktop.interface color-scheme \(SSHCommandBuilder.shellQuote(schemeValue))"
+        return try buildGuestWaylandShellCommand(instance: instance, body: body, host: host)
+    }
+
     public func buildOpenURLCommand(instance: String, url: String, host: String?) throws -> RuntimeCommandSpec {
-        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
         let cleanURL = try RuntimeInputSanitizer.validateDeepLink(url)
-        let local = RuntimeCommandSpec(
-            executable: "limactl",
-            arguments: ["shell", cleanInstance, "--", "xdg-open", cleanURL]
-        )
-        return try SSHCommandBuilder.wrap(local, host: host)
+        let body = "xdg-open \(SSHCommandBuilder.shellQuote(cleanURL))"
+        return try buildGuestWaylandShellCommand(instance: instance, body: body, host: host)
     }
 
     public func buildInputCommand(
@@ -480,35 +488,32 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         action: LiveInputAction,
         host: String?
     ) throws -> RuntimeCommandSpec {
-        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
-        var guestArgs: [String] = ["shell", cleanInstance, "--"]
-
+        let body: String
         switch action {
         case .tap(let x, let y, _):
             guard let x, let y else {
                 throw LiveRuntimeError.invalidInput("Linux tap requires explicit x and y coordinates.")
             }
-            guestArgs.append(contentsOf: [
-                "ydotool", "mousemove", "--absolute", "-x", "\(Int(x.rounded()))", "-y", "\(Int(y.rounded()))",
-            ])
+            let ix = Int(x.rounded())
+            let iy = Int(y.rounded())
+            body = "ydotool mousemove --absolute -x \(ix) -y \(iy) && ydotool click 0xC0"
         case .type(let text, _):
             let clean = try RuntimeInputSanitizer.validateTextInput(text)
-            guestArgs.append(contentsOf: ["wtype", "--", clean])
+            body = "wtype -- \(SSHCommandBuilder.shellQuote(clean))"
         case .key(let name):
             let clean = try RuntimeInputSanitizer.validateDeviceIdentifier(name)
-            guestArgs.append(contentsOf: ["wtype", "-k", clean])
+            body = "wtype -k \(SSHCommandBuilder.shellQuote(clean))"
         case .swipe(let x1, let y1, let x2, let y2, _):
-            guestArgs.append(contentsOf: [
-                "ydotool", "mousemove", "--absolute",
-                "-x", "\(Int(x1.rounded()))", "-y", "\(Int(y1.rounded()))",
-                "-x", "\(Int(x2.rounded()))", "-y", "\(Int(y2.rounded()))",
-            ])
+            let sx1 = Int(x1.rounded())
+            let sy1 = Int(y1.rounded())
+            let sx2 = Int(x2.rounded())
+            let sy2 = Int(y2.rounded())
+            body = "ydotool mousemove --absolute -x \(sx1) -y \(sy1) && ydotool click 0x40 && ydotool mousemove --absolute -x \(sx2) -y \(sy2) && ydotool click 0x80"
         case .posture, .wait:
             throw LiveRuntimeError.invalidInput("'\(action.actionName)' is handled directly by LinuxLiveAdapter.")
         }
 
-        let local = RuntimeCommandSpec(executable: "limactl", arguments: guestArgs)
-        return try SSHCommandBuilder.wrap(local, host: host)
+        return try buildGuestWaylandShellCommand(instance: instance, body: body, host: host)
     }
 
     public func buildCaptureCommand(instance: String, host: String?) throws -> RuntimeCommandSpec {

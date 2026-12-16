@@ -856,4 +856,225 @@ struct LiveAdaptersAndManagerTests {
         #expect(harmonyCap.bytes == fakePNG.count)
         #expect(bootableMock.executedSpecs.contains(where: { $0.executable == "Emulator" && $0.arguments.contains("Huawei_Mate_XT") }))
     }
+
+    // MARK: - Wave 1: Flow Assertions, GraderBridge & Android AVD Auto-Boot
+
+    @Test("LiveSessionManager.runFlow evaluates step.assertions genuinely, fails unverified/mismatched assertions, and wires conformance grader")
+    func runFlowAssertionEvaluationAndGraderWiring() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-flow-assertions-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        // Generate 64x64 solid blank PNG (entropy = 0) and high-entropy textured PNG via Python zlib.
+        let blankPNGURL = tmp.appendingPathComponent("blank.png")
+        let richPNGURL = tmp.appendingPathComponent("rich.png")
+        let genScript = """
+        import struct, zlib, sys
+        from pathlib import Path
+
+        def write_png(path, rows):
+            h = len(rows)
+            w = len(rows[0]) // 4
+            raw = b''.join(b'\\x00' + r for r in rows)
+            def chunk(tag, data):
+                return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+            ihdr = struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)
+            png = b'\\x89PNG\\r\\n\\x1a\\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+            Path(path).write_bytes(png)
+
+        blank_row = b'\\xff\\xff\\xff\\xff' * 64
+        write_png(sys.argv[1], [blank_row] * 64)
+
+        rich_rows = []
+        for y in range(64):
+            row = bytearray()
+            for x in range(64):
+                row.extend([(x * 5) % 256, (y * 7) % 256, ((x ^ y) * 11) % 256, 255])
+            rich_rows.append(bytes(row))
+        write_png(sys.argv[2], rich_rows)
+        """
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3", "-c", genScript, blankPNGURL.path, richPNGURL.path]
+        try proc.run()
+        proc.waitUntilExit()
+        #expect(proc.terminationStatus == 0)
+
+        let blankPNG = try Data(contentsOf: blankPNGURL)
+        let richPNG = try Data(contentsOf: richPNGURL)
+
+        final class FrameSelector: @unchecked Sendable {
+            var useBlank = false
+        }
+        let selector = FrameSelector()
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "tool")\n")
+            }
+            if spec.executable == "adb" && spec.arguments.contains("screencap") {
+                return RuntimeCommandOutput(exitCode: 0, stdout: selector.useBlank ? blankPNG : richPNG, stderr: Data())
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+
+        let conformanceDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("conformance", isDirectory: true)
+
+        let manager = LiveSessionManager(
+            executor: mock,
+            sessionsFileURL: tmp.appendingPathComponent("sessions.json"),
+            liveWallStateURL: tmp.appendingPathComponent("wall.json"),
+            conformanceDirectory: conformanceDir
+        )
+
+        let manifest = RouteManifest(
+            version: "1.0",
+            app: "SampleApp",
+            deepLinkScheme: "sample",
+            routes: [
+                RouteDefinition(id: "home", title: "Home", group: "Primary", deepLink: "sample://home", fixtures: [], platforms: [.android]),
+                RouteDefinition(id: "settings", title: "Settings", group: "Secondary", deepLink: "sample://settings", fixtures: [], platforms: [.android]),
+            ],
+            flows: [
+                RouteFlow(
+                    id: "valid-posture-flow",
+                    title: "Valid Posture Flow",
+                    steps: [
+                        RouteFlowStep(
+                            fromRoute: "home",
+                            action: RouteFlowAction(kind: .posture, posture: .unfolded),
+                            toRoute: "home",
+                            assertions: [
+                                "route == home",
+                                "posture == unfolded",
+                                "layout == two-pane",
+                                "screenshot.nonEmpty == true",
+                                "visual.verdict == pass",
+                            ]
+                        ),
+                    ]
+                ),
+                RouteFlow(
+                    id: "mismatched-assertion-flow",
+                    title: "Mismatched Assertion Flow",
+                    steps: [
+                        RouteFlowStep(
+                            fromRoute: "home",
+                            action: RouteFlowAction(kind: .posture, posture: .unfolded),
+                            toRoute: "home",
+                            assertions: ["layout == single-pane"]
+                        ),
+                    ]
+                ),
+                RouteFlow(
+                    id: "unverified-ax-flow",
+                    title: "Unverified AX Flow",
+                    steps: [
+                        RouteFlowStep(
+                            fromRoute: "home",
+                            action: RouteFlowAction(kind: .tap, x: 100, y: 120),
+                            toRoute: "settings",
+                            assertions: ["permissions.microphone.visible == true"]
+                        ),
+                    ]
+                ),
+            ]
+        )
+
+        // 1. Valid observable assertions + textured PNG pass GraderBridge verification
+        selector.useBlank = false
+        let passReport = try manager.runFlow(
+            manifest: manifest,
+            flowId: "valid-posture-flow",
+            platform: .android,
+            outputDirectory: tmp.appendingPathComponent("out-pass"),
+            verifyVisual: true
+        )
+        #expect(passReport.ok == true)
+        #expect(passReport.steps.first?.assertionResults?.allSatisfy(\.passed) == true)
+        #expect(passReport.steps.first?.visualGrade?.verdict == "PASS")
+
+        // 2. Contradicted posture layout assertion MUST fail cleanly
+        let mismatchReport = try manager.runFlow(
+            manifest: manifest,
+            flowId: "mismatched-assertion-flow",
+            platform: .android,
+            outputDirectory: tmp.appendingPathComponent("out-mismatch")
+        )
+        #expect(mismatchReport.ok == false)
+        #expect(mismatchReport.steps.first?.ok == false)
+        #expect(mismatchReport.errors.first?.contains("single-pane") == true)
+
+        // 3. Unobserved AX assertion MUST fail instead of falsely passing
+        let unverifiedReport = try manager.runFlow(
+            manifest: manifest,
+            flowId: "unverified-ax-flow",
+            platform: .android,
+            outputDirectory: tmp.appendingPathComponent("out-unverified")
+        )
+        #expect(unverifiedReport.ok == false)
+        #expect(unverifiedReport.steps.first?.ok == false)
+
+        // 4. Blank white PNG MUST fail verifyVisual (Shannon entropy < 0.5)
+        selector.useBlank = true
+        let blankReport = try manager.runFlow(
+            manifest: manifest,
+            flowId: "valid-posture-flow",
+            platform: .android,
+            outputDirectory: tmp.appendingPathComponent("out-blank"),
+            verifyVisual: true
+        )
+        #expect(blankReport.ok == false)
+        #expect(blankReport.steps.first?.visualGrade?.verdict == "FAIL")
+    }
+
+    @Test("AndroidLiveAdapter auto-boots avd:<name> or idle AVD headlessly, waits for boot_completed, and resolves real ADB serial")
+    func androidAutoBootsAVDHeadlessly() throws {
+        final class AVDBootState: @unchecked Sendable {
+            var bootSpawned = false
+            var avdNameRequested: String?
+        }
+        let bootState = AVDBootState()
+
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/android/bin/\(spec.arguments.first ?? "adb")\n")
+            }
+            if spec.executable == "adb" && spec.arguments == ["devices"] {
+                if bootState.bootSpawned {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\nemulator-5556\tdevice\n")
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\n\n")
+            }
+            if spec.executable == "emulator" && spec.arguments == ["-list-avds"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Pixel_8_Pro_API_35\nPixel_Fold_API_35\n")
+            }
+            if spec.executable == "/bin/sh",
+               let script = spec.arguments.last,
+               script.contains("emulator -avd") {
+                bootState.bootSpawned = true
+                bootState.avdNameRequested = script
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            if spec.executable == "adb" && spec.arguments == ["-s", "emulator-5556", "shell", "getprop", "sys.boot_completed"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "1\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+
+        let adapter = AndroidLiveAdapter(executor: mock, bootTimeoutSeconds: 1.0, bootPollIntervalMilliseconds: 5)
+
+        // Passing "avd:Pixel_Fold_API_35" must strip "avd:", launch headless emulator, and bind real serial "emulator-5556"
+        let session = try adapter.start(options: LiveStartOptions(device: "avd:Pixel_Fold_API_35", posture: .phone))
+        #expect(bootState.bootSpawned == true)
+        #expect(bootState.avdNameRequested?.contains("Pixel_Fold_API_35") == true)
+        #expect(session.device == "emulator-5556")
+        #expect(session.metadata["serial"] == "emulator-5556")
+        // Standard .phone posture must NOT fail running foldable `cmd device_state state`
+        #expect(!mock.executedSpecs.contains(where: { $0.arguments.contains("device_state") }))
+    }
 }

@@ -94,6 +94,7 @@ enum LiveSubcommand: Equatable, Sendable {
         bundleId: String?,
         settleMs: Int?,
         allowHostWindow: Bool,
+        verifyVisual: Bool,
         json: Bool
     )
     case snapshot(
@@ -109,6 +110,7 @@ enum LiveSubcommand: Equatable, Sendable {
         url: String?,
         repoPath: String?,
         allowHostWindow: Bool,
+        verifyVisual: Bool,
         json: Bool
     )
     case axTree(
@@ -134,6 +136,7 @@ enum LiveSubcommand: Equatable, Sendable {
         bundleId: String?,
         settleMs: Int?,
         allowHostWindow: Bool,
+        verifyVisual: Bool,
         json: Bool
     )
     case diff(
@@ -310,7 +313,7 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let json):
+        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -328,7 +331,8 @@ enum LiveCommands {
                 port: port,
                 proxyJump: proxyJump,
                 repoPath: repoURL.path,
-                allowHostWindow: allowHostWindow
+                allowHostWindow: allowHostWindow,
+                verifyVisual: verifyVisual
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {
@@ -349,7 +353,7 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let url, let repoPath, let allowHostWindow, let json):
+        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let url, let repoPath, let allowHostWindow, let verifyVisual, let json):
             let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
             let resolvedRepoPath = repoPath.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
             let receipt = try manager.snapshot(
@@ -364,7 +368,8 @@ enum LiveCommands {
                 proxyJump: proxyJump,
                 url: url,
                 repoPath: resolvedRepoPath,
-                allowHostWindow: allowHostWindow
+                allowHostWindow: allowHostWindow,
+                verifyVisual: verifyVisual
             )
             let exitCode: Int32 = receipt.ok ? 0 : 1
             if json {
@@ -401,7 +406,7 @@ enum LiveCommands {
             appendTree(receipt.tree, indent: "  ")
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
-        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let json):
+        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -418,7 +423,8 @@ enum LiveCommands {
                 port: port,
                 proxyJump: proxyJump,
                 repoPath: repoURL.path,
-                allowHostWindow: allowHostWindow
+                allowHostWindow: allowHostWindow,
+                verifyVisual: verifyVisual
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {

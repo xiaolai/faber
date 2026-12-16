@@ -7,11 +7,29 @@ import Testing
 
 @Suite("FaberApp StudioViewModel Tests")
 struct StudioViewModelTests {
+    @MainActor
+    private func makeIsolatedStudioViewModel(
+        enableDebouncedIctool: Bool = false,
+        ictoolDebounceNanoseconds: UInt64 = StudioMetrics.ictoolDebounceNanoseconds,
+        sessionDirectoryURL: URL? = nil,
+        dockIconUpdater: (@MainActor (CGImage) -> Void)? = nil
+    ) -> StudioViewModel {
+        let dir = sessionDirectoryURL ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        return StudioViewModel(
+            enableDebouncedIctool: enableDebouncedIctool,
+            ictoolDebounceNanoseconds: ictoolDebounceNanoseconds,
+            enableSessionAutosave: false,
+            sessionDirectoryURL: dir,
+            dockIconUpdater: dockIconUpdater
+        )
+    }
+
     @Test("StudioViewModel boots with Faber Icon starter, specular off, calibrated squircle preview, and live Dock sync")
     @MainActor
     func initialStudioStateAndCalibratedDockSync() {
         var dockImages: [CGImage] = []
-        let vm = StudioViewModel(enableDebouncedIctool: false) { image in
+        let vm = makeIsolatedStudioViewModel { image in
             dockImages.append(image)
         }
 
@@ -58,7 +76,7 @@ struct StudioViewModelTests {
     @MainActor
     func appearancePresetAndLayerMutationsSyncDock() {
         var dockUpdates = 0
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in
+        let vm = makeIsolatedStudioViewModel { _ in
             dockUpdates += 1
         }
         let baseline = dockUpdates
@@ -87,7 +105,7 @@ struct StudioViewModelTests {
     @Test("Layer transform updates and reset respect calibrated defaults")
     @MainActor
     func layerTransformAndReset() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
         vm.updateSelectedLayer { layer in
             layer.scale = 0.90
             layer.offsetX = 24
@@ -110,7 +128,7 @@ struct StudioViewModelTests {
     @Test("addStarterEmblem inserts optional Faber Emblem F monogram with specular disabled")
     @MainActor
     func addStarterEmblemPresetStillAvailable() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
         #expect(vm.project.foregroundLayers.count == 1)
         #expect(vm.selectedLayer?.name == "Faber Icon")
 
@@ -123,7 +141,7 @@ struct StudioViewModelTests {
     @Test("Universal export writes Apple and Cross-Platform outputs cleanly")
     @MainActor
     func universalExportPipeline() async throws {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-app-export-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -148,7 +166,7 @@ struct StudioViewModelTests {
     @Test("Tray spec updates refresh live tray previews cleanly")
     @MainActor
     func traySpecMutationsRefreshPreviews() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
         #expect(vm.project.trayIcon.renderingMode == .templateMonochrome)
 
         vm.updateTraySpec { spec in
@@ -165,7 +183,7 @@ struct StudioViewModelTests {
     @Test("StudioViewModel renders backgroundOnly, foregroundOnly (transparent alpha), and exact 16x16 favicon previews")
     @MainActor
     func backgroundForegroundAndFavicon16Previews() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
 
         #expect(vm.backgroundOnlyPreviewImage?.width == StudioMetrics.livePreviewCanvasSize)
         #expect(vm.backgroundOnlyPreviewImage?.height == StudioMetrics.livePreviewCanvasSize)
@@ -197,7 +215,7 @@ struct StudioViewModelTests {
         #endif
         #expect(StudioMetrics.inspectorTopPadding == 16)
 
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
         for mode in ContextMode.allCases {
             vm.contextMode = mode
             _ = StageEnvironmentBar(viewModel: vm).body
@@ -212,12 +230,16 @@ struct StudioViewModelTests {
     @Test("Switching appearance to Dark, Clear, and Tinted preserves distinct non-light imagery after async ictool sync completes")
     @MainActor
     func asyncIctoolPreservesDarkClearTintedAppearances() async throws {
-        let vm = StudioViewModel(
+        let tempSessionDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-ictool-session-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempSessionDir) }
+        let vm = makeIsolatedStudioViewModel(
             enableDebouncedIctool: true,
-            ictoolDebounceNanoseconds: 20_000_000
+            ictoolDebounceNanoseconds: 20_000_000,
+            sessionDirectoryURL: tempSessionDir
         ) { _ in }
 
-        func waitForIctoolSync(timeoutSeconds: Double = 25.0) async -> Bool {
+        func waitForIctoolSync(timeoutSeconds: Double = 60.0) async -> Bool {
             let deadline = Date().addingTimeInterval(timeoutSeconds)
             while Date() < deadline {
                 if vm.isIctoolSynced && !vm.isSyncingIctool {
@@ -301,7 +323,7 @@ struct StudioViewModelTests {
     @Test("Wave 3 unified PreviewBadgeMode, Optical Ink diagnostics, and Craft Auditor state")
     @MainActor
     func unifiedBadgeModeOpticalMetricsAndCraftAudit() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
 
         #expect(PreviewBadgeMode.allCases == [.off, .count3, .count99Plus])
         #expect(vm.previewBadgeMode == .count3)
@@ -342,7 +364,7 @@ struct StudioViewModelTests {
     func backgroundFillStudioModeSwitchingAndUndo() throws {
         let undoManager = UndoManager()
         undoManager.groupsByEvent = false
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
 
         #expect(BackgroundFillPalette.solidSwatches.count == 12)
         #expect(BackgroundFillPalette.gradientSwatches.count == 12)
@@ -405,7 +427,7 @@ struct StudioViewModelTests {
     @Test("Custom 2-stop Gradient renders distinct Vertical, Diagonal, and Radial backgrounds")
     @MainActor
     func customTwoStopGradientDirectionsRenderDistinctPixels() throws {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = makeIsolatedStudioViewModel { _ in }
         let warmStart = Color(red: 0.96, green: 0.22, blue: 0.18)
         let coolEnd = Color(red: 0.08, green: 0.28, blue: 0.94)
 

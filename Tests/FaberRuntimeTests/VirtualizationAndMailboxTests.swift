@@ -190,13 +190,26 @@ struct VirtualizationAndMailboxTests {
 
         let themeCmd = try adapter.buildThemeCommand(instance: "ubuntu-wayland", theme: .dark, host: nil)
         #expect(themeCmd.executable == "limactl")
-        #expect(themeCmd.arguments.last == "prefer-dark")
+        #expect(themeCmd.arguments.prefix(4) == ["shell", "ubuntu-wayland", "--", "sh"])
+        #expect(themeCmd.arguments.last?.contains("XDG_RUNTIME_DIR") == true)
+        #expect(themeCmd.arguments.last?.contains("DBUS_SESSION_BUS_ADDRESS") == true)
+        #expect(themeCmd.arguments.last?.contains("WAYLAND_DISPLAY") == true)
+        #expect(themeCmd.arguments.last?.contains("gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'") == true)
 
         let openCmd = try adapter.buildOpenURLCommand(instance: "ubuntu-wayland", url: "gravitas://home", host: nil)
-        #expect(openCmd.arguments == ["shell", "ubuntu-wayland", "--", "xdg-open", "gravitas://home"])
+        #expect(openCmd.arguments.prefix(4) == ["shell", "ubuntu-wayland", "--", "sh"])
+        #expect(openCmd.arguments.last?.contains("WAYLAND_DISPLAY") == true)
+        #expect(openCmd.arguments.last?.contains("xdg-open 'gravitas://home'") == true)
 
         let tapCmd = try adapter.buildInputCommand(instance: "ubuntu-wayland", action: .tap(x: 100, y: 200, target: nil), host: nil)
-        #expect(tapCmd.arguments.contains("ydotool"))
+        #expect(tapCmd.arguments.last?.contains("ydotool mousemove --absolute -x 100 -y 200 && ydotool click 0xC0") == true)
+
+        let swipeCmd = try adapter.buildInputCommand(
+            instance: "ubuntu-wayland",
+            action: .swipe(x1: 10, y1: 20, x2: 300, y2: 400, durationMs: 250),
+            host: nil
+        )
+        #expect(swipeCmd.arguments.last?.contains("ydotool mousemove --absolute -x 10 -y 20 && ydotool click 0x40 && ydotool mousemove --absolute -x 300 -y 400 && ydotool click 0x80") == true)
 
         let capCmd = try adapter.buildCaptureCommand(instance: "ubuntu-wayland", host: "build-mini")
         #expect(capCmd.executable == "/usr/bin/ssh")
@@ -541,10 +554,11 @@ struct VirtualizationAndMailboxTests {
             "--settle-ms", "750",
             "--json",
         ])
-        if case .live(.capture(_, _, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let allowHostWindow, let json)) = capCmd {
+        if case .live(.capture(_, _, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json)) = capCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
             #expect(settleMs == 750)
             #expect(allowHostWindow == false)
+            #expect(verifyVisual == false)
             #expect(json == true)
         } else {
             Issue.record("Expected .live(.capture) command")
@@ -557,11 +571,13 @@ struct VirtualizationAndMailboxTests {
             "--bundle-id", "com.lixiaolai.mochie",
             "--url", "https://app.mochie.cn",
             "--allow-host-window",
+            "--verify",
         ])
-        if case .live(.snapshot(_, _, _, _, _, _, _, _, let bundleId, let snapURL, _, let allowHostWindow, _)) = snapCmd {
+        if case .live(.snapshot(_, _, _, _, _, _, _, _, let bundleId, let snapURL, _, let allowHostWindow, let verifyVisual, _)) = snapCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
             #expect(snapURL == "https://app.mochie.cn")
             #expect(allowHostWindow == true)
+            #expect(verifyVisual == true)
         } else {
             Issue.record("Expected .live(.snapshot) command")
         }
@@ -573,11 +589,13 @@ struct VirtualizationAndMailboxTests {
             "--out", "/tmp/flow",
             "--bundle-id", "com.lixiaolai.mochie",
             "--settle-ms", "250",
+            "--verify",
         ])
-        if case .live(.flow(_, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let allowHostWindow, _)) = flowCmd {
+        if case .live(.flow(_, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, _)) = flowCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
             #expect(settleMs == 250)
             #expect(allowHostWindow == false)
+            #expect(verifyVisual == true)
         } else {
             Issue.record("Expected .live(.flow) command")
         }
@@ -624,14 +642,11 @@ struct VirtualizationAndMailboxTests {
         }
 
         // 1. First resolve finds no window -> open -b im.mochie.app + open mochie://route/auth -> retry finds 7712
+        // Must use native CoreGraphics/AppKit localWindowIDResolver (never spawning /usr/bin/swift -e on host == nil).
         let state = RetryState()
         let mock = MockCommandExecutor { spec in
-            if spec.executable == "/usr/bin/swift", spec.environment["FABER_TARGET_BUNDLE_ID"] == "im.mochie.app" {
-                state.resolveAttempts += 1
-                return RuntimeCommandOutput(
-                    exitCode: 0,
-                    stdoutString: state.activated ? "7712\n" : ""
-                )
+            if spec.executable == "/usr/bin/swift" {
+                Issue.record("Local macOS window resolution must not spawn /usr/bin/swift subprocesses")
             }
             if spec.executable == "/usr/bin/open", spec.arguments.contains("-b"), spec.arguments.contains("im.mochie.app") {
                 state.activated = true
@@ -646,7 +661,14 @@ struct VirtualizationAndMailboxTests {
             return RuntimeCommandOutput(exitCode: 0)
         }
 
-        let adapter = MacOSLiveAdapter(executor: mock, activationSettleMilliseconds: 0)
+        let adapter = MacOSLiveAdapter(
+            executor: mock,
+            activationSettleMilliseconds: 0,
+            localWindowIDResolver: { _ in
+                state.resolveAttempts += 1
+                return state.activated ? 7712 : nil
+            }
+        )
         let activateCmd = try adapter.buildActivateBundleCommand(bundleId: "im.mochie.app", host: nil)
         #expect(activateCmd.executable == "/usr/bin/open")
         #expect(activateCmd.arguments == ["--env", "FABER_CAPTURE=1", "-b", "im.mochie.app"])
@@ -674,6 +696,7 @@ struct VirtualizationAndMailboxTests {
         #expect(cap.ok)
         #expect(cap.bytes == fakePNG.count)
         #expect(state.resolveAttempts == 2)
+        #expect(!mock.executedSpecs.contains(where: { $0.executable == "/usr/bin/swift" }))
         #expect(mock.executedSpecs.contains(where: {
             $0.executable == "/usr/bin/open" && $0.arguments == ["--env", "FABER_CAPTURE=1", "-b", "im.mochie.app"]
         }))
@@ -689,14 +712,15 @@ struct VirtualizationAndMailboxTests {
             var resolveAttempts = 0
         }
         let emptyState = AlwaysEmptyState()
-        let failingMock = MockCommandExecutor { spec in
-            if spec.executable == "/usr/bin/swift" {
+        let failingMock = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) }
+        let failingAdapter = MacOSLiveAdapter(
+            executor: failingMock,
+            activationSettleMilliseconds: 0,
+            localWindowIDResolver: { _ in
                 emptyState.resolveAttempts += 1
-                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+                return nil
             }
-            return RuntimeCommandOutput(exitCode: 0)
-        }
-        let failingAdapter = MacOSLiveAdapter(executor: failingMock, activationSettleMilliseconds: 0)
+        )
         #expect(throws: LiveRuntimeError.self) {
             _ = try failingAdapter.capture(outputPath: tmpOut.path, session: session)
         }

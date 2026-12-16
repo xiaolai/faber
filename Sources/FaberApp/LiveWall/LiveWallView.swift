@@ -451,17 +451,18 @@ struct LiveWallView: View {
 
                 Spacer(minLength: 0)
 
-                if let targetPlatform = viewModel.orderedSelectedPlatforms.first {
+                let platformsToRun = viewModel.orderedSelectedPlatforms
+                if !platformsToRun.isEmpty {
                     Button {
                         Task {
-                            await viewModel.runFlow(flowId: flow.id, platform: targetPlatform)
+                            await viewModel.runFlowAcrossSelectedPlatforms(flowId: flow.id)
                         }
                     } label: {
                         Label("Run Flow", systemImage: "play.circle")
                     }
                     .controlSize(.small)
-                    .disabled(viewModel.isPlatformBusy(targetPlatform))
-                    .help("Execute '\(flow.title)' on \(targetPlatform.shortTitle)")
+                    .disabled(platformsToRun.allSatisfy { viewModel.isPlatformBusy($0) })
+                    .help("Execute '\(flow.title)' across \(platformsToRun.map(\.shortTitle).joined(separator: ", "))")
                 }
 
                 Button {

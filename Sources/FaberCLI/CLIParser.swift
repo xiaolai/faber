@@ -1466,6 +1466,7 @@ enum CLIParser {
             var bundleId: String?
             var settleMs: Int?
             var allowHostWindow = false
+            var verifyVisual = false
             var json = false
             var i = 0
             while i < rest.count {
@@ -1477,6 +1478,9 @@ enum CLIParser {
                     i += 1
                 } else if arg == "--allow-host-window" {
                     allowHostWindow = true
+                    i += 1
+                } else if arg == "--verify" || arg == "--grade" {
+                    verifyVisual = true
                     i += 1
                 } else if let (flag, inlineValue) = splitFlag(arg) {
                     switch flag {
@@ -1545,6 +1549,7 @@ enum CLIParser {
                 bundleId: bundleId,
                 settleMs: settleMs,
                 allowHostWindow: allowHostWindow,
+                verifyVisual: verifyVisual,
                 json: json
             ))
 
@@ -1561,6 +1566,7 @@ enum CLIParser {
             var url: String?
             var repoPath: String?
             var allowHostWindow = false
+            var verifyVisual = false
             var json = false
             var i = 0
             while i < rest.count {
@@ -1572,6 +1578,9 @@ enum CLIParser {
                     i += 1
                 } else if arg == "--allow-host-window" {
                     allowHostWindow = true
+                    i += 1
+                } else if arg == "--verify" || arg == "--grade" {
+                    verifyVisual = true
                     i += 1
                 } else if let (flag, inlineValue) = splitFlag(arg) {
                     switch flag {
@@ -1629,6 +1638,7 @@ enum CLIParser {
                 url: url,
                 repoPath: repoPath,
                 allowHostWindow: allowHostWindow,
+                verifyVisual: verifyVisual,
                 json: json
             ))
 
@@ -1705,6 +1715,7 @@ enum CLIParser {
             var bundleId: String?
             var settleMs: Int?
             var allowHostWindow = false
+            var verifyVisual = false
             var json = false
             var i = 0
             while i < rest.count {
@@ -1716,6 +1727,9 @@ enum CLIParser {
                     i += 1
                 } else if arg == "--allow-host-window" {
                     allowHostWindow = true
+                    i += 1
+                } else if arg == "--verify" || arg == "--grade" {
+                    verifyVisual = true
                     i += 1
                 } else if let (flag, inlineValue) = splitFlag(arg) {
                     switch flag {
@@ -1781,6 +1795,7 @@ enum CLIParser {
                 bundleId: bundleId,
                 settleMs: settleMs,
                 allowHostWindow: allowHostWindow,
+                verifyVisual: verifyVisual,
                 json: json
             ))
 

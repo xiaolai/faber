@@ -424,15 +424,21 @@ final class LiveWallViewModel {
     }
 
     func updateWebNavigationState(isLoading: Bool, error: String?) {
+        let previousNavError = webNavigationError
         webIsLoading = isLoading
         webNavigationError = error
         if let error, !error.isEmpty {
+            let isDuplicate = (platformErrors[.web] == error)
             platformErrors[.web] = error
+            if !isDuplicate {
+                recordStudioError(platform: .web, action: "navigate", message: error)
+            }
         } else if !isLoading {
             // Clear stale Web navigation errors once the page loads cleanly.
             if let currentErr = platformErrors[.web],
-               currentErr.hasPrefix("HTTP ") || currentErr.localizedCaseInsensitiveContains("connect") || currentErr == webNavigationError {
+               currentErr.hasPrefix("HTTP ") || currentErr.localizedCaseInsensitiveContains("connect") || currentErr == previousNavError {
                 platformErrors[.web] = nil
+                clearStudioPlatformError(.web, actionMessage: "Web surface loaded")
             }
         }
     }
@@ -1239,6 +1245,14 @@ final class LiveWallViewModel {
             lastSessionError = "[\(platform.shortTitle)] \(msg)"
             recordStudioError(platform: platform, action: "flow", message: msg)
             return nil
+        }
+    }
+
+    /// Executes the selected declarative flow across all active platforms in `orderedSelectedPlatforms`.
+    func runFlowAcrossSelectedPlatforms(flowId: String? = nil) async {
+        let targets = orderedSelectedPlatforms
+        for platform in targets {
+            _ = await runFlow(flowId: flowId, platform: platform)
         }
     }
 

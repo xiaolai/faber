@@ -38,7 +38,7 @@ let package = Package(
         ),
         .target(
             name: "FaberRuntime",
-            dependencies: ["FaberSpecRegistry"],
+            dependencies: ["FaberSpecRegistry", "FaberConformance"],
             path: "Sources/FaberRuntime"
         ),
         .target(
