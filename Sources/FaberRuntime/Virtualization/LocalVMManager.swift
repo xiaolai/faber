@@ -123,6 +123,7 @@ public struct LocalVMSetupReceipt: Codable, Equatable, Hashable, Sendable {
     public let commands: [String]
     public let nextSteps: [String]
     public let detail: String
+    public let isoResolution: WindowsISOResolution?
 
     public init(
         ok: Bool = true,
@@ -134,7 +135,8 @@ public struct LocalVMSetupReceipt: Codable, Equatable, Hashable, Sendable {
         state: String,
         commands: [String] = [],
         nextSteps: [String] = [],
-        detail: String
+        detail: String,
+        isoResolution: WindowsISOResolution? = nil
     ) {
         self.ok = ok
         self.platform = platform
@@ -146,6 +148,7 @@ public struct LocalVMSetupReceipt: Codable, Equatable, Hashable, Sendable {
         self.commands = commands
         self.nextSteps = nextSteps
         self.detail = detail
+        self.isoResolution = isoResolution
     }
 }
 
@@ -191,6 +194,7 @@ public struct LocalVMManager: Sendable {
 
     public let executor: any RuntimeCommandExecutor
     public let vmRootDirectory: URL
+    public let windowsISOResolver: WindowsISOResolver
 
     public static var defaultVMRootDirectory: URL {
         if let env = ProcessInfo.processInfo.environment["FABER_VM_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -204,10 +208,12 @@ public struct LocalVMManager: Sendable {
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
-        vmRootDirectory: URL? = nil
+        vmRootDirectory: URL? = nil,
+        windowsISOResolver: WindowsISOResolver = WindowsISOResolver()
     ) {
         self.executor = executor
         self.vmRootDirectory = (vmRootDirectory ?? Self.defaultVMRootDirectory).standardizedFileURL
+        self.windowsISOResolver = windowsISOResolver
     }
 
     public static func defaultVMName(for platform: LivePlatform) -> String {
@@ -293,7 +299,9 @@ public struct LocalVMManager: Sendable {
         image: String? = nil,
         cpus: Int = 4,
         memoryGiB: Int = 8,
-        diskGiB: Int = 64
+        diskGiB: Int = 64,
+        resolveOnly: Bool = false,
+        fetchISO: Bool = false
     ) throws -> LocalVMSetupReceipt {
         let platform = try Self.validateVMPlatform(rawPlatform)
         let vmName = try name.map(RuntimeInputSanitizer.validateDeviceIdentifier)
@@ -324,7 +332,9 @@ public struct LocalVMManager: Sendable {
                 isoPath: image,
                 cpus: cleanCPUs,
                 memoryGiB: cleanMemGiB,
-                diskGiB: cleanDiskGiB
+                diskGiB: cleanDiskGiB,
+                resolveOnly: resolveOnly,
+                fetchISO: fetchISO
             )
         default:
             throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
@@ -583,8 +593,54 @@ public struct LocalVMManager: Sendable {
         isoPath: String?,
         cpus: Int,
         memoryGiB: Int,
-        diskGiB: Int
+        diskGiB: Int,
+        resolveOnly: Bool = false,
+        fetchISO: Bool = false
     ) throws -> LocalVMSetupReceipt {
+        let cleanedOverrideISO: String? = isoPath?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty == false ? URL(fileURLWithPath: isoPath!).standardizedFileURL.path : nil
+
+        if resolveOnly {
+            if let cleanedOverrideISO {
+                guard FileManager.default.fileExists(atPath: cleanedOverrideISO) else {
+                    throw LiveRuntimeError.ioFailed("Windows 11 ARM64 ISO not found at '\(cleanedOverrideISO)'.")
+                }
+                return LocalVMSetupReceipt(
+                    ok: true,
+                    platform: .windows,
+                    vmName: vmName,
+                    backend: "qemu-hvf",
+                    vmRootPath: vmRootDirectory.path,
+                    artifactPath: cleanedOverrideISO,
+                    state: "dry-run",
+                    commands: [],
+                    nextSteps: ["faber vm setup windows --iso \(cleanedOverrideISO)"],
+                    detail: "Dry-run verified local Windows 11 ARM64 ISO at '\(cleanedOverrideISO)'."
+                )
+            }
+            let resolution = try windowsISOResolver.resolveOfficialARM64ISO()
+            let sizeText = resolution.contentLength.map {
+                String(format: "%.2f GiB", Double($0) / 1_073_741_824.0)
+            } ?? "unknown size"
+            return LocalVMSetupReceipt(
+                ok: true,
+                platform: .windows,
+                vmName: vmName,
+                backend: "qemu-hvf",
+                vmRootPath: vmRootDirectory.path,
+                artifactPath: nil,
+                state: "resolved",
+                commands: [],
+                nextSteps: [
+                    "faber vm setup windows",
+                    "faber vm setup windows --iso /path/to/Win11_ARM64.iso",
+                ],
+                detail: "Resolved official Microsoft \(resolution.edition) ISO '\(resolution.fileName)' (\(sizeText), HTTP \(resolution.httpStatus)).",
+                isoResolution: resolution
+            )
+        }
+
         let prober = ToolProber(executor: executor)
         let qemu = prober.probeTool("qemu-system-aarch64", versionArgs: ["--version"], host: nil)
         let qemuImg = prober.probeTool("qemu-img", versionArgs: ["--version"], host: nil)
@@ -619,12 +675,21 @@ public struct LocalVMManager: Sendable {
             )
         }
 
-        let cleanedISO: String? = isoPath?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .isEmpty == false ? URL(fileURLWithPath: isoPath!).standardizedFileURL.path : nil
+        var cleanedISO = cleanedOverrideISO
+        var isoResolution: WindowsISOResolution?
 
         if let cleanedISO, !FileManager.default.fileExists(atPath: cleanedISO) {
             throw LiveRuntimeError.ioFailed("Windows 11 ARM64 ISO not found at '\(cleanedISO)'.")
+        }
+
+        if cleanedISO == nil && fetchISO {
+            let resolved = try windowsISOResolver.resolveOfficialARM64ISO()
+            isoResolution = resolved
+            let downloadedURL = try windowsISOResolver.downloadISO(resolved, into: dir)
+            cleanedISO = downloadedURL.path
+            commands.append("curl -fSL -C - -o \(downloadedURL.path) \(resolved.downloadURL)")
+        } else if cleanedISO == nil, let cachedISO = findCachedWindowsISO(in: dir) {
+            cleanedISO = cachedISO
         }
 
         if qemuImg.available, !FileManager.default.fileExists(atPath: diskURL.path) {
@@ -660,9 +725,9 @@ public struct LocalVMManager: Sendable {
         var nextSteps: [String] = []
         let detail: String
         if cleanedISO == nil {
-            nextSteps.append("Download Windows 11 ARM64 ISO and re-run: faber vm setup windows --image /path/to/Win11_ARM64.iso")
+            nextSteps.append("Run 'faber vm setup windows' to auto-fetch the official Microsoft Windows 11 ARM64 ISO, or pass --iso /path/to/Win11_ARM64.iso")
             nextSteps.append("Or create VM '\(vmName)' in UTM and install OpenSSH + faber-win-agent.ps1")
-            detail = "Initialized local QEMU+HVF Windows 11 ARM64 workspace at '\(dir.path)'; attach a Windows 11 ARM64 ISO (`--image`) or UTM VM '\(vmName)' to install the OS."
+            detail = "Initialized local QEMU+HVF Windows 11 ARM64 workspace at '\(dir.path)'; run 'faber vm setup windows' to auto-fetch the official Microsoft Windows 11 ARM64 ISO or pass '--iso'."
         } else {
             nextSteps.append("faber vm start windows")
             detail = "Configured local QEMU+HVF Windows 11 ARM64 VM '\(vmName)' with disk '\(diskURL.path)' and ISO '\(cleanedISO!)'."
@@ -678,7 +743,8 @@ public struct LocalVMManager: Sendable {
             state: "provisioned",
             commands: commands,
             nextSteps: nextSteps,
-            detail: detail
+            detail: detail,
+            isoResolution: isoResolution
         )
     }
 
@@ -873,6 +939,9 @@ public struct LocalVMManager: Sendable {
         if let match = all.first(where: { $0.vmName == "faber-windows" }) ?? all.first {
             return match
         }
+        let winDir = vmRootDirectory.appendingPathComponent("windows", isDirectory: true)
+        let cachedISO = findCachedWindowsISO(in: winDir)
+        let isoNote = cachedISO.map { " Cached ISO: \(URL(fileURLWithPath: $0).lastPathComponent)." } ?? " Official Microsoft Windows 11 ARM64 ISO auto-fetch ready."
         return LocalVMInfo(
             platform: .windows,
             vmName: "faber-windows",
@@ -881,11 +950,11 @@ public struct LocalVMManager: Sendable {
             provisioned: false,
             state: hypervisorReady ? "not-provisioned" : "missing-hypervisor",
             details: qemu.available
-                ? "QEMU+HVF installed; local Windows 11 ARM64 VM image not provisioned yet."
-                : "QEMU/UTM not installed.",
+                ? "QEMU+HVF installed; local Windows 11 ARM64 VM image not provisioned yet.\(isoNote)"
+                : "QEMU/UTM not installed.\(isoNote)",
             nextStep: hypervisorReady
-                ? "faber vm setup windows --image <Win11_ARM64.iso>"
-                : "brew install qemu && faber vm setup windows --image <Win11_ARM64.iso>"
+                ? "faber vm setup windows"
+                : "brew install qemu && faber vm setup windows"
         )
     }
 
@@ -995,6 +1064,7 @@ public struct LocalVMManager: Sendable {
                 }()
                 let provisioned = diskExists && (cfg.isoPath != nil || diskHasGuestData(at: cfg.diskImagePath))
                 let state = running ? "running" : (provisioned ? "stopped" : "not-provisioned")
+                let isoSummary = cfg.isoPath.map { ", iso=\(URL(fileURLWithPath: $0).lastPathComponent)" } ?? ""
                 items.append(LocalVMInfo(
                     platform: .windows,
                     vmName: cfg.vmName,
@@ -1002,14 +1072,28 @@ public struct LocalVMManager: Sendable {
                     hypervisorInstalled: qemuAvailable && hvAvailable,
                     provisioned: provisioned,
                     state: state,
-                    details: "QEMU disk=\(cfg.diskImagePath), sshPort=\(cfg.sshPort)",
+                    details: "QEMU disk=\(cfg.diskImagePath), sshPort=\(cfg.sshPort)\(isoSummary)",
                     nextStep: running ? nil : (provisioned
                         ? "faber vm start windows --name \(cfg.vmName)"
-                        : "faber vm setup windows --image <Win11_ARM64.iso>")
+                        : "faber vm setup windows")
                 ))
             }
         }
         return items
+    }
+
+    private func findCachedWindowsISO(in windowsDirectory: URL) -> String? {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: windowsDirectory,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        return files
+            .filter { $0.pathExtension.lowercased() == "iso" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .first?.path
     }
 
     private func diskHasGuestData(at path: String) -> Bool {

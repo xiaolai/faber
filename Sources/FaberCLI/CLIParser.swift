@@ -2910,6 +2910,8 @@ enum CLIParser {
             var cpus: Int?
             var memoryGiB: Int?
             var diskGiB: Int?
+            var resolveOnly = false
+            var noFetch = false
             var json = false
             var i = 0
             while i < rest.count {
@@ -2918,6 +2920,12 @@ enum CLIParser {
                     return .help(subcommand: "vm")
                 } else if arg == "--json" {
                     json = true
+                    i += 1
+                } else if arg == "--resolve-only" || arg == "--dry-run" {
+                    resolveOnly = true
+                    i += 1
+                } else if arg == "--no-fetch" {
+                    noFetch = true
                     i += 1
                 } else if let (flag, inlineValue) = splitFlag(arg) {
                     switch flag {
@@ -2959,7 +2967,17 @@ enum CLIParser {
             guard let resolvedPlatform = platform else {
                 throw CLIError.usage("Missing required <macos|linux|windows> argument for 'vm setup'.")
             }
-            return .vm(.setup(platform: resolvedPlatform, name: name, image: image, cpus: cpus, memoryGiB: memoryGiB, diskGiB: diskGiB, json: json))
+            return .vm(.setup(
+                platform: resolvedPlatform,
+                name: name,
+                image: image,
+                cpus: cpus,
+                memoryGiB: memoryGiB,
+                diskGiB: diskGiB,
+                resolveOnly: resolveOnly,
+                noFetch: noFetch,
+                json: json
+            ))
 
         case "start":
             var platform: LivePlatform?
@@ -3455,12 +3473,13 @@ enum CLIParser {
             Usage:
               faber vm status [--json]
               faber vm list [--json]
-              faber vm setup <macos|linux|windows> [--name <vm>] [--image <oci-or-iso>] [--cpus <n>] [--memory-gib <n>] [--disk-gib <n>] [--json]
+              faber vm setup <macos|linux|windows> [--name <vm>] [--image|--iso <oci-or-iso>] [--cpus <n>] [--memory-gib <n>] [--disk-gib <n>] [--resolve-only|--dry-run] [--no-fetch] [--json]
               faber vm start <macos|linux|windows> [--name <vm>] [--json]
               faber vm stop <macos|linux|windows> [--name <vm>] [--json]
 
             Manages local-first isolated VMs on the current Mac (Tart/VZ for macOS,
-            Lima/VZ for Linux, QEMU+HVF/UTM for Windows 11 ARM64).
+            Lima/VZ for Linux, QEMU+HVF/UTM for Windows 11 ARM64 with official
+            Microsoft Windows 11 ARM64 ISO auto-fetch).
             """
         case "live":
             return """

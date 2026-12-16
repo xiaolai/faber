@@ -13,6 +13,8 @@ enum VMSubcommand: Equatable, Sendable {
         cpus: Int?,
         memoryGiB: Int?,
         diskGiB: Int?,
+        resolveOnly: Bool,
+        noFetch: Bool,
         json: Bool
     )
     case start(platform: LivePlatform, name: String?, json: Bool)
@@ -56,19 +58,28 @@ enum VMCommands {
             }
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
-        case .setup(let platform, let name, let image, let cpus, let memoryGiB, let diskGiB, let json):
+        case .setup(let platform, let name, let image, let cpus, let memoryGiB, let diskGiB, let resolveOnly, let noFetch, let json):
             let receipt = try vmManager.setup(
                 platform: platform,
                 name: name,
                 image: image,
                 cpus: cpus ?? 4,
                 memoryGiB: memoryGiB ?? (platform == .linux ? 4 : 8),
-                diskGiB: diskGiB ?? 64
+                diskGiB: diskGiB ?? 64,
+                resolveOnly: resolveOnly,
+                fetchISO: platform == .windows && image == nil && !noFetch && !resolveOnly
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }
             var lines = ["\(receipt.detail) (backend=\(receipt.backend), state=\(receipt.state))"]
+            if let iso = receipt.isoResolution {
+                lines.append("  iso: \(iso.fileName)")
+                lines.append("  url: \(iso.downloadURL)")
+                if let length = iso.contentLength {
+                    lines.append(String(format: "  size: %.2f GiB (%lld bytes)", Double(length) / 1_073_741_824.0, length))
+                }
+            }
             for step in receipt.nextSteps {
                 lines.append("  next: \(step)")
             }

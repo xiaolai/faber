@@ -25,10 +25,13 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         let prober = ToolProber(executor: executor)
         let hostLabel = normalizedHostLabel(host)
         let hdcProbe = prober.probeTool("hdc", versionArgs: ["-v"], host: host)
-        let emulatorProbe = probeHarmonyEmulator(prober: prober, host: host)
+        let emuInfo = inspectHarmonyEmulator(prober: prober, host: host)
+        let emulatorProbe = emuInfo.toolProbe
 
         let hdcTargets = hdcProbe.available ? discoverHDCTargets(host: host) : []
-        let emulators = emulatorProbe.available ? discoverEmulators(host: host) : []
+        let emulators = (emulatorProbe.available && emuInfo.supportsHeadlessCLI)
+            ? discoverEmulators(host: host)
+            : discoverDeployedHVDs(host: host)
         var devices: [String] = hdcTargets
         devices.append(contentsOf: emulators.map { "emulator:\($0)" })
 
@@ -36,22 +39,31 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             if !hdcProbe.available && !emulatorProbe.available {
                 return "Install Huawei DevEco Studio SDK (`hdc` and `Emulator`) or delegate via --host <remote-host>."
             }
-            if hdcTargets.isEmpty && emulators.isEmpty {
+            if !hdcTargets.isEmpty {
+                if hdcProbe.available && emulatorProbe.available && emuInfo.supportsHeadlessCLI {
+                    return "DevEco Studio headless Emulator + HDC ready (targets: \(hdcTargets.joined(separator: ", ")))."
+                }
+                return "HDC ready for connected HarmonyOS NEXT targets (\(hdcTargets.joined(separator: ", ")))."
+            }
+            if emulatorProbe.available && !emuInfo.supportsHeadlessCLI {
+                let verLabel = emuInfo.sdkPackageVersion ?? "pre-6.1"
+                let imageNote = emuInfo.installedSystemImages.isEmpty
+                    ? ""
+                    : " Installed system image(s): \(emuInfo.installedSystemImages.joined(separator: ", "))."
+                return "DevEco Studio Emulator \(verLabel) is GUI-only (lacks headless `-start -headLess true` / `-list` CLI added in DevEco Studio 6.1+, and DevEco 5.0.3 does not support HarmonyOS 5.0.5 API 17 standalone launch).\(imageNote) Upgrade DevEco Studio to 5.0.5+/6.1+ (or boot a device/emulator connected to `hdc list targets`, or delegate via `--host <remote-host>`)."
+            }
+            if emulators.isEmpty {
                 return "HDC installed, but no HarmonyOS target or DevEco Emulator connected ('hdc list targets' returned [Empty])."
             }
-            if hdcTargets.isEmpty && !emulators.isEmpty {
-                return "DevEco Emulator available (\(emulators.joined(separator: ", "))); no HarmonyOS target currently booted ('hdc list targets' empty)."
-            }
-            if hdcProbe.available && emulatorProbe.available {
-                return "DevEco Studio headless Emulator + HDC ready (targets: \(hdcTargets.joined(separator: ", ")))."
-            }
-            return "HDC ready for connected HarmonyOS NEXT targets (\(hdcTargets.joined(separator: ", ")))."
+            return "DevEco Emulator available (\(emulators.joined(separator: ", "))); no HarmonyOS target currently booted ('hdc list targets' empty)."
         }()
+
+        let available = !hdcTargets.isEmpty || (emuInfo.supportsHeadlessCLI && !emulators.isEmpty)
 
         return LiveCapabilityStatus(
             platform: .harmony,
             tier: platform.tier,
-            available: !hdcTargets.isEmpty || !emulators.isEmpty,
+            available: available,
             implemented: true,
             host: hostLabel,
             tools: [hdcProbe, emulatorProbe],
@@ -68,12 +80,25 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
 
         let prober = ToolProber(executor: executor)
         let hdcProbe = prober.probeTool("hdc", versionArgs: ["-v"], host: host)
-        let emulatorProbe = probeHarmonyEmulator(prober: prober, host: host)
+        let emuInfo = inspectHarmonyEmulator(prober: prober, host: host)
+        let emulatorProbe = emuInfo.toolProbe
         let hdcTargets = hdcProbe.available ? discoverHDCTargets(host: host) : []
 
         if let requestedDevice {
             let isConnectedTarget = hdcTargets.contains(requestedDevice)
-            if !isConnectedTarget && emulatorProbe.available {
+            if isConnectedTarget {
+                return LiveSession(
+                    sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
+                    platform: .harmony,
+                    device: requestedDevice,
+                    posture: posture,
+                    host: hostLabel,
+                    status: "running",
+                    startedAt: ISO8601DateFormatter().string(from: Date()),
+                    metadata: ["target": requestedDevice]
+                )
+            }
+            if emulatorProbe.available && emuInfo.supportsHeadlessCLI {
                 let startSpec = try buildStartEmulatorCommand(emulatorName: requestedDevice, host: host)
                 try executor.executeChecked(startSpec)
                 return LiveSession(
@@ -92,18 +117,6 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
                     ]
                 )
             }
-            if isConnectedTarget {
-                return LiveSession(
-                    sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
-                    platform: .harmony,
-                    device: requestedDevice,
-                    posture: posture,
-                    host: hostLabel,
-                    status: "running",
-                    startedAt: ISO8601DateFormatter().string(from: Date()),
-                    metadata: ["target": requestedDevice]
-                )
-            }
         } else if let connected = hdcTargets.first {
             return LiveSession(
                 sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
@@ -115,6 +128,10 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
                 startedAt: ISO8601DateFormatter().string(from: Date()),
                 metadata: ["target": connected]
             )
+        }
+
+        if emulatorProbe.available && !emuInfo.supportsHeadlessCLI {
+            throw guiOnlyEmulatorError(emuInfo: emuInfo, hostLabel: hostLabel)
         }
 
         guard emulatorProbe.available else {
@@ -319,9 +336,13 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         var target = requestedTarget
 
         if activeTargets.isEmpty {
-            let emulatorProbe = probeHarmonyEmulator(prober: prober, host: host)
-            let emulators = emulatorProbe.available ? discoverEmulators(host: host) : []
-            if emulatorProbe.available,
+            let emuInfo = inspectHarmonyEmulator(prober: prober, host: host)
+            let emulatorProbe = emuInfo.toolProbe
+            if emulatorProbe.available && !emuInfo.supportsHeadlessCLI {
+                throw guiOnlyEmulatorError(emuInfo: emuInfo, hostLabel: host ?? "local")
+            }
+            let emulators = (emulatorProbe.available && emuInfo.supportsHeadlessCLI) ? discoverEmulators(host: host) : []
+            if emulatorProbe.available && emuInfo.supportsHeadlessCLI,
                let candidateEmulator = session?.metadata["emulatorName"] ?? requestedTarget ?? emulators.first,
                !candidateEmulator.isEmpty {
                 let startSpec = try buildStartEmulatorCommand(emulatorName: candidateEmulator, host: host)
@@ -590,6 +611,149 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     }
 
     // MARK: - Private Helpers
+
+    /// Parses `sdk-pkg.json` alongside Huawei DevEco Studio's `Emulator` binary to extract its version.
+    public static func parseEmulatorSDKPackageVersion(_ data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pkgData = root["data"] as? [String: Any],
+              let version = pkgData["version"] as? String
+        else {
+            return nil
+        }
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Returns `true` if the probed `Emulator` binary supports DevEco Studio 6.1+ headless CLI flags
+    /// (`-list`, `-start <name> -headLess true -streamOutput true`). Pre-6.1 binaries (e.g. 5.0.3.405)
+    /// reject `-version`/`-list`/`-start` with `Unknown option` and only offer a GUI Cocoa window.
+    public static func isHeadlessCLISupported(versionOutput: String?, sdkPackageVersion: String?) -> Bool {
+        if let versionOutput, versionOutput.localizedCaseInsensitiveContains("unknown option") {
+            return false
+        }
+        if let sdkPackageVersion {
+            let parts = sdkPackageVersion.split(separator: ".").compactMap { Int($0) }
+            if let major = parts.first {
+                let minor = parts.count > 1 ? parts[1] : 0
+                if major < 6 || (major == 6 && minor < 1) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private struct HarmonyEmulatorInspection {
+        let toolProbe: LiveToolProbe
+        let supportsHeadlessCLI: Bool
+        let sdkPackageVersion: String?
+        let installedSystemImages: [String]
+    }
+
+    private func guiOnlyEmulatorError(emuInfo: HarmonyEmulatorInspection, hostLabel: String) -> LiveRuntimeError {
+        let ver = emuInfo.sdkPackageVersion ?? "pre-6.1"
+        let imgDetail = emuInfo.installedSystemImages.isEmpty
+            ? ""
+            : " Installed system image(s): \(emuInfo.installedSystemImages.joined(separator: ", "))."
+        return LiveRuntimeError.invalidInput(
+            "Refusing to launch GUI-only DevEco Studio Emulator \(ver) on '\(hostLabel)' (no headless `-start -headLess true` support; 'hdc list targets' returned [Empty]).\(imgDetail) Upgrade DevEco Studio to 5.0.5+/6.1+ for API 17 headless CLI, boot an emulator/device connected via `hdc`, or configure a remote `--host`."
+        )
+    }
+
+    private func inspectHarmonyEmulator(prober: ToolProber, host: String?) -> HarmonyEmulatorInspection {
+        let baseProbe = probeHarmonyEmulator(prober: prober, host: host)
+        guard baseProbe.available else {
+            return HarmonyEmulatorInspection(
+                toolProbe: baseProbe,
+                supportsHeadlessCLI: false,
+                sdkPackageVersion: nil,
+                installedSystemImages: []
+            )
+        }
+
+        var sdkVersion: String?
+        var images: [String] = []
+        if host == nil, let rawPath = baseProbe.path {
+            let resolvedURL = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath()
+            let sdkPkgURL = resolvedURL.deletingLastPathComponent().appendingPathComponent("sdk-pkg.json")
+            if let data = try? Data(contentsOf: sdkPkgURL) {
+                sdkVersion = Self.parseEmulatorSDKPackageVersion(data)
+            }
+            images = discoverLocalHarmonySystemImages()
+        }
+
+        let headlessOK = Self.isHeadlessCLISupported(
+            versionOutput: baseProbe.version,
+            sdkPackageVersion: sdkVersion
+        )
+
+        let displayVersion: String? = {
+            if !headlessOK {
+                let ver = sdkVersion ?? "pre-6.1"
+                return "\(ver) (GUI-only; headless CLI requires DevEco Studio 6.1+)"
+            }
+            return sdkVersion ?? baseProbe.version
+        }()
+
+        let enrichedProbe = LiveToolProbe(
+            tool: baseProbe.tool,
+            available: baseProbe.available,
+            path: baseProbe.path,
+            version: displayVersion
+        )
+        return HarmonyEmulatorInspection(
+            toolProbe: enrichedProbe,
+            supportsHeadlessCLI: headlessOK,
+            sdkPackageVersion: sdkVersion,
+            installedSystemImages: images
+        )
+    }
+
+    private func discoverLocalHarmonySystemImages() -> [String] {
+        let fm = FileManager.default
+        let root = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Huawei/Sdk/system-image", isDirectory: true)
+        guard let versions = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        var found: [String] = []
+        for verDir in versions.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let targets = try? fm.contentsOfDirectory(at: verDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+                continue
+            }
+            for targetDir in targets.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let infoURL = targetDir.appendingPathComponent("info.json")
+                if let data = try? Data(contentsOf: infoURL),
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let api = obj["apiVersion"] as? String {
+                    found.append("\(verDir.lastPathComponent)/\(targetDir.lastPathComponent) (API \(api))")
+                } else {
+                    found.append("\(verDir.lastPathComponent)/\(targetDir.lastPathComponent)")
+                }
+            }
+        }
+        return found
+    }
+
+    private func discoverDeployedHVDs(host: String?) -> [String] {
+        guard host == nil else { return [] }
+        let fm = FileManager.default
+        let deployedRoot: URL = {
+            if let env = ProcessInfo.processInfo.environment["HarmonyOS_HVD_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !env.isEmpty {
+                return URL(fileURLWithPath: env, isDirectory: true)
+            }
+            return fm.homeDirectoryForCurrentUser
+                .appendingPathComponent(".Huawei/HarmonyOSEmulator/deployed", isDirectory: true)
+        }()
+        guard let entries = try? fm.contentsOfDirectory(at: deployedRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        return entries
+            .filter { fm.fileExists(atPath: $0.appendingPathComponent("config.ini").path) }
+            .map(\.lastPathComponent)
+            .sorted()
+    }
 
     /// Probes for Huawei DevEco Studio's `Emulator` binary while rejecting macOS APFS case-insensitive
     /// collisions with Android SDK's lowercase `emulator` binary.
