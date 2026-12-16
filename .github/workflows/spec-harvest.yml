@@ -1,0 +1,40 @@
+name: Monthly Spec Drift Harvest
+
+on:
+  schedule:
+    # Monthly on the 1st at 02:30 UTC (before the 04:00 cutoff).
+    - cron: "30 2 1 * *"
+  workflow_dispatch:
+
+jobs:
+  spec-harvest-check:
+    name: Read-Only SDK Spec Drift Check
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run read-only spec harvest dry-run (--check)
+        id: harvest
+        run: |
+          set +e
+          python3 conformance/harvest.py --check --stacks-dir stacks --json > harvest-check-report.json
+          rc=$?
+          echo "exit_code=${rc}" >> "$GITHUB_OUTPUT"
+          cat harvest-check-report.json
+          if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 2 ]; then
+            exit "${rc}"
+          fi
+
+      - name: Upload proposed spec diff report
+        uses: actions/upload-artifact@v4
+        with:
+          name: faber-spec-harvest-report
+          path: harvest-check-report.json
+          retention-days: 30

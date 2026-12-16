@@ -5,7 +5,7 @@ import FaberSpecRegistry
 import FaberUICompiler
 
 enum CLIConstants {
-    static let version = "0.2.1"
+    static let version = "0.3.0"
     static let toolName = "faber"
 }
 
@@ -1988,12 +1988,14 @@ enum CLIParser {
             Live OS & Route Engine (v3) Commands:
               faber routes init | list | validate --repo <path> [--json]
               faber live status [--host <ssh>] [--json]
+              faber live runners [--json]
               faber live start | stop --platform <p> [--device <id>] [--posture <state>] [--host <ssh>] [--json]
               faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--json]
               faber live tap | type | posture --platform <p> ... [--json]
               faber live capture <route-id|all> --repo <path> --platforms <csv> --out <dir> [--json]
               faber live snapshot --platform <p> --out <png> [--device <id>] [--wayland-display <name>] [--json]
               faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--json]
+              faber live diff <before> <after> [--out <contact-sheet.png>] [--threshold <float>] [--json]
 
             Global Options:
               -h, --help                Show help for faber or a subcommand

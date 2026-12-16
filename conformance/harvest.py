@@ -360,6 +360,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--mdn-bcd", type=Path, action="append", default=[], help="Path to @mdn/browser-compat-data JSON")
     parser.add_argument("--out", type=Path, default=None, help="Optional path to write proposed diff JSON report")
     parser.add_argument("--json", action="store_true", help="Print JSON report to stdout")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Dry-run drift check: never writes files; exits 0 if 0 proposals, 2 if spec drift proposals exist.",
+    )
     args = parser.parse_args(argv)
 
     report = harvest_specs(
@@ -370,6 +375,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         maven_paths=args.maven,
         mdn_bcd_paths=args.mdn_bcd,
     )
+
+    if args.check:
+        report["mode"] = "CHECK_DRY_RUN"
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            status = "DRIFT_DETECTED" if report["proposalCount"] > 0 else "CLEAN"
+            print(
+                f"Faber Harvest Check [{status}]: "
+                f"{len(report['pinsChecked'])} stack pins checked, "
+                f"{report['proposalCount']} proposals (dry-run, 0 files written)"
+            )
+        return 2 if report["proposalCount"] > 0 else 0
 
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)

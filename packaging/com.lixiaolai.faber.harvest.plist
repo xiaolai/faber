@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.lixiaolai.faber.harvest</string>
+
+    <!--
+      Template LaunchAgent for monthly read-only SDK spec drift checks.
+      Scheduled on the 1st of every month at 02:30 local time (before the 04:00 AM cutoff).
+      Replace __FABER_REPO_ROOT__ and __FABER_LOG_DIR__ before loading with `launchctl load`.
+    -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>__FABER_REPO_ROOT__/conformance/harvest.py</string>
+        <string>--check</string>
+        <string>--stacks-dir</string>
+        <string>__FABER_REPO_ROOT__/stacks</string>
+        <string>--json</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__FABER_REPO_ROOT__</string>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Day</key>
+        <integer>1</integer>
+        <key>Hour</key>
+        <integer>2</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__FABER_LOG_DIR__/faber-harvest.log</string>
+    <key>StandardErrorPath</key>
+    <string>__FABER_LOG_DIR__/faber-harvest.err.log</string>
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>

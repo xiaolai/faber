@@ -12,6 +12,7 @@ public enum AppleIconPlatform: String, Codable, CaseIterable, Sendable, Hashable
 /// Errors thrown during Apple `.icon`, `Assets.car`, `ictool`, `.icns`, and `.appiconset` compilation.
 public enum AppleIconCompilerError: Error, Equatable, LocalizedError, Sendable {
     case processFailed(tool: String, exitCode: Int32, stderr: String)
+    case unavailableInAppSandbox(tool: String)
     case missingOutput(path: String)
     case emptyOutput(path: String)
     case invalidICNSHeader(path: String)
@@ -22,6 +23,8 @@ public enum AppleIconCompilerError: Error, Equatable, LocalizedError, Sendable {
         case .processFailed(let tool, let exitCode, let stderr):
             let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             return "\(tool) exited with status \(exitCode)\(detail.isEmpty ? "" : ": \(detail)")."
+        case .unavailableInAppSandbox(let tool):
+            return "\(tool) is unavailable in Mac App Store sandboxed builds; use pure-CoreGraphics .icon/.appiconset/.icns export."
         case .missingOutput(let path):
             return "Expected compiler output was not created at '\(path)'."
         case .emptyOutput(let path):
@@ -126,6 +129,7 @@ public enum AppleIconCompiler {
     }
 
     /// Compiles an `.icon` bundle into `Assets.car` via `xcrun actool` and verifies `Assets.car` is non-empty.
+    /// Under `#if FABER_APP_STORE`, subprocess invocation is disabled and `.unavailableInAppSandbox` is thrown.
     @discardableResult
     public static func compileAssetsCar(
         iconBundleURL: URL,
@@ -133,6 +137,10 @@ public enum AppleIconCompiler {
         appIconName: String = "AppIcon",
         minimumDeploymentTarget: String = "26.0"
     ) throws -> AssetsCarCompileResult {
+        #if FABER_APP_STORE
+        _ = (iconBundleURL, outputDir, appIconName, minimumDeploymentTarget)
+        throw AppleIconCompilerError.unavailableInAppSandbox(tool: "xcrun actool")
+        #else
         let fm = FileManager.default
         try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
@@ -158,10 +166,16 @@ public enum AppleIconCompiler {
             stdout: output.stdout,
             stderr: output.stderr
         )
+        #endif
     }
 
     /// Locates Apple's `ictool` executable if installed on this Mac.
+    /// Always returns `nil` under `#if FABER_APP_STORE` so sandboxed builds never spawn external CLI tools.
     public static func findIctool(explicitPath: String? = nil) -> URL? {
+        #if FABER_APP_STORE
+        _ = explicitPath
+        return nil
+        #else
         let fm = FileManager.default
         if let explicitPath {
             return fm.isExecutableFile(atPath: explicitPath) ? URL(fileURLWithPath: explicitPath) : nil
@@ -170,10 +184,11 @@ public enum AppleIconCompiler {
             return URL(fileURLWithPath: path)
         }
         return nil
+        #endif
     }
 
     /// Invokes Apple's `Icon Composer.app/.../ictool` to render an authentic OS Liquid Glass preview PNG.
-    /// Gracefully falls back to `IconCompositor.renderMacOSDockComposite` if `ictool` is absent.
+    /// Gracefully falls back to `IconCompositor.renderMacOSDockComposite` if `ictool` is absent or under `#if FABER_APP_STORE`.
     @discardableResult
     public static func renderWithIctool(
         iconBundleURL: URL,
@@ -192,6 +207,7 @@ public enum AppleIconCompiler {
 
         let rendition = ictoolRendition(for: appearance)
 
+        #if !FABER_APP_STORE
         if let ictoolURL = findIctool(explicitPath: ictoolPath) {
             var args = [
                 iconBundleURL.path,
@@ -219,8 +235,9 @@ public enum AppleIconCompiler {
                 fileSize: size
             )
         }
+        #endif
 
-        // Graceful fallback when Icon Composer.app / ictool is not installed.
+        // Pure-CoreGraphics fallback when Icon Composer.app / ictool is absent or running inside App Sandbox.
         let bundle = try AppleIconBundleCodec.read(from: iconBundleURL)
         let targetPixels = max(1, max(width, height) * max(1, scale))
         let fallbackProject = reconstructProject(from: bundle, canvasSize: targetPixels)
@@ -242,8 +259,8 @@ public enum AppleIconCompiler {
         )
     }
 
-    /// Builds a legacy macOS `.iconset` (16..1024 + `@2x`) using the calibrated `824×824`-in-`1024×1024`
-    /// continuous squircle composite and compiles it into a `.icns` file via `iconutil -c icns`.
+    /// Builds a legacy macOS `.icns` file using the calibrated `824×824`-in-`1024×1024` continuous squircle composite.
+    /// Uses `iconutil -c icns` in direct builds and pure-CoreGraphics PNG-chunk `.icns` encoding under `#if FABER_APP_STORE`.
     @discardableResult
     public static func exportLegacyMacICNS(
         project: IconProject,
@@ -259,6 +276,12 @@ public enum AppleIconCompiler {
             canvasSize: IconCompositor.canonicalCanvasSize
         )
 
+        try fm.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        #if FABER_APP_STORE
+        let icnsData = try encodePureCGICNS(master: master)
+        try icnsData.write(to: outputURL, options: .atomic)
+        #else
         let tempRoot = fm.temporaryDirectory.appendingPathComponent("faber-icns-\(UUID().uuidString)", isDirectory: true)
         let iconsetURL = tempRoot.appendingPathComponent("AppIcon.iconset", isDirectory: true)
         try fm.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
@@ -294,12 +317,12 @@ public enum AppleIconCompiler {
             try pngBytes.write(to: fileURL, options: .atomic)
         }
 
-        try fm.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         _ = try runProcess(
             executablePath: "/usr/bin/iconutil",
             arguments: ["-c", "icns", iconsetURL.path, "-o", outputURL.path],
             toolName: "iconutil"
         )
+        #endif
 
         _ = try verifyNonEmptyFile(at: outputURL)
         let header = try Data(contentsOf: outputURL, options: .mappedIfSafe).prefix(4)
@@ -307,6 +330,51 @@ public enum AppleIconCompiler {
             throw AppleIconCompilerError.invalidICNSHeader(path: outputURL.path)
         }
         return outputURL
+    }
+
+    /// Encodes a standard macOS `.icns` container using pure CoreGraphics PNG chunks (zero subprocesses).
+    public static func encodePureCGICNS(master: CGImage) throws -> Data {
+        let chunks: [(osType: String, pixels: Int)] = [
+            ("icp4", 16),
+            ("icp5", 32),
+            ("ic11", 32),
+            ("ic12", 64),
+            ("ic07", 128),
+            ("ic13", 256),
+            ("ic08", 256),
+            ("ic14", 512),
+            ("ic09", 512),
+            ("ic10", 1024),
+        ]
+
+        var cachedPNGs: [Int: Data] = [:]
+        var body = Data()
+
+        for chunk in chunks {
+            let pngBytes: Data
+            if let existing = cachedPNGs[chunk.pixels] {
+                pngBytes = existing
+            } else {
+                let resized = (chunk.pixels == master.width && chunk.pixels == master.height)
+                    ? master
+                    : try IconCompositor.resize(master, to: chunk.pixels, opaque: false)
+                let encoded = try LayerNormalizer.pngData(from: resized)
+                cachedPNGs[chunk.pixels] = encoded
+                pngBytes = encoded
+            }
+
+            let entryLength = UInt32(8 + pngBytes.count).bigEndian
+            body.append(contentsOf: chunk.osType.utf8)
+            withUnsafeBytes(of: entryLength) { body.append(contentsOf: $0) }
+            body.append(pngBytes)
+        }
+
+        var container = Data()
+        let totalLength = UInt32(8 + body.count).bigEndian
+        container.append(contentsOf: "icns".utf8)
+        withUnsafeBytes(of: totalLength) { container.append(contentsOf: $0) }
+        container.append(body)
+        return container
     }
 
     /// Emits an `AppIcon.appiconset` directory (`Contents.json` + PNGs) for the requested Apple platforms.
@@ -586,6 +654,7 @@ public enum AppleIconCompiler {
         AppleIconBundleCodec.reconstructProject(from: bundle, name: "FallbackIcon", canvasSize: canvasSize)
     }
 
+    #if !FABER_APP_STORE
     private struct ProcessOutput {
         let stdout: String
         let stderr: String
@@ -642,6 +711,7 @@ public enum AppleIconCompiler {
         }
         return ProcessOutput(stdout: stdout, stderr: stderr)
     }
+    #endif
 
     private static func verifyNonEmptyFile(at url: URL) throws -> Int {
         let fm = FileManager.default

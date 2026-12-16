@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  swift-and-conformance:
+    name: Swift Test, App Store Sandbox Build & Conformance Tests
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Swift & Xcode toolchain
+        run: |
+          swift --version
+          xcodebuild -version || true
+
+      - name: Run Swift test suite
+        run: swift test
+
+      - name: Verify sandboxed Mac App Store build (-DFABER_APP_STORE)
+        run: swift build -Xswiftc -DFABER_APP_STORE
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pytest
+
+      - name: Run conformance test suite
+        run: pytest conformance/tests -q

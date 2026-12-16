@@ -25,6 +25,14 @@ public struct SystemToolchainRunner: ToolchainCommandRunner {
     public init() {}
 
     public func run(executablePath: String, arguments: [String]) -> ToolchainCommandOutput {
+        #if FABER_APP_STORE
+        _ = (executablePath, arguments)
+        return ToolchainCommandOutput(
+            exitCode: 126,
+            stdout: "",
+            stderr: "Subprocess toolchain probing is disabled in Mac App Store sandboxed builds."
+        )
+        #else
         guard FileManager.default.isExecutableFile(atPath: executablePath) else {
             return ToolchainCommandOutput(
                 exitCode: 127,
@@ -56,6 +64,7 @@ public struct SystemToolchainRunner: ToolchainCommandRunner {
                 stderr: error.localizedDescription
             )
         }
+        #endif
     }
 }
 

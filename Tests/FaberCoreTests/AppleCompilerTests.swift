@@ -473,4 +473,134 @@ struct AppleCompilerTests {
         }
         return darkCount
     }
+
+    @Test("Pure-CoreGraphics ICNS encoder emits valid 'icns' header and all 10 PNG chunks without iconutil")
+    func pureCGICNSEncoderProducesValidContainer() throws {
+        let (project, assets) = try makeSampleProject()
+
+        let master = try IconCompositor.renderMacOSDockComposite(
+            project: project,
+            assets: assets,
+            appearance: .defaultLight,
+            canvasSize: IconCompositor.canonicalCanvasSize
+        )
+        let data = try AppleIconCompiler.encodePureCGICNS(master: master)
+
+        #expect(data.count > 8)
+        #expect(data.prefix(4) == Data("icns".utf8))
+        let declaredLength = data.subdata(in: 4..<8).withUnsafeBytes {
+            UInt32(bigEndian: $0.load(as: UInt32.self))
+        }
+        #expect(Int(declaredLength) == data.count)
+
+        var offset = 8
+        var foundTypes: [String] = []
+        let pngMagic = Data([0x89, 0x50, 0x4E, 0x47])
+        while offset + 8 <= data.count {
+            let osType = String(decoding: data.subdata(in: offset..<(offset + 4)), as: UTF8.self)
+            let chunkLen = Int(data.subdata(in: (offset + 4)..<(offset + 8)).withUnsafeBytes {
+                UInt32(bigEndian: $0.load(as: UInt32.self))
+            })
+            #expect(chunkLen > 8)
+            #expect(offset + chunkLen <= data.count)
+            let payloadPrefix = data.subdata(in: (offset + 8)..<(offset + 12))
+            #expect(payloadPrefix == pngMagic, "Chunk \(osType) must contain a valid PNG payload")
+            foundTypes.append(osType)
+            offset += chunkLen
+        }
+        #expect(offset == data.count)
+        #expect(foundTypes == ["icp4", "icp5", "ic11", "ic12", "ic07", "ic13", "ic08", "ic14", "ic09", "ic10"])
+    }
+
+    @Test("Static App Sandbox audit: zero unguarded Process() calls under #if FABER_APP_STORE")
+    func appStoreSandboxAuditHasZeroUnguardedProcessSpawns() throws {
+        // Locate repository Sources/ relative to this test file.
+        let thisFileURL = URL(fileURLWithPath: #filePath)
+        let repoRoot = thisFileURL
+            .deletingLastPathComponent() // FaberCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // repo root
+        let sourcesDir = repoRoot.appendingPathComponent("Sources", isDirectory: true)
+
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: sourcesDir, includingPropertiesForKeys: nil) else {
+            Issue.record("Unable to enumerate Sources/ at \(sourcesDir.path)")
+            return
+        }
+
+        enum ConditionalBranch {
+            case appStoreOnly      // #if FABER_APP_STORE (active in App Store)
+            case nonAppStoreOnly   // #if !FABER_APP_STORE (excluded in App Store)
+            case other             // unrelated #if
+        }
+
+        var violations: [String] = []
+        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+            let content = try String(contentsOf: fileURL, encoding: .utf8)
+            let lines = content.components(separatedBy: .newlines)
+            var stack: [ConditionalBranch] = []
+
+            for (idx, rawLine) in lines.enumerated() {
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                if line.hasPrefix("#if ") {
+                    let expr = line.dropFirst(4).trimmingCharacters(in: .whitespaces)
+                    if expr.contains("!FABER_APP_STORE") {
+                        stack.append(.nonAppStoreOnly)
+                    } else if expr.contains("FABER_APP_STORE") {
+                        stack.append(.appStoreOnly)
+                    } else {
+                        stack.append(.other)
+                    }
+                    continue
+                } else if line.hasPrefix("#elseif ") {
+                    if !stack.isEmpty {
+                        let expr = line.dropFirst(8).trimmingCharacters(in: .whitespaces)
+                        if expr.contains("!FABER_APP_STORE") {
+                            stack[stack.count - 1] = .nonAppStoreOnly
+                        } else if expr.contains("FABER_APP_STORE") {
+                            stack[stack.count - 1] = .appStoreOnly
+                        } else {
+                            stack[stack.count - 1] = .other
+                        }
+                    }
+                    continue
+                } else if line == "#else" || line.hasPrefix("#else ") {
+                    if let last = stack.last {
+                        switch last {
+                        case .appStoreOnly:
+                            stack[stack.count - 1] = .nonAppStoreOnly
+                        case .nonAppStoreOnly:
+                            stack[stack.count - 1] = .appStoreOnly
+                        case .other:
+                            break
+                        }
+                    }
+                    continue
+                } else if line == "#endif" || line.hasPrefix("#endif ") {
+                    if !stack.isEmpty {
+                        stack.removeLast()
+                    }
+                    continue
+                }
+
+                // Skip comments
+                if line.hasPrefix("//") || line.hasPrefix("///") {
+                    continue
+                }
+
+                if line.contains("Process()") {
+                    let excludedInAppStore = stack.contains(.nonAppStoreOnly)
+                    if !excludedInAppStore {
+                        let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                        violations.append("\(relPath):\(idx + 1): \(line)")
+                    }
+                }
+            }
+        }
+
+        #expect(
+            violations.isEmpty,
+            "Found unguarded Process() calls compiled under FABER_APP_STORE:\n\(violations.joined(separator: "\n"))"
+        )
+    }
 }

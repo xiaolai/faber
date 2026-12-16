@@ -3,14 +3,26 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-APP_STORE_ONLY=0
+
+APP_STORE_MODE=0
 INSTALL_DIR="${HOME}/Applications"
 CLI_INSTALL_DIR="${HOME}/.local/bin"
+INSTALL_CLI=1
+SIGN_IDENTITY="-"
+NOTARIZE_PROFILE=""
+DMG_OUTPUT=""
+APP_VERSION="0.3.0"
+APP_BUILD="4"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --app-store)
-            APP_STORE_ONLY=1
+            APP_STORE_MODE=1
+            INSTALL_CLI=0
+            shift
+            ;;
+        --no-cli)
+            INSTALL_CLI=0
             shift
             ;;
         --cli-dir)
@@ -21,14 +33,42 @@ while [[ $# -gt 0 ]]; do
             CLI_INSTALL_DIR="$2"
             shift 2
             ;;
+        --sign)
+            if [[ $# -lt 2 ]]; then
+                echo "ERROR: --sign requires a codesign identity argument." >&2
+                exit 1
+            fi
+            SIGN_IDENTITY="$2"
+            shift 2
+            ;;
+        --notarize)
+            if [[ $# -lt 2 ]]; then
+                echo "ERROR: --notarize requires a notarytool keychain profile name." >&2
+                exit 1
+            fi
+            NOTARIZE_PROFILE="$2"
+            shift 2
+            ;;
+        --dmg)
+            if [[ $# -lt 2 ]]; then
+                echo "ERROR: --dmg requires an output .dmg path." >&2
+                exit 1
+            fi
+            DMG_OUTPUT="$2"
+            shift 2
+            ;;
         --help|-h)
             cat <<'USAGE'
-Usage: scripts/build-app.sh [--app-store] [--cli-dir <dir>] [install_dir]
+Usage: scripts/build-app.sh [options] [install_dir]
 
 Options:
-  --app-store        Verify the sandboxed Mac App Store build (-DFABER_APP_STORE) and exit.
-  --cli-dir <dir>    Destination directory for the `faber` CLI binary (default: ~/.local/bin).
-  install_dir        Destination directory for Faber.app (default: ~/Applications).
+  --app-store                Build a sandbox-entitled Mac App Store Faber.app (-DFABER_APP_STORE).
+  --no-cli                   Skip installing the `faber` CLI binary to --cli-dir.
+  --cli-dir <dir>            Destination directory for the `faber` CLI binary (default: ~/.local/bin).
+  --sign <identity>          Codesign identity (default: "-" ad-hoc; Developer ID enables hardened runtime).
+  --notarize <profile>       Optional xcrun notarytool keychain profile (requires Developer ID --sign).
+  --dmg <path.dmg>           Create a compressed UDZO disk image containing Faber.app.
+  install_dir                Destination directory for Faber.app (default: ~/Applications).
 USAGE
             exit 0
             ;;
@@ -45,35 +85,50 @@ done
 
 cd "${REPO_ROOT}"
 
-if [[ "${APP_STORE_ONLY}" -eq 1 ]]; then
-    echo "==> Verifying sandboxed Mac App Store build (-DFABER_APP_STORE)..."
-    swift build -Xswiftc -DFABER_APP_STORE --product FaberApp
-    echo "OK: Verified Mac App Store build (Faber - an icon smith, Icon Studio only)"
-    exit 0
-fi
-
 APP_NAME="Faber.app"
 APP_BUNDLE="${INSTALL_DIR}/${APP_NAME}"
 CLI_TARGET="${CLI_INSTALL_DIR}/faber"
 SELF_ICON_PROJECT="${REPO_ROOT}/Assets/FaberSelfIcon/faber.json"
 
-echo "==> Building faber CLI and FaberApp (release)..."
-swift build -c release --product faber
-swift build -c release --product FaberApp
-
-BIN_DIR="$(swift build -c release --show-bin-path)"
-FABER_CLI="${BIN_DIR}/faber"
-EXECUTABLE="${BIN_DIR}/FaberApp"
-if [[ ! -x "${FABER_CLI}" ]]; then
-    echo "ERROR: Release CLI binary not found at ${FABER_CLI}" >&2
-    exit 1
+if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
+    ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberAppStore.entitlements"
+    DISPLAY_NAME="Faber - an icon smith"
+else
+    ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberDirect.entitlements"
+    DISPLAY_NAME="Faber"
 fi
-if [[ ! -x "${EXECUTABLE}" ]]; then
-    echo "ERROR: Release app binary not found at ${EXECUTABLE}" >&2
+
+if [[ ! -f "${ENTITLEMENTS_FILE}" ]]; then
+    echo "ERROR: Entitlements file not found at ${ENTITLEMENTS_FILE}" >&2
     exit 1
 fi
 if [[ ! -f "${SELF_ICON_PROJECT}" ]]; then
     echo "ERROR: Faber self-icon project not found at ${SELF_ICON_PROJECT}" >&2
+    exit 1
+fi
+
+echo "==> Building faber CLI (release, used for self-icon dogfooding)..."
+swift build -c release --product faber
+CLI_BIN_DIR="$(swift build -c release --show-bin-path)"
+FABER_CLI="${CLI_BIN_DIR}/faber"
+if [[ ! -x "${FABER_CLI}" ]]; then
+    echo "ERROR: Release CLI binary not found at ${FABER_CLI}" >&2
+    exit 1
+fi
+
+if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
+    echo "==> Building FaberApp (release, -DFABER_APP_STORE sandboxed)..."
+    swift build -c release -Xswiftc -DFABER_APP_STORE --product FaberApp
+    APP_BIN_DIR="$(swift build -c release -Xswiftc -DFABER_APP_STORE --show-bin-path)"
+else
+    echo "==> Building FaberApp (release, Direct Studio)..."
+    swift build -c release --product FaberApp
+    APP_BIN_DIR="${CLI_BIN_DIR}"
+fi
+
+EXECUTABLE="${APP_BIN_DIR}/FaberApp"
+if [[ ! -x "${EXECUTABLE}" ]]; then
+    echo "ERROR: Release app binary not found at ${EXECUTABLE}" >&2
     exit 1
 fi
 
@@ -114,11 +169,18 @@ cp "${EXECUTABLE}" "${STAGED_BUNDLE}/Contents/MacOS/FaberApp"
 chmod +x "${STAGED_BUNDLE}/Contents/MacOS/FaberApp"
 cp "${COMPILED_DIR}/Assets.car" "${STAGED_BUNDLE}/Contents/Resources/Assets.car"
 cp "${COMPILED_DIR}/AppIcon.icns" "${STAGED_BUNDLE}/Contents/Resources/AppIcon.icns"
-if [[ -d "${BIN_DIR}/Faber_FaberApp.bundle" ]]; then
-    cp -R "${BIN_DIR}/Faber_FaberApp.bundle" "${STAGED_BUNDLE}/Contents/Resources/"
+if [[ -d "${APP_BIN_DIR}/Faber_FaberApp.bundle" ]]; then
+    cp -R "${APP_BIN_DIR}/Faber_FaberApp.bundle" "${STAGED_BUNDLE}/Contents/Resources/"
 fi
 
-cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLIST'
+# Direct distribution bundles the headless CLI in Contents/Helpers/faber (for Homebrew Cask).
+if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
+    mkdir -p "${STAGED_BUNDLE}/Contents/Helpers"
+    cp "${FABER_CLI}" "${STAGED_BUNDLE}/Contents/Helpers/faber"
+    chmod +x "${STAGED_BUNDLE}/Contents/Helpers/faber"
+fi
+
+cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -126,7 +188,7 @@ cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLIST'
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Faber</string>
+    <string>${DISPLAY_NAME}</string>
     <key>CFBundleExecutable</key>
     <string>FaberApp</string>
     <key>CFBundleIconFile</key>
@@ -142,9 +204,11 @@ cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.1</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>${APP_BUILD}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>
@@ -155,8 +219,20 @@ cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "==> Ad-hoc signing and verifying staged bundle..."
-codesign --force --deep --sign - "${STAGED_BUNDLE}"
+CODESIGN_ARGS=(--force --deep --entitlements "${ENTITLEMENTS_FILE}" --sign "${SIGN_IDENTITY}")
+if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+    CODESIGN_ARGS+=(--options runtime --timestamp)
+fi
+
+echo "==> Signing staged bundle (identity: ${SIGN_IDENTITY}, entitlements: $(basename "${ENTITLEMENTS_FILE}"))..."
+if [[ "${APP_STORE_MODE}" -eq 0 && -x "${STAGED_BUNDLE}/Contents/Helpers/faber" ]]; then
+    if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+        codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${STAGED_BUNDLE}/Contents/Helpers/faber"
+    else
+        codesign --force --sign - "${STAGED_BUNDLE}/Contents/Helpers/faber"
+    fi
+fi
+codesign "${CODESIGN_ARGS[@]}" "${STAGED_BUNDLE}"
 codesign --verify --deep --strict "${STAGED_BUNDLE}"
 
 echo "==> Publishing ${APP_BUNDLE} atomically..."
@@ -198,12 +274,46 @@ fi
 # Touch bundle root so Finder and Dock invalidate cached icon metadata.
 touch "${APP_BUNDLE}"
 
-echo "==> Installing faber CLI to ${CLI_TARGET}..."
-mkdir -p "${CLI_INSTALL_DIR}"
-CLI_STAGED="${CLI_INSTALL_DIR}/.faber.stage.$$"
-cp "${FABER_CLI}" "${CLI_STAGED}"
-chmod +x "${CLI_STAGED}"
-mv -f "${CLI_STAGED}" "${CLI_TARGET}"
+if [[ -n "${NOTARIZE_PROFILE}" ]]; then
+    if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+        echo "ERROR: --notarize requires a real Developer ID --sign identity." >&2
+        exit 1
+    fi
+    NOTARY_ZIP="${TMP_DIR}/Faber-notarize.zip"
+    echo "==> Zipping and submitting ${APP_BUNDLE} for notarization (profile: ${NOTARIZE_PROFILE})..."
+    ditto -c -k --keepParent "${APP_BUNDLE}" "${NOTARY_ZIP}"
+    xcrun notarytool submit "${NOTARY_ZIP}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+    xcrun stapler staple "${APP_BUNDLE}"
+fi
 
-echo "OK: Built and verified ${APP_BUNDLE} and installed ${CLI_TARGET}"
-ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" "${CLI_TARGET}"
+if [[ -n "${DMG_OUTPUT}" ]]; then
+    echo "==> Creating DMG at ${DMG_OUTPUT}..."
+    DMG_STAGE="${TMP_DIR}/dmg-root"
+    mkdir -p "${DMG_STAGE}"
+    cp -R "${APP_BUNDLE}" "${DMG_STAGE}/${APP_NAME}"
+    ln -s /Applications "${DMG_STAGE}/Applications"
+    mkdir -p "$(dirname "${DMG_OUTPUT}")"
+    rm -f "${DMG_OUTPUT}"
+    hdiutil create -volname "Faber ${APP_VERSION}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUTPUT}"
+    if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+        codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_OUTPUT}"
+    fi
+    if [[ -n "${NOTARIZE_PROFILE}" ]]; then
+        xcrun notarytool submit "${DMG_OUTPUT}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+        xcrun stapler staple "${DMG_OUTPUT}"
+    fi
+fi
+
+if [[ "${INSTALL_CLI}" -eq 1 ]]; then
+    echo "==> Installing faber CLI to ${CLI_TARGET}..."
+    mkdir -p "${CLI_INSTALL_DIR}"
+    CLI_STAGED="${CLI_INSTALL_DIR}/.faber.stage.$$"
+    cp "${FABER_CLI}" "${CLI_STAGED}"
+    chmod +x "${CLI_STAGED}"
+    mv -f "${CLI_STAGED}" "${CLI_TARGET}"
+    echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}) and installed ${CLI_TARGET}"
+    ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" "${CLI_TARGET}"
+else
+    echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}, entitlements: $(basename "${ENTITLEMENTS_FILE}"))"
+    ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+fi
