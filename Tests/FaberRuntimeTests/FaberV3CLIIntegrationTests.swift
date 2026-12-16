@@ -40,12 +40,19 @@ struct FaberV3CLIIntegrationTests {
         throw MissingBinaryError()
     }
 
-    private func runCLI(_ arguments: [String]) throws -> CLIResult {
+    private func runCLI(_ arguments: [String], extraEnvironment: [String: String] = [:]) throws -> CLIResult {
         let executable = try cliExecutableURL()
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = Self.packageRootURL
+        if !extraEnvironment.isEmpty {
+            var env = ProcessInfo.processInfo.environment
+            for (k, v) in extraEnvironment {
+                env[k] = v
+            }
+            process.environment = env
+        }
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
@@ -167,5 +174,52 @@ struct FaberV3CLIIntegrationTests {
         #expect(res.exitCode != 0)
         let obj = try JSONSerialization.jsonObject(with: Data(res.stdout.utf8)) as? [String: Any]
         #expect(obj?["ok"] as? Bool == false)
+    }
+
+    @Test("faber live open writes shared Live Wall workspace state cleanly without touching ~/.faber")
+    func liveOpenWritesSharedWorkspaceState() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-open-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let repoDir = tmp.appendingPathComponent("demo-app", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        let manifest = RouteManifest.starter(app: "DemoApp", deepLinkScheme: "demoapp")
+        try manifest.save(to: RouteManifest.manifestURL(inRepo: repoDir))
+
+        let sessionsPath = tmp.appendingPathComponent("sessions.json").path
+        let wallStatePath = tmp.appendingPathComponent("live-wall-state.json").path
+
+        let res = try runCLI(
+            [
+                "live", "open",
+                "--repo", repoDir.path,
+                "--web-base-url", "https://app.mochie.cn",
+                "--bundle-id", "im.mochie.app",
+                "--route", "home",
+                "--platforms", "web,windows",
+                "--json",
+            ],
+            extraEnvironment: [
+                "FABER_LIVE_SESSIONS_PATH": sessionsPath,
+                "FABER_LIVE_WALL_STATE_PATH": wallStatePath,
+            ]
+        )
+        #expect(res.exitCode == 0, "stderr: \(res.stderr)")
+        let receipt = try JSONDecoder().decode(LiveOpenWorkspaceReceipt.self, from: Data(res.stdout.utf8))
+        #expect(receipt.ok == true)
+        #expect(receipt.app == "DemoApp")
+        #expect(receipt.webBaseURL == "https://app.mochie.cn")
+        #expect(receipt.targetBundleId == "im.mochie.app")
+        #expect(receipt.platforms == [.web, .windows])
+
+        let savedData = try Data(contentsOf: URL(fileURLWithPath: wallStatePath))
+        let savedState = try JSONDecoder().decode(LiveWallState.self, from: savedData)
+        #expect(savedState.repoPath == repoDir.standardizedFileURL.path)
+        #expect(savedState.webBaseURL == "https://app.mochie.cn")
+        #expect(savedState.targetBundleId == "im.mochie.app")
+        #expect(savedState.selectedRouteId == "home")
+        #expect(savedState.activePlatforms == [.web, .windows])
     }
 }

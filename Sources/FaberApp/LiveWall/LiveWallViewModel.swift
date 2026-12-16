@@ -8,7 +8,8 @@ import Virtualization
 #endif
 
 /// Thin visual control-room view model over `FaberRuntime` (`RouteManifest` + `LiveSessionManager`).
-/// Strictly honors Decision #221: zero duplicated business logic, pure JSON contract projection.
+/// Strictly honors Decision #221: zero duplicated business logic, pure JSON contract projection,
+/// and live zero-typing sync with CLI `faber live ...` runs via `~/.faber/live-wall-state.json`.
 @Observable
 @MainActor
 final class LiveWallViewModel {
@@ -42,6 +43,8 @@ final class LiveWallViewModel {
     var isRefreshingStatus: Bool = false
     var statusError: String?
     var capturedFramePaths: [LivePlatform: String] = [:]
+    var capturedFrameTimestamps: [LivePlatform: Date] = [:]
+    var platformErrors: [LivePlatform: String] = [:]
     var activeSessions: [LivePlatform: LiveSession] = [:]
     var attachedVMMetadata: [LivePlatform: LiveSession] = [:]
     var busyPlatforms: Set<LivePlatform> = []
@@ -50,6 +53,13 @@ final class LiveWallViewModel {
     var lastFlowReport: LiveFlowReport?
     var targetBundleId: String = ""
     var settleMs: Int = 500
+
+    // MARK: - Web Live Rendering State
+
+    var webIsLoading: Bool = false
+    var webNavigationError: String?
+    var webShowCapturedPNG: Bool = false
+    var webReloadNonce: Int = 0
 
     #if canImport(Virtualization)
     /// Optional attached live `VZVirtualMachine` instances (keyed by `.macos` or `.linux`).
@@ -66,20 +76,37 @@ final class LiveWallViewModel {
 
     private let sessionManager: LiveSessionManager
     let captureOutputDirectory: URL
+    private var lastWallStateModToken: String?
+    private var lastSessionsModToken: String?
 
     init(
-        manifest: RouteManifest = RouteManifest.gravitasStarter(),
+        manifest: RouteManifest? = nil,
         sessionManager: LiveSessionManager = LiveSessionManager(),
         captureOutputDirectory: URL? = nil
     ) {
-        self.manifest = manifest
-        self.validationResult = RouteValidator.validate(manifest)
-        self.selectedRouteId = manifest.routes.first?.id ?? ""
-        self.selectedFlowId = manifest.flows.first?.id
+        let initialManifest = manifest ?? RouteManifest.gravitasStarter()
+        self.manifest = initialManifest
+        self.validationResult = RouteValidator.validate(initialManifest)
+        self.selectedRouteId = initialManifest.routes.first?.id ?? ""
+        self.selectedFlowId = initialManifest.flows.first?.id
         self.sessionManager = sessionManager
         self.captureOutputDirectory = captureOutputDirectory ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".faber", isDirectory: true)
             .appendingPathComponent("live-wall-captures", isDirectory: true)
+
+        if let defaultWeb = initialManifest.effectiveDefaultWebBaseURL {
+            self.webBaseURL = defaultWeb
+        }
+        if let defaultBundle = initialManifest.effectiveDefaultMacOSBundleID {
+            self.targetBundleId = defaultBundle
+        }
+
+        if manifest == nil {
+            self.syncFromSharedStateIfAvailable(force: true)
+        } else {
+            self.lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
+            self.lastSessionsModToken = sessionManager.sessionsModificationToken()
+        }
 
         let env = ProcessInfo.processInfo.environment
         if let rawAppearance = env["FABER_LAUNCH_APPEARANCE"]?.lowercased(),
@@ -88,7 +115,7 @@ final class LiveWallViewModel {
         }
         if env["FABER_LAUNCH_DEMO_PIN"] == "1" {
             self.isPinModeEnabled = true
-            if manifest.route(id: "chat-populated") != nil {
+            if self.manifest.route(id: "chat-populated") != nil {
                 self.selectedRouteId = "chat-populated"
             }
             _ = self.addPinnedIssue(
@@ -148,6 +175,11 @@ final class LiveWallViewModel {
         return "\(manifest.app) (Starter)"
     }
 
+    var hasHTTPWebURL: Bool {
+        let link = resolvedDeepLink(for: .web).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return link.hasPrefix("http://") || link.hasPrefix("https://")
+    }
+
     /// Structured JSON preview of the currently active route, fixture, theme, and posture.
     var activeContextJSONPreview: String {
         let route = selectedRoute
@@ -177,14 +209,23 @@ final class LiveWallViewModel {
 
     /// Loads `contracts/faber.routes.json` from a repository directory (or directly from a `.json` file URL).
     func loadRepository(at url: URL) {
+        loadRepositoryInternal(at: url, persistToSharedState: true, applyManifestDefaults: true)
+    }
+
+    @discardableResult
+    private func loadRepositoryInternal(
+        at url: URL,
+        persistToSharedState: Bool,
+        applyManifestDefaults: Bool
+    ) -> Bool {
         let manifestURL: URL
         let resolvedRepoURL: URL
         if url.pathExtension.lowercased() == "json" {
-            manifestURL = url
-            resolvedRepoURL = url.deletingLastPathComponent().deletingLastPathComponent()
+            manifestURL = url.standardizedFileURL
+            resolvedRepoURL = manifestURL.deletingLastPathComponent().deletingLastPathComponent()
         } else {
-            manifestURL = RouteManifest.manifestURL(inRepo: url)
-            resolvedRepoURL = url
+            resolvedRepoURL = url.standardizedFileURL
+            manifestURL = RouteManifest.manifestURL(inRepo: resolvedRepoURL)
         }
 
         do {
@@ -197,8 +238,25 @@ final class LiveWallViewModel {
             self.selectedFlowId = loaded.flows.first?.id
             self.activeFlowStepIndex = 0
             self.isShowingFlowAfterState = false
+
+            if applyManifestDefaults {
+                if let defaultWeb = loaded.effectiveDefaultWebBaseURL {
+                    self.webBaseURL = defaultWeb
+                    self.webNavigationError = nil
+                    self.webReloadNonce += 1
+                }
+                if let defaultBundle = loaded.effectiveDefaultMacOSBundleID {
+                    self.targetBundleId = defaultBundle
+                }
+            }
+
+            if persistToSharedState {
+                persistStudioWallState(actionMessage: "Loaded repository '\(loaded.app)'")
+            }
+            return true
         } catch {
             self.repoLoadError = error.localizedDescription
+            return false
         }
     }
 
@@ -213,6 +271,7 @@ final class LiveWallViewModel {
         self.selectedFlowId = sample.flows.first?.id
         self.activeFlowStepIndex = 0
         self.isShowingFlowAfterState = false
+        persistStudioWallState(actionMessage: "Loaded Gravitas starter sample")
     }
 
     // MARK: - Route & Flow Stepping
@@ -220,6 +279,9 @@ final class LiveWallViewModel {
     func selectRoute(_ routeId: String) {
         guard manifest.route(id: routeId) != nil else { return }
         selectedRouteId = routeId
+        webNavigationError = nil
+        webShowCapturedPNG = false
+        persistStudioWallState()
     }
 
     func selectFlow(_ flowId: String) {
@@ -230,6 +292,7 @@ final class LiveWallViewModel {
         if let firstStep = flow.steps.first {
             selectedRouteId = firstStep.fromRoute
         }
+        persistStudioWallState()
     }
 
     /// Steps forward through `Before -> Action -> After` across all steps in the selected flow.
@@ -245,6 +308,7 @@ final class LiveWallViewModel {
             let step = flow.steps[activeFlowStepIndex]
             selectedRouteId = step.fromRoute
         }
+        persistStudioWallState()
     }
 
     /// Steps backward through `After -> Before` and previous flow steps.
@@ -260,6 +324,7 @@ final class LiveWallViewModel {
             let step = flow.steps[activeFlowStepIndex]
             selectedRouteId = step.toRoute
         }
+        persistStudioWallState()
     }
 
     var canStepFlowBackward: Bool {
@@ -282,18 +347,39 @@ final class LiveWallViewModel {
         } else {
             selectedPlatforms.insert(platform)
         }
+        persistStudioWallState()
     }
 
     func resolvedDeepLink(for platform: LivePlatform) -> String {
-        guard let route = selectedRoute else { return "" }
-        let trimmedBase = webBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base: String? = (platform == .web && !trimmedBase.isEmpty) ? trimmedBase : nil
+        let base: String? = {
+            guard platform == .web else { return nil }
+            return effectiveWebBaseURL
+                ?? RouteManifest.normalizedWebBaseURL(activeSessions[.web]?.metadata["baseURL"])
+                ?? manifest.effectiveDefaultWebBaseURL
+        }()
+        guard let route = selectedRoute else {
+            return base ?? ""
+        }
         return manifest.resolveDeepLink(
             for: route,
             fixture: fixture.rawValue,
             theme: appearance,
             baseURL: base
         )
+    }
+
+    func updateWebNavigationState(isLoading: Bool, error: String?) {
+        webIsLoading = isLoading
+        webNavigationError = error
+        if let error, !error.isEmpty {
+            platformErrors[.web] = error
+        } else if !isLoading {
+            // Clear stale Web navigation errors once the page loads cleanly.
+            if let currentErr = platformErrors[.web],
+               currentErr.hasPrefix("HTTP ") || currentErr.localizedCaseInsensitiveContains("connect") || currentErr == webNavigationError {
+                platformErrors[.web] = nil
+            }
+        }
     }
 
     func capability(for platform: LivePlatform) -> LiveCapabilityStatus? {
@@ -305,6 +391,19 @@ final class LiveWallViewModel {
     /// while an empty `remoteHost` falls back to `sessionManager.runnerRegistry`.
     func resolvedHost(for platform: LivePlatform) -> String? {
         try? sessionManager.runnerRegistry.resolvedHost(for: platform, explicitHost: effectiveRemoteHost)
+    }
+
+    /// Resolves the target bundle/process identifier appropriate for `platform`.
+    /// Prevents macOS reverse-DNS bundle IDs (e.g. `im.mochie.app`) from being forwarded as Windows `--process`.
+    func effectiveBundleId(for platform: LivePlatform) -> String? {
+        switch platform {
+        case .macos:
+            return effectiveBundleId ?? manifest.defaultBundleID(for: .macos)
+        case .windows, .ios, .android, .harmony:
+            return manifest.defaultBundleID(for: platform)
+        case .web, .linux:
+            return nil
+        }
     }
 
     /// Formats the capability status label shown in the right-hand `Live Capabilities` inspector.
@@ -328,6 +427,173 @@ final class LiveWallViewModel {
             return "Implemented"
         }
         return "Tier \(cap.tier) Stub"
+    }
+
+    // MARK: - Live CLI-to-Studio State Sync
+
+    /// Lightweight mtime-gated watch loop that mirrors `faber live ...` CLI actions into the Live Wall
+    /// whenever Live Wall is visible, without spawning subprocesses or polling SSH hosts.
+    func runLiveSyncLoop() async {
+        syncFromSharedStateIfAvailable(force: false)
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: LiveWallMetrics.syncPollIntervalNanoseconds)
+            if Task.isCancelled { break }
+            syncFromSharedStateIfAvailable(force: false)
+        }
+    }
+
+    func syncFromSharedStateIfAvailable(force: Bool = false) {
+        let wallToken = sessionManager.liveWallStateStore.modificationToken()
+        let sessionsToken = sessionManager.sessionsModificationToken()
+        let wallChanged = force || (wallToken != nil && wallToken != lastWallStateModToken)
+        let sessionsChanged = force || (sessionsToken != nil && sessionsToken != lastSessionsModToken)
+
+        guard wallChanged || sessionsChanged else { return }
+
+        if wallChanged, let state = sessionManager.liveWallStateStore.loadIfExists() {
+            applySharedWallState(state)
+            lastWallStateModToken = wallToken
+        } else if wallToken == nil {
+            lastWallStateModToken = nil
+        }
+
+        if sessionsChanged {
+            let sessions = sessionManager.loadActiveSessions()
+            applyActiveSessions(sessions)
+            lastSessionsModToken = sessionsToken
+        }
+    }
+
+    private func applySharedWallState(_ state: LiveWallState) {
+        if let repoPath = state.repoPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !repoPath.isEmpty {
+            let incomingURL = URL(fileURLWithPath: repoPath).standardizedFileURL
+            if repoURL?.standardizedFileURL.path != incomingURL.path {
+                _ = loadRepositoryInternal(
+                    at: incomingURL,
+                    persistToSharedState: false,
+                    applyManifestDefaults: false
+                )
+            }
+        }
+
+        if let routeId = state.selectedRouteId, manifest.route(id: routeId) != nil {
+            selectedRouteId = routeId
+        }
+        if let flowId = state.selectedFlowId, manifest.flow(id: flowId) != nil {
+            selectedFlowId = flowId
+        }
+        if let theme = state.appearance {
+            appearance = theme
+        }
+        if let rawFixture = state.fixture,
+           let matchedFixture = LiveWallFixtureOption.allCases.first(where: { $0.rawValue.caseInsensitiveCompare(rawFixture) == .orderedSame }) {
+            fixture = matchedFixture
+        }
+        if let statePosture = state.posture,
+           let matchedPosture = LiveWallPostureOption.allCases.first(where: { $0.devicePosture == statePosture }) {
+            posture = matchedPosture
+        }
+        if let incomingBase = state.webBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !incomingBase.isEmpty {
+            if webBaseURL != incomingBase {
+                webBaseURL = incomingBase
+                webNavigationError = nil
+                webReloadNonce += 1
+            }
+        }
+        if let incomingBundle = state.targetBundleId?.trimmingCharacters(in: .whitespacesAndNewlines), !incomingBundle.isEmpty {
+            targetBundleId = incomingBundle
+        }
+        if let incomingHost = state.remoteHost {
+            remoteHost = incomingHost
+        }
+
+        if let activeList = state.activePlatforms {
+            for p in activeList {
+                selectedPlatforms.insert(p)
+            }
+        }
+
+        for (rawKey, frame) in state.capturedFrames {
+            guard let platform = LivePlatform.parse(rawKey) else { continue }
+            selectedPlatforms.insert(platform)
+            if let err = frame.error, !err.isEmpty {
+                platformErrors[platform] = err
+            } else {
+                platformErrors.removeValue(forKey: platform)
+                if !frame.path.isEmpty {
+                    capturedFramePaths[platform] = frame.path
+                    capturedFrameTimestamps[platform] = Date()
+                }
+            }
+        }
+
+        if let err = state.lastErrorMessage, !err.isEmpty {
+            lastSessionError = err
+        } else if let msg = state.lastActionMessage, !msg.isEmpty {
+            lastSessionFeedback = msg
+            lastSessionError = nil
+        }
+    }
+
+    private func applyActiveSessions(_ sessions: [LiveSession]) {
+        var syncedSessions: [LivePlatform: LiveSession] = [:]
+        var syncedVMs: [LivePlatform: LiveSession] = [:]
+        for session in sessions {
+            syncedSessions[session.platform] = session
+            selectedPlatforms.insert(session.platform)
+            if session.platform == .macos || session.platform == .linux {
+                syncedVMs[session.platform] = session
+            }
+            if session.platform == .web,
+               effectiveWebBaseURL == nil,
+               let sessionBase = RouteManifest.normalizedWebBaseURL(session.metadata["baseURL"]) {
+                webBaseURL = sessionBase
+                webReloadNonce += 1
+            }
+            if session.platform == .macos,
+               effectiveBundleId == nil,
+               let sessionBundle = session.metadata["bundleId"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !sessionBundle.isEmpty {
+                targetBundleId = sessionBundle
+            }
+        }
+        activeSessions = syncedSessions
+        attachedVMMetadata = syncedVMs
+        #if canImport(Virtualization)
+        for platform in Array(attachedVirtualMachines.keys) where syncedVMs[platform] == nil {
+            attachedVirtualMachines.removeValue(forKey: platform)
+        }
+        #endif
+    }
+
+    private func persistStudioWallState(
+        actionMessage: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        _ = try? sessionManager.liveWallStateStore.update { state in
+            if let repoPath = repoURL?.standardizedFileURL.path {
+                state.repoPath = repoPath
+            }
+            state.selectedRouteId = selectedRouteId
+            state.selectedFlowId = selectedFlowId
+            state.appearance = appearance
+            state.fixture = fixture.rawValue
+            state.posture = posture.devicePosture
+            state.webBaseURL = effectiveWebBaseURL
+            state.targetBundleId = effectiveBundleId
+            state.remoteHost = effectiveRemoteHost
+            state.activePlatforms = orderedSelectedPlatforms
+            if let actionMessage {
+                state.lastActionMessage = actionMessage
+                state.lastErrorMessage = nil
+            }
+            if let errorMessage {
+                state.lastErrorMessage = errorMessage
+            }
+        }
+        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
+        lastSessionsModToken = sessionManager.sessionsModificationToken()
     }
 
     // MARK: - Live Session & Status Actions (Off-MainActor)
@@ -370,6 +636,7 @@ final class LiveWallViewModel {
         switch result {
         case .success(let report):
             applyStatusReport(report)
+            syncFromSharedStateIfAvailable(force: false)
         case .failure(let error):
             statusError = error.localizedDescription
         }
@@ -393,24 +660,28 @@ final class LiveWallViewModel {
         }
     }
 
-    /// Starts a live session for `platform` via `LiveSessionManager` off `@MainActor`.
+    /// Starts a live session for `platform` via `LiveSessionManager` off `@MainActor`
+    /// and automatically captures an initial PNG frame (surfacing capture errors inside the card).
     @discardableResult
     func startSession(for platform: LivePlatform, device: String? = nil) async -> LiveSession? {
         let manager = self.sessionManager
+        let resolvedBaseURL: String? = (platform == .web)
+            ? (effectiveWebBaseURL ?? manifest.effectiveDefaultWebBaseURL)
+            : nil
         let options = LiveStartOptions(
             device: device,
             posture: posture.devicePosture,
             host: effectiveRemoteHost,
-            baseURL: effectiveWebBaseURL,
-            bundleId: effectiveBundleId
+            baseURL: resolvedBaseURL,
+            bundleId: effectiveBundleId(for: platform)
         )
 
         busyPlatforms.insert(platform)
         lastSessionError = nil
-        defer { busyPlatforms.remove(platform) }
+        platformErrors.removeValue(forKey: platform)
 
         let result: Result<LiveSession, Error> = await Task.detached(priority: .userInitiated) {
-            Result { try manager.start(platform: platform, options: options) }
+            Result { try manager.start(platform: platform, options: options, source: "studio") }
         }.value
 
         switch result {
@@ -419,10 +690,24 @@ final class LiveWallViewModel {
             if platform == .macos || platform == .linux {
                 attachedVMMetadata[platform] = session
             }
-            lastSessionFeedback = "Started \(platform.shortTitle) session (\(session.sessionId))"
+            if platform == .web {
+                webShowCapturedPNG = false
+                webNavigationError = nil
+                webReloadNonce += 1
+            }
+            persistStudioWallState(actionMessage: "Started \(platform.shortTitle) session (\(session.sessionId))")
+
+            if let capReceipt = await performCapture(for: platform) {
+                lastSessionFeedback = "Started \(platform.shortTitle) (\(session.sessionId)) & captured frame (\(capReceipt.bytes) bytes)"
+            }
+            busyPlatforms.remove(platform)
             return session
         case .failure(let error):
-            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            busyPlatforms.remove(platform)
+            let msg = error.localizedDescription
+            platformErrors[platform] = msg
+            lastSessionError = "[\(platform.shortTitle)] \(msg)"
+            persistStudioWallState(errorMessage: "[\(platform.shortTitle)] \(msg)")
             return nil
         }
     }
@@ -436,10 +721,11 @@ final class LiveWallViewModel {
 
         busyPlatforms.insert(platform)
         lastSessionError = nil
+        platformErrors.removeValue(forKey: platform)
         defer { busyPlatforms.remove(platform) }
 
         let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
-            Result { try manager.stop(platform: platform, sessionId: existingId, host: host) }
+            Result { try manager.stop(platform: platform, sessionId: existingId, host: host, source: "studio") }
         }.value
 
         switch result {
@@ -450,14 +736,18 @@ final class LiveWallViewModel {
             attachedVirtualMachines.removeValue(forKey: platform)
             #endif
             lastSessionFeedback = receipt.detail
+            persistStudioWallState(actionMessage: receipt.detail)
             return receipt
         case .failure(let error):
-            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            let msg = error.localizedDescription
+            platformErrors[platform] = msg
+            lastSessionError = "[\(platform.shortTitle)] \(msg)"
             return nil
         }
     }
 
-    /// Navigates `platform` to `routeId` (or `selectedRoute`) via `LiveSessionManager` off `@MainActor`.
+    /// Navigates `platform` to `routeId` (or `selectedRoute`) via `LiveSessionManager` off `@MainActor`
+    /// and automatically captures an updated live PNG frame.
     @discardableResult
     func navigate(to routeId: String? = nil, platform: LivePlatform) async -> LiveActionReceipt? {
         guard let targetRouteId = routeId ?? selectedRoute?.id, !targetRouteId.isEmpty else {
@@ -470,10 +760,12 @@ final class LiveWallViewModel {
         let currentFixture = self.fixture.rawValue
         let host = effectiveRemoteHost
         let device = activeSessions[platform]?.device
+        let explicitBase = (platform == .web) ? effectiveWebBaseURL : nil
+        let currentRepoPath = repoURL?.standardizedFileURL.path
 
         busyPlatforms.insert(platform)
         lastSessionError = nil
-        defer { busyPlatforms.remove(platform) }
+        platformErrors.removeValue(forKey: platform)
 
         let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
             Result {
@@ -484,7 +776,10 @@ final class LiveWallViewModel {
                     theme: currentTheme,
                     fixture: currentFixture,
                     host: host,
-                    device: device
+                    device: device,
+                    baseURL: explicitBase,
+                    repoPath: currentRepoPath,
+                    source: "studio"
                 )
             }
         }.value
@@ -492,10 +787,25 @@ final class LiveWallViewModel {
         switch result {
         case .success(let receipt):
             selectedRouteId = targetRouteId
+            if platform == .web {
+                webShowCapturedPNG = false
+                webNavigationError = nil
+                webReloadNonce += 1
+            }
             lastSessionFeedback = receipt.detail
+            applyActiveSessions(manager.loadActiveSessions())
+            persistStudioWallState(actionMessage: receipt.detail)
+
+            if let capReceipt = await performCapture(for: platform) {
+                lastSessionFeedback = "Navigated \(platform.shortTitle) -> '\(targetRouteId)' (\(capReceipt.bytes) bytes)"
+            }
+            busyPlatforms.remove(platform)
             return receipt
         case .failure(let error):
-            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            busyPlatforms.remove(platform)
+            let msg = error.localizedDescription
+            platformErrors[platform] = msg
+            lastSessionError = "[\(platform.shortTitle)] \(msg)"
             return nil
         }
     }
@@ -503,6 +813,15 @@ final class LiveWallViewModel {
     /// Captures a live PNG snapshot for `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
     @discardableResult
     func captureSnapshot(for platform: LivePlatform) async -> LiveCaptureReceipt? {
+        busyPlatforms.insert(platform)
+        lastSessionError = nil
+        platformErrors.removeValue(forKey: platform)
+        defer { busyPlatforms.remove(platform) }
+
+        return await performCapture(for: platform)
+    }
+
+    private func performCapture(for platform: LivePlatform) async -> LiveCaptureReceipt? {
         let manager = self.sessionManager
         let routeSlug = RuntimeInputSanitizer.sanitizeFilenameComponent(selectedRoute?.id ?? "snapshot")
         let fileName = "\(platform.rawValue)-\(routeSlug)-\(appearance.rawValue)-\(UUID().uuidString.prefix(8).lowercased()).png"
@@ -510,11 +829,9 @@ final class LiveWallViewModel {
         let currentTheme = self.appearance
         let host = effectiveRemoteHost
         let device = activeSessions[platform]?.device
-        let bundleId = effectiveBundleId
-
-        busyPlatforms.insert(platform)
-        lastSessionError = nil
-        defer { busyPlatforms.remove(platform) }
+        let bundleId = effectiveBundleId(for: platform)
+        let captureURL: String? = (platform == .web) ? resolvedDeepLink(for: .web) : nil
+        let currentRepoPath = repoURL?.standardizedFileURL.path
 
         let result: Result<LiveCaptureReceipt, Error> = await Task.detached(priority: .userInitiated) {
             Result {
@@ -525,20 +842,69 @@ final class LiveWallViewModel {
                     waylandDisplay: nil,
                     host: host,
                     device: device,
-                    bundleId: bundleId
+                    bundleId: bundleId,
+                    url: captureURL,
+                    repoPath: currentRepoPath,
+                    source: "studio"
                 )
             }
         }.value
 
         switch result {
         case .success(let receipt):
+            platformErrors.removeValue(forKey: platform)
             capturedFramePaths[platform] = receipt.outputPath
+            capturedFrameTimestamps[platform] = Date()
             lastSessionFeedback = "Captured \(platform.shortTitle) frame (\(receipt.bytes) bytes)"
+            recordStudioFrameSuccess(receipt, platform: platform)
             return receipt
         case .failure(let error):
-            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            let msg = error.localizedDescription
+            platformErrors[platform] = msg
+            lastSessionError = "[\(platform.shortTitle)] \(msg)"
+            recordStudioFrameError(msg, platform: platform)
             return nil
         }
+    }
+
+    private func recordStudioFrameSuccess(_ receipt: LiveCaptureReceipt, platform: LivePlatform) {
+        _ = try? sessionManager.liveWallStateStore.update { state in
+            state.ensurePlatformVisible(platform)
+            state.capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
+                platform: platform,
+                path: receipt.outputPath,
+                routeId: selectedRoute?.id,
+                theme: appearance,
+                fixture: fixture.rawValue,
+                bytes: receipt.bytes,
+                source: "studio",
+                error: nil
+            )
+            state.lastErrorMessage = nil
+            state.lastActionMessage = "Captured \(platform.shortTitle) frame (\(receipt.bytes) bytes)"
+        }
+        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
+        lastSessionsModToken = sessionManager.sessionsModificationToken()
+    }
+
+    private func recordStudioFrameError(_ errorMessage: String, platform: LivePlatform) {
+        _ = try? sessionManager.liveWallStateStore.update { state in
+            state.ensurePlatformVisible(platform)
+            let prevPath = state.capturedFrames[platform.rawValue]?.path ?? ""
+            state.capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
+                platform: platform,
+                path: prevPath,
+                routeId: selectedRoute?.id,
+                theme: appearance,
+                fixture: fixture.rawValue,
+                bytes: 0,
+                source: "studio",
+                error: errorMessage
+            )
+            state.lastErrorMessage = "[\(platform.shortTitle)] \(errorMessage)"
+        }
+        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
+        lastSessionsModToken = sessionManager.sessionsModificationToken()
     }
 
     /// Executes a declarative route flow on `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
@@ -556,11 +922,13 @@ final class LiveWallViewModel {
         let currentTheme = self.appearance
         let host = effectiveRemoteHost
         let device = activeSessions[platform]?.device
-        let bundleId = effectiveBundleId
+        let bundleId = effectiveBundleId(for: platform)
         let currentSettleMs = settleMs
+        let currentRepoPath = repoURL?.standardizedFileURL.path
 
         busyPlatforms.insert(platform)
         lastSessionError = nil
+        platformErrors.removeValue(forKey: platform)
         defer { busyPlatforms.remove(platform) }
 
         let result: Result<LiveFlowReport, Error> = await Task.detached(priority: .userInitiated) {
@@ -574,7 +942,9 @@ final class LiveWallViewModel {
                     host: host,
                     device: device,
                     bundleId: bundleId,
-                    settleMs: currentSettleMs
+                    settleMs: currentSettleMs,
+                    repoPath: currentRepoPath,
+                    source: "studio"
                 )
             }
         }.value
@@ -584,15 +954,23 @@ final class LiveWallViewModel {
             lastFlowReport = report
             if let lastShot = report.steps.compactMap(\.screenshotPath).last {
                 capturedFramePaths[platform] = lastShot
+                capturedFrameTimestamps[platform] = Date()
             }
             if report.ok {
+                platformErrors.removeValue(forKey: platform)
                 lastSessionFeedback = "Flow '\(report.flowId)' passed on \(platform.shortTitle) (\(report.steps.count) step(s))"
+                persistStudioWallState(actionMessage: lastSessionFeedback)
             } else {
-                lastSessionError = report.errors.first ?? "Flow '\(report.flowId)' failed on \(platform.shortTitle)."
+                let err = report.errors.first ?? "Flow '\(report.flowId)' failed on \(platform.shortTitle)."
+                platformErrors[platform] = err
+                lastSessionError = err
+                persistStudioWallState(errorMessage: err)
             }
             return report
         case .failure(let error):
-            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            let msg = error.localizedDescription
+            platformErrors[platform] = msg
+            lastSessionError = "[\(platform.shortTitle)] \(msg)"
             return nil
         }
     }
@@ -605,8 +983,7 @@ final class LiveWallViewModel {
     }
 
     private var effectiveWebBaseURL: String? {
-        let trimmed = webBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        RouteManifest.normalizedWebBaseURL(webBaseURL)
     }
 
     private var effectiveBundleId: String? {
@@ -616,22 +993,7 @@ final class LiveWallViewModel {
 
     private func applyStatusReport(_ report: LiveStatusReport) {
         statusReport = report
-        var syncedSessions: [LivePlatform: LiveSession] = [:]
-        var syncedVMs: [LivePlatform: LiveSession] = [:]
-        for session in report.activeSessions {
-            syncedSessions[session.platform] = session
-            if session.platform == .macos || session.platform == .linux {
-                syncedVMs[session.platform] = session
-            }
-        }
-        activeSessions = syncedSessions
-        attachedVMMetadata = syncedVMs
-        #if canImport(Virtualization)
-        // Prune any detached VZVirtualMachine references whose platform no longer has an active session.
-        for platform in Array(attachedVirtualMachines.keys) where syncedVMs[platform] == nil {
-            attachedVirtualMachines.removeValue(forKey: platform)
-        }
-        #endif
+        applyActiveSessions(report.activeSessions)
     }
 
     // MARK: - Click-to-Pin Issues

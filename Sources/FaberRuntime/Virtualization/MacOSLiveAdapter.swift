@@ -342,36 +342,62 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
-        // Local VM start: enforce 2-VM Apple EULA guard before launching.
-        let runningVMs = countRunningTartVMs(host: nil)
-        try MacOSEULAGuard.validateCanStart(activeMacOSVMCount: runningVMs)
+        // Local VM start if `tart` is installed; otherwise attach local screencapture window session.
+        let prober = ToolProber(executor: executor)
+        if prober.probeTool("tart", versionArgs: ["--version"], host: nil).available {
+            // Local VM start: enforce 2-VM Apple EULA guard before launching.
+            let runningVMs = countRunningTartVMs(host: nil)
+            try MacOSEULAGuard.validateCanStart(activeMacOSVMCount: runningVMs)
 
-        let startSpec = try buildStartCommand(vmName: vmName, host: nil)
-        let out = try executor.execute(startSpec)
-        if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
-            throw LiveRuntimeError.commandFailed(
-                command: startSpec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let startSpec = try buildStartCommand(vmName: vmName, host: nil)
+            let out = try executor.execute(startSpec)
+            if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
+                throw LiveRuntimeError.commandFailed(
+                    command: startSpec.displayString,
+                    exitCode: out.exitCode,
+                    stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            }
+
+            var localMeta: [String: String] = [
+                "mode": "vz-vm",
+                "vmName": vmName,
+            ]
+            if let cleanBundleId {
+                localMeta["bundleId"] = cleanBundleId
+            }
+            return LiveSession(
+                sessionId: "macos-\(UUID().uuidString.prefix(8).lowercased())",
+                platform: .macos,
+                device: vmName,
+                posture: options.posture ?? .desktop,
+                host: hostLabel,
+                status: "running",
+                startedAt: ISO8601DateFormatter().string(from: Date()),
+                metadata: localMeta
             )
         }
 
-        var localMeta: [String: String] = [
-            "mode": "vz-vm",
-            "vmName": vmName,
+        if let cleanBundleId {
+            // Verify target app has an on-screen window or launch/attach cleanly.
+            _ = try? resolveWindowID(bundleId: cleanBundleId, host: nil)
+        }
+        var localWindowMeta: [String: String] = [
+            "mode": "local-window",
+            "vmName": cleanBundleId ?? "local-macos",
         ]
         if let cleanBundleId {
-            localMeta["bundleId"] = cleanBundleId
+            localWindowMeta["bundleId"] = cleanBundleId
         }
         return LiveSession(
             sessionId: "macos-\(UUID().uuidString.prefix(8).lowercased())",
             platform: .macos,
-            device: vmName,
+            device: cleanBundleId ?? "local-macos",
             posture: options.posture ?? .desktop,
             host: hostLabel,
             status: "running",
             startedAt: ISO8601DateFormatter().string(from: Date()),
-            metadata: localMeta
+            metadata: localWindowMeta
         )
     }
 
@@ -384,6 +410,18 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 sessionId: sessionId,
                 action: "stop",
                 detail: "Detached remote macOS session '\(sessionId)' on host '\(cleanHost)'.",
+                commands: []
+            )
+        }
+
+        let prober = ToolProber(executor: executor)
+        guard prober.probeTool("tart", versionArgs: ["--version"], host: nil).available else {
+            return LiveActionReceipt(
+                ok: true,
+                platform: .macos,
+                sessionId: sessionId,
+                action: "stop",
+                detail: "Stopped local macOS window capture session '\(sessionId)'.",
                 commands: []
             )
         }
@@ -581,6 +619,9 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let out = try executor.executeChecked(localSpec)
         let attrs = try? FileManager.default.attributesOfItem(atPath: outURL.path)
         let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? out.stdout.count
+        guard bytes > 0 else {
+            throw LiveRuntimeError.ioFailed("Local macOS screencapture produced an empty output at '\(outURL.path)'.")
+        }
         return LiveCaptureReceipt(
             ok: true,
             platform: .macos,

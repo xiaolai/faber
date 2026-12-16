@@ -83,6 +83,7 @@ public struct RouteDefinition: Codable, Equatable, Hashable, Sendable, Identifia
     public let title: String
     public let group: String
     public let deepLink: String
+    public let webPath: String?
     public let fixtures: [RouteFixture]
     public let platforms: [LivePlatform]
     public let description: String?
@@ -92,6 +93,7 @@ public struct RouteDefinition: Codable, Equatable, Hashable, Sendable, Identifia
         title: String,
         group: String,
         deepLink: String,
+        webPath: String? = nil,
         fixtures: [RouteFixture],
         platforms: [LivePlatform],
         description: String? = nil
@@ -100,6 +102,7 @@ public struct RouteDefinition: Codable, Equatable, Hashable, Sendable, Identifia
         self.title = title
         self.group = group
         self.deepLink = deepLink
+        self.webPath = webPath
         self.fixtures = fixtures
         self.platforms = platforms
         self.description = description
@@ -207,6 +210,34 @@ public struct RouteFlow: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Optional per-platform target defaults stored in `contracts/faber.routes.json`.
+/// Allows AI agents and Faber Studio to auto-populate Web URL and native bundle/process IDs
+/// with zero manual typing.
+public struct RouteTargetDefaults: Codable, Equatable, Hashable, Sendable {
+    public let webBaseURL: String?
+    public let macOSBundleID: String?
+    public let iosBundleID: String?
+    public let androidPackage: String?
+    public let windowsProcess: String?
+    public let harmonyBundleID: String?
+
+    public init(
+        webBaseURL: String? = nil,
+        macOSBundleID: String? = nil,
+        iosBundleID: String? = nil,
+        androidPackage: String? = nil,
+        windowsProcess: String? = nil,
+        harmonyBundleID: String? = nil
+    ) {
+        self.webBaseURL = webBaseURL
+        self.macOSBundleID = macOSBundleID
+        self.iosBundleID = iosBundleID
+        self.androidPackage = androidPackage
+        self.windowsProcess = windowsProcess
+        self.harmonyBundleID = harmonyBundleID
+    }
+}
+
 /// Top-level route graph manifest stored at `contracts/faber.routes.json`.
 public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
     public static let currentVersion = "1.0"
@@ -215,6 +246,9 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
     public let version: String
     public let app: String
     public let deepLinkScheme: String
+    public let webBaseURL: String?
+    public let macOSBundleID: String?
+    public let targets: RouteTargetDefaults?
     public let routes: [RouteDefinition]
     public let flows: [RouteFlow]
 
@@ -222,14 +256,62 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
         version: String = RouteManifest.currentVersion,
         app: String,
         deepLinkScheme: String,
+        webBaseURL: String? = nil,
+        macOSBundleID: String? = nil,
+        targets: RouteTargetDefaults? = nil,
         routes: [RouteDefinition],
         flows: [RouteFlow] = []
     ) {
         self.version = version
         self.app = app
         self.deepLinkScheme = deepLinkScheme
+        self.webBaseURL = webBaseURL
+        self.macOSBundleID = macOSBundleID
+        self.targets = targets
         self.routes = routes
         self.flows = flows
+    }
+
+    public var effectiveDefaultWebBaseURL: String? {
+        Self.normalizedWebBaseURL(webBaseURL) ?? Self.normalizedWebBaseURL(targets?.webBaseURL)
+    }
+
+    public var effectiveDefaultMacOSBundleID: String? {
+        Self.nonEmptyTrimmed(macOSBundleID) ?? Self.nonEmptyTrimmed(targets?.macOSBundleID)
+    }
+
+    public func defaultBundleID(for platform: LivePlatform) -> String? {
+        switch platform {
+        case .macos: return effectiveDefaultMacOSBundleID
+        case .ios: return Self.nonEmptyTrimmed(targets?.iosBundleID)
+        case .android: return Self.nonEmptyTrimmed(targets?.androidPackage)
+        case .windows: return Self.nonEmptyTrimmed(targets?.windowsProcess)
+        case .harmony: return Self.nonEmptyTrimmed(targets?.harmonyBundleID)
+        case .web, .linux: return nil
+        }
+    }
+
+    public static func normalizedWebBaseURL(_ raw: String?) -> String? {
+        guard let trimmed = nonEmptyTrimmed(raw) else { return nil }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            return trimmed
+        }
+        if !trimmed.contains("://") {
+            if lower.hasPrefix("127.0.0.1") || lower.hasPrefix("localhost") || lower.hasPrefix("[::1]") {
+                return "http://\(trimmed)"
+            }
+            if trimmed.contains(".") || trimmed.contains(":") {
+                return "https://\(trimmed)"
+            }
+        }
+        return trimmed
+    }
+
+    private static func nonEmptyTrimmed(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     public static func manifestURL(inRepo repoURL: URL) -> URL {
@@ -279,22 +361,79 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
         flows.first { $0.id == id }
     }
 
-    /// Resolves a route's deepLink template with optional fixture and theme query parameters.
+    /// Resolves any route's deep link or relative path against an HTTP(S) `webBaseURL` cleanly,
+    /// preserving any base query parameters without mangling custom-scheme URLs.
+    public static func resolveURL(deepLink: String, againstWebBaseURL baseURL: String) -> String {
+        let cleanLink = deepLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedBase = normalizedWebBaseURL(baseURL) ?? baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerLink = cleanLink.lowercased()
+        if lowerLink.hasPrefix("http://") || lowerLink.hasPrefix("https://") {
+            return cleanLink
+        }
+
+        let baseParts = splitQuery(normalizedBase)
+        let cleanBasePrefix = baseParts.prefix.hasSuffix("/")
+            ? String(baseParts.prefix.dropLast())
+            : baseParts.prefix
+
+        let pathAndQuery: String
+        if cleanLink.hasPrefix("/") {
+            pathAndQuery = String(cleanLink.dropFirst())
+        } else if let schemeRange = cleanLink.range(of: "://") {
+            pathAndQuery = String(cleanLink[schemeRange.upperBound...])
+        } else {
+            pathAndQuery = cleanLink
+        }
+
+        let linkParts = splitQuery(pathAndQuery)
+        let cleanRelPath = linkParts.prefix.hasPrefix("/")
+            ? String(linkParts.prefix.dropFirst())
+            : linkParts.prefix
+
+        let joinedBase: String
+        if cleanRelPath.isEmpty {
+            joinedBase = cleanBasePrefix
+        } else {
+            joinedBase = "\(cleanBasePrefix)/\(cleanRelPath)"
+        }
+
+        let mergedQueries = [baseParts.query, linkParts.query].compactMap { q -> String? in
+            guard let q, !q.isEmpty else { return nil }
+            return q
+        }
+        if mergedQueries.isEmpty {
+            return joinedBase
+        }
+        return "\(joinedBase)?\(mergedQueries.joined(separator: "&"))"
+    }
+
+    private static func splitQuery(_ urlString: String) -> (prefix: String, query: String?) {
+        guard let qIdx = urlString.firstIndex(of: "?") else {
+            return (urlString, nil)
+        }
+        let prefix = String(urlString[..<qIdx])
+        let query = String(urlString[urlString.index(after: qIdx)...])
+        return (prefix, query.isEmpty ? nil : query)
+    }
+
+    /// Resolves a route's deepLink template with optional fixture, theme, and HTTP(S) Web base URL.
     public func resolveDeepLink(
         for route: RouteDefinition,
         fixture: String? = nil,
         theme: LiveTheme? = nil,
         baseURL: String? = nil
     ) -> String {
+        let normalizedBase = Self.normalizedWebBaseURL(baseURL)
         var resolved = route.deepLink
-        if resolved.hasPrefix("/") {
-            if let base = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !base.isEmpty {
-                let trimmedBase = base.hasSuffix("/") ? String(base.dropLast()) : base
-                resolved = trimmedBase + resolved
+        if let normalizedBase {
+            if let webPath = Self.nonEmptyTrimmed(route.webPath) {
+                resolved = Self.resolveURL(deepLink: webPath, againstWebBaseURL: normalizedBase)
             } else {
-                let trimmedPath = String(resolved.dropFirst())
-                resolved = "\(deepLinkScheme)://\(trimmedPath)"
+                resolved = Self.resolveURL(deepLink: resolved, againstWebBaseURL: normalizedBase)
             }
+        } else if resolved.hasPrefix("/") {
+            let trimmedPath = String(resolved.dropFirst())
+            resolved = "\(deepLinkScheme)://\(trimmedPath)"
         }
 
         var queryItems: [(String, String)] = []

@@ -5,6 +5,18 @@ import Foundation
 // MARK: - Subcommand AST
 
 enum LiveSubcommand: Equatable, Sendable {
+    case open(
+        repoPath: String?,
+        webBaseURL: String?,
+        bundleId: String?,
+        routeId: String?,
+        theme: LiveTheme?,
+        fixture: String?,
+        posture: DevicePosture?,
+        host: String?,
+        platforms: [LivePlatform]?,
+        json: Bool
+    )
     case status(host: String?, json: Bool)
     case start(
         platform: LivePlatform,
@@ -88,6 +100,8 @@ enum LiveSubcommand: Equatable, Sendable {
         port: Int?,
         proxyJump: String?,
         bundleId: String?,
+        url: String?,
+        repoPath: String?,
         json: Bool
     )
     case axTree(
@@ -131,6 +145,36 @@ enum LiveCommands {
         let manager = LiveSessionManager()
 
         switch subcommand {
+        case .open(let repoPath, let webBaseURL, let bundleId, let routeId, let theme, let fixture, let posture, let host, let platforms, let json):
+            let resolvedRepoPath: String
+            if let repoPath, !repoPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                resolvedRepoPath = repoPath
+            } else if let existingRepo = manager.liveWallStateStore.loadIfExists()?.repoPath, !existingRepo.isEmpty {
+                resolvedRepoPath = existingRepo
+            } else {
+                throw CLIError.usage("Missing required --repo <path> option for 'live open'.")
+            }
+            let repoURL = URL(fileURLWithPath: resolvedRepoPath).standardizedFileURL
+            let receipt = try manager.openWorkspace(
+                repoURL: repoURL,
+                webBaseURL: webBaseURL,
+                bundleId: bundleId,
+                routeId: routeId,
+                theme: theme,
+                fixture: fixture,
+                posture: posture,
+                host: host,
+                platforms: platforms
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+            }
+            return CLIOutput(
+                stdout: "Opened Live Wall workspace '\(receipt.app)' at \(receipt.repoPath) (route=\(receipt.selectedRouteId ?? "-"), web=\(receipt.webBaseURL ?? "-"), bundleId=\(receipt.targetBundleId ?? "-")).\n",
+                stderr: "",
+                exitCode: 0
+            )
+
         case .status(let host, let json):
             let report = try manager.status(host: host)
             if json {
@@ -191,7 +235,8 @@ enum LiveCommands {
                 host: host,
                 device: device,
                 port: port,
-                proxyJump: proxyJump
+                proxyJump: proxyJump,
+                repoPath: repoURL.path
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
@@ -254,7 +299,8 @@ enum LiveCommands {
                 bundleId: bundleId,
                 settleMs: settleMs,
                 port: port,
-                proxyJump: proxyJump
+                proxyJump: proxyJump,
+                repoPath: repoURL.path
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {
@@ -275,8 +321,9 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let json):
+        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let url, let repoPath, let json):
             let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
+            let resolvedRepoPath = repoPath.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
             let receipt = try manager.snapshot(
                 platform: platform,
                 outputPath: outURL.path,
@@ -286,7 +333,9 @@ enum LiveCommands {
                 device: device,
                 bundleId: bundleId,
                 port: port,
-                proxyJump: proxyJump
+                proxyJump: proxyJump,
+                url: url,
+                repoPath: resolvedRepoPath
             )
             let exitCode: Int32 = receipt.ok ? 0 : 1
             if json {
@@ -338,7 +387,8 @@ enum LiveCommands {
                 bundleId: bundleId,
                 settleMs: settleMs,
                 port: port,
-                proxyJump: proxyJump
+                proxyJump: proxyJump,
+                repoPath: repoURL.path
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {

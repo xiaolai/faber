@@ -68,6 +68,7 @@ struct LiveWallView: View {
             if viewModel.statusReport == nil {
                 await viewModel.refreshStatus()
             }
+            await viewModel.runLiveSyncLoop()
         }
     }
 
@@ -671,6 +672,17 @@ struct LiveWallView: View {
                 .controlSize(.mini)
                 .disabled(isBusy)
 
+                if platform == .web && viewModel.hasHTTPWebURL && viewModel.capturedFramePaths[.web] != nil {
+                    Picker("Web Surface Source", selection: $viewModel.webShowCapturedPNG) {
+                        Text("Live").tag(false)
+                        Text("PNG").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.mini)
+                    .fixedSize()
+                }
+
                 Spacer(minLength: 0)
 
                 if isBusy {
@@ -730,27 +742,71 @@ struct LiveWallView: View {
         deepLink: String,
         capability: LiveCapabilityStatus?
     ) -> some View {
+        let platformError = viewModel.platformErrors[platform]
+        let frameImage = loadedFrameImage(for: platform)
+        let frameKey = "\(viewModel.capturedFramePaths[platform] ?? "")-\(viewModel.capturedFrameTimestamps[platform]?.timeIntervalSince1970 ?? 0)"
+
         if platform == .web {
-            LiveWebSurfaceView(
-                urlString: deepLink,
-                routeTitle: viewModel.selectedRoute?.title ?? "Route",
-                fixtureName: viewModel.fixture.rawValue,
-                theme: viewModel.appearance
-            )
+            if viewModel.hasHTTPWebURL {
+                if viewModel.webShowCapturedPNG, let image = frameImage {
+                    frameSurfaceImage(image: image, frameKey: frameKey, error: platformError)
+                } else {
+                    ZStack(alignment: .topTrailing) {
+                        LiveWebSurfaceView(
+                            urlString: deepLink,
+                            routeTitle: viewModel.selectedRoute?.title ?? "Route",
+                            fixtureName: viewModel.fixture.rawValue,
+                            theme: viewModel.appearance,
+                            reloadNonce: viewModel.webReloadNonce,
+                            onNavigationStateChange: { isLoading, navError in
+                                viewModel.updateWebNavigationState(isLoading: isLoading, error: navError)
+                            }
+                        )
+
+                        if viewModel.webIsLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(LiveWallMetrics.spaceSM)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if let err = platformError ?? viewModel.webNavigationError {
+                            platformErrorBanner(err)
+                        }
+                    }
+                }
+            } else if let image = frameImage {
+                frameSurfaceImage(image: image, frameKey: frameKey, error: platformError)
+            } else if let platformError {
+                platformErrorCard(platform: platform, message: platformError)
+            } else {
+                LiveWebSurfaceView(
+                    urlString: deepLink,
+                    routeTitle: viewModel.selectedRoute?.title ?? "Route",
+                    fixtureName: viewModel.fixture.rawValue,
+                    theme: viewModel.appearance,
+                    reloadNonce: viewModel.webReloadNonce,
+                    onNavigationStateChange: { isLoading, navError in
+                        viewModel.updateWebNavigationState(isLoading: isLoading, error: navError)
+                    }
+                )
+            }
         } else if (platform == .macos || platform == .linux),
                   let attachedVM = attachedVirtualMachine(for: platform) {
             #if canImport(Virtualization)
             LiveVMSurfaceView(virtualMachine: attachedVM)
+                .overlay(alignment: .bottom) {
+                    if let platformError {
+                        platformErrorBanner(platformError)
+                    }
+                }
             #else
             EmptyView()
             #endif
-        } else if let path = viewModel.capturedFramePaths[platform],
-                  let image = NSImage(contentsOfFile: path) {
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .controlBackgroundColor))
+        } else if let image = frameImage {
+            frameSurfaceImage(image: image, frameKey: frameKey, error: platformError)
+        } else if let platformError {
+            platformErrorCard(platform: platform, message: platformError)
         } else {
             VStack(spacing: LiveWallMetrics.spaceSM) {
                 Image(systemName: platform.symbolName)
@@ -774,6 +830,72 @@ struct LiveWallView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .controlBackgroundColor))
         }
+    }
+
+    private func loadedFrameImage(for platform: LivePlatform) -> NSImage? {
+        guard let path = viewModel.capturedFramePaths[platform],
+              !path.isEmpty,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+            return nil
+        }
+        return NSImage(data: data)
+    }
+
+    private func frameSurfaceImage(image: NSImage, frameKey: String, error: String?) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .id(frameKey)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .overlay(alignment: .bottom) {
+                if let error {
+                    platformErrorBanner(error)
+                }
+            }
+    }
+
+    private func platformErrorCard(platform: LivePlatform, message: String) -> some View {
+        VStack(spacing: LiveWallMetrics.spaceSM) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: LiveWallMetrics.errorIconSize))
+                .foregroundStyle(.red)
+            Text("\(platform.shortTitle) Capture Failed")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.primary)
+            Text(message)
+                .font(.caption2)
+                .foregroundStyle(.red)
+                .multilineTextAlignment(.center)
+                .lineLimit(5)
+                .textSelection(.enabled)
+                .padding(.horizontal, LiveWallMetrics.spaceMD)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.red.opacity(LiveWallMetrics.errorFillOpacity))
+        .overlay {
+            RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                .strokeBorder(Color.red.opacity(LiveWallMetrics.errorBorderOpacity), lineWidth: 1)
+        }
+    }
+
+    private func platformErrorBanner(_ message: String) -> some View {
+        HStack(spacing: LiveWallMetrics.spaceXS) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption2)
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.caption2)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, LiveWallMetrics.spaceSM)
+        .padding(.vertical, LiveWallMetrics.spaceXS)
+        .background(
+            Color(nsColor: .windowBackgroundColor).opacity(LiveWallMetrics.errorBannerBackdropOpacity)
+        )
     }
 
     #if canImport(Virtualization)

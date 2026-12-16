@@ -215,9 +215,24 @@ cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<PLIST
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+PLIST
+
+if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
+    cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'ATSPLIST'
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+ATSPLIST
+fi
+
+cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLISTTAIL'
 </dict>
 </plist>
-PLIST
+PLISTTAIL
 
 CODESIGN_ARGS=(--force --deep --entitlements "${ENTITLEMENTS_FILE}" --sign "${SIGN_IDENTITY}")
 if [[ "${SIGN_IDENTITY}" != "-" ]]; then

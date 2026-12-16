@@ -974,6 +974,71 @@ enum CLIParser {
         case "-h", "--help", "help":
             return .help(subcommand: "live")
 
+        case "open":
+            var repoPath: String?
+            var webBaseURL: String?
+            var bundleId: String?
+            var routeId: String?
+            var theme: LiveTheme?
+            var fixture: String?
+            var posture: DevicePosture?
+            var host: String?
+            var platforms: [LivePlatform]?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--repo":
+                        repoPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--web-base-url", "--base-url", "--url":
+                        webBaseURL = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--bundle-id":
+                        bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--route":
+                        routeId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--theme":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        theme = try parseLiveTheme(raw)
+                    case "--fixture":
+                        fixture = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--posture":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        posture = try parsePosture(raw)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--platforms", "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platforms = try parseLivePlatformList(raw)
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live open'.")
+                    }
+                } else if repoPath == nil {
+                    repoPath = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'live open'.")
+                }
+            }
+            return .live(.open(
+                repoPath: repoPath,
+                webBaseURL: webBaseURL,
+                bundleId: bundleId,
+                routeId: routeId,
+                theme: theme,
+                fixture: fixture,
+                posture: posture,
+                host: host,
+                platforms: platforms,
+                json: json
+            ))
+
         case "status":
             var host: String?
             var json = false
@@ -1414,6 +1479,8 @@ enum CLIParser {
             var port: Int?
             var proxyJump: String?
             var bundleId: String?
+            var url: String?
+            var repoPath: String?
             var json = false
             var i = 0
             while i < rest.count {
@@ -1446,6 +1513,10 @@ enum CLIParser {
                         proxyJump = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--bundle-id":
                         bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--url", "--base-url":
+                        url = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--repo":
+                        repoPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     default:
                         throw CLIError.usage("Unknown option '\(flag)' for 'live snapshot'.")
                     }
@@ -1472,6 +1543,8 @@ enum CLIParser {
                 port: port,
                 proxyJump: proxyJump,
                 bundleId: bundleId,
+                url: url,
+                repoPath: repoPath,
                 json: json
             ))
 
@@ -1687,7 +1760,7 @@ enum CLIParser {
             return .live(.runners(json: json))
 
         default:
-            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: status, runners, start, stop, route, tap, type, posture, capture, snapshot, ax-tree, flow, diff.")
+            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: open, status, runners, start, stop, route, tap, type, posture, capture, snapshot, ax-tree, flow, diff.")
         }
     }
 
@@ -2071,6 +2144,7 @@ enum CLIParser {
         case "live":
             return """
             Usage:
+              faber live open --repo <path> [--web-base-url <url>] [--bundle-id <id>] [--route <id>] [--theme light|dark] [--fixture <name>] [--posture <state>] [--host <ssh>] [--platforms <csv>] [--json]
               faber live status [--host <ssh>] [--json]
               faber live runners [--json]
               faber live start --platform <p> [--device <id>] [--posture phone|folded|half-open|unfolded|tablet|desktop] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--base-url <url>] [--json]
@@ -2080,7 +2154,7 @@ enum CLIParser {
               faber live type <text> --platform <p> [--target <id>] [--device <id>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--json]
               faber live posture <state> --platform <p> [--device <id>] [--host <ssh>] [--json]
               faber live capture <route-id|all> --repo <path> --platforms <csv> [--themes light,dark] [--fixture <name>] --out <dir> [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--settle-ms <ms>] [--json]
-              faber live snapshot --platform <p> --out <png> [--device <id>] [--theme light|dark] [--wayland-display <name>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--json]
+              faber live snapshot --platform <p> --out <png> [--url <url>] [--repo <path>] [--device <id>] [--theme light|dark] [--wayland-display <name>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--json]
               faber live ax-tree --platform windows [--process <name>|--bundle-id <name>] [--title <substr>] [--max-depth <n>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--json]
               faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--theme light|dark] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--settle-ms <ms>] [--json]
               faber live diff <before> <after> [--out <contact-sheet.png>] [--threshold <float>] [--json]

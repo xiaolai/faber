@@ -171,6 +171,12 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         try executor.executeChecked(spec)
         let attrs = try? FileManager.default.attributesOfItem(atPath: outputPath)
         let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        guard bytes > pngSignature.count,
+              let head = try? Data(contentsOf: outURL, options: [.mappedIfSafe]),
+              head.starts(with: pngSignature) else {
+            throw LiveRuntimeError.ioFailed("Web capture for '\(url)' did not produce a valid PNG file at '\(outputPath)' (bytes=\(bytes)).")
+        }
         return LiveCaptureReceipt(
             ok: true,
             platform: .web,
@@ -179,7 +185,8 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             fixture: session?.metadata["fixture"],
             outputPath: outputPath,
             bytes: bytes,
-            commands: [spec.displayString]
+            commands: [spec.displayString],
+            note: "Captured Web frame for '\(url)' (\(viewport.width)x\(viewport.height), theme=\(theme.rawValue))."
         )
     }
 
@@ -219,7 +226,11 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
               colorScheme: cfg.colorScheme
             });
             const page = await context.newPage();
-            await page.goto(cfg.url, { waitUntil: 'networkidle', timeout: 20000 });
+            await page.goto(cfg.url, { waitUntil: 'load', timeout: 20000 });
+            if (cfg.outputPath && typeof page.waitForLoadState === 'function') {
+              await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+              await page.waitForTimeout(250);
+            }
             const act = cfg.action || {};
             if (act.kind === 'tap') {
               if (act.target) { await page.locator(act.target).first().click(); }
@@ -291,16 +302,9 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
             return trimmed
         }
-        let base = session?.metadata["baseURL"] ?? "http://127.0.0.1:3000"
-        let cleanBase = base.hasSuffix("/") ? String(base.dropLast()) : base
-        if trimmed.hasPrefix("/") {
-            return cleanBase + trimmed
-        }
-        if let schemeRange = trimmed.range(of: "://") {
-            let remainder = String(trimmed[schemeRange.upperBound...])
-            return "\(cleanBase)/\(remainder)"
-        }
-        return "\(cleanBase)/\(trimmed)"
+        let rawBase = session?.metadata["baseURL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = (rawBase?.isEmpty == false) ? rawBase! : "http://127.0.0.1:3000"
+        return RouteManifest.resolveURL(deepLink: trimmed, againstWebBaseURL: base)
     }
 
     private func resolveViewport(session: LiveSession?) -> (width: Int, height: Int) {

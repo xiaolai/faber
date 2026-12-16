@@ -554,9 +554,11 @@ struct VirtualizationAndMailboxTests {
             "--platform", "macos",
             "--out", "/tmp/snap.png",
             "--bundle-id", "com.lixiaolai.mochie",
+            "--url", "https://app.mochie.cn",
         ])
-        if case .live(.snapshot(_, _, _, _, _, _, _, _, let bundleId, _)) = snapCmd {
+        if case .live(.snapshot(_, _, _, _, _, _, _, _, let bundleId, let snapURL, _, _)) = snapCmd {
             #expect(bundleId == "com.lixiaolai.mochie")
+            #expect(snapURL == "https://app.mochie.cn")
         } else {
             Issue.record("Expected .live(.snapshot) command")
         }

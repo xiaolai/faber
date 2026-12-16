@@ -58,4 +58,9 @@ enum LiveWallMetrics {
     static let pinShadowRadius: CGFloat = 3
     static let codeBlockFillOpacity: Double = 0.06
     static let mutedTextOpacity: Double = 0.72
+    static let errorFillOpacity: Double = 0.10
+    static let errorBorderOpacity: Double = 0.35
+    static let errorBannerBackdropOpacity: Double = 0.88
+    static let errorIconSize: CGFloat = 24
+    static let syncPollIntervalNanoseconds: UInt64 = 1_000_000_000
 }

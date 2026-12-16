@@ -101,13 +101,14 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
             process.currentDirectoryURL = URL(fileURLWithPath: cwd)
         }
 
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = Self.augmentedPATH(existing: env["PATH"])
         if !spec.environment.isEmpty {
-            var env = ProcessInfo.processInfo.environment
             for (k, v) in spec.environment {
                 env[k] = v
             }
-            process.environment = env
         }
+        process.environment = env
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
@@ -152,6 +153,37 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
             stderr: errBox.data
         )
         #endif
+    }
+
+    /// Ensures LaunchServices-launched macOS apps (`Faber.app`) discover Homebrew, mise, local user binaries,
+    /// and Android platform-tools identically to interactive terminal shells.
+    private static func augmentedPATH(existing: String?) -> String {
+        let baseEntries = (existing ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+            .split(separator: ":")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        var seen = Set(baseEntries)
+        var result = baseEntries
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraEntries = [
+            "\(home)/.local/share/mise/shims",
+            "\(home)/.local/bin",
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/local/sbin",
+            "\(home)/Library/Android/sdk/platform-tools",
+            "\(home)/Library/Android/sdk/emulator",
+        ]
+        for dir in extraEntries where !seen.contains(dir) {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue {
+                seen.insert(dir)
+                result.append(dir)
+            }
+        }
+        return result.joined(separator: ":")
     }
 }
 
@@ -503,5 +535,36 @@ public struct ToolProber: Sendable {
             return LiveToolProbe(tool: "Virtualization.framework", available: false)
         }
         #endif
+    }
+
+    /// Ensures LaunchServices-launched macOS apps (`Faber.app`) discover Homebrew, mise, local user binaries,
+    /// and Android platform-tools identically to interactive terminal shells.
+    private static func augmentedPATH(existing: String?) -> String {
+        let baseEntries = (existing ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+            .split(separator: ":")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        var seen = Set(baseEntries)
+        var result = baseEntries
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraEntries = [
+            "\(home)/.local/share/mise/shims",
+            "\(home)/.local/bin",
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/local/sbin",
+            "\(home)/Library/Android/sdk/platform-tools",
+            "\(home)/Library/Android/sdk/emulator",
+        ]
+        for dir in extraEntries where !seen.contains(dir) {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue {
+                seen.insert(dir)
+                result.append(dir)
+            }
+        }
+        return result.joined(separator: ":")
     }
 }

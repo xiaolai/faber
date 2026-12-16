@@ -45,12 +45,12 @@ if [[ -n "$PROXY_JUMP" ]]; then
   SSH_ARGS+=(-J "$PROXY_JUMP")
 fi
 
-# Create %USERPROFILE%\.faber and write faber-win-agent.ps1 via base64 (safe on cmd.exe or PowerShell default shell)
+# Create %USERPROFILE%\.faber and write faber-win-agent.ps1 via base64 over stdin (no cmdline length limit)
 B64_SCRIPT="$(base64 < "$AGENT_SRC" | tr -d '\n')"
-PS_INSTALL="\$dir = Join-Path \$env:USERPROFILE '.faber'; New-Item -ItemType Directory -Path \$dir -Force | Out-Null; \$dst = Join-Path \$dir 'faber-win-agent.ps1'; [System.IO.File]::WriteAllBytes(\$dst, [Convert]::FromBase64String('${B64_SCRIPT}')); Write-Output \$dst"
+PS_INSTALL="\$dir = Join-Path \$env:USERPROFILE '.faber'; New-Item -ItemType Directory -Path \$dir -Force | Out-Null; \$dst = Join-Path \$dir 'faber-win-agent.ps1'; \$b64 = [Console]::In.ReadToEnd().Trim(); [System.IO.File]::WriteAllBytes(\$dst, [Convert]::FromBase64String(\$b64)); Write-Output \$dst"
 ENC_INSTALL="$(python3 -c 'import base64, sys; print(base64.b64encode(sys.argv[1].encode("utf-16-le")).decode("ascii"))' "$PS_INSTALL")"
 
-INSTALLED_PATH="$(ssh "${SSH_ARGS[@]}" -- "$HOST" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${ENC_INSTALL}")"
+INSTALLED_PATH="$(printf '%s\n' "${B64_SCRIPT}" | ssh "${SSH_ARGS[@]}" -- "$HOST" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${ENC_INSTALL}")"
 echo "Installed: ${INSTALLED_PATH}"
 
 PS_HEALTH="& (Join-Path \$env:USERPROFILE '.faber\faber-win-agent.ps1') 'health'"

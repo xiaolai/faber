@@ -146,9 +146,11 @@ struct RunnerProfileRegistryTests {
         #expect(registry.configuredPlatforms.contains(.windows))
         #expect(registry.configuredPlatforms.contains(.android))
 
-        // Auto-resolves configured SSH host when --host is omitted.
+        // Auto-resolves configured SSH host when --host is omitted or empty/whitespace.
         #expect(try registry.resolvedHost(for: .macos, explicitHost: nil) == "mini-lab-01")
         #expect(try registry.resolvedHost(for: .windows, explicitHost: nil) == "win11-vm")
+        #expect(try registry.resolvedHost(for: .windows, explicitHost: "") == "win11-vm")
+        #expect(try registry.resolvedHost(for: .windows, explicitHost: "   ") == "win11-vm")
         // Unconfigured platforms fall back cleanly to defaults.
         #expect(try registry.resolvedHost(for: .web, explicitHost: nil) == nil)
         #expect(registry.profile(for: .linux).transport == .vm)
@@ -251,6 +253,16 @@ struct RunnerProfileRegistryTests {
         let localStatus = try manager.status(host: "local")
         #expect(localStatus.host == "local")
         #expect(localStatus.capabilities.allSatisfy { $0.host == "local" })
+
+        // 4. Empty string "" or whitespace host in start/status/stop falls back to runners.json (never local).
+        let blankStatus = try manager.status(host: "   ")
+        let winBlank = try #require(blankStatus.capabilities.first { $0.platform == .windows })
+        #expect(winBlank.host == "win-runner-lab")
+
+        let winSession = try manager.start(platform: .windows, options: LiveStartOptions(host: ""))
+        #expect(winSession.host == "win-runner-lab")
+        let stopReceipt = try manager.stop(platform: .windows, sessionId: winSession.sessionId, host: "  ")
+        #expect(stopReceipt.detail.contains("win-runner-lab"))
     }
 
     @Test("CLI end-to-end: faber live diff, faber audit diff, and faber live runners --json")

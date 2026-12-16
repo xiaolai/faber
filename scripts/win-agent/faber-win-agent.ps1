@@ -795,7 +795,247 @@ function Get-CurrentTheme {
     }
 }
 
+# MARK: - Session 0 -> Interactive Session 1 Bridge
+
+function Test-HasInteractiveDesktopSession {
+    try {
+        $activeExplorer = Get-Process -Name 'explorer' -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -gt 0 } | Select-Object -First 1
+        return ($null -ne $activeExplorer)
+    } catch {
+        return $false
+    }
+}
+
+function Ensure-Session1RunnerTask {
+    $faberDir = Join-Path $env:USERPROFILE '.faber'
+    $jobsDir = Join-Path $faberDir 's1-jobs'
+    if (-not (Test-Path $faberDir)) { New-Item -ItemType Directory -Path $faberDir -Force | Out-Null }
+    if (-not (Test-Path $jobsDir)) { New-Item -ItemType Directory -Path $jobsDir -Force | Out-Null }
+
+    $runnerPath = Join-Path $faberDir 's1-runner.ps1'
+    $agentPath = $PSCommandPath
+    if ([string]::IsNullOrWhiteSpace($agentPath)) {
+        $agentPath = Join-Path $faberDir 'faber-win-agent.ps1'
+    }
+
+    $runnerScript = @'
+$ErrorActionPreference = 'Continue'
+$faberDir = Join-Path $env:USERPROFILE '.faber'
+$jobsDir = Join-Path $faberDir 's1-jobs'
+$agentPath = Join-Path $faberDir 'faber-win-agent.ps1'
+
+function Quote-WinArg {
+    param([string]$Arg)
+    if ($null -eq $Arg) { return '""' }
+    if ($Arg -eq '' -or $Arg -match '[\s"]') {
+        $escaped = $Arg -replace '(\\*)"', '$1$1\"'
+        $escaped = $escaped -replace '(\\+)$', '$1$1'
+        return '"' + $escaped + '"'
+    }
+    return $Arg
+}
+
+while ($true) {
+    $pending = @(Get-ChildItem -Path $jobsDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+        (Test-Path (Join-Path $_.FullName 'request.json')) -and
+        (-not (Test-Path (Join-Path $_.FullName 'done.ok')))
+    } | Sort-Object CreationTimeUtc)
+
+    if ($pending.Count -eq 0) {
+        break
+    }
+
+    foreach ($job in $pending) {
+        $lockPath = Join-Path $job.FullName 'running.lock'
+        $lockStream = $null
+        try {
+            $lockStream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        } catch {
+            continue
+        }
+
+        try {
+            $reqRaw = [System.IO.File]::ReadAllText((Join-Path $job.FullName 'request.json'), [System.Text.Encoding]::UTF8)
+            $req = $reqRaw | ConvertFrom-Json
+            $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $agentPath, '--no-session-bridge')
+            foreach ($a in $req.args) {
+                $argList += [string]$a
+            }
+            $argLine = ($argList | ForEach-Object { Quote-WinArg $_ }) -join ' '
+
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = 'powershell.exe'
+            $psi.Arguments = $argLine
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+
+            $proc = New-Object System.Diagnostics.Process
+            $proc.StartInfo = $psi
+            [void]$proc.Start()
+
+            $outMem = New-Object System.IO.MemoryStream
+            $errMem = New-Object System.IO.MemoryStream
+            $outTask = $proc.StandardOutput.BaseStream.CopyToAsync($outMem)
+            $errTask = $proc.StandardError.BaseStream.CopyToAsync($errMem)
+            $proc.WaitForExit()
+            [System.Threading.Tasks.Task]::WaitAll(@($outTask, $errTask))
+
+            [System.IO.File]::WriteAllBytes((Join-Path $job.FullName 'stdout.bin'), $outMem.ToArray())
+            [System.IO.File]::WriteAllBytes((Join-Path $job.FullName 'stderr.bin'), $errMem.ToArray())
+            [System.IO.File]::WriteAllText((Join-Path $job.FullName 'exitcode.txt'), [string]$proc.ExitCode, [System.Text.Encoding]::UTF8)
+            [System.IO.File]::WriteAllText((Join-Path $job.FullName 'done.ok'), 'ok', [System.Text.Encoding]::UTF8)
+        } catch {
+            $errBytes = [System.Text.Encoding]::UTF8.GetBytes((([ordered]@{ ok = $false; error = $_.Exception.Message }) | ConvertTo-Json -Compress))
+            [System.IO.File]::WriteAllBytes((Join-Path $job.FullName 'stdout.bin'), @())
+            [System.IO.File]::WriteAllBytes((Join-Path $job.FullName 'stderr.bin'), $errBytes)
+            [System.IO.File]::WriteAllText((Join-Path $job.FullName 'exitcode.txt'), '1', [System.Text.Encoding]::UTF8)
+            [System.IO.File]::WriteAllText((Join-Path $job.FullName 'done.ok'), 'ok', [System.Text.Encoding]::UTF8)
+        } finally {
+            if ($lockStream) { $lockStream.Dispose() }
+        }
+    }
+}
+'@
+
+    $existingRunner = ''
+    if (Test-Path $runnerPath) {
+        $existingRunner = [System.IO.File]::ReadAllText($runnerPath, [System.Text.Encoding]::UTF8)
+    }
+    if ($existingRunner -ne $runnerScript) {
+        [System.IO.File]::WriteAllText($runnerPath, $runnerScript, (New-Object System.Text.UTF8Encoding($false)))
+    }
+
+    $taskName = 'FaberWinAgentSession1'
+    $taskCheck = cmd /c "schtasks /Query /TN ""$taskName"" >nul 2>&1"
+    $needsTask = ($LASTEXITCODE -ne 0)
+    if (-not $needsTask) {
+        $xmlCheck = schtasks /Query /TN "$taskName" /XML 2>$null
+        if (-not ($xmlCheck -match 's1-runner\.ps1')) {
+            $needsTask = $true
+        }
+    }
+    if ($needsTask) {
+        $userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $escapedRunner = [System.Security.SecurityElement]::Escape($runnerPath)
+        $taskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Principals>
+    <Principal id="Author">
+      <UserId>$userSid</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+  </Settings>
+  <Triggers />
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$escapedRunner"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"@
+        $xmlPath = Join-Path $faberDir 's1-task.xml'
+        [System.IO.File]::WriteAllText($xmlPath, $taskXml, [System.Text.Encoding]::Unicode)
+        $null = schtasks /Create /TN "$taskName" /XML "$xmlPath" /F 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to register Session 1 Scheduled Task '$taskName'."
+        }
+    }
+    return $jobsDir
+}
+
+function Invoke-Session1Bridge {
+    param([string[]]$ForwardArgs)
+
+    $jobsDir = Ensure-Session1RunnerTask
+    $jobId = [Guid]::NewGuid().ToString('N')
+    $jobDir = Join-Path $jobsDir $jobId
+    New-Item -ItemType Directory -Path $jobDir -Force | Out-Null
+
+    try {
+        $reqJson = (@{ args = @($ForwardArgs) } | ConvertTo-Json -Compress)
+        [System.IO.File]::WriteAllText((Join-Path $jobDir 'request.json'), $reqJson, (New-Object System.Text.UTF8Encoding($false)))
+
+        $null = schtasks /Run /TN "FaberWinAgentSession1" 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to trigger Interactive Session 1 task 'FaberWinAgentSession1'."
+        }
+
+        $donePath = Join-Path $jobDir 'done.ok'
+        $deadline = [DateTime]::UtcNow.AddSeconds(25)
+        $lastRunKick = [DateTime]::UtcNow
+        while (-not (Test-Path $donePath)) {
+            if ([DateTime]::UtcNow -gt $deadline) {
+                throw "Timed out waiting for Session 1 execution of 'faber-win-agent.ps1 $($ForwardArgs[0])'."
+            }
+            if (([DateTime]::UtcNow - $lastRunKick).TotalMilliseconds -ge 600 -and -not (Test-Path (Join-Path $jobDir 'running.lock'))) {
+                $null = schtasks /Run /TN "FaberWinAgentSession1" 2>&1
+                $lastRunKick = [DateTime]::UtcNow
+            }
+            Start-Sleep -Milliseconds 30
+        }
+
+        $stdoutPath = Join-Path $jobDir 'stdout.bin'
+        $stderrPath = Join-Path $jobDir 'stderr.bin'
+        $exitPath = Join-Path $jobDir 'exitcode.txt'
+
+        if (Test-Path $stdoutPath) {
+            $outBytes = [System.IO.File]::ReadAllBytes($stdoutPath)
+            if ($outBytes.Length -gt 0) {
+                $sOut = [Console]::OpenStandardOutput()
+                $sOut.Write($outBytes, 0, $outBytes.Length)
+                $sOut.Flush()
+            }
+        }
+        if (Test-Path $stderrPath) {
+            $errBytes = [System.IO.File]::ReadAllBytes($stderrPath)
+            if ($errBytes.Length -gt 0) {
+                $sErr = [Console]::OpenStandardError()
+                $sErr.Write($errBytes, 0, $errBytes.Length)
+                $sErr.Flush()
+            }
+        }
+        $rc = 0
+        if (Test-Path $exitPath) {
+            $rcText = ([System.IO.File]::ReadAllText($exitPath, [System.Text.Encoding]::UTF8)).Trim()
+            [void][int]::TryParse($rcText, [ref]$rc)
+        }
+        exit $rc
+    } finally {
+        Remove-Item -Path $jobDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # MARK: - Dispatch
+
+$noSessionBridge = $false
+$effectiveRawArgs = New-Object System.Collections.Generic.List[string]
+if ($RawArgs) {
+    foreach ($tok in $RawArgs) {
+        if ($tok -eq '--no-session-bridge') {
+            $noSessionBridge = $true
+        } else {
+            $effectiveRawArgs.Add($tok)
+        }
+    }
+}
+$RawArgs = $effectiveRawArgs.ToArray()
 
 if (-not $RawArgs -or $RawArgs.Count -eq 0) {
     Fail-Agent "Missing command. Expected: health|theme|open|navigate|capture|ax-tree|tap|type|key|input|start|stop|version"
@@ -805,6 +1045,18 @@ $cmd = $RawArgs[0].ToLowerInvariant()
 $rest = @()
 if ($RawArgs.Count -gt 1) {
     $rest = $RawArgs[1..($RawArgs.Count - 1)]
+}
+
+$session1Commands = @('capture', 'ax-tree', 'open', 'navigate', 'tap', 'type', 'key', 'input', 'theme')
+if (-not $noSessionBridge -and ($cmd -in $session1Commands)) {
+    try {
+        $currentSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+        if ($currentSessionId -eq 0 -and (Test-HasInteractiveDesktopSession)) {
+            Invoke-Session1Bridge -ForwardArgs $RawArgs
+        }
+    } catch {
+        Fail-Agent $_.Exception.Message
+    }
 }
 
 try {

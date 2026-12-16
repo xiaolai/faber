@@ -345,16 +345,19 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
     }
 
     /// Resolves the effective SSH host for a platform:
-    /// 1. Explicit `--host` always wins (`"local"` explicitly forces local execution and returns `nil`).
-    /// 2. Otherwise, if the configured profile is enabled with `.ssh` transport and a non-empty host, returns it.
-    /// 3. Otherwise returns `nil` (local / VM transport).
+    /// 1. Non-empty explicit `--host` always wins (`"local"` explicitly forces local execution and returns `nil`).
+    /// 2. Empty or whitespace-only `explicitHost` is treated identically to `nil` and falls back to `runners.json`.
+    /// 3. Otherwise, if the configured profile is enabled with `.ssh` transport and a non-empty host, returns it.
+    /// 4. Otherwise returns `nil` (local / VM transport).
     public func resolvedHost(for platform: LivePlatform, explicitHost: String?) throws -> String? {
         if let explicitHost {
             let trimmed = explicitHost.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || trimmed == "local" {
-                return nil
+            if !trimmed.isEmpty {
+                if trimmed == "local" {
+                    return nil
+                }
+                return try SSHConnectionSpec.parse(trimmed).canonicalHostString
             }
-            return try SSHConnectionSpec.parse(trimmed).canonicalHostString
         }
 
         let prof = profile(for: platform)

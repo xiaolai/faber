@@ -124,4 +124,69 @@ struct RouteManifestTests {
         #expect(codes.contains("DISCONTINUOUS_FLOW_EDGE"))
         #expect(codes.contains("INVALID_FLOW_ACTION"))
     }
+
+    @Test("Resolves custom-scheme routes against HTTPS webBaseURL and decodes optional manifest targets")
+    func webBaseURLResolutionAndOptionalTargets() throws {
+        let rawJSON = """
+        {
+          "version": "1.0",
+          "app": "Mochie",
+          "deepLinkScheme": "mochie",
+          "webBaseURL": "https://app.mochie.cn",
+          "macOSBundleID": "im.mochie.app",
+          "targets": {
+            "windowsProcess": "Mochie"
+          },
+          "routes": [
+            {
+              "id": "auth",
+              "title": "Auth",
+              "group": "Onboarding",
+              "deepLink": "mochie://route/auth",
+              "fixtures": ["Light", "Populated"],
+              "platforms": ["macos", "windows", "web"]
+            },
+            {
+              "id": "daemon",
+              "title": "Local Daemon",
+              "group": "Desktop",
+              "deepLink": "mochie://route/settings?section=daemon",
+              "webPath": "/settings?section=daemon",
+              "fixtures": ["Light", "Populated"],
+              "platforms": ["macos", "windows", "web"]
+            }
+          ],
+          "flows": []
+        }
+        """
+        let manifest = try JSONDecoder().decode(RouteManifest.self, from: Data(rawJSON.utf8))
+        #expect(manifest.effectiveDefaultWebBaseURL == "https://app.mochie.cn")
+        #expect(manifest.effectiveDefaultMacOSBundleID == "im.mochie.app")
+        #expect(manifest.defaultBundleID(for: .macos) == "im.mochie.app")
+        #expect(manifest.defaultBundleID(for: .windows) == "Mochie")
+
+        let authURL = manifest.resolveDeepLink(
+            for: manifest.routes[0],
+            fixture: "Populated",
+            theme: .light,
+            baseURL: "https://app.mochie.cn"
+        )
+        #expect(authURL == "https://app.mochie.cn/route/auth?fixture=Populated&theme=light")
+
+        let daemonURL = manifest.resolveDeepLink(
+            for: manifest.routes[1],
+            fixture: "Populated",
+            theme: .dark,
+            baseURL: "https://app.mochie.cn/?demo=1"
+        )
+        #expect(daemonURL == "https://app.mochie.cn/settings?demo=1&section=daemon&fixture=Populated&theme=dark")
+
+        let nativeURL = manifest.resolveDeepLink(
+            for: manifest.routes[0],
+            fixture: "Populated",
+            theme: .light,
+            baseURL: nil
+        )
+        #expect(nativeURL == "mochie://route/auth?fixture=Populated&theme=light")
+    }
 }

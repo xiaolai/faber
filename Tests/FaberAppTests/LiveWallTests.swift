@@ -407,5 +407,172 @@ struct LiveWallTests {
         #expect(winOffline.available == false)
         #expect(vm.capabilityStatusLabel(for: winOffline) == "Offline (unreachable-win)")
     }
+
+    @Test("Web Base URL resolves custom-scheme routes to HTTPS, auto-captures on Start/Navigate, isolates bundleId, and syncs CLI state")
+    @MainActor
+    func webResolutionAutoCaptureAndCLISync() async throws {
+        final class ScriptedExecutor: RuntimeCommandExecutor, @unchecked Sendable {
+            let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x11, 0x22, 0x33])
+            var shouldFailWebCapture = false
+            var capturedPlaywrightURLs: [String] = []
+            var sshHosts: [String] = []
+
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                if spec.executable == "/usr/bin/ssh" {
+                    if let dashDashIdx = spec.arguments.firstIndex(of: "--"),
+                       dashDashIdx + 1 < spec.arguments.count {
+                        sshHosts.append(spec.arguments[dashDashIdx + 1])
+                    }
+                    if let last = spec.arguments.last, last.contains("-EncodedCommand ") {
+                        let enc = String(last.split(separator: " ").last ?? "")
+                        let decoded = WindowsLiveAdapter.decodePowerShellCommand(enc) ?? ""
+                        if decoded.contains("'health'") {
+                            return RuntimeCommandOutput(
+                                exitCode: 0,
+                                stdoutString: #"{"ok":true,"agentVersion":"1.0.0","osVersion":"Windows 11","arch":"ARM64","dpiScale":1.0,"theme":"light","dotnetVersion":"4.0","hostname":"WIN-RUNNER-LAB"}"#
+                            )
+                        }
+                        if decoded.contains("'capture'") {
+                            return RuntimeCommandOutput(exitCode: 0, stdoutString: fakePNG.base64EncodedString())
+                        }
+                    }
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: #"{"ok":true}"#)
+                }
+                if spec.executable == "node", spec.arguments.count >= 3,
+                   let data = spec.arguments[2].data(using: .utf8),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if let url = json["url"] as? String {
+                        capturedPlaywrightURLs.append(url)
+                    }
+                    if let outPath = json["outputPath"] as? String {
+                        if shouldFailWebCapture {
+                            return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "Simulated capture failure")
+                        }
+                        try? fakePNG.write(to: URL(fileURLWithPath: outPath))
+                    }
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+                }
+                if spec.executable == "which" {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "tool")\n")
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+            }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-sync-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let repoDir = tmpDir.appendingPathComponent("mochie-clients", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+
+        let manifest = RouteManifest(
+            version: "1.0",
+            app: "Mochie",
+            deepLinkScheme: "mochie",
+            webBaseURL: "https://app.mochie.cn",
+            macOSBundleID: "im.mochie.app",
+            routes: [
+                RouteDefinition(
+                    id: "auth",
+                    title: "Auth",
+                    group: "Onboarding",
+                    deepLink: "mochie://route/auth",
+                    fixtures: [RouteFixture(name: "Populated")],
+                    platforms: [.web, .macos, .windows]
+                ),
+                RouteDefinition(
+                    id: "chat",
+                    title: "Chat",
+                    group: "Primary",
+                    deepLink: "mochie://route/chat",
+                    fixtures: [RouteFixture(name: "Populated")],
+                    platforms: [.web, .macos, .windows]
+                ),
+            ],
+            flows: []
+        )
+        try manifest.save(to: RouteManifest.manifestURL(inRepo: repoDir))
+
+        let runnersURL = tmpDir.appendingPathComponent("runners.json")
+        let runnersJSON = """
+        {
+          "schemaVersion": "1.0",
+          "runners": {
+            "windows": { "transport": "ssh", "host": "win-runner-lab", "enabled": true }
+          }
+        }
+        """
+        try Data(runnersJSON.utf8).write(to: runnersURL)
+
+        let registry = try RunnerProfileRegistry.load(from: runnersURL)
+        let executor = ScriptedExecutor()
+        let sessionsURL = tmpDir.appendingPathComponent("sessions.json")
+        let cliManager = LiveSessionManager(
+            executor: executor,
+            sessionsFileURL: sessionsURL,
+            runnerRegistry: registry
+        )
+
+        // 1. CLI opens workspace & captures Web + Windows frames (zero Studio interaction).
+        let openReceipt = try cliManager.openWorkspace(repoURL: repoDir)
+        #expect(openReceipt.webBaseURL == "https://app.mochie.cn")
+        #expect(openReceipt.targetBundleId == "im.mochie.app")
+
+        _ = try cliManager.start(platform: .web, options: LiveStartOptions(baseURL: "https://app.mochie.cn"))
+        let cliWebPNG = tmpDir.appendingPathComponent("cli-web.png")
+        let webSnap = try cliManager.snapshot(
+            platform: .web,
+            outputPath: cliWebPNG.path,
+            theme: .light,
+            url: "https://app.mochie.cn/route/auth"
+        )
+        #expect(webSnap.ok && webSnap.bytes == executor.fakePNG.count)
+
+        let cliWinPNG = tmpDir.appendingPathComponent("cli-win.png")
+        let winSnap = try cliManager.snapshot(platform: .windows, outputPath: cliWinPNG.path)
+        #expect(winSnap.ok && winSnap.bytes == executor.fakePNG.count)
+        #expect(executor.sshHosts.contains("win-runner-lab"))
+
+        // 2. Studio ViewModel auto-hydrates repo, webBaseURL, targetBundleId, active sessions, and CLI PNGs.
+        let studioManager = LiveSessionManager(
+            executor: executor,
+            sessionsFileURL: sessionsURL,
+            runnerRegistry: registry
+        )
+        let vm = LiveWallViewModel(
+            sessionManager: studioManager,
+            captureOutputDirectory: tmpDir.appendingPathComponent("studio-captures", isDirectory: true)
+        )
+        #expect(vm.repoURL?.standardizedFileURL.path == repoDir.standardizedFileURL.path)
+        #expect(vm.manifest.app == "Mochie")
+        #expect(vm.webBaseURL == "https://app.mochie.cn")
+        #expect(vm.targetBundleId == "im.mochie.app")
+        #expect(vm.hasHTTPWebURL == true)
+        #expect(vm.resolvedDeepLink(for: .web) == "https://app.mochie.cn/route/auth?fixture=Populated&theme=light")
+        #expect(vm.capturedFramePaths[.web] == cliWebPNG.path)
+        #expect(vm.capturedFramePaths[.windows] == cliWinPNG.path)
+        #expect(vm.selectedPlatforms.contains(.windows))
+        #expect(vm.effectiveBundleId(for: .macos) == "im.mochie.app")
+        #expect(vm.effectiveBundleId(for: .windows) == nil)
+
+        // 3. CLI navigates to 'chat' -> Studio watcher picks up route change seamlessly.
+        _ = try cliManager.navigate(manifest: manifest, routeId: "chat", platform: .web, theme: .dark, fixture: "Populated", repoPath: repoDir.path)
+        vm.syncFromSharedStateIfAvailable(force: false)
+        #expect(vm.selectedRouteId == "chat")
+        #expect(vm.appearance == .dark)
+        #expect(vm.resolvedDeepLink(for: .web) == "https://app.mochie.cn/route/chat?fixture=Populated&theme=dark")
+
+        // 4. Studio Start & Navigate auto-capture PNGs; failure surfaces clear per-platform error banner.
+        vm.remoteHost = "   "
+        let startedWin = await vm.startSession(for: .windows)
+        #expect(startedWin?.host == "win-runner-lab")
+        #expect(vm.platformErrors[.windows] == nil)
+        #expect(vm.capturedFramePaths[.windows] != cliWinPNG.path)
+
+        executor.shouldFailWebCapture = true
+        let webNav = await vm.navigate(to: "auth", platform: .web)
+        #expect(webNav?.ok == true)
+        #expect(vm.platformErrors[.web]?.contains("Simulated capture failure") == true)
+    }
 }
 #endif
