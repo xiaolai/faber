@@ -148,6 +148,9 @@ def run_capture(
     fixtures_path: Path = DEFAULT_FIXTURES,
     cells: Optional[List[str]] = None,
     serial: Optional[str] = None,
+    apk: Optional[Path] = None,
+    component: Optional[str] = None,
+    url: Optional[str] = None,
     check_env: bool = False,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
@@ -202,24 +205,115 @@ def run_capture(
         return receipt
 
     chosen = env["selected_serial"]
+    out_dir.mkdir(parents=True, exist_ok=True)
     displays = _list_display_ids(chosen)
+    receipt["selected_serial"] = chosen
     receipt["displays"] = displays
-    receipt["lifecycle"].extend(["DISCOVER_DISPLAY_IDS", "BUILD", "INSTALL", "POSTURE_DRIVE", "CAPTURE"])
-    receipt["verdict"] = "SKIPPED"
-    receipt["status"] = "UNSUPPORTED_ENV"
-    receipt["reason"] = (
-        "Live Android APK install & FoldingFeature capture requires a compiled spike APK "
-        "on an idle remote runner (no live device mutation performed)."
-    )
-    receipt["captures"] = [
-        {
-            "cell": f["id"],
-            "size": f"{f['width']}x{f['height']}",
-            "displayRole": f.get("displayRole", "primary"),
-            "commands": build_posture_commands(f, chosen, displays, out_dir / f"{f['id']}.png"),
-        }
-        for f in fixtures
-    ]
+    receipt["lifecycle"].append("DISCOVER_DISPLAY_IDS")
+
+    # Optional APK install
+    if apk is not None:
+        receipt["lifecycle"].append("INSTALL")
+        inst_proc = subprocess.run(
+            ["adb", "-s", chosen, "install", "-r", str(apk)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if inst_proc.returncode != 0:
+            receipt["verdict"] = "INFRA_ERROR"
+            receipt["status"] = "APK_INSTALL_FAILED"
+            receipt["reason"] = (inst_proc.stderr or inst_proc.stdout or "adb install failed").strip()[:300]
+            return receipt
+
+    # Optional activity / deep-link launch
+    if component or url:
+        receipt["lifecycle"].append("DRIVE")
+        am_cmd = ["adb", "-s", chosen, "shell", "am", "start"]
+        if url:
+            am_cmd.extend(["-a", "android.intent.action.VIEW", "-d", url])
+        if component:
+            am_cmd.extend(["-n", component])
+        am_proc = subprocess.run(am_cmd, capture_output=True, text=True, timeout=20, check=False)
+        if am_proc.returncode != 0:
+            receipt["verdict"] = "INFRA_ERROR"
+            receipt["status"] = "AM_START_FAILED"
+            receipt["reason"] = (am_proc.stderr or am_proc.stdout or "am start failed").strip()[:300]
+            return receipt
+
+    receipt["lifecycle"].extend(["POSTURE_DRIVE", "CAPTURE"])
+    captured: List[Dict[str, Any]] = []
+
+    try:
+        for f in fixtures:
+            cid = f["id"]
+            out_png = out_dir / f"{cid}.png"
+            planned_cmds = build_posture_commands(f, chosen, displays, out_png)
+            cfg = f.get("androidDisplayConfig") or {}
+            selector = cfg.get("displaySelector", "inner")
+            display_id = displays.get(selector, "0")
+
+            # Execute posture & display setup commands (all commands except final screencap)
+            for cmd in planned_cmds[:-1]:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+                # `adb emu sensor` is emulator-only; tolerate non-zero on physical devices
+                if proc.returncode != 0 and "emu" not in cmd:
+                    receipt["verdict"] = "INFRA_ERROR"
+                    receipt["status"] = "POSTURE_FAILED"
+                    receipt["reason"] = (
+                        f"Posture command failed for {cid}: "
+                        f"{(proc.stderr or proc.stdout or f'exit {proc.returncode}').strip()[:300]}"
+                    )
+                    receipt["captures"] = captured
+                    return receipt
+
+            # Capture raw PNG bytes via `adb -s <serial> exec-out screencap -p -d <display_id>`
+            cap_cmd = ["adb", "-s", chosen, "exec-out", "screencap", "-p", "-d", display_id]
+            cap_proc = subprocess.run(cap_cmd, capture_output=True, timeout=20, check=False)
+            if cap_proc.returncode != 0 or not cap_proc.stdout:
+                err_txt = (cap_proc.stderr or b"").decode("utf-8", errors="replace").strip()
+                receipt["verdict"] = "INFRA_ERROR"
+                receipt["status"] = "SCREENCAP_FAILED"
+                receipt["reason"] = (
+                    f"adb screencap failed for {cid} on display {display_id}: "
+                    f"{err_txt or f'exit {cap_proc.returncode}, 0 bytes'}"
+                )
+                receipt["captures"] = captured
+                return receipt
+
+            out_png.write_bytes(cap_proc.stdout)
+            if not out_png.is_file() or out_png.stat().st_size == 0:
+                receipt["verdict"] = "FAIL"
+                receipt["status"] = "MISSING_PNG"
+                receipt["reason"] = f"Empty PNG written at {out_png} for {cid}."
+                receipt["captures"] = captured
+                return receipt
+
+            captured.append({
+                "cell": cid,
+                "size": f"{f['width']}x{f['height']}",
+                "displayRole": f.get("displayRole", "primary"),
+                "displayId": display_id,
+                "png": str(out_png),
+                "image": str(out_png),
+                "bytes": out_png.stat().st_size,
+                "commands": planned_cmds,
+            })
+    finally:
+        # Best-effort restore display override
+        subprocess.run(
+            ["adb", "-s", chosen, "shell", "wm", "size", "reset"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+    receipt["verdict"] = "PASS"
+    receipt["status"] = "OK"
+    receipt["reason"] = f"Captured {len(captured)} Android screenshot(s) via adb screencap on {chosen}."
+    receipt["captures"] = captured
     return receipt
 
 
@@ -230,6 +324,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
     parser.add_argument("--cells", type=str, default="", help="Comma-separated fixture IDs")
     parser.add_argument("--serial", type=str, default=None, help="Specific adb device/AVD serial")
+    parser.add_argument("--apk", type=Path, default=None, help="Optional APK to install before capture")
+    parser.add_argument("--component", type=str, default=None, help="Optional Android component to launch")
+    parser.add_argument("--url", type=str, default=None, help="Optional deep link URI to launch")
     parser.add_argument("--check-env", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true", default=True)
@@ -243,6 +340,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         fixtures_path=args.fixtures,
         cells=cells,
         serial=args.serial,
+        apk=args.apk,
+        component=args.component,
+        url=args.url,
         check_env=args.check_env,
         dry_run=args.dry_run,
     )

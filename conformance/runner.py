@@ -29,6 +29,9 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from conformance.grader import Verdict, grade_bundle  # type: ignore[import-not-found]
+    from stacks.android import capture as android_capture  # type: ignore[import-not-found]
+    from stacks.ios import capture as ios_capture  # type: ignore[import-not-found]
+    from stacks.linux import capture as linux_capture  # type: ignore[import-not-found]
     from stacks.macos.capture import (  # type: ignore[import-not-found]
         SPARSE_8_CELLS,
         CommandResult,
@@ -40,6 +43,9 @@ if __package__ in (None, ""):
     from stacks.web.capture import capture_web  # type: ignore[import-not-found]
 else:
     from .grader import Verdict, grade_bundle
+    from stacks.android import capture as android_capture
+    from stacks.ios import capture as ios_capture
+    from stacks.linux import capture as linux_capture
     from stacks.macos.capture import (
         SPARSE_8_CELLS,
         CommandResult,
@@ -49,6 +55,8 @@ else:
         default_executor,
     )
     from stacks.web.capture import capture_web
+
+SUPPORTED_TARGETS: Tuple[str, ...] = ("macos", "web", "linux", "ios", "android")
 
 ExecutorFn = Callable[[Sequence[str]], CommandResult]
 
@@ -111,6 +119,56 @@ def _utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _manifest_from_driver_receipt(
+    target: str,
+    driver_receipt: Dict[str, Any],
+    bundle_dir: Path,
+    *,
+    product_name: str = "FaberHarness",
+) -> Dict[str, Any]:
+    """Convert a Tier 1 capture driver receipt (linux/ios/android) into a grader-compatible manifest."""
+    cells: List[Dict[str, Any]] = []
+    for cap in driver_receipt.get("captures", []):
+        cid = str(cap.get("cell") or cap.get("id") or "cell")
+        raw_img = cap.get("png") or cap.get("image")
+        rel_img: Optional[str] = None
+        if raw_img:
+            p = Path(raw_img)
+            try:
+                rel_img = str(p.resolve().relative_to(bundle_dir.resolve()))
+            except Exception:
+                rel_img = f"cells/{p.name}"
+        entry: Dict[str, Any] = {
+            "id": cid,
+            "size": cap.get("size"),
+            "image": rel_img,
+        }
+        if cap.get("posture"):
+            entry["posture"] = cap["posture"]
+        if cap.get("displayRole"):
+            entry["displayRole"] = cap["displayRole"]
+        cells.append(entry)
+
+    return {
+        "schemaVersion": "1.0",
+        "platform": target,
+        "os": target,
+        "status": "OK",
+        "bundleId": f"com.faber.{target}.{product_name.lower()}",
+        "windowTitle": "Faber Studio",
+        "driver": driver_receipt.get("driver", f"stacks/{target}/capture.py"),
+        "states": {
+            "multi_view": len(cells) >= 1,
+            "populated_scrolled": len(cells) >= 2,
+            "interactive": False,
+            "light_mode": True,
+            "dark_mode": False,
+            "toggle_on": False,
+        },
+        "cells": cells,
+    }
+
+
 class AuditRunner:
     """Deterministic 10-phase Faber visual/conformance audit runner."""
 
@@ -144,6 +202,14 @@ class AuditRunner:
         run_id: Optional[str] = None,
         product_name: str = "FaberHarness",
         browser_name: str = "chromium",
+        lima_instance: Optional[str] = None,
+        app_cmd: Optional[str] = None,
+        serial: Optional[str] = None,
+        udid: Optional[str] = None,
+        bundle_id: Optional[str] = None,
+        url: Optional[str] = None,
+        allow_local_headless: bool = False,
+        cells: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Execute the full 10-phase lifecycle and emit an immutable EvidenceBundle."""
         rid = run_id or f"run-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
@@ -204,6 +270,31 @@ class AuditRunner:
             elif target == "web":
                 leased = True
                 record_phase(LifecyclePhase.LEASE, "OK", t0, "Acquired local headless web lease")
+            elif target == "linux":
+                leased = True
+                record_phase(LifecyclePhase.LEASE, "OK", t0, "Acquired Linux headless Wayland lease")
+            elif target == "ios":
+                if not self.remote_host and not allow_local_headless:
+                    verdict = Verdict.SKIPPED
+                    verdict_reason = "REMOTE_HOST_REQUIRED"
+                    record_phase(
+                        LifecyclePhase.LEASE,
+                        "SKIPPED",
+                        t0,
+                        "iOS simctl capture requires --remote <host> (or FABER_REMOTE_HOST) or --allow-local-headless; Simulator.app GUI is forbidden.",
+                    )
+                    aborted = True
+                else:
+                    leased = True
+                    lease_msg = (
+                        f"Acquired remote iOS simctl lease on {self.remote_host}"
+                        if self.remote_host
+                        else "Acquired local CLI-only headless simctl lease"
+                    )
+                    record_phase(LifecyclePhase.LEASE, "OK", t0, lease_msg)
+            elif target == "android":
+                leased = True
+                record_phase(LifecyclePhase.LEASE, "OK", t0, "Acquired Android adb capture lease")
             else:
                 verdict = Verdict.SKIPPED
                 verdict_reason = "UNSUPPORTED_TARGET"
@@ -231,7 +322,7 @@ class AuditRunner:
                         else:
                             console_uid = first_line
                             record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, f"console_uid={console_uid}", cmds)
-                else:
+                elif target == "web":
                     if not spike_dir.exists():
                         verdict = Verdict.INFRA_ERROR
                         verdict_reason = "SPIKE_DIR_MISSING"
@@ -239,6 +330,51 @@ class AuditRunner:
                         aborted = True
                     else:
                         record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, f"Web spike verified at {spike_dir}")
+                elif target == "linux":
+                    if not spike_dir.exists():
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "SPIKE_DIR_MISSING"
+                        record_phase(LifecyclePhase.PREFLIGHT, "INFRA_ERROR", t0, f"Missing spike dir: {spike_dir}")
+                        aborted = True
+                    else:
+                        env = linux_capture.probe_environment(lima_instance=lima_instance)
+                        if not env.get("ready"):
+                            verdict = Verdict.SKIPPED
+                            verdict_reason = "UNSUPPORTED_ENV"
+                            record_phase(LifecyclePhase.PREFLIGHT, "SKIPPED", t0, str(env.get("reason", "Linux Wayland unavailable")))
+                            aborted = True
+                        else:
+                            record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, str(env.get("reason", "Linux Wayland ready")))
+                elif target == "ios":
+                    if not spike_dir.exists():
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "SPIKE_DIR_MISSING"
+                        record_phase(LifecyclePhase.PREFLIGHT, "INFRA_ERROR", t0, f"Missing spike dir: {spike_dir}")
+                        aborted = True
+                    else:
+                        env = ios_capture.probe_environment(remote_host=self.remote_host)
+                        if not env.get("ready"):
+                            verdict = Verdict.SKIPPED
+                            verdict_reason = "UNSUPPORTED_ENV"
+                            record_phase(LifecyclePhase.PREFLIGHT, "SKIPPED", t0, str(env.get("reason", "iOS simctl unavailable")))
+                            aborted = True
+                        else:
+                            record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, str(env.get("reason", "iOS simctl ready")))
+                elif target == "android":
+                    if not spike_dir.exists():
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "SPIKE_DIR_MISSING"
+                        record_phase(LifecyclePhase.PREFLIGHT, "INFRA_ERROR", t0, f"Missing spike dir: {spike_dir}")
+                        aborted = True
+                    else:
+                        env = android_capture.probe_environment(serial=serial)
+                        if not env.get("ready"):
+                            verdict = Verdict.SKIPPED
+                            verdict_reason = "UNSUPPORTED_ENV"
+                            record_phase(LifecyclePhase.PREFLIGHT, "SKIPPED", t0, str(env.get("reason", "Android adb unavailable")))
+                            aborted = True
+                        else:
+                            record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, str(env.get("reason", "Android adb ready")))
             else:
                 record_phase(LifecyclePhase.PREFLIGHT, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
 
@@ -256,8 +392,10 @@ class AuditRunner:
                         aborted = True
                     else:
                         record_phase(LifecyclePhase.BUILD, "OK", t0, f"Built {app_bundle}", cmds)
-                else:
+                elif target == "web":
                     record_phase(LifecyclePhase.BUILD, "OK", t0, "Static HTML5/CSS web spike requires no native compile")
+                else:
+                    record_phase(LifecyclePhase.BUILD, "OK", t0, f"Delegated {target} build stage to stack capture driver")
             else:
                 record_phase(LifecyclePhase.BUILD, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
 
@@ -274,8 +412,10 @@ class AuditRunner:
                         aborted = True
                     else:
                         record_phase(LifecyclePhase.INSTALL, "OK", t0, f"Verified bundle at {app_bundle}", cmds)
-                else:
+                elif target == "web":
                     record_phase(LifecyclePhase.INSTALL, "OK", t0, "Web assets staged for headless browser")
+                else:
+                    record_phase(LifecyclePhase.INSTALL, "OK", t0, f"Staged {target} spike for capture driver")
             else:
                 record_phase(LifecyclePhase.INSTALL, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
 
@@ -293,8 +433,10 @@ class AuditRunner:
                         aborted = True
                     else:
                         record_phase(LifecyclePhase.DRIVE, "OK", t0, f"Launched via launchctl asuser {console_uid}", cmds)
-                else:
+                elif target == "web":
                     record_phase(LifecyclePhase.DRIVE, "OK", t0, f"Prepared Playwright {browser_name} driver")
+                else:
+                    record_phase(LifecyclePhase.DRIVE, "OK", t0, f"Prepared {target} capture driver")
             else:
                 record_phase(LifecyclePhase.DRIVE, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
 
@@ -366,7 +508,7 @@ class AuditRunner:
                             "cells": captured_cells,
                         }
                         record_phase(LifecyclePhase.CAPTURE, "OK", t0, f"Captured {len(captured_cells)} macOS cells", cmds)
-                else:
+                elif target == "web":
                     manifest = capture_web(
                         spike_dir,
                         bundle_dir,
@@ -385,6 +527,55 @@ class AuditRunner:
                         aborted = True
                     else:
                         record_phase(LifecyclePhase.CAPTURE, "OK", t0, f"Captured {len(manifest.get('cells', []))} web cells")
+                else:
+                    if target == "linux":
+                        driver_receipt = linux_capture.run_capture(
+                            spike_dir=spike_dir,
+                            out_dir=cells_dir,
+                            cells=cells,
+                            lima_instance=lima_instance,
+                            app_cmd=app_cmd,
+                        )
+                    elif target == "ios":
+                        driver_receipt = ios_capture.run_capture(
+                            spike_dir=spike_dir,
+                            out_dir=cells_dir,
+                            cells=cells,
+                            remote_host=self.remote_host,
+                            udid=udid,
+                            bundle_id=bundle_id,
+                            url=url,
+                            allow_local_headless=allow_local_headless,
+                        )
+                    else:
+                        driver_receipt = android_capture.run_capture(
+                            spike_dir=spike_dir,
+                            out_dir=cells_dir,
+                            cells=cells,
+                            serial=serial,
+                            url=url,
+                        )
+
+                    d_verdict = str(driver_receipt.get("verdict", "INFRA_ERROR"))
+                    if d_verdict == Verdict.SKIPPED.value:
+                        verdict = Verdict.SKIPPED
+                        verdict_reason = str(driver_receipt.get("status", "UNSUPPORTED_ENV"))
+                        record_phase(LifecyclePhase.CAPTURE, "SKIPPED", t0, str(driver_receipt.get("reason", f"{target} skipped")))
+                        aborted = True
+                    elif d_verdict != Verdict.PASS.value:
+                        verdict = Verdict(d_verdict) if d_verdict in {v.value for v in Verdict} else Verdict.INFRA_ERROR
+                        verdict_reason = str(driver_receipt.get("status", f"{target.upper()}_CAPTURE_FAILED"))
+                        record_phase(LifecyclePhase.CAPTURE, verdict.value, t0, str(driver_receipt.get("reason", f"{target} capture failed")))
+                        aborted = True
+                    else:
+                        manifest = _manifest_from_driver_receipt(
+                            target,
+                            driver_receipt,
+                            bundle_dir,
+                            product_name=product_name,
+                        )
+                        (bundle_dir / "capture-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                        record_phase(LifecyclePhase.CAPTURE, "OK", t0, f"Captured {len(manifest.get('cells', []))} {target} cells")
             else:
                 record_phase(LifecyclePhase.CAPTURE, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
 
@@ -475,7 +666,7 @@ class AuditRunner:
             "timestamp": _utc_now(),
             "target": target,
             "platform": target,
-            "remoteHost": self.remote_host if target == "macos" else None,
+            "remoteHost": self.remote_host if target in ("macos", "ios") else None,
             "spikeDir": str(spike_dir),
             "bundleDir": str(bundle_dir),
             "verdict": verdict.value,
@@ -492,14 +683,23 @@ class AuditRunner:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Faber Layer 3 Remote Audit Runner")
     parser.add_argument("spike_dir", type=Path, help="Path to compiled spike directory")
-    parser.add_argument("--target", required=True, choices=("macos", "web"), help="Target platform")
+    parser.add_argument("--target", required=True, choices=SUPPORTED_TARGETS, help="Target platform")
     parser.add_argument("--remote", type=str, default=None, help="Remote Mac mini SSH host (or FABER_REMOTE_HOST)")
     parser.add_argument("--out", type=Path, default=Path("evidence"), help="Output directory for EvidenceBundle")
     parser.add_argument("--baseline", type=Path, default=None, help="Same-OS baseline directory for dHash diff")
     parser.add_argument("--browser", choices=("chromium", "webkit"), default="chromium")
+    parser.add_argument("--lima-instance", type=str, default=None, help="Lima ARM64 VM name for Linux Wayland capture")
+    parser.add_argument("--app-cmd", type=str, default=None, help="Explicit app command for Linux Wayland capture")
+    parser.add_argument("--serial", type=str, default=None, help="Android adb device/AVD serial")
+    parser.add_argument("--udid", type=str, default=None, help="iOS Simulator device UDID")
+    parser.add_argument("--bundle-id", type=str, default=None, help="iOS app bundle ID to launch")
+    parser.add_argument("--url", type=str, default=None, help="Deep link URL to open during capture")
+    parser.add_argument("--allow-local-headless", action="store_true", help="Allow CLI-only headless simctl locally")
+    parser.add_argument("--cells", type=str, default="", help="Comma-separated fixture IDs")
     parser.add_argument("--json", action="store_true", help="Output JSON receipt")
     args = parser.parse_args(argv)
 
+    cells = [c.strip() for c in args.cells.split(",") if c.strip()] or None
     runner = AuditRunner(remote_host=args.remote)
     receipt = runner.run(
         args.spike_dir,
@@ -507,6 +707,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         out_dir=args.out,
         baseline_dir=args.baseline,
         browser_name=args.browser,
+        lima_instance=args.lima_instance,
+        app_cmd=args.app_cmd,
+        serial=args.serial,
+        udid=args.udid,
+        bundle_id=args.bundle_id,
+        url=args.url,
+        allow_local_headless=args.allow_local_headless,
+        cells=cells,
     )
     if args.json:
         print(json.dumps(receipt, indent=2))
