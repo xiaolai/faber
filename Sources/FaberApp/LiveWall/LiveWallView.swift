@@ -13,6 +13,23 @@ import Virtualization
 /// - Right inspector: Live `faber live status` capability badges, active Route/Fixture JSON preview, and Export Pinned Issues.
 struct LiveWallView: View {
     @Bindable var viewModel: LiveWallViewModel
+    @AppStorage("faber.liveWall.layoutMode") private var layoutModeRaw: String = LiveWallLayoutMode.tab.rawValue
+    @AppStorage("faber.liveWall.gridColumns") private var gridColumnsRaw: Int = LiveWallGridColumns.two.rawValue
+    @AppStorage("faber.liveWall.activeTabPlatform") private var activeTabPlatformRaw: String = LivePlatform.web.rawValue
+    @State private var keyboardPopoverPlatform: LivePlatform?
+    @State private var draftInputText: String = ""
+
+    private var layoutMode: LiveWallLayoutMode {
+        LiveWallLayoutMode(rawValue: layoutModeRaw) ?? .tab
+    }
+
+    private var gridColumns: LiveWallGridColumns {
+        LiveWallGridColumns(rawValue: gridColumnsRaw) ?? .two
+    }
+
+    private var activeTabPlatform: LivePlatform {
+        LivePlatform(rawValue: activeTabPlatformRaw) ?? viewModel.orderedSelectedPlatforms.first ?? .web
+    }
 
     private var launchPreferredColorScheme: ColorScheme? {
         switch ProcessInfo.processInfo.environment["FABER_LAUNCH_APPEARANCE"]?.lowercased() {
@@ -127,7 +144,7 @@ struct LiveWallView: View {
                     .controlSize(.small)
 
                     Button {
-                        viewModel.loadGravitasSample()
+                        viewModel.loadSample()
                     } label: {
                         Label("Sample", systemImage: "sparkles")
                             .lineLimit(1)
@@ -135,7 +152,7 @@ struct LiveWallView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .help("Load Gravitas Sample")
+                    .help("Load Sample App")
                 }
 
                 if let error = viewModel.repoLoadError {
@@ -519,23 +536,31 @@ struct LiveWallView: View {
                 .padding(.horizontal, LiveWallMetrics.spaceLG)
                 .padding(.bottom, LiveWallMetrics.spaceMD)
 
-            ScrollView(.vertical, showsIndicators: true) {
-                let columns = [
-                    GridItem(
-                        .adaptive(minimum: LiveWallMetrics.gridMinCardWidth),
-                        spacing: LiveWallMetrics.gridSpacing
-                    ),
-                ]
-                LazyVGrid(columns: columns, spacing: LiveWallMetrics.gridSpacing) {
-                    ForEach(viewModel.orderedSelectedPlatforms) { platform in
-                        liveSurfaceCard(for: platform)
+            if layoutMode == .tab {
+                liveSurfaceCard(for: activeTabPlatform, frameHeight: nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, LiveWallMetrics.spaceLG)
+                    .padding(.bottom, LiveWallMetrics.spaceLG)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    let columns = Array(
+                        repeating: GridItem(.flexible(), spacing: LiveWallMetrics.gridSpacing),
+                        count: gridColumns.rawValue
+                    )
+                    let cardHeight = (gridColumns == .one)
+                        ? LiveWallMetrics.surfaceFrameHeightOneCol
+                        : LiveWallMetrics.surfaceFrameHeight
+                    LazyVGrid(columns: columns, spacing: LiveWallMetrics.gridSpacing) {
+                        ForEach(viewModel.orderedSelectedPlatforms) { platform in
+                            liveSurfaceCard(for: platform, frameHeight: cardHeight)
+                        }
                     }
+                    .padding(.horizontal, LiveWallMetrics.spaceLG)
+                    .padding(.bottom, LiveWallMetrics.spaceLG)
                 }
-                .padding(.horizontal, LiveWallMetrics.spaceLG)
-                .padding(.bottom, LiveWallMetrics.spaceLG)
+                .scrollEdgeEffectStyle(.none, for: .top)
+                .scrollEdgeEffectStyle(.none, for: .bottom)
             }
-            .scrollEdgeEffectStyle(.none, for: .top)
-            .scrollEdgeEffectStyle(.none, for: .bottom)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -543,22 +568,26 @@ struct LiveWallView: View {
     private var stageControlBar: some View {
         VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
             HStack(spacing: LiveWallMetrics.spaceSM) {
-                ForEach(LivePlatform.allCases) { platform in
-                    let isOn = viewModel.selectedPlatforms.contains(platform)
-                    Button {
-                        viewModel.togglePlatform(platform)
-                    } label: {
-                        Label(platform.shortTitle, systemImage: platform.symbolName)
-                            .font(.caption.weight(isOn ? .semibold : .regular))
-                            .padding(.horizontal, LiveWallMetrics.spaceSM)
-                            .padding(.vertical, LiveWallMetrics.spaceXS)
-                            .background(
-                                isOn ? Color.accentColor.opacity(LiveWallMetrics.selectionFillOpacity) : Color.primary.opacity(LiveWallMetrics.cardFillOpacity),
-                                in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
-                            )
-                            .contentShape(Rectangle())
+                Picker("Layout", selection: $layoutModeRaw) {
+                    ForEach(LiveWallLayoutMode.allCases) { mode in
+                        Label(mode.displayName, systemImage: mode.symbolName).tag(mode.rawValue)
                     }
-                    .buttonStyle(.plain)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+
+                if layoutMode == .grid {
+                    Picker("Columns", selection: $gridColumnsRaw) {
+                        ForEach(LiveWallGridColumns.allCases) { col in
+                            Text(col.displayName).tag(col.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
                 }
 
                 Spacer()
@@ -569,6 +598,56 @@ struct LiveWallView: View {
                 }
                 .toggleStyle(.button)
                 .controlSize(.small)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: LiveWallMetrics.spaceSM) {
+                    ForEach(LivePlatform.allCases) { platform in
+                        let isSelected = (layoutMode == .tab)
+                            ? (activeTabPlatform == platform)
+                            : viewModel.selectedPlatforms.contains(platform)
+                        let cap = viewModel.capability(for: platform)
+                        let hasError = (viewModel.platformErrors[platform] != nil)
+                        Button {
+                            if layoutMode == .tab {
+                                activeTabPlatformRaw = platform.rawValue
+                                if !viewModel.selectedPlatforms.contains(platform) {
+                                    viewModel.togglePlatform(platform)
+                                }
+                            } else {
+                                viewModel.togglePlatform(platform)
+                            }
+                        } label: {
+                            HStack(spacing: LiveWallMetrics.spaceXS) {
+                                Circle()
+                                    .fill(hasError ? Color.red : capabilityDotColor(for: cap))
+                                    .frame(width: LiveWallMetrics.tabDotSize, height: LiveWallMetrics.tabDotSize)
+                                Label(platform.shortTitle, systemImage: platform.symbolName)
+                                    .font(.caption.weight(isSelected ? .semibold : .regular))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, LiveWallMetrics.spaceSM)
+                            .padding(.vertical, LiveWallMetrics.spaceXS)
+                            .background(
+                                isSelected
+                                    ? Color.accentColor.opacity(LiveWallMetrics.selectionFillOpacity)
+                                    : Color.primary.opacity(LiveWallMetrics.cardFillOpacity),
+                                in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                            )
+                            .overlay {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
+                                        .strokeBorder(
+                                            Color.accentColor.opacity(LiveWallMetrics.selectionBorderOpacity),
+                                            lineWidth: 1
+                                        )
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
 
             HStack(spacing: LiveWallMetrics.spaceSM) {
@@ -601,12 +680,13 @@ struct LiveWallView: View {
         }
     }
 
-    private func liveSurfaceCard(for platform: LivePlatform) -> some View {
+    private func liveSurfaceCard(for platform: LivePlatform, frameHeight: CGFloat?) -> some View {
         let cap = viewModel.capability(for: platform)
         let pins = viewModel.pinnedIssues(for: platform)
         let deepLink = viewModel.resolvedDeepLink(for: platform)
         let activeSession = viewModel.activeSession(for: platform)
         let isBusy = viewModel.isPlatformBusy(platform)
+        let hasFrameOrSession = (viewModel.capturedFramePaths[platform] != nil || activeSession != nil)
 
         return VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
             HStack(spacing: LiveWallMetrics.spaceSM) {
@@ -672,6 +752,25 @@ struct LiveWallView: View {
                 .controlSize(.mini)
                 .disabled(isBusy)
 
+                if platform != .web && hasFrameOrSession {
+                    Button {
+                        keyboardPopoverPlatform = platform
+                    } label: {
+                        Image(systemName: "keyboard")
+                            .font(.caption2.weight(.medium))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(isBusy)
+                    .help("Send text or key input to \(platform.shortTitle)")
+                    .accessibilityLabel("Send Keyboard Input to \(platform.shortTitle)")
+                    .popover(isPresented: keyboardPopoverBinding(for: platform), arrowEdge: .bottom) {
+                        surfaceKeyboardPopover(for: platform)
+                            .frame(width: LiveWallMetrics.inputPopoverWidth, height: LiveWallMetrics.inputPopoverHeight)
+                    }
+                }
+
                 if platform == .web && viewModel.hasHTTPWebURL && viewModel.capturedFramePaths[.web] != nil {
                     Picker("Web Surface Source", selection: $viewModel.webShowCapturedPNG) {
                         Text("Live").tag(false)
@@ -693,14 +792,16 @@ struct LiveWallView: View {
 
             ZStack {
                 surfaceContent(for: platform, deepLink: deepLink, capability: cap)
-                    .frame(height: LiveWallMetrics.surfaceFrameHeight)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM))
 
                 pinOverlay(for: platform, pins: pins)
-                    .frame(height: LiveWallMetrics.surfaceFrameHeight)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(
+                minHeight: frameHeight ?? LiveWallMetrics.surfaceFrameMinHeightTab,
+                maxHeight: frameHeight ?? .infinity
+            )
             .overlay {
                 RoundedRectangle(cornerRadius: LiveWallMetrics.radiusSM)
                     .strokeBorder(
@@ -736,6 +837,65 @@ struct LiveWallView: View {
         }
     }
 
+    private func keyboardPopoverBinding(for platform: LivePlatform) -> Binding<Bool> {
+        Binding(
+            get: { keyboardPopoverPlatform == platform },
+            set: { isPresented in
+                if !isPresented && keyboardPopoverPlatform == platform {
+                    keyboardPopoverPlatform = nil
+                }
+            }
+        )
+    }
+
+    private func surfaceKeyboardPopover(for platform: LivePlatform) -> some View {
+        let trimmedText = draftInputText.trimmingCharacters(in: .newlines)
+        return VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
+            HStack(spacing: LiveWallMetrics.spaceXS) {
+                TextField("Type text to send…", text: $draftInputText)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .onSubmit {
+                        guard !trimmedText.isEmpty, !viewModel.isPlatformBusy(platform) else { return }
+                        let payload = trimmedText
+                        draftInputText = ""
+                        keyboardPopoverPlatform = nil
+                        Task {
+                            await viewModel.sendText(platform: platform, text: payload)
+                        }
+                    }
+
+                Button("Send") {
+                    guard !trimmedText.isEmpty else { return }
+                    let payload = trimmedText
+                    draftInputText = ""
+                    keyboardPopoverPlatform = nil
+                    Task {
+                        await viewModel.sendText(platform: platform, text: payload)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(trimmedText.isEmpty || viewModel.isPlatformBusy(platform))
+            }
+
+            HStack(spacing: LiveWallMetrics.spaceXS) {
+                ForEach(LiveQuickKey.allCases) { key in
+                    Button(key.displayName) {
+                        keyboardPopoverPlatform = nil
+                        Task {
+                            await viewModel.sendKey(platform: platform, key: key)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(viewModel.isPlatformBusy(platform))
+                }
+            }
+        }
+        .padding(LiveWallMetrics.spaceMD)
+    }
+
     @ViewBuilder
     private func surfaceContent(
         for platform: LivePlatform,
@@ -749,7 +909,7 @@ struct LiveWallView: View {
         if platform == .web {
             if viewModel.hasHTTPWebURL {
                 if viewModel.webShowCapturedPNG, let image = frameImage {
-                    frameSurfaceImage(image: image, frameKey: frameKey, error: platformError)
+                    frameSurfaceImage(platform: platform, image: image, frameKey: frameKey, error: platformError)
                 } else {
                     ZStack(alignment: .topTrailing) {
                         LiveWebSurfaceView(
@@ -776,7 +936,7 @@ struct LiveWallView: View {
                     }
                 }
             } else if let image = frameImage {
-                frameSurfaceImage(image: image, frameKey: frameKey, error: platformError)
+                frameSurfaceImage(platform: platform, image: image, frameKey: frameKey, error: platformError)
             } else if let platformError {
                 platformErrorCard(platform: platform, message: platformError)
             } else {
@@ -804,7 +964,7 @@ struct LiveWallView: View {
             EmptyView()
             #endif
         } else if let image = frameImage {
-            frameSurfaceImage(image: image, frameKey: frameKey, error: platformError)
+            frameSurfaceImage(platform: platform, image: image, frameKey: frameKey, error: platformError)
         } else if let platformError {
             platformErrorCard(platform: platform, message: platformError)
         } else {
@@ -841,18 +1001,73 @@ struct LiveWallView: View {
         return NSImage(data: data)
     }
 
-    private func frameSurfaceImage(image: NSImage, frameKey: String, error: String?) -> some View {
-        Image(nsImage: image)
-            .resizable()
-            .aspectRatio(contentMode: .fit)
-            .id(frameKey)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .overlay(alignment: .bottom) {
-                if let error {
-                    platformErrorBanner(error)
+    private func frameSurfaceImage(
+        platform: LivePlatform,
+        image: NSImage,
+        frameKey: String,
+        error: String?
+    ) -> some View {
+        let isInteractiveTapEnabled = (platform != .web && !viewModel.isPinModeEnabled)
+        return GeometryReader { proxy in
+            Image(nsImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .id(frameKey)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .contentShape(Rectangle())
+                .gesture(
+                    SpatialTapGesture()
+                        .onEnded { value in
+                            guard isInteractiveTapEnabled,
+                                  let pixelSize = LiveSurfaceCoordinateMapper.nativePixelSize(of: image) else {
+                                return
+                            }
+                            let tapPoint = value.location
+                            let containerSize = proxy.size
+                            let displayAspect = image.size
+                            Task {
+                                await viewModel.handleSurfaceTap(
+                                    platform: platform,
+                                    containerPoint: tapPoint,
+                                    containerSize: containerSize,
+                                    imagePixelSize: pixelSize,
+                                    displayAspectSize: displayAspect
+                                )
+                            }
+                        },
+                    including: isInteractiveTapEnabled ? .gesture : .subviews
+                )
+                .overlay(alignment: .topLeading) {
+                    if let feedback = viewModel.tapFeedbacks[platform] {
+                        let fx = CGFloat(feedback.normalizedContainerPoint.x) * proxy.size.width
+                        let fy = CGFloat(feedback.normalizedContainerPoint.y) * proxy.size.height
+                        tapRippleDot
+                            .position(x: fx, y: fy)
+                            .allowsHitTesting(false)
+                    }
                 }
-            }
+                .overlay(alignment: .bottom) {
+                    if let error {
+                        platformErrorBanner(error)
+                    }
+                }
+        }
+    }
+
+    private var tapRippleDot: some View {
+        ZStack {
+            Circle()
+                .fill(Color.accentColor.opacity(LiveWallMetrics.tapRippleFillOpacity))
+                .frame(width: LiveWallMetrics.tapRippleRingSize, height: LiveWallMetrics.tapRippleRingSize)
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.accentColor, lineWidth: LiveWallMetrics.tapRippleBorderWidth)
+                }
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: LiveWallMetrics.tapRippleDotSize, height: LiveWallMetrics.tapRippleDotSize)
+        }
     }
 
     private func platformErrorCard(platform: LivePlatform, message: String) -> some View {
@@ -957,20 +1172,23 @@ struct LiveWallView: View {
         }
     }
 
+    private func capabilityDotColor(for cap: LiveCapabilityStatus?) -> Color {
+        guard let cap else { return .secondary }
+        if cap.implemented && cap.available {
+            if cap.platform == .harmony && cap.devices.isEmpty {
+                return .orange
+            }
+            return .green
+        }
+        if cap.implemented {
+            return .orange
+        }
+        return .secondary
+    }
+
     private func capabilityPill(for cap: LiveCapabilityStatus?, platform: LivePlatform) -> some View {
         let label = viewModel.capabilityPillLabel(for: cap, platform: platform)
-        let tint: Color
-        if let cap {
-            if cap.implemented && cap.available {
-                tint = .green
-            } else if cap.implemented {
-                tint = .orange
-            } else {
-                tint = .secondary
-            }
-        } else {
-            tint = .secondary
-        }
+        let tint = capabilityDotColor(for: cap)
 
         return HStack(spacing: LiveWallMetrics.spaceXS) {
             Circle()
@@ -1042,7 +1260,7 @@ struct LiveWallView: View {
                 ForEach(report.capabilities, id: \.platform) { cap in
                     HStack(spacing: LiveWallMetrics.spaceSM) {
                         Circle()
-                            .fill(cap.implemented ? (cap.available ? Color.green : Color.orange) : Color.secondary)
+                            .fill(capabilityDotColor(for: cap))
                             .frame(width: LiveWallMetrics.statusDotSize, height: LiveWallMetrics.statusDotSize)
                         Text(cap.platform.shortTitle)
                             .font(.caption.weight(.medium))

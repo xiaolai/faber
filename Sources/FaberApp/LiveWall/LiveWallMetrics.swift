@@ -38,22 +38,31 @@ enum LiveWallMetrics {
     // MARK: - Surface Cards & Grid
     static let gridMinCardWidth: CGFloat = 320
     static let gridSpacing: CGFloat = 14
-    static let surfaceFrameHeight: CGFloat = 280
+    static let surfaceFrameHeight: CGFloat = 500
+    static let surfaceFrameHeightOneCol: CGFloat = 620
+    static let surfaceFrameMinHeightTab: CGFloat = 460
     static let statusDotSize: CGFloat = 8
+    static let tabDotSize: CGFloat = 6
     static let pinMarkerSize: CGFloat = 22
     static let pinBorderWidth: CGFloat = 2
+    static let tapRippleDotSize: CGFloat = 10
+    static let tapRippleRingSize: CGFloat = 28
+    static let tapRippleBorderWidth: CGFloat = 2
+    static let inputPopoverWidth: CGFloat = 300
+    static let inputPopoverHeight: CGFloat = 96
     static let jsonPreviewMaxHeight: CGFloat = 180
     static let flowBadgePaddingH: CGFloat = 6
     static let flowBadgePaddingV: CGFloat = 2
     static let controlMinHeight: CGFloat = 28
 
-    // MARK: - Opacities
+    // MARK: - Opacities & Timings
     static let columnSeparatorOpacity: Double = 0.08
     static let cardBorderOpacity: Double = 0.12
     static let cardFillOpacity: Double = 0.04
     static let selectionFillOpacity: Double = 0.12
     static let badgeFillOpacity: Double = 0.14
     static let pinOverlayTintOpacity: Double = 0.04
+    static let tapRippleFillOpacity: Double = 0.24
     static let pinShadowOpacity: Double = 0.28
     static let pinShadowRadius: CGFloat = 3
     static let codeBlockFillOpacity: Double = 0.06
@@ -62,5 +71,6 @@ enum LiveWallMetrics {
     static let errorBorderOpacity: Double = 0.35
     static let errorBannerBackdropOpacity: Double = 0.88
     static let errorIconSize: CGFloat = 24
+    static let tapSettleNanoseconds: UInt64 = 350_000_000
     static let syncPollIntervalNanoseconds: UInt64 = 1_000_000_000
 }

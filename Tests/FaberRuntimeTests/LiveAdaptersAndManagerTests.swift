@@ -671,4 +671,189 @@ struct LiveAdaptersAndManagerTests {
         }
         #endif
     }
+
+    // MARK: - iOS Boot-Before-Capture & HarmonyOS Empty-Target Guards (#1902)
+
+    @Test("IOSLiveAdapter selects newest available iPhone UDID and executes boot + bootstatus -b before screenshot")
+    func iosBootBeforeCaptureAndNewestIPhoneSelection() throws {
+        let availableJSON = """
+        {
+          "devices": {
+            "com.apple.CoreSimulator.SimRuntime.watchOS-11-5": [
+              { "udid": "WATCH-1", "name": "Apple Watch", "isAvailable": true, "state": "Shutdown", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch" }
+            ],
+            "com.apple.CoreSimulator.SimRuntime.iOS-18-6": [
+              { "udid": "IPHONE-186", "name": "iPhone 16 Pro", "isAvailable": true, "state": "Shutdown", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro" }
+            ],
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+              { "udid": "UNAVAIL-272", "name": "iPhone 18 Unavailable", "isAvailable": false, "state": "Shutdown", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro" },
+              { "udid": "IPAD-272", "name": "iPad Pro 13-inch", "isAvailable": true, "state": "Shutdown", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" },
+              { "udid": "IPHONE-272", "name": "iPhone 18 Pro", "isAvailable": true, "state": "Shutdown", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro" }
+            ],
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4": [
+              { "udid": "DUO-272", "name": "iPhone Duo", "isAvailable": true, "state": "Shutdown", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo" }
+            ]
+          }
+        }
+        """
+        #expect(IOSLiveAdapter.selectNewestAvailableIPhoneUDID(from: Data(availableJSON.utf8)) == "IPHONE-272")
+
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
+        final class BootSequenceState: @unchecked Sendable {
+            var booted = false
+        }
+        let state = BootSequenceState()
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "xcrun" && spec.arguments == ["simctl", "list", "devices", "booted", "-j"] {
+                let json = state.booted
+                    ? #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[{"udid":"IPHONE-272","name":"iPhone 18 Pro","state":"Booted","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"}]}}"#
+                    : #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[]}}"#
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: json)
+            }
+            if spec.executable == "xcrun" && spec.arguments == ["simctl", "list", "devices", "available", "-j"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: availableJSON)
+            }
+            if spec.executable == "xcrun" && spec.arguments == ["simctl", "boot", "IPHONE-272"] {
+                state.booted = true
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            if spec.executable == "xcrun" && spec.arguments == ["simctl", "bootstatus", "IPHONE-272", "-b"] {
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            if spec.executable == "xcrun" && spec.arguments.prefix(3) == ["simctl", "io", "IPHONE-272"] {
+                if let outPath = spec.arguments.last {
+                    try? fakePNG.write(to: URL(fileURLWithPath: outPath))
+                }
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "Unexpected command: \(spec.displayString)")
+        }
+
+        let adapter = IOSLiveAdapter(executor: mock)
+        let tmpOut = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-ios-boot-cap-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmpOut) }
+
+        // Capture directly from cold/unbooted state (e.g. stale "booted" session) boots & awaits bootstatus -b first
+        let staleSession = LiveSession(
+            sessionId: "ios-stale",
+            platform: .ios,
+            device: "booted",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "2026-12-16T00:00:00Z"
+        )
+        let cap = try adapter.capture(outputPath: tmpOut.path, session: staleSession)
+        #expect(cap.ok)
+        #expect(cap.bytes == fakePNG.count)
+
+        let executedArgs = mock.executedSpecs.map { $0.arguments }
+        #expect(executedArgs.contains(["simctl", "list", "devices", "booted", "-j"]))
+        #expect(executedArgs.contains(["simctl", "list", "devices", "available", "-j"]))
+        #expect(executedArgs.contains(["simctl", "boot", "IPHONE-272"]))
+        #expect(executedArgs.contains(["simctl", "bootstatus", "IPHONE-272", "-b"]))
+        #expect(executedArgs.contains(["simctl", "io", "IPHONE-272", "screenshot", tmpOut.path]))
+
+        // Subsequent start when already booted skips `simctl boot` and reuses booted UDID
+        let countBeforeStart = mock.executedSpecs.count
+        let session = try adapter.start(options: LiveStartOptions())
+        #expect(session.device == "IPHONE-272")
+        let startCmds = mock.executedSpecs.dropFirst(countBeforeStart).map { $0.arguments }
+        #expect(!startCmds.contains(["simctl", "boot", "IPHONE-272"]))
+    }
+
+    @Test("HarmonyOSLiveAdapter rejects Android emulator binary and handles [Empty] hdc targets without hardcoding Huawei_Phone")
+    func harmonyProbeRejectsAndroidEmulatorAndHandlesEmptyTargets() throws {
+        // 1. Android SDK's lowercase `emulator` matched via APFS case-insensitivity must be rejected
+        let androidCollisionMock = MockCommandExecutor { spec in
+            if spec.executable == "which" && spec.arguments == ["hdc"] {
+                return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "hdc not found")
+            }
+            if spec.executable == "which" && spec.arguments == ["Emulator"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/android-sdk/Android/sdk/emulator/Emulator\n")
+            }
+            if spec.executable.contains("/Android/sdk/emulator/Emulator") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Android emulator version 36.1.9.0\n")
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let collisionAdapter = HarmonyOSLiveAdapter(executor: androidCollisionMock, emulatorBootWaitMilliseconds: 0)
+        let collisionProbe = collisionAdapter.probe(host: nil)
+        #expect(collisionProbe.available == false)
+        #expect(collisionProbe.tools.allSatisfy { !$0.available })
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try collisionAdapter.start(options: LiveStartOptions())
+        }
+        // Must NEVER invoke Android emulator with hardcoded Huawei_Phone
+        #expect(!androidCollisionMock.executedSpecs.contains(where: { $0.arguments.contains("Huawei_Phone") }))
+
+        // 2. hdc installed, hdc list targets == [Empty], Emulator -list == empty -> probe unavailable, capture throws clear error
+        let emptyTargetsMock = MockCommandExecutor { spec in
+            if spec.executable == "which" && spec.arguments == ["hdc"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/deveco/bin/hdc\n")
+            }
+            if spec.executable == "/opt/deveco/bin/hdc" && spec.arguments == ["-v"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Ver: 3.0.0\n")
+            }
+            if spec.executable == "which" && spec.arguments == ["Emulator"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/deveco/bin/Emulator\n")
+            }
+            if spec.executable == "/opt/deveco/bin/Emulator" && spec.arguments == ["-version"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "DevEco Emulator 5.0\n")
+            }
+            if spec.executable == "hdc" && spec.arguments == ["list", "targets"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "[Empty]\n")
+            }
+            if spec.executable == "Emulator" && spec.arguments == ["-list"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let emptyAdapter = HarmonyOSLiveAdapter(executor: emptyTargetsMock, emulatorBootWaitMilliseconds: 0)
+        let emptyProbe = emptyAdapter.probe(host: nil)
+        #expect(emptyProbe.available == false)
+        #expect(emptyProbe.devices.isEmpty)
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try emptyAdapter.capture(outputPath: "/tmp/never.png", session: nil)
+        }
+        #expect(!emptyTargetsMock.executedSpecs.contains(where: { $0.arguments.contains("Huawei_Phone") }))
+
+        // 3. hdc list targets initially [Empty] + Emulator -list has real emulator -> boots real emulator and captures
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x55])
+        final class HarmonyBootState: @unchecked Sendable {
+            var booted = false
+        }
+        let hState = HarmonyBootState()
+        let bootableMock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/deveco/bin/\(spec.arguments.first ?? "hdc")\n")
+            }
+            if spec.executable == "/opt/deveco/bin/Emulator" && spec.arguments == ["-version"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "DevEco Emulator 5.0\n")
+            }
+            if spec.executable == "Emulator" && spec.arguments == ["-list"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Huawei_Mate_XT\n")
+            }
+            if spec.executable == "Emulator" && spec.arguments == ["-start", "Huawei_Mate_XT", "-headLess", "true", "-streamOutput", "true"] {
+                hState.booted = true
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "started\n")
+            }
+            if spec.executable == "hdc" && spec.arguments == ["list", "targets"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: hState.booted ? "127.0.0.1:5555\n" : "[Empty]\n")
+            }
+            if spec.executable == "hdc" && spec.arguments.contains("cat") {
+                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let bootAdapter = HarmonyOSLiveAdapter(executor: bootableMock, emulatorBootWaitMilliseconds: 0)
+        let tmpHarmony = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-harmony-boot-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmpHarmony) }
+        let harmonyCap = try bootAdapter.capture(outputPath: tmpHarmony.path, session: nil)
+        #expect(harmonyCap.ok)
+        #expect(harmonyCap.bytes == fakePNG.count)
+        #expect(bootableMock.executedSpecs.contains(where: { $0.executable == "Emulator" && $0.arguments.contains("Huawei_Mate_XT") }))
+    }
 }

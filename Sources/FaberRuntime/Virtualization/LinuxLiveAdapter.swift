@@ -184,14 +184,30 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let instance = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
             ?? Self.defaultInstanceName
 
-        let startSpec = try buildStartCommand(instance: instance, host: host)
-        let out = try executor.execute(startSpec)
-        if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
-            throw LiveRuntimeError.commandFailed(
-                command: startSpec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
+        if let knownState = lookupLimaInstanceStatus(instance: instance, host: host) {
+            if knownState.localizedCaseInsensitiveContains("running") {
+                // Already running; reuse active VM instance cleanly.
+            } else {
+                let startSpec = try buildStartCommand(instance: instance, host: host)
+                let out = try executor.execute(startSpec)
+                if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
+                    throw LiveRuntimeError.commandFailed(
+                        command: startSpec.displayString,
+                        exitCode: out.exitCode,
+                        stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
+                }
+            }
+        } else {
+            let startSpec = try buildStartCommand(instance: instance, host: host)
+            let out = try executor.execute(startSpec)
+            if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
+                throw LiveRuntimeError.commandFailed(
+                    command: startSpec.displayString,
+                    exitCode: out.exitCode,
+                    stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            }
         }
 
         let vp = (options.posture ?? .desktop).defaultViewport
@@ -334,6 +350,19 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let explicitWaylandDisplay = session?.metadata["waylandDisplay"]
         let forceHeadless = (session?.metadata["headlessWayland"] == "1") || (explicitWaylandDisplay?.isEmpty == false)
 
+        if let knownState = lookupLimaInstanceStatus(instance: instance, host: host),
+           knownState.localizedCaseInsensitiveContains("stopped") {
+            let startSpec = try buildStartCommand(instance: instance, host: host)
+            let startOut = try executor.execute(startSpec)
+            if startOut.exitCode != 0 && !startOut.stderrString.localizedCaseInsensitiveContains("already running") {
+                throw LiveRuntimeError.commandFailed(
+                    command: startSpec.displayString,
+                    exitCode: startOut.exitCode,
+                    stderr: startOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            }
+        }
+
         let capSpec: RuntimeCommandSpec
         var executedCommands: [String] = []
         var out: RuntimeCommandOutput
@@ -367,10 +396,25 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         }
 
         if out.exitCode != 0 || out.stdout.isEmpty {
+            let trimmedErr = out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            if out.exitCode == 127 || trimmedErr.localizedCaseInsensitiveContains("grim: not found") {
+                throw LiveRuntimeError.missingTool(
+                    platform: .linux,
+                    tool: "grim",
+                    detail: "Linux VM '\(instance)' does not have 'grim' / a headless Wayland compositor installed (e.g. 'limactl shell \(instance) -- sudo apt-get update && sudo apt-get install -y grim weston')."
+                )
+            }
+            if trimmedErr.localizedCaseInsensitiveContains("failed to connect to a compositor")
+                || trimmedErr.localizedCaseInsensitiveContains("wayland_display")
+                || trimmedErr.localizedCaseInsensitiveContains("no compositor") {
+                throw LiveRuntimeError.invalidInput(
+                    "No Wayland compositor is running inside Linux VM '\(instance)'. Start a headless Wayland compositor (e.g. 'weston --backend=headless' or 'cage') before capturing."
+                )
+            }
             throw LiveRuntimeError.commandFailed(
                 command: capSpec.displayString,
                 exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                stderr: trimmedErr
             )
         }
 
@@ -499,6 +543,26 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     }
 
     // MARK: - Private Helpers
+
+    private func lookupLimaInstanceStatus(instance: String, host: String?) -> String? {
+        do {
+            let spec = try SSHCommandBuilder.wrap(
+                RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--format", "{{.Name}}\t{{.Status}}"]),
+                host: host
+            )
+            let out = try executor.execute(spec)
+            guard out.exitCode == 0 else { return nil }
+            for line in out.stdoutString.split(whereSeparator: \.isNewline) {
+                let parts = line.split(separator: "\t", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                if parts.count == 2, parts[0] == instance {
+                    return parts[1]
+                }
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
 
     private func discoverLimaInstances(host: String?) -> [String] {
         do {

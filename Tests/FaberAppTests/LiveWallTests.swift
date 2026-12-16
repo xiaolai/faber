@@ -1,4 +1,6 @@
 #if !FABER_APP_STORE
+import AppKit
+import CoreGraphics
 import FaberRuntime
 import Foundation
 import Testing
@@ -35,22 +37,42 @@ private final class StubLiveWallExecutor: RuntimeCommandExecutor, @unchecked Sen
 
 @Suite("Faber Studio Live Wall Tests (Phase 2, #1691)")
 struct LiveWallTests {
+    private func makeIsolatedDefaults() -> (defaults: UserDefaults, suiteName: String) {
+        let suite = "com.lixiaolai.faber.tests.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suite)!
+        ud.removePersistentDomain(forName: suite)
+        return (ud, suite)
+    }
+
     @Test("LiveWallViewModel loads contracts/faber.routes.json from a repository and groups routes")
     @MainActor
     func loadRepositoryAndGroupRoutes() throws {
-        let tmpRepo = FileManager.default.temporaryDirectory
+        let tmpRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-livewall-repo-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tmpRepo) }
+        let tmpRepo = tmpRoot.appendingPathComponent("repo", isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
         try FileManager.default.createDirectory(at: tmpRepo, withIntermediateDirectories: true)
 
-        let manifest = RouteManifest.starter(app: "Gravitas", deepLinkScheme: "gravitas")
+        let manifest = RouteManifest.starter(app: "Mochie", deepLinkScheme: "mochie")
         try manifest.save(to: RouteManifest.manifestURL(inRepo: tmpRepo))
 
-        let vm = LiveWallViewModel()
+        let manager = LiveSessionManager(
+            executor: StubLiveWallExecutor(),
+            sessionsFileURL: tmpRoot.appendingPathComponent("sessions.json")
+        )
+        let vm = LiveWallViewModel(
+            sessionManager: manager,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("captures", isDirectory: true),
+            userDefaults: defaults
+        )
         vm.loadRepository(at: tmpRepo)
 
         #expect(vm.repoLoadError == nil)
-        #expect(vm.manifest.app == "Gravitas")
+        #expect(vm.manifest.app == "Mochie")
         #expect(vm.validationResult.valid == true)
         #expect(vm.groupedRoutes.count == 2)
         #expect(vm.selectedRouteId == "home")
@@ -64,8 +86,24 @@ struct LiveWallTests {
     @Test("LiveWallViewModel steps through Flows (Before -> Action -> After) and resolves deep links")
     @MainActor
     func flowSteppingAndDeepLinks() {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-livewall-flow-\(UUID().uuidString)", isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+        let manager = LiveSessionManager(
+            executor: StubLiveWallExecutor(),
+            sessionsFileURL: tmpRoot.appendingPathComponent("sessions.json")
+        )
         let manifest = RouteManifest.starter(app: "Gravitas", deepLinkScheme: "gravitas")
-        let vm = LiveWallViewModel(manifest: manifest)
+        let vm = LiveWallViewModel(
+            manifest: manifest,
+            sessionManager: manager,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("captures", isDirectory: true),
+            userDefaults: defaults
+        )
 
         vm.selectFlow("home-to-settings")
         #expect(vm.selectedRouteId == "home")
@@ -96,8 +134,24 @@ struct LiveWallTests {
     @Test("LiveWallViewModel Click-to-Pin Issue records coordinates and exports clean JSON & Markdown")
     @MainActor
     func clickToPinAndExport() throws {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-pin-\(UUID().uuidString)", isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+        let manager = LiveSessionManager(
+            executor: StubLiveWallExecutor(),
+            sessionsFileURL: tmpRoot.appendingPathComponent("sessions.json")
+        )
         let manifest = RouteManifest.starter(app: "Gravitas", deepLinkScheme: "gravitas")
-        let vm = LiveWallViewModel(manifest: manifest)
+        let vm = LiveWallViewModel(
+            manifest: manifest,
+            sessionManager: manager,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("captures", isDirectory: true),
+            userDefaults: defaults
+        )
         vm.selectRoute("settings")
         vm.appearance = .dark
         vm.fixture = .error
@@ -149,7 +203,9 @@ struct LiveWallTests {
         defer { try? FileManager.default.removeItem(at: tmp) }
 
         let manager = LiveSessionManager(executor: StubLiveWallExecutor(), sessionsFileURL: tmp)
-        let vm = LiveWallViewModel(sessionManager: manager)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = LiveWallViewModel(sessionManager: manager, userDefaults: defaults)
         vm.refreshCapabilitiesSynchronously()
 
         #expect(vm.statusError == nil)
@@ -205,10 +261,13 @@ struct LiveWallTests {
                 ),
             ]
         )
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
         let vm = LiveWallViewModel(
             manifest: manifest,
             sessionManager: manager,
-            captureOutputDirectory: capturesDir
+            captureOutputDirectory: capturesDir,
+            userDefaults: defaults
         )
         vm.settleMs = 0
 
@@ -358,10 +417,13 @@ struct LiveWallTests {
             ],
             flows: []
         )
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
         let vm = LiveWallViewModel(
             manifest: manifest,
             sessionManager: manager,
-            captureOutputDirectory: tmpDir.appendingPathComponent("captures", isDirectory: true)
+            captureOutputDirectory: tmpDir.appendingPathComponent("captures", isDirectory: true),
+            userDefaults: defaults
         )
 
         // 1. Empty UI SSH Host falls back to runners.json ("win-runner-lab" for Windows, local for Web).
@@ -539,9 +601,12 @@ struct LiveWallTests {
             sessionsFileURL: sessionsURL,
             runnerRegistry: registry
         )
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
         let vm = LiveWallViewModel(
             sessionManager: studioManager,
-            captureOutputDirectory: tmpDir.appendingPathComponent("studio-captures", isDirectory: true)
+            captureOutputDirectory: tmpDir.appendingPathComponent("studio-captures", isDirectory: true),
+            userDefaults: defaults
         )
         #expect(vm.repoURL?.standardizedFileURL.path == repoDir.standardizedFileURL.path)
         #expect(vm.manifest.app == "Mochie")
@@ -573,6 +638,288 @@ struct LiveWallTests {
         let webNav = await vm.navigate(to: "auth", platform: .web)
         #expect(webNav?.ok == true)
         #expect(vm.platformErrors[.web]?.contains("Simulated capture failure") == true)
+    }
+
+    @Test("LiveSurfaceCoordinateMapper maps aspect-fit clicks to native pixels, ignores letterbox margins, and reads true DPI-independent PNG pixels")
+    func coordinateMappingAndDPIAwarePixelSize() throws {
+        // 1. Portrait image (1080x2400) inside wide container (600x400) -> fitted width=180, height=400, originX=210
+        let container = CGSize(width: 600, height: 400)
+        let portraitPixels = CGSize(width: 1080, height: 2400)
+        let fitted = LiveSurfaceCoordinateMapper.aspectFitRect(containerSize: container, imageSize: portraitPixels)
+        #expect(abs(fitted.origin.x - 210) < 0.01)
+        #expect(abs(fitted.origin.y - 0) < 0.01)
+        #expect(abs(fitted.size.width - 180) < 0.01)
+        #expect(abs(fitted.size.height - 400) < 0.01)
+
+        // Left & right letterbox margins must return nil (no misfire)
+        #expect(LiveSurfaceCoordinateMapper.mapTap(point: CGPoint(x: 50, y: 200), containerSize: container, imagePixelSize: portraitPixels) == nil)
+        #expect(LiveSurfaceCoordinateMapper.mapTap(point: CGPoint(x: 500, y: 200), containerSize: container, imagePixelSize: portraitPixels) == nil)
+
+        // Center of fitted rect maps to (540, 1200)
+        let centerTap = try #require(
+            LiveSurfaceCoordinateMapper.mapTap(point: CGPoint(x: 300, y: 200), containerSize: container, imagePixelSize: portraitPixels)
+        )
+        #expect(centerTap.pixelX == 540)
+        #expect(centerTap.pixelY == 1200)
+
+        // Top-left & bottom-right inside fitted rect clamp cleanly to [0, width-1] x [0, height-1]
+        let topLeft = try #require(
+            LiveSurfaceCoordinateMapper.mapTap(point: CGPoint(x: 210, y: 0), containerSize: container, imagePixelSize: portraitPixels)
+        )
+        #expect(topLeft.pixelX == 0)
+        #expect(topLeft.pixelY == 0)
+
+        let bottomRight = try #require(
+            LiveSurfaceCoordinateMapper.mapTap(point: CGPoint(x: 389.9, y: 399.9), containerSize: container, imagePixelSize: portraitPixels)
+        )
+        #expect(bottomRight.pixelX == 1079)
+        #expect(bottomRight.pixelY == 2399)
+
+        // 2. Landscape image (2560x1600) inside tall container (400x600) -> top/bottom letterbox margins ignored
+        let tallContainer = CGSize(width: 400, height: 600)
+        let landscapePixels = CGSize(width: 2560, height: 1600)
+        #expect(LiveSurfaceCoordinateMapper.mapTap(point: CGPoint(x: 200, y: 10), containerSize: tallContainer, imagePixelSize: landscapePixels) == nil)
+        #expect(LiveSurfaceCoordinateMapper.mapTap(point: CGPoint(x: 200, y: 590), containerSize: tallContainer, imagePixelSize: landscapePixels) == nil)
+        let landscapeCenter = try #require(
+            LiveSurfaceCoordinateMapper.mapTap(point: CGPoint(x: 200, y: 300), containerSize: tallContainer, imagePixelSize: landscapePixels)
+        )
+        #expect(landscapeCenter.pixelX == 1280)
+        #expect(landscapeCenter.pixelY == 800)
+
+        // 3. DPI-scaled NSImage (size=500x1000 points, native backing=1000x2000 pixels) must return 1000x2000
+        let rep = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: 1000,
+                pixelsHigh: 2000,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        rep.size = NSSize(width: 500, height: 1000)
+        let hiDPIImage = NSImage(size: NSSize(width: 500, height: 1000))
+        hiDPIImage.addRepresentation(rep)
+        let detectedPixels = try #require(LiveSurfaceCoordinateMapper.nativePixelSize(of: hiDPIImage))
+        #expect(Int(detectedPixels.width) == 1000)
+        #expect(Int(detectedPixels.height) == 2000)
+    }
+
+    @Test("LiveWallViewModel interactive tap & keyboard input forward to non-Web devices, refresh PNG, enforce 1-2 col layout, and format Harmony status")
+    @MainActor
+    func interactiveTapAndKeyboardInputRefreshFrame() async throws {
+        final class InteractiveMockExecutor: RuntimeCommandExecutor, @unchecked Sendable {
+            let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x99, 0x88])
+            private let lock = NSLock()
+            var tapArguments: [[String]] = []
+            var typeArguments: [[String]] = []
+            var keyArguments: [[String]] = []
+            var screencapCount = 0
+
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                if spec.executable == "which" {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "adb")\n")
+                }
+                if spec.executable == "adb" {
+                    if spec.arguments.contains("tap") {
+                        lock.lock(); tapArguments.append(spec.arguments); lock.unlock()
+                        return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+                    }
+                    if spec.arguments.contains("text") {
+                        lock.lock(); typeArguments.append(spec.arguments); lock.unlock()
+                        return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+                    }
+                    if spec.arguments.contains("keyevent") {
+                        lock.lock(); keyArguments.append(spec.arguments); lock.unlock()
+                        return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+                    }
+                    if spec.arguments.contains("screencap") {
+                        lock.lock(); screencapCount += 1; lock.unlock()
+                        return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+                    }
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+            }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-tap-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let exec = InteractiveMockExecutor()
+        let manager = LiveSessionManager(executor: exec, sessionsFileURL: tmpDir.appendingPathComponent("sessions.json"))
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = LiveWallViewModel(
+            manifest: RouteManifest.starter(app: "Mochie", deepLinkScheme: "mochie"),
+            sessionManager: manager,
+            captureOutputDirectory: tmpDir.appendingPathComponent("captures", isDirectory: true),
+            userDefaults: defaults
+        )
+        vm.tapSettleNanoseconds = 0
+
+        // 1. Tap on letterbox margin does nothing
+        let marginReceipt = await vm.handleSurfaceTap(
+            platform: .android,
+            containerPoint: CGPoint(x: 20, y: 250),
+            containerSize: CGSize(width: 500, height: 500),
+            imagePixelSize: CGSize(width: 1080, height: 2400)
+        )
+        #expect(marginReceipt == nil)
+        #expect(exec.tapArguments.isEmpty)
+
+        // 2. Tap inside fitted rect on Android forwards pixel coords and auto-re-captures
+        vm.isPinModeEnabled = false
+        let tapReceipt = await vm.handleSurfaceTap(
+            platform: .android,
+            containerPoint: CGPoint(x: 250, y: 250),
+            containerSize: CGSize(width: 500, height: 500),
+            imagePixelSize: CGSize(width: 1080, height: 2400)
+        )
+        #expect(tapReceipt?.ok == true)
+        #expect(exec.tapArguments == [["shell", "input", "tap", "540", "1200"]])
+        #expect(exec.screencapCount == 1)
+        #expect(vm.capturedFramePaths[.android] != nil)
+        #expect(vm.tapFeedbacks[.android] == nil)
+
+        // 3. When Pin Issue is ON or platform is .web, handleSurfaceTap does not fire remote tap
+        vm.isPinModeEnabled = true
+        #expect(await vm.handleSurfaceTap(
+            platform: .android,
+            containerPoint: CGPoint(x: 250, y: 250),
+            containerSize: CGSize(width: 500, height: 500),
+            imagePixelSize: CGSize(width: 1080, height: 2400)
+        ) == nil)
+        vm.isPinModeEnabled = false
+        #expect(await vm.handleSurfaceTap(
+            platform: .web,
+            containerPoint: CGPoint(x: 250, y: 250),
+            containerSize: CGSize(width: 500, height: 500),
+            imagePixelSize: CGSize(width: 1080, height: 2400)
+        ) == nil)
+        #expect(exec.tapArguments.count == 1)
+
+        // 4. Text and quick key actions forward and trigger fresh PNG capture
+        let typeReceipt = await vm.sendText(platform: .android, text: "hello world")
+        #expect(typeReceipt?.ok == true)
+        #expect(exec.typeArguments == [["shell", "input", "text", "hello%sworld"]])
+        #expect(exec.screencapCount == 2)
+
+        let keyReceipt = await vm.sendKey(platform: .android, key: .enter)
+        #expect(keyReceipt?.ok == true)
+        #expect(exec.keyArguments == [["shell", "input", "keyevent", "KEYCODE_ENTER"]])
+        #expect(exec.screencapCount == 3)
+
+        // 5. Layout mode and Grid columns are strictly Tab/Grid and 1/2 columns
+        #expect(LiveWallLayoutMode.allCases == [.tab, .grid])
+        #expect(LiveWallGridColumns.allCases.map(\.rawValue) == [1, 2])
+
+        // 6. Harmony capability status distinguishes Not Configured vs Ready (no device)
+        let harmonyUnconfigured = LiveCapabilityStatus(
+            platform: .harmony,
+            tier: 3,
+            available: false,
+            implemented: true,
+            host: "local",
+            tools: []
+        )
+        #expect(vm.capabilityStatusLabel(for: harmonyUnconfigured) == "Not Configured")
+        #expect(vm.capabilityPillLabel(for: harmonyUnconfigured, platform: .harmony) == "Not Configured")
+
+        let harmonyNoDevice = LiveCapabilityStatus(
+            platform: .harmony,
+            tier: 3,
+            available: true,
+            implemented: true,
+            host: "local",
+            tools: [],
+            devices: []
+        )
+        #expect(vm.capabilityStatusLabel(for: harmonyNoDevice) == "Ready (no device)")
+        #expect(vm.capabilityPillLabel(for: harmonyNoDevice, platform: .harmony) == "Ready · No Device")
+    }
+
+    @Test("LiveWallViewModel persists and restores last opened repository path and uses Sample App (Starter) fallback")
+    @MainActor
+    func lastOpenedRepoPersistenceAndSampleFallback() throws {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-persist-\(UUID().uuidString)", isDirectory: true)
+        let repoDir = tmpRoot.appendingPathComponent("mochie-clients", isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+
+        let sessionsA = tmpRoot.appendingPathComponent("sessionsA.json")
+        let managerA = LiveSessionManager(executor: StubLiveWallExecutor(), sessionsFileURL: sessionsA)
+
+        // 1. Fresh launch with no opened repo starts cleanly on Sample App (Starter), never Gravitas
+        let freshVM = LiveWallViewModel(
+            sessionManager: managerA,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("capA", isDirectory: true),
+            userDefaults: defaults
+        )
+        #expect(freshVM.repoURL == nil)
+        #expect(freshVM.manifest.app == "Sample App")
+        #expect(freshVM.repoDisplayName == "Sample App (Starter)")
+
+        // 2. Opening a repo persists path to UserDefaults & live-wall-state.json
+        let repoManifest = RouteManifest(
+            version: "1.0",
+            app: "Mochie",
+            deepLinkScheme: "mochie",
+            webBaseURL: "https://app.mochie.cn",
+            macOSBundleID: "im.mochie.app",
+            routes: [
+                RouteDefinition(
+                    id: "auth",
+                    title: "Auth",
+                    group: "Onboarding",
+                    deepLink: "mochie://route/auth",
+                    fixtures: [],
+                    platforms: [.web, .macos]
+                ),
+            ],
+            flows: []
+        )
+        try repoManifest.save(to: RouteManifest.manifestURL(inRepo: repoDir))
+
+        freshVM.loadRepository(at: repoDir)
+        #expect(freshVM.repoDisplayName == "mochie-clients")
+        #expect(defaults.string(forKey: LiveWallViewModel.lastOpenedRepoDefaultsKey) == repoDir.standardizedFileURL.path)
+
+        // 3. Relaunch with a blank live-wall-state.json still restores last opened repo via UserDefaults
+        let sessionsB = tmpRoot.appendingPathComponent("sessionsB.json")
+        let managerB = LiveSessionManager(executor: StubLiveWallExecutor(), sessionsFileURL: sessionsB)
+        let relaunchedVM = LiveWallViewModel(
+            sessionManager: managerB,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("capB", isDirectory: true),
+            userDefaults: defaults
+        )
+        #expect(relaunchedVM.repoURL?.standardizedFileURL.path == repoDir.standardizedFileURL.path)
+        #expect(relaunchedVM.manifest.app == "Mochie")
+        #expect(relaunchedVM.repoDisplayName == "mochie-clients")
+        #expect(relaunchedVM.webBaseURL == "https://app.mochie.cn")
+        #expect(relaunchedVM.targetBundleId == "im.mochie.app")
+
+        // 4. If saved repo folder is deleted on disk, relaunch falls back cleanly to Sample App (Starter) with no error
+        try FileManager.default.removeItem(at: repoDir)
+        let sessionsC = tmpRoot.appendingPathComponent("sessionsC.json")
+        let managerC = LiveSessionManager(executor: StubLiveWallExecutor(), sessionsFileURL: sessionsC)
+        let missingFallbackVM = LiveWallViewModel(
+            sessionManager: managerC,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("capC", isDirectory: true),
+            userDefaults: defaults
+        )
+        #expect(missingFallbackVM.repoURL == nil)
+        #expect(missingFallbackVM.manifest.app == "Sample App")
+        #expect(missingFallbackVM.repoDisplayName == "Sample App (Starter)")
+        #expect(missingFallbackVM.repoLoadError == nil)
     }
 }
 #endif

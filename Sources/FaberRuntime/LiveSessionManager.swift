@@ -674,6 +674,47 @@ public final class LiveSessionManager: @unchecked Sendable {
         return receipt
     }
 
+    /// Convenience wrapper forwarding an explicit pixel tap `(x, y)` to `platform`.
+    @discardableResult
+    public func tap(
+        platform: LivePlatform,
+        x: Int,
+        y: Int,
+        host: String? = nil,
+        device: String? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
+    ) throws -> LiveActionReceipt {
+        try input(
+            platform: platform,
+            action: .tap(x: Double(x), y: Double(y), target: nil),
+            host: host,
+            device: device,
+            port: port,
+            proxyJump: proxyJump
+        )
+    }
+
+    /// Convenience wrapper forwarding any `LiveInputAction` to `platform`.
+    @discardableResult
+    public func sendInput(
+        platform: LivePlatform,
+        action: LiveInputAction,
+        host: String? = nil,
+        device: String? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
+    ) throws -> LiveActionReceipt {
+        try input(
+            platform: platform,
+            action: action,
+            host: host,
+            device: device,
+            port: port,
+            proxyJump: proxyJump
+        )
+    }
+
     // MARK: - Capture Matrix
 
     public func captureMatrix(

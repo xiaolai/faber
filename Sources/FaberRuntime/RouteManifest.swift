@@ -803,6 +803,32 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
             flows: flows
         )
     }
+
+    /// Built-in 12-route / 4-flow starter manifest used by Faber Studio Live Wall only when no
+    /// repository has been opened yet (`Sample App (Starter)`).
+    public static func sampleStarter() -> RouteManifest {
+        let base = gravitasStarter()
+        let rewrittenRoutes = base.routes.map { route in
+            RouteDefinition(
+                id: route.id,
+                title: route.title,
+                group: route.group,
+                deepLink: route.deepLink.replacingOccurrences(of: "gravitas://", with: "sampleapp://"),
+                fixtures: route.fixtures,
+                platforms: route.platforms,
+                description: route.description?
+                    .replacingOccurrences(of: "Gravitas / Mochie ", with: "Sample App ")
+                    .replacingOccurrences(of: "Gravitas", with: "Sample App")
+            )
+        }
+        return RouteManifest(
+            version: base.version,
+            app: "Sample App",
+            deepLinkScheme: "sampleapp",
+            routes: rewrittenRoutes,
+            flows: base.flows
+        )
+    }
 }
 
 // MARK: - Strict Route Validator

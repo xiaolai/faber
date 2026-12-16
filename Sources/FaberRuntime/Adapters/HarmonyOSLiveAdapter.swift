@@ -8,42 +8,50 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     public let platform: LivePlatform = .harmony
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
+    public let emulatorBootWaitMilliseconds: Int
 
     public static let defaultEmulatorName = "Huawei_Phone"
     private static let remoteSnapshotPath = "/data/local/tmp/faber-harmony-capture.png"
 
-    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+    public init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        emulatorBootWaitMilliseconds: Int = 2500
+    ) {
         self.executor = executor
+        self.emulatorBootWaitMilliseconds = max(0, emulatorBootWaitMilliseconds)
     }
 
     public func probe(host: String?) -> LiveCapabilityStatus {
         let prober = ToolProber(executor: executor)
         let hostLabel = normalizedHostLabel(host)
         let hdcProbe = prober.probeTool("hdc", versionArgs: ["-v"], host: host)
-        let emulatorProbe = prober.probeTool("Emulator", versionArgs: ["-version"], host: host)
+        let emulatorProbe = probeHarmonyEmulator(prober: prober, host: host)
 
-        var devices: [String] = []
-        if hdcProbe.available {
-            devices.append(contentsOf: discoverHDCTargets(host: host))
-        }
-        if emulatorProbe.available {
-            devices.append(contentsOf: discoverEmulators(host: host).map { "emulator:\($0)" })
-        }
+        let hdcTargets = hdcProbe.available ? discoverHDCTargets(host: host) : []
+        let emulators = emulatorProbe.available ? discoverEmulators(host: host) : []
+        var devices: [String] = hdcTargets
+        devices.append(contentsOf: emulators.map { "emulator:\($0)" })
 
         let note: String = {
+            if !hdcProbe.available && !emulatorProbe.available {
+                return "Install Huawei DevEco Studio SDK (`hdc` and `Emulator`) or delegate via --host <remote-host>."
+            }
+            if hdcTargets.isEmpty && emulators.isEmpty {
+                return "HDC installed, but no HarmonyOS target or DevEco Emulator connected ('hdc list targets' returned [Empty])."
+            }
+            if hdcTargets.isEmpty && !emulators.isEmpty {
+                return "DevEco Emulator available (\(emulators.joined(separator: ", "))); no HarmonyOS target currently booted ('hdc list targets' empty)."
+            }
             if hdcProbe.available && emulatorProbe.available {
-                return "DevEco Studio headless Emulator + HDC ready (supports aa start, uitest uiInput, snapshot_display, and dark mode)."
+                return "DevEco Studio headless Emulator + HDC ready (targets: \(hdcTargets.joined(separator: ", ")))."
             }
-            if hdcProbe.available {
-                return "HDC ready for connected HarmonyOS NEXT targets; install DevEco Studio Emulator for headless AVDs."
-            }
-            return "Install Huawei DevEco Studio SDK (`hdc` and `Emulator`) or delegate via --host <remote-host>."
+            return "HDC ready for connected HarmonyOS NEXT targets (\(hdcTargets.joined(separator: ", ")))."
         }()
 
         return LiveCapabilityStatus(
             platform: .harmony,
             tier: platform.tier,
-            available: hdcProbe.available || emulatorProbe.available,
+            available: !hdcTargets.isEmpty || !emulators.isEmpty,
             implemented: true,
             host: hostLabel,
             tools: [hdcProbe, emulatorProbe],
@@ -56,9 +64,78 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let requestedDevice = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
-        let emulatorName = requestedDevice ?? Self.defaultEmulatorName
         let posture = options.posture ?? .phone
 
+        let prober = ToolProber(executor: executor)
+        let hdcProbe = prober.probeTool("hdc", versionArgs: ["-v"], host: host)
+        let emulatorProbe = probeHarmonyEmulator(prober: prober, host: host)
+        let hdcTargets = hdcProbe.available ? discoverHDCTargets(host: host) : []
+
+        if let requestedDevice {
+            let isConnectedTarget = hdcTargets.contains(requestedDevice)
+            if !isConnectedTarget && emulatorProbe.available {
+                let startSpec = try buildStartEmulatorCommand(emulatorName: requestedDevice, host: host)
+                try executor.executeChecked(startSpec)
+                return LiveSession(
+                    sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
+                    platform: .harmony,
+                    device: requestedDevice,
+                    posture: posture,
+                    host: hostLabel,
+                    status: "running",
+                    startedAt: ISO8601DateFormatter().string(from: Date()),
+                    metadata: [
+                        "emulatorName": requestedDevice,
+                        "headless": "true",
+                        "streamOutput": "true",
+                        "startCommand": startSpec.displayString,
+                    ]
+                )
+            }
+            if isConnectedTarget {
+                return LiveSession(
+                    sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
+                    platform: .harmony,
+                    device: requestedDevice,
+                    posture: posture,
+                    host: hostLabel,
+                    status: "running",
+                    startedAt: ISO8601DateFormatter().string(from: Date()),
+                    metadata: ["target": requestedDevice]
+                )
+            }
+        } else if let connected = hdcTargets.first {
+            return LiveSession(
+                sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
+                platform: .harmony,
+                device: connected,
+                posture: posture,
+                host: hostLabel,
+                status: "running",
+                startedAt: ISO8601DateFormatter().string(from: Date()),
+                metadata: ["target": connected]
+            )
+        }
+
+        guard emulatorProbe.available else {
+            if !hdcProbe.available {
+                throw LiveRuntimeError.missingTool(
+                    platform: .harmony,
+                    tool: "hdc",
+                    detail: "Install Huawei DevEco Studio SDK (`hdc` and `Emulator`) or configure a remote HarmonyOS host in ~/.config/faber/runners.json."
+                )
+            }
+            throw LiveRuntimeError.invalidInput(
+                "No HarmonyOS device connected ('hdc list targets' returned [Empty]) and DevEco Emulator is unavailable on '\(hostLabel)'."
+            )
+        }
+
+        let discoveredEmulators = discoverEmulators(host: host)
+        guard let emulatorName = requestedDevice ?? discoveredEmulators.first, !emulatorName.isEmpty else {
+            throw LiveRuntimeError.invalidInput(
+                "No HarmonyOS device connected ('hdc list targets' empty) and no configured HarmonyOS emulator found ('Emulator -list' empty) on '\(hostLabel)'."
+            )
+        }
         let startSpec = try buildStartEmulatorCommand(emulatorName: emulatorName, host: host)
         try executor.executeChecked(startSpec)
 
@@ -83,18 +160,30 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
-        let spec = try buildStopEmulatorCommand(emulatorName: Self.defaultEmulatorName, host: cleanHost)
-        let out = try executor.execute(spec)
-        let note = out.exitCode == 0
-            ? "Stopped HarmonyOS NEXT headless emulator session '\(sessionId)'."
-            : "Detached HarmonyOS NEXT live session '\(sessionId)'."
+        let prober = ToolProber(executor: executor)
+        let emulatorProbe = probeHarmonyEmulator(prober: prober, host: cleanHost)
+        if emulatorProbe.available, let emuName = discoverEmulators(host: cleanHost).first {
+            let spec = try buildStopEmulatorCommand(emulatorName: emuName, host: cleanHost)
+            let out = try executor.execute(spec)
+            let note = out.exitCode == 0
+                ? "Stopped HarmonyOS NEXT headless emulator session '\(sessionId)' (\(emuName))."
+                : "Detached HarmonyOS NEXT live session '\(sessionId)'."
+            return LiveActionReceipt(
+                ok: true,
+                platform: .harmony,
+                sessionId: sessionId,
+                action: "stop",
+                detail: note,
+                commands: [spec.displayString]
+            )
+        }
         return LiveActionReceipt(
             ok: true,
             platform: .harmony,
             sessionId: sessionId,
             action: "stop",
-            detail: note,
-            commands: [spec.displayString]
+            detail: "Detached HarmonyOS NEXT live session '\(sessionId)'.",
+            commands: []
         )
     }
 
@@ -151,12 +240,54 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
-        let target = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let requestedTarget = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
+        let prober = ToolProber(executor: executor)
+        let hdcProbe = prober.probeTool("hdc", versionArgs: ["-v"], host: host)
+        guard hdcProbe.available else {
+            throw LiveRuntimeError.missingTool(
+                platform: .harmony,
+                tool: "hdc",
+                detail: "Install Huawei DevEco Studio SDK (`hdc` and `Emulator`) or configure a remote HarmonyOS host in ~/.config/faber/runners.json."
+            )
+        }
+
+        var commands: [String] = []
+        var activeTargets = discoverHDCTargets(host: host)
+        var target = requestedTarget
+
+        if activeTargets.isEmpty {
+            let emulatorProbe = probeHarmonyEmulator(prober: prober, host: host)
+            let emulators = emulatorProbe.available ? discoverEmulators(host: host) : []
+            if emulatorProbe.available,
+               let candidateEmulator = session?.metadata["emulatorName"] ?? requestedTarget ?? emulators.first,
+               !candidateEmulator.isEmpty {
+                let startSpec = try buildStartEmulatorCommand(emulatorName: candidateEmulator, host: host)
+                commands.append(startSpec.displayString)
+                try executor.executeChecked(startSpec)
+                if emulatorBootWaitMilliseconds > 0 {
+                    Thread.sleep(forTimeInterval: Double(emulatorBootWaitMilliseconds) / 1000.0)
+                }
+                activeTargets = discoverHDCTargets(host: host)
+                if let firstTarget = activeTargets.first {
+                    target = (requestedTarget == candidateEmulator) ? firstTarget : (requestedTarget ?? firstTarget)
+                }
+            }
+            guard !activeTargets.isEmpty else {
+                throw LiveRuntimeError.invalidInput(
+                    "No HarmonyOS device or running emulator found ('hdc list targets' returned [Empty]) on '\(host ?? "local")'. Connect a HarmonyOS device or boot a DevEco Emulator."
+                )
+            }
+        } else if let requestedTarget, !activeTargets.contains(requestedTarget) && session?.metadata["emulatorName"] == nil {
+            target = activeTargets.first
+        }
+
         let snapSpec = try buildSnapshotCommand(target: target, remotePath: Self.remoteSnapshotPath, host: host)
+        commands.append(snapSpec.displayString)
         try executor.executeChecked(snapSpec)
 
         let pullSpec = try buildPullSnapshotCommand(target: target, remotePath: Self.remoteSnapshotPath, host: host)
+        commands.append(pullSpec.displayString)
         let pullOut = try executor.executeChecked(pullSpec)
 
         let outURL = URL(fileURLWithPath: outputPath)
@@ -175,7 +306,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             fixture: session?.metadata["fixture"],
             outputPath: outputPath,
             bytes: pullOut.stdout.count,
-            commands: [snapSpec.displayString, pullSpec.displayString]
+            commands: commands
         )
     }
 
@@ -297,6 +428,30 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     }
 
     // MARK: - Private Helpers
+
+    /// Probes for Huawei DevEco Studio's `Emulator` binary while rejecting macOS APFS case-insensitive
+    /// collisions with Android SDK's lowercase `emulator` binary.
+    private func probeHarmonyEmulator(prober: ToolProber, host: String?) -> LiveToolProbe {
+        let probe = prober.probeTool("Emulator", versionArgs: ["-version"], host: host)
+        guard probe.available else { return probe }
+        if let ver = probe.version, ver.localizedCaseInsensitiveContains("android emulator") {
+            return LiveToolProbe(tool: "Emulator", available: false)
+        }
+        if let path = probe.path {
+            if path.localizedCaseInsensitiveContains("/android/sdk/") {
+                return LiveToolProbe(tool: "Emulator", available: false)
+            }
+            if host == nil, FileManager.default.fileExists(atPath: path) {
+                let canonical = (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? path
+                if URL(fileURLWithPath: canonical).lastPathComponent != "Emulator" {
+                    return LiveToolProbe(tool: "Emulator", available: false)
+                }
+            } else if URL(fileURLWithPath: path).lastPathComponent != "Emulator" {
+                return LiveToolProbe(tool: "Emulator", available: false)
+            }
+        }
+        return probe
+    }
 
     private func discoverHDCTargets(host: String?) -> [String] {
         do {

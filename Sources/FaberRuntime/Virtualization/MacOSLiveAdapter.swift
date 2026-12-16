@@ -257,9 +257,14 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     public let platform: LivePlatform = .macos
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
+    public let activationSettleMilliseconds: Int
 
-    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+    public init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        activationSettleMilliseconds: Int = 600
+    ) {
         self.executor = executor
+        self.activationSettleMilliseconds = max(0, activationSettleMilliseconds)
     }
 
     // MARK: - Probe
@@ -379,8 +384,11 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         if let cleanBundleId {
-            // Verify target app has an on-screen window or launch/attach cleanly.
-            _ = try? resolveWindowID(bundleId: cleanBundleId, host: nil)
+            // Verify target app has an on-screen window or activate tray-first app cleanly.
+            if (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil,
+               let activateSpec = try? buildActivateBundleCommand(bundleId: cleanBundleId, host: nil) {
+                _ = try? executor.execute(activateSpec)
+            }
         }
         var localWindowMeta: [String: String] = [
             "mode": "local-window",
@@ -562,7 +570,32 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         if let targetBundleId {
             let resolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: host)
             prefixCommands.append(resolveSpec.displayString)
-            resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: host)
+            do {
+                resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: host)
+            } catch LiveRuntimeError.invalidInput {
+                // Tray-first apps (e.g. Decision #245 Mochie.app) launch with no visible window until activated.
+                let activateSpec = try buildActivateBundleCommand(bundleId: targetBundleId, host: host)
+                prefixCommands.append(activateSpec.displayString)
+                try executor.executeChecked(activateSpec)
+
+                if let rawCurrentURL = session?.metadata["currentURL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawCurrentURL.isEmpty {
+                    let lowerURL = rawCurrentURL.lowercased()
+                    if !lowerURL.hasPrefix("http://") && !lowerURL.hasPrefix("https://"),
+                       let openSpec = try? buildOpenURLCommand(url: rawCurrentURL, host: host) {
+                        prefixCommands.append(openSpec.displayString)
+                        _ = try? executor.execute(openSpec)
+                    }
+                }
+
+                if activationSettleMilliseconds > 0 {
+                    Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
+                }
+
+                let retryResolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: host)
+                prefixCommands.append(retryResolveSpec.displayString)
+                resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: host)
+            }
         }
 
         let targetNoteSuffix: String = {
@@ -694,6 +727,15 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     public func buildOpenURLCommand(url: String, host: String?) throws -> RuntimeCommandSpec {
         let cleanURL = try RuntimeInputSanitizer.validateDeepLink(url)
         let local = RuntimeCommandSpec(executable: "/usr/bin/open", arguments: [cleanURL])
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    public func buildActivateBundleCommand(bundleId: String, host: String?) throws -> RuntimeCommandSpec {
+        let cleanBundleId = try RuntimeInputSanitizer.validateBundleIdentifier(bundleId)
+        let local = RuntimeCommandSpec(
+            executable: "/usr/bin/open",
+            arguments: ["--env", "FABER_CAPTURE=1", "-b", cleanBundleId]
+        )
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 

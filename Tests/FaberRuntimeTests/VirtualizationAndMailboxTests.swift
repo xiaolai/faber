@@ -610,4 +610,158 @@ struct VirtualizationAndMailboxTests {
             ])
         }
     }
+
+    @Test("MacOSLiveAdapter activates tray-first bundleId and optional route URL when no on-screen window exists, then retries capture once")
+    func macOSActivateOnNoWindowRetry() throws {
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x24, 0x25])
+        final class RetryState: @unchecked Sendable {
+            var resolveAttempts = 0
+            var activated = false
+        }
+
+        // 1. First resolve finds no window -> open -b im.mochie.app + open mochie://route/auth -> retry finds 7712
+        let state = RetryState()
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "/usr/bin/swift", spec.environment["FABER_TARGET_BUNDLE_ID"] == "im.mochie.app" {
+                state.resolveAttempts += 1
+                return RuntimeCommandOutput(
+                    exitCode: 0,
+                    stdoutString: state.activated ? "7712\n" : ""
+                )
+            }
+            if spec.executable == "/usr/bin/open", spec.arguments.contains("-b"), spec.arguments.contains("im.mochie.app") {
+                state.activated = true
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            if spec.executable == "/usr/sbin/screencapture",
+               let outPath = spec.arguments.last,
+               spec.arguments.contains("7712") {
+                try? fakePNG.write(to: URL(fileURLWithPath: outPath))
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+
+        let adapter = MacOSLiveAdapter(executor: mock, activationSettleMilliseconds: 0)
+        let activateCmd = try adapter.buildActivateBundleCommand(bundleId: "im.mochie.app", host: nil)
+        #expect(activateCmd.executable == "/usr/bin/open")
+        #expect(activateCmd.arguments == ["--env", "FABER_CAPTURE=1", "-b", "im.mochie.app"])
+
+        let session = LiveSession(
+            sessionId: "macos-tray-1",
+            platform: .macos,
+            device: "im.mochie.app",
+            posture: .desktop,
+            host: "local",
+            status: "running",
+            startedAt: "2026-12-16T00:00:00Z",
+            metadata: [
+                "bundleId": "im.mochie.app",
+                "currentURL": "mochie://route/auth?fixture=Populated&theme=light",
+            ]
+        )
+
+        let tmpOut = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-macos-retry-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmpOut) }
+
+        let cap = try adapter.capture(outputPath: tmpOut.path, session: session)
+        #expect(cap.ok)
+        #expect(cap.bytes == fakePNG.count)
+        #expect(state.resolveAttempts == 2)
+        #expect(mock.executedSpecs.contains(where: {
+            $0.executable == "/usr/bin/open" && $0.arguments == ["--env", "FABER_CAPTURE=1", "-b", "im.mochie.app"]
+        }))
+        #expect(mock.executedSpecs.contains(where: {
+            $0.executable == "/usr/bin/open" && $0.arguments == ["mochie://route/auth?fixture=Populated&theme=light"]
+        }))
+        #expect(mock.executedSpecs.contains(where: {
+            $0.executable == "/usr/sbin/screencapture" && $0.arguments.contains("7712")
+        }))
+
+        // 2. When retry still finds no window, throw cleanly after single retry (2 resolve attempts total)
+        final class AlwaysEmptyState: @unchecked Sendable {
+            var resolveAttempts = 0
+        }
+        let emptyState = AlwaysEmptyState()
+        let failingMock = MockCommandExecutor { spec in
+            if spec.executable == "/usr/bin/swift" {
+                emptyState.resolveAttempts += 1
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+        let failingAdapter = MacOSLiveAdapter(executor: failingMock, activationSettleMilliseconds: 0)
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try failingAdapter.capture(outputPath: tmpOut.path, session: session)
+        }
+        #expect(emptyState.resolveAttempts == 2)
+    }
+
+    @Test("LinuxLiveAdapter checks limactl list, starts stopped VM, skips already-running start, and surfaces actionable grim/Wayland errors")
+    func linuxStartsStoppedInstanceAndFormatsMissingWaylandErrors() throws {
+        // 1. Stopped VM triggers `limactl start --tty=false faber-linux`; Running VM skips start
+        final class LimaState: @unchecked Sendable {
+            var status = "Stopped"
+            var startCount = 0
+        }
+        let state = LimaState()
+        let lifecycleMock = MockCommandExecutor { spec in
+            if spec.executable == "limactl" && spec.arguments.prefix(2) == ["list", "--format"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "faber-linux\t\(state.status)\n")
+            }
+            if spec.executable == "limactl" && spec.arguments == ["start", "--tty=false", "faber-linux"] {
+                state.startCount += 1
+                state.status = "Running"
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+        }
+
+        let adapter = LinuxLiveAdapter(executor: lifecycleMock)
+        _ = try adapter.start(options: LiveStartOptions(device: "faber-linux"))
+        #expect(state.startCount == 1)
+
+        _ = try adapter.start(options: LiveStartOptions(device: "faber-linux"))
+        #expect(state.startCount == 1)
+
+        // 2. Missing grim (exit 127) surfaces LiveRuntimeError.missingTool with actionable install hint
+        let missingGrimMock = MockCommandExecutor { spec in
+            if spec.executable == "limactl" && spec.arguments.contains("shell") {
+                return RuntimeCommandOutput(exitCode: 127, stdoutString: "", stderrString: "sh: 1: exec: grim: not found\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "faber-linux\tRunning\n")
+        }
+        let missingGrimAdapter = LinuxLiveAdapter(executor: missingGrimMock)
+        let tmpOut = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-linux-err-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmpOut) }
+        do {
+            _ = try missingGrimAdapter.capture(outputPath: tmpOut.path, session: nil)
+            Issue.record("Expected missingTool error when grim is absent")
+        } catch let error as LiveRuntimeError {
+            if case .missingTool(let plat, let tool, let detail) = error {
+                #expect(plat == .linux)
+                #expect(tool == "grim")
+                #expect(detail.contains("weston"))
+            } else {
+                Issue.record("Unexpected error case: \(error)")
+            }
+        }
+
+        // 3. Missing compositor socket surfaces actionable LiveRuntimeError.invalidInput
+        let noCompositorMock = MockCommandExecutor { spec in
+            if spec.executable == "limactl" && spec.arguments.contains("shell") {
+                return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "failed to connect to a compositor\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "faber-linux\tRunning\n")
+        }
+        let noCompositorAdapter = LinuxLiveAdapter(executor: noCompositorMock)
+        do {
+            _ = try noCompositorAdapter.capture(outputPath: tmpOut.path, session: nil)
+            Issue.record("Expected invalidInput error when Wayland compositor is not running")
+        } catch let error as LiveRuntimeError {
+            #expect(error.localizedDescription.contains("Wayland compositor"))
+        }
+    }
 }

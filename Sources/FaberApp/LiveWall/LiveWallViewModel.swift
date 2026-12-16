@@ -74,7 +74,15 @@ final class LiveWallViewModel {
     var exportFormat: PinnedIssueExportFormat = .json
     var lastExportFeedback: String?
 
+    // MARK: - Direct Interactive Surface Tap & Keyboard Input
+
+    var tapFeedbacks: [LivePlatform: LiveTapFeedback] = [:]
+    var tapSettleNanoseconds: UInt64 = LiveWallMetrics.tapSettleNanoseconds
+
+    static let lastOpenedRepoDefaultsKey = "faber.liveWall.lastOpenedRepoPath"
+
     private let sessionManager: LiveSessionManager
+    private let userDefaults: UserDefaults
     let captureOutputDirectory: URL
     private var lastWallStateModToken: String?
     private var lastSessionsModToken: String?
@@ -82,14 +90,16 @@ final class LiveWallViewModel {
     init(
         manifest: RouteManifest? = nil,
         sessionManager: LiveSessionManager = LiveSessionManager(),
-        captureOutputDirectory: URL? = nil
+        captureOutputDirectory: URL? = nil,
+        userDefaults: UserDefaults = .standard
     ) {
-        let initialManifest = manifest ?? RouteManifest.gravitasStarter()
+        let initialManifest = manifest ?? RouteManifest.sampleStarter()
         self.manifest = initialManifest
         self.validationResult = RouteValidator.validate(initialManifest)
         self.selectedRouteId = initialManifest.routes.first?.id ?? ""
         self.selectedFlowId = initialManifest.flows.first?.id
         self.sessionManager = sessionManager
+        self.userDefaults = userDefaults
         self.captureOutputDirectory = captureOutputDirectory ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".faber", isDirectory: true)
             .appendingPathComponent("live-wall-captures", isDirectory: true)
@@ -103,6 +113,13 @@ final class LiveWallViewModel {
 
         if manifest == nil {
             self.syncFromSharedStateIfAvailable(force: true)
+            if self.repoURL == nil {
+                self.restoreLastOpenedRepositoryIfAvailable()
+            }
+            if self.repoURL == nil {
+                // Startup fallback stays clean without surfacing a stale missing-repo load error.
+                self.repoLoadError = nil
+            }
         } else {
             self.lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
             self.lastSessionsModToken = sessionManager.sessionsModificationToken()
@@ -238,6 +255,7 @@ final class LiveWallViewModel {
             self.selectedFlowId = loaded.flows.first?.id
             self.activeFlowStepIndex = 0
             self.isShowingFlowAfterState = false
+            self.userDefaults.set(resolvedRepoURL.path, forKey: Self.lastOpenedRepoDefaultsKey)
 
             if applyManifestDefaults {
                 if let defaultWeb = loaded.effectiveDefaultWebBaseURL {
@@ -260,9 +278,9 @@ final class LiveWallViewModel {
         }
     }
 
-    /// Loads the built-in 12-route / 4-flow Gravitas & Mochie starter manifest.
-    func loadGravitasSample() {
-        let sample = RouteManifest.gravitasStarter()
+    /// Loads the built-in 12-route / 4-flow Sample App starter manifest.
+    func loadSample() {
+        let sample = RouteManifest.sampleStarter()
         self.manifest = sample
         self.repoURL = nil
         self.validationResult = RouteValidator.validate(sample)
@@ -271,7 +289,32 @@ final class LiveWallViewModel {
         self.selectedFlowId = sample.flows.first?.id
         self.activeFlowStepIndex = 0
         self.isShowingFlowAfterState = false
-        persistStudioWallState(actionMessage: "Loaded Gravitas starter sample")
+        self.userDefaults.removeObject(forKey: Self.lastOpenedRepoDefaultsKey)
+        _ = try? sessionManager.liveWallStateStore.update { state in
+            state.repoPath = nil
+        }
+        persistStudioWallState(actionMessage: "Loaded Sample App starter")
+    }
+
+    private func restoreLastOpenedRepositoryIfAvailable() {
+        guard let savedPath = userDefaults.string(forKey: Self.lastOpenedRepoDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !savedPath.isEmpty else {
+            return
+        }
+        let savedURL = URL(fileURLWithPath: savedPath).standardizedFileURL
+        let manifestURL = (savedURL.pathExtension.lowercased() == "json")
+            ? savedURL
+            : RouteManifest.manifestURL(inRepo: savedURL)
+        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
+            userDefaults.removeObject(forKey: Self.lastOpenedRepoDefaultsKey)
+            return
+        }
+        _ = loadRepositoryInternal(
+            at: savedURL,
+            persistToSharedState: true,
+            applyManifestDefaults: true
+        )
     }
 
     // MARK: - Route & Flow Stepping
@@ -411,7 +454,13 @@ final class LiveWallViewModel {
         guard cap.implemented else { return "Phase 3" }
         let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
         if cap.available {
+            if cap.platform == .harmony && cap.devices.isEmpty {
+                return remoteTarget.map { "Ready (no device · \($0))" } ?? "Ready (no device)"
+            }
             return remoteTarget.map { "Ready (\($0))" } ?? "Ready"
+        }
+        if cap.platform == .harmony {
+            return remoteTarget.map { "Offline (\($0))" } ?? "Not Configured"
         }
         return remoteTarget.map { "Offline (\($0))" } ?? "Installed: No"
     }
@@ -421,9 +470,16 @@ final class LiveWallViewModel {
         guard let cap else { return "Tier \(platform.tier)" }
         if cap.implemented && cap.available {
             let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
+            if cap.platform == .harmony && cap.devices.isEmpty {
+                return remoteTarget.map { "Ready · No Device · \($0)" } ?? "Ready · No Device"
+            }
             return remoteTarget.map { "Ready · \($0)" } ?? "Ready"
         }
         if cap.implemented {
+            if cap.platform == .harmony {
+                let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
+                return remoteTarget.map { "Offline · \($0)" } ?? "Not Configured"
+            }
             return "Implemented"
         }
         return "Tier \(cap.tier) Stub"
@@ -472,7 +528,7 @@ final class LiveWallViewModel {
                 _ = loadRepositoryInternal(
                     at: incomingURL,
                     persistToSharedState: false,
-                    applyManifestDefaults: false
+                    applyManifestDefaults: true
                 )
             }
         }
@@ -821,6 +877,141 @@ final class LiveWallViewModel {
         return await performCapture(for: platform)
     }
 
+    // MARK: - Direct Interactive Surface Tap & Text/Key Input
+
+    /// Maps a click inside a card's aspect-fit frame to native device pixel coordinates and forwards
+    /// the tap to the active VM/device, ignoring clicks in empty letterbox margins.
+    @discardableResult
+    func handleSurfaceTap(
+        platform: LivePlatform,
+        containerPoint: CGPoint,
+        containerSize: CGSize,
+        imagePixelSize: CGSize,
+        displayAspectSize: CGSize? = nil
+    ) async -> LiveActionReceipt? {
+        guard platform != .web, !isPinModeEnabled, !isPlatformBusy(platform) else {
+            return nil
+        }
+        guard let mapped = LiveSurfaceCoordinateMapper.mapTap(
+            point: containerPoint,
+            containerSize: containerSize,
+            imagePixelSize: imagePixelSize,
+            displayAspectSize: displayAspectSize
+        ) else {
+            return nil
+        }
+
+        let feedback = LiveTapFeedback(
+            normalizedContainerPoint: mapped.normalizedContainerPoint,
+            pixelX: mapped.pixelX,
+            pixelY: mapped.pixelY
+        )
+        tapFeedbacks[platform] = feedback
+        return await sendTap(
+            platform: platform,
+            pixelX: mapped.pixelX,
+            pixelY: mapped.pixelY,
+            feedbackId: feedback.id
+        )
+    }
+
+    @discardableResult
+    func sendTap(
+        platform: LivePlatform,
+        pixelX: Int,
+        pixelY: Int,
+        feedbackId: UUID? = nil
+    ) async -> LiveActionReceipt? {
+        await performInputAndRefresh(
+            platform: platform,
+            action: .tap(x: Double(pixelX), y: Double(pixelY), target: nil),
+            successMessage: "Tapped \(platform.shortTitle) at (\(pixelX), \(pixelY)) & refreshed frame",
+            feedbackId: feedbackId
+        )
+    }
+
+    @discardableResult
+    func sendText(platform: LivePlatform, text: String) async -> LiveActionReceipt? {
+        let trimmed = text.trimmingCharacters(in: .newlines)
+        guard !trimmed.isEmpty else { return nil }
+        return await performInputAndRefresh(
+            platform: platform,
+            action: .type(text: trimmed, target: nil),
+            successMessage: "Sent text to \(platform.shortTitle) & refreshed frame"
+        )
+    }
+
+    @discardableResult
+    func sendKey(platform: LivePlatform, key: LiveQuickKey) async -> LiveActionReceipt? {
+        let keyName = key.platformKeyName(for: platform)
+        return await performInputAndRefresh(
+            platform: platform,
+            action: .key(name: keyName),
+            successMessage: "Sent '\(key.displayName)' key to \(platform.shortTitle) & refreshed frame"
+        )
+    }
+
+    private func performInputAndRefresh(
+        platform: LivePlatform,
+        action: LiveInputAction,
+        successMessage: String,
+        feedbackId: UUID? = nil
+    ) async -> LiveActionReceipt? {
+        guard platform != .web else { return nil }
+
+        let manager = self.sessionManager
+        let host = effectiveRemoteHost
+        let device = activeSessions[platform]?.device
+
+        busyPlatforms.insert(platform)
+        lastSessionError = nil
+        platformErrors.removeValue(forKey: platform)
+        defer {
+            busyPlatforms.remove(platform)
+            if let feedbackId, tapFeedbacks[platform]?.id == feedbackId {
+                tapFeedbacks.removeValue(forKey: platform)
+            }
+        }
+
+        let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
+            Result {
+                switch action {
+                case .tap(let x, let y, nil) where x != nil && y != nil:
+                    return try manager.tap(
+                        platform: platform,
+                        x: Int(x!.rounded()),
+                        y: Int(y!.rounded()),
+                        host: host,
+                        device: device
+                    )
+                default:
+                    return try manager.sendInput(
+                        platform: platform,
+                        action: action,
+                        host: host,
+                        device: device
+                    )
+                }
+            }
+        }.value
+
+        switch result {
+        case .success(let receipt):
+            if tapSettleNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: tapSettleNanoseconds)
+            }
+            if await performCapture(for: platform) != nil {
+                lastSessionFeedback = successMessage
+            }
+            return receipt
+        case .failure(let error):
+            let msg = error.localizedDescription
+            platformErrors[platform] = msg
+            lastSessionError = "[\(platform.shortTitle)] \(msg)"
+            return nil
+        }
+    }
+
     private func performCapture(for platform: LivePlatform) async -> LiveCaptureReceipt? {
         let manager = self.sessionManager
         let routeSlug = RuntimeInputSanitizer.sanitizeFilenameComponent(selectedRoute?.id ?? "snapshot")
@@ -830,7 +1021,7 @@ final class LiveWallViewModel {
         let host = effectiveRemoteHost
         let device = activeSessions[platform]?.device
         let bundleId = effectiveBundleId(for: platform)
-        let captureURL: String? = (platform == .web) ? resolvedDeepLink(for: .web) : nil
+        let captureURL: String? = (platform == .web || platform == .macos) ? resolvedDeepLink(for: platform) : nil
         let currentRepoPath = repoURL?.standardizedFileURL.path
 
         let result: Result<LiveCaptureReceipt, Error> = await Task.detached(priority: .userInitiated) {
