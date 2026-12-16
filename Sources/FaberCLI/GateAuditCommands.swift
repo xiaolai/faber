@@ -1,4 +1,5 @@
 import FaberConformance
+import FaberCore
 import FaberSpecRegistry
 import Foundation
 
@@ -234,5 +235,52 @@ enum GateAuditCommands {
         if verdicts.contains(.reviewRequired) { return .reviewRequired }
         if verdicts.contains(.pass) { return .pass }
         return .skipped
+    }
+
+    // MARK: - audit diff
+
+    static func runAuditDiff(
+        runAPath: String,
+        runBPath: String,
+        outputPath: String?,
+        threshold: Double,
+        json: Bool
+    ) throws -> CLIOutput {
+        let runAURL = URL(fileURLWithPath: runAPath).standardizedFileURL
+        let runBURL = URL(fileURLWithPath: runBPath).standardizedFileURL
+        let outURL = outputPath.map { URL(fileURLWithPath: $0).standardizedFileURL }
+
+        let receipt = try VisualDiffEngine.diffAuditRuns(
+            runAURL: runAURL,
+            runBURL: runBURL,
+            outputPathURL: outURL,
+            threshold: threshold
+        )
+        let exitCode: Int32 = receipt.passed ? 0 : 1
+
+        if json {
+            return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: exitCode)
+        }
+
+        var lines: [String] = [
+            "AUDIT DIFF \(receipt.passed ? "PASS" : "FAIL"): meanPixelDiff=\(String(format: "%.2f%%", receipt.pixelDiffRatio * 100.0)), maxPixelDiff=\(String(format: "%.2f%%", receipt.maxPixelDiffRatio * 100.0)), maxDHash=\(receipt.dhashDistance)/64",
+            "  runA: \(receipt.before)\(receipt.verdictA.map { " (\($0))" } ?? "")",
+            "  runB: \(receipt.after)\(receipt.verdictB.map { " (\($0))" } ?? "")",
+        ]
+        if let sheet = receipt.contactSheetPath {
+            lines.append("  sheet: \(sheet)")
+        }
+        for item in receipt.items {
+            if let diff = item.diff {
+                lines.append("  - [\(item.status)] \(item.name): \(diff.passed ? "PASS" : "FAIL") pixelDiff=\(String(format: "%.2f%%", diff.pixelDiffPercent)) dHash=\(diff.dhashDistance)")
+            } else {
+                lines.append("  - [\(item.status)] \(item.name)")
+            }
+        }
+        return CLIOutput(
+            stdout: receipt.passed ? lines.joined(separator: "\n") + "\n" : "",
+            stderr: receipt.passed ? "" : lines.joined(separator: "\n") + "\n",
+            exitCode: exitCode
+        )
     }
 }

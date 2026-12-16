@@ -1,3 +1,4 @@
+import FaberCore
 import FaberRuntime
 import Foundation
 
@@ -83,6 +84,14 @@ enum LiveSubcommand: Equatable, Sendable {
         host: String?,
         json: Bool
     )
+    case diff(
+        beforePath: String,
+        afterPath: String,
+        outputContactSheetPath: String?,
+        threshold: Double,
+        json: Bool
+    )
+    case runners(json: Bool)
 }
 
 // MARK: - Live Command Handlers
@@ -266,6 +275,57 @@ enum LiveCommands {
                 stderr: report.ok ? "" : lines.joined(separator: "\n") + "\n",
                 exitCode: exitCode
             )
+
+        case .diff(let beforePath, let afterPath, let outputContactSheetPath, let threshold, let json):
+            let beforeURL = URL(fileURLWithPath: beforePath).standardizedFileURL
+            let afterURL = URL(fileURLWithPath: afterPath).standardizedFileURL
+            let outURL = outputContactSheetPath.map { URL(fileURLWithPath: $0).standardizedFileURL }
+            let receipt = try VisualDiffEngine.diffImages(
+                beforeURL: beforeURL,
+                afterURL: afterURL,
+                outputContactSheetURL: outURL,
+                threshold: threshold
+            )
+            let exitCode: Int32 = receipt.passed ? 0 : 1
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: exitCode)
+            }
+            var lines: [String] = [
+                "LIVE DIFF \(receipt.passed ? "PASS" : "FAIL"): pixelDiff=\(String(format: "%.2f%%", receipt.pixelDiffPercent)) (threshold=\(String(format: "%.2f%%", receipt.threshold * 100.0))), dHash=\(receipt.dhashDistance)/64",
+                "  before: \(receipt.before) (\(receipt.beforeSize.width)x\(receipt.beforeSize.height))",
+                "  after:  \(receipt.after) (\(receipt.afterSize.width)x\(receipt.afterSize.height))",
+            ]
+            if let sheet = receipt.contactSheetPath {
+                lines.append("  sheet:  \(sheet)")
+            }
+            if let structural = receipt.structuralDelta {
+                lines.append("  bounds: moved=\(structural.movedCount), added=\(structural.addedIds.count), removed=\(structural.removedIds.count), maxCenterDelta=\(structural.maxCenterDeltaPx)px")
+            }
+            return CLIOutput(
+                stdout: receipt.passed ? lines.joined(separator: "\n") + "\n" : "",
+                stderr: receipt.passed ? "" : lines.joined(separator: "\n") + "\n",
+                exitCode: exitCode
+            )
+
+        case .runners(let json):
+            let report = manager.inspectRunners()
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+            }
+            var lines: [String] = [
+                "Faber Fleet Runners (source=\(report.source), config=\(report.configPath))",
+            ]
+            for entry in report.runners {
+                let state = entry.available ? "AVAILABLE" : (entry.enabled ? "UNAVAILABLE" : "DISABLED")
+                let targetDesc: String
+                switch entry.transport {
+                case .local: targetDesc = "local"
+                case .ssh: targetDesc = "ssh://\(entry.host)"
+                case .vm: targetDesc = "vm://\(entry.vmName ?? "default")"
+                }
+                lines.append("  \(entry.platform.rawValue): \(state) [\(targetDesc)] configured=\(entry.configured ? "yes" : "no")")
+            }
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
         }
     }
 }

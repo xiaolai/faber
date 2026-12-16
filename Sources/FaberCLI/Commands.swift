@@ -160,6 +160,15 @@ enum CLIRunner {
                     json: json
                 )
 
+            case .auditDiff(let runAPath, let runBPath, let outputPath, let threshold, let json):
+                return try GateAuditCommands.runAuditDiff(
+                    runAPath: runAPath,
+                    runBPath: runBPath,
+                    outputPath: outputPath,
+                    threshold: threshold,
+                    json: json
+                )
+
             case .routes(let subcommand):
                 return try RoutesCommands.run(subcommand)
 

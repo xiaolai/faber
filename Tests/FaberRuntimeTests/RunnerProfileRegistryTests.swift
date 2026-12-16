@@ -1,0 +1,336 @@
+import CoreGraphics
+import FaberRuntime
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+
+@Suite("Fleet Runner Profile Registry & CLI Diff/Runners Tests (G-05 & G-09)")
+struct RunnerProfileRegistryTests {
+    private final class StubAdapter: LiveSurfaceAdapter, @unchecked Sendable {
+        let platform: LivePlatform
+        let isImplemented: Bool = true
+        var lastStartOptions: LiveStartOptions?
+
+        init(platform: LivePlatform) {
+            self.platform = platform
+        }
+
+        func probe(host: String?) -> LiveCapabilityStatus {
+            LiveCapabilityStatus(
+                platform: platform,
+                tier: platform.tier,
+                available: true,
+                implemented: true,
+                host: host ?? "local",
+                tools: []
+            )
+        }
+
+        func start(options: LiveStartOptions) throws -> LiveSession {
+            lastStartOptions = options
+            return LiveSession(
+                sessionId: "\(platform.rawValue)-stub-1",
+                platform: platform,
+                device: options.device,
+                posture: options.posture,
+                host: options.host ?? "local",
+                status: "running",
+                startedAt: "2026-01-01T00:00:00Z",
+                metadata: [:]
+            )
+        }
+
+        func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
+            LiveActionReceipt(
+                ok: true,
+                platform: platform,
+                action: "stop",
+                detail: "stopped on \(host ?? "local")"
+            )
+        }
+
+        func navigate(
+            route: RouteDefinition,
+            deepLink: String,
+            fixture: String?,
+            theme: LiveTheme?,
+            session: LiveSession?
+        ) throws -> LiveActionReceipt {
+            LiveActionReceipt(
+                ok: true,
+                platform: platform,
+                action: "navigate",
+                detail: "navigated to \(deepLink)"
+            )
+        }
+
+        func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
+            LiveActionReceipt(
+                ok: true,
+                platform: platform,
+                action: "input",
+                detail: "input ok"
+            )
+        }
+
+        func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
+            LiveCaptureReceipt(
+                ok: true,
+                platform: platform,
+                outputPath: outputPath,
+                bytes: 0
+            )
+        }
+    }
+
+    private func makeTempDir(_ name: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-runners-tests-\(name)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("Fallback defaults cover all 7 platforms when runners.json is missing")
+    func fallbackDefaultsWhenMissing() throws {
+        let dir = try makeTempDir("missing")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let missingURL = dir.appendingPathComponent("runners.json")
+        let registry = try RunnerProfileRegistry.load(from: missingURL)
+
+        #expect(registry.configExists == false)
+        #expect(registry.source == "default")
+        #expect(registry.profiles.count == LivePlatform.allCases.count)
+        #expect(registry.profile(for: .macos).transport == .local)
+        #expect(registry.profile(for: .linux).transport == .vm)
+        #expect(registry.profile(for: .windows).transport == .ssh)
+        #expect(registry.profile(for: .windows).enabled == false)
+        #expect(try registry.resolvedHost(for: .macos, explicitHost: nil) == nil)
+        #expect(try registry.resolvedHost(for: .windows, explicitHost: nil) == nil)
+    }
+
+    @Test("Loads custom runners.json, merges defaults, and resolves SSH host & explicit overrides")
+    func loadsCustomJSONAndResolvesHosts() throws {
+        let dir = try makeTempDir("custom")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("runners.json")
+        let json = """
+        {
+          "schemaVersion": "1.0",
+          "runners": {
+            "macos": {
+              "transport": "ssh",
+              "host": "mini-lab-01",
+              "notes": "Remote macOS build/visual runner"
+            },
+            "windows": {
+              "transport": "ssh",
+              "host": "win11-vm",
+              "enabled": true
+            },
+            "android": {
+              "transport": "local",
+              "device": "emulator-5554"
+            }
+          }
+        }
+        """
+        try Data(json.utf8).write(to: configURL)
+
+        let registry = try RunnerProfileRegistry.load(from: configURL)
+        #expect(registry.configExists == true)
+        #expect(registry.source == "file")
+        #expect(registry.configuredPlatforms.contains(.macos))
+        #expect(registry.configuredPlatforms.contains(.windows))
+        #expect(registry.configuredPlatforms.contains(.android))
+
+        // Auto-resolves configured SSH host when --host is omitted.
+        #expect(try registry.resolvedHost(for: .macos, explicitHost: nil) == "mini-lab-01")
+        #expect(try registry.resolvedHost(for: .windows, explicitHost: nil) == "win11-vm")
+        // Unconfigured platforms fall back cleanly to defaults.
+        #expect(try registry.resolvedHost(for: .web, explicitHost: nil) == nil)
+        #expect(registry.profile(for: .linux).transport == .vm)
+
+        // Explicit --host overrides profile; explicit "local" forces local execution.
+        #expect(try registry.resolvedHost(for: .macos, explicitHost: "other-host") == "other-host")
+        #expect(try registry.resolvedHost(for: .macos, explicitHost: "local") == nil)
+
+        // Device resolution falls back to configured default device.
+        #expect(try registry.resolvedDevice(for: .android, explicitDevice: nil) == "emulator-5554")
+        #expect(try registry.resolvedDevice(for: .android, explicitDevice: "pixel-9") == "pixel-9")
+    }
+
+    @Test("LiveSessionManager auto-resolves runner host and inspects fleet runners")
+    func liveSessionManagerAutoResolvesRunnerHost() throws {
+        let dir = try makeTempDir("manager")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("runners.json")
+        let sessionsURL = dir.appendingPathComponent("sessions.json")
+        let json = """
+        {
+          "schemaVersion": "1.0",
+          "runners": {
+            "macos": { "transport": "ssh", "host": "build-mini", "enabled": true }
+          }
+        }
+        """
+        try Data(json.utf8).write(to: configURL)
+
+        let registry = try RunnerProfileRegistry.load(from: configURL)
+        let macStub = StubAdapter(platform: .macos)
+        let webStub = StubAdapter(platform: .web)
+        let manager = LiveSessionManager(
+            sessionsFileURL: sessionsURL,
+            customAdapters: [.macos: macStub, .web: webStub],
+            runnerRegistry: registry
+        )
+
+        // Omitting host on start auto-resolves to "build-mini" from runners.json.
+        let session = try manager.start(platform: .macos, options: LiveStartOptions())
+        #expect(session.host == "build-mini")
+        #expect(macStub.lastStartOptions?.host == "build-mini")
+
+        // inspectRunners reports configured vs available cleanly.
+        let report = manager.inspectRunners(probeAvailability: true)
+        #expect(report.configExists == true)
+        #expect(report.source == "file")
+        #expect(report.runners.count == LivePlatform.allCases.count)
+        let macEntry = try #require(report.runners.first { $0.platform == .macos })
+        #expect(macEntry.transport == .ssh)
+        #expect(macEntry.host == "build-mini")
+        #expect(macEntry.configured == true)
+        #expect(macEntry.available == true)
+        let winEntry = try #require(report.runners.first { $0.platform == .windows })
+        #expect(winEntry.enabled == false)
+        #expect(winEntry.available == false)
+    }
+
+    @Test("CLI end-to-end: faber live diff, faber audit diff, and faber live runners --json")
+    func cliEndToEndDiffAndRunners() throws {
+        let dir = try makeTempDir("cli-e2e")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let executable = try Self.cliExecutableURL()
+
+        // Create two PNGs (one identical pair, one modified).
+        let imgA = try Self.makeTestPNG(red: 0.1, green: 0.2, blue: 0.3)
+        let imgB = try Self.makeTestPNG(red: 0.9, green: 0.2, blue: 0.3)
+        let aURL = dir.appendingPathComponent("a.png")
+        let aCopyURL = dir.appendingPathComponent("a-copy.png")
+        let bURL = dir.appendingPathComponent("b.png")
+        let sheetURL = dir.appendingPathComponent("sheet.png")
+        try imgA.write(to: aURL)
+        try imgA.write(to: aCopyURL)
+        try imgB.write(to: bURL)
+
+        // 1. faber live diff (identical -> exit 0, pixelDiffRatio == 0)
+        let sameRes = try Self.runCLI(executable: executable, args: ["live", "diff", aURL.path, aCopyURL.path, "--json"])
+        #expect(sameRes.exitCode == 0)
+        let sameJSON = try #require(try JSONSerialization.jsonObject(with: Data(sameRes.stdout.utf8)) as? [String: Any])
+        #expect(sameJSON["passed"] as? Bool == true)
+        #expect(sameJSON["pixelDiffRatio"] as? Double == 0.0)
+        #expect(sameJSON["dhashDistance"] as? Int == 0)
+        #expect(sameJSON["before"] as? String == aURL.standardizedFileURL.path)
+        #expect(sameJSON["after"] as? String == aCopyURL.standardizedFileURL.path)
+
+        // 2. faber live diff (modified -> exit 1, contact sheet written)
+        let diffRes = try Self.runCLI(executable: executable, args: [
+            "live", "diff", aURL.path, bURL.path,
+            "--out", sheetURL.path,
+            "--threshold", "0.01",
+            "--json",
+        ])
+        #expect(diffRes.exitCode == 1)
+        let diffJSON = try #require(try JSONSerialization.jsonObject(with: Data(diffRes.stdout.utf8)) as? [String: Any])
+        #expect(diffJSON["passed"] as? Bool == false)
+        #expect(diffJSON["pixelDiffRatio"] as? Double == 1.0)
+        #expect(diffJSON["contactSheetPath"] as? String == sheetURL.standardizedFileURL.path)
+        #expect(FileManager.default.fileExists(atPath: sheetURL.path))
+
+        // 3. faber audit diff (direct files -> JSON receipt)
+        let auditRes = try Self.runCLI(executable: executable, args: ["audit", "diff", aURL.path, aCopyURL.path, "--json"])
+        #expect(auditRes.exitCode == 0)
+        let auditJSON = try #require(try JSONSerialization.jsonObject(with: Data(auditRes.stdout.utf8)) as? [String: Any])
+        #expect(auditJSON["passed"] as? Bool == true)
+        #expect(auditJSON["pixelDiffRatio"] as? Double == 0.0)
+
+        // 4. faber live runners --json
+        let runnersRes = try Self.runCLI(executable: executable, args: ["live", "runners", "--json"])
+        #expect(runnersRes.exitCode == 0)
+        let runnersReport = try JSONDecoder().decode(LiveRunnersReport.self, from: Data(runnersRes.stdout.utf8))
+        #expect(runnersReport.runners.count == LivePlatform.allCases.count)
+    }
+
+    // MARK: - Helpers
+
+    private static var packageRootURL: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private static func cliExecutableURL() throws -> URL {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
+            candidates.append(bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("faber"))
+        }
+        let root = packageRootURL
+        candidates.append(root.appendingPathComponent(".build/debug/faber"))
+        candidates.append(root.appendingPathComponent(".build/arm64-apple-macosx/debug/faber"))
+        candidates.append(root.appendingPathComponent(".build/x86_64-apple-macosx/debug/faber"))
+        for candidate in candidates where fm.isExecutableFile(atPath: candidate.path) {
+            return candidate
+        }
+        struct MissingBinaryError: Error {}
+        throw MissingBinaryError()
+    }
+
+    private static func runCLI(executable: URL, args: [String]) throws -> (exitCode: Int32, stdout: String, stderr: String) {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = args
+        process.currentDirectoryURL = packageRootURL
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        try process.run()
+
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        return (
+            process.terminationStatus,
+            String(data: outData, encoding: .utf8) ?? "",
+            String(data: errData, encoding: .utf8) ?? ""
+        )
+    }
+
+    private static func makeTestPNG(red: CGFloat, green: CGFloat, blue: CGFloat) throws -> Data {
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(
+            data: nil,
+            width: 32,
+            height: 32,
+            bitsPerComponent: 8,
+            bytesPerRow: 32 * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.setFillColor(red: red, green: green, blue: blue, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        let img = try #require(ctx.makeImage())
+        let data = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, img, nil)
+        #expect(CGImageDestinationFinalize(dest))
+        return data as Data
+    }
+}

@@ -122,13 +122,16 @@ public struct LiveFlowReport: Codable, Equatable, Hashable, Sendable {
 public final class LiveSessionManager: @unchecked Sendable {
     public let adapters: [LivePlatform: any LiveSurfaceAdapter]
     public let sessionsFileURL: URL
+    public let runnerRegistry: RunnerProfileRegistry
     private let sessionsLock = NSLock()
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
         sessionsFileURL: URL? = nil,
-        customAdapters: [LivePlatform: any LiveSurfaceAdapter]? = nil
+        customAdapters: [LivePlatform: any LiveSurfaceAdapter]? = nil,
+        runnerRegistry: RunnerProfileRegistry? = nil
     ) {
+        self.runnerRegistry = runnerRegistry ?? RunnerProfileRegistry.loadOrDefault()
         if let customAdapters {
             self.adapters = customAdapters
         } else {
@@ -181,11 +184,65 @@ public final class LiveSessionManager: @unchecked Sendable {
         )
     }
 
+    /// Inspects configured fleet runner profiles (`~/.config/faber/runners.json`) against
+    /// live adapter availability without probing disabled SSH runners.
+    public func inspectRunners(probeAvailability: Bool = true) -> LiveRunnersReport {
+        var entries: [RunnerInspectionEntry] = []
+        for platform in LivePlatform.allCases {
+            let profile = runnerRegistry.profile(for: platform)
+            let explicitlyConfigured = runnerRegistry.configuredPlatforms.contains(platform)
+            let configured = explicitlyConfigured || (profile.transport != .ssh && profile.enabled)
+            let effectiveSSHHost: String? = (profile.enabled && profile.transport == .ssh) ? profile.host : nil
+            let hostDisplay = effectiveSSHHost ?? "local"
+
+            let available: Bool
+            let implemented: Bool
+            if probeAvailability && profile.enabled && (profile.transport != .ssh || effectiveSSHHost != nil),
+               let cap = adapters[platform]?.probe(host: effectiveSSHHost) {
+                available = cap.available
+                implemented = cap.implemented
+            } else {
+                available = false
+                implemented = adapters[platform] != nil
+            }
+
+            entries.append(RunnerInspectionEntry(
+                platform: platform,
+                transport: profile.transport,
+                host: hostDisplay,
+                vmName: profile.vmName,
+                device: profile.device,
+                enabled: profile.enabled,
+                configured: configured,
+                available: available,
+                implemented: implemented,
+                notes: profile.notes
+            ))
+        }
+
+        return LiveRunnersReport(
+            configPath: runnerRegistry.configURL.path,
+            configExists: runnerRegistry.configExists,
+            source: runnerRegistry.source,
+            runners: entries
+        )
+    }
+
     // MARK: - Session Lifecycle
 
     public func start(platform: LivePlatform, options: LiveStartOptions = LiveStartOptions()) throws -> LiveSession {
         let adapter = try adapter(for: platform)
-        let session = try adapter.start(options: options)
+        let resolvedHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: options.host)
+        let resolvedDevice = try runnerRegistry.resolvedDevice(for: platform, explicitDevice: options.device)
+        let effectiveOptions = LiveStartOptions(
+            device: resolvedDevice,
+            posture: options.posture,
+            host: resolvedHost,
+            baseURL: options.baseURL,
+            viewportWidth: options.viewportWidth,
+            viewportHeight: options.viewportHeight
+        )
+        let session = try adapter.start(options: effectiveOptions)
         try mutateSessions { current in
             current.filter { $0.platform != platform } + [session]
         }
@@ -199,7 +256,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             return sess.platform == platform
         }
         let resolvedSessionId = sessionId ?? existing?.sessionId ?? "\(platform.rawValue)-active"
-        let resolvedHost = host ?? (existing?.host == "local" ? nil : existing?.host)
+        let fallbackHost = host ?? (existing?.host == "local" ? nil : existing?.host)
+        let resolvedHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: fallbackHost)
         let receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
         try? mutateSessions { current in
             current.filter { $0.sessionId != resolvedSessionId }
@@ -539,16 +597,22 @@ public final class LiveSessionManager: @unchecked Sendable {
     ) throws -> (session: LiveSession, isNewlySynthesized: Bool) {
         let existing = activeSession(for: platform)
         let resolvedHost: String = try {
-            if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, host != "local" {
-                return try RuntimeInputSanitizer.validateRemoteHost(host)
+            if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return try runnerRegistry.resolvedHost(for: platform, explicitHost: host) ?? "local"
             }
-            return existing?.host ?? "local"
+            if let existingHost = existing?.host, !existingHost.isEmpty, existingHost != "local" {
+                return existingHost
+            }
+            return try runnerRegistry.resolvedHost(for: platform, explicitHost: nil) ?? "local"
         }()
         let resolvedDevice: String? = try {
             if let device, !device.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return try RuntimeInputSanitizer.validateDeviceIdentifier(device)
             }
-            return existing?.device
+            if let existingDevice = existing?.device, !existingDevice.isEmpty {
+                return existingDevice
+            }
+            return try runnerRegistry.resolvedDevice(for: platform, explicitDevice: nil)
         }()
 
         let session = LiveSession(

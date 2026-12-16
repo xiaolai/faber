@@ -90,6 +90,13 @@ enum CLICommand: Equatable, Sendable {
         browser: String,
         json: Bool
     )
+    case auditDiff(
+        runAPath: String,
+        runBPath: String,
+        outputPath: String?,
+        threshold: Double,
+        json: Bool
+    )
     // v3 commands
     case routes(RoutesSubcommand)
     case live(LiveSubcommand)
@@ -735,6 +742,10 @@ enum CLIParser {
     }
 
     private static func parseAudit(_ args: [String]) throws -> CLICommand {
+        if args.first == "diff" {
+            return try parseAuditDiff(Array(args.dropFirst()))
+        }
+
         var spikeDirPath: String?
         var targets: [PlatformID]?
         var remoteHost: String?
@@ -789,6 +800,54 @@ enum CLIParser {
             browser: browser,
             json: json
         )
+    }
+
+    private static func parseAuditDiff(_ args: [String]) throws -> CLICommand {
+        var runA: String?
+        var runB: String?
+        var outPath: String?
+        var threshold: Double = VisualDiffEngine.defaultThreshold
+        var json = false
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "audit")
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg) {
+                switch flag {
+                case "--out", "-o":
+                    outPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--threshold":
+                    let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    guard let parsed = Double(raw), parsed.isFinite, parsed >= 0.0, parsed <= 1.0 else {
+                        throw CLIError.usage("Invalid --threshold value '\(raw)': expected a float in 0.0...1.0.")
+                    }
+                    threshold = parsed
+                default:
+                    throw CLIError.usage("Unknown option '\(flag)' for 'audit diff'.")
+                }
+            } else if runA == nil {
+                runA = arg
+                i += 1
+            } else if runB == nil {
+                runB = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'audit diff'.")
+            }
+        }
+
+        guard let a = runA, !a.isEmpty else {
+            throw CLIError.usage("Missing required <runA> argument for 'audit diff'.")
+        }
+        guard let b = runB, !b.isEmpty else {
+            throw CLIError.usage("Missing required <runB> argument for 'audit diff'.")
+        }
+        return .auditDiff(runAPath: a, runBPath: b, outputPath: outPath, threshold: threshold, json: json)
     }
 
     // MARK: - v3 Subcommand Parsers (routes & live)
@@ -1415,8 +1474,72 @@ enum CLIParser {
                 json: json
             ))
 
+        case "diff":
+            var beforePath: String?
+            var afterPath: String?
+            var outPath: String?
+            var threshold: Double = VisualDiffEngine.defaultThreshold
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--out", "-o":
+                        outPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--threshold":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let parsed = Double(raw), parsed.isFinite, parsed >= 0.0, parsed <= 1.0 else {
+                            throw CLIError.usage("Invalid --threshold value '\(raw)': expected a float in 0.0...1.0.")
+                        }
+                        threshold = parsed
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live diff'.")
+                    }
+                } else if beforePath == nil {
+                    beforePath = arg
+                    i += 1
+                } else if afterPath == nil {
+                    afterPath = arg
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'live diff'.")
+                }
+            }
+            guard let before = beforePath, !before.isEmpty else {
+                throw CLIError.usage("Missing required <before> argument for 'live diff'.")
+            }
+            guard let after = afterPath, !after.isEmpty else {
+                throw CLIError.usage("Missing required <after> argument for 'live diff'.")
+            }
+            return .live(.diff(
+                beforePath: before,
+                afterPath: after,
+                outputContactSheetPath: outPath,
+                threshold: threshold,
+                json: json
+            ))
+
+        case "runners":
+            var json = false
+            for arg in rest {
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'live runners'.")
+                }
+            }
+            return .live(.runners(json: json))
+
         default:
-            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: status, start, stop, route, tap, type, posture, capture, flow.")
+            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: status, runners, start, stop, route, tap, type, posture, capture, snapshot, flow, diff.")
         }
     }
 
@@ -1772,11 +1895,13 @@ enum CLIParser {
             """
         case "audit":
             return """
-            Usage: faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--json]
+            Usage:
+              faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--json]
+              faber audit diff <runA> <runB> [--out <contact-sheet-or-dir>] [--threshold <float>] [--json]
 
             Executes the deterministic 10-phase visual & conformance audit runner for one
             or more targets and emits immutable evidence bundles with canonical verdicts
-            (PASS, FAIL, SKIPPED, INFRA_ERROR, REVIEW_REQUIRED).
+            (PASS, FAIL, SKIPPED, INFRA_ERROR, REVIEW_REQUIRED), or compares two audit runs.
             """
         case "routes":
             return """
@@ -1792,6 +1917,7 @@ enum CLIParser {
             return """
             Usage:
               faber live status [--host <ssh>] [--json]
+              faber live runners [--json]
               faber live start --platform <p> [--device <id>] [--posture phone|folded|half-open|unfolded|tablet|desktop] [--host <ssh>] [--base-url <url>] [--json]
               faber live stop --platform <p> [--session <id>] [--host <ssh>] [--json]
               faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--device <id>] [--host <ssh>] [--json]
@@ -1801,6 +1927,7 @@ enum CLIParser {
               faber live capture <route-id|all> --repo <path> --platforms <csv> [--themes light,dark] [--fixture <name>] --out <dir> [--host <ssh>] [--json]
               faber live snapshot --platform <p> --out <png> [--device <id>] [--theme light|dark] [--wayland-display <name>] [--host <ssh>] [--json]
               faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--theme light|dark] [--host <ssh>] [--json]
+              faber live diff <before> <after> [--out <contact-sheet.png>] [--threshold <float>] [--json]
 
             Platforms: web, ios, android, linux, macos, harmony, windows
             """
