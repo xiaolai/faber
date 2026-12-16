@@ -296,6 +296,11 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         try buildADBCommand(device: device, args: ["exec-out", "screencap", "-p"], host: host)
     }
 
+    public func buildInstallCommand(device: String?, apkPath: String, host: String?) throws -> RuntimeCommandSpec {
+        let cleanPath = try RuntimeInputSanitizer.validateArtifactPath(apkPath)
+        return try buildADBCommand(device: device, args: ["install", "-r", cleanPath], host: host)
+    }
+
     /// Launches an Android AVD headlessly (`-no-window -no-audio -no-boot-anim`) detached from stdout/stderr
     /// so `ProcessCommandExecutor` does not deadlock waiting for the emulator process to exit.
     public func buildBootAVDCommand(avdName: String, host: String?) throws -> RuntimeCommandSpec {

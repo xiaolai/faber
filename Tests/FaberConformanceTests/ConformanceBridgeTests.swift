@@ -19,6 +19,7 @@ struct ConformanceBridgeTests {
         repoRootURL.appendingPathComponent("conformance")
     }
 
+    #if !FABER_APP_STORE
     @Test("GateBridge executes conformance/gate.py --strict and decodes PASS receipt")
     func gateBridgeDecodesPassReceipt() throws {
         let doc = try FaberUIDocument.starter(archetype: .studioThreePane, targets: [.macos])
@@ -272,5 +273,164 @@ struct ConformanceBridgeTests {
         let richReceipt = try bridge.gradeCapture(imageURL: richPNG, platform: "web", cellId: "rich-cell")
         #expect(richReceipt.passed == true)
         #expect(richReceipt.verdict == "PASS")
+    }
+
+    @Test("GateBridge forwards --changed-only, --git-ref, and --baseline ratchet cleanly")
+    func gateBridgeChangedOnlyAndBaselineRatchet() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-gate-wave2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Baseline ratchet suppresses pre-existing Tier 1 findings and catches newly introduced findings.
+        let srcDir = tempDir.appendingPathComponent("app", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        let viewFile = srcDir.appendingPathComponent("SampleView.swift")
+        try """
+        import SwiftUI
+        struct SampleView: View {
+            var body: some View {
+                Text("Hi").foregroundColor(Color(hex: "#FF0000"))
+            }
+        }
+        """.write(to: viewFile, atomically: true, encoding: .utf8)
+
+        let bridge = GateBridge(conformanceDirectory: Self.conformanceDirURL)
+        let baselineReceipt = try bridge.run(targetURL: srcDir, options: GateOptions(strict: true))
+        #expect(baselineReceipt.verdict == .fail)
+        #expect(!baselineReceipt.findings.isEmpty)
+
+        let baselineURL = tempDir.appendingPathComponent("gate-baseline.json")
+        let baselineData = try JSONEncoder().encode(baselineReceipt)
+        try baselineData.write(to: baselineURL, options: .atomic)
+
+        let suppressed = try bridge.run(
+            targetURL: srcDir,
+            options: GateOptions(strict: true, baselineURL: baselineURL)
+        )
+        #expect(suppressed.verdict == .pass)
+        #expect(suppressed.findings.isEmpty)
+        #expect(suppressed.baseline?.suppressedCount == baselineReceipt.findings.count)
+        #expect(suppressed.baseline?.newFindingsCount == 0)
+
+        // Add a second scar -> ratchet must FAIL on the new finding.
+        let viewFile2 = srcDir.appendingPathComponent("SecondView.swift")
+        try """
+        import SwiftUI
+        struct SecondView: View {
+            var body: some View {
+                Text("Two").foregroundColor(Color(hex: "#00FF00"))
+            }
+        }
+        """.write(to: viewFile2, atomically: true, encoding: .utf8)
+        let regressed = try bridge.run(
+            targetURL: srcDir,
+            options: GateOptions(strict: true, baselineURL: baselineURL)
+        )
+        #expect(regressed.verdict == .fail)
+        #expect(regressed.baseline?.newFindingsCount == regressed.findings.count)
+        #expect(!regressed.findings.isEmpty)
+
+        // 2. --changed-only scans only uncommitted/changed files relative to git HEAD.
+        let repoDir = tempDir.appendingPathComponent("git-repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        func runGit(_ args: [String]) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = args
+            p.currentDirectoryURL = repoDir
+            try p.run()
+            p.waitUntilExit()
+            #expect(p.terminationStatus == 0)
+        }
+        try runGit(["init", "-q"])
+        try runGit(["config", "user.email", "ci@example.com"])
+        try runGit(["config", "user.name", "CI"])
+        let cleanCommitted = repoDir.appendingPathComponent("CleanView.swift")
+        try """
+        import SwiftUI
+        struct CleanView: View {
+            var body: some View { Text("Committed").foregroundColor(Color(hex: "#112233")) }
+        }
+        """.write(to: cleanCommitted, atomically: true, encoding: .utf8)
+        try runGit(["add", "CleanView.swift"])
+        try runGit(["commit", "-q", "-m", "initial"])
+
+        // Unchanged committed file is excluded when --changed-only is active -> PASS.
+        let changedClean = try bridge.run(
+            targetURL: repoDir,
+            options: GateOptions(strict: true, changedOnly: true, gitRef: "HEAD")
+        )
+        #expect(changedClean.verdict == .pass)
+        #expect(changedClean.changedOnly == true)
+        #expect(changedClean.gitRef == "HEAD")
+
+        // New untracked file with scar IS scanned -> FAIL.
+        try """
+        import SwiftUI
+        struct DirtyNewView: View {
+            var body: some View { Text("Dirty").foregroundColor(Color(hex: "#445566")) }
+        }
+        """.write(to: repoDir.appendingPathComponent("DirtyNewView.swift"), atomically: true, encoding: .utf8)
+        let changedDirty = try bridge.run(
+            targetURL: repoDir,
+            options: GateOptions(strict: true, changedOnly: true, gitRef: "HEAD")
+        )
+        #expect(changedDirty.verdict == .fail)
+        #expect(changedDirty.findings.contains { $0.path.hasSuffix("DirtyNewView.swift") })
+        #expect(!changedDirty.findings.contains { $0.path.hasSuffix("CleanView.swift") })
+    }
+
+    @Test("AuditRunnerBridge forwards Wave 2 flags and packaging/VERSION parity matches")
+    func auditRunnerBridgeWave2FlagsAndBundleParity() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-audit-wave2-\(UUID().uuidString)", isDirectory: true)
+        let spikeDir = tempDir.appendingPathComponent("spike")
+        let outDir = tempDir.appendingPathComponent("evidence")
+        try FileManager.default.createDirectory(at: spikeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let bridge = AuditRunnerBridge(conformanceDirectory: Self.conformanceDirURL)
+        let receipt = try bridge.run(
+            spikeDirectory: spikeDir,
+            options: AuditOptions(
+                target: .macos,
+                outputDirectory: outDir,
+                remoteHost: nil,
+                allowLocalHeadless: true,
+                cells: ["home-light"],
+                limaInstance: "faber-linux",
+                appCmd: "echo hi",
+                serial: "emu-1",
+                udid: "SIM-1",
+                bundleId: "im.mochie.app",
+                url: "https://example.com",
+                windowsTransport: "ssh"
+            )
+        )
+        #expect(receipt.verdict == .skipped)
+        #expect(receipt.reason == "REMOTE_HOST_REQUIRED")
+    }
+    #endif
+
+    @Test("Bundle VERSION, entitlements parity, and App Store sandbox runner guard")
+    func bundleVersionEntitlementsAndSandboxGuard() throws {
+        // Unified VERSION + entitlements parity check
+        let version = try String(contentsOf: Self.repoRootURL.appendingPathComponent("VERSION"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(version == "0.3.0")
+
+        let directEnt = try String(contentsOf: Self.repoRootURL.appendingPathComponent("packaging/FaberDirect.entitlements"), encoding: .utf8)
+        #expect(directEnt.contains("com.apple.security.virtualization"))
+
+        let appStoreEnt = try String(contentsOf: Self.repoRootURL.appendingPathComponent("packaging/FaberAppStore.entitlements"), encoding: .utf8)
+        #expect(appStoreEnt.contains("com.apple.security.files.bookmarks.app-scope"))
+
+        #if FABER_APP_STORE
+        let runner = ConformanceProcessRunner(conformanceDirectory: Self.conformanceDirURL)
+        #expect(throws: ConformanceBridgeError.self) {
+            _ = try runner.run(scriptName: "gate.py", arguments: ["--help"])
+        }
+        #endif
     }
 }

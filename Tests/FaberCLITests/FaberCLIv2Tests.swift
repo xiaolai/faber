@@ -1,3 +1,4 @@
+#if !FABER_APP_STORE
 import Foundation
 import Testing
 
@@ -391,4 +392,123 @@ struct FaberCLIv2Tests {
         #expect(results.first?["verdict"] as? String == "SKIPPED")
         #expect(results.first?["reason"] as? String == "REMOTE_HOST_REQUIRED")
     }
+
+    @Test("Wave 2 CLI parity: --version, MenuBarIcon + --appearance, spike posture/tokens/--strict, gate --baseline, and audit flags")
+    func wave2BuildAppearanceSpikePostureGateBaselineAndAudit() throws {
+        let tmp = try makeTempDirectory(prefix: "faber-cli-wave2")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fm = FileManager.default
+
+        // 1. Unified --version
+        let verRes = try runCLI(["--version"])
+        #expect(verRes.exitCode == 0)
+        #expect(verRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "faber 0.3.0")
+
+        // 2. build --targets apple --appearance light,dark emits MenuBarIcon.imageset + AppIcon-{default-light,dark}.png
+        let iconProjectDir = tmp.appendingPathComponent("MenuBarApp", isDirectory: true)
+        let initIconRes = try runCLI(["init", iconProjectDir.path, "--name", "MenuBarApp", "--material", "glass"])
+        #expect(initIconRes.exitCode == 0, "stderr: \(initIconRes.stderr)")
+
+        let iconOutDir = tmp.appendingPathComponent("icon-out", isDirectory: true)
+        let buildRes = try runCLI([
+            "build", iconProjectDir.appendingPathComponent("faber.json").path,
+            "--targets", "apple",
+            "--appearance", "light,dark",
+            "--out", iconOutDir.path,
+            "--app-id", "com.lixiaolai.menubar",
+            "--json",
+        ])
+        #expect(buildRes.exitCode == 0, "stderr: \(buildRes.stderr)")
+        #expect(fm.fileExists(atPath: iconOutDir.appendingPathComponent("apple/MenuBarIcon.imageset/Contents.json").path))
+        #expect(fm.fileExists(atPath: iconOutDir.appendingPathComponent("apple/AppIcon-default-light.png").path))
+        #expect(fm.fileExists(atPath: iconOutDir.appendingPathComponent("apple/AppIcon-dark.png").path))
+
+        // 3. spike init with custom --tokens and foldable posture policy flags (--cover/--unfolded/--tabletop/--dual-screen)
+        let seedSpikeOut = tmp.appendingPathComponent("seed-spike", isDirectory: true)
+        let seedRes = try runCLI([
+            "spike", "init", "studio.three-pane",
+            "--targets", "web",
+            "--out", seedSpikeOut.path,
+        ])
+        #expect(seedRes.exitCode == 0, "stderr: \(seedRes.stderr)")
+        let seedTokensData = try Data(contentsOf: seedSpikeOut.appendingPathComponent("tokens.json"))
+        var tokensDict = try JSONSerialization.jsonObject(with: seedTokensData) as? [String: Any] ?? [:]
+        tokensDict["brand"] = ["customWave2": ["$type": "color", "$value": "#336699"]]
+        let tokensURL = tmp.appendingPathComponent("custom-tokens.json")
+        try JSONSerialization.data(withJSONObject: tokensDict, options: [.prettyPrinted, .sortedKeys]).write(to: tokensURL)
+
+        let foldableOut = tmp.appendingPathComponent("foldable-spike", isDirectory: true)
+        let spikeInitRes = try runCLI([
+            "spike", "init", "studio.three-pane",
+            "--targets", "android,web",
+            "--tokens", tokensURL.path,
+            "--cover", "single-pane",
+            "--unfolded", "three-pane",
+            "--tabletop", "tabletop-controls-bottom",
+            "--dual-screen", "hinge-avoidance-split",
+            "--out", foldableOut.path,
+            "--json",
+        ])
+        #expect(spikeInitRes.exitCode == 0, "stdout: \(spikeInitRes.stdout)\nstderr: \(spikeInitRes.stderr)")
+        let emittedTokensText = try String(contentsOf: foldableOut.appendingPathComponent("tokens.json"), encoding: .utf8)
+        #expect(emittedTokensText.contains("#336699"))
+        let uiDocText = try String(contentsOf: foldableOut.appendingPathComponent("faber.ui.json"), encoding: .utf8)
+        #expect(uiDocText.contains("single-pane"))
+        #expect(uiDocText.contains("three-pane"))
+        #expect(uiDocText.contains("tabletop-controls-bottom"))
+        #expect(uiDocText.contains("hinge-avoidance-split"))
+
+        // 4. spike build --strict returns exit 1 when a target is UNSUPPORTED (utility.menu-bar on web)
+        let strictMenuBarDir = tmp.appendingPathComponent("menubar-spec", isDirectory: true)
+        _ = try runCLI(["spike", "init", "utility.menu-bar", "--targets", "macos", "--out", strictMenuBarDir.path])
+        let strictBuildRes = try runCLI([
+            "spike", "build", strictMenuBarDir.appendingPathComponent("faber.ui.json").path,
+            "--targets", "macos,web",
+            "--out", tmp.appendingPathComponent("strict-out", isDirectory: true).path,
+            "--strict",
+            "--json",
+        ])
+        #expect(strictBuildRes.exitCode == 1)
+        let strictBuildJSON = try parseJSONObject(strictBuildRes.stdout)
+        #expect(strictBuildJSON["unsupportedCount"] as? Int == 1)
+
+        // 5. gate --baseline suppresses recorded finding and fails on newly introduced violation
+        let scarredDir = tmp.appendingPathComponent("scarred-swift", isDirectory: true)
+        try fm.createDirectory(at: scarredDir, withIntermediateDirectories: true)
+        try """
+        import SwiftUI
+        struct ScarView: View { var body: some View { Text("A").foregroundColor(Color(hex: "#123456")) } }
+        """.write(to: scarredDir.appendingPathComponent("ScarView.swift"), atomically: true, encoding: .utf8)
+
+        let firstGate = try runCLI(["gate", scarredDir.path, "--strict", "--json"])
+        #expect(firstGate.exitCode == 1)
+        let baselineURL = tmp.appendingPathComponent("baseline.json")
+        try Data(firstGate.stdout.utf8).write(to: baselineURL)
+
+        let baselinedGate = try runCLI([
+            "gate", scarredDir.path, "--strict", "--baseline", baselineURL.path, "--json",
+        ])
+        #expect(baselinedGate.exitCode == 0, "stdout: \(baselinedGate.stdout)\nstderr: \(baselinedGate.stderr)")
+        let baselinedJSON = try parseJSONObject(baselinedGate.stdout)
+        #expect(baselinedJSON["verdict"] as? String == "PASS")
+
+        // 6. audit accepts all Wave 2 device/transport flags cleanly
+        let auditRes = try runCLI([
+            "audit", foldableOut.path,
+            "--targets", "macos",
+            "--out", tmp.appendingPathComponent("audit-out", isDirectory: true).path,
+            "--allow-local-headless",
+            "--cells", "home-light",
+            "--lima-instance", "faber-linux",
+            "--app-cmd", "echo ok",
+            "--serial", "emu-1",
+            "--udid", "SIM-1",
+            "--bundle-id", "im.mochie.app",
+            "--url", "https://example.com",
+            "--windows-transport", "ssh",
+            "--json",
+        ])
+        #expect(auditRes.exitCode == 0, "stderr: \(auditRes.stderr)")
+    }
 }
+#endif

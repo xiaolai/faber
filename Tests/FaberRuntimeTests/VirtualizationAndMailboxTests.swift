@@ -833,7 +833,11 @@ struct VirtualizationAndMailboxTests {
         let adapter = MacOSLiveAdapter(executor: hostSpyMock, activationSettleMilliseconds: 0)
         let cap = adapter.probe(host: nil)
         #expect(cap.available == false)
+        #if FABER_APP_STORE
+        #expect(cap.notes?.contains("Virtualization.framework") == true)
+        #else
         #expect(cap.notes?.contains("faber vm setup macos") == true)
+        #endif
 
         // 1. start without tart or allowHostWindow refuses cleanly
         do {
@@ -988,5 +992,102 @@ struct VirtualizationAndMailboxTests {
         let listReport = vmManager.list()
         #expect(listReport.vms.contains(where: { $0.platform == .macos && $0.vmName == "faber-macos" }))
         #expect(listReport.vms.contains(where: { $0.platform == .linux && $0.vmName == "faber-linux" }))
+    }
+
+    @Test("CLIParser parses Wave 2 live input/pins/runners/status and build/spike/gate/audit options cleanly")
+    func cliParserWave2CommandsAndFlags() throws {
+        // 1. live status --platform --no-probe --fast --json
+        let statusCmd = try CLIParser.parse([
+            "live", "status", "--platform", "web,ios", "--no-probe", "--fast", "--json",
+        ])
+        if case .live(.status(_, let platforms, let probe, let fast, let json)) = statusCmd {
+            #expect(platforms == [.web, .ios])
+            #expect(probe == false)
+            #expect(fast == true)
+            #expect(json == true)
+        } else {
+            Issue.record("Expected .live(.status)")
+        }
+
+        // 2. live key, swipe, wait, install
+        let keyCmd = try CLIParser.parse(["live", "key", "home", "--platform", "ios", "--allow-host-window", "--json"])
+        if case .live(.key(let p, let name, _, _, _, _, let allowHost, let json)) = keyCmd {
+            #expect(p == .ios && name == "home" && allowHost == true && json == true)
+        } else {
+            Issue.record("Expected .live(.key)")
+        }
+
+        let swipeCmd = try CLIParser.parse([
+            "live", "swipe", "--platform", "android", "--x1", "100", "--y1", "600", "--x2", "100", "--y2", "150", "--duration-ms", "300", "--json",
+        ])
+        if case .live(.swipe(let p, let x1, let y1, let x2, let y2, let ms, _, _, _, _, _, let json)) = swipeCmd {
+            #expect(p == .android && x1 == 100 && y1 == 600 && x2 == 100 && y2 == 150 && ms == 300 && json == true)
+        } else {
+            Issue.record("Expected .live(.swipe)")
+        }
+
+        let waitCmd = try CLIParser.parse(["live", "wait", "--platform", "web", "--ms", "450", "--json"])
+        if case .live(.wait(let p, let ms, _, _, _, _, let json)) = waitCmd {
+            #expect(p == .web && ms == 450 && json == true)
+        } else {
+            Issue.record("Expected .live(.wait)")
+        }
+
+        let installCmd = try CLIParser.parse(["live", "install", "/tmp/App.apk", "--platform", "android", "--device", "emu-1", "--json"])
+        if case .live(.install(let p, let path, let dev, _, _, _, let json)) = installCmd {
+            #expect(p == .android && path == "/tmp/App.apk" && dev == "emu-1" && json == true)
+        } else {
+            Issue.record("Expected .live(.install)")
+        }
+
+        // 3. live pins & runners subcommands
+        let pinAddCmd = try CLIParser.parse([
+            "live", "pins", "add", "--platform", "macos", "--x", "0.25", "--y", "0.75", "--note", "Clipped", "--route", "settings", "--theme", "dark", "--posture", "desktop", "--json",
+        ])
+        if case .live(.pins(.add(let p, let x, let y, let note, let routeId, _, let theme, let posture, let json))) = pinAddCmd {
+            #expect(p == .macos && x == 0.25 && y == 0.75 && note == "Clipped" && routeId == "settings" && theme == .dark && posture == .desktop && json == true)
+        } else {
+            Issue.record("Expected .live(.pins(.add))")
+        }
+
+        let runnersSetCmd = try CLIParser.parse([
+            "live", "runners", "set", "windows", "--transport", "ssh", "--host", "win-box", "--device", "win11", "--enabled", "true", "--notes", "Lab", "--json",
+        ])
+        if case .live(.runners(.setProfile(let p, let transport, let host, _, let device, let enabled, let notes, let json))) = runnersSetCmd {
+            #expect(p == .windows && transport == .ssh && host == "win-box" && device == "win11" && enabled == true && notes == "Lab" && json == true)
+        } else {
+            Issue.record("Expected .live(.runners(.setProfile))")
+        }
+
+        // 4. build --appearance, spike init/build, gate, audit
+        let buildCmd = try CLIParser.parse(["build", "faber.json", "--targets", "apple", "--out", "/tmp/out", "--appearance", "light,dark", "--json"])
+        if case .build(_, _, _, _, let appearances, let json) = buildCmd {
+            #expect(appearances == [.defaultLight, .dark] && json == true)
+        } else {
+            Issue.record("Expected .build")
+        }
+
+        let spikeBuildCmd = try CLIParser.parse(["spike", "build", "faber.ui.json", "--targets", "macos,web", "--strict", "--json"])
+        if case .spike(.buildSpike(_, _, _, _, let strictTargets, let json)) = spikeBuildCmd {
+            #expect(strictTargets == true && json == true)
+        } else {
+            Issue.record("Expected .spike(.buildSpike)")
+        }
+
+        let gateCmd = try CLIParser.parse(["gate", "./out", "--changed-only", "--git-ref", "origin/main", "--baseline", "b.json", "--json"])
+        if case .gate(_, _, _, _, let changedOnly, let gitRef, let baselinePath, let json) = gateCmd {
+            #expect(changedOnly == true && gitRef == "origin/main" && baselinePath == "b.json" && json == true)
+        } else {
+            Issue.record("Expected .gate")
+        }
+
+        let auditCmd = try CLIParser.parse([
+            "audit", "./spike", "--targets", "linux,windows", "--allow-local-headless", "--cells", "home,chat", "--lima-instance", "faber-linux", "--windows-transport", "ssh", "--json",
+        ])
+        if case .audit(_, _, _, _, _, _, let allowLocalHeadless, let cells, let limaInstance, _, _, _, _, _, let windowsTransport, let json) = auditCmd {
+            #expect(allowLocalHeadless == true && cells == ["home", "chat"] && limaInstance == "faber-linux" && windowsTransport == "ssh" && json == true)
+        } else {
+            Issue.record("Expected .audit")
+        }
     }
 }

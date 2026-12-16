@@ -4,6 +4,45 @@ import Foundation
 
 // MARK: - Subcommand AST
 
+enum LivePinsSubcommand: Equatable, Sendable {
+    case list(platform: LivePlatform?, json: Bool)
+    case add(
+        platform: LivePlatform,
+        normalizedX: Double,
+        normalizedY: Double,
+        note: String,
+        routeId: String?,
+        fixture: String?,
+        theme: LiveTheme?,
+        posture: DevicePosture?,
+        json: Bool
+    )
+    case clear(platform: LivePlatform?, json: Bool)
+    case export(
+        platform: LivePlatform?,
+        format: LivePinnedIssueExportFormat,
+        appName: String?,
+        outputPath: String?,
+        json: Bool
+    )
+}
+
+enum LiveRunnersSubcommand: Equatable, Sendable {
+    case show(platforms: [LivePlatform]?, probeAvailability: Bool, json: Bool)
+    case initConfig(force: Bool, json: Bool)
+    case setProfile(
+        platform: LivePlatform,
+        transport: RunnerTransport?,
+        host: String?,
+        vmName: String?,
+        device: String?,
+        enabled: Bool?,
+        notes: String?,
+        json: Bool
+    )
+    case check(platforms: [LivePlatform]?, json: Bool)
+}
+
 enum LiveSubcommand: Equatable, Sendable {
     case open(
         repoPath: String?,
@@ -18,7 +57,7 @@ enum LiveSubcommand: Equatable, Sendable {
         allowHostWindow: Bool,
         json: Bool
     )
-    case status(host: String?, json: Bool)
+    case status(host: String?, platforms: [LivePlatform]?, probeAvailability: Bool, fast: Bool, json: Bool)
     case start(
         platform: LivePlatform,
         device: String?,
@@ -73,11 +112,53 @@ enum LiveSubcommand: Equatable, Sendable {
         allowHostWindow: Bool,
         json: Bool
     )
+    case key(
+        platform: LivePlatform,
+        name: String,
+        device: String?,
+        host: String?,
+        port: Int?,
+        proxyJump: String?,
+        allowHostWindow: Bool,
+        json: Bool
+    )
+    case swipe(
+        platform: LivePlatform,
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double,
+        durationMs: Int?,
+        device: String?,
+        host: String?,
+        port: Int?,
+        proxyJump: String?,
+        allowHostWindow: Bool,
+        json: Bool
+    )
+    case wait(
+        platform: LivePlatform,
+        milliseconds: Int,
+        device: String?,
+        host: String?,
+        port: Int?,
+        proxyJump: String?,
+        json: Bool
+    )
     case posture(
         platform: LivePlatform,
         state: DevicePosture,
         device: String?,
         host: String?,
+        json: Bool
+    )
+    case install(
+        platform: LivePlatform,
+        appPath: String,
+        device: String?,
+        host: String?,
+        port: Int?,
+        proxyJump: String?,
         json: Bool
     )
     case capture(
@@ -146,7 +227,8 @@ enum LiveSubcommand: Equatable, Sendable {
         threshold: Double,
         json: Bool
     )
-    case runners(json: Bool)
+    case runners(LiveRunnersSubcommand)
+    case pins(LivePinsSubcommand)
     case state(json: Bool)
     case errors(platform: LivePlatform?, limit: Int, clear: Bool, json: Bool)
 }
@@ -189,8 +271,13 @@ enum LiveCommands {
                 exitCode: 0
             )
 
-        case .status(let host, let json):
-            let report = try manager.status(host: host)
+        case .status(let host, let platforms, let probeAvailability, let fast, let json):
+            let report = try manager.status(
+                host: host,
+                platforms: platforms ?? LivePlatform.allCases,
+                probeAvailability: probeAvailability,
+                fast: fast
+            )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
             }
@@ -301,12 +388,70 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
+        case .key(let platform, let name, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
+            let receipt = try manager.input(
+                platform: platform,
+                action: .key(name: name),
+                host: host,
+                device: device,
+                port: port,
+                proxyJump: proxyJump,
+                allowHostWindow: allowHostWindow
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .swipe(let platform, let x1, let y1, let x2, let y2, let durationMs, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
+            let receipt = try manager.input(
+                platform: platform,
+                action: .swipe(x1: x1, y1: y1, x2: x2, y2: y2, durationMs: durationMs),
+                host: host,
+                device: device,
+                port: port,
+                proxyJump: proxyJump,
+                allowHostWindow: allowHostWindow
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .wait(let platform, let milliseconds, let device, let host, let port, let proxyJump, let json):
+            let receipt = try manager.input(
+                platform: platform,
+                action: .wait(durationMs: milliseconds),
+                host: host,
+                device: device,
+                port: port,
+                proxyJump: proxyJump
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
         case .posture(let platform, let state, let device, let host, let json):
             let receipt = try manager.input(
                 platform: platform,
                 action: .posture(state),
                 host: host,
                 device: device
+            )
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .install(let platform, let appPath, let device, let host, let port, let proxyJump, let json):
+            let receipt = try manager.installApp(
+                platform: platform,
+                appPath: appPath,
+                device: device,
+                host: host,
+                port: port,
+                proxyJump: proxyJump
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
@@ -473,10 +618,40 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .runners(let json):
-            let report = manager.inspectRunners()
-            if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+        case .runners(let sub):
+            let report: LiveRunnersReport
+            var runnersExitCode: Int32 = 0
+            switch sub {
+            case .show(let platforms, let probe, let json):
+                report = manager.inspectRunners(probeAvailability: probe, platforms: platforms ?? LivePlatform.allCases)
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                }
+            case .initConfig(let force, let json):
+                report = try manager.initRunnersConfig(force: force)
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                }
+            case .setProfile(let platform, let transport, let host, let vmName, let device, let enabled, let notes, let json):
+                report = try manager.setRunnerProfile(
+                    platform: platform,
+                    transport: transport,
+                    host: host,
+                    vmName: vmName,
+                    device: device,
+                    enabled: enabled,
+                    notes: notes
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                }
+            case .check(let platforms, let json):
+                report = manager.inspectRunners(probeAvailability: true, platforms: platforms ?? LivePlatform.allCases)
+                let allOK = report.runners.filter(\.enabled).allSatisfy(\.available)
+                runnersExitCode = allOK ? 0 : 1
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: runnersExitCode)
+                }
             }
             var lines: [String] = [
                 "Faber Fleet Runners (source=\(report.source), config=\(report.configPath))",
@@ -491,7 +666,55 @@ enum LiveCommands {
                 }
                 lines.append("  \(entry.platform.rawValue): \(state) [\(targetDesc)] configured=\(entry.configured ? "yes" : "no")")
             }
-            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: runnersExitCode)
+
+        case .pins(let sub):
+            switch sub {
+            case .list(let platform, let json):
+                let report = manager.pinsReport(platform: platform)
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                }
+                var lines = ["Faber Live Pins (\(report.issueCount), path=\(report.stateFilePath))"]
+                for item in report.issues {
+                    lines.append("  [\(item.platform.rawValue)] route=\(item.routeId) \(item.normalizedPoint.formattedLabel): \(item.note)")
+                }
+                return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+
+            case .add(let platform, let x, let y, let note, let routeId, let fixture, let theme, let posture, let json):
+                let report = try manager.addPin(
+                    platform: platform,
+                    normalizedX: x,
+                    normalizedY: y,
+                    note: note,
+                    routeId: routeId,
+                    fixture: fixture,
+                    theme: theme,
+                    posture: posture
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                }
+                return CLIOutput(stdout: "Pinned issue on \(platform.rawValue) (\(report.issueCount) total).\n", stderr: "", exitCode: 0)
+
+            case .clear(let platform, let json):
+                let report = try manager.clearPins(platform: platform)
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                }
+                return CLIOutput(stdout: "Cleared pinned issues (\(report.issueCount) remaining).\n", stderr: "", exitCode: 0)
+
+            case .export(let platform, let format, let appName, let outputPath, let json):
+                let resolvedFormat: LivePinnedIssueExportFormat = json ? .json : format
+                let resolvedApp = appName ?? "Faber App"
+                let exported = manager.exportPins(app: resolvedApp, platform: platform, format: resolvedFormat)
+                if let outputPath {
+                    let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
+                    try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try Data((exported + "\n").utf8).write(to: outURL, options: .atomic)
+                }
+                return CLIOutput(stdout: exported + "\n", stderr: "", exitCode: 0)
+            }
 
         case .state(let json):
             let report = manager.wallStateReport()

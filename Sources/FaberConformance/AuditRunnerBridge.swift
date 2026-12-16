@@ -137,19 +137,46 @@ public struct AuditOptions: Hashable, Sendable {
     public let remoteHost: String?
     public let baselineDirectory: URL?
     public let browser: String
+    public let allowLocalHeadless: Bool
+    public let cells: [String]
+    public let limaInstance: String?
+    public let appCmd: String?
+    public let serial: String?
+    public let udid: String?
+    public let bundleId: String?
+    public let url: String?
+    public let windowsTransport: String?
 
     public init(
         target: PlatformID,
         outputDirectory: URL,
         remoteHost: String? = nil,
         baselineDirectory: URL? = nil,
-        browser: String = "chromium"
+        browser: String = "chromium",
+        allowLocalHeadless: Bool = false,
+        cells: [String] = [],
+        limaInstance: String? = nil,
+        appCmd: String? = nil,
+        serial: String? = nil,
+        udid: String? = nil,
+        bundleId: String? = nil,
+        url: String? = nil,
+        windowsTransport: String? = nil
     ) {
         self.target = target
         self.outputDirectory = outputDirectory
         self.remoteHost = remoteHost
         self.baselineDirectory = baselineDirectory
         self.browser = browser
+        self.allowLocalHeadless = allowLocalHeadless
+        self.cells = cells
+        self.limaInstance = limaInstance
+        self.appCmd = appCmd
+        self.serial = serial
+        self.udid = udid
+        self.bundleId = bundleId
+        self.url = url
+        self.windowsTransport = windowsTransport
     }
 }
 
@@ -184,6 +211,33 @@ public struct AuditRunnerBridge: Sendable {
         }
         if let baseline = options.baselineDirectory {
             args.append(contentsOf: ["--baseline", baseline.path])
+        }
+        if options.allowLocalHeadless {
+            args.append("--allow-local-headless")
+        }
+        if !options.cells.isEmpty {
+            args.append(contentsOf: ["--cells", options.cells.joined(separator: ",")])
+        }
+        if let lima = options.limaInstance, !lima.isEmpty {
+            args.append(contentsOf: ["--lima-instance", lima])
+        }
+        if let appCmd = options.appCmd, !appCmd.isEmpty {
+            args.append(contentsOf: ["--app-cmd", appCmd])
+        }
+        if let serial = options.serial, !serial.isEmpty {
+            args.append(contentsOf: ["--serial", serial])
+        }
+        if let udid = options.udid, !udid.isEmpty {
+            args.append(contentsOf: ["--udid", udid])
+        }
+        if let bundleId = options.bundleId, !bundleId.isEmpty {
+            args.append(contentsOf: ["--bundle-id", bundleId])
+        }
+        if let url = options.url, !url.isEmpty {
+            args.append(contentsOf: ["--url", url])
+        }
+        if let winTransport = options.windowsTransport, !winTransport.isEmpty {
+            args.append(contentsOf: ["--windows-transport", winTransport])
         }
 
         let output = try runner.run(scriptName: "runner.py", arguments: args)

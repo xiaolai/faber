@@ -359,6 +359,15 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         )
     }
 
+    public func buildInstallCommand(target: String?, hapPath: String, host: String?) throws -> RuntimeCommandSpec {
+        let cleanPath = try RuntimeInputSanitizer.validateArtifactPath(hapPath)
+        return try buildHDCCommand(
+            target: target,
+            args: ["install", cleanPath],
+            host: host
+        )
+    }
+
     public func buildInputCommand(target: String?, action: LiveInputAction, host: String?) throws -> RuntimeCommandSpec {
         switch action {
         case .tap(let x, let y, _):

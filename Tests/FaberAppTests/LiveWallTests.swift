@@ -475,15 +475,24 @@ struct LiveWallTests {
     func webResolutionAutoCaptureAndCLISync() async throws {
         final class ScriptedExecutor: RuntimeCommandExecutor, @unchecked Sendable {
             let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x11, 0x22, 0x33])
-            var shouldFailWebCapture = false
-            var capturedPlaywrightURLs: [String] = []
-            var sshHosts: [String] = []
+            private let lock = NSLock()
+            private var _shouldFailWebCapture = false
+            private var _capturedPlaywrightURLs: [String] = []
+            private var _sshHosts: [String] = []
+
+            var shouldFailWebCapture: Bool {
+                get { lock.withLock { _shouldFailWebCapture } }
+                set { lock.withLock { _shouldFailWebCapture = newValue } }
+            }
+            var capturedPlaywrightURLs: [String] { lock.withLock { _capturedPlaywrightURLs } }
+            var sshHosts: [String] { lock.withLock { _sshHosts } }
 
             func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
                 if spec.executable == "/usr/bin/ssh" {
                     if let dashDashIdx = spec.arguments.firstIndex(of: "--"),
                        dashDashIdx + 1 < spec.arguments.count {
-                        sshHosts.append(spec.arguments[dashDashIdx + 1])
+                        let host = spec.arguments[dashDashIdx + 1]
+                        lock.withLock { _sshHosts.append(host) }
                     }
                     if let last = spec.arguments.last, last.contains("-EncodedCommand ") {
                         let enc = String(last.split(separator: " ").last ?? "")
@@ -504,10 +513,10 @@ struct LiveWallTests {
                    let data = spec.arguments[2].data(using: .utf8),
                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     if let url = json["url"] as? String {
-                        capturedPlaywrightURLs.append(url)
+                        lock.withLock { _capturedPlaywrightURLs.append(url) }
                     }
                     if let outPath = json["outputPath"] as? String {
-                        if shouldFailWebCapture {
+                        if lock.withLock({ _shouldFailWebCapture }) {
                             return RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "Simulated capture failure")
                         }
                         try? fakePNG.write(to: URL(fileURLWithPath: outPath))
@@ -1057,6 +1066,63 @@ struct LiveWallTests {
         await vm.runFlowAcrossSelectedPlatforms(flowId: "posture-flow")
         #expect(vm.capturedFramePaths[.android] != nil)
         #expect(vm.capturedFramePaths[.linux] != nil)
+    }
+
+    @Test("LiveWallViewModel bidirectionally syncs PinnedIssues with shared LiveWallStateStore for CLI parity")
+    @MainActor
+    func pinnedIssuesBidirectionalSyncWithSharedStore() throws {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-pins-sync-\(UUID().uuidString)", isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+
+        let sessionsURL = tmpRoot.appendingPathComponent("sessions.json")
+        let wallStateURL = tmpRoot.appendingPathComponent("live-wall-state.json")
+        let cliManager = LiveSessionManager(
+            executor: StubLiveWallExecutor(),
+            sessionsFileURL: sessionsURL,
+            liveWallStateURL: wallStateURL
+        )
+        let studioManager = LiveSessionManager(
+            executor: StubLiveWallExecutor(),
+            sessionsFileURL: sessionsURL,
+            liveWallStateURL: wallStateURL
+        )
+
+        let vm = LiveWallViewModel(
+            sessionManager: studioManager,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("captures", isDirectory: true),
+            userDefaults: defaults
+        )
+
+        // 1. Pinning inside Studio persists into shared live-wall-state.json visible to CLI.
+        vm.addPinnedIssue(platform: .macos, normalizedX: 0.4, normalizedY: 0.6, note: "Toolbar spacing")
+        let pinsFromCLI = cliManager.pinsReport(platform: .macos)
+        #expect(pinsFromCLI.issueCount == 1)
+        #expect(pinsFromCLI.issues.first?.note == "Toolbar spacing")
+
+        // 2. Adding a pin from CLI appears in Studio ViewModel upon sync.
+        _ = try cliManager.addPin(
+            platform: .ios,
+            normalizedX: 0.15,
+            normalizedY: 0.85,
+            note: "Bottom button clipped",
+            routeId: "settings",
+            fixture: "Populated",
+            theme: .dark,
+            posture: .phone
+        )
+        vm.syncFromSharedStateIfAvailable(force: true)
+        #expect(vm.pinnedIssues.count == 2)
+        #expect(vm.pinnedIssues.contains { $0.platform == .ios && $0.note == "Bottom button clipped" })
+
+        // 3. Clearing pins in Studio clears the shared store as well.
+        vm.clearPinnedIssues()
+        #expect(cliManager.pinsReport().issueCount == 0)
     }
 }
 #endif

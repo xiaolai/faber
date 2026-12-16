@@ -605,6 +605,10 @@ final class LiveWallViewModel {
             }
         }
 
+        if let sharedPins = state.pinnedIssues {
+            pinnedIssues = sharedPins
+        }
+
         if let bannerErr = state.lastBannerError {
             if let p = bannerErr.platform {
                 lastSessionError = "[\(p.shortTitle)] \(bannerErr.message)"
@@ -1305,21 +1309,33 @@ final class LiveWallViewModel {
         if note == nil {
             draftPinNote = ""
         }
+        persistPinnedIssuesToSharedStore()
         return issue
     }
 
     func updatePinnedIssueNote(id: UUID, note: String) {
         guard let idx = pinnedIssues.firstIndex(where: { $0.id == id }) else { return }
         pinnedIssues[idx].note = note
+        persistPinnedIssuesToSharedStore()
     }
 
     func removePinnedIssue(id: UUID) {
         pinnedIssues.removeAll { $0.id == id }
+        persistPinnedIssuesToSharedStore()
     }
 
     func clearPinnedIssues() {
         pinnedIssues.removeAll()
         lastExportFeedback = nil
+        persistPinnedIssuesToSharedStore()
+    }
+
+    private func persistPinnedIssuesToSharedStore() {
+        let snapshot = pinnedIssues
+        _ = try? sessionManager.liveWallStateStore.update { state in
+            state.pinnedIssues = snapshot
+        }
+        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
     }
 
     func exportPinnedIssuesJSON() -> String {

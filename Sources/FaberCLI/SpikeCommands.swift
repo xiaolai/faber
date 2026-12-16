@@ -37,6 +37,11 @@ enum SpikeSubcommand: Equatable, Sendable {
         outputDirectory: String,
         appName: String?,
         bundleId: String?,
+        tokensPath: String?,
+        coverPosture: FoldablePaneStrategy?,
+        unfoldedPosture: FoldablePaneStrategy?,
+        tabletopPosture: FoldablePaneStrategy?,
+        dualScreenPosture: FoldablePaneStrategy?,
         json: Bool
     )
     case buildSpike(
@@ -44,6 +49,7 @@ enum SpikeSubcommand: Equatable, Sendable {
         tokensPath: String?,
         targets: [PlatformID]?,
         outputDirectory: String?,
+        strictTargets: Bool,
         json: Bool
     )
 }
@@ -53,21 +59,27 @@ enum SpikeSubcommand: Equatable, Sendable {
 enum SpikeCommands {
     static func run(_ subcommand: SpikeSubcommand) throws -> CLIOutput {
         switch subcommand {
-        case .initSpike(let archetype, let targets, let outputDirectory, let appName, let bundleId, let json):
+        case .initSpike(let archetype, let targets, let outputDirectory, let appName, let bundleId, let tokensPath, let coverPosture, let unfoldedPosture, let tabletopPosture, let dualScreenPosture, let json):
             return try runInit(
                 archetype: archetype,
                 requestedTargets: targets,
                 outputDirectory: outputDirectory,
                 appName: appName,
                 bundleId: bundleId,
+                tokensPath: tokensPath,
+                coverPosture: coverPosture,
+                unfoldedPosture: unfoldedPosture,
+                tabletopPosture: tabletopPosture,
+                dualScreenPosture: dualScreenPosture,
                 json: json
             )
-        case .buildSpike(let uiIRPath, let tokensPath, let targets, let outputDirectory, let json):
+        case .buildSpike(let uiIRPath, let tokensPath, let targets, let outputDirectory, let strictTargets, let json):
             return try runBuild(
                 uiIRPath: uiIRPath,
                 tokensPath: tokensPath,
                 requestedTargets: targets,
                 outputDirectory: outputDirectory,
+                strictTargets: strictTargets,
                 json: json
             )
         }
@@ -81,6 +93,11 @@ enum SpikeCommands {
         outputDirectory: String,
         appName: String?,
         bundleId: String?,
+        tokensPath: String?,
+        coverPosture: FoldablePaneStrategy?,
+        unfoldedPosture: FoldablePaneStrategy?,
+        tabletopPosture: FoldablePaneStrategy?,
+        dualScreenPosture: FoldablePaneStrategy?,
         json: Bool
     ) throws -> CLIOutput {
         let outRoot = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -97,15 +114,36 @@ enum SpikeCommands {
             ? bundleId!.trimmingCharacters(in: .whitespacesAndNewlines)
             : "com.faber.spike.atelier"
 
+        let foldablePolicy = FoldablePosturePolicy(
+            coverScreen: coverPosture ?? .singlePane,
+            unfolded: unfoldedPosture ?? .listDetailSplit,
+            tabletop: tabletopPosture ?? .tabletopControlsBottom,
+            dualScreen: dualScreenPosture ?? .hingeAvoidanceSplit
+        )
         let document = try FaberUIDocument.starter(
             archetype: archetype,
             targets: docTargets,
             appName: resolvedAppName,
-            bundleId: resolvedBundleId
+            bundleId: resolvedBundleId,
+            foldablePolicy: foldablePolicy
         )
-        let rawTokensJSON = FaberStarterTokens.defaultJSON.hasSuffix("\n")
-            ? FaberStarterTokens.defaultJSON
-            : FaberStarterTokens.defaultJSON + "\n"
+
+        let rawTokensJSON: String
+        if let tokensPath {
+            let sourceTokensURL = URL(fileURLWithPath: tokensPath).standardizedFileURL
+            guard FileManager.default.fileExists(atPath: sourceTokensURL.path) else {
+                throw CLIError.runtime("Tokens file not found at '\(sourceTokensURL.path)'.")
+            }
+            let data = try Data(contentsOf: sourceTokensURL)
+            guard let text = String(data: data, encoding: .utf8) else {
+                throw CLIError.runtime("Tokens file '\(sourceTokensURL.path)' is not valid UTF-8.")
+            }
+            rawTokensJSON = text.hasSuffix("\n") ? text : text + "\n"
+        } else {
+            rawTokensJSON = FaberStarterTokens.defaultJSON.hasSuffix("\n")
+                ? FaberStarterTokens.defaultJSON
+                : FaberStarterTokens.defaultJSON + "\n"
+        }
         let resolvedTokens = try DTCGDocument(jsonString: rawTokensJSON).resolve()
 
         let uiIRURL = outRoot.appendingPathComponent("faber.ui.json", isDirectory: false)
@@ -122,6 +160,7 @@ enum SpikeCommands {
             outRoot: outRoot,
             uiIRURL: uiIRURL,
             tokensURL: tokensURL,
+            strictTargets: false,
             json: json
         )
     }
@@ -133,6 +172,7 @@ enum SpikeCommands {
         tokensPath: String?,
         requestedTargets: [PlatformID]?,
         outputDirectory: String?,
+        strictTargets: Bool,
         json: Bool
     ) throws -> CLIOutput {
         let fm = FileManager.default
@@ -192,6 +232,7 @@ enum SpikeCommands {
             outRoot: outRoot,
             uiIRURL: uiIRURL,
             tokensURL: tokensURL,
+            strictTargets: strictTargets,
             json: json
         )
     }
@@ -207,6 +248,7 @@ enum SpikeCommands {
         outRoot: URL,
         uiIRURL: URL,
         tokensURL: URL,
+        strictTargets: Bool,
         json: Bool
     ) throws -> CLIOutput {
         let registry = SpikeCompilerRegistry.default
@@ -268,7 +310,7 @@ enum SpikeCommands {
             unsupportedCount: unsupportedCount
         )
 
-        let exitCode: Int32 = (emittedCount == 0 && unsupportedCount > 0) ? 1 : 0
+        let exitCode: Int32 = ((emittedCount == 0 && unsupportedCount > 0) || (strictTargets && unsupportedCount > 0)) ? 1 : 0
 
         if json {
             return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: exitCode)

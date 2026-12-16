@@ -23,14 +23,21 @@ enum GateAuditCommands {
         strict: Bool,
         requireTier2: Bool,
         allowlistPath: String?,
+        changedOnly: Bool = false,
+        gitRef: String = "HEAD",
+        baselinePath: String? = nil,
         json: Bool
     ) throws -> CLIOutput {
         let targetURL = URL(fileURLWithPath: targetPath).standardizedFileURL
         let allowlistURL = allowlistPath.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        let baselineURL = baselinePath.map { URL(fileURLWithPath: $0).standardizedFileURL }
         let options = GateOptions(
             strict: strict,
             requireTier2: requireTier2,
-            allowlistURL: allowlistURL
+            allowlistURL: allowlistURL,
+            changedOnly: changedOnly,
+            gitRef: gitRef,
+            baselineURL: baselineURL
         )
         let bridge = GateBridge()
 
@@ -110,6 +117,11 @@ enum GateAuditCommands {
         var allLockfilesFound = true
         var allUIIRFound = true
 
+        var suppressedTotal = 0
+        var newFindingsTotal = 0
+        var resolvedTotal = 0
+        var sawBaseline = false
+
         for (platform, dir) in childPlatformDirs {
             let sub = try bridge.run(targetURL: dir, options: options)
             totalFiles += sub.filesScanned
@@ -120,6 +132,12 @@ enum GateAuditCommands {
             if !sub.provenance.uiIRFound { allUIIRFound = false }
             for (relPath, rec) in sub.provenance.verifiedFiles {
                 verifiedFiles["\(platform.rawValue)/\(relPath)"] = rec
+            }
+            if let b = sub.baseline {
+                sawBaseline = true
+                suppressedTotal += b.suppressedCount
+                newFindingsTotal += b.newFindingsCount
+                resolvedTotal += b.resolvedCount
             }
             if sub.tiers["tier0"] == "FAIL" { anyTier0Fail = true }
             if sub.tiers["tier1"] == "FAIL" { anyTier1Fail = true }
@@ -133,6 +151,15 @@ enum GateAuditCommands {
             "tier2": anyTier2Fail ? "FAIL" : (anyTier2Pass ? "PASS" : "SKIPPED"),
         ]
 
+        let aggregatedBaseline: GateBaselineInfo? = sawBaseline
+            ? GateBaselineInfo(
+                path: options.baselineURL?.path ?? "",
+                suppressedCount: suppressedTotal,
+                newFindingsCount: newFindingsTotal,
+                resolvedCount: resolvedTotal
+            )
+            : nil
+
         return GateReceipt(
             verdict: allPassed ? .pass : .fail,
             strict: options.strict,
@@ -145,7 +172,10 @@ enum GateAuditCommands {
                 verifiedFiles: verifiedFiles
             ),
             rulesTotal: rulesTotal,
-            findings: allFindings
+            findings: allFindings,
+            changedOnly: options.changedOnly ? true : nil,
+            gitRef: options.changedOnly ? options.gitRef : nil,
+            baseline: aggregatedBaseline
         )
     }
 
@@ -158,6 +188,15 @@ enum GateAuditCommands {
         outputDirectory: String?,
         baselineDirectory: String?,
         browser: String,
+        allowLocalHeadless: Bool = false,
+        cells: [String] = [],
+        limaInstance: String? = nil,
+        appCmd: String? = nil,
+        serial: String? = nil,
+        udid: String? = nil,
+        bundleId: String? = nil,
+        url: String? = nil,
+        windowsTransport: String? = nil,
         json: Bool
     ) throws -> CLIOutput {
         let fm = FileManager.default
@@ -198,7 +237,16 @@ enum GateAuditCommands {
                     outputDirectory: targetOutDir,
                     remoteHost: remoteHost,
                     baselineDirectory: baselineURL,
-                    browser: browser
+                    browser: browser,
+                    allowLocalHeadless: allowLocalHeadless,
+                    cells: cells,
+                    limaInstance: limaInstance,
+                    appCmd: appCmd,
+                    serial: serial,
+                    udid: udid,
+                    bundleId: bundleId,
+                    url: url,
+                    windowsTransport: windowsTransport
                 )
             )
             results.append(receipt)

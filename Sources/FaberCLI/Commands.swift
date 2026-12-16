@@ -115,12 +115,13 @@ enum CLIRunner {
             case .validate(let inputPath, let json):
                 return try runValidate(inputPath: inputPath, json: json)
 
-            case .build(let inputPath, let targets, let outputDirectory, let appId, let json):
+            case .build(let inputPath, let targets, let outputDirectory, let appId, let appearances, let json):
                 return try runBuild(
                     inputPath: inputPath,
                     requestedTargets: targets,
                     outputDirectory: outputDirectory,
                     appIdOverride: appId,
+                    appearances: appearances,
                     json: json
                 )
 
@@ -133,16 +134,19 @@ enum CLIRunner {
             case .spike(let subcommand):
                 return try SpikeCommands.run(subcommand)
 
-            case .gate(let targetPath, let strict, let requireTier2, let allowlistPath, let json):
+            case .gate(let targetPath, let strict, let requireTier2, let allowlistPath, let changedOnly, let gitRef, let baselinePath, let json):
                 return try GateAuditCommands.runGate(
                     targetPath: targetPath,
                     strict: strict,
                     requireTier2: requireTier2,
                     allowlistPath: allowlistPath,
+                    changedOnly: changedOnly,
+                    gitRef: gitRef,
+                    baselinePath: baselinePath,
                     json: json
                 )
 
-            case .audit(let spikeDirPath, let targets, let remoteHost, let outputDirectory, let baselineDirectory, let browser, let json):
+            case .audit(let spikeDirPath, let targets, let remoteHost, let outputDirectory, let baselineDirectory, let browser, let allowLocalHeadless, let cells, let limaInstance, let appCmd, let serial, let udid, let bundleId, let url, let windowsTransport, let json):
                 return try GateAuditCommands.runAudit(
                     spikeDirPath: spikeDirPath,
                     targets: targets,
@@ -150,6 +154,15 @@ enum CLIRunner {
                     outputDirectory: outputDirectory,
                     baselineDirectory: baselineDirectory,
                     browser: browser,
+                    allowLocalHeadless: allowLocalHeadless,
+                    cells: cells,
+                    limaInstance: limaInstance,
+                    appCmd: appCmd,
+                    serial: serial,
+                    udid: udid,
+                    bundleId: bundleId,
+                    url: url,
+                    windowsTransport: windowsTransport,
                     json: json
                 )
 
@@ -493,6 +506,7 @@ enum CLIRunner {
         requestedTargets: [PlatformTarget]?,
         outputDirectory: String,
         appIdOverride: String?,
+        appearances: [IconAppearance] = [],
         json: Bool
     ) throws -> CLIOutput {
         let requireTray = requestedTargets.map { req in
@@ -517,7 +531,7 @@ enum CLIRunner {
             try SafeFileIO.assertNoSymlinkPath(relativePath: PlatformTarget.apple.rawValue, under: outRoot)
             let appleDir = outRoot.appendingPathComponent(PlatformTarget.apple.rawValue, isDirectory: true)
             try FileManager.default.createDirectory(at: appleDir, withIntermediateDirectories: true)
-            let appleSummary = try compileAppleTarget(loaded: loaded, project: project, outputDir: appleDir)
+            let appleSummary = try compileAppleTarget(loaded: loaded, project: project, outputDir: appleDir, appearances: appearances)
             targetSummaries.append(appleSummary)
         }
 
@@ -593,7 +607,8 @@ enum CLIRunner {
     private static func compileAppleTarget(
         loaded: LoadedIconSource,
         project: IconProject,
-        outputDir: URL
+        outputDir: URL,
+        appearances: [IconAppearance] = []
     ) throws -> TargetBuildSummary {
         var warnings: [String] = []
 
@@ -628,6 +643,24 @@ enum CLIRunner {
             assets: loaded.assets,
             to: icnsURL
         )
+
+        // 5. macOS MenuBarIcon.imageset (matching Studio GUI export parity per Decision #253)
+        let menuBarSetURL = outputDir.appendingPathComponent("MenuBarIcon.imageset", isDirectory: true)
+        _ = try AppleIconCompiler.exportMenuBarTemplateSet(
+            project: project,
+            assets: loaded.assets,
+            to: menuBarSetURL
+        )
+
+        // 6. Optional appearance-specific 1024x1024 PNG renders (--appearance light|dark|clear|tinted|all)
+        for appearance in appearances {
+            let previewURL = outputDir.appendingPathComponent("AppIcon-\(appearance.rawValue).png", isDirectory: false)
+            _ = try AppleIconCompiler.renderWithIctool(
+                iconBundleURL: iconBundleURL,
+                appearance: appearance,
+                outputPNG: previewURL
+            )
+        }
 
         let (files, totalBytes) = try enumerateFiles(under: outputDir)
         if !files.contains("Assets.car") {

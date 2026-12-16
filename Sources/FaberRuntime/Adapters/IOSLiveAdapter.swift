@@ -274,6 +274,13 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
+    public func buildInstallCommand(device: String, appPath: String, host: String?) throws -> RuntimeCommandSpec {
+        let safeDevice = try RuntimeInputSanitizer.validateDeviceIdentifier(device)
+        let cleanAppPath = try RuntimeInputSanitizer.validateArtifactPath(appPath)
+        let local = RuntimeCommandSpec(executable: "xcrun", arguments: ["simctl", "install", safeDevice, cleanAppPath])
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
     public func buildIDBInputCommand(device: String, action: LiveInputAction, host: String?) throws -> RuntimeCommandSpec {
         let safeDevice = try RuntimeInputSanitizer.validateDeviceIdentifier(device)
         var args = ["ui"]

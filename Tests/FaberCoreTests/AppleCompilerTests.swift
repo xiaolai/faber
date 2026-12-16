@@ -177,6 +177,16 @@ struct AppleCompilerTests {
         #expect(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("icon.json").path))
 
         let carOutDir = tmpDir.appendingPathComponent("compiled", isDirectory: true)
+        #if FABER_APP_STORE
+        #expect(throws: AppleIconCompilerError.self) {
+            _ = try AppleIconCompiler.compileAssetsCar(
+                iconBundleURL: bundleURL,
+                outputDir: carOutDir,
+                appIconName: "AppIcon",
+                minimumDeploymentTarget: "26.0"
+            )
+        }
+        #else
         let result = try AppleIconCompiler.compileAssetsCar(
             iconBundleURL: bundleURL,
             outputDir: carOutDir,
@@ -187,6 +197,7 @@ struct AppleCompilerTests {
         #expect(FileManager.default.fileExists(atPath: result.assetsCarURL.path))
         #expect(result.fileSize > 0)
         #expect(FileManager.default.fileExists(atPath: result.partialInfoPlistURL.path))
+        #endif
     }
 
     @Test("renderWithIctool renders valid PNG via ictool (when installed) and gracefully falls back when absent")

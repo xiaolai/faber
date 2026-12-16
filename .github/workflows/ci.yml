@@ -26,6 +26,9 @@ jobs:
       - name: Verify sandboxed Mac App Store build (-DFABER_APP_STORE)
         run: swift build -Xswiftc -DFABER_APP_STORE
 
+      - name: Run sandboxed Mac App Store test suite (-DFABER_APP_STORE)
+        run: swift test -Xswiftc -DFABER_APP_STORE
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:

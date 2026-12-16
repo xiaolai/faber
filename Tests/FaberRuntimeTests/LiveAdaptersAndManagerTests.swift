@@ -986,6 +986,7 @@ struct LiveAdaptersAndManagerTests {
         )
 
         // 1. Valid observable assertions + textured PNG pass GraderBridge verification
+        #if !FABER_APP_STORE
         selector.useBlank = false
         let passReport = try manager.runFlow(
             manifest: manifest,
@@ -997,6 +998,7 @@ struct LiveAdaptersAndManagerTests {
         #expect(passReport.ok == true)
         #expect(passReport.steps.first?.assertionResults?.allSatisfy(\.passed) == true)
         #expect(passReport.steps.first?.visualGrade?.verdict == "PASS")
+        #endif
 
         // 2. Contradicted posture layout assertion MUST fail cleanly
         let mismatchReport = try manager.runFlow(
@@ -1020,6 +1022,7 @@ struct LiveAdaptersAndManagerTests {
         #expect(unverifiedReport.steps.first?.ok == false)
 
         // 4. Blank white PNG MUST fail verifyVisual (Shannon entropy < 0.5)
+        #if !FABER_APP_STORE
         selector.useBlank = true
         let blankReport = try manager.runFlow(
             manifest: manifest,
@@ -1030,6 +1033,7 @@ struct LiveAdaptersAndManagerTests {
         )
         #expect(blankReport.ok == false)
         #expect(blankReport.steps.first?.visualGrade?.verdict == "FAIL")
+        #endif
     }
 
     @Test("AndroidLiveAdapter auto-boots avd:<name> or idle AVD headlessly, waits for boot_completed, and resolves real ADB serial")
@@ -1076,5 +1080,127 @@ struct LiveAdaptersAndManagerTests {
         #expect(session.metadata["serial"] == "emulator-5556")
         // Standard .phone posture must NOT fail running foldable `cmd device_state state`
         #expect(!mock.executedSpecs.contains(where: { $0.arguments.contains("device_state") }))
+    }
+
+    @Test("Wave 2 LiveSessionManager: fast/filtered status, shared pins CRUD/export, runners init/set, and multi-platform install")
+    func wave2StatusPinsRunnersAndInstall() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-rt-wave2-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let configURL = tmp.appendingPathComponent("runners.json")
+        let sessionsURL = tmp.appendingPathComponent("sessions.json")
+        let stateURL = tmp.appendingPathComponent("live-wall-state.json")
+
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "tool")\n")
+            }
+            if spec.executable == "xcrun", spec.arguments.contains("list") {
+                return RuntimeCommandOutput(
+                    exitCode: 0,
+                    stdoutString: #"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-18-0":[{"udid":"SIM-BOOT-1","name":"iPhone 16","state":"Booted","isAvailable":true}]}}"#
+                )
+            }
+            if spec.executable == "adb", spec.arguments == ["devices"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\nemulator-5554\tdevice\n")
+            }
+            if spec.executable == "hdc", spec.arguments == ["list", "targets"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "127.0.0.1:5555\n")
+            }
+            if spec.executable == "sysctl" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "1\n")
+            }
+            if spec.executable == "limactl" && spec.arguments.first == "list" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "faber-linux\tRunning\taarch64\t4\t4GiB\t100GiB\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+
+        // 1. RunnerProfileRegistry initDefaultConfig + setProfile + inspectRunners
+        _ = try RunnerProfileRegistry.initDefaultConfig(at: configURL, force: false)
+        #expect(FileManager.default.fileExists(atPath: configURL.path))
+        // Second init without force must fail clearly
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try RunnerProfileRegistry.initDefaultConfig(at: configURL, force: false)
+        }
+        let updatedReg = try RunnerProfileRegistry.setProfile(
+            platform: .windows,
+            transport: .ssh,
+            host: "win-lab",
+            vmName: nil,
+            device: "win11",
+            enabled: true,
+            notes: "Lab runner",
+            at: configURL
+        )
+        #expect(updatedReg.profile(for: .windows).transport == .ssh)
+        #expect(updatedReg.profile(for: .windows).host == "win-lab")
+
+        let manager = LiveSessionManager(
+            executor: mock,
+            sessionsFileURL: sessionsURL,
+            runnerRegistry: updatedReg,
+            liveWallStateURL: stateURL
+        )
+
+        // 2. status(--no-probe) executes zero adapter probes and filters requested platforms
+        let beforeCount = mock.executedSpecs.count
+        let noProbe = try manager.status(platforms: [.web, .ios], probeAvailability: false)
+        #expect(mock.executedSpecs.count == beforeCount)
+        #expect(noProbe.capabilities.map(\.platform) == [.web, .ios])
+        #expect(noProbe.capabilities.allSatisfy { $0.notes == "Probe skipped (--no-probe)." })
+
+        // status(fast: true) skips SSH hosts (windows) while probing local platforms (web)
+        let fastStatus = try manager.status(platforms: [.web, .windows], probeAvailability: true, fast: true)
+        let winCap = try #require(fastStatus.capabilities.first { $0.platform == .windows })
+        #expect(winCap.notes == "Remote SSH probe skipped (--fast).")
+        #expect(fastStatus.capabilities.contains { $0.platform == .web })
+
+        // 3. Shared pins add/list/export/clear persisted in live-wall-state.json
+        let added = try manager.addPin(
+            platform: .ios,
+            normalizedX: 0.25,
+            normalizedY: 0.8,
+            note: "Button clipped",
+            routeId: "settings",
+            fixture: "Populated",
+            theme: .dark,
+            posture: .phone
+        )
+        #expect(added.issueCount == 1)
+        let exportedMD = manager.exportPins(app: "Mochie", platform: .ios, format: .markdown)
+        #expect(exportedMD.contains("Button clipped"))
+        #expect(exportedMD.contains("settings"))
+        let exportedJSON = manager.exportPins(app: "Mochie", platform: .ios, format: .json)
+        #expect(exportedJSON.contains("\"platform\" : \"ios\""))
+        let cleared = try manager.clearPins(platform: .ios)
+        #expect(cleared.issueCount == 0)
+
+        // 4. installApp builds deterministic commands for iOS, Android, HarmonyOS, and Linux & rejects traversal/unsupported platforms
+        let iosInstall = try manager.installApp(platform: .ios, appPath: "/tmp/Build/Mochie.app")
+        #expect(iosInstall.commands.first?.contains("xcrun simctl install") == true)
+        #expect(iosInstall.commands.first?.contains("/tmp/Build/Mochie.app") == true)
+
+        let androidInstall = try manager.installApp(platform: .android, appPath: "/tmp/Build/app-debug.apk")
+        #expect(androidInstall.commands.first?.contains("adb") == true)
+        #expect(androidInstall.commands.first?.contains("install -r /tmp/Build/app-debug.apk") == true)
+
+        let harmonyInstall = try manager.installApp(platform: .harmony, appPath: "/tmp/Build/entry.hap")
+        #expect(harmonyInstall.commands.first?.contains("hdc") == true)
+        #expect(harmonyInstall.commands.first?.contains("install /tmp/Build/entry.hap") == true)
+
+        let linuxInstall = try manager.installApp(platform: .linux, appPath: "/tmp/Build/mochie-linux")
+        #expect(linuxInstall.commands.count == 2)
+        #expect(linuxInstall.commands[0].contains("limactl shell faber-linux -- mkdir -p /tmp/faber-install"))
+        #expect(linuxInstall.commands[1].contains("limactl copy /tmp/Build/mochie-linux faber-linux:/tmp/faber-install/"))
+
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try manager.installApp(platform: .ios, appPath: "../etc/passwd")
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try manager.installApp(platform: .web, appPath: "/tmp/index.html")
+        }
     }
 }

@@ -87,6 +87,160 @@ public struct LiveErrorHistoryEntry: Codable, Equatable, Hashable, Identifiable,
     }
 }
 
+/// Export format for pinned visual issues.
+public enum LivePinnedIssueExportFormat: String, CaseIterable, Identifiable, Hashable, Codable, Sendable {
+    case json
+    case markdown
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .json: "JSON"
+        case .markdown: "Markdown"
+        }
+    }
+}
+
+/// Normalized `[0, 1]` point on a live surface frame.
+public struct LiveNormalizedPoint: Codable, Equatable, Hashable, Sendable {
+    public let x: Double
+    public let y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = min(max(x, 0), 1)
+        self.y = min(max(y, 0), 1)
+    }
+
+    public var formattedLabel: String {
+        String(format: "(%.2f, %.2f)", x, y)
+    }
+}
+
+/// Visual defect or review annotation pinned onto a live platform surface (shared across CLI & Studio).
+public struct LivePinnedIssue: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let id: UUID
+    public let routeId: String
+    public let platform: LivePlatform
+    public let fixture: String
+    public let theme: LiveTheme
+    public let posture: DevicePosture
+    public let normalizedPoint: LiveNormalizedPoint
+    public var note: String
+    public let createdAt: String
+
+    public init(
+        id: UUID = UUID(),
+        routeId: String,
+        platform: LivePlatform,
+        fixture: String,
+        theme: LiveTheme,
+        posture: DevicePosture,
+        normalizedPoint: LiveNormalizedPoint,
+        note: String,
+        createdAt: String = ISO8601DateFormatter().string(from: Date())
+    ) {
+        self.id = id
+        self.routeId = routeId
+        self.platform = platform
+        self.fixture = fixture
+        self.theme = theme
+        self.posture = posture
+        self.normalizedPoint = normalizedPoint
+        self.note = note
+        self.createdAt = createdAt
+    }
+}
+
+/// Structured JSON payload exported by `faber live pins export` / Studio "Export Pinned Issues".
+public struct LivePinnedIssuesExportBundle: Codable, Equatable, Sendable {
+    public let app: String
+    public let exportedAt: String
+    public let issueCount: Int
+    public let issues: [LivePinnedIssue]
+
+    public init(
+        app: String,
+        exportedAt: String = ISO8601DateFormatter().string(from: Date()),
+        issueCount: Int? = nil,
+        issues: [LivePinnedIssue]
+    ) {
+        self.app = app
+        self.exportedAt = exportedAt
+        self.issueCount = issueCount ?? issues.count
+        self.issues = issues
+    }
+}
+
+/// Machine-readable report returned by `faber live pins list|add|clear [--json]`.
+public struct LivePinsReport: Codable, Equatable, Hashable, Sendable {
+    public let ok: Bool
+    public let action: String
+    public let stateFilePath: String
+    public let issueCount: Int
+    public let issues: [LivePinnedIssue]
+
+    public init(
+        ok: Bool = true,
+        action: String,
+        stateFilePath: String,
+        issues: [LivePinnedIssue]
+    ) {
+        self.ok = ok
+        self.action = action
+        self.stateFilePath = stateFilePath
+        self.issueCount = issues.count
+        self.issues = issues
+    }
+}
+
+/// Pure deterministic formatter for exporting Pinned Issues as JSON or Markdown fix briefs.
+public enum LivePinnedIssueExporter {
+    public static func exportJSON(app: String, issues: [LivePinnedIssue]) -> String {
+        let bundle = LivePinnedIssuesExportBundle(
+            app: app,
+            exportedAt: ISO8601DateFormatter().string(from: Date()),
+            issueCount: issues.count,
+            issues: issues
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(bundle),
+              let text = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return text
+    }
+
+    public static func exportMarkdown(app: String, issues: [LivePinnedIssue]) -> String {
+        var lines: [String] = [
+            "# Faber Live Wall Fix Brief — \(app)",
+            "",
+            "- Pinned issues: \(issues.count)",
+            "",
+        ]
+        if issues.isEmpty {
+            lines.append("_No pinned issues recorded._")
+            return lines.joined(separator: "\n")
+        }
+
+        for (index, issue) in issues.enumerated() {
+            let num = index + 1
+            let noteText = issue.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "(no note)"
+                : issue.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            lines.append("## #\(num) `\(issue.routeId)` on `\(issue.platform.rawValue)`")
+            lines.append("- **Fixture:** \(issue.fixture)")
+            lines.append("- **Theme:** \(issue.theme.rawValue)")
+            lines.append("- **Posture:** \(issue.posture.rawValue)")
+            lines.append("- **Normalized Point:** \(issue.normalizedPoint.formattedLabel)")
+            lines.append("- **Note:** \(noteText)")
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// Active error state for a single platform card in `live-wall-state.json`.
 public struct LiveWallActivePlatformError: Codable, Equatable, Hashable, Sendable {
     public let platform: LivePlatform
@@ -208,6 +362,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     public var lastErrorMessage: String?
     public var lastBannerError: LiveBannerError?
     public var errorHistory: [LiveErrorHistoryEntry]?
+    public var pinnedIssues: [LivePinnedIssue]?
 
     public init(
         schemaVersion: String = LiveWallState.currentSchemaVersion,
@@ -227,7 +382,8 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
         lastActionMessage: String? = nil,
         lastErrorMessage: String? = nil,
         lastBannerError: LiveBannerError? = nil,
-        errorHistory: [LiveErrorHistoryEntry]? = nil
+        errorHistory: [LiveErrorHistoryEntry]? = nil,
+        pinnedIssues: [LivePinnedIssue]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.updatedAt = updatedAt
@@ -247,6 +403,28 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
         self.lastErrorMessage = lastErrorMessage
         self.lastBannerError = lastBannerError
         self.errorHistory = errorHistory
+        self.pinnedIssues = pinnedIssues
+    }
+
+    public func normalizedPinnedIssues(platform filter: LivePlatform? = nil) -> [LivePinnedIssue] {
+        let all = pinnedIssues ?? []
+        guard let filter else { return all }
+        return all.filter { $0.platform == filter }
+    }
+
+    public mutating func addPinnedIssue(_ issue: LivePinnedIssue) {
+        var list = pinnedIssues ?? []
+        list.append(issue)
+        pinnedIssues = list
+        ensurePlatformVisible(issue.platform)
+    }
+
+    public mutating func clearPinnedIssues(platform filter: LivePlatform? = nil) {
+        if let filter {
+            pinnedIssues = (pinnedIssues ?? []).filter { $0.platform != filter }
+        } else {
+            pinnedIssues = []
+        }
     }
 
     public mutating func ensurePlatformVisible(_ platform: LivePlatform) {
@@ -623,6 +801,47 @@ public final class LiveWallStateStore: @unchecked Sendable {
             platformErrors: active,
             errorHistory: history,
             cleared: false
+        )
+    }
+
+    /// Reads pinned visual issues from `live-wall-state.json`.
+    public func pinsReport(platform filter: LivePlatform? = nil) -> LivePinsReport {
+        let issues = load().normalizedPinnedIssues(platform: filter)
+        return LivePinsReport(
+            ok: true,
+            action: "list",
+            stateFilePath: fileURL.path,
+            issues: issues
+        )
+    }
+
+    /// Persists a newly pinned visual issue into `live-wall-state.json`.
+    @discardableResult
+    public func addPinnedIssue(_ issue: LivePinnedIssue) throws -> LivePinsReport {
+        let updated = try update { state in
+            state.addPinnedIssue(issue)
+            state.lastActionMessage = "Pinned issue on \(issue.platform.rawValue) (\(issue.routeId))"
+        }
+        return LivePinsReport(
+            ok: true,
+            action: "add",
+            stateFilePath: fileURL.path,
+            issues: updated.normalizedPinnedIssues(platform: nil)
+        )
+    }
+
+    /// Clears pinned issues (all or filtered by platform) in `live-wall-state.json`.
+    @discardableResult
+    public func clearPinnedIssues(platform filter: LivePlatform? = nil) throws -> LivePinsReport {
+        let updated = try update { state in
+            state.clearPinnedIssues(platform: filter)
+            state.lastActionMessage = filter.map { "Cleared pinned issues on \($0.rawValue)" } ?? "Cleared all pinned issues"
+        }
+        return LivePinsReport(
+            ok: true,
+            action: "clear",
+            stateFilePath: fileURL.path,
+            issues: updated.normalizedPinnedIssues(platform: nil)
         )
     }
 

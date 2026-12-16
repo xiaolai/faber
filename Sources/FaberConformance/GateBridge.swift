@@ -99,6 +99,28 @@ public struct GateProvenanceInfo: Codable, Hashable, Sendable {
     }
 }
 
+/// Baseline ratchet summary emitted by `conformance/gate.py --baseline`.
+public struct GateBaselineInfo: Codable, Hashable, Sendable {
+    public let path: String
+    public let suppressedCount: Int
+    public let newFindingsCount: Int
+    public let resolvedCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case path
+        case suppressedCount = "suppressed_count"
+        case newFindingsCount = "new_findings_count"
+        case resolvedCount = "resolved_count"
+    }
+
+    public init(path: String, suppressedCount: Int, newFindingsCount: Int, resolvedCount: Int) {
+        self.path = path
+        self.suppressedCount = suppressedCount
+        self.newFindingsCount = newFindingsCount
+        self.resolvedCount = resolvedCount
+    }
+}
+
 /// Machine-readable 3-tier receipt returned by `conformance/gate.py --json`.
 public struct GateReceipt: Codable, Hashable, Sendable {
     public let verdict: GateVerdict
@@ -109,6 +131,9 @@ public struct GateReceipt: Codable, Hashable, Sendable {
     public let provenance: GateProvenanceInfo
     public let rulesTotal: Int
     public let findings: [GateFinding]
+    public let changedOnly: Bool?
+    public let gitRef: String?
+    public let baseline: GateBaselineInfo?
 
     enum CodingKeys: String, CodingKey {
         case verdict
@@ -119,6 +144,9 @@ public struct GateReceipt: Codable, Hashable, Sendable {
         case provenance
         case rulesTotal = "rules_total"
         case findings
+        case changedOnly = "changed_only"
+        case gitRef = "git_ref"
+        case baseline
     }
 
     public var passed: Bool {
@@ -133,7 +161,10 @@ public struct GateReceipt: Codable, Hashable, Sendable {
         tiers: [String: String],
         provenance: GateProvenanceInfo = GateProvenanceInfo(),
         rulesTotal: Int = 21,
-        findings: [GateFinding] = []
+        findings: [GateFinding] = [],
+        changedOnly: Bool? = nil,
+        gitRef: String? = nil,
+        baseline: GateBaselineInfo? = nil
     ) {
         self.verdict = verdict
         self.strict = strict
@@ -143,6 +174,9 @@ public struct GateReceipt: Codable, Hashable, Sendable {
         self.provenance = provenance
         self.rulesTotal = rulesTotal
         self.findings = findings
+        self.changedOnly = changedOnly
+        self.gitRef = gitRef
+        self.baseline = baseline
     }
 
     public init(from decoder: Decoder) throws {
@@ -155,6 +189,9 @@ public struct GateReceipt: Codable, Hashable, Sendable {
         self.provenance = try container.decodeIfPresent(GateProvenanceInfo.self, forKey: .provenance) ?? GateProvenanceInfo()
         self.rulesTotal = try container.decodeIfPresent(Int.self, forKey: .rulesTotal) ?? 0
         self.findings = try container.decodeIfPresent([GateFinding].self, forKey: .findings) ?? []
+        self.changedOnly = try container.decodeIfPresent(Bool.self, forKey: .changedOnly)
+        self.gitRef = try container.decodeIfPresent(String.self, forKey: .gitRef)
+        self.baseline = try container.decodeIfPresent(GateBaselineInfo.self, forKey: .baseline)
     }
 }
 
@@ -163,15 +200,24 @@ public struct GateOptions: Hashable, Sendable {
     public let strict: Bool
     public let requireTier2: Bool
     public let allowlistURL: URL?
+    public let changedOnly: Bool
+    public let gitRef: String
+    public let baselineURL: URL?
 
     public init(
         strict: Bool = true,
         requireTier2: Bool = false,
-        allowlistURL: URL? = nil
+        allowlistURL: URL? = nil,
+        changedOnly: Bool = false,
+        gitRef: String = "HEAD",
+        baselineURL: URL? = nil
     ) {
         self.strict = strict
         self.requireTier2 = requireTier2
         self.allowlistURL = allowlistURL
+        self.changedOnly = changedOnly
+        self.gitRef = gitRef
+        self.baselineURL = baselineURL
     }
 }
 
@@ -205,6 +251,15 @@ public struct GateBridge: Sendable {
         }
         if let allowlistURL = options.allowlistURL {
             args.append(contentsOf: ["--allowlist", allowlistURL.path])
+        }
+        if options.changedOnly {
+            args.append("--changed-only")
+            if !options.gitRef.isEmpty {
+                args.append(contentsOf: ["--git-ref", options.gitRef])
+            }
+        }
+        if let baselineURL = options.baselineURL {
+            args.append(contentsOf: ["--baseline", baselineURL.path])
         }
 
         let output = try runner.run(scriptName: "gate.py", arguments: args)

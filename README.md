@@ -28,7 +28,7 @@ Compiles declarative `UIModel` + W3C Design Tokens (`tokens.json`) into native p
 ### v3 — CLI-First Multi-OS Live / Diff / Remote Runner Engine (`FaberRuntime`, `FaberCLI`, `tools/faber-win-agent`)
 Runs, captures, diffs, and grades real native apps across local and remote OS targets:
 - **Live Adapters:** macOS (`Virtualization.framework` + local), iOS Simulator (`simctl`), Android Emulator (`adb`), Linux (`Virtualization.framework` / Wayland), Windows 11 (`tools/faber-win-agent` + RDP/HTTP), and Web (`playwright` / headless)
-- **CLI-First Workflows:** `faber live run`, `faber live capture` (`--bundle-id`, `--settle-ms`), `faber live diff` (SSIM/perceptual pixel diff), `faber live runners --json` (multi-host capability discovery), `faber gate`, `faber audit`, `faber spike`, `faber tokens`, and `faber spec`
+- **CLI-First Workflows:** `faber live flow`, `faber live capture` (`--bundle-id`, `--settle-ms`), `faber live diff` (perceptual pixel/dHash diff), `faber live runners --json` (multi-host capability discovery), `faber gate`, `faber audit`, `faber spike`, `faber tokens`, and `faber spec`
 - **Dual Distribution Split (`#if FABER_APP_STORE`):**
   - **Direct / Developer ID (`Faber.app` + `faber`):** Full 4-mode Studio (Icon Studio, UI Spike Workbench, Conformance Audit Matrix, Live Wall) + CLI
   - **Mac App Store (`Faber - an icon smith`):** Sandboxed Icon Studio only with pure-CoreGraphics `.icon` / `.appiconset` / `.icns` export and zero `Process()` calls

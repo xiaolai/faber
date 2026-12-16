@@ -341,6 +341,96 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         )
     }
 
+    /// Writes `document` atomically to `configURL`.
+    public static func saveDocument(
+        _ document: RunnerProfilesDocument,
+        to configURL: URL = defaultConfigURL
+    ) throws {
+        let resolvedURL = configURL.standardizedFileURL
+        let fm = FileManager.default
+        try fm.createDirectory(at: resolvedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(document)
+        try data.write(to: resolvedURL, options: .atomic)
+    }
+
+    /// Initializes `~/.config/faber/runners.json` with clean local-first defaults.
+    @discardableResult
+    public static func initDefaultConfig(
+        at configURL: URL = defaultConfigURL,
+        force: Bool = false
+    ) throws -> RunnerProfileRegistry {
+        let resolvedURL = configURL.standardizedFileURL
+        if FileManager.default.fileExists(atPath: resolvedURL.path) && !force {
+            throw LiveRuntimeError.ioFailed(
+                "Runner profiles already exist at '\(resolvedURL.path)'. Pass --force to overwrite."
+            )
+        }
+        try saveDocument(defaultDocument(), to: resolvedURL)
+        return try load(from: resolvedURL)
+    }
+
+    /// Updates (or creates) a single platform runner profile inside `configURL` atomically.
+    @discardableResult
+    public static func setProfile(
+        platform: LivePlatform,
+        transport: RunnerTransport? = nil,
+        host: String? = nil,
+        vmName: String? = nil,
+        device: String? = nil,
+        enabled: Bool? = nil,
+        notes: String? = nil,
+        at configURL: URL = defaultConfigURL
+    ) throws -> RunnerProfileRegistry {
+        let resolvedURL = configURL.standardizedFileURL
+        let existing = loadOrDefault(from: resolvedURL)
+
+        var runnersMap: [String: RunnerProfileEntry] = [:]
+        for p in LivePlatform.allCases {
+            let base = existing.profile(for: p)
+            runnersMap[p.rawValue] = RunnerProfileEntry(
+                transport: base.transport,
+                host: base.host,
+                vmName: base.vmName,
+                device: base.device,
+                enabled: base.enabled,
+                notes: base.notes
+            )
+        }
+
+        let current = existing.profile(for: platform)
+        let nextHost: String?
+        if let host {
+            let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == "local" || trimmed == "none" {
+                nextHost = nil
+            } else {
+                nextHost = try SSHConnectionSpec.parse(trimmed).canonicalHostString
+            }
+        } else {
+            nextHost = current.host
+        }
+
+        let nextTransport = transport ?? ((nextHost != nil) ? .ssh : current.transport)
+        let nextVM = vmName.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty } ?? current.vmName
+        let nextDevice = device.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty } ?? current.device
+        let nextEnabled = enabled ?? current.enabled
+        let nextNotes = notes ?? current.notes
+
+        runnersMap[platform.rawValue] = RunnerProfileEntry(
+            transport: nextTransport,
+            host: nextHost,
+            vmName: nextVM,
+            device: nextDevice,
+            enabled: nextEnabled,
+            notes: nextNotes
+        )
+
+        try saveDocument(RunnerProfilesDocument(schemaVersion: "1.0", runners: runnersMap), to: resolvedURL)
+        return try load(from: resolvedURL)
+    }
+
     /// Returns the resolved `RunnerProfile` for a platform.
     public func profile(for platform: LivePlatform) -> RunnerProfile {
         profiles[platform] ?? RunnerProfileRegistry.defaultProfiles[platform] ?? RunnerProfile(

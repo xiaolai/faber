@@ -11,7 +11,7 @@ INSTALL_CLI=1
 SIGN_IDENTITY="-"
 NOTARIZE_PROFILE=""
 DMG_OUTPUT=""
-APP_VERSION="0.3.0"
+APP_VERSION="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION" 2>/dev/null || echo "0.3.0")"
 APP_BUILD="4"
 
 while [[ $# -gt 0 ]]; do
@@ -234,6 +234,11 @@ if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
         <true/>
     </dict>
 ATSPLIST
+else
+    cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'MASPLIST'
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+MASPLIST
 fi
 
 cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLISTTAIL'

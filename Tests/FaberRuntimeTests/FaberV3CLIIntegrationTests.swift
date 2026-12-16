@@ -1,3 +1,4 @@
+#if !FABER_APP_STORE
 import FaberRuntime
 import Foundation
 import Testing
@@ -527,4 +528,103 @@ struct FaberV3CLIIntegrationTests {
         let gateObj = try JSONSerialization.jsonObject(with: Data(gateRes.stdout.utf8)) as? [String: Any]
         #expect(gateObj?["verdict"] as? String == "PASS")
     }
+
+    @Test("Wave 2 CLI live parity: --no-probe/--platform status, pins CRUD/export, runners init/set/check, wait, and macos mailbox install")
+    func wave2LiveCLIParityEndToEnd() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-wave2-live-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let vmRoot = tmp.appendingPathComponent("vms", isDirectory: true)
+        let env = [
+            "FABER_VM_ROOT": vmRoot.path,
+            "FABER_LIVE_SESSIONS_PATH": tmp.appendingPathComponent("sessions.json").path,
+            "FABER_LIVE_WALL_STATE_PATH": tmp.appendingPathComponent("live-wall-state.json").path,
+            "FABER_RUNNERS_CONFIG_PATH": tmp.appendingPathComponent("runners.json").path,
+        ]
+
+        // 1. live status --no-probe --platform web,ios --json (instant, filtered)
+        let statusRes = try runCLI(["live", "status", "--no-probe", "--platform", "web,ios", "--json"], extraEnvironment: env)
+        #expect(statusRes.exitCode == 0, "stderr: \(statusRes.stderr)")
+        let statusReport = try JSONDecoder().decode(LiveStatusReport.self, from: Data(statusRes.stdout.utf8))
+        #expect(statusReport.capabilities.map(\.platform) == [.web, .ios])
+        #expect(statusReport.capabilities.allSatisfy { $0.notes == "Probe skipped (--no-probe)." })
+
+        // 2. live pins add / list / export / clear --json
+        let pinAddRes = try runCLI([
+            "live", "pins", "add",
+            "--platform", "android",
+            "--x", "0.25",
+            "--y", "0.75",
+            "--note", "Clipped title",
+            "--route", "settings",
+            "--theme", "dark",
+            "--posture", "phone",
+            "--json",
+        ], extraEnvironment: env)
+        #expect(pinAddRes.exitCode == 0, "stderr: \(pinAddRes.stderr)")
+        let pinsAfterAdd = try JSONDecoder().decode(LivePinsReport.self, from: Data(pinAddRes.stdout.utf8))
+        #expect(pinsAfterAdd.issueCount == 1)
+        #expect(pinsAfterAdd.issues.first?.note == "Clipped title")
+
+        let pinListRes = try runCLI(["live", "pins", "list", "--platform", "android", "--json"], extraEnvironment: env)
+        #expect(pinListRes.exitCode == 0)
+        let pinsList = try JSONDecoder().decode(LivePinsReport.self, from: Data(pinListRes.stdout.utf8))
+        #expect(pinsList.issueCount == 1)
+
+        let exportOut = tmp.appendingPathComponent("pins.md")
+        let pinExportRes = try runCLI([
+            "live", "pins", "export", "--platform", "android", "--format", "markdown", "--out", exportOut.path, "--json",
+        ], extraEnvironment: env)
+        #expect(pinExportRes.exitCode == 0)
+        let exportedText = try String(contentsOf: exportOut, encoding: .utf8)
+        #expect(exportedText.contains("Clipped title"))
+
+        let pinClearRes = try runCLI(["live", "pins", "clear", "--platform", "android", "--json"], extraEnvironment: env)
+        #expect(pinClearRes.exitCode == 0)
+        let pinsAfterClear = try JSONDecoder().decode(LivePinsReport.self, from: Data(pinClearRes.stdout.utf8))
+        #expect(pinsAfterClear.issueCount == 0)
+
+        // 3. live runners init / set / show / check
+        let runnersInitRes = try runCLI(["live", "runners", "init", "--json"], extraEnvironment: env)
+        #expect(runnersInitRes.exitCode == 0, "stderr: \(runnersInitRes.stderr)")
+        let runnersInit = try JSONDecoder().decode(LiveRunnersReport.self, from: Data(runnersInitRes.stdout.utf8))
+        #expect(runnersInit.configExists == true)
+
+        let runnersSetRes = try runCLI([
+            "live", "runners", "set", "windows",
+            "--transport", "ssh",
+            "--host", "win-runner-lab",
+            "--device", "win11",
+            "--enabled", "true",
+            "--json",
+        ], extraEnvironment: env)
+        #expect(runnersSetRes.exitCode == 0, "stderr: \(runnersSetRes.stderr)")
+        let runnersSet = try JSONDecoder().decode(LiveRunnersReport.self, from: Data(runnersSetRes.stdout.utf8))
+        let winRunner = try #require(runnersSet.runners.first { $0.platform == .windows })
+        #expect(winRunner.transport == .ssh)
+        #expect(winRunner.host == "win-runner-lab")
+
+        let runnersShowRes = try runCLI(["live", "runners", "--no-probe", "--platform", "windows", "--json"], extraEnvironment: env)
+        #expect(runnersShowRes.exitCode == 0)
+
+        // 4. live wait --platform web --ms 1 --json succeeds offline
+        let waitRes = try runCLI(["live", "wait", "--platform", "web", "--ms", "1", "--json"], extraEnvironment: env)
+        #expect(waitRes.exitCode == 0, "stderr: \(waitRes.stderr)")
+        let waitReceipt = try JSONDecoder().decode(LiveActionReceipt.self, from: Data(waitRes.stdout.utf8))
+        #expect(waitReceipt.ok == true)
+        #expect(waitReceipt.action == "wait")
+
+        // 5. live install --platform macos enqueues into isolated VirtioFS mailbox inside FABER_VM_ROOT
+        let installRes = try runCLI(["live", "install", "/tmp/Demo.app", "--platform", "macos", "--json"], extraEnvironment: env)
+        #expect(installRes.exitCode == 0, "stderr: \(installRes.stderr)")
+        let installReceipt = try JSONDecoder().decode(LiveActionReceipt.self, from: Data(installRes.stdout.utf8))
+        #expect(installReceipt.ok == true)
+        let queuedPath = try #require(installReceipt.artifactPath)
+        let canonicalVMRoot = try vmRoot.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath ?? vmRoot.resolvingSymlinksInPath().path
+        #expect(queuedPath.hasPrefix(canonicalVMRoot))
+        #expect(FileManager.default.fileExists(atPath: queuedPath))
+    }
 }
+#endif

@@ -3,6 +3,19 @@ import Darwin
 import FaberConformance
 import Foundation
 
+private final class LockedPlatformResults<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [LivePlatform: Value] = [:]
+
+    func set(_ platform: LivePlatform, _ value: Value) {
+        lock.withLock { storage[platform] = value }
+    }
+
+    func orderedValues(for platforms: [LivePlatform]) -> [Value] {
+        lock.withLock { platforms.compactMap { storage[$0] } }
+    }
+}
+
 // MARK: - Aggregate Reports
 
 public struct LiveStatusReport: Codable, Equatable, Hashable, Sendable {
@@ -231,6 +244,7 @@ public struct LiveFlowReport: Codable, Equatable, Hashable, Sendable {
 /// Coordinates all 7 `LiveSurfaceAdapter` implementations, persists active session state across
 /// stateless CLI invocations, and orchestrates route navigation, input, capture matrices, and flows.
 public final class LiveSessionManager: @unchecked Sendable {
+    public let executor: any RuntimeCommandExecutor
     public let adapters: [LivePlatform: any LiveSurfaceAdapter]
     public let sessionsFileURL: URL
     public let runnerRegistry: RunnerProfileRegistry
@@ -246,6 +260,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         liveWallStateURL: URL? = nil,
         conformanceDirectory: URL? = nil
     ) {
+        self.executor = executor
         self.runnerRegistry = runnerRegistry ?? RunnerProfileRegistry.loadOrDefault()
         self.grader = GraderBridge(conformanceDirectory: conformanceDirectory)
         if let customAdapters {
@@ -300,7 +315,12 @@ public final class LiveSessionManager: @unchecked Sendable {
 
     // MARK: - Probe
 
-    public func status(host: String? = nil) throws -> LiveStatusReport {
+    public func status(
+        host: String? = nil,
+        platforms: [LivePlatform] = LivePlatform.allCases,
+        probeAvailability: Bool = true,
+        fast: Bool = false
+    ) throws -> LiveStatusReport {
         let explicitHost: String?
         let normalizedHost: String?
         if let host {
@@ -321,11 +341,60 @@ public final class LiveSessionManager: @unchecked Sendable {
             normalizedHost = nil
         }
 
-        let orderedPlatforms = LivePlatform.allCases
-        let capabilities: [LiveCapabilityStatus] = try orderedPlatforms.compactMap { platform in
-            let platformHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: explicitHost)
-            return adapters[platform]?.probe(host: platformHost)
+        let orderedPlatforms = platforms.isEmpty ? LivePlatform.allCases : platforms
+        var hostMap: [LivePlatform: String?] = [:]
+        for platform in orderedPlatforms {
+            hostMap[platform] = try runnerRegistry.resolvedHost(for: platform, explicitHost: explicitHost)
         }
+
+        let capabilities: [LiveCapabilityStatus]
+        if !probeAvailability {
+            capabilities = orderedPlatforms.compactMap { platform in
+                guard let adapter = adapters[platform] else { return nil }
+                let platformHost = hostMap[platform] ?? nil
+                return LiveCapabilityStatus(
+                    platform: platform,
+                    tier: platform.tier,
+                    available: false,
+                    implemented: adapter.isImplemented,
+                    host: platformHost ?? "local",
+                    tools: [],
+                    devices: [],
+                    notes: "Probe skipped (--no-probe)."
+                )
+            }
+        } else {
+            let results = LockedPlatformResults<LiveCapabilityStatus>()
+            let group = DispatchGroup()
+            let queue = DispatchQueue(label: "com.lixiaolai.faber.live.probe", attributes: .concurrent)
+
+            for platform in orderedPlatforms {
+                guard let adapter = adapters[platform] else { continue }
+                let platformHost = hostMap[platform] ?? nil
+                if fast && platformHost != nil {
+                    results.set(platform, LiveCapabilityStatus(
+                        platform: platform,
+                        tier: platform.tier,
+                        available: false,
+                        implemented: adapter.isImplemented,
+                        host: platformHost ?? "local",
+                        tools: [],
+                        devices: [],
+                        notes: "Remote SSH probe skipped (--fast)."
+                    ))
+                    continue
+                }
+                group.enter()
+                queue.async {
+                    let probed = adapter.probe(host: platformHost)
+                    results.set(platform, probed)
+                    group.leave()
+                }
+            }
+            group.wait()
+            capabilities = results.orderedValues(for: orderedPlatforms)
+        }
+
         let sessions = loadSessions()
         let liveErrors = (try? liveWallStateStore.errorsReport()) ?? LiveWallErrorsReport.empty(stateFilePath: liveWallStateStore.fileURL.path)
         return LiveStatusReport(
@@ -350,48 +419,279 @@ public final class LiveSessionManager: @unchecked Sendable {
         try liveWallStateStore.errorsReport(platform: platform, limit: limit, clear: clear)
     }
 
+    // MARK: - Shared Pinned Issues (`live pins`)
+
+    public func pinsReport(platform: LivePlatform? = nil) -> LivePinsReport {
+        liveWallStateStore.pinsReport(platform: platform)
+    }
+
+    @discardableResult
+    public func addPin(
+        platform: LivePlatform,
+        normalizedX: Double,
+        normalizedY: Double,
+        note: String,
+        routeId: String? = nil,
+        fixture: String? = nil,
+        theme: LiveTheme? = nil,
+        posture: DevicePosture? = nil
+    ) throws -> LivePinsReport {
+        let state = liveWallStateStore.load()
+        let resolvedRoute = normalizedOptional(routeId) ?? state.selectedRouteId ?? "home"
+        let resolvedFixture = normalizedOptional(fixture) ?? state.fixture ?? "Populated"
+        let resolvedTheme = theme ?? state.appearance ?? .light
+        let resolvedPosture = posture ?? state.posture ?? .phone
+        let issue = LivePinnedIssue(
+            routeId: resolvedRoute,
+            platform: platform,
+            fixture: resolvedFixture,
+            theme: resolvedTheme,
+            posture: resolvedPosture,
+            normalizedPoint: LiveNormalizedPoint(x: normalizedX, y: normalizedY),
+            note: note
+        )
+        return try liveWallStateStore.addPinnedIssue(issue)
+    }
+
+    @discardableResult
+    public func clearPins(platform: LivePlatform? = nil) throws -> LivePinsReport {
+        try liveWallStateStore.clearPinnedIssues(platform: platform)
+    }
+
+    public func exportPins(
+        app: String = "Faber App",
+        platform: LivePlatform? = nil,
+        format: LivePinnedIssueExportFormat = .json
+    ) -> String {
+        let issues = liveWallStateStore.pinsReport(platform: platform).issues
+        switch format {
+        case .json:
+            return LivePinnedIssueExporter.exportJSON(app: app, issues: issues)
+        case .markdown:
+            return LivePinnedIssueExporter.exportMarkdown(app: app, issues: issues)
+        }
+    }
+
+    // MARK: - App Bundle / Binary Install (`live install`)
+
+    public func installApp(
+        platform: LivePlatform,
+        appPath: String,
+        device: String? = nil,
+        host: String? = nil,
+        port: Int? = nil,
+        proxyJump: String? = nil
+    ) throws -> LiveActionReceipt {
+        let cleanAppPath = try RuntimeInputSanitizer.validateArtifactPath(appPath)
+        let explicitHost = try normalizedExplicitHost(host)
+        let effectiveHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: explicitHost)
+        let currentActive = activeSession(for: platform)
+        let resolvedDevice = try device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+            ?? currentActive?.device
+            ?? runnerRegistry.profile(for: platform).device
+
+        let commandExecutor = self.executor
+        let installSpec: RuntimeCommandSpec
+        switch platform {
+        case .ios:
+            let ios = (adapters[.ios] as? IOSLiveAdapter) ?? IOSLiveAdapter(executor: commandExecutor)
+            installSpec = try ios.buildInstallCommand(
+                device: resolvedDevice ?? "booted",
+                appPath: cleanAppPath,
+                host: effectiveHost
+            )
+        case .android:
+            let android = (adapters[.android] as? AndroidLiveAdapter) ?? AndroidLiveAdapter(executor: commandExecutor)
+            let targetDev: String? = {
+                if let resolvedDevice, resolvedDevice.hasPrefix("avd:") { return nil }
+                return resolvedDevice
+            }()
+            installSpec = try android.buildInstallCommand(
+                device: targetDev,
+                apkPath: cleanAppPath,
+                host: effectiveHost
+            )
+        case .harmony:
+            let harmony = (adapters[.harmony] as? HarmonyOSLiveAdapter) ?? HarmonyOSLiveAdapter(executor: commandExecutor)
+            installSpec = try harmony.buildInstallCommand(
+                target: resolvedDevice,
+                hapPath: cleanAppPath,
+                host: effectiveHost
+            )
+        case .macos:
+            let vmName = resolvedDevice ?? runnerRegistry.profile(for: .macos).vmName ?? MacOSLiveAdapter.defaultVMName
+            guard effectiveHost == nil else {
+                let local = RuntimeCommandSpec(executable: "/usr/bin/open", arguments: [cleanAppPath])
+                let wrapped = try SSHCommandBuilder.wrap(local, host: effectiveHost, port: port, proxyJump: proxyJump)
+                try commandExecutor.executeChecked(wrapped)
+                return LiveActionReceipt(
+                    ok: true,
+                    platform: .macos,
+                    sessionId: currentActive?.sessionId,
+                    action: "install",
+                    detail: "Opened '\(cleanAppPath)' on remote macOS host '\(effectiveHost!)'.",
+                    commands: [wrapped.displayString]
+                )
+            }
+            let mbRoot = LocalVMManager.defaultVMRootDirectory.appendingPathComponent("mailboxes/\(vmName)", isDirectory: true)
+            let mb = try VirtioFSMailbox(rootDirectory: mbRoot)
+            let reqURL = try mb.enqueueRequest(MailboxRequest(
+                action: "install",
+                payload: ["appPath": cleanAppPath]
+            ))
+            return LiveActionReceipt(
+                ok: true,
+                platform: .macos,
+                sessionId: currentActive?.sessionId,
+                action: "install",
+                detail: "Enqueued app install '\(cleanAppPath)' for isolated macOS VM '\(vmName)' via VirtioFS mailbox.",
+                commands: [],
+                artifactPath: reqURL.path
+            )
+        case .linux:
+            let vmName = resolvedDevice ?? runnerRegistry.profile(for: .linux).vmName ?? LinuxLiveAdapter.defaultInstanceName
+            let safeInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(vmName)
+            let guestDir = "/tmp/faber-install"
+            let cpSpec = try SSHCommandBuilder.wrap(
+                RuntimeCommandSpec(executable: "limactl", arguments: ["copy", cleanAppPath, "\(safeInstance):\(guestDir)/"]),
+                host: effectiveHost,
+                port: port,
+                proxyJump: proxyJump
+            )
+            let mkdirSpec = try SSHCommandBuilder.wrap(
+                RuntimeCommandSpec(executable: "limactl", arguments: ["shell", safeInstance, "--", "mkdir", "-p", guestDir]),
+                host: effectiveHost,
+                port: port,
+                proxyJump: proxyJump
+            )
+            try commandExecutor.executeChecked(mkdirSpec)
+            try commandExecutor.executeChecked(cpSpec)
+            return LiveActionReceipt(
+                ok: true,
+                platform: .linux,
+                sessionId: currentActive?.sessionId,
+                action: "install",
+                detail: "Staged '\(cleanAppPath)' inside Linux VM '\(safeInstance):\(guestDir)/'.",
+                commands: [mkdirSpec.displayString, cpSpec.displayString]
+            )
+        case .windows, .web:
+            throw LiveRuntimeError.invalidInput(
+                "App install via 'live install' targets native app bundles (.app, .apk, .hap, Linux binary); use 'live start' / 'live route' for \(platform.rawValue)."
+            )
+        }
+
+        try commandExecutor.executeChecked(installSpec)
+        return LiveActionReceipt(
+            ok: true,
+            platform: platform,
+            sessionId: currentActive?.sessionId,
+            action: "install",
+            detail: "Installed '\(cleanAppPath)' onto \(platform.rawValue) target.",
+            commands: [installSpec.displayString]
+        )
+    }
+
     /// Inspects configured fleet runner profiles (`~/.config/faber/runners.json`) against
-    /// live adapter availability without probing disabled SSH runners.
-    public func inspectRunners(probeAvailability: Bool = true) -> LiveRunnersReport {
-        var entries: [RunnerInspectionEntry] = []
-        for platform in LivePlatform.allCases {
+    /// live adapter availability in parallel without probing disabled SSH runners.
+    public func inspectRunners(probeAvailability: Bool = true, platforms: [LivePlatform] = LivePlatform.allCases) -> LiveRunnersReport {
+        let ordered = platforms.isEmpty ? LivePlatform.allCases : platforms
+        let results = LockedPlatformResults<RunnerInspectionEntry>()
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "com.lixiaolai.faber.runners.probe", attributes: .concurrent)
+
+        for platform in ordered {
             let profile = runnerRegistry.profile(for: platform)
             let explicitlyConfigured = runnerRegistry.configuredPlatforms.contains(platform)
             let configured = explicitlyConfigured || (profile.transport != .ssh && profile.enabled)
             let effectiveSSHHost: String? = (profile.enabled && profile.transport == .ssh) ? profile.host : nil
             let hostDisplay = effectiveSSHHost ?? "local"
 
-            let available: Bool
-            let implemented: Bool
             if probeAvailability && profile.enabled && (profile.transport != .ssh || effectiveSSHHost != nil),
-               let cap = adapters[platform]?.probe(host: effectiveSSHHost) {
-                available = cap.available
-                implemented = cap.implemented
+               let adapter = adapters[platform] {
+                group.enter()
+                queue.async {
+                    let cap = adapter.probe(host: effectiveSSHHost)
+                    let entry = RunnerInspectionEntry(
+                        platform: platform,
+                        transport: profile.transport,
+                        host: hostDisplay,
+                        vmName: profile.vmName,
+                        device: profile.device,
+                        enabled: profile.enabled,
+                        configured: configured,
+                        available: cap.available,
+                        implemented: cap.implemented,
+                        notes: cap.notes ?? profile.notes
+                    )
+                    results.set(platform, entry)
+                    group.leave()
+                }
             } else {
-                available = false
-                implemented = adapters[platform] != nil
+                results.set(platform, RunnerInspectionEntry(
+                    platform: platform,
+                    transport: profile.transport,
+                    host: hostDisplay,
+                    vmName: profile.vmName,
+                    device: profile.device,
+                    enabled: profile.enabled,
+                    configured: configured,
+                    available: false,
+                    implemented: adapters[platform] != nil,
+                    notes: profile.notes
+                ))
             }
-
-            entries.append(RunnerInspectionEntry(
-                platform: platform,
-                transport: profile.transport,
-                host: hostDisplay,
-                vmName: profile.vmName,
-                device: profile.device,
-                enabled: profile.enabled,
-                configured: configured,
-                available: available,
-                implemented: implemented,
-                notes: profile.notes
-            ))
         }
+        group.wait()
 
+        let entries = results.orderedValues(for: ordered)
         return LiveRunnersReport(
             configPath: runnerRegistry.configURL.path,
             configExists: runnerRegistry.configExists,
             source: runnerRegistry.source,
             runners: entries
         )
+    }
+
+    public func initRunnersConfig(force: Bool = false) throws -> LiveRunnersReport {
+        let updatedRegistry = try RunnerProfileRegistry.initDefaultConfig(
+            at: runnerRegistry.configURL,
+            force: force
+        )
+        return LiveSessionManager(
+            executor: self.executor,
+            sessionsFileURL: sessionsFileURL,
+            customAdapters: adapters,
+            runnerRegistry: updatedRegistry,
+            liveWallStateURL: liveWallStateStore.fileURL
+        ).inspectRunners(probeAvailability: false)
+    }
+
+    public func setRunnerProfile(
+        platform: LivePlatform,
+        transport: RunnerTransport? = nil,
+        host: String? = nil,
+        vmName: String? = nil,
+        device: String? = nil,
+        enabled: Bool? = nil,
+        notes: String? = nil
+    ) throws -> LiveRunnersReport {
+        let updatedRegistry = try RunnerProfileRegistry.setProfile(
+            platform: platform,
+            transport: transport,
+            host: host,
+            vmName: vmName,
+            device: device,
+            enabled: enabled,
+            notes: notes,
+            at: runnerRegistry.configURL
+        )
+        return LiveSessionManager(
+            executor: self.executor,
+            sessionsFileURL: sessionsFileURL,
+            customAdapters: adapters,
+            runnerRegistry: updatedRegistry,
+            liveWallStateURL: liveWallStateStore.fileURL
+        ).inspectRunners(probeAvailability: false)
     }
 
     // MARK: - Session Lifecycle & Workspace Sync

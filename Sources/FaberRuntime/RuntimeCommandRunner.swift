@@ -293,6 +293,25 @@ public enum RuntimeInputSanitizer {
         return text
     }
 
+    /// Validates a local/remote app artifact path (.app/.apk/.hap/binary), blocking empty values, NULs, path traversal (`..`), and leading-dash option injection.
+    public static func validateArtifactPath(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw LiveRuntimeError.invalidInput("Artifact path cannot be empty.")
+        }
+        guard !trimmed.hasPrefix("-") else {
+            throw LiveRuntimeError.invalidInput("Invalid artifact path '\(trimmed)': must not start with '-'.")
+        }
+        guard !trimmed.unicodeScalars.contains(where: { $0.value == 0 || $0.value == 10 || $0.value == 13 }) else {
+            throw LiveRuntimeError.invalidInput("Invalid artifact path '\(trimmed)': control characters are forbidden.")
+        }
+        let segments = trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        guard !segments.contains("..") else {
+            throw LiveRuntimeError.invalidInput("Invalid artifact path '\(trimmed)': '..' traversal segments are forbidden.")
+        }
+        return trimmed
+    }
+
     /// Escapes text for `adb shell input text <escaped>`.
     public static func escapeForADBInputText(_ text: String) -> String {
         var out = ""

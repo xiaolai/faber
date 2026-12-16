@@ -720,7 +720,8 @@ public struct FaberUIDocument: Codable, Hashable, Sendable {
         archetype: UIArchetype,
         targets: [PlatformID]? = nil,
         appName: String = "Atelier",
-        bundleId: String = "com.faber.spike.atelier"
+        bundleId: String = "com.faber.spike.atelier",
+        foldablePolicy: FoldablePosturePolicy = FoldablePosturePolicy()
     ) throws -> FaberUIDocument {
         let resolvedTargets: [PlatformID]
         if let targets {
@@ -835,7 +836,7 @@ public struct FaberUIDocument: Codable, Hashable, Sendable {
             actions: actions,
             states: CalmUIState.allCases,
             fixtures: fixtures,
-            foldablePolicy: FoldablePosturePolicy(),
+            foldablePolicy: foldablePolicy,
             tokensRef: "tokens.json"
         )
     }

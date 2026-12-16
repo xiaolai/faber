@@ -177,6 +177,7 @@ struct WorkbenchTests {
         #expect(geo001?.status == .skipped)
     }
 
+    #if !FABER_APP_STORE
     @Test("WorkbenchViewModel runs GateBridge off MainActor and wires AuditRunnerBridge into AuditMatrixView state")
     @MainActor
     func workbenchOffMainActorGateAndAuditRunnerBridgeWiring() async throws {
@@ -258,4 +259,5 @@ struct WorkbenchTests {
         #expect(webAuditRecord?.targetPlatform == .web)
         #expect(webAuditRecord?.passed == true)
     }
+    #endif
 }
