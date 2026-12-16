@@ -222,4 +222,169 @@ struct FaberV3CLIIntegrationTests {
         #expect(savedState.selectedRouteId == "home")
         #expect(savedState.activePlatforms == [.web, .windows])
     }
+
+    @Test("faber live state and live errors inspect legacy/current error state locally and embed liveErrors in live status --json")
+    func liveStateAndErrorsCLI() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-errors-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let sessionsPath = tmp.appendingPathComponent("sessions.json").path
+        let wallStatePath = tmp.appendingPathComponent("live-wall-state.json").path
+        let env = [
+            "FABER_LIVE_SESSIONS_PATH": sessionsPath,
+            "FABER_LIVE_WALL_STATE_PATH": wallStatePath,
+        ]
+
+        // 1. Missing state file still succeeds cleanly with empty error report.
+        let emptyStateRes = try runCLI(["live", "state", "--json"], extraEnvironment: env)
+        #expect(emptyStateRes.exitCode == 0, "stderr: \(emptyStateRes.stderr)")
+        let emptyStateReport = try JSONDecoder().decode(LiveWallStateReport.self, from: Data(emptyStateRes.stdout.utf8))
+        #expect(emptyStateReport.ok == true)
+        #expect(emptyStateReport.exists == false)
+        #expect(emptyStateReport.activeErrorCount == 0)
+
+        let emptyErrorsRes = try runCLI(["live", "errors", "--json"], extraEnvironment: env)
+        #expect(emptyErrorsRes.exitCode == 0, "stderr: \(emptyErrorsRes.stderr)")
+        let emptyErrorsReport = try JSONDecoder().decode(LiveWallErrorsReport.self, from: Data(emptyErrorsRes.stdout.utf8))
+        #expect(emptyErrorsReport.ok == true)
+        #expect(emptyErrorsReport.activeErrorCount == 0)
+        #expect(emptyErrorsReport.platformErrors.isEmpty)
+
+        // 2. Write a legacy-schema live-wall-state.json (without lastBannerError / errorHistory keys) matching real failure shape.
+        let legacyJSON: [String: Any] = [
+            "schemaVersion": "1.0",
+            "updatedAt": "2026-12-16T08:41:45Z",
+            "repoPath": tmp.path,
+            "selectedRouteId": "auth",
+            "activePlatforms": ["linux", "macos", "web"],
+            "lastErrorMessage": "[linux] sh: 1: exec: grim: not found",
+            "capturedFrames": [
+                "linux": [
+                    "platform": "linux",
+                    "path": "",
+                    "routeId": "auth",
+                    "bytes": 0,
+                    "capturedAt": "2026-12-16T08:41:45Z",
+                    "source": "studio",
+                    "error": "sh: 1: exec: grim: not found",
+                ],
+                "macos": [
+                    "platform": "macos",
+                    "path": "/tmp/mac.png",
+                    "routeId": "auth",
+                    "bytes": 1024,
+                    "capturedAt": "2026-12-16T08:41:46Z",
+                    "source": "cli",
+                ],
+            ],
+        ]
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyJSON, options: [.prettyPrinted, .sortedKeys])
+        try legacyData.write(to: URL(fileURLWithPath: wallStatePath))
+
+        let stateRes = try runCLI(["live", "state", "--json"], extraEnvironment: env)
+        #expect(stateRes.exitCode == 0, "stderr: \(stateRes.stderr)")
+        let stateReport = try JSONDecoder().decode(LiveWallStateReport.self, from: Data(stateRes.stdout.utf8))
+        #expect(stateReport.exists == true)
+        #expect(stateReport.activeErrorCount == 1)
+        #expect(stateReport.state.frame(for: .linux)?.error == "sh: 1: exec: grim: not found")
+
+        let errorsRes = try runCLI(["live", "errors", "--json"], extraEnvironment: env)
+        #expect(errorsRes.exitCode == 0, "stderr: \(errorsRes.stderr)")
+        let errorsReport = try JSONDecoder().decode(LiveWallErrorsReport.self, from: Data(errorsRes.stdout.utf8))
+        #expect(errorsReport.ok == false)
+        #expect(errorsReport.activeErrorCount == 1)
+        #expect(errorsReport.platformErrors.count == 1)
+        #expect(errorsReport.platformErrors.first?.platform == .linux)
+
+        // 3. `faber live status --json` must embed `liveErrors` from live-wall-state.json.
+        let statusRes = try runCLI(["live", "status", "--json"], extraEnvironment: env)
+        #expect(statusRes.exitCode == 0, "stderr: \(statusRes.stderr)")
+        let statusReport = try JSONDecoder().decode(LiveStatusReport.self, from: Data(statusRes.stdout.utf8))
+        #expect(statusReport.liveErrors.ok == false)
+        #expect(statusReport.liveErrors.activeErrorCount == 1)
+        #expect(statusReport.liveErrors.platformErrors.first?.platform == .linux)
+
+        // 4. `faber live errors --platform linux --clear --json` clears active linux error cleanly.
+        let clearRes = try runCLI(["live", "errors", "--platform", "linux", "--clear", "--json"], extraEnvironment: env)
+        #expect(clearRes.exitCode == 0, "stderr: \(clearRes.stderr)")
+        let clearedReport = try JSONDecoder().decode(LiveWallErrorsReport.self, from: Data(clearRes.stdout.utf8))
+        #expect(clearedReport.ok == true)
+        #expect(clearedReport.cleared == true)
+        #expect(clearedReport.activeErrorCount == 0)
+        #expect(clearedReport.platformErrors.isEmpty)
+    }
+
+    @Test("LiveWallStateStore caps errorHistory at 20 entries, preserves lastBannerError, supports filtering/limiting, and clears matching platform errors on success")
+    func boundedErrorHistoryAndCLIOptions() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-history-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let sessionsPath = tmp.appendingPathComponent("sessions.json").path
+        let wallStatePath = tmp.appendingPathComponent("live-wall-state.json").path
+        let env = [
+            "FABER_LIVE_SESSIONS_PATH": sessionsPath,
+            "FABER_LIVE_WALL_STATE_PATH": wallStatePath,
+        ]
+        let store = LiveWallStateStore(fileURL: URL(fileURLWithPath: wallStatePath))
+
+        for i in 1...25 {
+            let platform: LivePlatform? = switch i % 3 {
+            case 0: .linux
+            case 1: .macos
+            default: nil
+            }
+            try store.update { state in
+                state.recordError(
+                    platform: platform,
+                    source: i.isMultiple(of: 2) ? "studio" : "cli",
+                    action: platform == nil ? "open-repo" : "capture",
+                    message: "err-\(i)",
+                    updateFrameError: platform != nil
+                )
+            }
+        }
+
+        let fullErrorsRes = try runCLI(["live", "errors", "--json"], extraEnvironment: env)
+        #expect(fullErrorsRes.exitCode == 0, "stderr: \(fullErrorsRes.stderr)")
+        let fullErrors = try JSONDecoder().decode(LiveWallErrorsReport.self, from: Data(fullErrorsRes.stdout.utf8))
+        #expect(fullErrors.ok == false)
+        #expect(fullErrors.errorHistory.count == 20)
+        #expect(fullErrors.errorHistory.first?.message == "err-25")
+        #expect(fullErrors.errorHistory.last?.message == "err-6")
+        #expect(fullErrors.lastBannerError?.message == "err-25")
+        #expect(fullErrors.platformErrors.map(\.platform).sorted(by: { $0.rawValue < $1.rawValue }) == [.linux, .macos])
+
+        let limitedRes = try runCLI(["live", "errors", "--platform", "linux", "--limit", "3", "--json"], extraEnvironment: env)
+        #expect(limitedRes.exitCode == 0, "stderr: \(limitedRes.stderr)")
+        let limited = try JSONDecoder().decode(LiveWallErrorsReport.self, from: Data(limitedRes.stdout.utf8))
+        #expect(limited.platformErrors.map(\.platform) == [.linux])
+        #expect(limited.errorHistory.count == 3)
+        #expect(limited.errorHistory.allSatisfy { $0.platform == .linux })
+
+        // Clearing linux via a successful capture clears linux frame & linux banner error while keeping macos error intact.
+        try store.update { state in
+            state.recordCapturedFrame(
+                LiveWallCapturedFrame(
+                    platform: .linux,
+                    path: "/tmp/linux-ok.png",
+                    bytes: 4096,
+                    source: "cli",
+                    error: nil
+                ),
+                actionMessage: "Captured linux frame"
+            )
+        }
+        let afterLinuxOKRes = try runCLI(["live", "errors", "--json"], extraEnvironment: env)
+        #expect(afterLinuxOKRes.exitCode == 0)
+        let afterLinuxOK = try JSONDecoder().decode(LiveWallErrorsReport.self, from: Data(afterLinuxOKRes.stdout.utf8))
+        #expect(afterLinuxOK.platformErrors.map(\.platform) == [.macos])
+
+        // Invalid --limit fails with usage error (exit 2).
+        let badLimitRes = try runCLI(["live", "errors", "--limit", "999"], extraEnvironment: env)
+        #expect(badLimitRes.exitCode == 2)
+    }
 }

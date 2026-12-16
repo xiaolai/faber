@@ -3,51 +3,62 @@ import FaberTokens
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum FaberSplitPane: Sendable {
+    case sidebar
+    case stage
+    case inspector
+}
+
+struct TokenSmithSidebarView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { TokenSmithView(workbench: workbench, pane: .sidebar) }
+}
+
+struct TokenSmithStageView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { TokenSmithView(workbench: workbench, pane: .stage) }
+}
+
+struct TokenSmithInspectorView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { TokenSmithView(workbench: workbench, pane: .inspector) }
+}
+
 /// Token Smith 3-column workbench mode:
 /// Left: W3C DTCG 2025.10 token tree
 /// Center: Live native SwiftUI specimen sheet rendered from `FaberTokens` + emitted DS preview
 /// Right: Dual WCAG 2.2 AA + APCA `Lc` contrast & CJK+Latin typography audit + Export DS action
 struct TokenSmithView: View {
     @Bindable var workbench: WorkbenchViewModel
+    var pane: FaberSplitPane?
     @State private var isChoosingExportFolder = false
 
+    @ViewBuilder
     var body: some View {
-        HStack(spacing: 0) {
+        switch pane {
+        case .sidebar:
             tokenTreeSidebar
-                .frame(width: WorkbenchMetrics.sidebarWidth)
-                .frame(maxHeight: .infinity)
-                .clipped()
-
-            columnSeparator
-
+        case .stage:
             specimenCenterStage
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-
-            columnSeparator
-
+        case .inspector:
             auditInspector
-                .frame(width: WorkbenchMetrics.inspectorWidth)
-                .frame(maxHeight: .infinity)
-        }
-        .background(Color(nsColor: .textBackgroundColor))
-        .ignoresSafeArea(.container, edges: .top)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .scrollEdgeEffectStyle(.none, for: .top)
-        .fileImporter(
-            isPresented: $isChoosingExportFolder,
-            allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let folder = urls.first {
-                let accessed = folder.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed {
-                        folder.stopAccessingSecurityScopedResource()
+                .fileImporter(
+                    isPresented: $isChoosingExportFolder,
+                    allowedContentTypes: [.folder],
+                    allowsMultipleSelection: false
+                ) { result in
+                    if case .success(let urls) = result, let folder = urls.first {
+                        let accessed = folder.startAccessingSecurityScopedResource()
+                        defer {
+                            if accessed {
+                                folder.stopAccessingSecurityScopedResource()
+                            }
+                        }
+                        workbench.exportDesignSystem(to: folder)
                     }
                 }
-                workbench.exportDesignSystem(to: folder)
-            }
+        case .none:
+            tokenTreeSidebar
         }
     }
 
@@ -104,13 +115,12 @@ struct TokenSmithView: View {
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .padding(.top, WorkbenchMetrics.topClearance)
+            .padding(.top, WorkbenchMetrics.spaceLG)
             .padding(.horizontal, WorkbenchMetrics.spaceLG)
             .padding(.bottom, WorkbenchMetrics.spaceLG)
         }
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     // MARK: - Center Column: Live Specimen Sheet & Generated DS
@@ -145,12 +155,12 @@ struct TokenSmithView: View {
                 emittedArtifactPreview
             }
             .frame(maxWidth: WorkbenchMetrics.specimenMaxWidth, alignment: .leading)
-            .padding(.top, WorkbenchMetrics.topClearance)
+            .padding(.top, WorkbenchMetrics.spaceLG)
             .padding(.horizontal, WorkbenchMetrics.spaceXXL)
             .padding(.bottom, WorkbenchMetrics.spaceXXL)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -299,17 +309,16 @@ struct TokenSmithView: View {
                     typographyCraftSection
                     provenanceSection
                 }
-                .padding(.top, WorkbenchMetrics.inspectorTopPadding)
+                .padding(.top, WorkbenchMetrics.spaceLG)
                 .padding(.horizontal, WorkbenchMetrics.spaceLG)
                 .padding(.bottom, WorkbenchMetrics.spaceLG)
             }
             .controlSize(.small)
-            .scrollEdgeEffectStyle(.none, for: .top)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectStyle(.none, for: .bottom)
 
             exportFooter
         }
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     private var contrastSummarySection: some View {
@@ -481,12 +490,5 @@ struct TokenSmithView: View {
     private func resolvedColor(_ path: String, fallback: Color) -> Color {
         guard let c = workbench.resolvedTokenSet.color(at: path) else { return fallback }
         return WorkbenchViewModel.swiftUIColor(from: c)
-    }
-
-    private var columnSeparator: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(WorkbenchMetrics.columnSeparatorOpacity))
-            .frame(width: 1)
-            .ignoresSafeArea(.container, edges: .top)
     }
 }

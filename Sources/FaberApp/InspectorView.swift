@@ -17,7 +17,7 @@ struct InspectorView: View {
                     trayInspectorSection
                     craftAuditSection
                 }
-                .padding(.top, StudioMetrics.trafficLightClearance)
+                .padding(.top, StudioMetrics.inspectorTopPadding)
                 .padding(.horizontal, StudioMetrics.spaceLG)
                 .padding(.bottom, StudioMetrics.inspectorScrollBottomPadding)
             }
@@ -27,7 +27,6 @@ struct InspectorView: View {
 
             exportFooter
         }
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     // MARK: - Section Header

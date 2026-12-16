@@ -9,17 +9,20 @@ public struct LiveStatusReport: Codable, Equatable, Hashable, Sendable {
     public let timestamp: String
     public let activeSessions: [LiveSession]
     public let capabilities: [LiveCapabilityStatus]
+    public let liveErrors: LiveWallErrorsReport
 
     public init(
         host: String,
         timestamp: String = ISO8601DateFormatter().string(from: Date()),
         activeSessions: [LiveSession],
-        capabilities: [LiveCapabilityStatus]
+        capabilities: [LiveCapabilityStatus],
+        liveErrors: LiveWallErrorsReport = LiveWallErrorsReport.empty()
     ) {
         self.host = host
         self.timestamp = timestamp
         self.activeSessions = activeSessions
         self.capabilities = capabilities
+        self.liveErrors = liveErrors
     }
 }
 
@@ -295,11 +298,27 @@ public final class LiveSessionManager: @unchecked Sendable {
             return adapters[platform]?.probe(host: platformHost)
         }
         let sessions = loadSessions()
+        let liveErrors = (try? liveWallStateStore.errorsReport()) ?? LiveWallErrorsReport.empty(stateFilePath: liveWallStateStore.fileURL.path)
         return LiveStatusReport(
             host: normalizedHost ?? "local",
             activeSessions: sessions,
-            capabilities: capabilities
+            capabilities: capabilities,
+            liveErrors: liveErrors
         )
+    }
+
+    /// Reads the local Live Wall state file directly without probing remotes.
+    public func wallStateReport() -> LiveWallStateReport {
+        liveWallStateStore.stateReport()
+    }
+
+    /// Reads or clears persisted Live Wall errors directly from local disk without probing remotes.
+    public func wallErrorsReport(
+        platform: LivePlatform? = nil,
+        limit: Int = LiveWallState.maxErrorHistoryCount,
+        clear: Bool = false
+    ) throws -> LiveWallErrorsReport {
+        try liveWallStateStore.errorsReport(platform: platform, limit: limit, clear: clear)
     }
 
     /// Inspects configured fleet runner profiles (`~/.config/faber/runners.json`) against
@@ -358,7 +377,8 @@ public final class LiveSessionManager: @unchecked Sendable {
         fixture: String? = nil,
         posture: DevicePosture? = nil,
         host: String? = nil,
-        platforms: [LivePlatform]? = nil
+        platforms: [LivePlatform]? = nil,
+        source: String = "cli"
     ) throws -> LiveOpenWorkspaceReceipt {
         let manifestURL: URL
         let resolvedRepoURL: URL
@@ -370,65 +390,82 @@ public final class LiveSessionManager: @unchecked Sendable {
             manifestURL = RouteManifest.manifestURL(inRepo: resolvedRepoURL)
         }
 
-        let manifest = try RouteManifest.load(from: manifestURL)
-        let resolvedRoute: RouteDefinition? = try {
-            if let routeId = normalizedOptional(routeId) {
-                guard let match = manifest.route(id: routeId) else {
-                    throw LiveRuntimeError.routeNotFound(routeId)
+        do {
+            let manifest = try RouteManifest.load(from: manifestURL)
+            let resolvedRoute: RouteDefinition? = try {
+                if let routeId = normalizedOptional(routeId) {
+                    guard let match = manifest.route(id: routeId) else {
+                        throw LiveRuntimeError.routeNotFound(routeId)
+                    }
+                    return match
                 }
-                return match
-            }
-            return manifest.routes.first
-        }()
-        let resolvedBaseURL = RouteManifest.normalizedWebBaseURL(webBaseURL)
-            ?? manifest.effectiveDefaultWebBaseURL
-        let resolvedBundleId = try normalizedBundleId(bundleId)
-            ?? manifest.effectiveDefaultMacOSBundleID
-        let resolvedHostValue = try normalizedExplicitHost(host)
+                return manifest.routes.first
+            }()
+            let resolvedBaseURL = RouteManifest.normalizedWebBaseURL(webBaseURL)
+                ?? manifest.effectiveDefaultWebBaseURL
+            let resolvedBundleId = try normalizedBundleId(bundleId)
+                ?? manifest.effectiveDefaultMacOSBundleID
+            let resolvedHostValue = try normalizedExplicitHost(host)
 
-        let existing = liveWallStateStore.loadIfExists()
-        let isSameRepo = existing?.repoPath == resolvedRepoURL.path
+            let existing = liveWallStateStore.loadIfExists()
+            let isSameRepo = existing?.repoPath == resolvedRepoURL.path
 
-        let finalBaseURL = resolvedBaseURL ?? (isSameRepo ? existing?.webBaseURL : nil)
-        let finalBundleId = resolvedBundleId ?? (isSameRepo ? existing?.targetBundleId : nil)
-        let finalPlatforms: [LivePlatform] = {
-            if let platforms, !platforms.isEmpty {
-                return platforms
-            }
-            let routePlatforms = resolvedRoute?.platforms ?? manifest.routes.flatMap(\.platforms)
-            var deduped: [LivePlatform] = []
-            for p in routePlatforms where !deduped.contains(p) {
-                deduped.append(p)
-            }
-            return deduped.isEmpty ? LivePlatform.allCases : deduped
-        }()
+            let finalBaseURL = resolvedBaseURL ?? (isSameRepo ? existing?.webBaseURL : nil)
+            let finalBundleId = resolvedBundleId ?? (isSameRepo ? existing?.targetBundleId : nil)
+            let finalPlatforms: [LivePlatform] = {
+                if let platforms, !platforms.isEmpty {
+                    return platforms
+                }
+                let routePlatforms = resolvedRoute?.platforms ?? manifest.routes.flatMap(\.platforms)
+                var deduped: [LivePlatform] = []
+                for p in routePlatforms where !deduped.contains(p) {
+                    deduped.append(p)
+                }
+                return deduped.isEmpty ? LivePlatform.allCases : deduped
+            }()
 
-        _ = try? liveWallStateStore.update { state in
-            state.repoPath = resolvedRepoURL.path
-            state.selectedRouteId = resolvedRoute?.id
-            state.selectedFlowId = manifest.flows.first?.id
-            if let theme { state.appearance = theme }
-            if let fixture = normalizedOptional(fixture) { state.fixture = fixture }
-            if let posture { state.posture = posture }
-            if let finalBaseURL { state.webBaseURL = finalBaseURL }
-            if let finalBundleId { state.targetBundleId = finalBundleId }
-            if let resolvedHostValue { state.remoteHost = resolvedHostValue == "local" ? "" : resolvedHostValue }
-            state.activePlatforms = finalPlatforms
-            state.lastErrorMessage = nil
-            state.lastActionMessage = "Opened workspace '\(manifest.app)' (\(manifest.routes.count) routes)"
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.repoPath = resolvedRepoURL.path
+                    state.selectedRouteId = resolvedRoute?.id
+                    state.selectedFlowId = manifest.flows.first?.id
+                    if let theme { state.appearance = theme }
+                    if let fixture = normalizedOptional(fixture) { state.fixture = fixture }
+                    if let posture { state.posture = posture }
+                    if let finalBaseURL { state.webBaseURL = finalBaseURL }
+                    if let finalBundleId { state.targetBundleId = finalBundleId }
+                    if let resolvedHostValue { state.remoteHost = resolvedHostValue == "local" ? "" : resolvedHostValue }
+                    state.activePlatforms = finalPlatforms
+                    state.clearBannerErrorIfMatching(platform: nil)
+                    state.lastActionMessage = "Opened workspace '\(manifest.app)' (\(manifest.routes.count) routes)"
+                }
+            }
+
+            return LiveOpenWorkspaceReceipt(
+                ok: true,
+                repoPath: resolvedRepoURL.path,
+                manifestPath: manifestURL.path,
+                app: manifest.app,
+                stateFilePath: liveWallStateStore.fileURL.path,
+                selectedRouteId: resolvedRoute?.id,
+                webBaseURL: finalBaseURL,
+                targetBundleId: finalBundleId,
+                platforms: finalPlatforms
+            )
+        } catch {
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.recordError(
+                        platform: nil,
+                        source: source,
+                        action: "open",
+                        message: error.localizedDescription,
+                        updateFrameError: false
+                    )
+                }
+            }
+            throw error
         }
-
-        return LiveOpenWorkspaceReceipt(
-            ok: true,
-            repoPath: resolvedRepoURL.path,
-            manifestPath: manifestURL.path,
-            app: manifest.app,
-            stateFilePath: liveWallStateStore.fileURL.path,
-            selectedRouteId: resolvedRoute?.id,
-            webBaseURL: finalBaseURL,
-            targetBundleId: finalBundleId,
-            platforms: finalPlatforms
-        )
     }
 
     public func start(
@@ -455,27 +492,43 @@ public final class LiveSessionManager: @unchecked Sendable {
             viewportHeight: options.viewportHeight,
             bundleId: effectiveBundleId
         )
-        let session = try adapter.start(options: effectiveOptions)
-        try mutateSessions { current in
-            current.filter { $0.platform != platform } + [session]
-        }
-        if source != "studio" {
-            _ = try? liveWallStateStore.update { state in
-                state.ensurePlatformVisible(platform)
-                if platform == .web, let effectiveBaseURL {
-                    state.webBaseURL = effectiveBaseURL
-                }
-                if platform == .macos, let effectiveBundleId {
-                    state.targetBundleId = effectiveBundleId
-                }
-                if let posture = options.posture {
-                    state.posture = posture
-                }
-                state.lastErrorMessage = nil
-                state.lastActionMessage = "Started \(platform.rawValue) session '\(session.sessionId)' on \(session.host)"
+        do {
+            let session = try adapter.start(options: effectiveOptions)
+            try mutateSessions { current in
+                current.filter { $0.platform != platform } + [session]
             }
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.ensurePlatformVisible(platform)
+                    if platform == .web, let effectiveBaseURL {
+                        state.webBaseURL = effectiveBaseURL
+                    }
+                    if platform == .macos, let effectiveBundleId {
+                        state.targetBundleId = effectiveBundleId
+                    }
+                    if let posture = options.posture {
+                        state.posture = posture
+                    }
+                    state.clearPlatformError(
+                        platform,
+                        actionMessage: "Started \(platform.rawValue) session '\(session.sessionId)' on \(session.host)"
+                    )
+                }
+            }
+            return session
+        } catch {
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.recordError(
+                        platform: platform,
+                        source: source,
+                        action: "start",
+                        message: error.localizedDescription
+                    )
+                }
+            }
+            throw error
         }
-        return session
     }
 
     public func stop(
@@ -494,17 +547,30 @@ public final class LiveSessionManager: @unchecked Sendable {
         let existingHost = normalizedOptional(existing?.host)
         let fallbackHost = explicitHost ?? (existingHost == "local" ? nil : existingHost)
         let resolvedHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: fallbackHost)
-        let receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
-        try? mutateSessions { current in
-            current.filter { $0.sessionId != resolvedSessionId }
-        }
-        if source != "studio" {
-            _ = try? liveWallStateStore.update { state in
-                state.lastActionMessage = receipt.detail
-                state.lastErrorMessage = nil
+        do {
+            let receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
+            try? mutateSessions { current in
+                current.filter { $0.sessionId != resolvedSessionId }
             }
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.clearPlatformError(platform, actionMessage: receipt.detail)
+                }
+            }
+            return receipt
+        } catch {
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.recordError(
+                        platform: platform,
+                        source: source,
+                        action: "stop",
+                        message: error.localizedDescription
+                    )
+                }
+            }
+            throw error
         }
-        return receipt
     }
 
     public func activeSession(for platform: LivePlatform) -> LiveSession? {
@@ -578,54 +644,70 @@ public final class LiveSessionManager: @unchecked Sendable {
             )
         }
 
-        let receipt = try adapter.navigate(
-            route: route,
-            deepLink: deepLink,
-            fixture: fixture,
-            theme: theme,
-            session: effectiveSessionForNav
-        )
-
-        updateExistingSession(
-            sessionId: session.sessionId,
-            platform: session.platform,
-            synthesizedFallback: session,
-            allowInsert: isNewlySynthesized
-        ) { current in
-            var mergedMeta = current.metadata
-            mergedMeta["routeId"] = route.id
-            mergedMeta["currentURL"] = deepLink
-            if let baseURL { mergedMeta["baseURL"] = baseURL }
-            if let theme { mergedMeta["theme"] = theme.rawValue }
-            if let fixture { mergedMeta["fixture"] = fixture }
-            return LiveSession(
-                sessionId: current.sessionId,
-                platform: current.platform,
-                device: current.device,
-                posture: current.posture,
-                host: current.host,
-                status: current.status,
-                startedAt: current.startedAt,
-                metadata: mergedMeta
+        do {
+            let receipt = try adapter.navigate(
+                route: route,
+                deepLink: deepLink,
+                fixture: fixture,
+                theme: theme,
+                session: effectiveSessionForNav
             )
-        }
 
-        if source != "studio" {
-            _ = try? liveWallStateStore.update { state in
-                state.ensurePlatformVisible(platform)
-                if let repo = normalizedOptional(repoPath) {
-                    state.repoPath = repo
-                }
-                state.selectedRouteId = route.id
-                if let theme { state.appearance = theme }
-                if let fixture = normalizedOptional(fixture) { state.fixture = fixture }
-                if let baseURL, platform == .web { state.webBaseURL = baseURL }
-                state.lastErrorMessage = nil
-                state.lastActionMessage = receipt.detail
+            updateExistingSession(
+                sessionId: session.sessionId,
+                platform: session.platform,
+                synthesizedFallback: session,
+                allowInsert: isNewlySynthesized
+            ) { current in
+                var mergedMeta = current.metadata
+                mergedMeta["routeId"] = route.id
+                mergedMeta["currentURL"] = deepLink
+                if let baseURL { mergedMeta["baseURL"] = baseURL }
+                if let theme { mergedMeta["theme"] = theme.rawValue }
+                if let fixture { mergedMeta["fixture"] = fixture }
+                return LiveSession(
+                    sessionId: current.sessionId,
+                    platform: current.platform,
+                    device: current.device,
+                    posture: current.posture,
+                    host: current.host,
+                    status: current.status,
+                    startedAt: current.startedAt,
+                    metadata: mergedMeta
+                )
             }
-        }
 
-        return receipt
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.ensurePlatformVisible(platform)
+                    if let repo = normalizedOptional(repoPath) {
+                        state.repoPath = repo
+                    }
+                    state.selectedRouteId = route.id
+                    if let theme { state.appearance = theme }
+                    if let fixture = normalizedOptional(fixture) { state.fixture = fixture }
+                    if let baseURL, platform == .web { state.webBaseURL = baseURL }
+                    state.clearPlatformError(platform, actionMessage: receipt.detail)
+                }
+            }
+
+            return receipt
+        } catch {
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.recordError(
+                        platform: platform,
+                        source: source,
+                        action: "navigate",
+                        message: error.localizedDescription,
+                        routeId: route.id,
+                        theme: theme,
+                        fixture: fixture
+                    )
+                }
+            }
+            throw error
+        }
     }
 
     public func input(
@@ -634,44 +716,68 @@ public final class LiveSessionManager: @unchecked Sendable {
         host: String? = nil,
         device: String? = nil,
         port: Int? = nil,
-        proxyJump: String? = nil
+        proxyJump: String? = nil,
+        source: String = "cli"
     ) throws -> LiveActionReceipt {
-        let adapter = try adapter(for: platform)
-        let (session, isNewlySynthesized) = try effectiveSession(
-            for: platform,
-            host: host,
-            device: device,
-            port: port,
-            proxyJump: proxyJump
-        )
-        let receipt = try adapter.input(action: action, session: session)
+        do {
+            let adapter = try adapter(for: platform)
+            let (session, isNewlySynthesized) = try effectiveSession(
+                for: platform,
+                host: host,
+                device: device,
+                port: port,
+                proxyJump: proxyJump
+            )
+            let receipt = try adapter.input(action: action, session: session)
 
-        if case .posture(let newPosture) = action {
-            let vp = newPosture.defaultViewport
-            updateExistingSession(
-                sessionId: session.sessionId,
-                platform: session.platform,
-                synthesizedFallback: session,
-                allowInsert: isNewlySynthesized
-            ) { current in
-                var mergedMeta = current.metadata
-                mergedMeta["posture"] = newPosture.rawValue
-                mergedMeta["viewportWidth"] = "\(vp.width)"
-                mergedMeta["viewportHeight"] = "\(vp.height)"
-                return LiveSession(
-                    sessionId: current.sessionId,
-                    platform: current.platform,
-                    device: current.device,
-                    posture: newPosture,
-                    host: current.host,
-                    status: current.status,
-                    startedAt: current.startedAt,
-                    metadata: mergedMeta
-                )
+            if case .posture(let newPosture) = action {
+                let vp = newPosture.defaultViewport
+                updateExistingSession(
+                    sessionId: session.sessionId,
+                    platform: session.platform,
+                    synthesizedFallback: session,
+                    allowInsert: isNewlySynthesized
+                ) { current in
+                    var mergedMeta = current.metadata
+                    mergedMeta["posture"] = newPosture.rawValue
+                    mergedMeta["viewportWidth"] = "\(vp.width)"
+                    mergedMeta["viewportHeight"] = "\(vp.height)"
+                    return LiveSession(
+                        sessionId: current.sessionId,
+                        platform: current.platform,
+                        device: current.device,
+                        posture: newPosture,
+                        host: current.host,
+                        status: current.status,
+                        startedAt: current.startedAt,
+                        metadata: mergedMeta
+                    )
+                }
             }
-        }
 
-        return receipt
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    if case .posture(let newPosture) = action {
+                        state.posture = newPosture
+                    }
+                    state.clearPlatformError(platform, actionMessage: receipt.detail)
+                }
+            }
+
+            return receipt
+        } catch {
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.recordError(
+                        platform: platform,
+                        source: source,
+                        action: action.actionName,
+                        message: error.localizedDescription
+                    )
+                }
+            }
+            throw error
+        }
     }
 
     /// Convenience wrapper forwarding an explicit pixel tap `(x, y)` to `platform`.
@@ -683,7 +789,8 @@ public final class LiveSessionManager: @unchecked Sendable {
         host: String? = nil,
         device: String? = nil,
         port: Int? = nil,
-        proxyJump: String? = nil
+        proxyJump: String? = nil,
+        source: String = "cli"
     ) throws -> LiveActionReceipt {
         try input(
             platform: platform,
@@ -691,7 +798,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             host: host,
             device: device,
             port: port,
-            proxyJump: proxyJump
+            proxyJump: proxyJump,
+            source: source
         )
     }
 
@@ -703,7 +811,8 @@ public final class LiveSessionManager: @unchecked Sendable {
         host: String? = nil,
         device: String? = nil,
         port: Int? = nil,
-        proxyJump: String? = nil
+        proxyJump: String? = nil,
+        source: String = "cli"
     ) throws -> LiveActionReceipt {
         try input(
             platform: platform,
@@ -711,7 +820,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             host: host,
             device: device,
             port: port,
-            proxyJump: proxyJump
+            proxyJump: proxyJump,
+            source: source
         )
     }
 
@@ -752,13 +862,16 @@ public final class LiveSessionManager: @unchecked Sendable {
         var captures: [LiveCaptureReceipt] = []
         var matrixCells: [StateMatrixCellReceipt] = []
         var errors: [String] = []
+        var platformFailureDetails: [(platform: LivePlatform, message: String)] = []
 
         for platform in platforms {
             let adapter: any LiveSurfaceAdapter
             do {
                 adapter = try self.adapter(for: platform)
             } catch {
-                errors.append("[\(platform.rawValue)] \(error.localizedDescription)")
+                let errText = error.localizedDescription
+                errors.append("[\(platform.rawValue)] \(errText)")
+                platformFailureDetails.append((platform, errText))
                 continue
             }
 
@@ -832,7 +945,9 @@ public final class LiveSessionManager: @unchecked Sendable {
                             note: normalizedReceipt.note
                         ))
                     } catch {
-                        errors.append("[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(error.localizedDescription)")
+                        let msg = "[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(error.localizedDescription)"
+                        errors.append(msg)
+                        platformFailureDetails.append((platform, error.localizedDescription))
                     }
                 }
             }
@@ -863,24 +978,28 @@ public final class LiveSessionManager: @unchecked Sendable {
                 if let fixture = normalizedOptional(fixture) { state.fixture = fixture }
                 if let cleanBundleId { state.targetBundleId = cleanBundleId }
                 for cap in captures where cap.ok && cap.bytes > 0 {
-                    state.ensurePlatformVisible(cap.platform)
                     if let rid = cap.routeId { state.selectedRouteId = rid }
-                    state.capturedFrames[cap.platform.rawValue] = LiveWallCapturedFrame(
-                        platform: cap.platform,
-                        path: cap.outputPath,
-                        routeId: cap.routeId,
-                        theme: cap.theme,
-                        fixture: cap.fixture,
-                        bytes: cap.bytes,
-                        source: source,
-                        error: nil
+                    state.recordCapturedFrame(
+                        LiveWallCapturedFrame(
+                            platform: cap.platform,
+                            path: cap.outputPath,
+                            routeId: cap.routeId,
+                            theme: cap.theme,
+                            fixture: cap.fixture,
+                            bytes: cap.bytes,
+                            source: source,
+                            error: nil
+                        ),
+                        actionMessage: "Captured \(captures.count) live matrix frame(s)"
                     )
                 }
-                if let firstErr = errors.first {
-                    state.lastErrorMessage = firstErr
-                } else if !captures.isEmpty {
-                    state.lastErrorMessage = nil
-                    state.lastActionMessage = "Captured \(captures.count) live matrix frame(s)"
+                for failure in platformFailureDetails {
+                    state.recordError(
+                        platform: failure.platform,
+                        source: source,
+                        action: "capture",
+                        message: failure.message
+                    )
                 }
             }
         }
@@ -1000,7 +1119,6 @@ public final class LiveSessionManager: @unchecked Sendable {
                     }
                 }
                 _ = try? liveWallStateStore.update { state in
-                    state.ensurePlatformVisible(platform)
                     if let repo = normalizedOptional(repoPath) { state.repoPath = repo }
                     if let theme { state.appearance = theme }
                     if platform == .web {
@@ -1016,37 +1134,34 @@ public final class LiveSessionManager: @unchecked Sendable {
                     if platform == .macos, let cleanBundleId {
                         state.targetBundleId = cleanBundleId
                     }
-                    state.capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
-                        platform: platform,
-                        path: receipt.outputPath,
-                        routeId: receipt.routeId ?? state.selectedRouteId,
-                        theme: receipt.theme ?? theme,
-                        fixture: receipt.fixture ?? state.fixture,
-                        bytes: receipt.bytes,
-                        source: source,
-                        error: nil
+                    state.recordCapturedFrame(
+                        LiveWallCapturedFrame(
+                            platform: platform,
+                            path: receipt.outputPath,
+                            routeId: receipt.routeId ?? state.selectedRouteId,
+                            theme: receipt.theme ?? theme,
+                            fixture: receipt.fixture ?? state.fixture,
+                            bytes: receipt.bytes,
+                            source: source,
+                            error: nil
+                        ),
+                        actionMessage: "Captured \(platform.rawValue) frame (\(receipt.bytes) bytes)"
                     )
-                    state.lastErrorMessage = nil
-                    state.lastActionMessage = "Captured \(platform.rawValue) frame (\(receipt.bytes) bytes)"
                 }
             }
             return receipt
         } catch {
             if source != "studio" {
                 _ = try? liveWallStateStore.update { state in
-                    state.ensurePlatformVisible(platform)
-                    let prevPath = state.capturedFrames[platform.rawValue]?.path ?? ""
-                    state.capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
+                    state.recordError(
                         platform: platform,
-                        path: prevPath,
+                        source: source,
+                        action: "snapshot",
+                        message: error.localizedDescription,
                         routeId: state.selectedRouteId,
                         theme: theme ?? state.appearance,
-                        fixture: state.fixture,
-                        bytes: 0,
-                        source: source,
-                        error: error.localizedDescription
+                        fixture: state.fixture
                     )
-                    state.lastErrorMessage = "[\(platform.rawValue)] \(error.localizedDescription)"
                 }
             }
             throw error
@@ -1222,23 +1337,32 @@ public final class LiveSessionManager: @unchecked Sendable {
                 state.ensurePlatformVisible(platform)
                 if let repo = normalizedOptional(repoPath) { state.repoPath = repo }
                 state.selectedFlowId = flow.id
-                if let lastShot = stepReceipts.compactMap(\.screenshotPath).last {
-                    state.capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
+                if let err = errors.first {
+                    state.recordError(
                         platform: platform,
-                        path: lastShot,
+                        source: source,
+                        action: "flow",
+                        message: err,
                         routeId: stepReceipts.last?.toRoute ?? state.selectedRouteId,
                         theme: theme ?? state.appearance,
-                        fixture: state.fixture,
-                        bytes: (try? FileManager.default.attributesOfItem(atPath: lastShot)[.size] as? NSNumber)?.intValue ?? 0,
-                        source: source,
-                        error: errors.first
+                        fixture: state.fixture
                     )
-                }
-                if let err = errors.first {
-                    state.lastErrorMessage = err
+                } else if let lastShot = stepReceipts.compactMap(\.screenshotPath).last {
+                    state.recordCapturedFrame(
+                        LiveWallCapturedFrame(
+                            platform: platform,
+                            path: lastShot,
+                            routeId: stepReceipts.last?.toRoute ?? state.selectedRouteId,
+                            theme: theme ?? state.appearance,
+                            fixture: state.fixture,
+                            bytes: (try? FileManager.default.attributesOfItem(atPath: lastShot)[.size] as? NSNumber)?.intValue ?? 0,
+                            source: source,
+                            error: nil
+                        ),
+                        actionMessage: "Flow '\(flow.id)' passed on \(platform.rawValue)"
+                    )
                 } else {
-                    state.lastErrorMessage = nil
-                    state.lastActionMessage = "Flow '\(flow.id)' passed on \(platform.rawValue)"
+                    state.clearPlatformError(platform, actionMessage: "Flow '\(flow.id)' passed on \(platform.rawValue)")
                 }
             }
         }

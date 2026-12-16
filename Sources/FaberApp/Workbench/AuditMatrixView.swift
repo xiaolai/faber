@@ -4,36 +4,41 @@ import FaberSpecRegistry
 import FaberUICompiler
 import SwiftUI
 
+struct AuditMatrixSidebarView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { AuditMatrixView(workbench: workbench, pane: .sidebar) }
+}
+
+struct AuditMatrixStageView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { AuditMatrixView(workbench: workbench, pane: .stage) }
+}
+
+struct AuditMatrixInspectorView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { AuditMatrixView(workbench: workbench, pane: .inspector) }
+}
+
 /// Audit Matrix 3-column workbench mode:
 /// Left: Immutable run history & target/cell selector
 /// Center: 8-cell contact sheet & live `GateBridge` run panel
 /// Right: Empirical scar-rule receipts (`PASS`/`FAIL`/`SKIPPED`) & `faber.lock.json` provenance SHA readout
 struct AuditMatrixView: View {
     @Bindable var workbench: WorkbenchViewModel
+    var pane: FaberSplitPane?
 
+    @ViewBuilder
     var body: some View {
-        HStack(spacing: 0) {
+        switch pane {
+        case .sidebar:
             runHistorySidebar
-                .frame(width: WorkbenchMetrics.sidebarWidth)
-                .frame(maxHeight: .infinity)
-                .clipped()
-
-            columnSeparator
-
+        case .stage:
             contactSheetStage
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-
-            columnSeparator
-
+        case .inspector:
             receiptsInspector
-                .frame(width: WorkbenchMetrics.inspectorWidth)
-                .frame(maxHeight: .infinity)
+        case .none:
+            runHistorySidebar
         }
-        .background(Color(nsColor: .textBackgroundColor))
-        .ignoresSafeArea(.container, edges: .top)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .scrollEdgeEffectStyle(.none, for: .top)
     }
 
     // MARK: - Left Column: Immutable Run History & Target Selector
@@ -98,13 +103,12 @@ struct AuditMatrixView: View {
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .padding(.top, WorkbenchMetrics.topClearance)
+            .padding(.top, WorkbenchMetrics.spaceLG)
             .padding(.horizontal, WorkbenchMetrics.spaceLG)
             .padding(.bottom, WorkbenchMetrics.spaceLG)
         }
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     // MARK: - Center Column: Live GateBridge Panel & 8-Cell Contact Sheet
@@ -115,11 +119,11 @@ struct AuditMatrixView: View {
                 gateRunPanel
                 contactSheetGrid
             }
-            .padding(.top, WorkbenchMetrics.topClearance)
+            .padding(.top, WorkbenchMetrics.spaceLG)
             .padding(.horizontal, WorkbenchMetrics.spaceXXL)
             .padding(.bottom, WorkbenchMetrics.spaceXXL)
         }
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -380,14 +384,13 @@ struct AuditMatrixView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.top, WorkbenchMetrics.inspectorTopPadding)
+            .padding(.top, WorkbenchMetrics.spaceLG)
             .padding(.horizontal, WorkbenchMetrics.spaceLG)
             .padding(.bottom, WorkbenchMetrics.spaceLG)
         }
         .controlSize(.small)
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     // MARK: - Helpers
@@ -436,12 +439,5 @@ struct AuditMatrixView: View {
                 color.opacity(WorkbenchMetrics.badgeFillOpacity),
                 in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS)
             )
-    }
-
-    private var columnSeparator: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(WorkbenchMetrics.columnSeparatorOpacity))
-            .frame(width: 1)
-            .ignoresSafeArea(.container, edges: .top)
     }
 }

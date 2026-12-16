@@ -229,6 +229,13 @@ final class LiveWallViewModel {
         loadRepositoryInternal(at: url, persistToSharedState: true, applyManifestDefaults: true)
     }
 
+    /// Records a repository file-importer failure both in-memory and in shared Live Wall state.
+    func recordRepositoryImportError(_ message: String) {
+        repoLoadError = message
+        lastSessionError = message
+        recordStudioError(platform: nil, action: "open-repo", message: message, updateFrameError: false)
+    }
+
     @discardableResult
     private func loadRepositoryInternal(
         at url: URL,
@@ -269,11 +276,15 @@ final class LiveWallViewModel {
             }
 
             if persistToSharedState {
-                persistStudioWallState(actionMessage: "Loaded repository '\(loaded.app)'")
+                persistStudioWallState(actionMessage: "Loaded repository '\(loaded.app)'", clearBannerError: true)
             }
             return true
         } catch {
-            self.repoLoadError = error.localizedDescription
+            let msg = error.localizedDescription
+            self.repoLoadError = msg
+            if persistToSharedState {
+                recordStudioError(platform: nil, action: "open-repo", message: msg, updateFrameError: false)
+            }
             return false
         }
     }
@@ -584,11 +595,19 @@ final class LiveWallViewModel {
             }
         }
 
-        if let err = state.lastErrorMessage, !err.isEmpty {
+        if let bannerErr = state.lastBannerError {
+            if let p = bannerErr.platform {
+                lastSessionError = "[\(p.shortTitle)] \(bannerErr.message)"
+            } else {
+                lastSessionError = bannerErr.message
+            }
+        } else if let err = state.lastErrorMessage, !err.isEmpty {
             lastSessionError = err
-        } else if let msg = state.lastActionMessage, !msg.isEmpty {
-            lastSessionFeedback = msg
+        } else {
             lastSessionError = nil
+            if let msg = state.lastActionMessage, !msg.isEmpty {
+                lastSessionFeedback = msg
+            }
         }
     }
 
@@ -625,7 +644,7 @@ final class LiveWallViewModel {
 
     private func persistStudioWallState(
         actionMessage: String? = nil,
-        errorMessage: String? = nil
+        clearBannerError: Bool = false
     ) {
         _ = try? sessionManager.liveWallStateStore.update { state in
             if let repoPath = repoURL?.standardizedFileURL.path {
@@ -642,10 +661,9 @@ final class LiveWallViewModel {
             state.activePlatforms = orderedSelectedPlatforms
             if let actionMessage {
                 state.lastActionMessage = actionMessage
-                state.lastErrorMessage = nil
             }
-            if let errorMessage {
-                state.lastErrorMessage = errorMessage
+            if clearBannerError {
+                state.clearBannerErrorIfMatching(platform: nil)
             }
         }
         lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
@@ -763,7 +781,7 @@ final class LiveWallViewModel {
             let msg = error.localizedDescription
             platformErrors[platform] = msg
             lastSessionError = "[\(platform.shortTitle)] \(msg)"
-            persistStudioWallState(errorMessage: "[\(platform.shortTitle)] \(msg)")
+            recordStudioError(platform: platform, action: "start", message: msg)
             return nil
         }
     }
@@ -792,12 +810,13 @@ final class LiveWallViewModel {
             attachedVirtualMachines.removeValue(forKey: platform)
             #endif
             lastSessionFeedback = receipt.detail
-            persistStudioWallState(actionMessage: receipt.detail)
+            clearStudioPlatformError(platform, actionMessage: receipt.detail)
             return receipt
         case .failure(let error):
             let msg = error.localizedDescription
             platformErrors[platform] = msg
             lastSessionError = "[\(platform.shortTitle)] \(msg)"
+            recordStudioError(platform: platform, action: "stop", message: msg)
             return nil
         }
     }
@@ -807,7 +826,9 @@ final class LiveWallViewModel {
     @discardableResult
     func navigate(to routeId: String? = nil, platform: LivePlatform) async -> LiveActionReceipt? {
         guard let targetRouteId = routeId ?? selectedRoute?.id, !targetRouteId.isEmpty else {
-            lastSessionError = "No route selected to navigate."
+            let msg = "No route selected to navigate."
+            lastSessionError = msg
+            recordStudioError(platform: platform, action: "navigate", message: msg, updateFrameError: false)
             return nil
         }
         let manager = self.sessionManager
@@ -862,6 +883,7 @@ final class LiveWallViewModel {
             let msg = error.localizedDescription
             platformErrors[platform] = msg
             lastSessionError = "[\(platform.shortTitle)] \(msg)"
+            recordStudioError(platform: platform, action: "navigate", message: msg)
             return nil
         }
     }
@@ -982,14 +1004,16 @@ final class LiveWallViewModel {
                         x: Int(x!.rounded()),
                         y: Int(y!.rounded()),
                         host: host,
-                        device: device
+                        device: device,
+                        source: "studio"
                     )
                 default:
                     return try manager.sendInput(
                         platform: platform,
                         action: action,
                         host: host,
-                        device: device
+                        device: device,
+                        source: "studio"
                     )
                 }
             }
@@ -1008,6 +1032,7 @@ final class LiveWallViewModel {
             let msg = error.localizedDescription
             platformErrors[platform] = msg
             lastSessionError = "[\(platform.shortTitle)] \(msg)"
+            recordStudioError(platform: platform, action: action.actionName, message: msg)
             return nil
         }
     }
@@ -1060,39 +1085,71 @@ final class LiveWallViewModel {
 
     private func recordStudioFrameSuccess(_ receipt: LiveCaptureReceipt, platform: LivePlatform) {
         _ = try? sessionManager.liveWallStateStore.update { state in
-            state.ensurePlatformVisible(platform)
-            state.capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
-                platform: platform,
-                path: receipt.outputPath,
-                routeId: selectedRoute?.id,
-                theme: appearance,
-                fixture: fixture.rawValue,
-                bytes: receipt.bytes,
-                source: "studio",
-                error: nil
+            if let repoPath = repoURL?.standardizedFileURL.path {
+                state.repoPath = repoPath
+            }
+            state.selectedRouteId = selectedRoute?.id
+            state.appearance = appearance
+            state.fixture = fixture.rawValue
+            state.recordCapturedFrame(
+                LiveWallCapturedFrame(
+                    platform: platform,
+                    path: receipt.outputPath,
+                    routeId: selectedRoute?.id,
+                    theme: appearance,
+                    fixture: fixture.rawValue,
+                    bytes: receipt.bytes,
+                    source: "studio",
+                    error: nil
+                ),
+                actionMessage: "Captured \(platform.shortTitle) frame (\(receipt.bytes) bytes)"
             )
-            state.lastErrorMessage = nil
-            state.lastActionMessage = "Captured \(platform.shortTitle) frame (\(receipt.bytes) bytes)"
         }
         lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
         lastSessionsModToken = sessionManager.sessionsModificationToken()
     }
 
     private func recordStudioFrameError(_ errorMessage: String, platform: LivePlatform) {
+        recordStudioError(platform: platform, action: "capture", message: errorMessage, updateFrameError: true)
+    }
+
+    private func clearStudioPlatformError(_ platform: LivePlatform, actionMessage: String? = nil) {
         _ = try? sessionManager.liveWallStateStore.update { state in
-            state.ensurePlatformVisible(platform)
-            let prevPath = state.capturedFrames[platform.rawValue]?.path ?? ""
-            state.capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
+            state.clearPlatformError(platform, actionMessage: actionMessage)
+        }
+        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
+        lastSessionsModToken = sessionManager.sessionsModificationToken()
+    }
+
+    private func recordStudioError(
+        platform: LivePlatform?,
+        action: String,
+        message: String,
+        updateFrameError: Bool = true
+    ) {
+        _ = try? sessionManager.liveWallStateStore.update { state in
+            if let repoPath = repoURL?.standardizedFileURL.path {
+                state.repoPath = repoPath
+            }
+            state.selectedRouteId = selectedRoute?.id
+            state.selectedFlowId = selectedFlowId
+            state.appearance = appearance
+            state.fixture = fixture.rawValue
+            state.posture = posture.devicePosture
+            state.webBaseURL = effectiveWebBaseURL
+            state.targetBundleId = effectiveBundleId
+            state.remoteHost = effectiveRemoteHost
+            state.activePlatforms = orderedSelectedPlatforms
+            state.recordError(
                 platform: platform,
-                path: prevPath,
+                source: "studio",
+                action: action,
+                message: message,
                 routeId: selectedRoute?.id,
                 theme: appearance,
                 fixture: fixture.rawValue,
-                bytes: 0,
-                source: "studio",
-                error: errorMessage
+                updateFrameError: updateFrameError
             )
-            state.lastErrorMessage = "[\(platform.shortTitle)] \(errorMessage)"
         }
         lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
         lastSessionsModToken = sessionManager.sessionsModificationToken()
@@ -1102,7 +1159,9 @@ final class LiveWallViewModel {
     @discardableResult
     func runFlow(flowId: String? = nil, platform: LivePlatform) async -> LiveFlowReport? {
         guard let targetFlowId = flowId ?? selectedFlowId, !targetFlowId.isEmpty else {
-            lastSessionError = "No flow selected to run."
+            let msg = "No flow selected to run."
+            lastSessionError = msg
+            recordStudioError(platform: platform, action: "flow", message: msg, updateFrameError: false)
             return nil
         }
         let manager = self.sessionManager
@@ -1150,18 +1209,19 @@ final class LiveWallViewModel {
             if report.ok {
                 platformErrors.removeValue(forKey: platform)
                 lastSessionFeedback = "Flow '\(report.flowId)' passed on \(platform.shortTitle) (\(report.steps.count) step(s))"
-                persistStudioWallState(actionMessage: lastSessionFeedback)
+                clearStudioPlatformError(platform, actionMessage: lastSessionFeedback)
             } else {
                 let err = report.errors.first ?? "Flow '\(report.flowId)' failed on \(platform.shortTitle)."
                 platformErrors[platform] = err
                 lastSessionError = err
-                persistStudioWallState(errorMessage: err)
+                recordStudioError(platform: platform, action: "flow", message: err)
             }
             return report
         case .failure(let error):
             let msg = error.localizedDescription
             platformErrors[platform] = msg
             lastSessionError = "[\(platform.shortTitle)] \(msg)"
+            recordStudioError(platform: platform, action: "flow", message: msg)
             return nil
         }
     }

@@ -3,51 +3,56 @@ import FaberUICompiler
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct ShellSmithSidebarView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { ShellSmithView(workbench: workbench, pane: .sidebar) }
+}
+
+struct ShellSmithStageView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { ShellSmithView(workbench: workbench, pane: .stage) }
+}
+
+struct ShellSmithInspectorView: View {
+    @Bindable var workbench: WorkbenchViewModel
+    var body: some View { ShellSmithView(workbench: workbench, pane: .inspector) }
+}
+
 /// Shell Smith 3-column workbench mode:
 /// Left: 4-archetype `faber.ui.json` IR tree & sparse fixture selector
 /// Center: Compiled spike viewer + optional macOS-only `PREVIEW ONLY — NOT CERTIFIED` live layout preview
 /// Right: Typed IR form with zero raw numeric fields + 7-platform target picker + `Export Spike` action
 struct ShellSmithView: View {
     @Bindable var workbench: WorkbenchViewModel
+    var pane: FaberSplitPane?
     @State private var isChoosingExportFolder = false
 
+    @ViewBuilder
     var body: some View {
-        HStack(spacing: 0) {
+        switch pane {
+        case .sidebar:
             irTreeSidebar
-                .frame(width: WorkbenchMetrics.sidebarWidth)
-                .frame(maxHeight: .infinity)
-                .clipped()
-
-            columnSeparator
-
+        case .stage:
             compiledSpikeStage
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-
-            columnSeparator
-
+        case .inspector:
             typedIRInspector
-                .frame(width: WorkbenchMetrics.inspectorWidth)
-                .frame(maxHeight: .infinity)
-        }
-        .background(Color(nsColor: .textBackgroundColor))
-        .ignoresSafeArea(.container, edges: .top)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .scrollEdgeEffectStyle(.none, for: .top)
-        .fileImporter(
-            isPresented: $isChoosingExportFolder,
-            allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let folder = urls.first {
-                let accessed = folder.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed {
-                        folder.stopAccessingSecurityScopedResource()
+                .fileImporter(
+                    isPresented: $isChoosingExportFolder,
+                    allowedContentTypes: [.folder],
+                    allowsMultipleSelection: false
+                ) { result in
+                    if case .success(let urls) = result, let folder = urls.first {
+                        let accessed = folder.startAccessingSecurityScopedResource()
+                        defer {
+                            if accessed {
+                                folder.stopAccessingSecurityScopedResource()
+                            }
+                        }
+                        workbench.exportCurrentSpike(to: folder)
                     }
                 }
-                workbench.exportCurrentSpike(to: folder)
-            }
+        case .none:
+            irTreeSidebar
         }
     }
 
@@ -61,13 +66,12 @@ struct ShellSmithView: View {
                 sparseFixturesSection
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .padding(.top, WorkbenchMetrics.topClearance)
+            .padding(.top, WorkbenchMetrics.spaceLG)
             .padding(.horizontal, WorkbenchMetrics.spaceLG)
             .padding(.bottom, WorkbenchMetrics.spaceLG)
         }
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     private var archetypeSection: some View {
@@ -201,11 +205,11 @@ struct ShellSmithView: View {
 
                 compiledOutputBody
             }
-            .padding(.top, WorkbenchMetrics.topClearance)
+            .padding(.top, WorkbenchMetrics.spaceLG)
             .padding(.horizontal, WorkbenchMetrics.spaceXXL)
             .padding(.bottom, WorkbenchMetrics.spaceXXL)
         }
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -365,17 +369,16 @@ struct ShellSmithView: View {
                     targetPlatformSection
                     foldablePolicySection
                 }
-                .padding(.top, WorkbenchMetrics.inspectorTopPadding)
+                .padding(.top, WorkbenchMetrics.spaceLG)
                 .padding(.horizontal, WorkbenchMetrics.spaceLG)
                 .padding(.bottom, WorkbenchMetrics.spaceLG)
             }
             .controlSize(.small)
-            .scrollEdgeEffectStyle(.none, for: .top)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectStyle(.none, for: .bottom)
 
             exportFooter
         }
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     private var appIdentitySection: some View {
@@ -508,12 +511,5 @@ struct ShellSmithView: View {
         case .settingsGrouped: "gearshape"
         case .utilityMenuBar: "menubar.rectangle"
         }
-    }
-
-    private var columnSeparator: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(WorkbenchMetrics.columnSeparatorOpacity))
-            .frame(width: 1)
-            .ignoresSafeArea(.container, edges: .top)
     }
 }

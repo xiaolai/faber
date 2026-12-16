@@ -7,12 +7,28 @@ import UniformTypeIdentifiers
 import Virtualization
 #endif
 
+struct LiveWallSidebarView: View {
+    @Bindable var viewModel: LiveWallViewModel
+    var body: some View { LiveWallView(viewModel: viewModel, pane: .sidebar) }
+}
+
+struct LiveWallStageView: View {
+    @Bindable var viewModel: LiveWallViewModel
+    var body: some View { LiveWallView(viewModel: viewModel, pane: .stage) }
+}
+
+struct LiveWallInspectorView: View {
+    @Bindable var viewModel: LiveWallViewModel
+    var body: some View { LiveWallView(viewModel: viewModel, pane: .inspector) }
+}
+
 /// Faber Studio Live Wall 3-column workspace (`#if !FABER_APP_STORE`):
 /// - Left column: Repo & Route Flow Map (Open Repo, Appearance, Fixture, Posture, Grouped Routes, Flows stepper)
 /// - Center stage: Cross-Platform Live Wall Matrix (`WKWebView`, `VZVirtualMachineView`, capture frames + Click-to-Pin Issue)
 /// - Right inspector: Live `faber live status` capability badges, active Route/Fixture JSON preview, and Export Pinned Issues.
 struct LiveWallView: View {
     @Bindable var viewModel: LiveWallViewModel
+    var pane: FaberSplitPane?
     @AppStorage("faber.liveWall.layoutMode") private var layoutModeRaw: String = LiveWallLayoutMode.tab.rawValue
     @AppStorage("faber.liveWall.gridColumns") private var gridColumnsRaw: Int = LiveWallGridColumns.two.rawValue
     @AppStorage("faber.liveWall.activeTabPlatform") private var activeTabPlatformRaw: String = LivePlatform.web.rawValue
@@ -31,61 +47,17 @@ struct LiveWallView: View {
         LivePlatform(rawValue: activeTabPlatformRaw) ?? viewModel.orderedSelectedPlatforms.first ?? .web
     }
 
-    private var launchPreferredColorScheme: ColorScheme? {
-        switch ProcessInfo.processInfo.environment["FABER_LAUNCH_APPEARANCE"]?.lowercased() {
-        case "dark": .dark
-        case "light": .light
-        default: nil
-        }
-    }
-
+    @ViewBuilder
     var body: some View {
-        HStack(spacing: 0) {
+        switch pane {
+        case .sidebar:
             routeFlowSidebar
-                .frame(width: LiveWallMetrics.sidebarWidth)
-                .frame(maxHeight: .infinity)
-                .clipped()
-
-            columnSeparator
-
+        case .stage:
             liveWallStage
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-
-            columnSeparator
-
+        case .inspector:
             telemetryInspector
-                .frame(width: LiveWallMetrics.inspectorWidth)
-                .frame(maxHeight: .infinity)
-        }
-        .background(Color(nsColor: .textBackgroundColor))
-        .preferredColorScheme(launchPreferredColorScheme)
-        .ignoresSafeArea(.container, edges: .top)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .scrollEdgeEffectStyle(.none, for: .top)
-        .fileImporter(
-            isPresented: $viewModel.isShowingRepoImporter,
-            allowedContentTypes: [.folder, .json],
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first {
-                    let granted = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if granted { url.stopAccessingSecurityScopedResource() }
-                    }
-                    viewModel.loadRepository(at: url)
-                }
-            case .failure(let error):
-                viewModel.repoLoadError = error.localizedDescription
-            }
-        }
-        .task {
-            if viewModel.statusReport == nil {
-                await viewModel.refreshStatus()
-            }
-            await viewModel.runLiveSyncLoop()
+        case .none:
+            routeFlowSidebar
         }
     }
 
@@ -100,13 +72,12 @@ struct LiveWallView: View {
                 flowsStepperSection
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .padding(.top, LiveWallMetrics.topClearance)
+            .padding(.top, LiveWallMetrics.spaceMD)
             .padding(.horizontal, LiveWallMetrics.spaceLG)
             .padding(.bottom, LiveWallMetrics.spaceXL)
         }
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     private var repoHeaderSection: some View {
@@ -532,7 +503,7 @@ struct LiveWallView: View {
     private var liveWallStage: some View {
         VStack(spacing: 0) {
             stageControlBar
-                .padding(.top, LiveWallMetrics.topClearance)
+                .padding(.top, LiveWallMetrics.spaceSM)
                 .padding(.horizontal, LiveWallMetrics.spaceLG)
                 .padding(.bottom, LiveWallMetrics.spaceMD)
 
@@ -1217,13 +1188,12 @@ struct LiveWallView: View {
                 activeContextJSONSection
                 pinnedIssuesSection
             }
-            .padding(.top, LiveWallMetrics.topClearance)
+            .padding(.top, LiveWallMetrics.spaceMD)
             .padding(.horizontal, LiveWallMetrics.spaceLG)
             .padding(.bottom, LiveWallMetrics.spaceLG)
         }
-        .scrollEdgeEffectStyle(.none, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
-        .background(Color(nsColor: .textBackgroundColor))
     }
 
     private var capabilitiesSection: some View {
@@ -1396,13 +1366,6 @@ struct LiveWallView: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
             .textCase(.uppercase)
-    }
-
-    private var columnSeparator: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(LiveWallMetrics.columnSeparatorOpacity))
-            .frame(width: 1)
-            .ignoresSafeArea(.container, edges: .top)
     }
 }
 #endif

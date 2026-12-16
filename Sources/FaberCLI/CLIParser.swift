@@ -1063,6 +1063,55 @@ enum CLIParser {
             }
             return .live(.status(host: host, json: json))
 
+        case "state":
+            var json = false
+            for arg in rest {
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'live state'.")
+                }
+            }
+            return .live(.state(json: json))
+
+        case "errors":
+            var platform: LivePlatform?
+            var limit = LiveWallState.maxErrorHistoryCount
+            var clear = false
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "live")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if arg == "--clear" {
+                    clear = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseLivePlatform(raw)
+                    case "--limit", "-n":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let parsed = Int(raw), parsed >= 0, parsed <= 100 else {
+                            throw CLIError.usage("Invalid --limit value '\(raw)': expected an integer in 0...100.")
+                        }
+                        limit = parsed
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'live errors'.")
+                    }
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'live errors'.")
+                }
+            }
+            return .live(.errors(platform: platform, limit: limit, clear: clear, json: json))
+
         case "start":
             var platform: LivePlatform?
             var device: String?
@@ -1760,7 +1809,7 @@ enum CLIParser {
             return .live(.runners(json: json))
 
         default:
-            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: open, status, runners, start, stop, route, tap, type, posture, capture, snapshot, ax-tree, flow, diff.")
+            throw CLIError.usage("Unknown 'live' subcommand '\(sub)'. Valid subcommands: open, status, state, errors, runners, start, stop, route, tap, type, posture, capture, snapshot, ax-tree, flow, diff.")
         }
     }
 
@@ -2146,6 +2195,8 @@ enum CLIParser {
             Usage:
               faber live open --repo <path> [--web-base-url <url>] [--bundle-id <id>] [--route <id>] [--theme light|dark] [--fixture <name>] [--posture <state>] [--host <ssh>] [--platforms <csv>] [--json]
               faber live status [--host <ssh>] [--json]
+              faber live state [--json]
+              faber live errors [--platform <p>] [--limit <n>] [--clear] [--json]
               faber live runners [--json]
               faber live start --platform <p> [--device <id>] [--posture phone|folded|half-open|unfolded|tablet|desktop] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--base-url <url>] [--json]
               faber live stop --platform <p> [--session <id>] [--host <ssh>] [--json]
@@ -2187,6 +2238,8 @@ enum CLIParser {
             Live OS & Route Engine (v3) Commands:
               faber routes init | list | validate --repo <path> [--json]
               faber live status [--host <ssh>] [--json]
+              faber live state [--json]
+              faber live errors [--platform <p>] [--limit <n>] [--clear] [--json]
               faber live runners [--json]
               faber live start | stop --platform <p> [--device <id>] [--posture <state>] [--host <ssh>] [--json]
               faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--json]

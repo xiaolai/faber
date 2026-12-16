@@ -136,6 +136,8 @@ enum LiveSubcommand: Equatable, Sendable {
         json: Bool
     )
     case runners(json: Bool)
+    case state(json: Bool)
+    case errors(platform: LivePlatform?, limit: Int, clear: Bool, json: Bool)
 }
 
 // MARK: - Live Command Handlers
@@ -190,6 +192,18 @@ enum LiveCommands {
                 lines.append("Active Sessions:")
                 for sess in report.activeSessions {
                     lines.append("  \(sess.sessionId) [\(sess.platform.rawValue)] host=\(sess.host) device=\(sess.device ?? "default")")
+                }
+            }
+            if report.liveErrors.activeErrorCount > 0 {
+                lines.append("Live Errors (\(report.liveErrors.activeErrorCount)):")
+                if let banner = report.liveErrors.lastBannerError {
+                    let scope = banner.platform?.rawValue ?? "global"
+                    lines.append("  [banner:\(scope)/\(banner.source)] \(banner.message)")
+                } else if let top = report.liveErrors.lastErrorMessage {
+                    lines.append("  [banner] \(top)")
+                }
+                for item in report.liveErrors.platformErrors {
+                    lines.append("  [\(item.platform.rawValue)] \(item.message) (at \(item.capturedAt))")
                 }
             }
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
@@ -454,6 +468,61 @@ enum LiveCommands {
                 case .vm: targetDesc = "vm://\(entry.vmName ?? "default")"
                 }
                 lines.append("  \(entry.platform.rawValue): \(state) [\(targetDesc)] configured=\(entry.configured ? "yes" : "no")")
+            }
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+
+        case .state(let json):
+            let report = manager.wallStateReport()
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+            }
+            let st = report.state
+            var lines: [String] = [
+                "Faber Live Wall State (exists=\(report.exists ? "yes" : "no"), path=\(report.stateFilePath))",
+                "  updatedAt=\(st.updatedAt) repo=\(st.repoPath ?? "-") route=\(st.selectedRouteId ?? "-") flow=\(st.selectedFlowId ?? "-")",
+                "  appearance=\(st.appearance?.rawValue ?? "-") fixture=\(st.fixture ?? "-") posture=\(st.posture?.rawValue ?? "-") webBaseURL=\(st.webBaseURL ?? "-") bundleId=\(st.targetBundleId ?? "-")",
+                "  activeErrorCount=\(report.activeErrorCount)",
+            ]
+            if let action = st.lastActionMessage, !action.isEmpty {
+                lines.append("  lastAction: \(action)")
+            }
+            if let banner = st.lastBannerError {
+                lines.append("  lastBannerError [\(banner.platform?.rawValue ?? "global")/\(banner.source)]: \(banner.message)")
+            } else if let err = st.lastErrorMessage, !err.isEmpty {
+                lines.append("  lastError: \(err)")
+            }
+            for platform in LivePlatform.allCases {
+                if let frame = st.frame(for: platform) {
+                    if let err = frame.error, !err.isEmpty {
+                        lines.append("  frame[\(platform.rawValue)]: ERROR \(err) (at \(frame.capturedAt), source=\(frame.source))")
+                    } else {
+                        lines.append("  frame[\(platform.rawValue)]: \(frame.bytes) bytes -> \(frame.path) (at \(frame.capturedAt), source=\(frame.source))")
+                    }
+                }
+            }
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+
+        case .errors(let platform, let limit, let clear, let json):
+            let report = try manager.wallErrorsReport(platform: platform, limit: limit, clear: clear)
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+            }
+            var lines: [String] = [
+                "Faber Live Errors (active=\(report.activeErrorCount), cleared=\(report.cleared ? "yes" : "no"), path=\(report.stateFilePath))",
+            ]
+            if let banner = report.lastBannerError {
+                lines.append("  banner [\(banner.platform?.rawValue ?? "global")/\(banner.source)/\(banner.action ?? "-")]: \(banner.message) (\(banner.timestamp))")
+            } else if let err = report.lastErrorMessage, !err.isEmpty {
+                lines.append("  banner: \(err)")
+            }
+            for item in report.platformErrors {
+                lines.append("  card[\(item.platform.rawValue)] (\(item.source), \(item.capturedAt)): \(item.message)")
+            }
+            if !report.errorHistory.isEmpty {
+                lines.append("  history (\(report.errorHistory.count)):")
+                for entry in report.errorHistory {
+                    lines.append("    \(entry.timestamp) [\(entry.platform?.rawValue ?? "global")/\(entry.source)/\(entry.action)] \(entry.message)")
+                }
             }
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
         }

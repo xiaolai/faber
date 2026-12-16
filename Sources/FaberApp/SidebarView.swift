@@ -17,13 +17,12 @@ struct SidebarView: View {
                 traySourceSection
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .padding(.top, StudioMetrics.trafficLightClearance)
+            .padding(.top, StudioMetrics.inspectorTopPadding)
             .padding(.horizontal, StudioMetrics.spaceLG)
             .padding(.bottom, StudioMetrics.spaceLG)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
-        .background(Color(nsColor: .textBackgroundColor))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }

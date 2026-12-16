@@ -533,7 +533,13 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             let cleanDisplay = try RuntimeInputSanitizer.validateDeviceIdentifier(waylandDisplay)
             script = "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; export WAYLAND_DISPLAY=\"\(cleanDisplay)\"; exec grim -"
         } else {
-            script = "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; if [ -z \"${WAYLAND_DISPLAY:-}\" ]; then s=$(ls \"$XDG_RUNTIME_DIR\"/wayland-* 2>/dev/null | head -n 1); [ -n \"$s\" ] && export WAYLAND_DISPLAY=\"$(basename \"$s\")\"; fi; exec grim -"
+            script = """
+            export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; \
+            find_sock() { for s in "$XDG_RUNTIME_DIR"/wayland-*; do case "$s" in *.lock) continue;; esac; [ -S "$s" ] && printf '%s' "$(basename "$s")" && return 0; done; return 1; }; \
+            if [ -z "${WAYLAND_DISPLAY:-}" ]; then WAYLAND_DISPLAY="$(find_sock || true)"; [ -n "$WAYLAND_DISPLAY" ] && export WAYLAND_DISPLAY; fi; \
+            if [ -z "${WAYLAND_DISPLAY:-}" ] && command -v systemctl >/dev/null 2>&1; then systemctl --user start faber-sway.service >/dev/null 2>&1 && sleep 1; WAYLAND_DISPLAY="$(find_sock || true)"; [ -n "$WAYLAND_DISPLAY" ] && export WAYLAND_DISPLAY; fi; \
+            exec grim -
+            """
         }
         let local = RuntimeCommandSpec(
             executable: "limactl",

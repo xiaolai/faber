@@ -921,5 +921,79 @@ struct LiveWallTests {
         #expect(missingFallbackVM.repoDisplayName == "Sample App (Starter)")
         #expect(missingFallbackVM.repoLoadError == nil)
     }
+
+    @Test("LiveWallViewModel persists Studio banner errors and errorHistory and clears platform errors on capture success")
+    @MainActor
+    func studioErrorPersistenceAndClearing() async throws {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-errors-\(UUID().uuidString)", isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+
+        final class ToggleExecutor: RuntimeCommandExecutor, @unchecked Sendable {
+            var shouldFailLinux = true
+            let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
+
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                if spec.executable == "limactl", spec.arguments.contains("grim") || spec.arguments.last?.contains("grim -") == true {
+                    if shouldFailLinux {
+                        return RuntimeCommandOutput(exitCode: 127, stdout: Data(), stderr: Data("sh: 1: exec: grim: not found".utf8))
+                    }
+                    return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdout: Data("[]".utf8), stderr: Data())
+            }
+        }
+
+        let exec = ToggleExecutor()
+        let sessionsFile = tmpRoot.appendingPathComponent("sessions.json")
+        let wallStateFile = tmpRoot.appendingPathComponent("live-wall-state.json")
+        let manager = LiveSessionManager(
+            executor: exec,
+            sessionsFileURL: sessionsFile,
+            liveWallStateURL: wallStateFile
+        )
+        let vm = LiveWallViewModel(
+            sessionManager: manager,
+            captureOutputDirectory: tmpRoot.appendingPathComponent("captures", isDirectory: true),
+            userDefaults: defaults
+        )
+
+        // 1. Trigger a Studio capture failure on Linux.
+        let failedReceipt = await vm.captureSnapshot(for: .linux)
+        #expect(failedReceipt == nil)
+        #expect(vm.platformErrors[.linux] != nil)
+        #expect(vm.lastSessionError != nil)
+
+        let reportAfterFail = try manager.wallErrorsReport()
+        #expect(reportAfterFail.ok == false)
+        #expect(reportAfterFail.platformErrors.count == 1)
+        #expect(reportAfterFail.platformErrors.first?.platform == .linux)
+        #expect(reportAfterFail.lastBannerError?.platform == .linux)
+        #expect(reportAfterFail.lastBannerError?.source == "studio")
+        #expect(reportAfterFail.lastBannerError?.action == "capture")
+        #expect(reportAfterFail.errorHistory.count == 1)
+
+        // 2. Trigger an Open Repo error (non-platform banner error).
+        vm.loadRepository(at: tmpRoot.appendingPathComponent("does-not-exist", isDirectory: true))
+        let reportAfterOpenFail = try manager.wallErrorsReport()
+        #expect(reportAfterOpenFail.lastBannerError?.platform == nil)
+        #expect(reportAfterOpenFail.lastBannerError?.action == "open-repo")
+        #expect(reportAfterOpenFail.errorHistory.count == 2)
+
+        // 3. Recover Linux capture cleanly -> active linux card error clears while bounded history retains prior entries.
+        exec.shouldFailLinux = false
+        let recoveredReceipt = await vm.captureSnapshot(for: .linux)
+        #expect(recoveredReceipt?.ok == true)
+        #expect(vm.platformErrors[.linux] == nil)
+
+        let reportAfterRecover = try manager.wallErrorsReport()
+        #expect(reportAfterRecover.platformErrors.isEmpty)
+        #expect(reportAfterRecover.errorHistory.count == 2)
+    }
 }
 #endif

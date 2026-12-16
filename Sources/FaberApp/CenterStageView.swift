@@ -24,7 +24,7 @@ struct CenterStageView: View {
                         #endif
                         StageEnvironmentBar(viewModel: viewModel)
                     }
-                    .padding(.top, StudioMetrics.trafficLightClearance)
+                    .padding(.top, StudioMetrics.spaceSM)
                 }
 
             statusFooter
