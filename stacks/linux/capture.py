@@ -12,6 +12,7 @@ import argparse
 import datetime
 import json
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -140,21 +141,50 @@ def probe_environment(lima_instance: Optional[str] = None) -> Dict[str, Any]:
     }
 
 
-def _build_wayland_plan(fixtures: List[Dict[str, Any]], out_dir: Path, mode: str, vm_name: str = "faber-linux") -> List[Dict[str, Any]]:
+def _has_noto_cjk_lima(vm_name: str) -> bool:
+    try:
+        proc = subprocess.run(
+            ["limactl", "shell", vm_name, "--", "fc-list", ":", "family"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return proc.returncode == 0 and "Noto Sans CJK SC" in (proc.stdout or "")
+    except Exception:
+        return False
+
+
+def _build_wayland_plan(
+    fixtures: List[Dict[str, Any]],
+    out_dir: Path,
+    mode: str,
+    vm_name: str = "faber-linux",
+    compositor: str = "cage",
+    app_cmd: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     plan: List[Dict[str, Any]] = []
+    launch_cmd = app_cmd or "cargo run --release"
     for f in fixtures:
         out_png = out_dir / f"{f['id']}.png"
+        target_png = f"/tmp/faber-linux-{f['id']}.png" if mode == "lima-arm64" else str(out_png)
         inner_cmd = (
             f"WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 "
-            f"WLR_HEADLESS_OUTPUTS=1 "
-            f"cage -- sh -c 'cargo run --release & sleep 2; grim {out_png}'"
+            f"WLR_HEADLESS_OUTPUTS=1 WLR_HEADLESS_RESOLUTION={f['width']}x{f['height']} "
+            f"{compositor} -- sh -c {shlex.quote(f'{launch_cmd} & APP_PID=$!; sleep 1; grim {shlex.quote(target_png)}; kill $APP_PID 2>/dev/null || true')}"
         )
-        cmd = ["limactl", "shell", vm_name, "--", "bash", "-lc", inner_cmd] if mode == "lima-arm64" else ["bash", "-lc", inner_cmd]
+        cmd = (
+            ["limactl", "shell", vm_name, "--", "bash", "-lc", inner_cmd]
+            if mode == "lima-arm64"
+            else ["bash", "-lc", inner_cmd]
+        )
         plan.append({
             "cell": f["id"],
             "size": f"{f['width']}x{f['height']}",
             "font_check": "fc-list : family | grep -i 'Noto Sans CJK SC'",
             "command": cmd,
+            "target_png": target_png,
+            "out_png": str(out_png),
         })
     return plan
 
@@ -165,12 +195,15 @@ def run_capture(
     fixtures_path: Path = DEFAULT_FIXTURES,
     cells: Optional[List[str]] = None,
     lima_instance: Optional[str] = None,
+    app_cmd: Optional[str] = None,
     check_env: bool = False,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
     env = probe_environment(lima_instance=lima_instance)
     fixtures = _load_fixtures(fixtures_path, cells)
     fixture_ids = [f["id"] for f in fixtures]
+    compositor = str(env.get("compositor") or "cage")
+    vm_name = str(env.get("lima_instance") or lima_instance or "faber-linux")
 
     receipt: Dict[str, Any] = {
         "schemaVersion": "1.0",
@@ -193,7 +226,9 @@ def run_capture(
         receipt["status"] = "DRY_RUN"
         receipt["reason"] = "Dry-run headless Wayland capture plan generated; cage/grim execution skipped."
         receipt["lifecycle"].extend(["PLAN_FONT_CJK", "PLAN_WAYLAND_GRIM"])
-        receipt["captures"] = _build_wayland_plan(fixtures, out_dir, env["mode"], env.get("lima_instance", "faber-linux"))
+        receipt["captures"] = _build_wayland_plan(
+            fixtures, out_dir, env["mode"], vm_name, compositor=compositor, app_cmd=app_cmd
+        )
         return receipt
 
     if not env["ready"]:
@@ -208,11 +243,100 @@ def run_capture(
         receipt["reason"] = env["reason"]
         return receipt
 
-    receipt["lifecycle"].extend(["FONT_VERIFY", "CARGO_BUILD", "HEADLESS_WAYLAND", "GRIM_CAPTURE"])
-    receipt["verdict"] = "SKIPPED"
-    receipt["status"] = "UNSUPPORTED_ENV"
-    receipt["reason"] = "Live GTK4/Libadwaita build & grim capture requires a compiled Rust spike in spike_dir."
-    receipt["captures"] = _build_wayland_plan(fixtures, out_dir, env["mode"], env.get("lima_instance", "faber-linux"))
+    has_cargo_project = (spike_dir / "Cargo.toml").is_file()
+    if not has_cargo_project and not app_cmd:
+        receipt["verdict"] = "SKIPPED"
+        receipt["status"] = "UNSUPPORTED_ENV"
+        receipt["reason"] = (
+            "Live GTK4/Libadwaita build & grim capture requires Cargo.toml in spike_dir or an explicit --app-cmd."
+        )
+        receipt["captures"] = _build_wayland_plan(
+            fixtures, out_dir, env["mode"], vm_name, compositor=compositor, app_cmd=app_cmd
+        )
+        return receipt
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mode = env["mode"]
+
+    # 1. Verify Noto Sans CJK SC font availability
+    receipt["lifecycle"].append("FONT_VERIFY")
+    if mode == "lima-arm64":
+        cjk_ok = _has_noto_cjk_lima(vm_name)
+    else:
+        cjk_ok = _has_noto_cjk_local()
+    receipt["font_cjk_verified"] = cjk_ok
+
+    # 2. Build Rust spike if Cargo.toml is present and no custom app_cmd overrides it
+    if has_cargo_project and not app_cmd:
+        receipt["lifecycle"].append("CARGO_BUILD")
+        build_inner = f"cd {shlex.quote(str(spike_dir))} && cargo build --release"
+        build_cmd = (
+            ["limactl", "shell", vm_name, "--", "bash", "-lc", build_inner]
+            if mode == "lima-arm64"
+            else ["bash", "-lc", build_inner]
+        )
+        build_proc = subprocess.run(build_cmd, capture_output=True, text=True, timeout=300, check=False)
+        if build_proc.returncode != 0:
+            receipt["verdict"] = "INFRA_ERROR"
+            receipt["status"] = "BUILD_FAILED"
+            receipt["reason"] = (build_proc.stderr or build_proc.stdout or "cargo build failed").strip()[:400]
+            return receipt
+
+    # 3. Execute headless Wayland (cage/labwc) + grim capture per fixture
+    receipt["lifecycle"].extend(["HEADLESS_WAYLAND", "GRIM_CAPTURE"])
+    launch_cmd = app_cmd or f"cd {shlex.quote(str(spike_dir))} && cargo run --release"
+    plan = _build_wayland_plan(fixtures, out_dir, mode, vm_name, compositor=compositor, app_cmd=launch_cmd)
+    captured: List[Dict[str, Any]] = []
+
+    for step in plan:
+        out_png = Path(step["out_png"])
+        target_png = step["target_png"]
+        cmd = step["command"]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        if proc.returncode != 0:
+            receipt["verdict"] = "INFRA_ERROR"
+            receipt["status"] = "CAPTURE_FAILED"
+            receipt["reason"] = (
+                f"Headless Wayland capture failed for {step['cell']}: "
+                f"{(proc.stderr or proc.stdout or f'exit {proc.returncode}').strip()[:300]}"
+            )
+            receipt["captures"] = captured
+            return receipt
+
+        if mode == "lima-arm64" and not out_png.is_file():
+            copy_cmd = ["limactl", "copy", f"{vm_name}:{target_png}", str(out_png)]
+            copy_proc = subprocess.run(copy_cmd, capture_output=True, text=True, timeout=30, check=False)
+            if copy_proc.returncode != 0:
+                receipt["verdict"] = "INFRA_ERROR"
+                receipt["status"] = "COLLECT_FAILED"
+                receipt["reason"] = (
+                    f"Failed to pull {target_png} from Lima VM '{vm_name}': "
+                    f"{(copy_proc.stderr or copy_proc.stdout or f'exit {copy_proc.returncode}').strip()[:300]}"
+                )
+                receipt["captures"] = captured
+                return receipt
+
+        if not out_png.is_file() or out_png.stat().st_size == 0:
+            receipt["verdict"] = "FAIL"
+            receipt["status"] = "MISSING_PNG"
+            receipt["reason"] = f"Expected non-empty PNG at {out_png} after grim capture for {step['cell']}."
+            receipt["captures"] = captured
+            return receipt
+
+        captured.append({
+            "cell": step["cell"],
+            "size": step["size"],
+            "png": str(out_png),
+            "image": str(out_png),
+            "bytes": out_png.stat().st_size,
+            "font_check": step["font_check"],
+            "command": cmd,
+        })
+
+    receipt["verdict"] = "PASS"
+    receipt["status"] = "OK"
+    receipt["reason"] = f"Captured {len(captured)} headless Wayland screenshot(s) via {compositor} + grim ({mode})."
+    receipt["captures"] = captured
     return receipt
 
 
@@ -223,6 +347,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
     parser.add_argument("--cells", type=str, default="")
     parser.add_argument("--lima-instance", type=str, default=None)
+    parser.add_argument("--app-cmd", type=str, default=None, help="Explicit command to launch inside cage/labwc")
     parser.add_argument("--check-env", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true", default=True)
@@ -236,6 +361,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         fixtures_path=args.fixtures,
         cells=cells,
         lima_instance=args.lima_instance,
+        app_cmd=args.app_cmd,
         check_env=args.check_env,
         dry_run=args.dry_run,
     )
