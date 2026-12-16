@@ -331,6 +331,168 @@ public struct LiveActionReceipt: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+// MARK: - Unified Cross-Platform Accessibility Tree Models
+
+/// Bounding rectangle in logical/physical screen pixels for a live UI element.
+public struct LiveAXBounds: Codable, Equatable, Hashable, Sendable {
+    public let x: Int
+    public let y: Int
+    public let width: Int
+    public let height: Int
+
+    public var isVisible: Bool { width > 0 && height > 0 }
+    public var centerPoint: (x: Double, y: Double) {
+        (Double(x) + Double(width) / 2.0, Double(y) + Double(height) / 2.0)
+    }
+
+    public init(x: Int, y: Int, width: Int, height: Int) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+/// Unified accessibility / UI element node returned by `faber live ax-tree` across all 7 platforms.
+public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
+    public let automationId: String
+    public let name: String
+    public let controlType: String
+    public let bounds: LiveAXBounds
+    public let isEnabled: Bool
+    public let hasKeyboardFocus: Bool
+    public let children: [LiveAXNode]
+
+    public init(
+        automationId: String,
+        name: String,
+        controlType: String,
+        bounds: LiveAXBounds,
+        isEnabled: Bool,
+        hasKeyboardFocus: Bool,
+        children: [LiveAXNode] = []
+    ) {
+        self.automationId = automationId
+        self.name = name
+        self.controlType = controlType
+        self.bounds = bounds
+        self.isEnabled = isEnabled
+        self.hasKeyboardFocus = hasKeyboardFocus
+        self.children = children
+    }
+
+    public func clipped(toMaxDepth maxDepth: Int) -> LiveAXNode {
+        let clamped = max(1, maxDepth)
+        if clamped <= 1 || children.isEmpty {
+            return LiveAXNode(
+                automationId: automationId,
+                name: name,
+                controlType: controlType,
+                bounds: bounds,
+                isEnabled: isEnabled,
+                hasKeyboardFocus: hasKeyboardFocus,
+                children: []
+            )
+        }
+        return LiveAXNode(
+            automationId: automationId,
+            name: name,
+            controlType: controlType,
+            bounds: bounds,
+            isEnabled: isEnabled,
+            hasKeyboardFocus: hasKeyboardFocus,
+            children: children.map { $0.clipped(toMaxDepth: clamped - 1) }
+        )
+    }
+
+    /// Resolves a semantic `--target` query (automationId, resource-id suffix, ARIA label, name, or title)
+    /// to the best matching element with visible bounds.
+    public func findTarget(_ rawQuery: String) -> LiveAXNode? {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return nil }
+        let lowerQuery = query.lowercased()
+
+        func resourceSuffix(_ id: String) -> String {
+            if let range = id.range(of: ":id/", options: .backwards) {
+                return String(id[range.upperBound...]).lowercased()
+            }
+            return id.lowercased()
+        }
+
+        func collect(_ node: LiveAXNode, depth: Int, into list: inout [(node: LiveAXNode, depth: Int)]) {
+            list.append((node, depth))
+            for child in node.children {
+                collect(child, depth: depth + 1, into: &list)
+            }
+        }
+
+        var flat: [(node: LiveAXNode, depth: Int)] = []
+        collect(self, depth: 0, into: &flat)
+
+        // Score candidates: higher score wins; ties prefer enabled, visible, deeper (more specific) element.
+        func score(_ item: (node: LiveAXNode, depth: Int)) -> Int? {
+            let n = item.node
+            let lowerId = n.automationId.lowercased()
+            let suffixId = resourceSuffix(n.automationId)
+            let lowerName = n.name.lowercased()
+
+            let matchTier: Int
+            if !lowerId.isEmpty && (lowerId == lowerQuery || suffixId == lowerQuery) {
+                matchTier = 400
+            } else if !lowerName.isEmpty && lowerName == lowerQuery {
+                matchTier = 300
+            } else if !lowerId.isEmpty && lowerId.contains(lowerQuery) {
+                matchTier = 200
+            } else if !lowerName.isEmpty && lowerName.contains(lowerQuery) {
+                matchTier = 100
+            } else {
+                return nil
+            }
+
+            let visibleBonus = n.bounds.isVisible ? 40 : 0
+            let enabledBonus = n.isEnabled ? 20 : 0
+            return matchTier + visibleBonus + enabledBonus + min(item.depth, 15)
+        }
+
+        return flat
+            .compactMap { item -> (node: LiveAXNode, score: Int)? in
+                guard let s = score(item) else { return nil }
+                return (item.node, s)
+            }
+            .filter { $0.node.bounds.isVisible }
+            .max(by: { $0.score < $1.score })?.node
+    }
+}
+
+/// Machine-readable receipt returned by `faber live ax-tree --platform <p> [--json]`.
+public struct LiveAXTreeReceipt: Codable, Equatable, Hashable, Sendable {
+    public let ok: Bool
+    public let platform: LivePlatform
+    public let host: String
+    public let process: String?
+    public let title: String?
+    public let tree: LiveAXNode
+    public let commands: [String]
+
+    public init(
+        ok: Bool = true,
+        platform: LivePlatform = .windows,
+        host: String,
+        process: String? = nil,
+        title: String? = nil,
+        tree: LiveAXNode,
+        commands: [String] = []
+    ) {
+        self.ok = ok
+        self.platform = platform
+        self.host = host
+        self.process = process
+        self.title = title
+        self.tree = tree
+        self.commands = commands
+    }
+}
+
 public struct LiveCaptureReceipt: Codable, Equatable, Hashable, Sendable {
     public let ok: Bool
     public let platform: LivePlatform

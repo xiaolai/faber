@@ -1,14 +1,27 @@
+#if canImport(ApplicationServices) && canImport(AppKit)
+import AppKit
+import ApplicationServices
+#endif
 import Foundation
 
-/// Tier 1 iOS / iPadOS Simulator live surface adapter using `xcrun simctl` (+ `idb` when present),
-/// with graceful SSH remote-host delegation (`--host <ssh-alias>`) so Caesar's active Mac stays untouched.
+/// Tier 1 iOS / iPadOS Simulator live surface adapter using `xcrun simctl`,
+/// optional Facebook `idb`, and optional headless XCUITest/WebDriverAgent (`FABER_IOS_WDA_URL`)
+/// for tap/type/swipe/AX inspection without hard `idb` coupling,
+/// with graceful SSH remote-host delegation (`--host <ssh-alias>`).
 public struct IOSLiveAdapter: LiveSurfaceAdapter {
+    public typealias WDATransport = @Sendable (_ method: String, _ url: URL, _ body: Data?) throws -> (statusCode: Int, body: Data)
+
     public let platform: LivePlatform = .ios
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
+    public let wdaTransport: WDATransport?
 
-    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+    public init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        wdaTransport: WDATransport? = nil
+    ) {
         self.executor = executor
+        self.wdaTransport = wdaTransport
     }
 
     public func probe(host: String?) -> LiveCapabilityStatus {
@@ -16,15 +29,25 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         let hostLabel = normalizedHostLabel(host)
         let simctlProbe = probeSimctl(host: host)
         let idbProbe = prober.probeTool("idb", versionArgs: ["--version"], host: host)
+        let wdaURL = resolvedWDAURL(session: nil, host: host)
+        let wdaReady = (wdaURL != nil) && checkWDAStatus(baseURL: wdaURL!)
         let devices = simctlProbe.available ? discoverSimulators(host: host) : []
+        var tools = [simctlProbe, idbProbe]
+        tools.append(LiveToolProbe(tool: "wda", available: wdaReady, path: wdaURL?.absoluteString))
         let note: String = {
             if !simctlProbe.available {
                 return "Install Xcode Command Line Tools / CoreSimulator (or specify --host <remote-mac>)."
             }
-            if idbProbe.available {
-                return "CoreSimulator (simctl) + idb HID input ready."
+            if idbProbe.available && wdaReady {
+                return "CoreSimulator (simctl) + idb + XCUITest/WDA input & AX ready."
             }
-            return "CoreSimulator (simctl) ready for boot/route/appearance/screenshot; install `idb` for tap/type input."
+            if idbProbe.available {
+                return "CoreSimulator (simctl) + idb HID & AX ready."
+            }
+            if wdaReady {
+                return "CoreSimulator (simctl) + XCUITest/WDA headless input & AX ready (no idb required)."
+            }
+            return "CoreSimulator (simctl) ready for iPhone/iPad boot/route/appearance/screenshot; configure `idb` or `FABER_IOS_WDA_URL` for HID/AX input."
         }()
         return LiveCapabilityStatus(
             platform: .ios,
@@ -32,7 +55,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
             available: simctlProbe.available,
             implemented: true,
             host: hostLabel,
-            tools: [simctlProbe, idbProbe],
+            tools: tools,
             devices: devices,
             notes: note
         )
@@ -44,6 +67,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         var executedCommands: [String] = []
         let targetDevice = try ensureBootedSimulator(
             requestedDevice: options.device,
+            posture: options.posture,
             host: host,
             commands: &executedCommands
         )
@@ -51,6 +75,11 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         var metadata: [String: String] = ["simulator": targetDevice]
         if let firstCmd = executedCommands.last {
             metadata["bootCommand"] = firstCmd
+        }
+        if let wdaURL = ProcessInfo.processInfo.environment["FABER_IOS_WDA_URL"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !wdaURL.isEmpty {
+            metadata["wdaURL"] = wdaURL
         }
 
         return LiveSession(
@@ -143,9 +172,31 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         var commands: [String] = []
         let device = try ensureBootedSimulator(
             requestedDevice: session?.device,
+            posture: session?.posture,
             host: host,
             commands: &commands
         )
+        let prober = ToolProber(executor: executor)
+        let idbAvailable = prober.probeTool("idb", versionArgs: ["--version"], host: host).available
+        if !idbAvailable, let wdaBaseURL = resolvedWDAURL(session: session, host: host) {
+            let wdaMethod = try executeWDAInput(action: action, baseURL: wdaBaseURL)
+            commands.append(wdaMethod)
+            return LiveActionReceipt(
+                ok: true,
+                platform: .ios,
+                sessionId: session?.sessionId,
+                action: action.actionName,
+                detail: "Executed iOS '\(action.actionName)' via XCUITest/WDA on '\(device)'.",
+                commands: commands
+            )
+        }
+        guard idbAvailable else {
+            throw LiveRuntimeError.missingTool(
+                platform: .ios,
+                tool: "idb",
+                detail: "Neither `idb` nor XCUITest/WebDriverAgent (`FABER_IOS_WDA_URL`) is available for iOS '\(action.actionName)' on '\(device)'."
+            )
+        }
         let spec = try buildIDBInputCommand(device: device, action: action, host: host)
         commands.append(spec.displayString)
         try executor.executeChecked(spec)
@@ -156,6 +207,75 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
             action: action.actionName,
             detail: "Executed iOS '\(action.actionName)' via idb on '\(device)'.",
             commands: commands
+        )
+    }
+
+    /// Queries structured accessibility hierarchy for the active iOS/iPadOS Simulator via `idb`,
+    /// WebDriverAgent (`FABER_IOS_WDA_URL`), or explicit `--allow-host-window` Simulator AX inspection.
+    public func axTree(
+        maxDepth: Int? = nil,
+        allowHostWindow: Bool = false,
+        session: LiveSession?
+    ) throws -> LiveAXTreeReceipt {
+        let host = sessionHost(session)
+        var commands: [String] = []
+        let device = try ensureBootedSimulator(
+            requestedDevice: session?.device,
+            posture: session?.posture,
+            host: host,
+            commands: &commands
+        )
+        let depth = max(1, min(16, maxDepth ?? 8))
+        let prober = ToolProber(executor: executor)
+        if prober.probeTool("idb", versionArgs: ["--version"], host: host).available {
+            let spec = try buildIDBAXTreeCommand(device: device, host: host)
+            commands.append(spec.displayString)
+            let out = try executor.executeChecked(spec)
+            let tree = try Self.parseIDBAXJSON(out.stdout, maxDepth: depth)
+            return LiveAXTreeReceipt(
+                ok: true,
+                platform: .ios,
+                host: normalizedHostLabel(host),
+                process: device,
+                title: session?.metadata["routeId"],
+                tree: tree,
+                commands: commands
+            )
+        }
+
+        if let wdaURL = resolvedWDAURL(session: session, host: host) {
+            let data = try performWDARequest(method: "GET", url: wdaURL.appendingPathComponent("source"), query: "format=json", body: nil)
+            commands.append("GET \(wdaURL.appendingPathComponent("source").absoluteString)?format=json")
+            let tree = try Self.parseWDASourceJSON(data, maxDepth: depth)
+            return LiveAXTreeReceipt(
+                ok: true,
+                platform: .ios,
+                host: normalizedHostLabel(host),
+                process: device,
+                title: session?.metadata["routeId"],
+                tree: tree,
+                commands: commands
+            )
+        }
+
+        if host == nil && (allowHostWindow || session?.metadata["allowHostWindow"] == "1"),
+           let nativeTree = Self.nativeSimulatorWindowAXTree(maxDepth: depth) {
+            commands.append("AXUIElementCopyAttributeValue(com.apple.iphonesimulator)")
+            return LiveAXTreeReceipt(
+                ok: true,
+                platform: .ios,
+                host: "local",
+                process: device,
+                title: session?.metadata["routeId"],
+                tree: nativeTree,
+                commands: commands
+            )
+        }
+
+        throw LiveRuntimeError.missingTool(
+            platform: .ios,
+            tool: "idb",
+            detail: "iOS `live ax-tree` requires `idb` (`idb ui describe-all`), an active WebDriverAgent endpoint (`FABER_IOS_WDA_URL`), or `--allow-host-window`."
         )
     }
 
@@ -312,6 +432,118 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
+    public func buildIDBAXTreeCommand(device: String, host: String?) throws -> RuntimeCommandSpec {
+        let safeDevice = try RuntimeInputSanitizer.validateDeviceIdentifier(device)
+        var args = ["ui", "describe-all", "--json"]
+        if safeDevice != "booted" {
+            args += ["--udid", safeDevice]
+        }
+        let local = RuntimeCommandSpec(executable: "idb", arguments: args)
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    public static func parseIDBAXJSON(_ data: Data, maxDepth: Int = 8) throws -> LiveAXNode {
+        let raw = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            throw LiveRuntimeError.ioFailed("iOS idb describe-all returned empty AX output.")
+        }
+
+        func convert(_ item: [String: Any]) -> LiveAXNode {
+            let frame = item["frame"] as? [String: Any] ?? [:]
+            let x = Int((frame["x"] as? Double ?? Double(frame["x"] as? Int ?? 0)).rounded())
+            let y = Int((frame["y"] as? Double ?? Double(frame["y"] as? Int ?? 0)).rounded())
+            let w = Int((frame["width"] as? Double ?? Double(frame["width"] as? Int ?? 0)).rounded())
+            let h = Int((frame["height"] as? Double ?? Double(frame["height"] as? Int ?? 0)).rounded())
+            let label = (item["AXLabel"] as? String) ?? (item["AXValue"] as? String) ?? (item["title"] as? String) ?? ""
+            let id = (item["AXUniqueId"] as? String) ?? (item["identifier"] as? String) ?? ""
+            let role = (item["type"] as? String) ?? (item["role_description"] as? String) ?? (item["role"] as? String) ?? "Element"
+            let enabled = (item["enabled"] as? Bool) ?? true
+            let focused = (item["focused"] as? Bool) ?? false
+            let rawChildren = (item["children"] as? [[String: Any]]) ?? []
+            return LiveAXNode(
+                automationId: id,
+                name: label,
+                controlType: role,
+                bounds: LiveAXBounds(x: x, y: y, width: w, height: h),
+                isEnabled: enabled,
+                hasKeyboardFocus: focused,
+                children: rawChildren.map(convert)
+            )
+        }
+
+        // idb describe-all returns either a JSON array of flat nodes OR newline-delimited JSON objects OR a root dictionary.
+        if let jsonObj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) {
+            if let dict = jsonObj as? [String: Any] {
+                return convert(dict).clipped(toMaxDepth: maxDepth)
+            }
+            if let array = jsonObj as? [[String: Any]] {
+                if array.count == 1 {
+                    return convert(array[0]).clipped(toMaxDepth: maxDepth)
+                }
+                return LiveAXNode(
+                    automationId: "ios-root",
+                    name: "Application",
+                    controlType: "Application",
+                    bounds: LiveAXBounds(x: 0, y: 0, width: 390, height: 844),
+                    isEnabled: true,
+                    hasKeyboardFocus: false,
+                    children: array.map(convert)
+                ).clipped(toMaxDepth: maxDepth)
+            }
+        }
+
+        // NDJSON lines fallback
+        var items: [LiveAXNode] = []
+        for line in raw.split(whereSeparator: \.isNewline) {
+            if let lineData = line.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] {
+                items.append(convert(dict))
+            }
+        }
+        guard !items.isEmpty else {
+            throw LiveRuntimeError.ioFailed("Failed to decode iOS idb AX JSON.")
+        }
+        return LiveAXNode(
+            automationId: "ios-root",
+            name: "Application",
+            controlType: "Application",
+            bounds: LiveAXBounds(x: 0, y: 0, width: 390, height: 844),
+            isEnabled: true,
+            hasKeyboardFocus: false,
+            children: items
+        ).clipped(toMaxDepth: maxDepth)
+    }
+
+    public static func parseWDASourceJSON(_ data: Data, maxDepth: Int = 8) throws -> LiveAXNode {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw LiveRuntimeError.ioFailed("Failed to parse WebDriverAgent /source JSON payload.")
+        }
+        let rootDict = (obj["value"] as? [String: Any]) ?? obj
+        func convert(_ item: [String: Any]) -> LiveAXNode {
+            let rect = item["rect"] as? [String: Any] ?? [:]
+            let x = Int((rect["x"] as? Double ?? Double(rect["x"] as? Int ?? 0)).rounded())
+            let y = Int((rect["y"] as? Double ?? Double(rect["y"] as? Int ?? 0)).rounded())
+            let w = Int((rect["width"] as? Double ?? Double(rect["width"] as? Int ?? 0)).rounded())
+            let h = Int((rect["height"] as? Double ?? Double(rect["height"] as? Int ?? 0)).rounded())
+            let name = (item["label"] as? String) ?? (item["name"] as? String) ?? (item["value"] as? String) ?? ""
+            let id = (item["name"] as? String) ?? (item["identifier"] as? String) ?? ""
+            let role = (item["type"] as? String) ?? "XCUIElementTypeOther"
+            let enabled = (item["isEnabled"] as? String).map { $0 != "0" && $0.lowercased() != "false" } ?? ((item["isEnabled"] as? Bool) ?? true)
+            let focused = (item["isFocused"] as? Bool) ?? false
+            let children = (item["children"] as? [[String: Any]]) ?? []
+            return LiveAXNode(
+                automationId: id,
+                name: name,
+                controlType: role,
+                bounds: LiveAXBounds(x: x, y: y, width: w, height: h),
+                isEnabled: enabled,
+                hasKeyboardFocus: focused,
+                children: children.map(convert)
+            )
+        }
+        return convert(rootDict).clipped(toMaxDepth: maxDepth)
+    }
+
     // MARK: - Simulator Discovery & Selection Helpers (Public for Unit Tests)
 
     public struct BootedSimulatorDevice: Equatable, Hashable, Sendable {
@@ -352,6 +584,11 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
 
     /// Selects the newest available iPhone simulator UDID from `xcrun simctl list devices available -j`.
     public static func selectNewestAvailableIPhoneUDID(from data: Data) -> String? {
+        selectNewestAvailableSimulatorUDID(from: data, preferIPad: false)
+    }
+
+    /// Selects the newest available iPhone or iPad simulator UDID from `xcrun simctl list devices available -j`.
+    public static func selectNewestAvailableSimulatorUDID(from data: Data, preferIPad: Bool = false) -> String? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let devicesMap = obj["devices"] as? [String: [[String: Any]]] else {
             return nil
@@ -362,8 +599,8 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
             let runtimeVersion: [Int]
             let isSpecialtyRuntime: Bool
             let isBooted: Bool
-            let isIPhone: Bool
-            let isStandardIPhoneName: Bool
+            let matchesTargetFamily: Bool
+            let isStandardName: Bool
             let name: String
             let index: Int
         }
@@ -377,15 +614,18 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
                 let name = (dev["name"] as? String) ?? ""
                 let deviceType = (dev["deviceTypeIdentifier"] as? String) ?? ""
                 let state = (dev["state"] as? String) ?? ""
+                let isIPad = deviceType.localizedCaseInsensitiveContains("iPad")
+                    || name.localizedCaseInsensitiveContains("iPad")
                 let isIPhone = deviceType.localizedCaseInsensitiveContains("iPhone")
                     || name.localizedCaseInsensitiveContains("iPhone")
+                let matchesTargetFamily = preferIPad ? isIPad : isIPhone
                 candidates.append(Candidate(
                     udid: udid,
                     runtimeVersion: parsedRuntime.version,
                     isSpecialtyRuntime: parsedRuntime.isSpecialty,
                     isBooted: state.caseInsensitiveCompare("Booted") == .orderedSame,
-                    isIPhone: isIPhone,
-                    isStandardIPhoneName: name.hasPrefix("iPhone"),
+                    matchesTargetFamily: matchesTargetFamily,
+                    isStandardName: preferIPad ? name.hasPrefix("iPad") : name.hasPrefix("iPhone"),
                     name: name,
                     index: idx
                 ))
@@ -394,13 +634,13 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
 
         guard !candidates.isEmpty else { return nil }
         let sorted = candidates.sorted { lhs, rhs in
-            if lhs.isIPhone != rhs.isIPhone { return lhs.isIPhone }
+            if lhs.matchesTargetFamily != rhs.matchesTargetFamily { return lhs.matchesTargetFamily }
             if lhs.isBooted != rhs.isBooted { return lhs.isBooted }
             if lhs.runtimeVersion != rhs.runtimeVersion {
                 return compareVersions(lhs.runtimeVersion, rhs.runtimeVersion) > 0
             }
             if lhs.isSpecialtyRuntime != rhs.isSpecialtyRuntime { return !lhs.isSpecialtyRuntime }
-            if lhs.isStandardIPhoneName != rhs.isStandardIPhoneName { return lhs.isStandardIPhoneName }
+            if lhs.isStandardName != rhs.isStandardName { return lhs.isStandardName }
             if lhs.index != rhs.index { return lhs.index < rhs.index }
             return lhs.udid < rhs.udid
         }
@@ -441,9 +681,11 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
     /// Ensures a simulator is booted and ready (`boot` + `bootstatus -b`) before capture/navigation.
     private func ensureBootedSimulator(
         requestedDevice: String?,
+        posture: DevicePosture? = nil,
         host: String?,
         commands: inout [String]
     ) throws -> String {
+        let preferIPad = (posture == .tablet)
         let trimmedRequested = requestedDevice?.trimmingCharacters(in: .whitespacesAndNewlines)
         let explicitDevice: String? = try {
             guard let trimmedRequested, !trimmedRequested.isEmpty, trimmedRequested != "booted" else {
@@ -470,7 +712,10 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
             return explicitDevice
         }
 
-        if let preferredBooted = bootedDevices.first(where: { $0.isIPhone }) ?? bootedDevices.first {
+        let familyBooted: BootedSimulatorDevice? = preferIPad
+            ? bootedDevices.first(where: { $0.name.localizedCaseInsensitiveContains("iPad") })
+            : (bootedDevices.first(where: { $0.isIPhone }) ?? bootedDevices.first)
+        if let preferredBooted = familyBooted {
             if preferredBooted.state.caseInsensitiveCompare("Booted") != .orderedSame {
                 let statusSpec = try buildBootStatusCommand(device: preferredBooted.udid, host: host)
                 commands.append(statusSpec.displayString)
@@ -479,13 +724,13 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
             return preferredBooted.udid
         }
 
-        // No simulator booted: discover the newest available iPhone UDID and boot it headlessly.
+        // No matching simulator booted: discover newest available iPad (for .tablet) or iPhone UDID and boot headlessly.
         let listAvailSpec = try buildListAvailableDevicesCommand(host: host)
         commands.append(listAvailSpec.displayString)
         let availOut = try executor.executeChecked(listAvailSpec)
-        guard let targetUDID = Self.selectNewestAvailableIPhoneUDID(from: availOut.stdout) else {
+        guard let targetUDID = Self.selectNewestAvailableSimulatorUDID(from: availOut.stdout, preferIPad: preferIPad) else {
             throw LiveRuntimeError.invalidInput(
-                "No booted or available iPhone simulator found via 'xcrun simctl list devices available -j' on host '\(host ?? "local")'."
+                "No booted or available \(preferIPad ? "iPad" : "iPhone") simulator found via 'xcrun simctl list devices available -j' on host '\(host ?? "local")'."
             )
         }
         try bootAndAwait(device: targetUDID, host: host, commands: &commands)
@@ -544,4 +789,186 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         guard let dev = session?.device, !dev.isEmpty else { return "booted" }
         return try RuntimeInputSanitizer.validateDeviceIdentifier(dev)
     }
+
+    private func resolvedWDAURL(session: LiveSession?, host: String?) -> URL? {
+        guard host == nil else { return nil }
+        let candidate = session?.metadata["wdaURL"]
+            ?? ProcessInfo.processInfo.environment["FABER_IOS_WDA_URL"]
+        guard let candidate else { return nil }
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return nil }
+        return url
+    }
+
+    private func checkWDAStatus(baseURL: URL) -> Bool {
+        (try? performWDARequest(method: "GET", url: baseURL.appendingPathComponent("status"), query: nil, body: nil)) != nil
+    }
+
+    private func performWDARequest(
+        method: String,
+        url: URL,
+        query: String? = nil,
+        body: Data? = nil
+    ) throws -> Data {
+        var finalURL = url
+        if let query, !query.isEmpty, var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            comps.query = query
+            if let composed = comps.url { finalURL = composed }
+        }
+        if let wdaTransport {
+            let (code, data) = try wdaTransport(method, finalURL, body)
+            guard (200..<300).contains(code) else {
+                throw LiveRuntimeError.commandFailed(
+                    command: "\(method) \(finalURL.absoluteString)",
+                    exitCode: Int32(code),
+                    stderr: String(data: data, encoding: .utf8) ?? ""
+                )
+            }
+            return data
+        }
+
+        final class ResponseBox: @unchecked Sendable {
+            var data = Data()
+            var statusCode = 0
+            var error: Error?
+        }
+        let box = ResponseBox()
+        let sem = DispatchSemaphore(value: 0)
+        var req = URLRequest(url: finalURL, timeoutInterval: 8.0)
+        req.httpMethod = method
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        URLSession.shared.dataTask(with: req) { data, response, err in
+            box.data = data ?? Data()
+            box.statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            box.error = err
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 9.0)
+        if let err = box.error {
+            throw LiveRuntimeError.ioFailed("WebDriverAgent request failed: \(err.localizedDescription)")
+        }
+        guard (200..<300).contains(box.statusCode) else {
+            throw LiveRuntimeError.commandFailed(
+                command: "\(method) \(finalURL.absoluteString)",
+                exitCode: Int32(box.statusCode),
+                stderr: String(data: box.data, encoding: .utf8) ?? ""
+            )
+        }
+        return box.data
+    }
+
+    private func executeWDAInput(action: LiveInputAction, baseURL: URL) throws -> String {
+        let sessionData = try performWDARequest(
+            method: "POST",
+            url: baseURL.appendingPathComponent("session"),
+            body: Data(#"{"capabilities":{}}"#.utf8)
+        )
+        let sessionObj = try? JSONSerialization.jsonObject(with: sessionData) as? [String: Any]
+        let sessionID = (sessionObj?["sessionId"] as? String)
+            ?? ((sessionObj?["value"] as? [String: Any])?["sessionId"] as? String)
+            ?? "active"
+        let sessionBase = baseURL.appendingPathComponent("session").appendingPathComponent(sessionID)
+
+        switch action {
+        case .tap(let x, let y, _):
+            guard let x, let y else {
+                throw LiveRuntimeError.invalidInput("iOS WDA tap requires numeric --x and --y coordinates.")
+            }
+            let endpoint = sessionBase.appendingPathComponent("wda/tap/0")
+            let body = try JSONSerialization.data(withJSONObject: ["x": x, "y": y])
+            _ = try performWDARequest(method: "POST", url: endpoint, body: body)
+            return "POST \(endpoint.absoluteString)"
+        case .type(let text, _):
+            let clean = try RuntimeInputSanitizer.validateTextInput(text)
+            let endpoint = sessionBase.appendingPathComponent("wda/keys")
+            let chars = clean.map { String($0) }
+            let body = try JSONSerialization.data(withJSONObject: ["value": chars])
+            _ = try performWDARequest(method: "POST", url: endpoint, body: body)
+            return "POST \(endpoint.absoluteString)"
+        case .key(let name):
+            let clean = try RuntimeInputSanitizer.validateTextInput(name)
+            let endpoint = baseURL.appendingPathComponent("wda/pressButton")
+            let body = try JSONSerialization.data(withJSONObject: ["name": clean])
+            _ = try performWDARequest(method: "POST", url: endpoint, body: body)
+            return "POST \(endpoint.absoluteString)"
+        case .swipe(let x1, let y1, let x2, let y2, let durationMs):
+            let endpoint = sessionBase.appendingPathComponent("wda/dragfromtoforduration")
+            let sec = Double(max(50, durationMs ?? 300)) / 1000.0
+            let body = try JSONSerialization.data(withJSONObject: [
+                "fromX": x1, "fromY": y1, "toX": x2, "toY": y2, "duration": sec,
+            ])
+            _ = try performWDARequest(method: "POST", url: endpoint, body: body)
+            return "POST \(endpoint.absoluteString)"
+        case .posture, .wait:
+            throw LiveRuntimeError.invalidInput("Action '\(action.actionName)' is handled natively without WDA.")
+        }
+    }
+
+    private static func nativeSimulatorWindowAXTree(maxDepth: Int) -> LiveAXNode? {
+        #if canImport(ApplicationServices) && canImport(AppKit)
+        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.iphonesimulator").first?.processIdentifier else {
+            return nil
+        }
+        let appElem = AXUIElementCreateApplication(pid)
+        return readAXElement(appElem, depth: 1, maxDepth: maxDepth)
+        #else
+        return nil
+        #endif
+    }
+
+    #if canImport(ApplicationServices) && canImport(AppKit)
+    private static func readAXElement(_ elem: AXUIElement, depth: Int, maxDepth: Int) -> LiveAXNode {
+        func stringAttr(_ attr: CFString) -> String {
+            var val: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(elem, attr, &val) == .success else { return "" }
+            return (val as? String) ?? ""
+        }
+        var bounds = LiveAXBounds(x: 0, y: 0, width: 0, height: 0)
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(elem, kAXPositionAttribute as CFString, &posRef) == .success,
+           AXUIElementCopyAttributeValue(elem, kAXSizeAttribute as CFString, &sizeRef) == .success,
+           let posAX = posRef, CFGetTypeID(posAX) == AXValueGetTypeID(),
+           let sizeAX = sizeRef, CFGetTypeID(sizeAX) == AXValueGetTypeID() {
+            var pt = CGPoint.zero
+            var sz = CGSize.zero
+            AXValueGetValue(unsafeDowncast(posAX, to: AXValue.self), .cgPoint, &pt)
+            AXValueGetValue(unsafeDowncast(sizeAX, to: AXValue.self), .cgSize, &sz)
+            bounds = LiveAXBounds(x: Int(pt.x.rounded()), y: Int(pt.y.rounded()), width: Int(sz.width.rounded()), height: Int(sz.height.rounded()))
+        }
+        var enabled = true
+        var enRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(elem, kAXEnabledAttribute as CFString, &enRef) == .success, let b = enRef as? Bool {
+            enabled = b
+        }
+        var focused = false
+        var focRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(elem, kAXFocusedAttribute as CFString, &focRef) == .success, let b = focRef as? Bool {
+            focused = b
+        }
+        var childNodes: [LiveAXNode] = []
+        if depth < maxDepth {
+            var chRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(elem, kAXChildrenAttribute as CFString, &chRef) == .success,
+               let arr = chRef as? [AXUIElement] {
+                childNodes = arr.prefix(64).map { readAXElement($0, depth: depth + 1, maxDepth: maxDepth) }
+            }
+        }
+        let title = stringAttr(kAXTitleAttribute as CFString)
+        let desc = stringAttr(kAXDescriptionAttribute as CFString)
+        let valStr = stringAttr(kAXValueAttribute as CFString)
+        return LiveAXNode(
+            automationId: stringAttr(kAXIdentifierAttribute as CFString),
+            name: !title.isEmpty ? title : (!desc.isEmpty ? desc : valStr),
+            controlType: stringAttr(kAXRoleAttribute as CFString),
+            bounds: bounds,
+            isEnabled: enabled,
+            hasKeyboardFocus: focused,
+            children: childNodes
+        )
+    }
+    #endif
 }

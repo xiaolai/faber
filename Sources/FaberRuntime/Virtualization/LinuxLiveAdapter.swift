@@ -339,6 +339,36 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         )
     }
 
+    /// Queries Linux guest AT-SPI2 accessibility tree (`gi.repository.Atspi`) inside the Lima VM.
+    public func axTree(
+        process: String? = nil,
+        title: String? = nil,
+        maxDepth: Int? = nil,
+        session: LiveSession?
+    ) throws -> LiveAXTreeReceipt {
+        let instance = try resolveInstance(session)
+        let host = sessionHost(session)
+        let depth = max(1, min(16, maxDepth ?? 8))
+        let spec = try buildAXTreeCommand(
+            instance: instance,
+            process: process,
+            title: title,
+            maxDepth: depth,
+            host: host
+        )
+        let out = try executor.executeChecked(spec)
+        let tree = try Self.parseAXTreeJSON(out.stdout, maxDepth: depth)
+        return LiveAXTreeReceipt(
+            ok: true,
+            platform: .linux,
+            host: host ?? "local",
+            process: process ?? instance,
+            title: title ?? session?.metadata["routeId"],
+            tree: tree,
+            commands: [spec.displayString]
+        )
+    }
+
     // MARK: - Capture
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
@@ -551,6 +581,141 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             arguments: ["shell", cleanInstance, "--", "sh", "-lc", script]
         )
         return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    /// Builds an AT-SPI2 Python accessibility tree dump command executed inside the Lima Linux guest.
+    public func buildAXTreeCommand(
+        instance: String,
+        process: String? = nil,
+        title: String? = nil,
+        maxDepth: Int = 8,
+        host: String? = nil
+    ) throws -> RuntimeCommandSpec {
+        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let clampedDepth = max(1, min(16, maxDepth))
+        let cleanProcess = try process.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
+        }
+        let cleanTitle = try title.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
+        }
+
+        let pyScript = """
+        import json, os, sys
+        try:
+            import gi
+            gi.require_version('Atspi', '2.0')
+            from gi.repository import Atspi
+        except Exception as exc:
+            sys.stderr.write(f"AT-SPI2 unavailable in guest: {exc}\\n")
+            sys.exit(2)
+
+        proc_filter = os.environ.get('FABER_AX_PROCESS', '').lower().strip()
+        title_filter = os.environ.get('FABER_AX_TITLE', '').lower().strip()
+        max_depth = max(1, min(16, int(os.environ.get('FABER_AX_MAX_DEPTH', '8'))))
+
+        def dump(acc, depth):
+            name = (acc.get_name() or '').strip()
+            role = (acc.get_role_name() or 'accessible').strip()
+            bounds = {'x': 0, 'y': 0, 'width': 0, 'height': 0}
+            try:
+                comp = acc.get_component_iface()
+                if comp is not None:
+                    r = comp.get_extents(Atspi.CoordType.SCREEN)
+                    bounds = {'x': int(r.x), 'y': int(r.y), 'width': max(0, int(r.width)), 'height': max(0, int(r.height))}
+            except Exception:
+                pass
+            enabled = True
+            focused = False
+            try:
+                st = acc.get_state_set()
+                enabled = bool(st.contains(Atspi.StateType.ENABLED))
+                focused = bool(st.contains(Atspi.StateType.FOCUSED))
+            except Exception:
+                pass
+            children = []
+            if depth < max_depth:
+                count = min(64, acc.get_child_count())
+                for idx in range(count):
+                    c = acc.get_child_at_index(idx)
+                    if c is not None:
+                        children.append(dump(c, depth + 1))
+            aid = ''
+            try:
+                aid = acc.get_accessible_id() or ''
+            except Exception:
+                pass
+            return {
+                'automationId': aid,
+                'name': name,
+                'controlType': role,
+                'bounds': bounds,
+                'isEnabled': enabled,
+                'hasKeyboardFocus': focused,
+                'children': children,
+            }
+
+        desktop = Atspi.get_desktop(0)
+        apps = []
+        for idx in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(idx)
+            if app is None:
+                continue
+            aname = (app.get_name() or '').lower()
+            if proc_filter and proc_filter not in aname:
+                continue
+            node = dump(app, 2)
+            if title_filter and title_filter not in json.dumps(node).lower():
+                continue
+            apps.append(node)
+        root = apps[0] if len(apps) == 1 else {
+            'automationId': 'linux-desktop',
+            'name': 'Desktop',
+            'controlType': 'desktop',
+            'bounds': {'x': 0, 'y': 0, 'width': 1440, 'height': 900},
+            'isEnabled': True,
+            'hasKeyboardFocus': False,
+            'children': apps,
+        }
+        print(json.dumps(root))
+        """
+
+        var envExports = ["export FABER_AX_MAX_DEPTH=\(clampedDepth)"]
+        if let cleanProcess {
+            envExports.append("export FABER_AX_PROCESS=\(SSHCommandBuilder.shellQuote(cleanProcess))")
+        }
+        if let cleanTitle {
+            envExports.append("export FABER_AX_TITLE=\(SSHCommandBuilder.shellQuote(cleanTitle))")
+        }
+        let body = "\(envExports.joined(separator: "; ")); python3 -c \(SSHCommandBuilder.shellQuote(pyScript))"
+
+        let prefix = """
+        export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; \
+        if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"; fi; \
+        if [ -z "${WAYLAND_DISPLAY:-}" ]; then for s in "$XDG_RUNTIME_DIR"/wayland-*; do case "$s" in *.lock) continue;; esac; [ -S "$s" ] && export WAYLAND_DISPLAY="$(basename "$s")" && break; done; fi;
+        """
+        let local = RuntimeCommandSpec(
+            executable: "limactl",
+            arguments: ["shell", cleanInstance, "--", "sh", "-lc", "\(prefix) \(body)"]
+        )
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    public static func parseAXTreeJSON(_ data: Data, maxDepth: Int = 8) throws -> LiveAXNode {
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}") else {
+            throw LiveRuntimeError.ioFailed("Linux AT-SPI ax-tree output did not contain JSON.")
+        }
+        let jsonData = Data(trimmed[start...end].utf8)
+        do {
+            let decoded = try JSONDecoder().decode(LiveAXNode.self, from: jsonData)
+            return decoded.clipped(toMaxDepth: maxDepth)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Failed to decode Linux AT-SPI ax-tree JSON: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Private Helpers

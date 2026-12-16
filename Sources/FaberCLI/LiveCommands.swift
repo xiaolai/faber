@@ -199,9 +199,11 @@ enum LiveSubcommand: Equatable, Sendable {
         process: String?,
         title: String?,
         maxDepth: Int?,
+        device: String?,
         host: String?,
         port: Int?,
         proxyJump: String?,
+        allowHostWindow: Bool,
         json: Bool
     )
     case flow(
@@ -526,15 +528,17 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .axTree(let platform, let process, let title, let maxDepth, let host, let port, let proxyJump, let json):
+        case .axTree(let platform, let process, let title, let maxDepth, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             let receipt = try manager.axTree(
                 platform: platform,
                 process: process,
                 title: title,
                 maxDepth: maxDepth,
                 host: host,
+                device: device,
                 port: port,
-                proxyJump: proxyJump
+                proxyJump: proxyJump,
+                allowHostWindow: allowHostWindow
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)

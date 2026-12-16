@@ -175,7 +175,8 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
         let device = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
-        let spec = try buildScreencapCommand(device: device, host: host)
+        let displayId = session?.metadata["displayId"].flatMap(Int.init)
+        let spec = try buildScreencapCommand(device: device, displayId: displayId, host: host)
         let out = try executor.execute(spec)
         if out.exitCode != 0 {
             throw LiveRuntimeError.commandFailed(
@@ -201,6 +202,27 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
             fixture: session?.metadata["fixture"],
             outputPath: outputPath,
             bytes: out.stdout.count,
+            commands: [spec.displayString]
+        )
+    }
+
+    public func axTree(
+        maxDepth: Int? = nil,
+        session: LiveSession?
+    ) throws -> LiveAXTreeReceipt {
+        let device = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let host = sessionHost(session)
+        let depth = max(1, min(16, maxDepth ?? 8))
+        let spec = try buildAXTreeCommand(device: device, host: host)
+        let out = try executor.executeChecked(spec)
+        let tree = try Self.parseUIAutomatorXML(out.stdout, maxDepth: depth)
+        return LiveAXTreeReceipt(
+            ok: true,
+            platform: .android,
+            host: normalizedHostLabel(host),
+            process: device,
+            title: session?.metadata["routeId"],
+            tree: tree,
             commands: [spec.displayString]
         )
     }
@@ -293,7 +315,135 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func buildScreencapCommand(device: String?, host: String?) throws -> RuntimeCommandSpec {
-        try buildADBCommand(device: device, args: ["exec-out", "screencap", "-p"], host: host)
+        try buildScreencapCommand(device: device, displayId: nil, host: host)
+    }
+
+    public func buildScreencapCommand(device: String?, displayId: Int?, host: String?) throws -> RuntimeCommandSpec {
+        var args = ["exec-out", "screencap", "-p"]
+        if let displayId {
+            guard displayId >= 0 else {
+                throw LiveRuntimeError.invalidInput("Android screencap --display-id must be non-negative (got \(displayId)).")
+            }
+            args += ["-d", "\(displayId)"]
+        }
+        return try buildADBCommand(device: device, args: args, host: host)
+    }
+
+    public func buildAXTreeCommand(device: String?, host: String?) throws -> RuntimeCommandSpec {
+        try buildADBCommand(
+            device: device,
+            args: ["shell", "uiautomator dump /data/local/tmp/faber_uidump.xml >/dev/null && cat /data/local/tmp/faber_uidump.xml"],
+            host: host
+        )
+    }
+
+    /// Parses Android `uiautomator dump` XML hierarchy into a unified `LiveAXNode` tree.
+    public static func parseUIAutomatorXML(_ data: Data, maxDepth: Int = 8) throws -> LiveAXNode {
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        guard let xmlStart = raw.range(of: "<hierarchy") ?? raw.range(of: "<?xml") else {
+            throw LiveRuntimeError.ioFailed("Android uiautomator dump output did not contain XML hierarchy.")
+        }
+        let xmlData = Data(raw[xmlStart.lowerBound...].utf8)
+
+        final class Delegate: NSObject, XMLParserDelegate {
+            struct MutableNode {
+                let automationId: String
+                let name: String
+                let controlType: String
+                let bounds: LiveAXBounds
+                let isEnabled: Bool
+                let hasKeyboardFocus: Bool
+                var children: [LiveAXNode] = []
+            }
+            var stack: [MutableNode] = []
+            var roots: [LiveAXNode] = []
+
+            func parser(
+                _ parser: XMLParser,
+                didStartElement elementName: String,
+                namespaceURI: String?,
+                qualifiedName qName: String?,
+                attributes attributeDict: [String: String] = [:]
+            ) {
+                guard elementName == "node" else { return }
+                let text = (attributeDict["text"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let desc = (attributeDict["content-desc"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let resId = (attributeDict["resource-id"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let cls = (attributeDict["class"] ?? "View").trimmingCharacters(in: .whitespacesAndNewlines)
+                let shortClass = cls.split(separator: ".").last.map(String.init) ?? cls
+                let enabled = (attributeDict["enabled"] ?? "true").lowercased() != "false"
+                let focused = (attributeDict["focused"] ?? "false").lowercased() == "true"
+                let bounds = AndroidLiveAdapter.parseUIAutomatorBounds(attributeDict["bounds"] ?? "")
+                stack.append(MutableNode(
+                    automationId: resId,
+                    name: !text.isEmpty ? text : desc,
+                    controlType: shortClass,
+                    bounds: bounds,
+                    isEnabled: enabled,
+                    hasKeyboardFocus: focused
+                ))
+            }
+
+            func parser(
+                _ parser: XMLParser,
+                didEndElement elementName: String,
+                namespaceURI: String?,
+                qualifiedName qName: String?
+            ) {
+                guard elementName == "node", let top = stack.popLast() else { return }
+                let frozen = LiveAXNode(
+                    automationId: top.automationId,
+                    name: top.name,
+                    controlType: top.controlType,
+                    bounds: top.bounds,
+                    isEnabled: top.isEnabled,
+                    hasKeyboardFocus: top.hasKeyboardFocus,
+                    children: top.children
+                )
+                if !stack.isEmpty {
+                    stack[stack.count - 1].children.append(frozen)
+                } else {
+                    roots.append(frozen)
+                }
+            }
+        }
+
+        let delegate = Delegate()
+        let parser = XMLParser(data: xmlData)
+        parser.delegate = delegate
+        guard parser.parse() else {
+            throw LiveRuntimeError.ioFailed(
+                "Failed to parse Android uiautomator XML: \(parser.parserError?.localizedDescription ?? "unknown error")"
+            )
+        }
+
+        if delegate.roots.count == 1 {
+            return delegate.roots[0].clipped(toMaxDepth: maxDepth)
+        }
+        guard !delegate.roots.isEmpty else {
+            throw LiveRuntimeError.ioFailed("Android uiautomator dump XML contained zero <node> elements.")
+        }
+        return LiveAXNode(
+            automationId: "android-root",
+            name: "Hierarchy",
+            controlType: "Hierarchy",
+            bounds: LiveAXBounds(x: 0, y: 0, width: 1080, height: 2400),
+            isEnabled: true,
+            hasKeyboardFocus: false,
+            children: delegate.roots
+        ).clipped(toMaxDepth: maxDepth)
+    }
+
+    public static func parseUIAutomatorBounds(_ raw: String) -> LiveAXBounds {
+        // Parses "[x1,y1][x2,y2]"
+        let nums = raw
+            .split { !($0.isNumber || $0 == "-") }
+            .compactMap { Int($0) }
+        guard nums.count >= 4 else {
+            return LiveAXBounds(x: 0, y: 0, width: 0, height: 0)
+        }
+        let x1 = nums[0], y1 = nums[1], x2 = nums[2], y2 = nums[3]
+        return LiveAXBounds(x: x1, y: y1, width: max(0, x2 - x1), height: max(0, y2 - y1))
     }
 
     public func buildInstallCommand(device: String?, apkPath: String, host: String?) throws -> RuntimeCommandSpec {

@@ -103,7 +103,9 @@ def _build_hdc_plan(fixtures: List[Dict[str, Any]], out_dir: Path, target: str) 
     plan: List[Dict[str, Any]] = []
     for f in fixtures:
         remote_img = f"/data/local/tmp/faber_{f['id']}.jpeg"
+        remote_ax = f"/data/local/tmp/faber_{f['id']}.ax.json"
         local_img = str(out_dir / f"{f['id']}.jpeg")
+        local_ax = str(out_dir / f"{f['id']}.ax.json")
         plan.append({
             "cell": f["id"],
             "size": f"{f['width']}x{f['height']}",
@@ -111,6 +113,8 @@ def _build_hdc_plan(fixtures: List[Dict[str, Any]], out_dir: Path, target: str) 
             "commands": [
                 ["hdc", "-t", target, "shell", "snapshot_display", "-f", remote_img],
                 ["hdc", "-t", target, "file", "recv", remote_img, local_img],
+                ["hdc", "-t", target, "shell", "uitest", "dumpLayout", "-p", remote_ax],
+                ["hdc", "-t", target, "file", "recv", remote_ax, local_ax],
             ],
         })
     return plan

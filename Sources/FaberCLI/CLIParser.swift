@@ -1989,9 +1989,11 @@ enum CLIParser {
             var process: String?
             var title: String?
             var maxDepth: Int?
+            var device: String?
             var host: String?
             var port: Int?
             var proxyJump: String?
+            var allowHostWindow = false
             var json = false
             var i = 0
             while i < rest.count {
@@ -2000,6 +2002,9 @@ enum CLIParser {
                     return .help(subcommand: "live")
                 } else if arg == "--json" {
                     json = true
+                    i += 1
+                } else if arg == "--allow-host-window" {
+                    allowHostWindow = true
                     i += 1
                 } else if let (flag, inlineValue) = splitFlag(arg) {
                     switch flag {
@@ -2010,6 +2015,8 @@ enum CLIParser {
                         process = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--title":
                         title = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--max-depth":
                         let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                         guard let parsed = Int(raw), (1...16).contains(parsed) else {
@@ -2038,9 +2045,11 @@ enum CLIParser {
                 process: process,
                 title: title,
                 maxDepth: maxDepth,
+                device: device,
                 host: host,
                 port: port,
                 proxyJump: proxyJump,
+                allowHostWindow: allowHostWindow,
                 json: json
             ))
 
@@ -3096,7 +3105,7 @@ enum CLIParser {
               faber live posture <state> --platform <p> [--device <id>] [--host <ssh>] [--json]
               faber live capture <route-id|all> --repo <path> --platforms <csv> [--themes light,dark] [--fixture <name>] --out <dir> [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--settle-ms <ms>] [--allow-host-window] [--verify] [--json]
               faber live snapshot --platform <p> --out <png> [--url <url>] [--repo <path>] [--device <id>] [--theme light|dark] [--wayland-display <name>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--allow-host-window] [--verify] [--json]
-              faber live ax-tree --platform windows [--process <name>|--bundle-id <name>] [--title <substr>] [--max-depth <n>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--json]
+              faber live ax-tree --platform <p> [--process <name>|--bundle-id <name>] [--title <substr>] [--max-depth <n>] [--device <id>] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--allow-host-window] [--json]
               faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--theme light|dark] [--host <ssh>] [--port <n>] [--proxy-jump <jump>] [--bundle-id <id>] [--settle-ms <ms>] [--allow-host-window] [--verify] [--json]
               faber live diff <before> <after> [--out <contact-sheet.png>] [--threshold <float>] [--json]
 

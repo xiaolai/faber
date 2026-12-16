@@ -610,7 +610,7 @@ struct VirtualizationAndMailboxTests {
             "--max-depth", "6",
             "--json",
         ])
-        if case .live(.axTree(let platform, let process, _, let maxDepth, let host, let port, let proxyJump, let json)) = axCmd {
+        if case .live(.axTree(let platform, let process, _, let maxDepth, _, let host, let port, let proxyJump, _, let json)) = axCmd {
             #expect(platform == .windows)
             #expect(process == "Mochie")
             #expect(maxDepth == 6)
@@ -1088,6 +1088,129 @@ struct VirtualizationAndMailboxTests {
             #expect(allowLocalHeadless == true && cells == ["home", "chat"] && limaInstance == "faber-linux" && windowsTransport == "ssh" && json == true)
         } else {
             Issue.record("Expected .audit")
+        }
+    }
+
+    @Test("Wave 3: Linux AT-SPI2 axTree, macOS guest mailbox/remote axTree & isolation, VM templates, and live ax-tree CLI parser")
+    func wave3VirtualizationAXTreeAndTemplates() throws {
+        // 1. LinuxLiveAdapter AT-SPI2 axTree + parser
+        let linuxAXJSON = """
+        {"automationId":"main_win","name":"Demo Linux","controlType":"frame","bounds":{"x":0,"y":0,"width":1280,"height":800},"isEnabled":true,"hasKeyboardFocus":true,"children":[{"automationId":"linux_cta","name":"Submit","controlType":"push button","bounds":{"x":50,"y":100,"width":120,"height":40},"isEnabled":true,"hasKeyboardFocus":false,"children":[]}]}
+        """
+        let linuxMock = MockCommandExecutor { spec in
+            if spec.executable == "limactl" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: linuxAXJSON)
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+        let linuxAdapter = LinuxLiveAdapter(executor: linuxMock)
+        let linuxCmd = try linuxAdapter.buildAXTreeCommand(instance: "faber-linux", process: "demo", title: "Main", maxDepth: 4, host: nil)
+        #expect(linuxCmd.executable == "limactl")
+        #expect(linuxCmd.arguments.prefix(4) == ["shell", "faber-linux", "--", "sh"])
+        let linuxSession = LiveSession(
+            sessionId: "linux-w3",
+            platform: .linux,
+            device: "faber-linux",
+            posture: .desktop,
+            host: "local",
+            status: "running",
+            startedAt: "2026-12-16T00:00:00Z",
+            metadata: ["limaInstance": "faber-linux"]
+        )
+        let linuxAX = try linuxAdapter.axTree(process: "demo", title: "Main", maxDepth: 4, session: linuxSession)
+        #expect(linuxAX.ok && linuxAX.platform == .linux)
+        #expect(linuxAX.tree.findTarget("linux_cta")?.bounds.centerPoint.x == 110)
+
+        // 2. LocalVMManager bundled faber-linux.yaml + Windows Autounattend.xml provisioning
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-w3-vm-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+
+        let vmMock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/homebrew/bin/\(spec.arguments.first ?? "tool")\n")
+            }
+            if spec.executable == "limactl" && spec.arguments.prefix(2) == ["list", "--format"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            if spec.executable == "qemu-img" && spec.arguments.first == "create",
+               let qcowPath = spec.arguments.dropLast().last {
+                FileManager.default.createFile(atPath: qcowPath, contents: Data("QCOW".utf8))
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+        let vmManager = LocalVMManager(executor: vmMock, vmRootDirectory: tmpRoot)
+        let bundledLinuxYAML = LocalVMManager.resolveBundledLinuxTemplatePath()
+        #expect(bundledLinuxYAML?.hasSuffix("stacks/linux/faber-linux.yaml") == true)
+        let linuxSetup = try vmManager.setup(platform: .linux)
+        #expect(linuxSetup.commands.contains { $0.contains("stacks/linux/faber-linux.yaml") })
+        _ = try vmManager.setup(platform: .windows)
+        #expect(FileManager.default.fileExists(atPath: tmpRoot.appendingPathComponent("windows/Autounattend.xml").path))
+
+        // 3. MacOSLiveAdapter axTree: refuses host desktop without allowHostWindow (Decision #254),
+        //    builds SSH faber-macos-guest/osascript command for remote host, and round-trips over VirtioFSMailbox
+        let macAdapter = MacOSLiveAdapter(executor: MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) })
+        let unsafeHostSession = LiveSession(
+            sessionId: "mac-local-denied",
+            platform: .macos,
+            device: "im.mochie.app",
+            posture: .desktop,
+            host: "local",
+            status: "running",
+            startedAt: "2026-12-16T00:00:00Z",
+            metadata: ["mode": "local-window", "bundleId": "im.mochie.app"]
+        )
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try macAdapter.axTree(bundleId: "im.mochie.app", maxDepth: 4, session: unsafeHostSession)
+        }
+
+        let remoteMacCmd = try macAdapter.buildAXTreeCommand(bundleId: "im.mochie.app", title: "Home", maxDepth: 4, host: "faber-remote-mac.example")
+        #expect(remoteMacCmd.executable == "/usr/bin/ssh")
+        #expect(remoteMacCmd.arguments.contains("faber-remote-mac.example"))
+
+        let mailboxRoot = tmpRoot.appendingPathComponent("mailbox", isDirectory: true)
+        let mailbox = try VirtioFSMailbox(rootDirectory: mailboxRoot)
+        try mailbox.initializeDirectories()
+        let guestJSON = #"{"automationId":"mac_app","name":"Mochie","controlType":"AXApplication","bounds":{"x":0,"y":0,"width":1000,"height":700},"isEnabled":true,"hasKeyboardFocus":true,"children":[{"automationId":"new_chat_btn","name":"New Chat","controlType":"AXButton","bounds":{"x":20,"y":60,"width":160,"height":36},"isEnabled":true,"hasKeyboardFocus":false,"children":[]}]}"#
+        let mbSession = LiveSession(
+            sessionId: "mac-mb-1",
+            platform: .macos,
+            device: "faber-macos",
+            posture: .desktop,
+            host: "local",
+            status: "running",
+            startedAt: "2026-12-16T00:00:00Z",
+            metadata: ["mailboxPath": mailboxRoot.path, "bundleId": "im.mochie.app"]
+        )
+        let responder = DispatchQueue(label: "test.mailbox.responder")
+        responder.asyncAfter(deadline: .now() + 0.08) {
+            if let reqs = try? mailbox.listPendingRequests() {
+                for req in reqs where req.action == "ax-tree" {
+                    let resp = MailboxResponse(
+                        requestId: req.id,
+                        ok: true,
+                        detail: "Captured guest AX tree",
+                        metadata: ["stdout": guestJSON]
+                    )
+                    _ = try? mailbox.writeResponse(resp)
+                }
+            }
+        }
+        let macAX = try macAdapter.axTree(bundleId: "im.mochie.app", maxDepth: 4, session: mbSession)
+        #expect(macAX.ok && macAX.host == "vm://faber-macos")
+        #expect(macAX.tree.findTarget("new_chat_btn")?.name == "New Chat")
+
+        // 4. CLIParser parses `live ax-tree` Wave 3 flags across all options
+        let axCmd = try CLIParser.parse([
+            "live", "ax-tree", "--platform", "ios", "--process", "im.mochie.app", "--title", "Settings",
+            "--max-depth", "5", "--device", "sim-1", "--host", "faber-remote-mac.example", "--port", "2222",
+            "--proxy-jump", "faber-jump-proxy.example", "--allow-host-window", "--json",
+        ])
+        if case .live(.axTree(let p, let proc, let title, let depth, let dev, let host, let port, let jump, let allowHost, let json)) = axCmd {
+            #expect(p == .ios && proc == "im.mochie.app" && title == "Settings" && depth == 5 && dev == "sim-1" && host == "faber-remote-mac.example" && port == 2222 && jump == "faber-jump-proxy.example" && allowHost == true && json == true)
+        } else {
+            Issue.record("Expected .live(.axTree)")
         }
     }
 }

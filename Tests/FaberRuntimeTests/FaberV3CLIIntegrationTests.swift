@@ -626,5 +626,34 @@ struct FaberV3CLIIntegrationTests {
         #expect(queuedPath.hasPrefix(canonicalVMRoot))
         #expect(FileManager.default.fileExists(atPath: queuedPath))
     }
+
+    @Test("Wave 3 CLI integration: live ax-tree validation and Decision #254 macOS isolation")
+    func wave3LiveAXTreeCLI() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-w3-cli-ax-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let vmRoot = tmp.appendingPathComponent("vms", isDirectory: true)
+        try FileManager.default.createDirectory(at: vmRoot, withIntermediateDirectories: true)
+        let env = [
+            "FABER_LIVE_SESSIONS_PATH": tmp.appendingPathComponent("sessions.json").path,
+            "FABER_LIVE_WALL_STATE_PATH": tmp.appendingPathComponent("live-wall-state.json").path,
+            "FABER_RUNNERS_PATH": tmp.appendingPathComponent("runners.json").path,
+            "FABER_VM_ROOT": vmRoot.path,
+            "PATH": "/usr/bin:/bin",
+        ]
+
+        // 1. Missing --platform fails cleanly with usage error
+        let missingPlat = try runCLI(["live", "ax-tree", "--json"], extraEnvironment: env)
+        #expect(missingPlat.exitCode != 0)
+        #expect(missingPlat.stderr.contains("--platform") || missingPlat.stdout.contains("--platform"))
+
+        // 2. macOS ax-tree refuses host desktop cleanly when no Tart VM or mailbox is configured (Decision #254)
+        let macRefusal = try runCLI(["live", "ax-tree", "--platform", "macos", "--json"], extraEnvironment: env)
+        #expect(macRefusal.exitCode != 0)
+        let combined = macRefusal.stdout + "\n" + macRefusal.stderr
+        #expect(combined.contains("faber vm setup macos") || combined.contains("--allow-host-window"))
+    }
 }
 #endif

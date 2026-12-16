@@ -226,7 +226,44 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "HarmonyOS NEXT surface")
         }
 
+        var commands: [String] = []
+        if case .type(let text, let targetLabel?) = action,
+           !targetLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let treeReceipt = try axTree(maxDepth: 8, session: session)
+            commands.append(contentsOf: treeReceipt.commands)
+            guard let node = treeReceipt.tree.findTarget(targetLabel) else {
+                throw LiveRuntimeError.invalidInput(
+                    "HarmonyOS target '\(targetLabel)' not found in live layout tree ('uitest dumpLayout')."
+                )
+            }
+            let pt = node.bounds.centerPoint
+            let focusSpec = try buildInputCommand(
+                target: target,
+                action: .tap(x: pt.x, y: pt.y, target: nil),
+                host: host
+            )
+            commands.append(focusSpec.displayString)
+            try executor.executeChecked(focusSpec)
+            let clean = try RuntimeInputSanitizer.validateTextInput(text)
+            let typeSpec = try buildHDCCommand(
+                target: target,
+                args: ["shell", "uitest", "uiInput", "inputText", "\(Int(pt.x.rounded()))", "\(Int(pt.y.rounded()))", clean],
+                host: host
+            )
+            commands.append(typeSpec.displayString)
+            try executor.executeChecked(typeSpec)
+            return LiveActionReceipt(
+                ok: true,
+                platform: .harmony,
+                sessionId: session?.sessionId,
+                action: action.actionName,
+                detail: "Focused '\(targetLabel)' (\(Int(pt.x.rounded())),\(Int(pt.y.rounded()))) and typed text on HarmonyOS NEXT.",
+                commands: commands
+            )
+        }
+
         let spec = try buildInputCommand(target: target, action: action, host: host)
+        commands.append(spec.displayString)
         try executor.executeChecked(spec)
 
         return LiveActionReceipt(
@@ -235,7 +272,32 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             sessionId: session?.sessionId,
             action: action.actionName,
             detail: "Executed HarmonyOS NEXT '\(action.actionName)' command.",
-            commands: [spec.displayString]
+            commands: commands
+        )
+    }
+
+    /// Queries HarmonyOS NEXT UI hierarchy via `hdc shell uitest dumpLayout`.
+    public func axTree(
+        maxDepth: Int? = nil,
+        session: LiveSession?
+    ) throws -> LiveAXTreeReceipt {
+        let target = try resolveConnectedTarget(requestedTarget: session?.device, host: sessionHost(session))
+        let host = sessionHost(session)
+        let depth = max(1, min(16, maxDepth ?? 8))
+        let remoteLayout = "/data/local/tmp/faber-layout-\(UUID().uuidString.prefix(8).lowercased()).json"
+        let dumpSpec = try buildAXTreeCommand(target: target, remotePath: remoteLayout, host: host)
+        let out = try executor.executeChecked(dumpSpec)
+        let cleanRemote = try? buildHDCCommand(target: target, args: ["shell", "rm", "-f", remoteLayout], host: host)
+        if let cleanRemote { _ = try? executor.execute(cleanRemote) }
+        let tree = try Self.parseUITestLayoutJSON(out.stdout, maxDepth: depth)
+        return LiveAXTreeReceipt(
+            ok: true,
+            platform: .harmony,
+            host: normalizedHostLabel(host),
+            process: target,
+            title: session?.metadata["routeId"],
+            tree: tree,
+            commands: [dumpSpec.displayString]
         )
     }
 
@@ -282,20 +344,39 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             target = activeTargets.first
         }
 
-        let snapSpec = try buildSnapshotCommand(target: target, remotePath: Self.remoteSnapshotPath, host: host)
+        let remoteShot = "/data/local/tmp/faber-harmony-\(UUID().uuidString.prefix(8).lowercased()).png"
+        let snapSpec = try buildSnapshotCommand(target: target, remotePath: remoteShot, host: host)
         commands.append(snapSpec.displayString)
         try executor.executeChecked(snapSpec)
 
-        let pullSpec = try buildPullSnapshotCommand(target: target, remotePath: Self.remoteSnapshotPath, host: host)
-        commands.append(pullSpec.displayString)
-        let pullOut = try executor.executeChecked(pullSpec)
-
         let outURL = URL(fileURLWithPath: outputPath)
-        do {
-            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try pullOut.stdout.write(to: outURL, options: .atomic)
-        } catch {
-            throw LiveRuntimeError.ioFailed("Failed writing HarmonyOS NEXT screenshot to '\(outputPath)': \(error.localizedDescription)")
+        try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        var byteCount = 0
+        if host == nil {
+            let recvSpec = try buildFileRecvCommand(target: target, remotePath: remoteShot, localPath: outputPath, host: nil)
+            commands.append(recvSpec.displayString)
+            let recvOut = try executor.execute(recvSpec)
+            let recvSize = ((try? FileManager.default.attributesOfItem(atPath: outputPath))?[.size] as? NSNumber)?.intValue ?? 0
+            if recvOut.exitCode == 0 && recvSize > 0 {
+                byteCount = recvSize
+            }
+        }
+
+        if byteCount == 0 {
+            let pullSpec = try buildPullSnapshotCommand(target: target, remotePath: remoteShot, host: host)
+            commands.append(pullSpec.displayString)
+            let pullOut = try executor.executeChecked(pullSpec)
+            do {
+                try pullOut.stdout.write(to: outURL, options: .atomic)
+                byteCount = pullOut.stdout.count
+            } catch {
+                throw LiveRuntimeError.ioFailed("Failed writing HarmonyOS NEXT screenshot to '\(outputPath)': \(error.localizedDescription)")
+            }
+        }
+
+        if let rmSpec = try? buildHDCCommand(target: target, args: ["shell", "rm", "-f", remoteShot], host: host) {
+            _ = try? executor.execute(rmSpec)
         }
 
         return LiveCaptureReceipt(
@@ -305,7 +386,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             theme: session?.metadata["theme"].flatMap(LiveTheme.parse),
             fixture: session?.metadata["fixture"],
             outputPath: outputPath,
-            bytes: pullOut.stdout.count,
+            bytes: byteCount,
             commands: commands
         )
     }
@@ -434,6 +515,78 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             args: ["shell", "cat", remotePath],
             host: host
         )
+    }
+
+    public func buildFileRecvCommand(
+        target: String?,
+        remotePath: String,
+        localPath: String,
+        host: String?
+    ) throws -> RuntimeCommandSpec {
+        try buildHDCCommand(
+            target: target,
+            args: ["file", "recv", remotePath, localPath],
+            host: host
+        )
+    }
+
+    public func buildAXTreeCommand(
+        target: String?,
+        remotePath: String = "/data/local/tmp/faber-layout.json",
+        host: String?
+    ) throws -> RuntimeCommandSpec {
+        let quotedPath = SSHCommandBuilder.shellQuote(remotePath)
+        return try buildHDCCommand(
+            target: target,
+            args: ["shell", "uitest dumpLayout -p \(quotedPath) >/dev/null && cat \(quotedPath)"],
+            host: host
+        )
+    }
+
+    /// Parses HarmonyOS `uitest dumpLayout` JSON tree into unified `LiveAXNode`.
+    public static func parseUITestLayoutJSON(_ data: Data, maxDepth: Int = 8) throws -> LiveAXNode {
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}") else {
+            throw LiveRuntimeError.ioFailed("HarmonyOS uitest dumpLayout output did not contain JSON.")
+        }
+        let jsonData = Data(trimmed[start...end].utf8)
+        guard let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+            throw LiveRuntimeError.ioFailed("Failed to decode HarmonyOS uitest dumpLayout JSON.")
+        }
+
+        func convert(_ item: [String: Any]) -> LiveAXNode {
+            let attrs = (item["attributes"] as? [String: Any]) ?? item
+            let id = (attrs["id"] as? String) ?? (attrs["accessibilityId"] as? String) ?? ""
+            let text = (attrs["text"] as? String) ?? (attrs["description"] as? String) ?? ""
+            let type = (attrs["type"] as? String) ?? "Component"
+            let enabledStr = (attrs["enabled"] as? String)?.lowercased()
+            let enabled = enabledStr.map { $0 != "false" && $0 != "0" } ?? ((attrs["enabled"] as? Bool) ?? true)
+            let focusedStr = (attrs["focused"] as? String)?.lowercased()
+            let focused = focusedStr.map { $0 == "true" || $0 == "1" } ?? ((attrs["focused"] as? Bool) ?? false)
+            let boundsStr = (attrs["bounds"] as? String) ?? ""
+            let bounds = AndroidLiveAdapter.parseUIAutomatorBounds(boundsStr)
+            let rawChildren = (item["children"] as? [[String: Any]]) ?? []
+            return LiveAXNode(
+                automationId: id,
+                name: text,
+                controlType: type,
+                bounds: bounds,
+                isEnabled: enabled,
+                hasKeyboardFocus: focused,
+                children: rawChildren.map(convert)
+            )
+        }
+        return convert(obj).clipped(toMaxDepth: maxDepth)
+    }
+
+    private func resolveConnectedTarget(requestedTarget: String?, host: String?) throws -> String? {
+        let cleanReq = try requestedTarget.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let active = discoverHDCTargets(host: host)
+        if let cleanReq, active.contains(cleanReq) {
+            return cleanReq
+        }
+        return active.first ?? cleanReq
     }
 
     // MARK: - Private Helpers

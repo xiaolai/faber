@@ -45,17 +45,22 @@ public sealed class CaptureService
     public CaptureOutput CapturePng(
         string backend = "dxgi",
         string? windowTitle = null,
+        string? processName = null,
         int? targetWidth = null,
         int? targetHeight = null)
     {
         var normalizedBackend = backend.Trim().ToLowerInvariant();
-        if (normalizedBackend is not ("dxgi" or "wgc" or "gdi"))
+        if (normalizedBackend is not ("auto" or "dxgi" or "wgc" or "gdi"))
         {
-            throw new ArgumentException($"Unsupported capture backend '{backend}'. Expected dxgi, wgc, or gdi.");
+            throw new ArgumentException($"Unsupported capture backend '{backend}'. Expected auto, dxgi, wgc, or gdi.");
         }
 
         IntPtr targetHwnd = IntPtr.Zero;
-        if (!string.IsNullOrWhiteSpace(windowTitle))
+        if (!string.IsNullOrWhiteSpace(processName))
+        {
+            targetHwnd = UiaService.FindWindowByProcessName(processName, windowTitle);
+        }
+        if (targetHwnd == IntPtr.Zero && !string.IsNullOrWhiteSpace(windowTitle))
         {
             targetHwnd = UiaService.FindWindowByTitle(windowTitle);
         }
@@ -108,7 +113,7 @@ public sealed class CaptureService
             if (!capturedByWindow)
             {
                 graphics.CopyFromScreen(x, y, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
-                if (normalizedBackend is "dxgi" or "wgc")
+                if (normalizedBackend is "auto" or "dxgi" or "wgc")
                 {
                     effectiveBackend = $"{normalizedBackend}-gdi-fallback";
                 }

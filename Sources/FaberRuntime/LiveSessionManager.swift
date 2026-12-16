@@ -1064,7 +1064,76 @@ public final class LiveSessionManager: @unchecked Sendable {
                 proxyJump: proxyJump,
                 allowHostWindow: allowHostWindow
             )
-            let receipt = try adapter.input(action: action, session: session)
+            let effectiveAction: LiveInputAction
+            var prefixCommands: [String] = []
+            switch action {
+            case .tap(let x, let y, let target?) where x == nil && y == nil && platform != .web && platform != .windows:
+                let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+                if cleanTarget.isEmpty {
+                    effectiveAction = action
+                } else {
+                    let treeReceipt = try axTree(
+                        platform: platform,
+                        process: session.metadata["bundleId"],
+                        host: host,
+                        device: device,
+                        port: port,
+                        proxyJump: proxyJump,
+                        allowHostWindow: allowHostWindow
+                    )
+                    prefixCommands.append(contentsOf: treeReceipt.commands)
+                    guard let matched = treeReceipt.tree.findTarget(cleanTarget) else {
+                        throw LiveRuntimeError.invalidInput(
+                            "Semantic target '\(cleanTarget)' not found in live \(platform.rawValue) AX tree."
+                        )
+                    }
+                    let center = matched.bounds.centerPoint
+                    effectiveAction = .tap(x: center.x, y: center.y, target: nil)
+                }
+            case .type(let text, let target?) where platform != .web && platform != .windows && platform != .harmony:
+                let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+                if cleanTarget.isEmpty {
+                    effectiveAction = action
+                } else {
+                    let treeReceipt = try axTree(
+                        platform: platform,
+                        process: session.metadata["bundleId"],
+                        host: host,
+                        device: device,
+                        port: port,
+                        proxyJump: proxyJump,
+                        allowHostWindow: allowHostWindow
+                    )
+                    prefixCommands.append(contentsOf: treeReceipt.commands)
+                    guard let matched = treeReceipt.tree.findTarget(cleanTarget) else {
+                        throw LiveRuntimeError.invalidInput(
+                            "Semantic target '\(cleanTarget)' not found in live \(platform.rawValue) AX tree."
+                        )
+                    }
+                    let center = matched.bounds.centerPoint
+                    let focusReceipt = try adapter.input(
+                        action: .tap(x: center.x, y: center.y, target: nil),
+                        session: session
+                    )
+                    prefixCommands.append(contentsOf: focusReceipt.commands)
+                    effectiveAction = .type(text: text, target: nil)
+                }
+            default:
+                effectiveAction = action
+            }
+
+            let rawReceipt = try adapter.input(action: effectiveAction, session: session)
+            let receipt = prefixCommands.isEmpty
+                ? rawReceipt
+                : LiveActionReceipt(
+                    ok: rawReceipt.ok,
+                    platform: rawReceipt.platform,
+                    sessionId: rawReceipt.sessionId,
+                    action: rawReceipt.action,
+                    detail: rawReceipt.detail,
+                    commands: prefixCommands + rawReceipt.commands,
+                    artifactPath: rawReceipt.artifactPath
+                )
 
             if case .posture(let newPosture) = action {
                 let vp = newPosture.defaultViewport
@@ -1555,47 +1624,77 @@ public final class LiveSessionManager: @unchecked Sendable {
         }
     }
 
-    /// Queries the live UI accessibility tree on platforms supporting structured AX inspection.
+    /// Queries the live UI accessibility tree across all 7 Faber platforms.
     public func axTree(
         platform: LivePlatform,
         process: String? = nil,
         title: String? = nil,
         maxDepth: Int? = nil,
         host: String? = nil,
+        device: String? = nil,
         port: Int? = nil,
-        proxyJump: String? = nil
-    ) throws -> WindowsAXTreeReceipt {
-        guard platform == .windows else {
-            throw LiveRuntimeError.adapterNotImplemented(
-                platform: platform,
-                note: "Structured 'live ax-tree' is currently implemented for --platform windows."
-            )
-        }
-        guard let winAdapter = adapters[.windows] as? WindowsLiveAdapter else {
-            throw LiveRuntimeError.adapterNotImplemented(
-                platform: .windows,
-                note: "Registered Windows adapter does not support axTree."
-            )
-        }
+        proxyJump: String? = nil,
+        allowHostWindow: Bool = false
+    ) throws -> LiveAXTreeReceipt {
         let (session, _) = try effectiveSession(
-            for: .windows,
+            for: platform,
             host: host,
-            device: nil,
+            device: device,
             port: port,
-            proxyJump: proxyJump
+            proxyJump: proxyJump,
+            allowHostWindow: allowHostWindow
         )
         let resolvedHost = session.host == "local" ? nil : session.host
         let resolvedPort = port ?? session.metadata["port"].flatMap(Int.init)
         let resolvedJump = proxyJump ?? session.metadata["proxyJump"]
         let resolvedProcess = process ?? session.metadata["bundleId"]
-        return try winAdapter.axTree(
-            process: resolvedProcess,
-            title: title,
-            maxDepth: maxDepth,
-            host: resolvedHost,
-            port: resolvedPort,
-            proxyJump: resolvedJump
-        )
+        let resolvedTitle = title ?? session.metadata["routeId"]
+        let clampedDepth = maxDepth ?? 8
+
+        switch platform {
+        case .windows:
+            guard let winAdapter = adapters[.windows] as? WindowsLiveAdapter else {
+                throw LiveRuntimeError.adapterNotImplemented(platform: .windows, note: "Registered Windows adapter does not support axTree.")
+            }
+            return try winAdapter.axTree(
+                process: resolvedProcess,
+                title: resolvedTitle,
+                maxDepth: clampedDepth,
+                host: resolvedHost,
+                port: resolvedPort,
+                proxyJump: resolvedJump
+            )
+        case .web:
+            guard let webAdapter = adapters[.web] as? WebLiveAdapter else {
+                throw LiveRuntimeError.adapterNotImplemented(platform: .web, note: "Registered Web adapter does not support axTree.")
+            }
+            return try webAdapter.axTree(maxDepth: clampedDepth, session: session)
+        case .ios:
+            guard let iosAdapter = adapters[.ios] as? IOSLiveAdapter else {
+                throw LiveRuntimeError.adapterNotImplemented(platform: .ios, note: "Registered iOS adapter does not support axTree.")
+            }
+            return try iosAdapter.axTree(maxDepth: clampedDepth, allowHostWindow: allowHostWindow, session: session)
+        case .android:
+            guard let androidAdapter = adapters[.android] as? AndroidLiveAdapter else {
+                throw LiveRuntimeError.adapterNotImplemented(platform: .android, note: "Registered Android adapter does not support axTree.")
+            }
+            return try androidAdapter.axTree(maxDepth: clampedDepth, session: session)
+        case .linux:
+            guard let linuxAdapter = adapters[.linux] as? LinuxLiveAdapter else {
+                throw LiveRuntimeError.adapterNotImplemented(platform: .linux, note: "Registered Linux adapter does not support axTree.")
+            }
+            return try linuxAdapter.axTree(process: resolvedProcess, title: resolvedTitle, maxDepth: clampedDepth, session: session)
+        case .macos:
+            guard let macAdapter = adapters[.macos] as? MacOSLiveAdapter else {
+                throw LiveRuntimeError.adapterNotImplemented(platform: .macos, note: "Registered macOS adapter does not support axTree.")
+            }
+            return try macAdapter.axTree(bundleId: resolvedProcess, title: resolvedTitle, maxDepth: clampedDepth, session: session)
+        case .harmony:
+            guard let harmonyAdapter = adapters[.harmony] as? HarmonyOSLiveAdapter else {
+                throw LiveRuntimeError.adapterNotImplemented(platform: .harmony, note: "Registered HarmonyOS adapter does not support axTree.")
+            }
+            return try harmonyAdapter.axTree(maxDepth: clampedDepth, session: session)
+        }
     }
 
     // MARK: - Declarative Flow Execution
@@ -1705,13 +1804,35 @@ public final class LiveSessionManager: @unchecked Sendable {
                     )
                 }
 
-                let windowsTree: WindowsAXTreeReceipt? = (platform == .windows)
+                let builtinAssertionKeys: Set<String> = [
+                    "route", "currentroute", "fromroute", "toroute", "platform",
+                    "action", "posture", "layout", "theme", "appearance",
+                    "bytes", "capture.bytes", "screenshot.bytes",
+                    "screenshot.exists", "capture.exists",
+                    "screenshot.nonempty", "capture.nonempty",
+                    "visual.verdict", "visual.grade", "visual.entropy", "entropy", "visual.findingcount",
+                ]
+                let needsAXTree = step.assertions.contains { expr in
+                    let lhs = expr
+                        .split(whereSeparator: { $0 == "=" || $0 == "!" || $0 == "<" || $0 == ">" })
+                        .first?
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .components(separatedBy: " contains ")
+                        .first?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    guard !lhs.isEmpty else { return false }
+                    if assertionFacts[lhs] != nil { return false }
+                    return !builtinAssertionKeys.contains(lhs.lowercased())
+                }
+                let liveAXTree: LiveAXTreeReceipt? = needsAXTree
                     ? (try? axTree(
-                        platform: .windows,
+                        platform: platform,
                         process: cleanBundleId,
                         host: host,
+                        device: device,
                         port: port,
-                        proxyJump: proxyJump
+                        proxyJump: proxyJump,
+                        allowHostWindow: allowHostWindow
                     ))
                     : nil
 
@@ -1726,7 +1847,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                     screenshotPath: cap.outputPath,
                     captureBytes: cap.bytes,
                     visualGrade: visualGrade,
-                    windowsAXTree: windowsTree,
+                    windowsAXTree: liveAXTree,
                     facts: assertionFacts
                 )
 

@@ -1,6 +1,9 @@
 #if canImport(AppKit)
 import AppKit
 #endif
+#if canImport(ApplicationServices)
+import ApplicationServices
+#endif
 import CoreGraphics
 import Darwin
 import Foundation
@@ -583,6 +586,87 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         )
     }
 
+    /// Queries macOS Accessibility tree (`AXUIElement`) strictly from isolated Tart/remote SSH host,
+    /// VirtioFS mailbox guest runner, or explicit `--allow-host-window`.
+    public func axTree(
+        bundleId: String? = nil,
+        title: String? = nil,
+        maxDepth: Int? = nil,
+        session: LiveSession?
+    ) throws -> LiveAXTreeReceipt {
+        let clampedDepth = max(1, min(16, maxDepth ?? 8))
+        let resolvedBundleId = bundleId ?? session?.metadata["bundleId"]
+        if let mailboxPath = session?.metadata["mailboxPath"], !mailboxPath.isEmpty {
+            let mailbox = try VirtioFSMailbox(rootDirectory: URL(fileURLWithPath: mailboxPath))
+            let req = MailboxRequest(
+                action: "ax-tree",
+                payload: [
+                    "bundleId": resolvedBundleId ?? "",
+                    "title": title ?? "",
+                    "maxDepth": "\(clampedDepth)",
+                ]
+            )
+            let reqURL = try mailbox.enqueueRequest(req)
+            if let resp = try? mailbox.waitForResponse(requestId: req.id, timeoutSeconds: 5.0),
+               resp.ok {
+                let rawOut: String? = resp.metadata["stdout"] ?? resp.artifactRelativePath.flatMap { rel in
+                    (try? mailbox.readFileSafely(relativePath: rel)).flatMap { String(data: $0, encoding: .utf8) }
+                }
+                if let rawOut,
+                   let parsed = try? Self.parseAXTreeJSON(Data(rawOut.utf8), maxDepth: clampedDepth) {
+                    return LiveAXTreeReceipt(
+                        ok: true,
+                        platform: .macos,
+                        host: "vm://\(session?.device ?? Self.defaultVMName)",
+                        process: resolvedBundleId,
+                        title: title,
+                        tree: parsed,
+                        commands: ["VirtioFSMailbox(ax-tree -> \(reqURL.lastPathComponent))"]
+                    )
+                }
+            }
+            throw LiveRuntimeError.ioFailed(
+                "Enqueued macOS guest mailbox ax-tree request at '\(reqURL.path)', but faber-macos-guest did not respond within timeout."
+            )
+        }
+
+        let targetHost = try resolveIsolatedTargetHost(session: session)
+        if targetHost == nil {
+            guard let localTree = Self.nativeLocalAXTree(bundleId: resolvedBundleId, title: title, maxDepth: clampedDepth) else {
+                throw LiveRuntimeError.invalidInput(
+                    "Unable to inspect macOS AXUIElement hierarchy for '\(resolvedBundleId ?? "frontmost app")' on local host (ensure Accessibility permission is granted and window is visible)."
+                )
+            }
+            return LiveAXTreeReceipt(
+                ok: true,
+                platform: .macos,
+                host: "local",
+                process: resolvedBundleId,
+                title: title,
+                tree: localTree,
+                commands: ["AXUIElementCopyAttributeValue(bundleId=\(resolvedBundleId ?? "frontmost"))"]
+            )
+        }
+
+        let spec = try buildAXTreeCommand(
+            bundleId: resolvedBundleId,
+            title: title,
+            maxDepth: clampedDepth,
+            host: targetHost
+        )
+        let out = try executor.executeChecked(spec)
+        let tree = try Self.parseAXTreeJSON(out.stdout, maxDepth: clampedDepth)
+        return LiveAXTreeReceipt(
+            ok: true,
+            platform: .macos,
+            host: targetHost ?? "local",
+            process: resolvedBundleId,
+            title: title,
+            tree: tree,
+            commands: [spec.displayString]
+        )
+    }
+
     // MARK: - Capture
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
@@ -897,6 +981,150 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             arguments: args
         )
         return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    public func buildAXTreeCommand(
+        bundleId: String? = nil,
+        title: String? = nil,
+        maxDepth: Int = 8,
+        host: String?
+    ) throws -> RuntimeCommandSpec {
+        let clampedDepth = max(1, min(16, maxDepth))
+        let cleanBundle = try bundleId.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateBundleIdentifier(t)
+        }
+        let cleanTitle = try title.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
+        }
+        let script = """
+        import AppKit
+        import ApplicationServices
+        import Foundation
+        struct Bounds: Encodable { let x, y, width, height: Int }
+        struct Node: Encodable {
+            let automationId, name, controlType: String
+            let bounds: Bounds
+            let isEnabled, hasKeyboardFocus: Bool
+            let children: [Node]
+        }
+        func dump(_ el: AXUIElement, _ depth: Int, _ maxD: Int) -> Node {
+            func s(_ a: CFString) -> String {
+                var r: CFTypeRef?
+                return (AXUIElementCopyAttributeValue(el, a, &r) == .success) ? ((r as? String) ?? "") : ""
+            }
+            var b = Bounds(x: 0, y: 0, width: 0, height: 0)
+            var pR: CFTypeRef?; var sR: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &pR) == .success,
+               AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sR) == .success,
+               let p = pR, CFGetTypeID(p) == AXValueGetTypeID(),
+               let sz = sR, CFGetTypeID(sz) == AXValueGetTypeID() {
+                var pt = CGPoint.zero; var cgSz = CGSize.zero
+                AXValueGetValue(unsafeBitCast(p, to: AXValue.self), .cgPoint, &pt)
+                AXValueGetValue(unsafeBitCast(sz, to: AXValue.self), .cgSize, &cgSz)
+                b = Bounds(x: Int(pt.x.rounded()), y: Int(pt.y.rounded()), width: Int(cgSz.width.rounded()), height: Int(cgSz.height.rounded()))
+            }
+            var eR: CFTypeRef?; let en = (AXUIElementCopyAttributeValue(el, kAXEnabledAttribute as CFString, &eR) == .success) ? ((eR as? Bool) ?? true) : true
+            var fR: CFTypeRef?; let foc = (AXUIElementCopyAttributeValue(el, kAXFocusedAttribute as CFString, &fR) == .success) ? ((fR as? Bool) ?? false) : false
+            var ch: [Node] = []
+            if depth < maxD {
+                var cR: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &cR) == .success, let arr = cR as? [AXUIElement] {
+                    ch = arr.prefix(64).map { dump($0, depth + 1, maxD) }
+                }
+            }
+            let title = s(kAXTitleAttribute as CFString)
+            let desc = s(kAXDescriptionAttribute as CFString)
+            let val = s(kAXValueAttribute as CFString)
+            return Node(automationId: s(kAXIdentifierAttribute as CFString), name: !title.isEmpty ? title : (!desc.isEmpty ? desc : val), controlType: s(kAXRoleAttribute as CFString), bounds: b, isEnabled: en, hasKeyboardFocus: foc, children: ch)
+        }
+        let bid = ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"] ?? ""
+        let maxD = Int(ProcessInfo.processInfo.environment["FABER_AX_MAX_DEPTH"] ?? "8") ?? 8
+        let pid: pid_t? = !bid.isEmpty
+            ? NSRunningApplication.runningApplications(withBundleIdentifier: bid).first?.processIdentifier
+            : NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard let targetPID = pid else { fputs("No matching macOS process\\n", stderr); exit(1) }
+        let root = dump(AXUIElementCreateApplication(targetPID), 1, maxD)
+        if let data = try? JSONEncoder().encode(root), let text = String(data: data, encoding: .utf8) { print(text) }
+        """
+        var env = ["FABER_AX_MAX_DEPTH": "\(clampedDepth)"]
+        if let cleanBundle { env["FABER_TARGET_BUNDLE_ID"] = cleanBundle }
+        if let cleanTitle { env["FABER_AX_TITLE"] = cleanTitle }
+        let local = RuntimeCommandSpec(executable: "/usr/bin/swift", arguments: ["-e", script], environment: env)
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    public static func parseAXTreeJSON(_ data: Data, maxDepth: Int = 8) throws -> LiveAXNode {
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}") else {
+            throw LiveRuntimeError.ioFailed("macOS ax-tree output did not contain JSON.")
+        }
+        let jsonData = Data(trimmed[start...end].utf8)
+        do {
+            return try JSONDecoder().decode(LiveAXNode.self, from: jsonData).clipped(toMaxDepth: maxDepth)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Failed to decode macOS ax-tree JSON: \(error.localizedDescription)")
+        }
+    }
+
+    public static func nativeLocalAXTree(bundleId: String?, title: String?, maxDepth: Int) -> LiveAXNode? {
+        #if canImport(AppKit) && canImport(ApplicationServices)
+        let pid: pid_t? = {
+            if let bundleId, !bundleId.isEmpty {
+                return NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first?.processIdentifier
+            }
+            return NSWorkspace.shared.frontmostApplication?.processIdentifier
+        }()
+        guard let targetPID = pid else { return nil }
+        func dump(_ el: AXUIElement, depth: Int) -> LiveAXNode {
+            func str(_ attr: CFString) -> String {
+                var r: CFTypeRef?
+                return (AXUIElementCopyAttributeValue(el, attr, &r) == .success) ? ((r as? String) ?? "") : ""
+            }
+            var b = LiveAXBounds(x: 0, y: 0, width: 0, height: 0)
+            var pR: CFTypeRef?; var sR: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &pR) == .success,
+               AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sR) == .success,
+               let p = pR, CFGetTypeID(p) == AXValueGetTypeID(),
+               let s = sR, CFGetTypeID(s) == AXValueGetTypeID() {
+                var pt = CGPoint.zero; var cgSz = CGSize.zero
+                AXValueGetValue(unsafeDowncast(p, to: AXValue.self), .cgPoint, &pt)
+                AXValueGetValue(unsafeDowncast(s, to: AXValue.self), .cgSize, &cgSz)
+                b = LiveAXBounds(x: Int(pt.x.rounded()), y: Int(pt.y.rounded()), width: Int(cgSz.width.rounded()), height: Int(cgSz.height.rounded()))
+            }
+            var eR: CFTypeRef?; let en = (AXUIElementCopyAttributeValue(el, kAXEnabledAttribute as CFString, &eR) == .success) ? ((eR as? Bool) ?? true) : true
+            var fR: CFTypeRef?; let foc = (AXUIElementCopyAttributeValue(el, kAXFocusedAttribute as CFString, &fR) == .success) ? ((fR as? Bool) ?? false) : false
+            var ch: [LiveAXNode] = []
+            if depth < maxDepth {
+                var cR: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &cR) == .success,
+                   let arr = cR as? [AXUIElement] {
+                    ch = arr.prefix(64).map { dump($0, depth: depth + 1) }
+                }
+            }
+            let titleStr = str(kAXTitleAttribute as CFString)
+            let descStr = str(kAXDescriptionAttribute as CFString)
+            let valStr = str(kAXValueAttribute as CFString)
+            return LiveAXNode(
+                automationId: str(kAXIdentifierAttribute as CFString),
+                name: !titleStr.isEmpty ? titleStr : (!descStr.isEmpty ? descStr : valStr),
+                controlType: str(kAXRoleAttribute as CFString),
+                bounds: b,
+                isEnabled: en,
+                hasKeyboardFocus: foc,
+                children: ch
+            )
+        }
+        let root = dump(AXUIElementCreateApplication(targetPID), depth: 1)
+        if let title, !title.isEmpty, let matchedWindow = root.children.first(where: { $0.name.localizedCaseInsensitiveContains(title) }) {
+            return matchedWindow
+        }
+        return root
+        #else
+        return nil
+        #endif
     }
 
     // MARK: - Private Helpers

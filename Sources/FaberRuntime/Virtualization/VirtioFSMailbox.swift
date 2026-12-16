@@ -364,6 +364,25 @@ public struct VirtioFSMailbox: Sendable {
         }
     }
 
+    public func waitForResponse(
+        requestId: String,
+        timeoutSeconds: TimeInterval = 5.0,
+        pollIntervalSeconds: TimeInterval = 0.05
+    ) throws -> MailboxResponse? {
+        try validateIdentifier(requestId, field: "requestId")
+        let deadline = Date().addingTimeInterval(max(0.05, timeoutSeconds))
+        let step = max(0.01, pollIntervalSeconds)
+        while true {
+            if let response = try readResponse(requestId: requestId) {
+                return response
+            }
+            if Date() >= deadline {
+                return nil
+            }
+            Thread.sleep(forTimeInterval: step)
+        }
+    }
+
     public func listPendingRequests() throws -> [MailboxRequest] {
         try initializeDirectories()
         let entries = try FileManager.default.contentsOfDirectory(atPath: requestsDirectory.path).sorted()

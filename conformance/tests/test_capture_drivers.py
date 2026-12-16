@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from conformance.runner import LIFECYCLE_ORDER, SUPPORTED_TARGETS, AuditRunner
 from stacks.android import capture as android_capture
+from stacks.harmonyos import capture as harmonyos_capture
 from stacks.ios import capture as ios_capture
 from stacks.linux import capture as linux_capture
 from stacks.macos.capture import CommandResult
@@ -280,10 +281,10 @@ def test_android_capture_adb_screencap_and_postures_pass(tmp_path: Path, monkeyp
 
 
 def test_runner_supports_all_5_tier1_targets() -> None:
-    assert set(SUPPORTED_TARGETS) == {"macos", "web", "linux", "ios", "android", "windows"}
+    assert set(SUPPORTED_TARGETS) == {"macos", "web", "linux", "ios", "android", "windows", "harmonyos"}
 
 
-@pytest.mark.parametrize("target", ("linux", "ios", "android"))
+@pytest.mark.parametrize("target", ("linux", "ios", "android", "harmonyos"))
 def test_runner_dispatches_tier1_targets_end_to_end_pass(
     target: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -315,6 +316,9 @@ def test_runner_dispatches_tier1_targets_end_to_end_pass(
     elif target == "android":
         monkeypatch.setattr(android_capture, "probe_environment", fake_probe)
         monkeypatch.setattr(android_capture, "run_capture", fake_capture)
+    elif target == "harmonyos":
+        monkeypatch.setattr(harmonyos_capture, "probe_environment", fake_probe)
+        monkeypatch.setattr(harmonyos_capture, "run_capture", fake_capture)
 
     runner = AuditRunner(remote_host="idle-mini.local" if target == "ios" else None, settle_seconds=0.0)
     receipt = runner.run(spike_dir, target=target, out_dir=out_dir)
@@ -329,7 +333,7 @@ def test_runner_dispatches_tier1_targets_end_to_end_pass(
     assert (bundle_dir / "BUNDLE_SHA256").is_file()
 
 
-@pytest.mark.parametrize("target", ("linux", "ios", "android"))
+@pytest.mark.parametrize("target", ("linux", "ios", "android", "harmonyos"))
 def test_runner_fails_closed_skipped_when_sdk_or_host_unavailable(
     target: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -341,6 +345,7 @@ def test_runner_fails_closed_skipped_when_sdk_or_host_unavailable(
     monkeypatch.setattr(linux_capture, "probe_environment", lambda **_kw: {"ready": False, "reason": "no lima"})
     monkeypatch.setattr(ios_capture, "probe_environment", lambda **_kw: {"ready": False, "reason": "no simctl"})
     monkeypatch.setattr(android_capture, "probe_environment", lambda **_kw: {"ready": False, "reason": "no adb"})
+    monkeypatch.setattr(harmonyos_capture, "probe_environment", lambda **_kw: {"ready": False, "reason": "no hdc"})
 
     runner = AuditRunner(remote_host=None, settle_seconds=0.0)
     receipt = runner.run(spike_dir, target=target, out_dir=out_dir)

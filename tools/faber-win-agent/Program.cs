@@ -8,7 +8,7 @@ namespace FaberWinAgent;
 [SupportedOSPlatform("windows")]
 public static class Program
 {
-    private const string AgentVersion = "0.1.0";
+    private const string AgentVersion = "1.0.0";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -27,8 +27,8 @@ public static class Program
                 version = AgentVersion,
                 commands = new[]
                 {
-                    "status", "start", "stop", "launch", "navigate",
-                    "capture", "click", "type", "input", "theme", "inspect-tree",
+                    "health", "status", "start", "stop", "open", "launch", "navigate",
+                    "capture", "tap", "click", "type", "key", "input", "theme", "ax-tree", "inspect-tree",
                 },
             });
             return 0;
@@ -47,16 +47,19 @@ public static class Program
 
             return command switch
             {
-                "status" => HandleStatus(),
+                "health" or "status" => HandleStatus(),
                 "start" => HandleStart(rest),
                 "stop" => HandleStop(rest),
+                "open" => HandleOpen(rest),
                 "launch" => HandleLaunch(rest),
                 "navigate" => HandleNavigate(rest),
                 "capture" => HandleCapture(rest),
-                "click" => HandleClick(rest),
+                "tap" or "click" => HandleClick(rest),
                 "type" => HandleType(rest),
+                "key" => HandleKey(rest),
                 "input" => HandleInput(rest),
                 "theme" => HandleTheme(rest),
+                "ax-tree" => HandleAXTree(rest),
                 "inspect-tree" => HandleInspectTree(rest),
                 _ => Fail($"Unknown command '{command}'."),
             };
@@ -79,10 +82,15 @@ public static class Program
         {
             ok = true,
             agent = "faber-win-agent",
+            agentVersion = AgentVersion,
             version = AgentVersion,
             os = RuntimeInformation.OSDescription,
+            osVersion = Environment.OSVersion.VersionString,
             arch = RuntimeInformation.OSArchitecture.ToString(),
+            dpiScale = 1.0,
             theme = theme.GetCurrentTheme(),
+            dotnetVersion = Environment.Version.ToString(),
+            hostname = Environment.MachineName,
             backends = new[] { "dxgi", "wgc", "gdi" },
             uia = "UIA3",
             sessions = activeSessions,
@@ -205,6 +213,30 @@ public static class Program
         return 0;
     }
 
+    private static int HandleOpen(string[] args)
+    {
+        var opts = ParseOptions(args);
+        var urlOrTarget = opts.GetValueOrDefault("url") ?? FirstPositional(args)
+            ?? throw new ArgumentException("open requires a target URI or executable.");
+        var fixture = opts.GetValueOrDefault("fixture");
+        var extraArgs = opts.GetValueOrDefault("args") ?? string.Empty;
+
+        var targetUrl = urlOrTarget;
+        if (!string.IsNullOrWhiteSpace(fixture) &&
+            targetUrl.Contains("://", StringComparison.Ordinal) &&
+            !targetUrl.Contains("fixture=", StringComparison.OrdinalIgnoreCase))
+        {
+            var sep = targetUrl.Contains('?') ? "&" : "?";
+            targetUrl = $"{targetUrl}{sep}fixture={Uri.EscapeDataString(fixture)}";
+        }
+        var psi = string.IsNullOrWhiteSpace(extraArgs)
+            ? new ProcessStartInfo(targetUrl) { UseShellExecute = true }
+            : new ProcessStartInfo(targetUrl, extraArgs) { UseShellExecute = true };
+        var proc = Process.Start(psi);
+        WriteJson(new { ok = true, action = "open", target = targetUrl, pid = proc?.Id });
+        return 0;
+    }
+
     private static int HandleCapture(string[] args)
     {
         var opts = ParseOptions(args);
@@ -215,20 +247,28 @@ public static class Program
             throw new ArgumentException($"Unsupported capture format '{format}'. Expected 'png'.");
         }
 
-        var windowTitle = opts.GetValueOrDefault("window");
+        var windowTitle = opts.GetValueOrDefault("title") ?? opts.GetValueOrDefault("window");
+        var processName = opts.GetValueOrDefault("process");
         int? width = opts.TryGetValue("width", out var wStr) ? ParseInt(wStr, 0) : null;
         int? height = opts.TryGetValue("height", out var hStr) ? ParseInt(hStr, 0) : null;
         bool toStdout = opts.ContainsKey("stdout");
+        bool rawBase64 = opts.ContainsKey("base64");
         var outPath = opts.GetValueOrDefault("out");
 
         var service = new CaptureService();
-        var capture = service.CapturePng(backend, windowTitle, width, height);
+        var capture = service.CapturePng(backend, windowTitle, processName, width, height);
 
         if (toStdout)
         {
             using var stdout = Console.OpenStandardOutput();
             stdout.Write(capture.PngBytes, 0, capture.PngBytes.Length);
             stdout.Flush();
+            return 0;
+        }
+
+        if (rawBase64 && string.IsNullOrWhiteSpace(outPath))
+        {
+            Console.WriteLine(Convert.ToBase64String(capture.PngBytes));
             return 0;
         }
 
@@ -274,8 +314,9 @@ public static class Program
         var opts = ParseOptions(args);
         int? x = opts.TryGetValue("x", out var xs) ? ParseInt(xs, 0) : null;
         int? y = opts.TryGetValue("y", out var ys) ? ParseInt(ys, 0) : null;
-        var automationId = opts.GetValueOrDefault("automation-id") ?? opts.GetValueOrDefault("target");
-        var res = new UiaService().Click(x, y, automationId);
+        var automationId = opts.GetValueOrDefault("automation-id") ?? opts.GetValueOrDefault("target") ?? FirstPositional(args);
+        var processName = opts.GetValueOrDefault("process");
+        var res = new UiaService().Click(x, y, automationId, processName);
         WriteJson(res);
         return 0;
     }
@@ -286,8 +327,18 @@ public static class Program
         var text = opts.GetValueOrDefault("text") ?? FirstPositional(args)
             ?? throw new ArgumentException("type requires --text <text>.");
         var automationId = opts.GetValueOrDefault("automation-id") ?? opts.GetValueOrDefault("target");
-        var res = new UiaService().TypeText(text, automationId);
+        var processName = opts.GetValueOrDefault("process");
+        var res = new UiaService().TypeText(text, automationId, processName);
         WriteJson(res);
+        return 0;
+    }
+
+    private static int HandleKey(string[] args)
+    {
+        var opts = ParseOptions(args);
+        var name = opts.GetValueOrDefault("name") ?? FirstPositional(args)
+            ?? throw new ArgumentException("key requires --name <key>.");
+        WriteJson(new UiaService().SendKey(name));
         return 0;
     }
 
@@ -348,15 +399,28 @@ public static class Program
         return 0;
     }
 
+    private static int HandleAXTree(string[] args)
+    {
+        var opts = ParseOptions(args);
+        var windowTitle = opts.GetValueOrDefault("title") ?? opts.GetValueOrDefault("window");
+        var processName = opts.GetValueOrDefault("process");
+        int? pid = opts.TryGetValue("pid", out var pidStr) ? ParseInt(pidStr, 0) : null;
+        int depth = ParseInt(opts.GetValueOrDefault("max-depth") ?? opts.GetValueOrDefault("depth"), 6);
+        var tree = new UiaService().InspectLiveAXNode(windowTitle, processName, pid, depth);
+        Console.WriteLine(JsonSerializer.Serialize(tree, JsonOptions));
+        return 0;
+    }
+
     private static int HandleInspectTree(string[] args)
     {
         var opts = ParseOptions(args);
-        var windowTitle = opts.GetValueOrDefault("window");
+        var windowTitle = opts.GetValueOrDefault("title") ?? opts.GetValueOrDefault("window");
+        var processName = opts.GetValueOrDefault("process");
         int? pid = opts.TryGetValue("pid", out var pidStr) ? ParseInt(pidStr, 0) : null;
-        int depth = ParseInt(opts.GetValueOrDefault("depth"), 4);
+        int depth = ParseInt(opts.GetValueOrDefault("max-depth") ?? opts.GetValueOrDefault("depth"), 4);
         var outPath = opts.GetValueOrDefault("out");
 
-        var report = new UiaService().InspectTree(windowTitle, pid, depth);
+        var report = new UiaService().InspectTree(windowTitle, pid, depth, processName);
         var json = JsonSerializer.Serialize(report, JsonOptions);
         if (!string.IsNullOrWhiteSpace(outPath))
         {

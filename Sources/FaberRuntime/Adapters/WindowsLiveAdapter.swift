@@ -37,78 +37,10 @@ public struct WindowsHealthStatus: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Bounding rectangle in physical pixels for a Windows UIAutomation element.
-public struct WindowsAXBounds: Codable, Equatable, Hashable, Sendable {
-    public let x: Int
-    public let y: Int
-    public let width: Int
-    public let height: Int
-
-    public init(x: Int, y: Int, width: Int, height: Int) {
-        self.x = x
-        self.y = y
-        self.width = width
-        self.height = height
-    }
-}
-
-/// Structured UIAutomation accessibility tree node returned by `faber-win-agent.ps1 ax-tree`.
-public struct WindowsAXNode: Codable, Equatable, Hashable, Sendable {
-    public let automationId: String
-    public let name: String
-    public let controlType: String
-    public let bounds: WindowsAXBounds
-    public let isEnabled: Bool
-    public let hasKeyboardFocus: Bool
-    public let children: [WindowsAXNode]
-
-    public init(
-        automationId: String,
-        name: String,
-        controlType: String,
-        bounds: WindowsAXBounds,
-        isEnabled: Bool,
-        hasKeyboardFocus: Bool,
-        children: [WindowsAXNode] = []
-    ) {
-        self.automationId = automationId
-        self.name = name
-        self.controlType = controlType
-        self.bounds = bounds
-        self.isEnabled = isEnabled
-        self.hasKeyboardFocus = hasKeyboardFocus
-        self.children = children
-    }
-}
-
-/// Machine-readable receipt returned by `faber live ax-tree --platform windows`.
-public struct WindowsAXTreeReceipt: Codable, Equatable, Hashable, Sendable {
-    public let ok: Bool
-    public let platform: LivePlatform
-    public let host: String
-    public let process: String?
-    public let title: String?
-    public let tree: WindowsAXNode
-    public let commands: [String]
-
-    public init(
-        ok: Bool = true,
-        platform: LivePlatform = .windows,
-        host: String,
-        process: String? = nil,
-        title: String? = nil,
-        tree: WindowsAXNode,
-        commands: [String] = []
-    ) {
-        self.ok = ok
-        self.platform = platform
-        self.host = host
-        self.process = process
-        self.title = title
-        self.tree = tree
-        self.commands = commands
-    }
-}
+/// Backward-compatible Windows AX type aliases unified in `LiveSurfaceAdapter.swift`.
+public typealias WindowsAXBounds = LiveAXBounds
+public typealias WindowsAXNode = LiveAXNode
+public typealias WindowsAXTreeReceipt = LiveAXTreeReceipt
 
 // MARK: - WindowsLiveAdapter
 
@@ -515,15 +447,21 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         return quotedArgs.isEmpty ? "& \(scriptExpr)" : "& \(scriptExpr) \(quotedArgs)"
     }
 
-    /// Builds a `RuntimeCommandSpec` executing `faber-win-agent.ps1` either over SSH
-    /// (`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <b64>`)
-    /// or locally via `pwsh`.
+    /// Builds a `RuntimeCommandSpec` executing either `faber-win-agent.ps1` (via PowerShell `-EncodedCommand`)
+    /// or a deployed native `faber-win-agent.exe` binary (`agentScriptPath` ending in `.exe`),
+    /// either over SSH or locally.
     public func buildAgentCommand(
         args: [String],
         host: String?,
         port: Int? = nil,
         proxyJump: String? = nil
     ) throws -> RuntimeCommandSpec {
+        let trimmedCustom = agentScriptPath?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let exePath = trimmedCustom, exePath.lowercased().hasSuffix(".exe") {
+            let local = RuntimeCommandSpec(executable: exePath, arguments: args)
+            return try SSHCommandBuilder.wrap(local, host: host, port: port, proxyJump: proxyJump)
+        }
+
         let psScript = buildPowerShellScriptInvocation(args: args)
         let encoded = Self.encodePowerShellCommand(psScript)
 

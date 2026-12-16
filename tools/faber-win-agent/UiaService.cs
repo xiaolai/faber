@@ -110,10 +110,61 @@ public sealed class UiaService
         uint uFlags);
 
     [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetFocus();
+
+    [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    public static IntPtr FindWindowByProcessName(string processName, string? titleFragment = null)
+    {
+        var targetName = processName.Trim();
+        if (targetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            targetName = targetName[..^4];
+        }
+        var pids = Process.GetProcessesByName(targetName).Select(p => (uint)p.Id).ToHashSet();
+        if (pids.Count == 0)
+        {
+            return IntPtr.Zero;
+        }
+        IntPtr fallback = IntPtr.Zero;
+        IntPtr matched = IntPtr.Zero;
+        EnumWindows((hWnd, _) =>
+        {
+            if (!IsWindowVisible(hWnd))
+            {
+                return true;
+            }
+            GetWindowThreadProcessId(hWnd, out uint windowPid);
+            if (!pids.Contains(windowPid))
+            {
+                return true;
+            }
+            if (fallback == IntPtr.Zero)
+            {
+                fallback = hWnd;
+            }
+            if (!string.IsNullOrWhiteSpace(titleFragment))
+            {
+                var title = ReadWindowText(hWnd);
+                if (title.Contains(titleFragment, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = hWnd;
+                    return false;
+                }
+                return true;
+            }
+            matched = hWnd;
+            return false;
+        }, IntPtr.Zero);
+        return matched != IntPtr.Zero ? matched : fallback;
+    }
 
     public static IntPtr FindWindowByTitle(string titleFragment)
     {
@@ -156,23 +207,33 @@ public sealed class UiaService
         return found;
     }
 
-    public UiaActionResult Click(int? x, int? y, string? automationId)
+    public UiaActionResult Click(int? x, int? y, string? automationId, string? processName = null)
     {
         int clickX;
         int clickY;
 
         if (!string.IsNullOrWhiteSpace(automationId))
         {
-            var tree = InspectTree(windowTitle: null, pid: null, maxDepth: 6);
-            var match = tree.Elements.FirstOrDefault(e =>
-                string.Equals(e.Id, automationId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(e.Text, automationId, StringComparison.OrdinalIgnoreCase));
-            if (match is null)
+            var commaParts = automationId.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (commaParts.Length == 2 && int.TryParse(commaParts[0], out int cx) && int.TryParse(commaParts[1], out int cy))
             {
-                throw new InvalidOperationException($"UIA element '{automationId}' not found in active window.");
+                clickX = cx;
+                clickY = cy;
             }
-            clickX = match.Rect.X + Math.Max(1, match.Rect.Width / 2);
-            clickY = match.Rect.Y + Math.Max(1, match.Rect.Height / 2);
+            else
+            {
+                var rootHwnd = !string.IsNullOrWhiteSpace(processName)
+                    ? FindWindowByProcessName(processName)
+                    : GetForegroundWindow();
+                var axRoot = InspectLiveAXNode(windowTitle: null, processName: processName, pid: null, maxDepth: 8);
+                var match = FindAXNodeByQuery(axRoot, automationId);
+                if (match is null || match.Bounds.Width <= 0 || match.Bounds.Height <= 0)
+                {
+                    throw new InvalidOperationException($"UIA element '{automationId}' not found in active window.");
+                }
+                clickX = match.Bounds.X + Math.Max(1, match.Bounds.Width / 2);
+                clickY = match.Bounds.Y + Math.Max(1, match.Bounds.Height / 2);
+            }
         }
         else if (x.HasValue && y.HasValue)
         {
@@ -181,7 +242,7 @@ public sealed class UiaService
         }
         else
         {
-            throw new ArgumentException("Click requires --automation-id or numeric --x and --y.");
+            throw new ArgumentException("Click requires --automation-id/--target or numeric --x and --y.");
         }
 
         var (absX, absY) = ToAbsoluteMouse(clickX, clickY);
@@ -195,11 +256,11 @@ public sealed class UiaService
         return new UiaActionResult(true, "click", $"Clicked ({clickX}, {clickY})", clickX, clickY);
     }
 
-    public UiaActionResult TypeText(string text, string? automationId)
+    public UiaActionResult TypeText(string text, string? automationId, string? processName = null)
     {
         if (!string.IsNullOrWhiteSpace(automationId))
         {
-            Click(null, null, automationId);
+            Click(null, null, automationId, processName);
             Thread.Sleep(50);
         }
 
@@ -310,21 +371,9 @@ public sealed class UiaService
         return new UiaActionResult(true, "resize", $"Resized window to {width}x{height}");
     }
 
-    public UiaTreeReport InspectTree(string? windowTitle, int? pid, int maxDepth = 4)
+    public UiaTreeReport InspectTree(string? windowTitle, int? pid, int maxDepth = 4, string? processName = null)
     {
-        IntPtr rootHwnd = IntPtr.Zero;
-        if (pid.HasValue)
-        {
-            rootHwnd = FindWindowByPid(pid.Value);
-        }
-        else if (!string.IsNullOrWhiteSpace(windowTitle))
-        {
-            rootHwnd = FindWindowByTitle(windowTitle);
-        }
-        if (rootHwnd == IntPtr.Zero)
-        {
-            rootHwnd = GetForegroundWindow();
-        }
+        IntPtr rootHwnd = ResolveRootHwnd(windowTitle, pid, processName);
 
         var viewport = new UiaRect(0, 0, Math.Max(1, GetSystemMetrics(SmCxScreen)), Math.Max(1, GetSystemMetrics(SmCyScreen)));
         var elements = new List<UiaElementNode>();
@@ -359,6 +408,95 @@ public sealed class UiaService
             WindowTitle: rootHwnd != IntPtr.Zero ? ReadWindowText(rootHwnd) : string.Empty,
             Viewport: viewport,
             Elements: elements);
+    }
+
+    /// Emits hierarchical tree matching `FaberRuntime.LiveAXNode` (`ax-tree` CLI contract).
+    public LiveAXNodeDto InspectLiveAXNode(string? windowTitle, string? processName, int? pid, int maxDepth = 6)
+    {
+        IntPtr rootHwnd = ResolveRootHwnd(windowTitle, pid, processName);
+        if (rootHwnd == IntPtr.Zero)
+        {
+            return new LiveAXNodeDto(
+                AutomationId: "desktop",
+                Name: "Desktop",
+                ControlType: "Pane",
+                Bounds: new UiaRect(0, 0, Math.Max(1, GetSystemMetrics(SmCxScreen)), Math.Max(1, GetSystemMetrics(SmCyScreen))),
+                IsEnabled: true,
+                HasKeyboardFocus: false,
+                Children: new List<LiveAXNodeDto>());
+        }
+
+        GetWindowRect(rootHwnd, out var rootRect);
+        var focusHwnd = GetFocus();
+        var children = new List<LiveAXNodeDto>();
+        if (maxDepth > 1)
+        {
+            EnumChildWindows(rootHwnd, (childHwnd, _) =>
+            {
+                if (!IsWindowVisible(childHwnd) || children.Count >= 128)
+                {
+                    return true;
+                }
+                GetWindowRect(childHwnd, out var cr);
+                var cls = ReadClassName(childHwnd);
+                var txt = ReadWindowText(childHwnd);
+                children.Add(new LiveAXNodeDto(
+                    AutomationId: !string.IsNullOrWhiteSpace(cls) ? $"{cls}_{childHwnd.ToInt64():X}" : $"child_{children.Count}",
+                    Name: txt,
+                    ControlType: string.IsNullOrWhiteSpace(cls) ? "Control" : cls,
+                    Bounds: new UiaRect(cr.Left, cr.Top, Math.Max(0, cr.Right - cr.Left), Math.Max(0, cr.Bottom - cr.Top)),
+                    IsEnabled: IsWindowEnabled(childHwnd),
+                    HasKeyboardFocus: childHwnd == focusHwnd,
+                    Children: new List<LiveAXNodeDto>()));
+                return true;
+            }, IntPtr.Zero);
+        }
+
+        var rootCls = ReadClassName(rootHwnd);
+        return new LiveAXNodeDto(
+            AutomationId: !string.IsNullOrWhiteSpace(rootCls) ? $"{rootCls}_{rootHwnd.ToInt64():X}" : "root_window",
+            Name: ReadWindowText(rootHwnd),
+            ControlType: string.IsNullOrWhiteSpace(rootCls) ? "Window" : rootCls,
+            Bounds: new UiaRect(rootRect.Left, rootRect.Top, Math.Max(0, rootRect.Right - rootRect.Left), Math.Max(0, rootRect.Bottom - rootRect.Top)),
+            IsEnabled: IsWindowEnabled(rootHwnd),
+            HasKeyboardFocus: GetForegroundWindow() == rootHwnd,
+            Children: children);
+    }
+
+    private static IntPtr ResolveRootHwnd(string? windowTitle, int? pid, string? processName)
+    {
+        IntPtr rootHwnd = IntPtr.Zero;
+        if (pid.HasValue && pid.Value > 0)
+        {
+            rootHwnd = FindWindowByPid(pid.Value);
+        }
+        if (rootHwnd == IntPtr.Zero && !string.IsNullOrWhiteSpace(processName))
+        {
+            rootHwnd = FindWindowByProcessName(processName, windowTitle);
+        }
+        if (rootHwnd == IntPtr.Zero && !string.IsNullOrWhiteSpace(windowTitle))
+        {
+            rootHwnd = FindWindowByTitle(windowTitle);
+        }
+        return rootHwnd != IntPtr.Zero ? rootHwnd : GetForegroundWindow();
+    }
+
+    private static LiveAXNodeDto? FindAXNodeByQuery(LiveAXNodeDto node, string query)
+    {
+        if (string.Equals(node.AutomationId, query, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(node.Name, query, StringComparison.OrdinalIgnoreCase))
+        {
+            return node;
+        }
+        foreach (var child in node.Children)
+        {
+            var hit = FindAXNodeByQuery(child, query);
+            if (hit is not null)
+            {
+                return hit;
+            }
+        }
+        return null;
     }
 
     private static UiaElementNode BuildElementNode(IntPtr hwnd, int depth, string fallbackId)
@@ -460,3 +598,12 @@ public sealed record UiaActionResult(
     string Detail,
     int? X = null,
     int? Y = null);
+
+public sealed record LiveAXNodeDto(
+    string AutomationId,
+    string Name,
+    string ControlType,
+    UiaRect Bounds,
+    bool IsEnabled,
+    bool HasKeyboardFocus,
+    List<LiveAXNodeDto> Children);

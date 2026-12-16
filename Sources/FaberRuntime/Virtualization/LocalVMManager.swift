@@ -520,7 +520,15 @@ public struct LocalVMManager: Sendable {
         let existing = discoverAllLimaVMs().first(where: { $0.vmName == vmName })
         if existing == nil {
             let templateRef = image?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedTemplate = (templateRef?.isEmpty == false) ? templateRef! : "template://ubuntu"
+            let resolvedTemplate: String = {
+                if let templateRef, !templateRef.isEmpty {
+                    return templateRef
+                }
+                if let bundledYAML = Self.resolveBundledLinuxTemplatePath() {
+                    return bundledYAML
+                }
+                return "template://ubuntu"
+            }()
             let createSpec = RuntimeCommandSpec(
                 executable: "limactl",
                 arguments: [
@@ -642,6 +650,12 @@ public struct LocalVMManager: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let cfgData = try encoder.encode(config)
         try cfgData.write(to: configURL, options: .atomic)
+
+        if let autounattendSrc = Self.resolveBundledAssetPath(relative: "stacks/windows/Autounattend.xml") {
+            let unattendDest = dir.appendingPathComponent("Autounattend.xml", isDirectory: false)
+            _ = try? FileManager.default.removeItem(at: unattendDest)
+            try? FileManager.default.copyItem(at: URL(fileURLWithPath: autounattendSrc), to: unattendDest)
+        }
 
         var nextSteps: [String] = []
         let detail: String
@@ -1013,5 +1027,41 @@ public struct LocalVMManager: Sendable {
             "/usr/local/share/qemu/edk2-aarch64-code.fd",
         ]
         return candidates.first { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    public static func resolveBundledLinuxTemplatePath() -> String? {
+        resolveBundledAssetPath(relative: "stacks/linux/faber-linux.yaml")
+    }
+
+    private static func resolveBundledAssetPath(relative: String) -> String? {
+        let fm = FileManager.default
+        var roots: [URL] = []
+        if let res = Bundle.main.resourceURL {
+            roots.append(res)
+        }
+        if let execURL = Bundle.main.executableURL {
+            let dir = execURL.deletingLastPathComponent()
+            roots.append(dir.appendingPathComponent("Resources", isDirectory: true))
+            roots.append(dir.deletingLastPathComponent().appendingPathComponent("Resources", isDirectory: true))
+            roots.append(dir.deletingLastPathComponent().appendingPathComponent("share/faber", isDirectory: true))
+        }
+        roots.append(
+            fm.homeDirectoryForCurrentUser
+                .appendingPathComponent(".local/share/faber", isDirectory: true)
+        )
+        var walk = URL(fileURLWithPath: fm.currentDirectoryPath)
+        for _ in 0..<6 {
+            roots.append(walk)
+            let parent = walk.deletingLastPathComponent()
+            if parent.path == walk.path { break }
+            walk = parent
+        }
+        for root in roots {
+            let candidate = root.appendingPathComponent(relative, isDirectory: false)
+            if fm.fileExists(atPath: candidate.path) {
+                return candidate.path
+            }
+        }
+        return nil
     }
 }

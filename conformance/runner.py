@@ -30,6 +30,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from conformance.grader import Verdict, grade_bundle  # type: ignore[import-not-found]
     from stacks.android import capture as android_capture  # type: ignore[import-not-found]
+    from stacks.harmonyos import capture as harmonyos_capture  # type: ignore[import-not-found]
     from stacks.ios import capture as ios_capture  # type: ignore[import-not-found]
     from stacks.linux import capture as linux_capture  # type: ignore[import-not-found]
     from stacks.macos.capture import (  # type: ignore[import-not-found]
@@ -45,6 +46,7 @@ if __package__ in (None, ""):
 else:
     from .grader import Verdict, grade_bundle
     from stacks.android import capture as android_capture
+    from stacks.harmonyos import capture as harmonyos_capture
     from stacks.ios import capture as ios_capture
     from stacks.linux import capture as linux_capture
     from stacks.macos.capture import (
@@ -58,7 +60,7 @@ else:
     from stacks.web.capture import capture_web
     from stacks.windows import capture as windows_capture
 
-SUPPORTED_TARGETS: Tuple[str, ...] = ("macos", "web", "linux", "ios", "android", "windows")
+SUPPORTED_TARGETS: Tuple[str, ...] = ("macos", "web", "linux", "ios", "android", "windows", "harmonyos")
 
 ExecutorFn = Callable[[Sequence[str]], CommandResult]
 
@@ -298,6 +300,9 @@ class AuditRunner:
             elif target == "android":
                 leased = True
                 record_phase(LifecyclePhase.LEASE, "OK", t0, "Acquired Android adb capture lease")
+            elif target == "harmonyos":
+                leased = True
+                record_phase(LifecyclePhase.LEASE, "OK", t0, "Acquired HarmonyOS hdc capture lease")
             elif target == "windows":
                 leased = True
                 win_host = self.remote_host or os.environ.get("FABER_WINDOWS_HOST")
@@ -414,6 +419,31 @@ class AuditRunner:
                                 "OK",
                                 t0,
                                 str(env.get("reason", "Windows 11 faber-win-agent ready")),
+                            )
+                elif target == "harmonyos":
+                    if not spike_dir.exists():
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "SPIKE_DIR_MISSING"
+                        record_phase(LifecyclePhase.PREFLIGHT, "INFRA_ERROR", t0, f"Missing spike dir: {spike_dir}")
+                        aborted = True
+                    else:
+                        env = harmonyos_capture.probe_environment(target=serial)
+                        if not env.get("ready"):
+                            verdict = Verdict.SKIPPED
+                            verdict_reason = "UNSUPPORTED_ENV"
+                            record_phase(
+                                LifecyclePhase.PREFLIGHT,
+                                "SKIPPED",
+                                t0,
+                                str(env.get("reason", "HarmonyOS hdc unavailable")),
+                            )
+                            aborted = True
+                        else:
+                            record_phase(
+                                LifecyclePhase.PREFLIGHT,
+                                "OK",
+                                t0,
+                                str(env.get("reason", "HarmonyOS hdc ready")),
                             )
             else:
                 record_phase(LifecyclePhase.PREFLIGHT, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
@@ -596,6 +626,13 @@ class AuditRunner:
                             transport=windows_transport,
                             app_exe=app_cmd,
                             url=url,
+                        )
+                    elif target == "harmonyos":
+                        driver_receipt = harmonyos_capture.run_capture(
+                            spike_dir=spike_dir,
+                            out_dir=cells_dir,
+                            cells=cells,
+                            target=serial,
                         )
                     else:
                         driver_receipt = android_capture.run_capture(

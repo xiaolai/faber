@@ -1,14 +1,35 @@
+import Darwin
 import Foundation
 
-/// Tier 1 Web live surface adapter driven by Playwright (Node.js) for route navigation,
-/// `prefers-color-scheme` theme emulation, viewport/posture resizing, interaction, and screenshot capture.
+/// Tier 1 Web live surface adapter driven by Playwright (Node.js) via a persistent local browser
+/// daemon (`~/.faber/web-daemon/`) supporting `chromium` and `webkit`, `prefers-color-scheme` theme emulation,
+/// viewport/posture resizing, semantic target resolution, DOM/ARIA `ax-tree`, interaction, and screenshot capture.
 public struct WebLiveAdapter: LiveSurfaceAdapter {
     public let platform: LivePlatform = .web
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
+    public let daemonDirectory: URL
+    public let usePersistentDaemon: Bool
 
-    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+    public static var defaultDaemonDirectory: URL {
+        if let env = ProcessInfo.processInfo.environment["FABER_WEB_DAEMON_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            return URL(fileURLWithPath: env).standardizedFileURL
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".faber", isDirectory: true)
+            .appendingPathComponent("web-daemon", isDirectory: true)
+    }
+
+    public init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        daemonDirectory: URL? = nil,
+        usePersistentDaemon: Bool = true
+    ) {
         self.executor = executor
+        self.daemonDirectory = (daemonDirectory ?? Self.defaultDaemonDirectory).standardizedFileURL
+        self.usePersistentDaemon = usePersistentDaemon
     }
 
     public func probe(host: String?) -> LiveCapabilityStatus {
@@ -17,8 +38,9 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         let nodeProbe = prober.probeTool("node", versionArgs: ["--version"], host: host)
         let playwrightProbe = probePlaywright(host: host, prober: prober)
         let available = nodeProbe.available && playwrightProbe.available
+        let daemonRunning = (host == nil) && readDaemonState() != nil
         let note: String? = available
-            ? "Playwright + Node.js ready for headless browser route navigation and capture."
+            ? "Playwright + Node.js ready (chromium & webkit, \(daemonRunning ? "persistent daemon active" : "persistent daemon on-demand"))."
             : "Install Node.js and Playwright (`npm i -D playwright`) to enable live Web execution."
         return LiveCapabilityStatus(
             platform: .web,
@@ -64,13 +86,19 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
-        _ = try resolvedHostLabel(host)
+        let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
+        var stoppedDaemon = false
+        if cleanHost == nil {
+            stoppedDaemon = terminateLocalDaemonIfRunning()
+        }
         return LiveActionReceipt(
             ok: true,
             platform: .web,
             sessionId: sessionId,
             action: "stop",
-            detail: "Stopped Web live session '\(sessionId)'.",
+            detail: stoppedDaemon
+                ? "Stopped Web live session '\(sessionId)' and persistent Playwright daemon."
+                : "Stopped Web live session '\(sessionId)'.",
             commands: []
         )
     }
@@ -85,11 +113,13 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         let url = try resolveWebURL(deepLink: deepLink, session: session)
         let host = sessionHost(session)
         let viewport = resolveViewport(session: session)
+        let browser = resolveBrowser(session: session)
         let spec = try buildPlaywrightActionCommand(
             url: url,
             theme: theme ?? .light,
             viewportWidth: viewport.width,
             viewportHeight: viewport.height,
+            browser: browser,
             actionPayload: ["kind": "navigate", "routeId": route.id, "fixture": fixture ?? ""],
             outputPath: nil,
             host: host
@@ -100,7 +130,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             platform: .web,
             sessionId: session?.sessionId,
             action: "navigate",
-            detail: "Navigated Web surface to '\(url)' (theme=\((theme ?? .light).rawValue)).",
+            detail: "Navigated Web surface to '\(url)' (browser=\(browser), theme=\((theme ?? .light).rawValue)).",
             commands: [spec.displayString]
         )
     }
@@ -126,6 +156,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
 
         let url = try resolveWebURL(deepLink: session?.metadata["currentURL"] ?? session?.metadata["baseURL"] ?? "http://127.0.0.1:3000", session: session)
         viewport = resolveViewport(session: session)
+        let browser = resolveBrowser(session: session)
         let payload = try buildInputPayload(action)
         let theme = session?.metadata["theme"].flatMap(LiveTheme.parse) ?? .light
 
@@ -134,6 +165,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             theme: theme,
             viewportWidth: viewport.width,
             viewportHeight: viewport.height,
+            browser: browser,
             actionPayload: payload,
             outputPath: nil,
             host: host
@@ -144,7 +176,43 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             platform: .web,
             sessionId: session?.sessionId,
             action: action.actionName,
-            detail: "Executed Web '\(action.actionName)' action.",
+            detail: "Executed Web '\(action.actionName)' action (\(browser)).",
+            commands: [spec.displayString]
+        )
+    }
+
+    public func axTree(
+        maxDepth: Int? = nil,
+        session: LiveSession?
+    ) throws -> LiveAXTreeReceipt {
+        let host = sessionHost(session)
+        let url = try resolveWebURL(
+            deepLink: session?.metadata["currentURL"] ?? session?.metadata["baseURL"] ?? "http://127.0.0.1:3000",
+            session: session
+        )
+        let viewport = resolveViewport(session: session)
+        let theme = session?.metadata["theme"].flatMap(LiveTheme.parse) ?? .light
+        let browser = resolveBrowser(session: session)
+        let clampedDepth = max(1, min(16, maxDepth ?? 8))
+        let spec = try buildPlaywrightActionCommand(
+            url: url,
+            theme: theme,
+            viewportWidth: viewport.width,
+            viewportHeight: viewport.height,
+            browser: browser,
+            actionPayload: ["kind": "ax-tree", "maxDepth": "\(clampedDepth)"],
+            outputPath: nil,
+            host: host
+        )
+        let out = try executor.executeChecked(spec)
+        let root = try Self.parseAXTreeJSON(out.stdout, maxDepth: clampedDepth)
+        return LiveAXTreeReceipt(
+            ok: true,
+            platform: .web,
+            host: normalizedHostLabel(host),
+            process: browser,
+            title: url,
+            tree: root,
             commands: [spec.displayString]
         )
     }
@@ -157,6 +225,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         )
         let viewport = resolveViewport(session: session)
         let theme = session?.metadata["theme"].flatMap(LiveTheme.parse) ?? .light
+        let browser = resolveBrowser(session: session)
         let outURL = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let spec = try buildPlaywrightActionCommand(
@@ -164,6 +233,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             theme: theme,
             viewportWidth: viewport.width,
             viewportHeight: viewport.height,
+            browser: browser,
             actionPayload: ["kind": "capture"],
             outputPath: outputPath,
             host: host
@@ -197,16 +267,22 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         theme: LiveTheme,
         viewportWidth: Int,
         viewportHeight: Int,
+        browser: String = "chromium",
         actionPayload: [String: String],
         outputPath: String?,
         host: String?
     ) throws -> RuntimeCommandSpec {
         let safeURL = try RuntimeInputSanitizer.validateDeepLink(url)
+        let normalizedBrowser = (browser.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "webkit") ? "webkit" : "chromium"
+        let enableDaemon = usePersistentDaemon && (host == nil)
         var config: [String: Any] = [
             "url": safeURL,
             "colorScheme": theme.rawValue,
             "viewport": ["width": viewportWidth, "height": viewportHeight],
+            "browser": normalizedBrowser,
             "action": actionPayload,
+            "daemonDir": daemonDirectory.path,
+            "persistent": enableDaemon,
         ]
         if let outputPath {
             config["outputPath"] = outputPath
@@ -214,50 +290,278 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         let jsonData = try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])
         let jsonString = String(data: jsonData, encoding: .utf8) ?? "{}"
 
-        // Fixed, non-interpolated Node script that parses JSON solely from process.argv[1].
+        // Fixed, non-interpolated Node client supporting persistent Playwright daemon reuse
+        // (for real local Playwright sessions) with automatic inline fallback for mocked/remote runs.
         let script = """
         const cfg = JSON.parse(process.argv[1]);
+        const fs = require('fs');
+        const path = require('path');
+        const http = require('http');
+        const crypto = require('crypto');
+        const { spawn } = require('child_process');
+
+        async function resolveTargetLocator(page, target) {
+          const css = page.locator(target).first();
+          try { if (await css.count() > 0) return css; } catch {}
+          for (const role of ['button', 'link', 'textbox', 'menuitem', 'tab', 'checkbox', 'switch']) {
+            const byRole = page.getByRole(role, { name: target }).first();
+            try { if (await byRole.count() > 0) return byRole; } catch {}
+          }
+          for (const candidate of [
+            page.getByLabel(target).first(),
+            page.getByPlaceholder(target).first(),
+            page.getByText(target).first(),
+          ]) {
+            try { if (await candidate.count() > 0) return candidate; } catch {}
+          }
+          return css;
+        }
+
+        async function collectAXTree(page, maxDepth) {
+          const depthLimit = Math.max(1, Math.min(16, Number(maxDepth || 8)));
+          return await page.evaluate((limit) => {
+            function roleFor(el) {
+              const explicit = el.getAttribute('role');
+              if (explicit) return explicit;
+              const tag = (el.tagName || '').toLowerCase();
+              const map = { button: 'button', a: 'link', input: 'textbox', textarea: 'textbox', select: 'combobox', nav: 'navigation', main: 'main', header: 'banner', footer: 'contentinfo', h1: 'heading', h2: 'heading', h3: 'heading' };
+              return map[tag] || tag || 'element';
+            }
+            function nameFor(el) {
+              return (el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('placeholder') || el.getAttribute('title') || (el.innerText || '').trim().split('\\n')[0] || '').slice(0, 120);
+            }
+            function walk(el, depth) {
+              const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0 };
+              const children = [];
+              if (depth < limit && el.children) {
+                for (let i = 0; i < el.children.length && children.length < 48; i++) {
+                  const child = walk(el.children[i], depth + 1);
+                  if (child.bounds.width > 0 || child.bounds.height > 0 || child.children.length > 0 || child.name) {
+                    children.push(child);
+                  }
+                }
+              }
+              return {
+                automationId: el.id || el.getAttribute('data-testid') || el.getAttribute('name') || '',
+                name: nameFor(el),
+                controlType: roleFor(el),
+                bounds: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
+                isEnabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
+                hasKeyboardFocus: document.activeElement === el,
+                children
+              };
+            }
+            return walk(document.body || document.documentElement, 1);
+          }, depthLimit);
+        }
+
+        async function executeOnPage(page, cfg, forceGoto) {
+          if (forceGoto || (cfg.action && cfg.action.kind === 'navigate')) {
+            await page.goto(cfg.url, { waitUntil: 'load', timeout: 20000 });
+          }
+          if (cfg.outputPath && typeof page.waitForLoadState === 'function') {
+            await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+            await page.waitForTimeout(150);
+          }
+          const act = cfg.action || {};
+          if (act.kind === 'tap') {
+            if (act.target) {
+              const loc = await resolveTargetLocator(page, act.target);
+              await loc.click({ timeout: 5000 });
+            } else if (act.x && act.y) {
+              await page.mouse.click(Number(act.x), Number(act.y));
+            }
+          } else if (act.kind === 'type') {
+            if (act.target) {
+              const loc = await resolveTargetLocator(page, act.target);
+              await loc.fill(act.text || '', { timeout: 5000 });
+            } else {
+              await page.keyboard.type(act.text || '');
+            }
+          } else if (act.kind === 'key') {
+            await page.keyboard.press(act.name || 'Enter');
+          } else if (act.kind === 'swipe') {
+            const x1 = Number(act.x1 || 0), y1 = Number(act.y1 || 0);
+            const x2 = Number(act.x2 || 0), y2 = Number(act.y2 || 0);
+            const dur = Math.min(30000, Math.max(0, Number(act.durationMs ?? 250)));
+            const steps = Math.max(1, Math.min(60, Math.round(dur / 16) || 1));
+            await page.mouse.move(x1, y1);
+            await page.mouse.down();
+            const startTime = Date.now();
+            for (let i = 1; i <= steps; i++) {
+              const remaining = startTime + (dur * i) / steps - Date.now();
+              if (remaining > 0) { await page.waitForTimeout(remaining); }
+              const t = i / steps;
+              await page.mouse.move(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+            }
+            await page.mouse.up();
+          } else if (act.kind === 'scroll' && page.mouse && typeof page.mouse.wheel === 'function') {
+            await page.mouse.wheel(Number(act.dx || 0), Number(act.dy || 0));
+          } else if (act.kind === 'ax-tree') {
+            const tree = await collectAXTree(page, act.maxDepth || 8);
+            return { tree };
+          }
+          if (cfg.outputPath) {
+            await page.screenshot({ path: cfg.outputPath, fullPage: true });
+          }
+          return { ok: true };
+        }
+
+        function httpReq(port, token, reqPath, body) {
+          return new Promise((resolve, reject) => {
+            const data = body ? JSON.stringify(body) : '';
+            const req = http.request({
+              hostname: '127.0.0.1',
+              port,
+              path: reqPath,
+              method: body ? 'POST' : 'GET',
+              headers: {
+                'Authorization': 'Bearer ' + token,
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(data),
+              },
+              timeout: 25000,
+            }, (res) => {
+              let raw = '';
+              res.on('data', (c) => { raw += c; });
+              res.on('end', () => {
+                try { resolve({ status: res.statusCode, json: JSON.parse(raw || '{}') }); }
+                catch { resolve({ status: res.statusCode, json: { error: raw } }); }
+              });
+            });
+            req.on('error', reject);
+            req.on('timeout', () => { req.destroy(new Error('Daemon request timed out')); });
+            if (data) req.write(data);
+            req.end();
+          });
+        }
+
+        function daemonSource() {
+          return [
+            "const http = require('http');",
+            "const fs = require('fs');",
+            "const path = require('path');",
+            "const crypto = require('crypto');",
+            "const pw = require('playwright');",
+            "const daemonDir = process.argv[2];",
+            "const statePath = path.join(daemonDir, 'daemon.json');",
+            "const token = crypto.randomBytes(16).toString('hex');",
+            "let state = { browser: null, browserName: null, context: null, page: null, colorScheme: null, viewport: null, currentUrl: null };",
+            "let idleTimer = null;",
+            "function bumpIdle() { if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(async () => { try { if (state.browser) await state.browser.close(); } catch {} try { fs.unlinkSync(statePath); } catch {} process.exit(0); }, 900000); }",
+            resolveTargetLocator.toString(),
+            collectAXTree.toString(),
+            executeOnPage.toString(),
+            "async function ensurePage(cfg) {",
+            "  const bName = cfg.browser === 'webkit' ? 'webkit' : 'chromium';",
+            "  if (!state.browser || state.browserName !== bName || !state.browser.isConnected()) {",
+            "    if (state.browser) await state.browser.close().catch(() => {});",
+            "    state.browser = await pw[bName].launch({ headless: true });",
+            "    state.browserName = bName;",
+            "    state.context = null; state.page = null; state.currentUrl = null;",
+            "  }",
+            "  const vpChanged = !state.viewport || state.viewport.width !== cfg.viewport.width || state.viewport.height !== cfg.viewport.height;",
+            "  if (!state.context || state.colorScheme !== cfg.colorScheme) {",
+            "    if (state.context) await state.context.close().catch(() => {});",
+            "    state.context = await state.browser.newContext({ viewport: cfg.viewport, colorScheme: cfg.colorScheme });",
+            "    state.page = await state.context.newPage();",
+            "    state.colorScheme = cfg.colorScheme; state.viewport = cfg.viewport; state.currentUrl = null;",
+            "  } else if (vpChanged && state.page) {",
+            "    await state.page.setViewportSize(cfg.viewport);",
+            "    state.viewport = cfg.viewport;",
+            "  }",
+            "  const needGoto = !state.currentUrl || state.currentUrl !== cfg.url || (cfg.action && cfg.action.kind === 'navigate');",
+            "  const result = await executeOnPage(state.page, cfg, needGoto);",
+            "  state.currentUrl = state.page.url ? (state.page.url() || cfg.url) : cfg.url;",
+            "  return result;",
+            "}",
+            "let queue = Promise.resolve();",
+            "const server = http.createServer((req, res) => {",
+            "  if (req.headers.authorization !== 'Bearer ' + token) { res.writeHead(401); res.end('{}'); return; }",
+            "  bumpIdle();",
+            "  if (req.url === '/health') { res.writeHead(200, {'Content-Type':'application/json'}); res.end(JSON.stringify({ ok: true, pid: process.pid })); return; }",
+            "  if (req.url === '/shutdown') { res.writeHead(200, {'Content-Type':'application/json'}); res.end(JSON.stringify({ ok: true })); setTimeout(async () => { if (state.browser) await state.browser.close().catch(() => {}); try { fs.unlinkSync(statePath); } catch {} process.exit(0); }, 20); return; }",
+            "  let body = ''; req.on('data', c => body += c);",
+            "  req.on('end', () => {",
+            "    queue = queue.then(async () => {",
+            "      const cfg = JSON.parse(body || '{}');",
+            "      const result = await ensurePage(cfg);",
+            "      res.writeHead(200, {'Content-Type':'application/json'});",
+            "      res.end(JSON.stringify(result || { ok: true }));",
+            "    }).catch((err) => {",
+            "      res.writeHead(500, {'Content-Type':'application/json'});",
+            "      res.end(JSON.stringify({ error: err.message || String(err) }));",
+            "    });",
+            "  });",
+            "});",
+            "server.listen(0, '127.0.0.1', () => {",
+            "  fs.mkdirSync(daemonDir, { recursive: true });",
+            "  const info = { pid: process.pid, port: server.address().port, token, version: 1 };",
+            "  fs.writeFileSync(statePath, JSON.stringify(info));",
+            "  bumpIdle();",
+            "});"
+          ].join('\\n');
+        }
+
+        async function execViaDaemon(cfg) {
+          const daemonDir = cfg.daemonDir;
+          const statePath = path.join(daemonDir, 'daemon.json');
+          const scriptPath = path.join(daemonDir, 'faber-web-daemon.mjs');
+          let info = null;
+          try { info = JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch {}
+          if (info && info.port && info.token) {
+            try {
+              const h = await httpReq(info.port, info.token, '/health', null);
+              if (h.status === 200 && h.json.ok) {
+                const resp = await httpReq(info.port, info.token, '/exec', cfg);
+                if (resp.status !== 200) throw new Error(resp.json.error || 'Daemon exec error');
+                return resp.json;
+              }
+            } catch {}
+          }
+          fs.mkdirSync(daemonDir, { recursive: true });
+          fs.writeFileSync(scriptPath, daemonSource());
+          const child = spawn(process.execPath, [scriptPath, daemonDir], { detached: true, stdio: 'ignore' });
+          child.unref();
+          for (let attempt = 0; attempt < 40; attempt++) {
+            await new Promise(r => setTimeout(r, 75));
+            try {
+              info = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+              if (info && info.port && info.token) {
+                const h = await httpReq(info.port, info.token, '/health', null);
+                if (h.status === 200 && h.json.ok) {
+                  const resp = await httpReq(info.port, info.token, '/exec', cfg);
+                  if (resp.status !== 200) throw new Error(resp.json.error || 'Daemon exec error');
+                  return resp.json;
+                }
+              }
+            } catch {}
+          }
+          return null;
+        }
+
         (async () => {
-          const { chromium } = require('playwright');
-          const browser = await chromium.launch({ headless: true });
+          const pw = require('playwright');
+          const bName = cfg.browser === 'webkit' ? 'webkit' : 'chromium';
+          const engine = pw[bName] || pw.chromium;
+          const canPersist = Boolean(cfg.persistent && cfg.daemonDir && engine && typeof engine.executablePath === 'function');
+          if (canPersist) {
+            const daemonResult = await execViaDaemon(cfg);
+            if (daemonResult) {
+              if (daemonResult.tree) console.log(JSON.stringify(daemonResult.tree));
+              return;
+            }
+          }
+          const browser = await engine.launch({ headless: true });
           try {
             const context = await browser.newContext({
               viewport: cfg.viewport,
               colorScheme: cfg.colorScheme
             });
             const page = await context.newPage();
-            await page.goto(cfg.url, { waitUntil: 'load', timeout: 20000 });
-            if (cfg.outputPath && typeof page.waitForLoadState === 'function') {
-              await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
-              await page.waitForTimeout(250);
-            }
-            const act = cfg.action || {};
-            if (act.kind === 'tap') {
-              if (act.target) { await page.locator(act.target).first().click(); }
-              else if (act.x && act.y) { await page.mouse.click(Number(act.x), Number(act.y)); }
-            } else if (act.kind === 'type') {
-              if (act.target) { await page.locator(act.target).first().fill(act.text || ''); }
-              else { await page.keyboard.type(act.text || ''); }
-            } else if (act.kind === 'key') {
-              await page.keyboard.press(act.name || 'Enter');
-            } else if (act.kind === 'swipe') {
-              const x1 = Number(act.x1 || 0), y1 = Number(act.y1 || 0);
-              const x2 = Number(act.x2 || 0), y2 = Number(act.y2 || 0);
-              const dur = Math.min(30000, Math.max(0, Number(act.durationMs ?? 250)));
-              const steps = Math.max(1, Math.min(60, Math.round(dur / 16) || 1));
-              await page.mouse.move(x1, y1);
-              await page.mouse.down();
-              const startTime = Date.now();
-              for (let i = 1; i <= steps; i++) {
-                const remaining = startTime + (dur * i) / steps - Date.now();
-                if (remaining > 0) { await page.waitForTimeout(remaining); }
-                const t = i / steps;
-                await page.mouse.move(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
-              }
-              await page.mouse.up();
-            }
-            if (cfg.outputPath) {
-              await page.screenshot({ path: cfg.outputPath, fullPage: true });
+            const result = await executeOnPage(page, cfg, true);
+            if (result && result.tree) {
+              console.log(JSON.stringify(result.tree));
             }
           } finally {
             await browser.close();
@@ -270,6 +574,21 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             arguments: ["-e", script, jsonString]
         )
         return try SSHCommandBuilder.wrap(localSpec, host: host)
+    }
+
+    public static func parseAXTreeJSON(_ data: Data, maxDepth: Int = 8) throws -> LiveAXNode {
+        let rawText = String(data: data, encoding: .utf8) ?? ""
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}") else {
+            throw LiveRuntimeError.ioFailed("Web ax-tree output did not contain a JSON tree object.")
+        }
+        let jsonData = Data(trimmed[start...end].utf8)
+        do {
+            let decoded = try JSONDecoder().decode(LiveAXNode.self, from: jsonData)
+            return decoded.clipped(toMaxDepth: maxDepth)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Failed to decode Web ax-tree JSON: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Private Helpers
@@ -313,6 +632,42 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             return (w, h)
         }
         return (session?.posture ?? .desktop).defaultViewport
+    }
+
+    private func resolveBrowser(session: LiveSession?) -> String {
+        let candidate = session?.metadata["browser"] ?? session?.device ?? "chromium"
+        return candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "webkit"
+            ? "webkit"
+            : "chromium"
+    }
+
+    private struct WebDaemonState: Codable {
+        let pid: Int32
+        let port: Int
+        let token: String
+    }
+
+    private func readDaemonState() -> WebDaemonState? {
+        let stateURL = daemonDirectory.appendingPathComponent("daemon.json", isDirectory: false)
+        guard let data = try? Data(contentsOf: stateURL),
+              let state = try? JSONDecoder().decode(WebDaemonState.self, from: data),
+              state.pid > 0,
+              Darwin.kill(state.pid, 0) == 0 else {
+            return nil
+        }
+        return state
+    }
+
+    @discardableResult
+    private func terminateLocalDaemonIfRunning() -> Bool {
+        let stateURL = daemonDirectory.appendingPathComponent("daemon.json", isDirectory: false)
+        guard let state = readDaemonState() else {
+            try? FileManager.default.removeItem(at: stateURL)
+            return false
+        }
+        _ = Darwin.kill(state.pid, SIGTERM)
+        try? FileManager.default.removeItem(at: stateURL)
+        return true
     }
 
     private func buildInputPayload(_ action: LiveInputAction) throws -> [String: String] {
