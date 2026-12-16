@@ -41,6 +41,7 @@ if __package__ in (None, ""):
         default_executor,
     )
     from stacks.web.capture import capture_web  # type: ignore[import-not-found]
+    from stacks.windows import capture as windows_capture  # type: ignore[import-not-found]
 else:
     from .grader import Verdict, grade_bundle
     from stacks.android import capture as android_capture
@@ -55,8 +56,9 @@ else:
         default_executor,
     )
     from stacks.web.capture import capture_web
+    from stacks.windows import capture as windows_capture
 
-SUPPORTED_TARGETS: Tuple[str, ...] = ("macos", "web", "linux", "ios", "android")
+SUPPORTED_TARGETS: Tuple[str, ...] = ("macos", "web", "linux", "ios", "android", "windows")
 
 ExecutorFn = Callable[[Sequence[str]], CommandResult]
 
@@ -210,6 +212,7 @@ class AuditRunner:
         url: Optional[str] = None,
         allow_local_headless: bool = False,
         cells: Optional[List[str]] = None,
+        windows_transport: str = "ssh",
     ) -> Dict[str, Any]:
         """Execute the full 10-phase lifecycle and emit an immutable EvidenceBundle."""
         rid = run_id or f"run-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
@@ -295,6 +298,15 @@ class AuditRunner:
             elif target == "android":
                 leased = True
                 record_phase(LifecyclePhase.LEASE, "OK", t0, "Acquired Android adb capture lease")
+            elif target == "windows":
+                leased = True
+                win_host = self.remote_host or os.environ.get("FABER_WINDOWS_HOST")
+                lease_msg = (
+                    f"Acquired remote Windows 11 faber-win-agent lease on {win_host}"
+                    if win_host
+                    else "Acquired Windows 11 preflight lease"
+                )
+                record_phase(LifecyclePhase.LEASE, "OK", t0, lease_msg)
             else:
                 verdict = Verdict.SKIPPED
                 verdict_reason = "UNSUPPORTED_TARGET"
@@ -375,6 +387,34 @@ class AuditRunner:
                             aborted = True
                         else:
                             record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, str(env.get("reason", "Android adb ready")))
+                elif target == "windows":
+                    if not spike_dir.exists():
+                        verdict = Verdict.INFRA_ERROR
+                        verdict_reason = "SPIKE_DIR_MISSING"
+                        record_phase(LifecyclePhase.PREFLIGHT, "INFRA_ERROR", t0, f"Missing spike dir: {spike_dir}")
+                        aborted = True
+                    else:
+                        env = windows_capture.probe_environment(
+                            remote_host=self.remote_host,
+                            transport=windows_transport,
+                        )
+                        if not env.get("ready"):
+                            verdict = Verdict.SKIPPED
+                            verdict_reason = "UNSUPPORTED_ENV"
+                            record_phase(
+                                LifecyclePhase.PREFLIGHT,
+                                "SKIPPED",
+                                t0,
+                                str(env.get("reason", "Windows 11 faber-win-agent unavailable")),
+                            )
+                            aborted = True
+                        else:
+                            record_phase(
+                                LifecyclePhase.PREFLIGHT,
+                                "OK",
+                                t0,
+                                str(env.get("reason", "Windows 11 faber-win-agent ready")),
+                            )
             else:
                 record_phase(LifecyclePhase.PREFLIGHT, "SKIPPED", time.monotonic(), "Skipped due to prior phase")
 
@@ -547,6 +587,16 @@ class AuditRunner:
                             url=url,
                             allow_local_headless=allow_local_headless,
                         )
+                    elif target == "windows":
+                        driver_receipt = windows_capture.run_capture(
+                            spike_dir=spike_dir,
+                            out_dir=cells_dir,
+                            cells=cells,
+                            remote_host=self.remote_host,
+                            transport=windows_transport,
+                            app_exe=app_cmd,
+                            url=url,
+                        )
                     else:
                         driver_receipt = android_capture.run_capture(
                             spike_dir=spike_dir,
@@ -666,7 +716,7 @@ class AuditRunner:
             "timestamp": _utc_now(),
             "target": target,
             "platform": target,
-            "remoteHost": self.remote_host if target in ("macos", "ios") else None,
+            "remoteHost": self.remote_host if target in ("macos", "ios", "windows") else None,
             "spikeDir": str(spike_dir),
             "bundleDir": str(bundle_dir),
             "verdict": verdict.value,
@@ -696,6 +746,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--url", type=str, default=None, help="Deep link URL to open during capture")
     parser.add_argument("--allow-local-headless", action="store_true", help="Allow CLI-only headless simctl locally")
     parser.add_argument("--cells", type=str, default="", help="Comma-separated fixture IDs")
+    parser.add_argument("--windows-transport", choices=("ssh", "winrm"), default="ssh", help="Transport for remote faber-win-agent")
     parser.add_argument("--json", action="store_true", help="Output JSON receipt")
     args = parser.parse_args(argv)
 
@@ -715,6 +766,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         url=args.url,
         allow_local_headless=args.allow_local_headless,
         cells=cells,
+        windows_transport=args.windows_transport,
     )
     if args.json:
         print(json.dumps(receipt, indent=2))

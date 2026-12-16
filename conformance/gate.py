@@ -5,15 +5,21 @@
 - Tier 0: Schema validation (`faber.ui.json`) & hash-locked `Generated/DS.*` provenance (`faber.lock.json`)
 - Tier 1: Deterministic AST/structural scar lint across Swift, TypeScript/HTML/CSS, Kotlin, ArkTS, XAML, Rust + repo guards
 - Tier 2: Visual / a11y / runtime state-matrix evidence gate hook
+
+Supports brownfield adoption via:
+- `--changed-only [--git-ref HEAD]`: scan only git-modified / untracked files
+- `--baseline <baseline.json>`: ratchet mode suppressing known legacy findings while failing closed on any new regression
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
+import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 # Support direct script invocation (`python3 conformance/gate.py ...`) and package import
 if __package__ in (None, ""):
@@ -21,13 +27,17 @@ if __package__ in (None, ""):
     from conformance.analyzers import (  # type: ignore[import-not-found]
         analyze_arkts,
         analyze_csharp,
+        analyze_csharp_with_meta,
         analyze_css,
         analyze_kotlin,
         analyze_rust,
+        analyze_rust_with_meta,
         analyze_swift,
+        analyze_swift_with_meta,
         analyze_ts_html,
         analyze_xaml,
     )
+    from conformance.analyzers.ts_backend import get_backend_name  # type: ignore[import-not-found]
     from conformance.provenance import verify_provenance  # type: ignore[import-not-found]
     from conformance.rules import ALL_RULES, Finding, make_finding  # type: ignore[import-not-found]
     from conformance.tier2 import evaluate_tier2  # type: ignore[import-not-found]
@@ -35,13 +45,17 @@ else:
     from .analyzers import (
         analyze_arkts,
         analyze_csharp,
+        analyze_csharp_with_meta,
         analyze_css,
         analyze_kotlin,
         analyze_rust,
+        analyze_rust_with_meta,
         analyze_swift,
+        analyze_swift_with_meta,
         analyze_ts_html,
         analyze_xaml,
     )
+    from .analyzers.ts_backend import get_backend_name
     from .provenance import verify_provenance
     from .rules import ALL_RULES, Finding, make_finding
     from .tier2 import evaluate_tier2
@@ -74,6 +88,12 @@ EXTENSION_ANALYZERS = {
     ".rs": analyze_rust,
 }
 
+META_ANALYZERS: Dict[str, Tuple[str, Callable[[Path, str], Tuple[List[Finding], Dict[str, Any]]]]] = {
+    ".swift": ("swift", analyze_swift_with_meta),
+    ".rs": ("rust", analyze_rust_with_meta),
+    ".cs": ("csharp", analyze_csharp_with_meta),
+}
+
 
 def _load_allowlist(root: Path, allowlist_path: Optional[Path] = None) -> List[Dict[str, str]]:
     candidate = allowlist_path or (root / "faber.allowlist.json")
@@ -97,7 +117,88 @@ def _is_allowlisted(finding: Finding, allowlist: Sequence[Dict[str, str]]) -> bo
     return False
 
 
-def _check_repo_level_guards(root: Path) -> List[Finding]:
+def _normalize_finding_path(raw_path: str, root: Path) -> str:
+    """Normalize a finding path relative to `root` so baselines are portable across checkouts."""
+    if not raw_path:
+        return ""
+    p = Path(raw_path)
+    try:
+        if p.is_absolute():
+            return p.resolve().relative_to(root.resolve()).as_posix()
+        return p.as_posix().lstrip("./")
+    except ValueError:
+        return p.as_posix()
+
+
+def _finding_fingerprint(path_str: str, rule_id: str, snippet: str, root: Path) -> Tuple[str, str, str]:
+    return (
+        _normalize_finding_path(path_str, root),
+        rule_id.strip(),
+        snippet.strip(),
+    )
+
+
+def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, str, str]]:
+    """Load baseline findings from a gate JSON receipt or dedicated baseline JSON file."""
+    data = json.loads(baseline_path.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        raw_entries = data.get("findings")
+        if not isinstance(raw_entries, list):
+            raw_entries = data.get("entries", [])
+    elif isinstance(data, list):
+        raw_entries = data
+    else:
+        raise ValueError(f"Invalid baseline JSON structure in {baseline_path}")
+
+    counts: Counter[Tuple[str, str, str]] = Counter()
+    for item in raw_entries:
+        if not isinstance(item, dict):
+            continue
+        rule_id = str(item.get("rule_id") or item.get("rule") or "").strip()
+        if not rule_id:
+            continue
+        path_str = str(item.get("path", ""))
+        snippet = str(item.get("snippet", ""))
+        counts[_finding_fingerprint(path_str, rule_id, snippet, root)] += 1
+    return counts
+
+
+def _get_git_changed_files(root: Path, git_ref: str = "HEAD") -> Set[Path]:
+    """Return resolved paths of git-modified, staged, and untracked files under the repo."""
+    repo_proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if repo_proc.returncode != 0:
+        raise RuntimeError(repo_proc.stderr.strip() or f"Not a git repository: {root}")
+    repo_root = Path(repo_proc.stdout.strip()).resolve()
+
+    changed: Set[Path] = set()
+    commands = [
+        ["git", "-C", str(repo_root), "diff", "--name-only", "--diff-filter=ACMR", git_ref],
+        ["git", "-C", str(repo_root), "diff", "--name-only", "--diff-filter=ACMR", "--cached"],
+        ["git", "-C", str(repo_root), "ls-files", "--others", "--exclude-standard"],
+    ]
+    for idx, cmd in enumerate(commands):
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            # Allow empty/unborn HEAD only if untracked/staged check succeeds; fail closed for explicit invalid ref
+            if idx == 0 and git_ref != "HEAD":
+                raise RuntimeError(proc.stderr.strip() or f"git diff failed for ref '{git_ref}'")
+            continue
+        for rel in proc.stdout.splitlines():
+            rel = rel.strip()
+            if not rel:
+                continue
+            full = (repo_root / rel).resolve()
+            if full.is_file():
+                changed.add(full)
+    return changed
+
+
+def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] = None) -> List[Finding]:
     """SDK-004: Reject Tauri/Electron manifests or deps in native desktop targets."""
     findings: List[Finding] = []
     if not root.is_dir():
@@ -106,6 +207,8 @@ def _check_repo_level_guards(root: Path) -> List[Finding]:
     for p in sorted(root.rglob("*")):
         rel_parts = p.relative_to(root).parts
         if any(part in IGNORED_DIRS for part in rel_parts):
+            continue
+        if changed_paths is not None and p.resolve() not in changed_paths:
             continue
         if p.name == "tauri.conf.json":
             findings.append(
@@ -171,9 +274,13 @@ def _check_repo_level_guards(root: Path) -> List[Finding]:
     return findings
 
 
-def _collect_source_files(target: Path) -> List[Path]:
+def _collect_source_files(target: Path, *, changed_paths: Optional[Set[Path]] = None) -> List[Path]:
     if target.is_file():
-        return [target] if target.suffix.lower() in EXTENSION_ANALYZERS else []
+        if target.suffix.lower() not in EXTENSION_ANALYZERS:
+            return []
+        if changed_paths is not None and target.resolve() not in changed_paths:
+            return []
+        return [target]
     files: List[Path] = []
     for p in sorted(target.rglob("*")):
         if not p.is_file():
@@ -181,8 +288,11 @@ def _collect_source_files(target: Path) -> List[Path]:
         rel_parts = p.relative_to(target).parts
         if any(part in IGNORED_DIRS for part in rel_parts):
             continue
-        if p.suffix.lower() in EXTENSION_ANALYZERS:
-            files.append(p)
+        if p.suffix.lower() not in EXTENSION_ANALYZERS:
+            continue
+        if changed_paths is not None and p.resolve() not in changed_paths:
+            continue
+        files.append(p)
     return files
 
 
@@ -192,9 +302,21 @@ def run_gate(
     strict: bool = True,
     require_tier2: bool = False,
     allowlist_path: Optional[Path] = None,
+    changed_only: bool = False,
+    git_ref: str = "HEAD",
+    baseline_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Execute the 3-tier fail-closed conformance gate and return a structured receipt."""
     target = target.resolve()
+    default_backends = {
+        "swift": get_backend_name("swift"),
+        "rust": get_backend_name("rust"),
+        "csharp": get_backend_name("c_sharp"),
+    }
+    overall_default_backend = (
+        "tree-sitter" if all(v == "tree-sitter" for v in default_backends.values()) else "fallback"
+    )
+
     if not target.exists():
         missing = make_finding("PROV-002", f"Target path does not exist: {target}", path=str(target))
         return {
@@ -202,6 +324,8 @@ def run_gate(
             "strict": strict,
             "target": str(target),
             "files_scanned": 0,
+            "parser_backend": overall_default_backend,
+            "parser_backends": default_backends,
             "tiers": {"tier0": "FAIL", "tier1": "SKIPPED", "tier2": "SKIPPED"},
             "provenance": {},
             "tier2_meta": {},
@@ -212,15 +336,62 @@ def run_gate(
     root = target if target.is_dir() else target.parent
     allowlist = _load_allowlist(root, allowlist_path)
 
+    # Optional git diff filter (--changed-only)
+    changed_paths: Optional[Set[Path]] = None
+    if changed_only:
+        try:
+            changed_paths = _get_git_changed_files(root, git_ref=git_ref)
+        except Exception as exc:
+            err = make_finding("PROV-002", f"--changed-only failed: {exc}", path=str(target))
+            return {
+                "verdict": "FAIL",
+                "strict": strict,
+                "target": str(target),
+                "files_scanned": 0,
+                "changed_only": True,
+                "git_ref": git_ref,
+                "parser_backend": overall_default_backend,
+                "parser_backends": default_backends,
+                "tiers": {"tier0": "FAIL", "tier1": "SKIPPED", "tier2": "SKIPPED"},
+                "provenance": {},
+                "tier2_meta": {},
+                "rules_total": len(ALL_RULES),
+                "findings": [err.to_dict()],
+            }
+
+    # Optional baseline ratchet (--baseline <file>)
+    baseline_counts: Optional[Counter[Tuple[str, str, str]]] = None
+    if baseline_path is not None:
+        try:
+            baseline_counts = _load_baseline(baseline_path, root)
+        except Exception as exc:
+            err = make_finding("PROV-002", f"Failed to load baseline '{baseline_path}': {exc}", path=str(baseline_path))
+            return {
+                "verdict": "FAIL",
+                "strict": strict,
+                "target": str(target),
+                "files_scanned": 0,
+                "parser_backend": overall_default_backend,
+                "parser_backends": default_backends,
+                "tiers": {"tier0": "FAIL", "tier1": "SKIPPED", "tier2": "SKIPPED"},
+                "provenance": {},
+                "tier2_meta": {},
+                "rules_total": len(ALL_RULES),
+                "findings": [err.to_dict()],
+            }
+
     # --- Tier 0: Schema & Hash-Locked Provenance ---
     tier0_findings, provenance_info = verify_provenance(root) if target.is_dir() else ([], {})
 
     # --- Tier 1: AST / Structural Scar Lint ---
     tier1_findings: List[Finding] = []
-    tier1_findings.extend(_check_repo_level_guards(target))
-    files = _collect_source_files(target)
+    tier1_findings.extend(_check_repo_level_guards(target, changed_paths=changed_paths))
+    files = _collect_source_files(target, changed_paths=changed_paths)
+    observed_backends: Dict[str, str] = dict(default_backends)
+    used_backends: Set[str] = set()
+
     for fpath in files:
-        analyzer = EXTENSION_ANALYZERS[fpath.suffix.lower()]
+        ext = fpath.suffix.lower()
         try:
             src = fpath.read_text(encoding="utf-8")
         except Exception as exc:
@@ -228,7 +399,22 @@ def run_gate(
                 make_finding("TOK-001", f"Fail-closed: unable to read source file: {exc}", path=str(fpath))
             )
             continue
-        tier1_findings.extend(analyzer(fpath, src))
+
+        if ext in META_ANALYZERS:
+            lang_key, meta_fn = META_ANALYZERS[ext]
+            f_list, meta = meta_fn(fpath, src)
+            tier1_findings.extend(f_list)
+            b_name = str(meta.get("parser_backend", "fallback"))
+            observed_backends[lang_key] = b_name
+            used_backends.add(b_name)
+        else:
+            analyzer = EXTENSION_ANALYZERS[ext]
+            tier1_findings.extend(analyzer(fpath, src))
+
+    if used_backends:
+        parser_backend = "tree-sitter" if used_backends == {"tree-sitter"} else "fallback"
+    else:
+        parser_backend = overall_default_backend
 
     # --- Tier 2: Visual / A11y / Runtime Evidence Hook ---
     if target.is_dir():
@@ -238,11 +424,35 @@ def run_gate(
 
     # Filter allowlisted findings (never allowlist Tier 0 provenance tampering!)
     all_raw = tier0_findings + tier1_findings + tier2_findings
-    filtered: List[Finding] = []
+    after_allowlist: List[Finding] = []
     for f in all_raw:
         if f.tier != "tier0" and _is_allowlisted(f, allowlist):
             continue
-        filtered.append(f)
+        after_allowlist.append(f)
+
+    # Apply baseline ratchet (never suppress Tier 0 provenance tampering!)
+    baseline_meta: Optional[Dict[str, Any]] = None
+    if baseline_counts is not None:
+        remaining_budget = Counter(baseline_counts)
+        filtered: List[Finding] = []
+        suppressed_count = 0
+        for f in after_allowlist:
+            if f.tier != "tier0":
+                fp = _finding_fingerprint(f.path, f.rule_id, f.snippet, root)
+                if remaining_budget[fp] > 0:
+                    remaining_budget[fp] -= 1
+                    suppressed_count += 1
+                    continue
+            filtered.append(f)
+        resolved_count = sum(remaining_budget.values())
+        baseline_meta = {
+            "path": str(baseline_path),
+            "suppressed_count": suppressed_count,
+            "new_findings_count": len(filtered),
+            "resolved_count": resolved_count,
+        }
+    else:
+        filtered = after_allowlist
 
     t0_fail = any(f.tier == "tier0" for f in filtered)
     t1_fail = any(f.tier == "tier1" for f in filtered)
@@ -258,11 +468,13 @@ def run_gate(
     else:
         failed = any(f.severity == "error" for f in filtered)
 
-    return {
+    receipt: Dict[str, Any] = {
         "verdict": "FAIL" if failed else "PASS",
         "strict": strict,
         "target": str(target),
         "files_scanned": len(files),
+        "parser_backend": parser_backend,
+        "parser_backends": observed_backends,
         "tiers": {
             "tier0": tier0_status,
             "tier1": tier1_status,
@@ -273,6 +485,12 @@ def run_gate(
         "rules_total": len(ALL_RULES),
         "findings": [f.to_dict() for f in filtered],
     }
+    if changed_only:
+        receipt["changed_only"] = True
+        receipt["git_ref"] = git_ref
+    if baseline_meta is not None:
+        receipt["baseline"] = baseline_meta
+    return receipt
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -289,6 +507,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Fail closed if Tier 2 visual/runtime evidence bundle is missing",
     )
     parser.add_argument("--allowlist", type=Path, default=None, help="Optional faber.allowlist.json path")
+    parser.add_argument(
+        "--changed-only",
+        action="store_true",
+        help="Scan only files modified/untracked relative to --git-ref (for brownfield repos)",
+    )
+    parser.add_argument(
+        "--git-ref",
+        type=str,
+        default="HEAD",
+        help="Git ref for --changed-only diff base (default: HEAD)",
+    )
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help="Baseline JSON receipt/entries file for ratchet mode (fail only on new regressions)",
+    )
     args = parser.parse_args(argv)
 
     receipt = run_gate(
@@ -296,6 +531,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         strict=args.strict,
         require_tier2=args.require_tier2,
         allowlist_path=args.allowlist,
+        changed_only=args.changed_only,
+        git_ref=args.git_ref,
+        baseline_path=args.baseline,
     )
 
     if args.as_json:
@@ -304,6 +542,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(
             f"[{receipt['verdict']}] target={receipt['target']} "
             f"files={receipt['files_scanned']} "
+            f"backend={receipt['parser_backend']} "
             f"tiers={receipt['tiers']} "
             f"findings={len(receipt['findings'])}"
         )

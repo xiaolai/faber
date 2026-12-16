@@ -1,24 +1,41 @@
-"""Swift AST / structural conformance analyzer (macOS & iOS SwiftUI)."""
+"""Swift AST / structural conformance analyzer (macOS & iOS SwiftUI).
+
+Uses real `tree-sitter` (`tree_sitter_swift`) AST traversal when available, falling back
+cleanly to the hardened stdlib structural parser when tree-sitter wheels are absent,
+recording `"parser_backend": "tree-sitter" | "fallback"` in output metadata.
+"""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..rules import Finding, make_finding
 from .common import (
     HEX_COLOR_RE,
     LAUNDERING_CONTAINER_RE,
+    CallExpr,
     extract_balanced_calls,
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
     has_token_arithmetic,
+    is_test_file,
     line_at_offset,
     split_top_level_args,
     strip_c_comments,
     try_fold_numeric_expr,
+)
+from .ts_backend import (
+    extract_calls_from_tree,
+    extract_string_literals_from_tree,
+    get_backend_name,
+    iter_nodes,
+    node_lines,
+    node_text,
+    parse_source,
+    strip_comments_from_tree,
 )
 
 SWIFT_TOKEN_PREFIXES = ("DS.", "DSTokens.", "FaberTokens.", "Tokens.")
@@ -34,6 +51,8 @@ SWIFT_LAYOUT_CALLEES: Set[str] = {
     "LazyVStack",
     "LazyHStack",
     "RoundedRectangle",
+    "UnevenRoundedRectangle",
+    "ConcentricRectangle",
     "Grid",
     "EdgeInsets",
     ".font",
@@ -51,6 +70,10 @@ SWIFT_NUMERIC_ARG_LABELS = {
     "maxHeight",
     "spacing",
     "cornerRadius",
+    "topLeadingRadius",
+    "topTrailingRadius",
+    "bottomLeadingRadius",
+    "bottomTrailingRadius",
     "size",
     "top",
     "leading",
@@ -66,31 +89,115 @@ APPKIT_CHROME_RE = re.compile(
     r"\b(NSWindow|NSHostingView|NSVisualEffectView|NSApplicationDelegate)\b|\btitlebarAppearsTransparent\b"
 )
 
+HIDDEN_TITLEBAR_RE = re.compile(
+    r"\.windowStyle\s*\(\s*(?:\.hiddenTitleBar|HiddenTitleBarWindowStyle\s*\(\s*\))\s*\)"
+)
+
+TOOLBAR_HIJACK_ASSIGN_RE = re.compile(
+    r"\b[A-Za-z_][A-Za-z0-9_]*\s*\??\.\s*toolbar\s*=(?!=)\s*(?!nil\b)(\S+)"
+)
+
+SWIFTUI_VIEW_FILE_RE = re.compile(r"\b(?:import\s+SwiftUI|@ViewBuilder|:\s*(?:some\s+)?View\b)")
+SWIFTUI_HOSTED_WRAPPER_RE = re.compile(
+    r"\b(?:NSViewRepresentable|NSViewControllerRepresentable|WindowGroup)\b"
+)
+APPKIT_OWNED_WINDOW_CONTROLLER_RE = re.compile(r":\s*NSWindowController\b")
+APPKIT_CONTENT_RECT_RE = re.compile(r"\bcontentRect\s*:")
+
 IOS_CHROME_ON_MACOS_RE = re.compile(
     r"\.listStyle\s*\(\s*\.insetGrouped\s*\)|\.formStyle\s*\(\s*\.grouped\s*\)|\.toolbarBackground\s*\("
 )
 
+SYSTEM_FONT_SIZE_CALL_RE = re.compile(r"^(?:Font\s*)?\.system\s*\(\s*size\s*:\s*([^,)]+)")
+LOCAL_CGFLOAT_SIZE_RE = re.compile(r"\b(?:let|var)\s+([A-Za-z0-9_]*[Ss]ize)\s*:\s*CGFloat\s*=\s*([^;\n]+)")
 
-def _extract_local_constants(code: str) -> Dict[str, float]:
+SHEET_CALL_RE = re.compile(r"\.sheet\s*\(")
+POPOVER_CALL_RE = re.compile(r"\.popover\s*\(")
+SCROLL_CONTAINER_RE = re.compile(r"\b(?:List|Form|ScrollView)\b")
+MIN_IDEAL_FRAME_RE = re.compile(r"\.frame\s*\([^)]*minWidth\s*:[^)]*idealWidth\s*:")
+EXPLICIT_WH_FRAME_RE = re.compile(r"\.frame\s*\([^)]*width\s*:[^)]*height\s*:")
+
+TOOLBAR_BLOCK_RE = re.compile(r"\.toolbar\s*(?:\([^)]*\))?\s*\{")
+PLAIN_BUTTON_STYLE_RE = re.compile(r"\.buttonStyle\s*\(\s*(?:\.plain|PlainButtonStyle\s*\(\s*\))\s*\)")
+BG_PILL_RE = re.compile(r"\.background\s*(?:\(|\{)[^}\n]*\b(?:Capsule|RoundedRectangle)\s*\(")
+GLASS_CALL_RE = re.compile(r"\.glassEffect\s*\(")
+
+
+def get_parser_backend() -> str:
+    """Return 'tree-sitter' when tree_sitter_swift is available, else 'fallback'."""
+    return get_backend_name("swift")
+
+
+def _extract_local_constants(code: str, root: Optional[Any] = None, source_bytes: bytes = b"") -> Dict[str, float]:
     """Track `let`/`var` bindings with foldable numeric values (including indirect chains)."""
     consts: Dict[str, float] = {}
-    decl_re = re.compile(
-        r"\b(?:private\s+|fileprivate\s+|internal\s+|static\s+)*(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*([^\n;]+)"
-    )
+    decl_pairs: List[Tuple[str, str]] = []
+
+    if root is not None and source_bytes:
+        for node in iter_nodes(root):
+            if getattr(node, "type", "") == "property_declaration":
+                text = node_text(node, source_bytes)
+                m = re.search(
+                    r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*([^\n;]+)",
+                    text,
+                )
+                if m:
+                    decl_pairs.append((m.group(1), m.group(2).strip()))
+
+    if not decl_pairs:
+        decl_re = re.compile(
+            r"\b(?:private\s+|fileprivate\s+|internal\s+|static\s+)*(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*([^\n;]+)"
+        )
+        for m in decl_re.finditer(code):
+            decl_pairs.append((m.group(1), m.group(2).strip()))
+
     # Multi-pass propagation for chained constants (e.g. a = 8; b = a + 4)
-    matches = list(decl_re.finditer(code))
     for _ in range(3):
-        for m in matches:
-            name = m.group(1)
-            rhs = m.group(2).strip()
+        for name, rhs in decl_pairs:
             val = try_fold_numeric_expr(rhs, consts)
             if val is not None:
                 consts[name] = val
     return consts
 
 
-def _check_laundering_containers(code: str, file_str: str, findings: List[Finding]) -> None:
+def _check_laundering_containers(
+    code: str,
+    file_str: str,
+    findings: List[Finding],
+    *,
+    root: Optional[Any] = None,
+    source_bytes: bytes = b"",
+) -> None:
     """Detect private structs/enums/classes like `StudioMetrics` defining numeric layout constants."""
+    seen_lines: Set[int] = set()
+    if root is not None and source_bytes:
+        for node in iter_nodes(root):
+            if getattr(node, "type", "") in {"class_declaration", "struct_declaration", "enum_declaration"}:
+                text = node_text(node, source_bytes)
+                m = re.match(r"\s*(?:[a-z]+\s+)*(?:enum|struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)", text)
+                if not m:
+                    continue
+                name = m.group(1)
+                if name in {"DS", "DSTokens", "Tokens"} or not LAUNDERING_CONTAINER_RE.search(name):
+                    continue
+                if re.search(
+                    r"\b(?:let|var)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*(?:CGFloat|Double|Float|Int))?\s*=\s*[-+]?\d",
+                    text,
+                ):
+                    ln, _ = node_lines(node)
+                    seen_lines.add(ln)
+                    findings.append(
+                        make_finding(
+                            "TOK-001",
+                            f"Local metrics laundering container '{name}' defines raw numeric layout constants outside Generated/DS.swift.",
+                            path=file_str,
+                            line=ln,
+                            snippet=text.splitlines()[0],
+                        )
+                    )
+        if seen_lines:
+            return
+
     decl_re = re.compile(r"\b(?:enum|struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^{]+)?\{")
     for m in decl_re.finditer(code):
         name = m.group(1)
@@ -136,11 +243,9 @@ def _check_fake_traffic_lights(code: str, file_str: str, findings: List[Finding]
 
 def _check_icon_buttons_and_parity(code: str, file_str: str, findings: List[Finding]) -> None:
     """Check TOK-004 (missing accessibilityLabel on icon-only Button) and OPT-002 (sibling icon weight mismatch)."""
-    # TOK-004: Button with Image(systemName: ...) and no Text(...) and no .accessibilityLabel(...)
     for m in re.finditer(r"\bButton\s*\([^)]*\)\s*\{", code):
         body, close_idx = extract_brace_block(code, m.end() - 1)
         if "Image(systemName:" in body and "Text(" not in body:
-            # Check trailing modifiers after closing brace (up to next newline/sibling)
             tail = code[close_idx + 1 : close_idx + 240]
             if ".accessibilityLabel(" not in body and ".accessibilityLabel(" not in tail:
                 findings.append(
@@ -153,7 +258,6 @@ def _check_icon_buttons_and_parity(code: str, file_str: str, findings: List[Find
                     )
                 )
 
-    # OPT-002: Sibling Image(systemName:) inside same HStack/ToolbarItemGroup with mismatched fontWeight
     for m in re.finditer(r"\b(?:HStack|ToolbarItemGroup)\b[^{]*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
         if body.count("Image(systemName:") >= 2:
@@ -173,7 +277,6 @@ def _check_icon_buttons_and_parity(code: str, file_str: str, findings: List[Find
 
 def _check_ime_and_tray_state(code: str, file_str: str, findings: List[Finding]) -> None:
     """Check STA-001 (missing hasMarkedText in keyDown/textDidChange) and STA-002 (MenuBarExtra bound to progress)."""
-    # STA-001
     for m in re.finditer(r"\bfunc\s+(keyDown|textDidChange)\s*\([^)]*\)[^{]*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
         if "hasMarkedText" not in body and "markedRange" not in body:
@@ -187,9 +290,7 @@ def _check_ime_and_tray_state(code: str, file_str: str, findings: List[Finding])
                 )
             )
 
-    # STA-002
     for m in re.finditer(r"\bMenuBarExtra\b[^{]*\{", code):
-        # Scan header + label closure
         header = code[m.start() : m.end() + 400]
         if re.search(r"(?:indexingProgress|syncProgress|isIndexing|progress)", header) and (
             ".opacity(" in header or "systemImage:" in header
@@ -206,18 +307,210 @@ def _check_ime_and_tray_state(code: str, file_str: str, findings: List[Finding])
                 )
 
 
-def analyze_swift(path: Path, source: str) -> List[Finding]:
-    """Analyze a Swift source file for Tier 1 scar rules."""
+def _find_trailing_closure_body(code: str, open_paren_idx: int) -> Optional[str]:
+    """Given index of '(' in `.sheet(...) { ... }`, return the trailing closure body text if present."""
+    n = len(code)
+    depth = 1
+    i = open_paren_idx + 1
+    in_str: Optional[str] = None
+    while i < n and depth > 0:
+        c = code[i]
+        if in_str:
+            if c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == in_str:
+                in_str = None
+        else:
+            if c in ('"', "'", "`"):
+                in_str = c
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+        i += 1
+    if depth != 0:
+        return None
+    while i < n and code[i].isspace():
+        i += 1
+    if i < n and code[i] == "{":
+        body, _ = extract_brace_block(code, i)
+        return body
+    return None
+
+
+def _check_apple_hig_rules(
+    path: Path,
+    code: str,
+    raw_lines: List[str],
+    local_consts: Dict[str, float],
+    file_str: str,
+    findings: List[Finding],
+) -> None:
+    """High-severity Apple HIG rules ported from `audit_apple.py`."""
+    is_swiftui_view = bool(SWIFTUI_VIEW_FILE_RE.search(code))
+    is_token_file = (
+        path.name.endswith(("Tokens.swift", "Metrics.swift"))
+        or "DesignSystem" in path.parts
+    )
+
+    # 1. Banned AppKit window hack: .windowStyle(.hiddenTitleBar)
+    for m in HIDDEN_TITLEBAR_RE.finditer(code):
+        line_no = line_at_offset(code, m.start())
+        if not has_allow_comment(raw_lines, line_no, "appkit-bridge"):
+            findings.append(
+                make_finding(
+                    "SDK-001",
+                    "Banned AppKit window chrome hack '.windowStyle(.hiddenTitleBar)' breaks native macOS 26/27 Liquid Glass titlebar.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
+
+    # 2. Banned AppKit window hack: non-nil window.toolbar = ... inside SwiftUI-hosted windows (KVO SIGTRAP)
+    if not is_test_file(path):
+        owns_appkit_window = bool(
+            APPKIT_OWNED_WINDOW_CONTROLLER_RE.search(code) and APPKIT_CONTENT_RECT_RE.search(code)
+        )
+        is_swiftui_hosted = bool(SWIFTUI_HOSTED_WRAPPER_RE.search(code)) or (
+            is_swiftui_view and not owns_appkit_window
+        )
+        if is_swiftui_hosted:
+            for m in TOOLBAR_HIJACK_ASSIGN_RE.finditer(code):
+                line_no = line_at_offset(code, m.start())
+                prev_raw = raw_lines[line_no - 2].lower() if line_no >= 2 else ""
+                curr_raw = raw_lines[line_no - 1].lower() if line_no <= len(raw_lines) else ""
+                if (
+                    has_allow_comment(raw_lines, line_no, "toolbar-hijack")
+                    or "allow-toolbar-hijack" in curr_raw
+                    or "allow-toolbar-hijack" in prev_raw
+                ):
+                    continue
+                findings.append(
+                    make_finding(
+                        "SDK-001",
+                        "Assigning non-nil NSToolbar directly to window.toolbar inside SwiftUI-hosted window triggers macOS 27 KVO SIGTRAP; use SwiftUI .toolbar.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=m.group(0),
+                    )
+                )
+
+    # 3. Unsized .sheet wrapping List/Form/ScrollView without minWidth+idealWidth frame
+    for m in SHEET_CALL_RE.finditer(code):
+        line_no = line_at_offset(code, m.start())
+        if has_allow_comment(raw_lines, line_no, "unsized-sheet"):
+            continue
+        body = _find_trailing_closure_body(code, m.end() - 1)
+        if body is not None and SCROLL_CONTAINER_RE.search(body) and not MIN_IDEAL_FRAME_RE.search(body):
+            findings.append(
+                make_finding(
+                    "SDK-003",
+                    "Unsized .sheet wrapping List/Form/ScrollView collapses on macOS; add .frame(minWidth:idealWidth:minHeight:idealHeight:).",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
+
+    # 4. Unsized .popover without explicit .frame(width:height:)
+    for m in POPOVER_CALL_RE.finditer(code):
+        line_no = line_at_offset(code, m.start())
+        if has_allow_comment(raw_lines, line_no, "unsized-popover"):
+            continue
+        body = _find_trailing_closure_body(code, m.end() - 1)
+        if body is not None and not EXPLICIT_WH_FRAME_RE.search(body):
+            findings.append(
+                make_finding(
+                    "SDK-003",
+                    "Unsized .popover lacks explicit .frame(width:height:); macOS popovers require explicit sizing.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                    severity="warning",
+                )
+            )
+
+    # 5. Toolbar custom pill (.buttonStyle(.plain) + Capsule/RoundedRectangle background inside .toolbar)
+    for m in TOOLBAR_BLOCK_RE.finditer(code):
+        line_no = line_at_offset(code, m.start())
+        body, _ = extract_brace_block(code, m.end() - 1)
+        if PLAIN_BUTTON_STYLE_RE.search(body) and BG_PILL_RE.search(body):
+            findings.append(
+                make_finding(
+                    "SDK-003",
+                    "Custom .buttonStyle(.plain) + Capsule/RoundedRectangle pill in .toolbar violates Liquid Glass HIG; use native .buttonStyle(.glass).",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
+
+    # 6. Nested .glassEffect inside .glassEffect
+    block_has_glass = [False]
+    for idx, line in enumerate(code.splitlines(), start=1):
+        closed_had_glass = False
+        for ch in line:
+            if ch == "{":
+                block_has_glass.append(False)
+            elif ch == "}":
+                if len(block_has_glass) > 1:
+                    inner = block_has_glass.pop()
+                    if inner:
+                        closed_had_glass = True
+                        block_has_glass[-1] = True
+        if GLASS_CALL_RE.search(line):
+            if closed_had_glass:
+                findings.append(
+                    make_finding(
+                        "SDK-003",
+                        "Nested .glassEffect inside .glassEffect is forbidden; group sibling controls in GlassEffectContainer.",
+                        path=file_str,
+                        line=idx,
+                        snippet=line.strip(),
+                    )
+                )
+            block_has_glass[-1] = True
+
+    # 7. Magic `let *Size: CGFloat = <num>` declarations in SwiftUI views
+    if is_swiftui_view and not is_token_file:
+        for m in LOCAL_CGFLOAT_SIZE_RE.finditer(code):
+            rhs = m.group(2).strip()
+            if any(p in rhs for p in SWIFT_TOKEN_PREFIXES):
+                continue
+            folded = try_fold_numeric_expr(rhs, local_consts)
+            if folded is not None and folded not in {0.0, 0.5, 1.0}:
+                line_no = line_at_offset(code, m.start())
+                findings.append(
+                    make_finding(
+                        "TOK-001",
+                        f"Raw magic size constant '{m.group(1)}: CGFloat = {rhs}' (={folded:g}) in SwiftUI view; use Generated/DS tokens.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=m.group(0),
+                    )
+                )
+
+
+def analyze_swift_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict[str, Any]]:
+    """Analyze a Swift source file for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
     file_str = str(path)
 
     # Generated/DS.swift is verified by Tier 0 SHA-256 lock, not scanned as UI consumer code
     if path.name == "DS.swift" and "Generated" in path.parts:
-        return findings
+        return findings, {"parser_backend": get_parser_backend()}
 
+    root, source_bytes, backend = parse_source("swift", source)
     raw_lines = source.splitlines()
-    code = strip_c_comments(source, nested_block=True)
-    local_consts = _extract_local_constants(code)
+
+    if root is not None:
+        code = strip_comments_from_tree(root, source_bytes, {"comment", "multiline_comment"})
+    else:
+        code = strip_c_comments(source, nested_block=True)
+
+    local_consts = _extract_local_constants(code, root=root, source_bytes=source_bytes)
 
     # SDK-001: AppKit window chrome
     for m in APPKIT_CHROME_RE.finditer(code):
@@ -248,15 +541,54 @@ def analyze_swift(path: Path, source: str) -> List[Finding]:
             )
         )
 
+    # High-severity Apple HIG rules ported from audit_apple.py
+    _check_apple_hig_rules(path, code, raw_lines, local_consts, file_str, findings)
+
     # TOK-001: Laundering containers (e.g. StudioMetrics)
-    _check_laundering_containers(code, file_str, findings)
+    _check_laundering_containers(code, file_str, findings, root=root, source_bytes=source_bytes)
 
     # TOK-001: Multiline layout calls, constant folding, indirect local constants, token arithmetic
-    for call in extract_balanced_calls(code, SWIFT_LAYOUT_CALLEES):
+    if root is not None:
+        calls: List[CallExpr] = extract_calls_from_tree(root, source_bytes, SWIFT_LAYOUT_CALLEES, {"call_expression"})
+        if not calls:
+            calls = extract_balanced_calls(code, SWIFT_LAYOUT_CALLEES)
+    else:
+        calls = extract_balanced_calls(code, SWIFT_LAYOUT_CALLEES)
+
+    for call in calls:
         args = split_top_level_args(call.args_text)
         if not args:
             continue
         for arg in args:
+            # Special case: .font(.system(size: 14))
+            if call.callee == ".font":
+                m_sys = SYSTEM_FONT_SIZE_CALL_RE.search(arg.strip())
+                if m_sys:
+                    size_expr = m_sys.group(1).strip()
+                    if has_token_arithmetic(size_expr, SWIFT_TOKEN_PREFIXES):
+                        findings.append(
+                            make_finding(
+                                "TOK-001",
+                                f"Token arithmetic '{size_expr}' inside .font(.system(size:)) is forbidden.",
+                                path=file_str,
+                                line=call.start_line,
+                                snippet=f"{call.callee}({arg})",
+                            )
+                        )
+                        continue
+                    folded_sz = try_fold_numeric_expr(size_expr, local_consts)
+                    if folded_sz is not None:
+                        findings.append(
+                            make_finding(
+                                "TOK-001",
+                                f"Raw magic font size '{size_expr}' (={folded_sz:g}) in .font(.system(size:)) violates zero-magic-number policy.",
+                                path=file_str,
+                                line=call.start_line,
+                                snippet=f"{call.callee}({arg})",
+                            )
+                        )
+                        continue
+
             if ":" in arg:
                 label, val_expr = arg.split(":", 1)
                 label = label.strip()
@@ -266,7 +598,6 @@ def analyze_swift(path: Path, source: str) -> List[Finding]:
             else:
                 label = ""
                 val_expr = arg.strip()
-                # Skip edge sets like `.horizontal`, `.all`, `.leading`, or `.infinity`
                 if val_expr.startswith(".") or val_expr in {".infinity", "CGFloat.infinity"}:
                     continue
                 if call.callee in {"VStack", "HStack", "LazyVStack", "LazyHStack", "Grid"}:
@@ -275,7 +606,6 @@ def analyze_swift(path: Path, source: str) -> List[Finding]:
             if val_expr in {".infinity", "CGFloat.infinity", "nil"}:
                 continue
 
-            # Check token arithmetic (e.g. DS.Space.md + 4)
             if has_token_arithmetic(val_expr, SWIFT_TOKEN_PREFIXES):
                 findings.append(
                     make_finding(
@@ -288,7 +618,6 @@ def analyze_swift(path: Path, source: str) -> List[Finding]:
                 )
                 continue
 
-            # Check laundering container reference (e.g. StudioMetrics.gap)
             if LAUNDERING_CONTAINER_RE.search(val_expr) and not any(p in val_expr for p in SWIFT_TOKEN_PREFIXES):
                 findings.append(
                     make_finding(
@@ -301,10 +630,8 @@ def analyze_swift(path: Path, source: str) -> List[Finding]:
                 )
                 continue
 
-            # Check foldable numeric literal / expression / indirect local constant
             folded = try_fold_numeric_expr(val_expr, local_consts)
             if folded is not None:
-                # Allow exact 0 only for zero-inset/zero-offset if not cornerRadius/padding magic
                 if folded == 0.0 and label in {"x", "y"}:
                     continue
                 findings.append(
@@ -317,8 +644,8 @@ def analyze_swift(path: Path, source: str) -> List[Finding]:
                     )
                 )
 
-    # TOK-002: Raw hex colors & hardcoded blue focus rings
-    for m in re.finditer(r'Color\s*\(\s*hex\s*:|"#[0-9a-fA-F]{3,8}"|0x[0-9a-fA-F]{6,8}\b', code):
+    # TOK-002: Raw hex colors (Color/NSColor/UIColor) & hardcoded blue focus rings
+    for m in re.finditer(r'(?:Color|NSColor|UIColor)\s*\(\s*hex\s*:|"#[0-9a-fA-F]{3,8}"|0x[0-9a-fA-F]{6,8}\b', code):
         line_no = line_at_offset(code, m.start())
         findings.append(
             make_finding(
@@ -358,19 +685,57 @@ def analyze_swift(path: Path, source: str) -> List[Finding]:
     # TOK-004 & OPT-002
     _check_icon_buttons_and_parity(code, file_str, findings)
 
-    # OPT-003: Placeholder strings
-    for line_no, lit in find_placeholders(code):
-        findings.append(
-            make_finding(
-                "OPT-003",
-                f"Forbidden placeholder identity string {lit} found in SwiftUI view.",
-                path=file_str,
-                line=line_no,
-                snippet=lit,
-            )
+    # OPT-003: Placeholder strings (use AST string literals when tree-sitter is active)
+    if root is not None:
+        str_lits = extract_string_literals_from_tree(
+            root, source_bytes, {"line_string_literal", "multi_line_string_literal"}
         )
+        if str_lits:
+            for line_no, lit, _, _ in str_lits:
+                if any(p.search(lit) for p in (
+                    re.compile(r"\bUnassigned\b"),
+                    re.compile(r"\bLorem\s+ipsum\b", re.IGNORECASE),
+                    re.compile(r"\bPlaceholder\b"),
+                )):
+                    findings.append(
+                        make_finding(
+                            "OPT-003",
+                            f"Forbidden placeholder identity string {lit} found in SwiftUI view.",
+                            path=file_str,
+                            line=line_no,
+                            snippet=lit,
+                        )
+                    )
+        else:
+            for line_no, lit in find_placeholders(code):
+                findings.append(
+                    make_finding(
+                        "OPT-003",
+                        f"Forbidden placeholder identity string {lit} found in SwiftUI view.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=lit,
+                    )
+                )
+    else:
+        for line_no, lit in find_placeholders(code):
+            findings.append(
+                make_finding(
+                    "OPT-003",
+                    f"Forbidden placeholder identity string {lit} found in SwiftUI view.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=lit,
+                )
+            )
 
     # STA-001 & STA-002
     _check_ime_and_tray_state(code, file_str, findings)
 
+    return findings, {"parser_backend": backend}
+
+
+def analyze_swift(path: Path, source: str) -> List[Finding]:
+    """Analyze a Swift source file for Tier 1 scar rules."""
+    findings, _ = analyze_swift_with_meta(path, source)
     return findings

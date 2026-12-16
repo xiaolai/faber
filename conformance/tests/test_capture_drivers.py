@@ -280,7 +280,7 @@ def test_android_capture_adb_screencap_and_postures_pass(tmp_path: Path, monkeyp
 
 
 def test_runner_supports_all_5_tier1_targets() -> None:
-    assert set(SUPPORTED_TARGETS) == {"macos", "web", "linux", "ios", "android"}
+    assert set(SUPPORTED_TARGETS) == {"macos", "web", "linux", "ios", "android", "windows"}
 
 
 @pytest.mark.parametrize("target", ("linux", "ios", "android"))
