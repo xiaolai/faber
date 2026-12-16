@@ -12,6 +12,7 @@ enum LiveSubcommand: Equatable, Sendable {
         posture: DevicePosture?,
         host: String?,
         baseURL: String?,
+        bundleId: String?,
         json: Bool
     )
     case stop(
@@ -63,6 +64,8 @@ enum LiveSubcommand: Equatable, Sendable {
         outputDirectory: String,
         device: String?,
         host: String?,
+        bundleId: String?,
+        settleMs: Int?,
         json: Bool
     )
     case snapshot(
@@ -72,6 +75,7 @@ enum LiveSubcommand: Equatable, Sendable {
         waylandDisplay: String?,
         device: String?,
         host: String?,
+        bundleId: String?,
         json: Bool
     )
     case flow(
@@ -82,6 +86,8 @@ enum LiveSubcommand: Equatable, Sendable {
         theme: LiveTheme?,
         device: String?,
         host: String?,
+        bundleId: String?,
+        settleMs: Int?,
         json: Bool
     )
     case diff(
@@ -120,10 +126,16 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
-        case .start(let platform, let device, let posture, let host, let baseURL, let json):
+        case .start(let platform, let device, let posture, let host, let baseURL, let bundleId, let json):
             let session = try manager.start(
                 platform: platform,
-                options: LiveStartOptions(device: device, posture: posture, host: host, baseURL: baseURL)
+                options: LiveStartOptions(
+                    device: device,
+                    posture: posture,
+                    host: host,
+                    baseURL: baseURL,
+                    bundleId: bundleId
+                )
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(session) + "\n", stderr: "", exitCode: 0)
@@ -194,7 +206,7 @@ enum LiveCommands {
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
-        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let json):
+        case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let bundleId, let settleMs, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -206,7 +218,9 @@ enum LiveCommands {
                 fixture: fixture,
                 outputDirectory: outURL,
                 host: host,
-                device: device
+                device: device,
+                bundleId: bundleId,
+                settleMs: settleMs
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {
@@ -227,7 +241,7 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let json):
+        case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let bundleId, let json):
             let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
             let receipt = try manager.snapshot(
                 platform: platform,
@@ -235,7 +249,8 @@ enum LiveCommands {
                 theme: theme,
                 waylandDisplay: waylandDisplay,
                 host: host,
-                device: device
+                device: device,
+                bundleId: bundleId
             )
             let exitCode: Int32 = receipt.ok ? 0 : 1
             if json {
@@ -247,7 +262,7 @@ enum LiveCommands {
                 exitCode: exitCode
             )
 
-        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let json):
+        case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let bundleId, let settleMs, let json):
             let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let manifest = try RouteManifest.load(fromRepo: repoURL)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
@@ -258,7 +273,9 @@ enum LiveCommands {
                 outputDirectory: outURL,
                 theme: theme,
                 host: host,
-                device: device
+                device: device,
+                bundleId: bundleId,
+                settleMs: settleMs
             )
             let exitCode: Int32 = report.ok ? 0 : 1
             if json {

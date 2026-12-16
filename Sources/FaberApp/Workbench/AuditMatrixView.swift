@@ -1,3 +1,5 @@
+import AppKit
+import FaberConformance
 import FaberSpecRegistry
 import FaberUICompiler
 import SwiftUI
@@ -54,36 +56,44 @@ struct AuditMatrixView: View {
                 VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
                     sectionHeader("Immutable Run History (\(workbench.runHistory.count))")
 
-                    ForEach(workbench.runHistory) { run in
-                        let selected = workbench.selectedRun?.id == run.id
-                        Button {
-                            workbench.selectedRunID = run.id
-                        } label: {
-                            HStack(spacing: WorkbenchMetrics.spaceSM) {
-                                Circle()
-                                    .fill(run.passed ? Color.green : Color.red)
-                                    .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                                    Text("\(run.targetPlatform.displayName) · \(run.verdictLabel)")
-                                        .font(.caption.weight(selected ? .semibold : .regular))
-                                        .foregroundStyle(.primary)
-                                    Text("\(run.filesScanned) files · \(String(run.provenanceSHA.prefix(WorkbenchMetrics.shaPrefixLength)))")
-                                        .font(.caption2)
-                                        .monospaced()
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                            }
+                    if workbench.runHistory.isEmpty {
+                        Text("No audit runs yet. Run Strict Gate or Tier 2 Visual Audit to generate verifiable receipts.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, WorkbenchMetrics.spaceXS)
-                            .padding(.horizontal, WorkbenchMetrics.spaceSM)
-                            .background(
-                                selected ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
-                            )
-                            .contentShape(Rectangle())
+                    } else {
+                        ForEach(workbench.runHistory) { run in
+                            let selected = workbench.selectedRun?.id == run.id
+                            Button {
+                                workbench.selectedRunID = run.id
+                            } label: {
+                                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                                    Circle()
+                                        .fill(run.passed ? Color.green : Color.red)
+                                        .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                                        Text("\(run.targetPlatform.displayName) · \(run.verdictLabel)")
+                                            .font(.caption.weight(selected ? .semibold : .regular))
+                                            .foregroundStyle(.primary)
+                                        Text("\(run.filesScanned) files · \(String(run.provenanceSHA.prefix(WorkbenchMetrics.shaPrefixLength)))")
+                                            .font(.caption2)
+                                            .monospaced()
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.vertical, WorkbenchMetrics.spaceXS)
+                                .padding(.horizontal, WorkbenchMetrics.spaceSM)
+                                .background(
+                                    selected ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -127,18 +137,39 @@ struct AuditMatrixView: View {
                 }
                 Spacer()
 
-                Button {
-                    workbench.runGateOnCurrentSpike()
-                } label: {
-                    Label(
-                        workbench.isRunningGate ? "Running Gate…" : "Run Strict Gate",
-                        systemImage: "play.fill"
-                    )
-                    .contentShape(Rectangle())
+                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                    Button {
+                        workbench.runVisualAuditOnCurrentSpike()
+                    } label: {
+                        Label(
+                            workbench.isRunningVisualAudit ? "Auditing…" : "Run Tier 2 Audit",
+                            systemImage: "camera.viewfinder"
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .disabled(workbench.isRunningVisualAudit)
+
+                    Button {
+                        workbench.runGateOnCurrentSpike()
+                    } label: {
+                        Label(
+                            workbench.isRunningGate ? "Running Gate…" : "Run Strict Gate",
+                            systemImage: "play.fill"
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .disabled(workbench.isRunningGate)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
-                .disabled(workbench.isRunningGate)
+            }
+
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                TextField("Remote SSH Host for Tier 2 Audit (empty = local)", text: $workbench.auditRemoteHost)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
             }
 
             if let run = workbench.selectedRun {
@@ -147,9 +178,15 @@ struct AuditMatrixView: View {
                     tierPill(title: "Tier 1 AST Gate", value: run.tierSummary["tier1"] ?? "SKIPPED")
                     tierPill(title: "Tier 2 Visual", value: run.tierSummary["tier2"] ?? "SKIPPED")
                 }
+            } else {
+                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                    tierPill(title: "Tier 0 Provenance", value: "PENDING")
+                    tierPill(title: "Tier 1 AST Gate", value: "PENDING")
+                    tierPill(title: "Tier 2 Visual", value: "PENDING")
+                }
             }
 
-            if let error = workbench.gateError {
+            if let error = workbench.gateError ?? workbench.visualAuditError {
                 HStack(spacing: 0) {
                     Text(error)
                         .font(.caption)
@@ -180,24 +217,39 @@ struct AuditMatrixView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
                             ZStack(alignment: .topLeading) {
-                                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
-                                    .fill(cell.appearance == .dark ? WorkbenchMetrics.cellDarkSurface : WorkbenchMetrics.cellLightSurface)
-                                    .frame(height: WorkbenchMetrics.contactCellPreviewHeight)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
-                                            .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.hairlineWidth)
-                                    )
+                                if let artifactPath = workbench.artifactPath(forCellID: cell.id),
+                                   let capturedImage = NSImage(contentsOfFile: artifactPath) {
+                                    Image(nsImage: capturedImage)
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fit)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: WorkbenchMetrics.contactCellPreviewHeight)
+                                        .background(cell.appearance == .dark ? WorkbenchMetrics.cellDarkSurface : WorkbenchMetrics.cellLightSurface)
+                                        .clipShape(RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                                                .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.hairlineWidth)
+                                        )
+                                } else {
+                                    RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                                        .fill(cell.appearance == .dark ? WorkbenchMetrics.cellDarkSurface : WorkbenchMetrics.cellLightSurface)
+                                        .frame(height: WorkbenchMetrics.contactCellPreviewHeight)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                                                .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.hairlineWidth)
+                                        )
 
-                                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                                    Text(cell.state.displayTitle)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(cell.appearance == .dark ? WorkbenchMetrics.cellDarkPrimaryText : WorkbenchMetrics.cellLightPrimaryText)
-                                    Text(cell.locale)
-                                        .font(.caption2)
-                                        .monospaced()
-                                        .foregroundStyle(cell.appearance == .dark ? WorkbenchMetrics.cellDarkSecondaryText : WorkbenchMetrics.cellLightSecondaryText)
+                                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                                        Text(cell.state.displayTitle)
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(cell.appearance == .dark ? WorkbenchMetrics.cellDarkPrimaryText : WorkbenchMetrics.cellLightPrimaryText)
+                                        Text(cell.locale)
+                                            .font(.caption2)
+                                            .monospaced()
+                                            .foregroundStyle(cell.appearance == .dark ? WorkbenchMetrics.cellDarkSecondaryText : WorkbenchMetrics.cellLightSecondaryText)
+                                    }
+                                    .padding(WorkbenchMetrics.spaceSM)
                                 }
-                                .padding(WorkbenchMetrics.spaceSM)
                             }
 
                             VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
@@ -239,6 +291,44 @@ struct AuditMatrixView: View {
                             .monospaced()
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
+                    }
+
+                    if let auditReceipt = run.auditReceipt {
+                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+                            sectionHeader("Tier 2 Visual Audit Artifacts (\(auditReceipt.artifacts.count))")
+                            if !auditReceipt.lifecycle.isEmpty {
+                                ForEach(auditReceipt.lifecycle, id: \.phase) { phase in
+                                    HStack {
+                                        Text(phase.phase)
+                                            .font(.caption2.weight(.medium))
+                                            .monospaced()
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                        Text("\(phase.status) · \(phase.durationMS)ms")
+                                            .font(.caption2)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            ForEach(auditReceipt.artifacts.keys.sorted(), id: \.self) { key in
+                                if let path = auditReceipt.artifacts[key] {
+                                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                                        Text(key)
+                                            .font(.caption2.weight(.semibold))
+                                            .monospaced()
+                                            .foregroundStyle(.primary)
+                                        Text(path)
+                                            .font(.caption2)
+                                            .monospaced()
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {

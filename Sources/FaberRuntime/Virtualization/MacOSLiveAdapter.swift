@@ -305,6 +305,10 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let vmName = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
             ?? Self.defaultVMName
+        let cleanBundleId: String? = try options.bundleId
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+            .map(RuntimeInputSanitizer.validateBundleIdentifier)
 
         if let host {
             // Remote macOS build mini offload: verify reachability via `sw_vers -productVersion`.
@@ -318,6 +322,14 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 )
             }
             let osVersion = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            var metadata: [String: String] = [
+                "mode": "remote-host",
+                "vmName": vmName,
+                "macosVersion": osVersion.isEmpty ? "unknown" : osVersion,
+            ]
+            if let cleanBundleId {
+                metadata["bundleId"] = cleanBundleId
+            }
             return LiveSession(
                 sessionId: "macos-\(UUID().uuidString.prefix(8).lowercased())",
                 platform: .macos,
@@ -326,11 +338,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 host: hostLabel,
                 status: "running",
                 startedAt: ISO8601DateFormatter().string(from: Date()),
-                metadata: [
-                    "mode": "remote-host",
-                    "vmName": vmName,
-                    "macosVersion": osVersion.isEmpty ? "unknown" : osVersion,
-                ]
+                metadata: metadata
             )
         }
 
@@ -348,6 +356,13 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
         }
 
+        var localMeta: [String: String] = [
+            "mode": "vz-vm",
+            "vmName": vmName,
+        ]
+        if let cleanBundleId {
+            localMeta["bundleId"] = cleanBundleId
+        }
         return LiveSession(
             sessionId: "macos-\(UUID().uuidString.prefix(8).lowercased())",
             platform: .macos,
@@ -356,10 +371,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             host: hostLabel,
             status: "running",
             startedAt: ISO8601DateFormatter().string(from: Date()),
-            metadata: [
-                "mode": "vz-vm",
-                "vmName": vmName,
-            ]
+            metadata: localMeta
         )
     }
 
@@ -504,9 +516,27 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let outURL = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
+        let rawBundleId = session?.metadata["bundleId"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetBundleId: String? = (rawBundleId?.isEmpty == false) ? rawBundleId : nil
+
+        var resolvedWindowID: Int?
+        var prefixCommands: [String] = []
+        if let targetBundleId {
+            let resolveSpec = try buildResolveWindowIDCommand(bundleId: targetBundleId, host: host)
+            prefixCommands.append(resolveSpec.displayString)
+            resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: host)
+        }
+
+        let targetNoteSuffix: String = {
+            if let targetBundleId, let winID = resolvedWindowID {
+                return " (bundleId=\(targetBundleId), windowID=\(winID))"
+            }
+            return ""
+        }()
+
         if let host {
             let remoteTmp = "/tmp/faber-macos-cap-\(UUID().uuidString.lowercased()).png"
-            let capSpec = try buildCaptureCommand(outputPath: remoteTmp, host: host)
+            let capSpec = try buildCaptureCommand(outputPath: remoteTmp, host: host, windowID: resolvedWindowID)
             let capOut = try executor.execute(capSpec)
             if capOut.exitCode != 0 {
                 throw LiveRuntimeError.commandFailed(
@@ -542,12 +572,12 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 fixture: session?.metadata["fixture"],
                 outputPath: outURL.path,
                 bytes: catOut.stdout.count,
-                commands: [capSpec.displayString, catSpec.displayString],
-                note: "Captured macOS frame via remote host '\(host)' screencapture."
+                commands: prefixCommands + [capSpec.displayString, catSpec.displayString],
+                note: "Captured macOS frame via remote host '\(host)' screencapture\(targetNoteSuffix)."
             )
         }
 
-        let localSpec = try buildCaptureCommand(outputPath: outURL.path, host: nil)
+        let localSpec = try buildCaptureCommand(outputPath: outURL.path, host: nil, windowID: resolvedWindowID)
         let out = try executor.executeChecked(localSpec)
         let attrs = try? FileManager.default.attributesOfItem(atPath: outURL.path)
         let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? out.stdout.count
@@ -559,9 +589,33 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             fixture: session?.metadata["fixture"],
             outputPath: outURL.path,
             bytes: bytes,
-            commands: [localSpec.displayString],
-            note: "Captured macOS frame via screencapture."
+            commands: prefixCommands + [localSpec.displayString],
+            note: "Captured macOS frame via screencapture\(targetNoteSuffix)."
         )
+    }
+
+    /// Resolves the primary on-screen `CGWindowID` for a running macOS app matching `bundleId`.
+    public func resolveWindowID(bundleId: String, host: String?) throws -> Int {
+        let cleanBundleId = try RuntimeInputSanitizer.validateBundleIdentifier(bundleId)
+        let spec = try buildResolveWindowIDCommand(bundleId: cleanBundleId, host: host)
+        let out = try executor.execute(spec)
+        if out.exitCode != 0 {
+            throw LiveRuntimeError.commandFailed(
+                command: spec.displayString,
+                exitCode: out.exitCode,
+                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+        let firstLine = out.stdoutString
+            .split(whereSeparator: \.isNewline)
+            .first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        guard let windowID = Int(firstLine), windowID > 0 else {
+            throw LiveRuntimeError.invalidInput(
+                "No on-screen macOS window found for bundle ID '\(cleanBundleId)' on host '\(host ?? "local")'."
+            )
+        }
+        return windowID
     }
 
     // MARK: - Deterministic Command Builders (Testable without invoking live VMs)
@@ -639,10 +693,58 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
-    public func buildCaptureCommand(outputPath: String, host: String?) throws -> RuntimeCommandSpec {
+    /// Builds a safe command that resolves the primary on-screen `CGWindowID` for `bundleId`
+    /// without interpolating user input into code (passed via `FABER_TARGET_BUNDLE_ID` env var).
+    public func buildResolveWindowIDCommand(bundleId: String, host: String?) throws -> RuntimeCommandSpec {
+        let cleanBundleId = try RuntimeInputSanitizer.validateBundleIdentifier(bundleId)
+        let script = """
+        import AppKit
+        import CoreGraphics
+        import Foundation
+        let bid = ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"] ?? ""
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bid).map(\\.processIdentifier))
+        if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            let wins = list.filter { info in
+                guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                      let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                      let bounds = info[kCGWindowBounds as String] as? [String: Double],
+                      (bounds["Width"] ?? 0) > 10, (bounds["Height"] ?? 0) > 10 else { return false }
+                return true
+            }
+            if let best = wins.max(by: { a, b in
+                let ba = a[kCGWindowBounds as String] as? [String: Double] ?? [:]
+                let bb = b[kCGWindowBounds as String] as? [String: Double] ?? [:]
+                return ((ba["Width"] ?? 0) * (ba["Height"] ?? 0)) < ((bb["Width"] ?? 0) * (bb["Height"] ?? 0))
+            }), let num = best[kCGWindowNumber as String] as? Int {
+                print(num)
+            }
+        }
+        """
+        let local = RuntimeCommandSpec(
+            executable: "/usr/bin/swift",
+            arguments: ["-e", script],
+            environment: ["FABER_TARGET_BUNDLE_ID": cleanBundleId]
+        )
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    public func buildCaptureCommand(
+        outputPath: String,
+        host: String?,
+        windowID: Int? = nil
+    ) throws -> RuntimeCommandSpec {
+        let args: [String]
+        if let windowID {
+            guard windowID > 0 else {
+                throw LiveRuntimeError.invalidInput("Invalid macOS CGWindowID '\(windowID)': must be a positive integer.")
+            }
+            args = ["-x", "-o", "-l", "\(windowID)", "-t", "png", outputPath]
+        } else {
+            args = ["-x", "-t", "png", outputPath]
+        }
         let local = RuntimeCommandSpec(
             executable: "/usr/sbin/screencapture",
-            arguments: ["-x", "-t", "png", outputPath]
+            arguments: args
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }

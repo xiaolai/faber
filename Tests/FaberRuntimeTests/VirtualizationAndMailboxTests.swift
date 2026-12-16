@@ -1,6 +1,7 @@
 import FaberRuntime
 import Foundation
 import Testing
+@testable import FaberCLI
 
 @Suite("FaberRuntime Phase 2: VirtioFSMailbox, gvproxy, Linux & macOS Live Adapters")
 struct VirtualizationAndMailboxTests {
@@ -398,5 +399,191 @@ struct VirtualizationAndMailboxTests {
         let pending = try mailbox.listPendingRequests()
         #expect(pending.count == 1)
         #expect(pending[0].routeId == route.id)
+    }
+
+    @Test("MacOSLiveAdapter resolves --bundle-id CGWindowID and captures via screencapture -x -o -l <WIN_ID>")
+    func macOSBundleIdWindowTargetedCapture() throws {
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x42, 0x43])
+
+        let adapter = MacOSLiveAdapter(executor: MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) })
+
+        // 1. Resolve command safely passes bundle ID via environment (never interpolated into source)
+        let localResolve = try adapter.buildResolveWindowIDCommand(bundleId: "com.lixiaolai.mochie", host: nil)
+        #expect(localResolve.executable == "/usr/bin/swift")
+        #expect(localResolve.environment["FABER_TARGET_BUNDLE_ID"] == "com.lixiaolai.mochie")
+
+        let remoteResolve = try adapter.buildResolveWindowIDCommand(bundleId: "com.lixiaolai.mochie", host: "remote-build-mac")
+        #expect(remoteResolve.executable == "/usr/bin/ssh")
+        #expect(remoteResolve.arguments.last?.contains("FABER_TARGET_BUNDLE_ID='com.lixiaolai.mochie'") == true)
+
+        // Malicious bundle ID rejected
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try adapter.buildResolveWindowIDCommand(bundleId: "com.bad;rm -rf /", host: nil)
+        }
+
+        // 2. Window-targeted screencapture command uses -x -o -l <WIN_ID>
+        let winCap = try adapter.buildCaptureCommand(outputPath: "/tmp/out.png", host: nil, windowID: 4821)
+        #expect(winCap.executable == "/usr/sbin/screencapture")
+        #expect(winCap.arguments == ["-x", "-o", "-l", "4821", "-t", "png", "/tmp/out.png"])
+
+        let remoteWinCap = try adapter.buildCaptureCommand(outputPath: "/tmp/out.png", host: "remote-build-mac", windowID: 4821)
+        #expect(remoteWinCap.executable == "/usr/bin/ssh")
+        #expect(remoteWinCap.arguments.last?.contains("'-x' '-o' '-l' '4821' '-t' 'png'") == true)
+
+        // 3. End-to-end remote capture with bundleId resolves window ID and runs -x -o -l 4821
+        let remoteMock = MockCommandExecutor { spec in
+            if spec.executable == "/usr/bin/ssh", let cmd = spec.arguments.last {
+                if cmd.contains("sw_vers") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "26.0\n")
+                }
+                if cmd.contains("FABER_TARGET_BUNDLE_ID") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "4821\n")
+                }
+                if cmd.contains("/bin/cat") {
+                    return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+                }
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let remoteAdapter = MacOSLiveAdapter(executor: remoteMock)
+        let session = try remoteAdapter.start(
+            options: LiveStartOptions(host: "remote-build-mac", bundleId: "com.lixiaolai.mochie")
+        )
+        #expect(session.metadata["bundleId"] == "com.lixiaolai.mochie")
+
+        let tmpOut = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-macos-win-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmpOut) }
+        let cap = try remoteAdapter.capture(outputPath: tmpOut.path, session: session)
+        #expect(cap.ok)
+        #expect(cap.bytes == fakePNG.count)
+        #expect(cap.note?.contains("bundleId=com.lixiaolai.mochie") == true)
+        #expect(cap.note?.contains("windowID=4821") == true)
+        #expect(remoteMock.executedSpecs.contains(where: { $0.arguments.last?.contains("'-l' '4821'") == true }))
+    }
+
+    @Test("LiveSessionManager.captureMatrix supports --bundle-id, --settle-ms, and emits state-matrix.json")
+    func captureMatrixEmitsStateMatrixManifest() throws {
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x77, 0x88])
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "/usr/bin/ssh", let cmd = spec.arguments.last {
+                if cmd.contains("FABER_TARGET_BUNDLE_ID") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "9001\n")
+                }
+                if cmd.contains("/bin/cat") {
+                    return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+                }
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-matrix-manifest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let outDir = tmp.appendingPathComponent("out", isDirectory: true)
+        let manager = LiveSessionManager(executor: mock, sessionsFileURL: tmp.appendingPathComponent("sessions.json"))
+
+        let manifest = RouteManifest(
+            version: "1.0",
+            app: "Mochie",
+            deepLinkScheme: "mochie",
+            routes: [
+                RouteDefinition(
+                    id: "home",
+                    title: "Home",
+                    group: "Primary",
+                    deepLink: "mochie://home",
+                    fixtures: [],
+                    platforms: [.macos, .web]
+                ),
+            ],
+            flows: []
+        )
+        let report = try manager.captureMatrix(
+            manifest: manifest,
+            routeSelector: "home",
+            platforms: [.macos],
+            themes: [.light, .dark],
+            fixture: "Populated",
+            outputDirectory: outDir,
+            host: "remote-build-mac",
+            bundleId: "com.lixiaolai.mochie",
+            settleMs: 10
+        )
+
+        #expect(report.ok)
+        #expect(report.captures.count == 2)
+        guard let manifestPath = report.manifestPath else {
+            Issue.record("Expected state-matrix.json manifestPath on LiveCaptureMatrixReport")
+            return
+        }
+        #expect(FileManager.default.fileExists(atPath: manifestPath))
+
+        let data = try Data(contentsOf: URL(fileURLWithPath: manifestPath))
+        let decoded = try JSONDecoder().decode(StateMatrixManifest.self, from: data)
+        #expect(decoded.app == "Mochie")
+        #expect(decoded.bundleId == "com.lixiaolai.mochie")
+        #expect(decoded.settleMs == 10)
+        #expect(decoded.ok == true)
+        #expect(decoded.cellCount == 2)
+        #expect(decoded.cells.allSatisfy { $0.bundleId == "com.lixiaolai.mochie" && $0.sha256.count == 64 && $0.bytes == fakePNG.count })
+    }
+
+    @Test("CLIParser parses --bundle-id and --settle-ms for live start, capture, snapshot, and flow")
+    func cliParserBundleIdAndSettleMs() throws {
+        let capCmd = try CLIParser.parse([
+            "live", "capture", "home",
+            "--repo", "/tmp/mochie",
+            "--platforms", "macos",
+            "--themes", "light,dark",
+            "--out", "/tmp/out",
+            "--bundle-id", "com.lixiaolai.mochie",
+            "--settle-ms", "750",
+            "--json",
+        ])
+        if case .live(.capture(_, _, _, _, _, _, _, _, let bundleId, let settleMs, let json)) = capCmd {
+            #expect(bundleId == "com.lixiaolai.mochie")
+            #expect(settleMs == 750)
+            #expect(json == true)
+        } else {
+            Issue.record("Expected .live(.capture) command")
+        }
+
+        let snapCmd = try CLIParser.parse([
+            "live", "snapshot",
+            "--platform", "macos",
+            "--out", "/tmp/snap.png",
+            "--bundle-id", "com.lixiaolai.mochie",
+        ])
+        if case .live(.snapshot(_, _, _, _, _, _, let bundleId, _)) = snapCmd {
+            #expect(bundleId == "com.lixiaolai.mochie")
+        } else {
+            Issue.record("Expected .live(.snapshot) command")
+        }
+
+        let flowCmd = try CLIParser.parse([
+            "live", "flow", "home-to-settings",
+            "--repo", "/tmp/mochie",
+            "--platform", "macos",
+            "--out", "/tmp/flow",
+            "--bundle-id", "com.lixiaolai.mochie",
+            "--settle-ms", "250",
+        ])
+        if case .live(.flow(_, _, _, _, _, _, _, let bundleId, let settleMs, _)) = flowCmd {
+            #expect(bundleId == "com.lixiaolai.mochie")
+            #expect(settleMs == 250)
+        } else {
+            Issue.record("Expected .live(.flow) command")
+        }
+
+        #expect(throws: CLIError.self) {
+            _ = try CLIParser.parse([
+                "live", "capture", "home",
+                "--repo", "/tmp/mochie",
+                "--platforms", "macos",
+                "--out", "/tmp/out",
+                "--settle-ms", "-5",
+            ])
+        }
     }
 }

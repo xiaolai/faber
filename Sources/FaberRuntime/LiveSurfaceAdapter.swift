@@ -221,6 +221,7 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
     public let baseURL: String?
     public let viewportWidth: Int?
     public let viewportHeight: Int?
+    public let bundleId: String?
 
     public init(
         device: String? = nil,
@@ -228,7 +229,8 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
         host: String? = nil,
         baseURL: String? = nil,
         viewportWidth: Int? = nil,
-        viewportHeight: Int? = nil
+        viewportHeight: Int? = nil,
+        bundleId: String? = nil
     ) {
         self.device = device
         self.posture = posture
@@ -236,6 +238,7 @@ public struct LiveStartOptions: Codable, Equatable, Hashable, Sendable {
         self.baseURL = baseURL
         self.viewportWidth = viewportWidth
         self.viewportHeight = viewportHeight
+        self.bundleId = bundleId
     }
 }
 

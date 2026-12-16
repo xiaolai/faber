@@ -1,3 +1,5 @@
+import FaberConformance
+import FaberSpecRegistry
 import Foundation
 import Testing
 @testable import FaberApp
@@ -107,12 +109,12 @@ struct WorkbenchTests {
         #expect(FileManager.default.fileExists(atPath: exportDir.appendingPathComponent("macos/faber.ui.json").path))
     }
 
-    @Test("Audit Matrix decodes GateReceipt JSON into immutable run history with PASS/FAIL/SKIPPED scar-rule receipts")
+    @Test("Audit Matrix starts with honest empty run history and decodes GateReceipt JSON into PASS/FAIL/SKIPPED scar-rule receipts")
     @MainActor
     func auditMatrixReceiptDecodingAndScarRuleMapping() throws {
         let vm = WorkbenchViewModel()
-        let initialCount = vm.runHistory.count
-        #expect(initialCount >= 1)
+        #expect(vm.runHistory.isEmpty)
+        #expect(vm.selectedRun == nil)
 
         let receiptJSON = """
         {
@@ -157,7 +159,7 @@ struct WorkbenchTests {
             target: .macos
         )
 
-        #expect(vm.runHistory.count == initialCount + 1)
+        #expect(vm.runHistory.count == 1)
         #expect(vm.selectedRun?.id == record.id)
         #expect(record.passed == false)
         #expect(record.verdictLabel == "FAIL")
@@ -173,5 +175,79 @@ struct WorkbenchTests {
 
         let geo001 = record.scarRuleReceipts.first { $0.rule.id == "GEO-001" }
         #expect(geo001?.status == .skipped)
+    }
+
+    @Test("WorkbenchViewModel runs GateBridge off MainActor and wires AuditRunnerBridge into AuditMatrixView state")
+    @MainActor
+    func workbenchOffMainActorGateAndAuditRunnerBridgeWiring() async throws {
+        final class ThreadFlag: @unchecked Sendable {
+            var ranOffMainThread = false
+        }
+        let gateThread = ThreadFlag()
+        let auditThread = ThreadFlag()
+
+        let tmpOut = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wb-audit-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpOut) }
+        try FileManager.default.createDirectory(at: tmpOut, withIntermediateDirectories: true)
+        let fakeCellPNG = tmpOut.appendingPathComponent("cell-01-light-resting.png")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: fakeCellPNG)
+
+        let vm = WorkbenchViewModel(
+            gateExecutor: { targetURL, _ in
+                gateThread.ranOffMainThread = !Thread.isMainThread
+                return GateReceipt(
+                    verdict: .pass,
+                    strict: true,
+                    target: targetURL.path,
+                    filesScanned: 5,
+                    tiers: ["tier0": "PASS", "tier1": "PASS", "tier2": "SKIPPED"]
+                )
+            },
+            auditExecutor: { spikeDir, options in
+                auditThread.ranOffMainThread = !Thread.isMainThread
+                return AuditReceipt(
+                    runID: "audit-run-001",
+                    timestamp: "2026-12-16T00:00:00Z",
+                    target: options.target.rawValue,
+                    platform: options.target.rawValue,
+                    remoteHost: options.remoteHost,
+                    spikeDir: spikeDir.path,
+                    bundleDir: options.outputDirectory.path,
+                    verdict: .pass,
+                    reason: nil,
+                    lifecycle: [
+                        AuditPhaseRecord(phase: "capture", status: "PASS", durationMS: 120, detail: "Captured 1 cell"),
+                    ],
+                    artifacts: [
+                        "cell-01-light-resting": fakeCellPNG.path,
+                    ],
+                    bundleDigestSHA256: "deadbeef1234567890"
+                )
+            }
+        )
+
+        #expect(vm.runHistory.isEmpty)
+
+        // 1. Run GateBridge off MainActor
+        let gateRecord = await vm.runGateOnCurrentSpikeAsync()
+        #expect(gateThread.ranOffMainThread == true)
+        #expect(gateRecord?.passed == true)
+        #expect(vm.isRunningGate == false)
+        #expect(vm.runHistory.count == 1)
+
+        // 2. Run Tier 2 visual audit via AuditRunnerBridge off MainActor
+        vm.selectedAuditTarget = .macos
+        let auditRecord = await vm.runVisualAuditOnCurrentSpikeAsync(outputDirectory: tmpOut)
+        #expect(auditThread.ranOffMainThread == true)
+        #expect(auditRecord?.passed == true)
+        #expect(auditRecord?.tierSummary["tier2"] == "PASS")
+        #expect(vm.isRunningVisualAudit == false)
+        #expect(vm.runHistory.count == 2)
+        #expect(vm.latestAuditReceipt?.runID == "audit-run-001")
+        #expect(vm.artifactPath(forCellID: "cell-01-light-resting") == fakeCellPNG.path)
+
+        let vis001 = auditRecord?.scarRuleReceipts.first { $0.rule.id == "VIS-001" }
+        #expect(vis001?.status == .pass)
     }
 }

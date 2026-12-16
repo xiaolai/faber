@@ -36,12 +36,20 @@ final class LiveWallViewModel {
     /// Platforms currently displayed side-by-side on the Live Wall Matrix.
     var selectedPlatforms: Set<LivePlatform> = [.web, .macos, .ios, .android]
 
-    // MARK: - Runtime Capabilities & Frame Captures
+    // MARK: - Runtime Capabilities, Active Sessions & Frame Captures
 
     var statusReport: LiveStatusReport?
     var isRefreshingStatus: Bool = false
     var statusError: String?
     var capturedFramePaths: [LivePlatform: String] = [:]
+    var activeSessions: [LivePlatform: LiveSession] = [:]
+    var attachedVMMetadata: [LivePlatform: LiveSession] = [:]
+    var busyPlatforms: Set<LivePlatform> = []
+    var lastSessionFeedback: String?
+    var lastSessionError: String?
+    var lastFlowReport: LiveFlowReport?
+    var targetBundleId: String = ""
+    var settleMs: Int = 500
 
     #if canImport(Virtualization)
     /// Optional attached live `VZVirtualMachine` instances (keyed by `.macos` or `.linux`).
@@ -57,16 +65,21 @@ final class LiveWallViewModel {
     var lastExportFeedback: String?
 
     private let sessionManager: LiveSessionManager
+    let captureOutputDirectory: URL
 
     init(
         manifest: RouteManifest = RouteManifest.gravitasStarter(),
-        sessionManager: LiveSessionManager = LiveSessionManager()
+        sessionManager: LiveSessionManager = LiveSessionManager(),
+        captureOutputDirectory: URL? = nil
     ) {
         self.manifest = manifest
         self.validationResult = RouteValidator.validate(manifest)
         self.selectedRouteId = manifest.routes.first?.id ?? ""
         self.selectedFlowId = manifest.flows.first?.id
         self.sessionManager = sessionManager
+        self.captureOutputDirectory = captureOutputDirectory ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".faber", isDirectory: true)
+            .appendingPathComponent("live-wall-captures", isDirectory: true)
 
         let env = ProcessInfo.processInfo.environment
         if let rawAppearance = env["FABER_LAUNCH_APPEARANCE"]?.lowercased(),
@@ -287,41 +300,308 @@ final class LiveWallViewModel {
         statusReport?.capabilities.first { $0.platform == platform }
     }
 
-    // MARK: - Live Status Refresh
+    // MARK: - Live Session & Status Actions (Off-MainActor)
 
-    func refreshCapabilities() {
-        let host = remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveHost: String? = host.isEmpty ? nil : host
+    var isPerformingAnySessionAction: Bool {
+        !busyPlatforms.isEmpty
+    }
+
+    func isPlatformBusy(_ platform: LivePlatform) -> Bool {
+        busyPlatforms.contains(platform)
+    }
+
+    func isSessionActive(for platform: LivePlatform) -> Bool {
+        activeSessions[platform] != nil
+    }
+
+    func activeSession(for platform: LivePlatform) -> LiveSession? {
+        activeSessions[platform]
+    }
+
+    #if canImport(Virtualization)
+    func attachVirtualMachine(_ vm: VZVirtualMachine, for platform: LivePlatform) {
+        guard platform == .macos || platform == .linux else { return }
+        attachedVirtualMachines[platform] = vm
+    }
+    #endif
+
+    /// Probes live adapter capabilities and syncs active sessions & attached VM metadata off `@MainActor`.
+    func refreshStatus() async {
+        let host = effectiveRemoteHost
         let manager = self.sessionManager
         isRefreshingStatus = true
         statusError = nil
 
-        Task.detached(priority: .userInitiated) {
-            let result: Result<LiveStatusReport, Error> = Result {
-                try manager.status(host: effectiveHost)
-            }
-            await MainActor.run {
-                self.isRefreshingStatus = false
-                switch result {
-                case .success(let report):
-                    self.statusReport = report
-                case .failure(let error):
-                    self.statusError = error.localizedDescription
-                }
-            }
+        let result: Result<LiveStatusReport, Error> = await Task.detached(priority: .userInitiated) {
+            Result { try manager.status(host: host) }
+        }.value
+
+        isRefreshingStatus = false
+        switch result {
+        case .success(let report):
+            applyStatusReport(report)
+        case .failure(let error):
+            statusError = error.localizedDescription
+        }
+    }
+
+    func refreshCapabilities() {
+        Task {
+            await refreshStatus()
         }
     }
 
     /// Synchronous capability refresh helper primarily for deterministic unit tests.
     func refreshCapabilitiesSynchronously() {
-        let host = remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveHost: String? = host.isEmpty ? nil : host
+        let host = effectiveRemoteHost
         do {
-            self.statusReport = try sessionManager.status(host: effectiveHost)
+            let report = try sessionManager.status(host: host)
+            applyStatusReport(report)
             self.statusError = nil
         } catch {
             self.statusError = error.localizedDescription
         }
+    }
+
+    /// Starts a live session for `platform` via `LiveSessionManager` off `@MainActor`.
+    @discardableResult
+    func startSession(for platform: LivePlatform, device: String? = nil) async -> LiveSession? {
+        let manager = self.sessionManager
+        let options = LiveStartOptions(
+            device: device,
+            posture: posture.devicePosture,
+            host: effectiveRemoteHost,
+            baseURL: effectiveWebBaseURL,
+            bundleId: effectiveBundleId
+        )
+
+        busyPlatforms.insert(platform)
+        lastSessionError = nil
+        defer { busyPlatforms.remove(platform) }
+
+        let result: Result<LiveSession, Error> = await Task.detached(priority: .userInitiated) {
+            Result { try manager.start(platform: platform, options: options) }
+        }.value
+
+        switch result {
+        case .success(let session):
+            activeSessions[platform] = session
+            if platform == .macos || platform == .linux {
+                attachedVMMetadata[platform] = session
+            }
+            lastSessionFeedback = "Started \(platform.shortTitle) session (\(session.sessionId))"
+            return session
+        case .failure(let error):
+            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// Stops the active live session for `platform` via `LiveSessionManager` off `@MainActor`.
+    @discardableResult
+    func stopSession(for platform: LivePlatform) async -> LiveActionReceipt? {
+        let manager = self.sessionManager
+        let existingId = activeSessions[platform]?.sessionId
+        let host = effectiveRemoteHost
+
+        busyPlatforms.insert(platform)
+        lastSessionError = nil
+        defer { busyPlatforms.remove(platform) }
+
+        let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
+            Result { try manager.stop(platform: platform, sessionId: existingId, host: host) }
+        }.value
+
+        switch result {
+        case .success(let receipt):
+            activeSessions.removeValue(forKey: platform)
+            attachedVMMetadata.removeValue(forKey: platform)
+            #if canImport(Virtualization)
+            attachedVirtualMachines.removeValue(forKey: platform)
+            #endif
+            lastSessionFeedback = receipt.detail
+            return receipt
+        case .failure(let error):
+            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// Navigates `platform` to `routeId` (or `selectedRoute`) via `LiveSessionManager` off `@MainActor`.
+    @discardableResult
+    func navigate(to routeId: String? = nil, platform: LivePlatform) async -> LiveActionReceipt? {
+        guard let targetRouteId = routeId ?? selectedRoute?.id, !targetRouteId.isEmpty else {
+            lastSessionError = "No route selected to navigate."
+            return nil
+        }
+        let manager = self.sessionManager
+        let currentManifest = self.manifest
+        let currentTheme = self.appearance
+        let currentFixture = self.fixture.rawValue
+        let host = effectiveRemoteHost
+        let device = activeSessions[platform]?.device
+
+        busyPlatforms.insert(platform)
+        lastSessionError = nil
+        defer { busyPlatforms.remove(platform) }
+
+        let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
+            Result {
+                try manager.navigate(
+                    manifest: currentManifest,
+                    routeId: targetRouteId,
+                    platform: platform,
+                    theme: currentTheme,
+                    fixture: currentFixture,
+                    host: host,
+                    device: device
+                )
+            }
+        }.value
+
+        switch result {
+        case .success(let receipt):
+            selectedRouteId = targetRouteId
+            lastSessionFeedback = receipt.detail
+            return receipt
+        case .failure(let error):
+            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// Captures a live PNG snapshot for `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
+    @discardableResult
+    func captureSnapshot(for platform: LivePlatform) async -> LiveCaptureReceipt? {
+        let manager = self.sessionManager
+        let routeSlug = RuntimeInputSanitizer.sanitizeFilenameComponent(selectedRoute?.id ?? "snapshot")
+        let fileName = "\(platform.rawValue)-\(routeSlug)-\(appearance.rawValue)-\(UUID().uuidString.prefix(8).lowercased()).png"
+        let outURL = captureOutputDirectory.appendingPathComponent(fileName, isDirectory: false)
+        let currentTheme = self.appearance
+        let host = effectiveRemoteHost
+        let device = activeSessions[platform]?.device
+        let bundleId = effectiveBundleId
+
+        busyPlatforms.insert(platform)
+        lastSessionError = nil
+        defer { busyPlatforms.remove(platform) }
+
+        let result: Result<LiveCaptureReceipt, Error> = await Task.detached(priority: .userInitiated) {
+            Result {
+                try manager.snapshot(
+                    platform: platform,
+                    outputPath: outURL.path,
+                    theme: currentTheme,
+                    waylandDisplay: nil,
+                    host: host,
+                    device: device,
+                    bundleId: bundleId
+                )
+            }
+        }.value
+
+        switch result {
+        case .success(let receipt):
+            capturedFramePaths[platform] = receipt.outputPath
+            lastSessionFeedback = "Captured \(platform.shortTitle) frame (\(receipt.bytes) bytes)"
+            return receipt
+        case .failure(let error):
+            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// Executes a declarative route flow on `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
+    @discardableResult
+    func runFlow(flowId: String? = nil, platform: LivePlatform) async -> LiveFlowReport? {
+        guard let targetFlowId = flowId ?? selectedFlowId, !targetFlowId.isEmpty else {
+            lastSessionError = "No flow selected to run."
+            return nil
+        }
+        let manager = self.sessionManager
+        let currentManifest = self.manifest
+        let flowDir = captureOutputDirectory
+            .appendingPathComponent("flows", isDirectory: true)
+            .appendingPathComponent("\(RuntimeInputSanitizer.sanitizeFilenameComponent(targetFlowId))-\(UUID().uuidString.prefix(6).lowercased())", isDirectory: true)
+        let currentTheme = self.appearance
+        let host = effectiveRemoteHost
+        let device = activeSessions[platform]?.device
+        let bundleId = effectiveBundleId
+        let currentSettleMs = settleMs
+
+        busyPlatforms.insert(platform)
+        lastSessionError = nil
+        defer { busyPlatforms.remove(platform) }
+
+        let result: Result<LiveFlowReport, Error> = await Task.detached(priority: .userInitiated) {
+            Result {
+                try manager.runFlow(
+                    manifest: currentManifest,
+                    flowId: targetFlowId,
+                    platform: platform,
+                    outputDirectory: flowDir,
+                    theme: currentTheme,
+                    host: host,
+                    device: device,
+                    bundleId: bundleId,
+                    settleMs: currentSettleMs
+                )
+            }
+        }.value
+
+        switch result {
+        case .success(let report):
+            lastFlowReport = report
+            if let lastShot = report.steps.compactMap(\.screenshotPath).last {
+                capturedFramePaths[platform] = lastShot
+            }
+            if report.ok {
+                lastSessionFeedback = "Flow '\(report.flowId)' passed on \(platform.shortTitle) (\(report.steps.count) step(s))"
+            } else {
+                lastSessionError = report.errors.first ?? "Flow '\(report.flowId)' failed on \(platform.shortTitle)."
+            }
+            return report
+        case .failure(let error):
+            lastSessionError = "[\(platform.shortTitle)] \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    // MARK: - Private Runtime Sync Helpers
+
+    private var effectiveRemoteHost: String? {
+        let trimmed = remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private var effectiveWebBaseURL: String? {
+        let trimmed = webBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private var effectiveBundleId: String? {
+        let trimmed = targetBundleId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func applyStatusReport(_ report: LiveStatusReport) {
+        statusReport = report
+        var syncedSessions: [LivePlatform: LiveSession] = [:]
+        var syncedVMs: [LivePlatform: LiveSession] = [:]
+        for session in report.activeSessions {
+            syncedSessions[session.platform] = session
+            if session.platform == .macos || session.platform == .linux {
+                syncedVMs[session.platform] = session
+            }
+        }
+        activeSessions = syncedSessions
+        attachedVMMetadata = syncedVMs
+        #if canImport(Virtualization)
+        // Prune any detached VZVirtualMachine references whose platform no longer has an active session.
+        for platform in Array(attachedVirtualMachines.keys) where syncedVMs[platform] == nil {
+            attachedVirtualMachines.removeValue(forKey: platform)
+        }
+        #endif
     }
 
     // MARK: - Click-to-Pin Issues

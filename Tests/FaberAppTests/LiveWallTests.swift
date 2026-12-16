@@ -5,12 +5,29 @@ import Testing
 @testable import FaberApp
 
 private final class StubLiveWallExecutor: RuntimeCommandExecutor, @unchecked Sendable {
+    let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
+
     func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
         if spec.executable == "which" {
             return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "tool")\n")
         }
         if spec.executable == "sysctl" {
             return RuntimeCommandOutput(exitCode: 0, stdoutString: "1\n")
+        }
+        if spec.executable == "/usr/bin/ssh", let cmd = spec.arguments.last {
+            if cmd.contains("sw_vers") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "26.0\n")
+            }
+            if cmd.contains("/bin/cat") {
+                return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+            }
+        }
+        if spec.executable == "adb" && spec.arguments.contains("screencap") {
+            return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+        }
+        if spec.executable == "/usr/sbin/screencapture", let outPath = spec.arguments.last {
+            try? fakePNG.write(to: URL(fileURLWithPath: outPath))
+            return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
         }
         return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
     }
@@ -139,6 +156,96 @@ struct LiveWallTests {
         #expect(vm.statusReport?.capabilities.count == 7)
         #expect(vm.capability(for: .linux)?.implemented == true)
         #expect(vm.capability(for: .macos)?.implemented == true)
+    }
+
+    @Test("LiveWallViewModel wires startSession, navigate, captureSnapshot, runFlow, refreshStatus, and stopSession")
+    @MainActor
+    func liveWallAsyncSessionLifecycleAndCaptures() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-lifecycle-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let sessionsFile = tmpDir.appendingPathComponent("sessions.json")
+        let capturesDir = tmpDir.appendingPathComponent("captures", isDirectory: true)
+
+        let manager = LiveSessionManager(executor: StubLiveWallExecutor(), sessionsFileURL: sessionsFile)
+        let manifest = RouteManifest(
+            version: "1.0",
+            app: "Gravitas",
+            deepLinkScheme: "gravitas",
+            routes: [
+                RouteDefinition(
+                    id: "home",
+                    title: "Home",
+                    group: "Primary",
+                    deepLink: "gravitas://home",
+                    fixtures: [],
+                    platforms: [.web, .macos, .ios, .android]
+                ),
+                RouteDefinition(
+                    id: "settings",
+                    title: "Settings",
+                    group: "Secondary",
+                    deepLink: "gravitas://settings",
+                    fixtures: [],
+                    platforms: [.web, .macos, .ios, .android]
+                ),
+            ],
+            flows: [
+                RouteFlow(
+                    id: "foldable-posture-check",
+                    title: "Foldable Posture Check",
+                    steps: [
+                        RouteFlowStep(
+                            fromRoute: "home",
+                            action: RouteFlowAction(kind: .posture, posture: .unfolded),
+                            toRoute: "home",
+                            assertions: ["posture==unfolded"]
+                        ),
+                    ]
+                ),
+            ]
+        )
+        let vm = LiveWallViewModel(
+            manifest: manifest,
+            sessionManager: manager,
+            captureOutputDirectory: capturesDir
+        )
+        vm.settleMs = 0
+
+        // 1. Start macOS session (remote host) -> populates activeSessions & attachedVMMetadata
+        vm.remoteHost = "remote-build-mini"
+        let macSession = await vm.startSession(for: .macos)
+        #expect(macSession != nil)
+        #expect(vm.isSessionActive(for: .macos))
+        #expect(vm.attachedVMMetadata[.macos]?.sessionId == macSession?.sessionId)
+        #expect(vm.lastSessionError == nil)
+
+        // 2. Refresh status -> syncs activeSessions & attachedVMMetadata from manager
+        await vm.refreshStatus()
+        #expect(vm.statusReport?.activeSessions.contains(where: { $0.platform == .macos }) == true)
+        #expect(vm.attachedVMMetadata[.macos]?.host == "remote-build-mini")
+
+        // 3. Navigate & Capture snapshot -> populates capturedFramePaths[.macos]
+        let navReceipt = await vm.navigate(to: "home", platform: .macos)
+        #expect(navReceipt?.ok == true)
+        let snapReceipt = await vm.captureSnapshot(for: .macos)
+        #expect(snapReceipt?.ok == true)
+        #expect(vm.capturedFramePaths[.macos] == snapReceipt?.outputPath)
+        #expect(FileManager.default.fileExists(atPath: snapReceipt?.outputPath ?? ""))
+
+        // 4. Run flow on Android -> populates capturedFramePaths[.android] and lastFlowReport
+        vm.remoteHost = ""
+        let flowReport = await vm.runFlow(flowId: "foldable-posture-check", platform: .android)
+        #expect(flowReport?.ok == true)
+        #expect(vm.lastFlowReport?.flowId == "foldable-posture-check")
+        #expect(vm.capturedFramePaths[.android] != nil)
+
+        // 5. Stop macOS session -> clears activeSessions & attachedVMMetadata
+        vm.remoteHost = "remote-build-mini"
+        let stopReceipt = await vm.stopSession(for: .macos)
+        #expect(stopReceipt?.ok == true)
+        #expect(vm.isSessionActive(for: .macos) == false)
+        #expect(vm.attachedVMMetadata[.macos] == nil)
     }
 }
 #endif

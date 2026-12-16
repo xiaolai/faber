@@ -1004,6 +1004,7 @@ enum CLIParser {
             var posture: DevicePosture?
             var host: String?
             var baseURL: String?
+            var bundleId: String?
             var json = false
             var i = 0
             while i < rest.count {
@@ -1027,6 +1028,8 @@ enum CLIParser {
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--base-url":
                         baseURL = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--bundle-id":
+                        bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     default:
                         throw CLIError.usage("Unknown option '\(flag)' for 'live start'.")
                     }
@@ -1037,7 +1040,7 @@ enum CLIParser {
             guard let resolvedPlatform = platform else {
                 throw CLIError.usage("Missing required --platform <p> option for 'live start'.")
             }
-            return .live(.start(platform: resolvedPlatform, device: device, posture: posture, host: host, baseURL: baseURL, json: json))
+            return .live(.start(platform: resolvedPlatform, device: device, posture: posture, host: host, baseURL: baseURL, bundleId: bundleId, json: json))
 
         case "stop":
             var platform: LivePlatform?
@@ -1289,6 +1292,8 @@ enum CLIParser {
             var outDir: String?
             var device: String?
             var host: String?
+            var bundleId: String?
+            var settleMs: Int?
             var json = false
             var i = 0
             while i < rest.count {
@@ -1316,6 +1321,14 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--bundle-id":
+                        bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--settle-ms":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let parsed = Int(raw), parsed >= 0, parsed <= 30_000 else {
+                            throw CLIError.usage("Invalid --settle-ms value '\(raw)': expected an integer in 0...30000.")
+                        }
+                        settleMs = parsed
                     default:
                         throw CLIError.usage("Unknown option '\(flag)' for 'live capture'.")
                     }
@@ -1347,6 +1360,8 @@ enum CLIParser {
                 outputDirectory: out,
                 device: device,
                 host: host,
+                bundleId: bundleId,
+                settleMs: settleMs,
                 json: json
             ))
 
@@ -1357,6 +1372,7 @@ enum CLIParser {
             var waylandDisplay: String?
             var device: String?
             var host: String?
+            var bundleId: String?
             var json = false
             var i = 0
             while i < rest.count {
@@ -1382,6 +1398,8 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--bundle-id":
+                        bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     default:
                         throw CLIError.usage("Unknown option '\(flag)' for 'live snapshot'.")
                     }
@@ -1405,6 +1423,7 @@ enum CLIParser {
                 waylandDisplay: waylandDisplay,
                 device: device,
                 host: host,
+                bundleId: bundleId,
                 json: json
             ))
 
@@ -1416,6 +1435,8 @@ enum CLIParser {
             var theme: LiveTheme?
             var device: String?
             var host: String?
+            var bundleId: String?
+            var settleMs: Int?
             var json = false
             var i = 0
             while i < rest.count {
@@ -1441,6 +1462,14 @@ enum CLIParser {
                         device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--host":
                         host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--bundle-id":
+                        bundleId = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--settle-ms":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let parsed = Int(raw), parsed >= 0, parsed <= 30_000 else {
+                            throw CLIError.usage("Invalid --settle-ms value '\(raw)': expected an integer in 0...30000.")
+                        }
+                        settleMs = parsed
                     default:
                         throw CLIError.usage("Unknown option '\(flag)' for 'live flow'.")
                     }
@@ -1471,6 +1500,8 @@ enum CLIParser {
                 theme: theme,
                 device: device,
                 host: host,
+                bundleId: bundleId,
+                settleMs: settleMs,
                 json: json
             ))
 

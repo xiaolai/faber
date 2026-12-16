@@ -154,7 +154,39 @@ struct AuditRunRecord: Identifiable, Hashable, Sendable {
     let passed: Bool
     let tierSummary: [String: String]
     let gateReceipt: GateReceipt?
+    let auditReceipt: AuditReceipt?
+    let capturedArtifacts: [String: String]
     let scarRuleReceipts: [ScarRuleReceiptItem]
+
+    init(
+        id: String,
+        timestampLabel: String,
+        targetPlatform: PlatformID,
+        targetPath: String,
+        provenanceSHA: String,
+        filesScanned: Int,
+        verdictLabel: String,
+        passed: Bool,
+        tierSummary: [String: String],
+        gateReceipt: GateReceipt? = nil,
+        auditReceipt: AuditReceipt? = nil,
+        capturedArtifacts: [String: String] = [:],
+        scarRuleReceipts: [ScarRuleReceiptItem]
+    ) {
+        self.id = id
+        self.timestampLabel = timestampLabel
+        self.targetPlatform = targetPlatform
+        self.targetPath = targetPath
+        self.provenanceSHA = provenanceSHA
+        self.filesScanned = filesScanned
+        self.verdictLabel = verdictLabel
+        self.passed = passed
+        self.tierSummary = tierSummary
+        self.gateReceipt = gateReceipt
+        self.auditReceipt = auditReceipt
+        self.capturedArtifacts = capturedArtifacts
+        self.scarRuleReceipts = scarRuleReceipts
+    }
 }
 
 // MARK: - Token Group Model
@@ -212,16 +244,38 @@ final class WorkbenchViewModel {
 
     // MARK: - Audit Matrix State
 
+    typealias GateExecutor = @Sendable (URL, GateOptions) throws -> GateReceipt
+    typealias VisualAuditExecutor = @Sendable (URL, AuditOptions) throws -> AuditReceipt
+
     var runHistory: [AuditRunRecord] = []
     var selectedRunID: String?
     var selectedAuditTarget: PlatformID = .macos
     var selectedCellID: String = "cell-01-light-resting"
     var isRunningGate: Bool = false
     var gateError: String?
+    var isRunningVisualAudit: Bool = false
+    var visualAuditError: String?
+    var auditRemoteHost: String = ""
+    var auditBrowser: String = "chromium"
+    var latestAuditReceipt: AuditReceipt?
+    var capturedAuditArtifacts: [String: String] = [:]
+
+    private let gateExecutor: GateExecutor
+    private let auditExecutor: VisualAuditExecutor
 
     // MARK: - Initialization
 
-    init() {
+    init(
+        gateExecutor: @escaping GateExecutor = { targetURL, options in
+            try GateBridge().run(targetURL: targetURL, options: options)
+        },
+        auditExecutor: @escaping VisualAuditExecutor = { spikeDirectory, options in
+            try AuditRunnerBridge().run(spikeDirectory: spikeDirectory, options: options)
+        }
+    ) {
+        self.gateExecutor = gateExecutor
+        self.auditExecutor = auditExecutor
+
         let starterJSON = FaberStarterTokens.defaultJSON
         self.tokensJSON = starterJSON
 
@@ -254,7 +308,6 @@ final class WorkbenchViewModel {
         self.selectedCellID = starterDoc.fixtures.first?.id ?? "cell-01-light-resting"
 
         compileCurrentSpike()
-        seedBaselineAuditRecord()
 
         if let launchMode = ProcessInfo.processInfo.environment["FABER_LAUNCH_MODE"]?.lowercased() {
             switch launchMode {
@@ -552,68 +605,205 @@ final class WorkbenchViewModel {
         return record
     }
 
-    /// Compiles the active spike into a temporary directory and runs `conformance/gate.py --strict --json` via `GateBridge`.
+    /// Resolves a captured PNG artifact path for `cellID` from the currently selected audit run.
+    func artifactPath(forCellID cellID: String) -> String? {
+        let artifacts = selectedRun?.capturedArtifacts ?? capturedAuditArtifacts
+        if let direct = artifacts[cellID], !direct.isEmpty {
+            return direct
+        }
+        let lowerCell = cellID.lowercased()
+        for (key, value) in artifacts where !value.isEmpty {
+            if key.lowercased().contains(lowerCell) || value.lowercased().contains(lowerCell) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func recordAuditReceipt(
+        _ receipt: AuditReceipt,
+        provenanceSHA: String,
+        target: PlatformID
+    ) -> AuditRunRecord {
+        let items = Self.buildScarRuleReceipts(from: receipt)
+        let runID = "audit-\(runHistory.count + 1)"
+        let formatter = ISO8601DateFormatter()
+        let record = AuditRunRecord(
+            id: runID,
+            timestampLabel: receipt.timestamp.isEmpty ? formatter.string(from: Date()) : receipt.timestamp,
+            targetPlatform: target,
+            targetPath: receipt.bundleDir.isEmpty ? receipt.spikeDir : receipt.bundleDir,
+            provenanceSHA: provenanceSHA,
+            filesScanned: receipt.artifacts.count,
+            verdictLabel: receipt.verdict.rawValue,
+            passed: receipt.verdict == .pass,
+            tierSummary: [
+                "tier0": "SKIPPED",
+                "tier1": "SKIPPED",
+                "tier2": receipt.verdict.rawValue,
+            ],
+            gateReceipt: nil,
+            auditReceipt: receipt,
+            capturedArtifacts: receipt.artifacts,
+            scarRuleReceipts: items
+        )
+        runHistory.insert(record, at: 0)
+        selectedRunID = record.id
+        latestAuditReceipt = receipt
+        capturedAuditArtifacts = receipt.artifacts
+        visualAuditError = nil
+        return record
+    }
+
+    /// Triggers `conformance/gate.py --strict --json` off `@MainActor` so the UI never freezes.
     func runGateOnCurrentSpike() {
+        Task {
+            await runGateOnCurrentSpikeAsync()
+        }
+    }
+
+    /// Compiles the active spike into a temporary directory and runs `GateBridge` off `@MainActor`.
+    @discardableResult
+    func runGateOnCurrentSpikeAsync() async -> AuditRunRecord? {
         #if FABER_APP_STORE
         gateError = "Conformance subprocess execution is unavailable in the Mac App Store distribution."
+        return nil
         #else
         guard let spike = compiledResult?.emittedSpike else {
             gateError = "Compile a supported platform spike before running the conformance gate."
-            return
+            return nil
         }
         isRunningGate = true
         gateError = nil
         defer { isRunningGate = false }
 
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-workbench-gate-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let executor = self.gateExecutor
+        let result: Result<GateReceipt, Error> = await Task.detached(priority: .userInitiated) {
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("faber-workbench-gate-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+            return Result {
+                try spike.write(to: tempDir)
+                return try executor(tempDir, GateOptions(strict: true))
+            }
+        }.value
 
-        do {
-            try spike.write(to: tempDir)
-            let bridge = GateBridge()
-            let receipt = try bridge.run(targetURL: tempDir, options: GateOptions(strict: true))
-            _ = recordGateReceipt(
+        switch result {
+        case .success(let receipt):
+            return recordGateReceipt(
                 receipt,
                 provenanceSHA: spike.lockfile.tokensSHA256,
                 target: spike.platform
             )
-        } catch {
+        case .failure(let error):
             gateError = error.localizedDescription
+            return nil
+        }
+        #endif
+    }
+
+    /// Triggers Tier 2 visual audit via `AuditRunnerBridge` (`conformance/runner.py`) off `@MainActor`.
+    func runVisualAuditOnCurrentSpike() {
+        Task {
+            await runVisualAuditOnCurrentSpikeAsync()
+        }
+    }
+
+    /// Compiles the active spike and runs `AuditRunnerBridge` (`conformance/runner.py`) off `@MainActor`.
+    @discardableResult
+    func runVisualAuditOnCurrentSpikeAsync(outputDirectory: URL? = nil) async -> AuditRunRecord? {
+        #if FABER_APP_STORE
+        visualAuditError = "Tier 2 visual audit subprocess execution is unavailable in the Mac App Store distribution."
+        return nil
+        #else
+        guard let spike = compiledResult?.emittedSpike else {
+            visualAuditError = "Compile a supported platform spike before running a Tier 2 visual audit."
+            return nil
+        }
+        isRunningVisualAudit = true
+        visualAuditError = nil
+        defer { isRunningVisualAudit = false }
+
+        let executor = self.auditExecutor
+        let target = self.selectedAuditTarget
+        let trimmedHost = self.auditRemoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let remoteHost: String? = trimmedHost.isEmpty ? nil : trimmedHost
+        let browser = self.auditBrowser
+        let outDir = outputDirectory ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-visual-audit-\(UUID().uuidString)", isDirectory: true)
+
+        let result: Result<AuditReceipt, Error> = await Task.detached(priority: .userInitiated) {
+            let spikeDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("faber-visual-spike-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: spikeDir) }
+            return Result {
+                try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+                try spike.write(to: spikeDir)
+                let options = AuditOptions(
+                    target: target,
+                    outputDirectory: outDir,
+                    remoteHost: remoteHost,
+                    baselineDirectory: nil,
+                    browser: browser
+                )
+                return try executor(spikeDir, options)
+            }
+        }.value
+
+        switch result {
+        case .success(let receipt):
+            let sha = receipt.bundleDigestSHA256.isEmpty
+                ? spike.lockfile.tokensSHA256
+                : receipt.bundleDigestSHA256
+            return recordAuditReceipt(receipt, provenanceSHA: sha, target: target)
+        case .failure(let error):
+            visualAuditError = error.localizedDescription
+            return nil
         }
         #endif
     }
 
     // MARK: - Internal Helpers
 
-    private func seedBaselineAuditRecord() {
-        let sha = compiledResult?.emittedSpike?.lockfile.tokensSHA256 ?? provenanceSHA
-        let fileCount = compiledResult?.emittedSpike?.files.count ?? 0
-        let baselineReceipt = GateReceipt(
-            verdict: .pass,
-            strict: true,
-            target: "starter/\(activeTargetPlatform.rawValue)",
-            filesScanned: fileCount,
-            tiers: [
-                "tier0": "PASS",
-                "tier1": "PASS",
-                "tier2": "SKIPPED",
-            ],
-            provenance: GateProvenanceInfo(
-                lockfileFound: true,
-                uiIRFound: true,
-                verifiedFiles: [
-                    "Generated/\(emittedDSArtifact.fileName)": VerifiedFileRecord(
-                        expected: emittedDSArtifact.sha256,
-                        actual: emittedDSArtifact.sha256,
-                        match: true
-                    ),
-                ]
-            ),
-            rulesTotal: ScarRuleCatalog.allRules.count,
-            findings: []
-        )
-        _ = recordGateReceipt(baselineReceipt, provenanceSHA: sha, target: activeTargetPlatform)
+    private static func buildScarRuleReceipts(from receipt: AuditReceipt) -> [ScarRuleReceiptItem] {
+        return ScarRuleCatalog.allRules.map { rule in
+            if rule.tier == "tier2" {
+                switch receipt.verdict {
+                case .pass:
+                    return ScarRuleReceiptItem(
+                        rule: rule,
+                        status: .pass,
+                        findingMessage: nil,
+                        filePath: receipt.bundleDir.isEmpty ? nil : receipt.bundleDir,
+                        line: 0
+                    )
+                case .fail, .infraError:
+                    return ScarRuleReceiptItem(
+                        rule: rule,
+                        status: .fail,
+                        findingMessage: receipt.reason ?? "Tier 2 visual audit returned \(receipt.verdict.rawValue).",
+                        filePath: receipt.bundleDir.isEmpty ? nil : receipt.bundleDir,
+                        line: 0
+                    )
+                case .skipped, .reviewRequired:
+                    return ScarRuleReceiptItem(
+                        rule: rule,
+                        status: .skipped,
+                        findingMessage: receipt.reason ?? "Tier 2 visual audit verdict: \(receipt.verdict.rawValue).",
+                        filePath: receipt.bundleDir.isEmpty ? nil : receipt.bundleDir,
+                        line: 0
+                    )
+                }
+            }
+            return ScarRuleReceiptItem(
+                rule: rule,
+                status: .skipped,
+                findingMessage: "Tier 1 static AST gate was not attached to this visual audit run.",
+                filePath: nil,
+                line: 0
+            )
+        }
     }
 
     private static func buildScarRuleReceipts(from receipt: GateReceipt) -> [ScarRuleReceiptItem] {

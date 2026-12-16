@@ -66,7 +66,7 @@ struct LiveWallView: View {
         }
         .task {
             if viewModel.statusReport == nil {
-                viewModel.refreshCapabilities()
+                await viewModel.refreshStatus()
             }
         }
     }
@@ -462,6 +462,19 @@ struct LiveWallView: View {
 
                 Spacer(minLength: 0)
 
+                if let targetPlatform = viewModel.orderedSelectedPlatforms.first {
+                    Button {
+                        Task {
+                            await viewModel.runFlow(flowId: flow.id, platform: targetPlatform)
+                        }
+                    } label: {
+                        Label("Run Flow", systemImage: "play.circle")
+                    }
+                    .controlSize(.small)
+                    .disabled(viewModel.isPlatformBusy(targetPlatform))
+                    .help("Execute '\(flow.title)' on \(targetPlatform.shortTitle)")
+                }
+
                 Button {
                     viewModel.stepFlowForward()
                 } label: {
@@ -562,11 +575,27 @@ struct LiveWallView: View {
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
 
+                TextField("macOS Bundle ID (optional window capture)", text: $viewModel.targetBundleId)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+
                 if viewModel.isPinModeEnabled {
                     TextField("Pin note (applied on click)", text: $viewModel.draftPinNote)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
                 }
+            }
+
+            if let error = viewModel.lastSessionError {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            } else if let feedback = viewModel.lastSessionFeedback {
+                Text(feedback)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
     }
@@ -575,6 +604,8 @@ struct LiveWallView: View {
         let cap = viewModel.capability(for: platform)
         let pins = viewModel.pinnedIssues(for: platform)
         let deepLink = viewModel.resolvedDeepLink(for: platform)
+        let activeSession = viewModel.activeSession(for: platform)
+        let isBusy = viewModel.isPlatformBusy(platform)
 
         return VStack(alignment: .leading, spacing: LiveWallMetrics.spaceSM) {
             HStack(spacing: LiveWallMetrics.spaceSM) {
@@ -584,8 +615,68 @@ struct LiveWallView: View {
                 Text(platform.shortTitle)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
+                if let session = activeSession {
+                    Text(session.metadata["vmName"] ?? session.sessionId)
+                        .font(.caption2)
+                        .monospaced()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Spacer()
                 capabilityPill(for: cap, platform: platform)
+            }
+
+            HStack(spacing: LiveWallMetrics.spaceXS) {
+                Button {
+                    Task {
+                        if activeSession != nil {
+                            await viewModel.stopSession(for: platform)
+                        } else {
+                            await viewModel.startSession(for: platform)
+                        }
+                    }
+                } label: {
+                    Label(
+                        activeSession != nil ? "Stop" : "Start",
+                        systemImage: activeSession != nil ? "stop.fill" : "play.fill"
+                    )
+                    .font(.caption2.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(isBusy)
+
+                Button {
+                    Task {
+                        await viewModel.navigate(platform: platform)
+                    }
+                } label: {
+                    Label("Navigate", systemImage: "arrow.triangle.turn.up.right.diamond")
+                        .font(.caption2.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(isBusy || viewModel.selectedRoute == nil)
+
+                Button {
+                    Task {
+                        await viewModel.captureSnapshot(for: platform)
+                    }
+                } label: {
+                    Label("Capture", systemImage: "camera.fill")
+                        .font(.caption2.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(isBusy)
+
+                Spacer(minLength: 0)
+
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
             }
 
             ZStack {

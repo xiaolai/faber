@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -22,6 +23,91 @@ public struct LiveStatusReport: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct StateMatrixCellReceipt: Codable, Equatable, Hashable, Sendable {
+    public let cellId: String
+    public let routeId: String
+    public let platform: LivePlatform
+    public let theme: LiveTheme
+    public let fixture: String?
+    public let bundleId: String?
+    public let screenshotPath: String
+    public let relativePath: String
+    public let bytes: Int
+    public let sha256: String
+    public let ok: Bool
+    public let note: String?
+
+    public init(
+        cellId: String,
+        routeId: String,
+        platform: LivePlatform,
+        theme: LiveTheme,
+        fixture: String?,
+        bundleId: String?,
+        screenshotPath: String,
+        relativePath: String,
+        bytes: Int,
+        sha256: String,
+        ok: Bool,
+        note: String?
+    ) {
+        self.cellId = cellId
+        self.routeId = routeId
+        self.platform = platform
+        self.theme = theme
+        self.fixture = fixture
+        self.bundleId = bundleId
+        self.screenshotPath = screenshotPath
+        self.relativePath = relativePath
+        self.bytes = bytes
+        self.sha256 = sha256
+        self.ok = ok
+        self.note = note
+    }
+}
+
+public struct StateMatrixManifest: Codable, Equatable, Hashable, Sendable {
+    public let schemaVersion: String
+    public let generatedAt: String
+    public let app: String
+    public let bundleId: String?
+    public let routeSelector: String
+    public let settleMs: Int
+    public let platforms: [LivePlatform]
+    public let themes: [LiveTheme]
+    public let ok: Bool
+    public let cellCount: Int
+    public let cells: [StateMatrixCellReceipt]
+    public let errors: [String]
+
+    public init(
+        schemaVersion: String = "1.0",
+        generatedAt: String = ISO8601DateFormatter().string(from: Date()),
+        app: String,
+        bundleId: String?,
+        routeSelector: String,
+        settleMs: Int,
+        platforms: [LivePlatform],
+        themes: [LiveTheme],
+        ok: Bool,
+        cells: [StateMatrixCellReceipt],
+        errors: [String]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.generatedAt = generatedAt
+        self.app = app
+        self.bundleId = bundleId
+        self.routeSelector = routeSelector
+        self.settleMs = settleMs
+        self.platforms = platforms
+        self.themes = themes
+        self.ok = ok
+        self.cellCount = cells.count
+        self.cells = cells
+        self.errors = errors
+    }
+}
+
 public struct LiveCaptureMatrixReport: Codable, Equatable, Hashable, Sendable {
     public let ok: Bool
     public let app: String
@@ -31,6 +117,7 @@ public struct LiveCaptureMatrixReport: Codable, Equatable, Hashable, Sendable {
     public let themes: [LiveTheme]
     public let captures: [LiveCaptureReceipt]
     public let errors: [String]
+    public let manifestPath: String?
 
     public init(
         ok: Bool,
@@ -40,7 +127,8 @@ public struct LiveCaptureMatrixReport: Codable, Equatable, Hashable, Sendable {
         platforms: [LivePlatform],
         themes: [LiveTheme],
         captures: [LiveCaptureReceipt],
-        errors: [String]
+        errors: [String],
+        manifestPath: String? = nil
     ) {
         self.ok = ok
         self.app = app
@@ -50,6 +138,7 @@ public struct LiveCaptureMatrixReport: Codable, Equatable, Hashable, Sendable {
         self.themes = themes
         self.captures = captures
         self.errors = errors
+        self.manifestPath = manifestPath
     }
 }
 
@@ -240,7 +329,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             host: resolvedHost,
             baseURL: options.baseURL,
             viewportWidth: options.viewportWidth,
-            viewportHeight: options.viewportHeight
+            viewportHeight: options.viewportHeight,
+            bundleId: options.bundleId
         )
         let session = try adapter.start(options: effectiveOptions)
         try mutateSessions { current in
@@ -374,8 +464,13 @@ public final class LiveSessionManager: @unchecked Sendable {
         fixture: String? = nil,
         outputDirectory: URL,
         host: String? = nil,
-        device: String? = nil
+        device: String? = nil,
+        bundleId: String? = nil,
+        settleMs: Int? = nil
     ) throws -> LiveCaptureMatrixReport {
+        let cleanBundleId = try normalizedBundleId(bundleId)
+        let resolvedSettleMs = try validatedSettleMs(settleMs)
+
         let targetRoutes: [RouteDefinition]
         if routeSelector.lowercased() == "all" {
             targetRoutes = manifest.routes
@@ -390,6 +485,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         let resolvedThemes = themes.isEmpty ? [LiveTheme.light] : themes
 
         var captures: [LiveCaptureReceipt] = []
+        var matrixCells: [StateMatrixCellReceipt] = []
         var errors: [String] = []
 
         for platform in platforms {
@@ -424,9 +520,13 @@ public final class LiveSessionManager: @unchecked Sendable {
                             host: host,
                             device: device
                         )
-                        let (session, _) = try effectiveSession(for: platform, host: host, device: device)
+                        if resolvedSettleMs > 0 {
+                            Thread.sleep(forTimeInterval: Double(resolvedSettleMs) / 1000.0)
+                        }
+                        let (baseSession, _) = try effectiveSession(for: platform, host: host, device: device)
+                        let session = sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                         let receipt = try adapter.capture(outputPath: outFile.path, session: session)
-                        captures.append(LiveCaptureReceipt(
+                        let normalizedReceipt = LiveCaptureReceipt(
                             ok: receipt.ok,
                             platform: platform,
                             routeId: route.id,
@@ -436,6 +536,25 @@ public final class LiveSessionManager: @unchecked Sendable {
                             bytes: receipt.bytes,
                             commands: receipt.commands,
                             note: receipt.note
+                        )
+                        captures.append(normalizedReceipt)
+
+                        let cellId = "\(route.id)-\(platform.rawValue)-\(theme.rawValue)\(fixture.map { "-\($0.lowercased())" } ?? "")"
+                        let fileSHA = Self.sha256Hex(ofFileAtPath: normalizedReceipt.outputPath)
+                        let effectiveBundleId = cleanBundleId ?? session.metadata["bundleId"]
+                        matrixCells.append(StateMatrixCellReceipt(
+                            cellId: cellId,
+                            routeId: route.id,
+                            platform: platform,
+                            theme: theme,
+                            fixture: fixture,
+                            bundleId: effectiveBundleId,
+                            screenshotPath: normalizedReceipt.outputPath,
+                            relativePath: fileName,
+                            bytes: normalizedReceipt.bytes,
+                            sha256: fileSHA,
+                            ok: normalizedReceipt.ok,
+                            note: normalizedReceipt.note
                         ))
                     } catch {
                         errors.append("[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(error.localizedDescription)")
@@ -444,15 +563,34 @@ public final class LiveSessionManager: @unchecked Sendable {
             }
         }
 
+        let matrixOK = errors.isEmpty && !captures.isEmpty
+        let matrixManifest = StateMatrixManifest(
+            app: manifest.app,
+            bundleId: cleanBundleId,
+            routeSelector: routeSelector,
+            settleMs: resolvedSettleMs,
+            platforms: platforms,
+            themes: resolvedThemes,
+            ok: matrixOK,
+            cells: matrixCells,
+            errors: errors
+        )
+        let manifestURL = outputDirectory.appendingPathComponent("state-matrix.json", isDirectory: false)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let manifestData = try encoder.encode(matrixManifest)
+        try manifestData.write(to: manifestURL, options: .atomic)
+
         return LiveCaptureMatrixReport(
-            ok: errors.isEmpty && !captures.isEmpty,
+            ok: matrixOK,
             app: manifest.app,
             outputDirectory: outputDirectory.path,
             routeSelector: routeSelector,
             platforms: platforms,
             themes: resolvedThemes,
             captures: captures,
-            errors: errors
+            errors: errors,
+            manifestPath: manifestURL.path
         )
     }
 
@@ -464,13 +602,18 @@ public final class LiveSessionManager: @unchecked Sendable {
         theme: LiveTheme? = nil,
         waylandDisplay: String? = nil,
         host: String? = nil,
-        device: String? = nil
+        device: String? = nil,
+        bundleId: String? = nil
     ) throws -> LiveCaptureReceipt {
+        let cleanBundleId = try normalizedBundleId(bundleId)
         let adapter = try self.adapter(for: platform)
         let (baseSession, _) = try effectiveSession(for: platform, host: host, device: device)
         var meta = baseSession.metadata
         if let theme {
             meta["theme"] = theme.rawValue
+        }
+        if let cleanBundleId {
+            meta["bundleId"] = cleanBundleId
         }
         if platform == .linux {
             meta["headlessWayland"] = "1"
@@ -500,8 +643,13 @@ public final class LiveSessionManager: @unchecked Sendable {
         outputDirectory: URL,
         theme: LiveTheme? = nil,
         host: String? = nil,
-        device: String? = nil
+        device: String? = nil,
+        bundleId: String? = nil,
+        settleMs: Int? = nil
     ) throws -> LiveFlowReport {
+        let cleanBundleId = try normalizedBundleId(bundleId)
+        let resolvedSettleMs = try validatedSettleMs(settleMs)
+
         guard let flow = manifest.flow(id: flowId) else {
             throw LiveRuntimeError.flowNotFound(flowId)
         }
@@ -536,6 +684,10 @@ public final class LiveSessionManager: @unchecked Sendable {
                 )
                 commands.append(contentsOf: actReceipt.commands)
 
+                if resolvedSettleMs > 0 {
+                    Thread.sleep(forTimeInterval: Double(resolvedSettleMs) / 1000.0)
+                }
+
                 let safeFlow = RuntimeInputSanitizer.sanitizeFilenameComponent(flow.id)
                 let safeToRoute = RuntimeInputSanitizer.sanitizeFilenameComponent(step.toRoute)
                 let candidateShot = String(format: "%@-step-%02d-%@.png", safeFlow, idx + 1, safeToRoute)
@@ -545,7 +697,8 @@ public final class LiveSessionManager: @unchecked Sendable {
                     fileExtension: "png"
                 )
                 let shotURL = outputDirectory.appendingPathComponent(shotName, isDirectory: false)
-                let (session, _) = try effectiveSession(for: platform, host: host, device: device)
+                let (baseSession, _) = try effectiveSession(for: platform, host: host, device: device)
+                let session = sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                 let cap = try adapter.capture(outputPath: shotURL.path, session: session)
                 commands.append(contentsOf: cap.commands)
 
@@ -586,6 +739,45 @@ public final class LiveSessionManager: @unchecked Sendable {
             steps: stepReceipts,
             errors: errors
         )
+    }
+
+    // MARK: - Capture Helpers
+
+    private func normalizedBundleId(_ raw: String?) throws -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return try RuntimeInputSanitizer.validateBundleIdentifier(trimmed)
+    }
+
+    private func validatedSettleMs(_ raw: Int?) throws -> Int {
+        guard let raw else { return 0 }
+        guard raw >= 0, raw <= 30_000 else {
+            throw LiveRuntimeError.invalidInput("Invalid --settle-ms '\(raw)': expected an integer in 0...30000.")
+        }
+        return raw
+    }
+
+    private func sessionWithBundleId(_ session: LiveSession, bundleId: String?) -> LiveSession {
+        guard let bundleId else { return session }
+        var meta = session.metadata
+        meta["bundleId"] = bundleId
+        return LiveSession(
+            sessionId: session.sessionId,
+            platform: session.platform,
+            device: session.device,
+            posture: session.posture,
+            host: session.host,
+            status: session.status,
+            startedAt: session.startedAt,
+            metadata: meta
+        )
+    }
+
+    private static func sha256Hex(ofFileAtPath path: String) -> String {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return "" }
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - Session Persistence Helpers

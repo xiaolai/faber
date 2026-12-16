@@ -160,6 +160,7 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
 public enum RuntimeInputSanitizer {
     private static let hostRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$")
     private static let deviceRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
+    private static let bundleIdRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     private static let keyNameRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 
     /// Validates an SSH host alias to prevent option injection (leading `-`) and shell injection.
@@ -181,6 +182,19 @@ public enum RuntimeInputSanitizer {
               matches(deviceRegex, trimmed) else {
             throw LiveRuntimeError.invalidInput(
                 "Invalid device identifier '\(device)': must start with alphanumeric and contain only [A-Za-z0-9._:@-]."
+            )
+        }
+        return trimmed
+    }
+
+    /// Validates a macOS / Apple bundle identifier (e.g. `com.lixiaolai.mochie`).
+    public static func validateBundleIdentifier(_ bundleId: String) throws -> String {
+        let trimmed = bundleId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("-"),
+              matches(bundleIdRegex, trimmed) else {
+            throw LiveRuntimeError.invalidInput(
+                "Invalid bundle identifier '\(bundleId)': must start with alphanumeric and contain only [A-Za-z0-9._-]."
             )
         }
         return trimmed
