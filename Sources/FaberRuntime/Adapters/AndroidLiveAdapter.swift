@@ -176,8 +176,15 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         let device = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
         let displayId = session?.metadata["displayId"].flatMap(Int.init)
-        let spec = try buildScreencapCommand(device: device, displayId: displayId, host: host)
-        let out = try executor.execute(spec)
+        var spec = try buildScreencapCommand(device: device, displayId: displayId, host: host)
+        var out = try executor.execute(spec)
+        if out.exitCode != 0,
+           device == nil,
+           out.stderrString.localizedCaseInsensitiveContains("more than one device"),
+           let fallbackSerial = discoverADBDevices(host: host).first {
+            spec = try buildScreencapCommand(device: fallbackSerial, displayId: displayId, host: host)
+            out = try executor.execute(spec)
+        }
         if out.exitCode != 0 {
             throw LiveRuntimeError.commandFailed(
                 command: spec.displayString,

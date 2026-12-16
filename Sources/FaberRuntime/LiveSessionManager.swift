@@ -261,7 +261,23 @@ public final class LiveSessionManager: @unchecked Sendable {
         conformanceDirectory: URL? = nil
     ) {
         self.executor = executor
-        self.runnerRegistry = runnerRegistry ?? RunnerProfileRegistry.loadOrDefault()
+        if let runnerRegistry {
+            self.runnerRegistry = runnerRegistry
+        } else if let envRunners = ProcessInfo.processInfo.environment["FABER_RUNNERS_CONFIG_PATH"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !envRunners.isEmpty {
+            self.runnerRegistry = RunnerProfileRegistry.loadOrDefault(
+                from: URL(fileURLWithPath: envRunners).standardizedFileURL
+            )
+        } else if let sessionsFileURL {
+            // Isolate unit tests and explicit temp session directories from the user's real ~/.config/faber/runners.json.
+            let siblingRunnersURL = sessionsFileURL
+                .deletingLastPathComponent()
+                .appendingPathComponent("runners.json", isDirectory: false)
+            self.runnerRegistry = RunnerProfileRegistry.loadOrDefault(from: siblingRunnersURL)
+        } else {
+            self.runnerRegistry = RunnerProfileRegistry.loadOrDefault()
+        }
         self.grader = GraderBridge(conformanceDirectory: conformanceDirectory)
         if let customAdapters {
             self.adapters = customAdapters

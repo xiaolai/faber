@@ -1124,5 +1124,87 @@ struct LiveWallTests {
         vm.clearPinnedIssues()
         #expect(cliManager.pinsReport().issueCount == 0)
     }
+
+    @Test("LiveWallViewModel isolates captureOutputDirectory to temp state dir and reconciles stale host/screencapture errors")
+    @MainActor
+    func testIsolationAndStaleErrorReconciliation() throws {
+        let suiteName = "faber.test.stale-reconcile.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-stale-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+
+        let sessionsURL = tmpRoot.appendingPathComponent("sessions.json")
+        let wallStateURL = tmpRoot.appendingPathComponent("live-wall-state.json")
+        let manager = LiveSessionManager(
+            executor: StubLiveWallExecutor(),
+            sessionsFileURL: sessionsURL,
+            liveWallStateURL: wallStateURL
+        )
+
+        // 1. Default captureOutputDirectory derives from temp liveWallStateURL, never ~/.faber.
+        let vm = LiveWallViewModel(
+            manifest: RouteManifest.sampleStarter(),
+            sessionManager: manager,
+            userDefaults: defaults
+        )
+        #expect(vm.captureOutputDirectory.path.hasPrefix(tmpRoot.standardizedFileURL.path))
+
+        // 2. Seed stale Windows nonexistent.invalid error, stale macOS local screencapture error, and real HarmonyOS missing hdc error.
+        vm.allowHostWindow = false
+        vm.platformErrors[.windows] =
+            "Command '/usr/bin/ssh -o BatchMode=yes -- nonexistent.invalid powershell.exe' failed with exit code 255: ssh: Could not resolve hostname nonexistent.invalid"
+        vm.platformErrors[.macos] =
+            "Command '/usr/sbin/screencapture -x -o -l 990 -t png /tmp/test.png' failed with exit code 1: could not create image from window"
+        vm.platformErrors[.harmony] =
+            "Missing required tool 'hdc' for 'harmony': Install Huawei DevEco Studio SDK."
+
+        let report = LiveStatusReport(
+            host: "local",
+            activeSessions: [],
+            capabilities: [
+                LiveCapabilityStatus(
+                    platform: .windows,
+                    tier: 3,
+                    available: true,
+                    implemented: true,
+                    host: "win-runner-lab",
+                    tools: [],
+                    devices: ["WIN11"],
+                    notes: "Ready"
+                ),
+                LiveCapabilityStatus(
+                    platform: .macos,
+                    tier: 2,
+                    available: false,
+                    implemented: true,
+                    host: "local",
+                    tools: [],
+                    devices: [],
+                    notes: "Not Configured"
+                ),
+                LiveCapabilityStatus(
+                    platform: .harmony,
+                    tier: 3,
+                    available: false,
+                    implemented: true,
+                    host: "local",
+                    tools: [],
+                    devices: [],
+                    notes: "Missing hdc"
+                ),
+            ]
+        )
+
+        vm.reconcileStalePlatformErrors(against: report)
+
+        #expect(vm.platformErrors[.windows] == nil)
+        #expect(vm.platformErrors[.macos] == nil)
+        #expect(vm.platformErrors[.harmony] != nil)
+    }
 }
 #endif

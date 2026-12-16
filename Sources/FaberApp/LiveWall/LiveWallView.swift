@@ -638,6 +638,9 @@ struct LiveWallView: View {
                 .toggleStyle(.button)
                 .controlSize(.small)
                 .help("Explicit opt-in: capture/open bundle on host macOS desktop instead of isolated VM (--allow-host-window)")
+                .onChange(of: viewModel.allowHostWindow) { _, _ in
+                    viewModel.handleRunnerConfigChanged()
+                }
 
                 if viewModel.isPinModeEnabled {
                     TextField("Pin note (applied on click)", text: $viewModel.draftPinNote)
@@ -1226,6 +1229,7 @@ struct LiveWallView: View {
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
                 .onSubmit {
+                    viewModel.handleRunnerConfigChanged()
                     viewModel.refreshCapabilities()
                 }
 

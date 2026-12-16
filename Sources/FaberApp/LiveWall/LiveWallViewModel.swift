@@ -101,8 +101,8 @@ final class LiveWallViewModel {
         self.selectedFlowId = initialManifest.flows.first?.id
         self.sessionManager = sessionManager
         self.userDefaults = userDefaults
-        self.captureOutputDirectory = captureOutputDirectory ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".faber", isDirectory: true)
+        self.captureOutputDirectory = captureOutputDirectory ?? sessionManager.liveWallStateStore.fileURL
+            .deletingLastPathComponent()
             .appendingPathComponent("live-wall-captures", isDirectory: true)
 
         if let defaultWeb = initialManifest.effectiveDefaultWebBaseURL {
@@ -1279,6 +1279,75 @@ final class LiveWallViewModel {
     private func applyStatusReport(_ report: LiveStatusReport) {
         statusReport = report
         applyActiveSessions(report.activeSessions)
+        reconcileStalePlatformErrors(against: report)
+    }
+
+    /// Clears persisted platform errors that contradict the fresh capability probe or current runner mode
+    /// (for example: a stale `nonexistent.invalid` SSH error when the runner is now `Ready · win-runner`,
+    /// or a stale local `screencapture` error on macOS when `Host Window` opt-in is off or remote offload is active).
+    func reconcileStalePlatformErrors(against report: LiveStatusReport) {
+        var clearedAny = false
+        for cap in report.capabilities {
+            guard let err = platformErrors[cap.platform], !err.isEmpty else { continue }
+            if Self.isStaleError(err, for: cap, allowHostWindow: allowHostWindow) {
+                platformErrors.removeValue(forKey: cap.platform)
+                clearStudioPlatformError(cap.platform, actionMessage: nil)
+                clearedAny = true
+            }
+        }
+        if clearedAny && platformErrors.isEmpty && lastSessionError != nil {
+            lastSessionError = nil
+        }
+    }
+
+    /// Reconciles local UI errors when the user changes `allowHostWindow` or `remoteHost`.
+    func handleRunnerConfigChanged() {
+        if let macErr = platformErrors[.macos],
+           macErr.contains("/usr/sbin/screencapture") || macErr.contains("No local macOS VM provisioned") {
+            platformErrors.removeValue(forKey: .macos)
+            clearStudioPlatformError(.macos, actionMessage: nil)
+        }
+        if let report = statusReport {
+            reconcileStalePlatformErrors(against: report)
+        }
+        persistStudioWallState()
+    }
+
+    nonisolated static func isStaleError(
+        _ errorMessage: String,
+        for capability: LiveCapabilityStatus,
+        allowHostWindow: Bool
+    ) -> Bool {
+        let lower = errorMessage.lowercased()
+        let activeHost = capability.host.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. Stale SSH resolution / connectivity error from a different host (e.g. test host `nonexistent.invalid`)
+        //    when the currently configured runner is live and ready.
+        if capability.available {
+            if lower.contains("nonexistent.invalid") {
+                return true
+            }
+            if lower.contains("/usr/bin/ssh"),
+               !activeHost.isEmpty,
+               activeHost != "local",
+               !lower.contains(activeHost.lowercased()) {
+                return true
+            }
+        }
+
+        // 2. macOS-specific stale local `screencapture` errors when `Host Window` opt-in is OFF
+        //    (whether Not Configured locally or switched to a remote SSH Mac mini).
+        if capability.platform == .macos,
+           lower.contains("/usr/sbin/screencapture") {
+            if !allowHostWindow && (activeHost.isEmpty || activeHost == "local") {
+                return true
+            }
+            if capability.available && !activeHost.isEmpty && activeHost != "local" && !lower.contains(activeHost.lowercased()) {
+                return true
+            }
+        }
+
+        return false
     }
 
     // MARK: - Click-to-Pin Issues

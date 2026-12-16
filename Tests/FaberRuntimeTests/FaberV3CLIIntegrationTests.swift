@@ -639,7 +639,7 @@ struct FaberV3CLIIntegrationTests {
         let env = [
             "FABER_LIVE_SESSIONS_PATH": tmp.appendingPathComponent("sessions.json").path,
             "FABER_LIVE_WALL_STATE_PATH": tmp.appendingPathComponent("live-wall-state.json").path,
-            "FABER_RUNNERS_PATH": tmp.appendingPathComponent("runners.json").path,
+            "FABER_RUNNERS_CONFIG_PATH": tmp.appendingPathComponent("runners.json").path,
             "FABER_VM_ROOT": vmRoot.path,
             "PATH": "/usr/bin:/bin",
         ]
