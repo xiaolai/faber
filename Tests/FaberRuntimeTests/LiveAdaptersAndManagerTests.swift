@@ -1323,6 +1323,107 @@ struct LiveAdaptersAndManagerTests {
         let stopReceipt = try adapter.stop(sessionId: "web-w3", host: nil)
         #expect(stopReceipt.ok)
         #expect(!FileManager.default.fileExists(atPath: stateFile.path))
+
+        #if !FABER_APP_STORE
+        // Behavioral persistent daemon lifecycle test using an isolated fake playwright module via NODE_PATH
+        let realExec = ProcessCommandExecutor()
+        if let nodeProbe = try? realExec.execute(RuntimeCommandSpec(executable: "which", arguments: ["node"])),
+           nodeProbe.exitCode == 0 {
+            let liveDaemonDir = tmpDaemon.appendingPathComponent("live-ipc", isDirectory: true)
+            let nodeModulesDir = tmpDaemon.appendingPathComponent("node_modules/playwright", isDirectory: true)
+            try FileManager.default.createDirectory(at: nodeModulesDir, withIntermediateDirectories: true)
+            let statsLog = tmpDaemon.appendingPathComponent("pw-stats.log")
+            let pwShim = """
+            const fs = require('fs');
+            const png = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]);
+            const logPath = \(String(reflecting: statsLog.path));
+            function record(evt) { fs.appendFileSync(logPath, evt + '\\n'); }
+            module.exports = {
+              chromium: {
+                executablePath: () => '/mock/chromium',
+                launch: async () => {
+                  record('launch:' + process.pid);
+                  return {
+                    isConnected: () => true,
+                    newContext: async () => ({
+                      newPage: async () => ({
+                        goto: async (u) => { record('goto:' + u); },
+                        url: () => 'https://app.mochie.cn/',
+                        waitForLoadState: async () => {},
+                        waitForTimeout: async () => {},
+                        screenshot: async ({ path }) => { fs.writeFileSync(path, png); },
+                        evaluate: async () => ({ automationId: 'root', name: 'Live', controlType: 'main', bounds: { x: 0, y: 0, width: 1280, height: 800 }, isEnabled: true, hasKeyboardFocus: false, children: [] })
+                      }),
+                      close: async () => {}
+                    }),
+                    close: async () => {}
+                  };
+                }
+              }
+            };
+            """
+            try Data(pwShim.utf8).write(to: nodeModulesDir.appendingPathComponent("index.js"))
+
+            let liveAdapter = WebLiveAdapter(executor: realExec, daemonDirectory: liveDaemonDir, usePersistentDaemon: true)
+            let shot1 = tmpDaemon.appendingPathComponent("shot1.png")
+            let shot2 = tmpDaemon.appendingPathComponent("shot2.png")
+
+            func runNodeWithMockPW(_ spec: RuntimeCommandSpec) throws {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                proc.arguments = ["NODE_PATH=\(tmpDaemon.appendingPathComponent("node_modules").path)", spec.executable] + spec.arguments
+                let errPipe = Pipe()
+                proc.standardError = errPipe
+                try proc.run()
+                proc.waitUntilExit()
+                let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                #expect(proc.terminationStatus == 0, "node daemon IPC failed: \(errText)")
+            }
+
+            let cap1 = try liveAdapter.buildPlaywrightActionCommand(
+                url: "https://app.mochie.cn",
+                theme: .light,
+                viewportWidth: 1280,
+                viewportHeight: 800,
+                actionPayload: ["kind": "capture"],
+                outputPath: shot1.path,
+                host: nil
+            )
+            let cap2 = try liveAdapter.buildPlaywrightActionCommand(
+                url: "https://app.mochie.cn",
+                theme: .light,
+                viewportWidth: 1280,
+                viewportHeight: 800,
+                actionPayload: ["kind": "capture"],
+                outputPath: shot2.path,
+                host: nil
+            )
+            defer { _ = try? liveAdapter.stop(sessionId: "web-live-ipc", host: nil) }
+
+            try runNodeWithMockPW(cap1)
+            #expect(FileManager.default.fileExists(atPath: liveDaemonDir.appendingPathComponent("faber-web-daemon.cjs").path))
+            let liveStateURL = liveDaemonDir.appendingPathComponent("daemon.json")
+            let info1Data = try Data(contentsOf: liveStateURL)
+            let info1 = try JSONSerialization.jsonObject(with: info1Data) as? [String: Any]
+            let pid1 = info1?["pid"] as? Int
+
+            try runNodeWithMockPW(cap2)
+            let info2Data = try Data(contentsOf: liveStateURL)
+            let info2 = try JSONSerialization.jsonObject(with: info2Data) as? [String: Any]
+            let pid2 = info2?["pid"] as? Int
+
+            #expect(pid1 != nil && pid1 == pid2)
+            #expect(FileManager.default.fileExists(atPath: shot1.path))
+            #expect(FileManager.default.fileExists(atPath: shot2.path))
+
+            let lines = (try String(contentsOf: statsLog, encoding: .utf8)).split(whereSeparator: \.isNewline).map(String.init)
+            #expect(lines.filter { $0.hasPrefix("launch:") }.count == 1)
+            #expect(lines.filter { $0.hasPrefix("goto:") }.count == 1)
+
+            _ = try liveAdapter.stop(sessionId: "web-live-ipc", host: nil)
+            #expect(!FileManager.default.fileExists(atPath: liveStateURL.path))
+        }
+        #endif
     }
 
     @Test("Wave 3: IOSLiveAdapter tablet iPad selection, zero-idb WDA HTTP transport fallback, and IDB/WDA parsers")

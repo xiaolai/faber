@@ -446,7 +446,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             "const daemonDir = process.argv[2];",
             "const statePath = path.join(daemonDir, 'daemon.json');",
             "const token = crypto.randomBytes(16).toString('hex');",
-            "let state = { browser: null, browserName: null, context: null, page: null, colorScheme: null, viewport: null, currentUrl: null };",
+            "let state = { browser: null, browserName: null, context: null, page: null, colorScheme: null, viewport: null, currentUrl: null, requestedUrl: null };",
             "let idleTimer = null;",
             "function bumpIdle() { if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(async () => { try { if (state.browser) await state.browser.close(); } catch {} try { fs.unlinkSync(statePath); } catch {} process.exit(0); }, 900000); }",
             resolveTargetLocator.toString(),
@@ -458,20 +458,21 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             "    if (state.browser) await state.browser.close().catch(() => {});",
             "    state.browser = await pw[bName].launch({ headless: true });",
             "    state.browserName = bName;",
-            "    state.context = null; state.page = null; state.currentUrl = null;",
+            "    state.context = null; state.page = null; state.currentUrl = null; state.requestedUrl = null;",
             "  }",
             "  const vpChanged = !state.viewport || state.viewport.width !== cfg.viewport.width || state.viewport.height !== cfg.viewport.height;",
             "  if (!state.context || state.colorScheme !== cfg.colorScheme) {",
             "    if (state.context) await state.context.close().catch(() => {});",
             "    state.context = await state.browser.newContext({ viewport: cfg.viewport, colorScheme: cfg.colorScheme });",
             "    state.page = await state.context.newPage();",
-            "    state.colorScheme = cfg.colorScheme; state.viewport = cfg.viewport; state.currentUrl = null;",
+            "    state.colorScheme = cfg.colorScheme; state.viewport = cfg.viewport; state.currentUrl = null; state.requestedUrl = null;",
             "  } else if (vpChanged && state.page) {",
             "    await state.page.setViewportSize(cfg.viewport);",
             "    state.viewport = cfg.viewport;",
             "  }",
-            "  const needGoto = !state.currentUrl || state.currentUrl !== cfg.url || (cfg.action && cfg.action.kind === 'navigate');",
+            "  const needGoto = !state.requestedUrl || state.requestedUrl !== cfg.url || (cfg.action && cfg.action.kind === 'navigate');",
             "  const result = await executeOnPage(state.page, cfg, needGoto);",
+            "  state.requestedUrl = cfg.url;",
             "  state.currentUrl = state.page.url ? (state.page.url() || cfg.url) : cfg.url;",
             "  return result;",
             "}",
@@ -506,7 +507,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         async function execViaDaemon(cfg) {
           const daemonDir = cfg.daemonDir;
           const statePath = path.join(daemonDir, 'daemon.json');
-          const scriptPath = path.join(daemonDir, 'faber-web-daemon.mjs');
+          const scriptPath = path.join(daemonDir, 'faber-web-daemon.cjs');
           let info = null;
           try { info = JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch {}
           if (info && info.port && info.token) {
