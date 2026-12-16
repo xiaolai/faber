@@ -836,21 +836,17 @@ struct LiveWallView: View {
     }
 
     private func capabilityPill(for cap: LiveCapabilityStatus?, platform: LivePlatform) -> some View {
-        let label: String
+        let label = viewModel.capabilityPillLabel(for: cap, platform: platform)
         let tint: Color
         if let cap {
             if cap.implemented && cap.available {
-                label = "Ready"
                 tint = .green
             } else if cap.implemented {
-                label = "Implemented"
                 tint = .orange
             } else {
-                label = "Tier \(cap.tier) Stub"
                 tint = .secondary
             }
         } else {
-            label = "Tier \(platform.tier)"
             tint = .secondary
         }
 
@@ -861,6 +857,8 @@ struct LiveWallView: View {
             Text(label)
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
         .padding(.horizontal, LiveWallMetrics.spaceSM)
         .padding(.vertical, LiveWallMetrics.spaceXXS)
@@ -905,7 +903,7 @@ struct LiveWallView: View {
                 .disabled(viewModel.isRefreshingStatus)
             }
 
-            TextField("SSH Host (empty = local)", text: $viewModel.remoteHost)
+            TextField("SSH Host (empty = runners.json)", text: $viewModel.remoteHost)
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
                 .onSubmit {
@@ -928,9 +926,11 @@ struct LiveWallView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.primary)
                         Spacer()
-                        Text(cap.implemented ? (cap.available ? "Ready" : "Installed: No") : "Phase 3")
+                        Text(viewModel.capabilityStatusLabel(for: cap))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                     .padding(.vertical, LiveWallMetrics.spaceXXS)
                 }

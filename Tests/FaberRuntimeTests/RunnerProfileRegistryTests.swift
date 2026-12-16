@@ -208,6 +208,51 @@ struct RunnerProfileRegistryTests {
         #expect(winEntry.available == false)
     }
 
+    @Test("LiveSessionManager.status resolves per-platform hosts from runners.json and honors explicit overrides")
+    func liveSessionManagerStatusResolvesRunnerHosts() throws {
+        let dir = try makeTempDir("status-runners")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("runners.json")
+        let sessionsURL = dir.appendingPathComponent("sessions.json")
+        let json = """
+        {
+          "schemaVersion": "1.0",
+          "runners": {
+            "windows": { "transport": "ssh", "host": "win-runner-lab", "enabled": true }
+          }
+        }
+        """
+        try Data(json.utf8).write(to: configURL)
+
+        let registry = try RunnerProfileRegistry.load(from: configURL)
+        let winStub = StubAdapter(platform: .windows)
+        let webStub = StubAdapter(platform: .web)
+        let manager = LiveSessionManager(
+            sessionsFileURL: sessionsURL,
+            customAdapters: [.windows: winStub, .web: webStub],
+            runnerRegistry: registry
+        )
+
+        // 1. Omitting host falls back to per-platform runners.json profile (windows -> win-runner-lab, web -> local).
+        let autoStatus = try manager.status(host: nil)
+        let winAuto = try #require(autoStatus.capabilities.first { $0.platform == .windows })
+        let webAuto = try #require(autoStatus.capabilities.first { $0.platform == .web })
+        #expect(winAuto.host == "win-runner-lab")
+        #expect(winAuto.available == true)
+        #expect(webAuto.host == "local")
+
+        // 2. Non-empty explicit host overrides all platforms.
+        let overrideStatus = try manager.status(host: "override-runner")
+        #expect(overrideStatus.host == "override-runner")
+        #expect(overrideStatus.capabilities.allSatisfy { $0.host == "override-runner" })
+
+        // 3. Explicit "local" forces local probe even when runners.json configures SSH.
+        let localStatus = try manager.status(host: "local")
+        #expect(localStatus.host == "local")
+        #expect(localStatus.capabilities.allSatisfy { $0.host == "local" })
+    }
+
     @Test("CLI end-to-end: faber live diff, faber audit diff, and faber live runners --json")
     func cliEndToEndDiffAndRunners() throws {
         let dir = try makeTempDir("cli-e2e")

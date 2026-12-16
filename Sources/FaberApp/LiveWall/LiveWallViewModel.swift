@@ -300,6 +300,36 @@ final class LiveWallViewModel {
         statusReport?.capabilities.first { $0.platform == platform }
     }
 
+    /// Resolves the effective SSH host for `platform`:
+    /// non-empty UI `remoteHost` overrides per-platform `runners.json` profiles (`"local"` forces local),
+    /// while an empty `remoteHost` falls back to `sessionManager.runnerRegistry`.
+    func resolvedHost(for platform: LivePlatform) -> String? {
+        try? sessionManager.runnerRegistry.resolvedHost(for: platform, explicitHost: effectiveRemoteHost)
+    }
+
+    /// Formats the capability status label shown in the right-hand `Live Capabilities` inspector.
+    func capabilityStatusLabel(for cap: LiveCapabilityStatus) -> String {
+        guard cap.implemented else { return "Phase 3" }
+        let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
+        if cap.available {
+            return remoteTarget.map { "Ready (\($0))" } ?? "Ready"
+        }
+        return remoteTarget.map { "Offline (\($0))" } ?? "Installed: No"
+    }
+
+    /// Formats the compact capability badge label shown on each platform surface card.
+    func capabilityPillLabel(for cap: LiveCapabilityStatus?, platform: LivePlatform) -> String {
+        guard let cap else { return "Tier \(platform.tier)" }
+        if cap.implemented && cap.available {
+            let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
+            return remoteTarget.map { "Ready · \($0)" } ?? "Ready"
+        }
+        if cap.implemented {
+            return "Implemented"
+        }
+        return "Tier \(cap.tier) Stub"
+    }
+
     // MARK: - Live Session & Status Actions (Off-MainActor)
 
     var isPerformingAnySessionAction: Bool {

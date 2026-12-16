@@ -254,16 +254,30 @@ public final class LiveSessionManager: @unchecked Sendable {
     // MARK: - Probe
 
     public func status(host: String? = nil) throws -> LiveStatusReport {
+        let explicitHost: String?
         let normalizedHost: String?
-        if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, host != "local" {
-            normalizedHost = try SSHConnectionSpec.parse(host).canonicalHostString
+        if let host {
+            let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                explicitHost = nil
+                normalizedHost = nil
+            } else if trimmed == "local" {
+                explicitHost = "local"
+                normalizedHost = nil
+            } else {
+                let canonical = try SSHConnectionSpec.parse(trimmed).canonicalHostString
+                explicitHost = canonical
+                normalizedHost = canonical
+            }
         } else {
+            explicitHost = nil
             normalizedHost = nil
         }
 
         let orderedPlatforms = LivePlatform.allCases
-        let capabilities: [LiveCapabilityStatus] = orderedPlatforms.compactMap { platform in
-            adapters[platform]?.probe(host: normalizedHost)
+        let capabilities: [LiveCapabilityStatus] = try orderedPlatforms.compactMap { platform in
+            let platformHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: explicitHost)
+            return adapters[platform]?.probe(host: platformHost)
         }
         let sessions = loadSessions()
         return LiveStatusReport(

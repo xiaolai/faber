@@ -247,5 +247,165 @@ struct LiveWallTests {
         #expect(vm.isSessionActive(for: .macos) == false)
         #expect(vm.attachedVMMetadata[.macos] == nil)
     }
+
+    @Test("LiveWallViewModel falls back to runners.json per-platform SSH host when remoteHost is empty and allows override")
+    @MainActor
+    func liveWallUsesRunnersJSONFallbackAndOverride() async throws {
+        final class HostAwareStubAdapter: LiveSurfaceAdapter, @unchecked Sendable {
+            let platform: LivePlatform
+            let isImplemented: Bool = true
+            let reachableHosts: Set<String>
+            var lastProbedHost: String?
+            var lastStartHost: String?
+            var lastNavigateHost: String?
+            var lastCaptureHost: String?
+
+            init(platform: LivePlatform, reachableHosts: Set<String>) {
+                self.platform = platform
+                self.reachableHosts = reachableHosts
+            }
+
+            func probe(host: String?) -> LiveCapabilityStatus {
+                lastProbedHost = host
+                let effective = host ?? "local"
+                return LiveCapabilityStatus(
+                    platform: platform,
+                    tier: platform.tier,
+                    available: reachableHosts.contains(effective),
+                    implemented: true,
+                    host: effective,
+                    tools: []
+                )
+            }
+
+            func start(options: LiveStartOptions) throws -> LiveSession {
+                lastStartHost = options.host
+                return LiveSession(
+                    sessionId: "\(platform.rawValue)-sess-1",
+                    platform: platform,
+                    device: options.device,
+                    posture: options.posture,
+                    host: options.host ?? "local",
+                    status: "running",
+                    startedAt: "2026-01-01T00:00:00Z",
+                    metadata: [:]
+                )
+            }
+
+            func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
+                LiveActionReceipt(ok: true, platform: platform, action: "stop", detail: "stopped on \(host ?? "local")")
+            }
+
+            func navigate(
+                route: RouteDefinition,
+                deepLink: String,
+                fixture: String?,
+                theme: LiveTheme?,
+                session: LiveSession?
+            ) throws -> LiveActionReceipt {
+                lastNavigateHost = session?.host
+                return LiveActionReceipt(ok: true, platform: platform, action: "navigate", detail: "ok")
+            }
+
+            func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
+                LiveActionReceipt(ok: true, platform: platform, action: "input", detail: "ok")
+            }
+
+            func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
+                lastCaptureHost = session?.host
+                return LiveCaptureReceipt(ok: true, platform: platform, outputPath: outputPath, bytes: 16)
+            }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lw-runners-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        let configURL = tmpDir.appendingPathComponent("runners.json")
+        let sessionsURL = tmpDir.appendingPathComponent("sessions.json")
+        let json = """
+        {
+          "schemaVersion": "1.0",
+          "runners": {
+            "windows": { "transport": "ssh", "host": "win-runner-lab", "enabled": true }
+          }
+        }
+        """
+        try Data(json.utf8).write(to: configURL)
+
+        let registry = try RunnerProfileRegistry.load(from: configURL)
+        let winStub = HostAwareStubAdapter(platform: .windows, reachableHosts: ["win-runner-lab", "override-win"])
+        let webStub = HostAwareStubAdapter(platform: .web, reachableHosts: ["local", "override-win"])
+        let manager = LiveSessionManager(
+            sessionsFileURL: sessionsURL,
+            customAdapters: [.windows: winStub, .web: webStub],
+            runnerRegistry: registry
+        )
+        let manifest = RouteManifest(
+            version: "1.0",
+            app: "Gravitas",
+            deepLinkScheme: "gravitas",
+            routes: [
+                RouteDefinition(
+                    id: "home",
+                    title: "Home",
+                    group: "Primary",
+                    deepLink: "gravitas://home",
+                    fixtures: [],
+                    platforms: [.web, .windows]
+                ),
+            ],
+            flows: []
+        )
+        let vm = LiveWallViewModel(
+            manifest: manifest,
+            sessionManager: manager,
+            captureOutputDirectory: tmpDir.appendingPathComponent("captures", isDirectory: true)
+        )
+
+        // 1. Empty UI SSH Host falls back to runners.json ("win-runner-lab" for Windows, local for Web).
+        vm.remoteHost = ""
+        #expect(vm.resolvedHost(for: .windows) == "win-runner-lab")
+        #expect(vm.resolvedHost(for: .web) == nil)
+
+        await vm.refreshStatus()
+        let winCap = try #require(vm.capability(for: .windows))
+        let webCap = try #require(vm.capability(for: .web))
+        #expect(winCap.available == true)
+        #expect(winCap.host == "win-runner-lab")
+        #expect(vm.capabilityStatusLabel(for: winCap) == "Ready (win-runner-lab)")
+        #expect(vm.capabilityPillLabel(for: winCap, platform: .windows) == "Ready · win-runner-lab")
+        #expect(webCap.available == true)
+        #expect(webCap.host == "local")
+        #expect(vm.capabilityStatusLabel(for: webCap) == "Ready")
+
+        // 2. Session lifecycle (start / navigate / capture) with blank remoteHost routes to runners.json host.
+        let started = await vm.startSession(for: .windows)
+        #expect(started?.host == "win-runner-lab")
+        #expect(winStub.lastStartHost == "win-runner-lab")
+        let nav = await vm.navigate(to: "home", platform: .windows)
+        #expect(nav?.ok == true)
+        #expect(winStub.lastNavigateHost == "win-runner-lab")
+        let cap = await vm.captureSnapshot(for: .windows)
+        #expect(cap?.ok == true)
+        #expect(winStub.lastCaptureHost == "win-runner-lab")
+
+        // 3. Non-empty UI SSH Host overrides runners.json.
+        vm.remoteHost = "override-win"
+        #expect(vm.resolvedHost(for: .windows) == "override-win")
+        await vm.refreshStatus()
+        let winOverride = try #require(vm.capability(for: .windows))
+        #expect(winOverride.available == true)
+        #expect(winOverride.host == "override-win")
+        #expect(vm.capabilityStatusLabel(for: winOverride) == "Ready (override-win)")
+
+        // 4. Unreachable remote host surfaces clean "Offline (<host>)" label rather than "Installed: No".
+        vm.remoteHost = "unreachable-win"
+        await vm.refreshStatus()
+        let winOffline = try #require(vm.capability(for: .windows))
+        #expect(winOffline.available == false)
+        #expect(vm.capabilityStatusLabel(for: winOffline) == "Offline (unreachable-win)")
+    }
 }
 #endif
