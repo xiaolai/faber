@@ -1,0 +1,262 @@
+import CoreGraphics
+import Foundation
+import Testing
+import FaberProtocol
+@testable import FaberRuntime
+
+@Suite("WebDriver single-path inspect and act")
+struct WebDriverTests {
+    @Test("Two contexts share one browser and keep separate cookies")
+    func isolatesContexts() async throws {
+        let harness = try Harness()
+        try await harness.driver.open(session: "desktop", url: "http://fixture.test/desktop", width: 220, height: 140)
+        try await harness.driver.open(session: "phone", url: "http://fixture.test/phone", width: 120, height: 220)
+        #expect(await harness.driver.launches() == 1)
+        #expect(try await harness.driver.cookies(session: "desktop")["lane"] == "desktop")
+        #expect(try await harness.driver.cookies(session: "phone")["lane"] == "phone")
+        let desktop = try await harness.inspect("desktop", som: true, logs: true)
+        let phone = try await harness.inspect("phone", som: false, logs: false)
+        #expect(desktop.nodes.map(\.ref) == ["@e1", "@e2"])
+        #expect(desktop.nodes[0].name == "DesktopGo")
+        #expect(phone.nodes[0].name == "PhoneGo")
+        #expect(desktop.frame.unit == .csspx)
+        #expect(desktop.frame.captureKind == .continuousVideo)
+        #expect(desktop.frame.toPx == [1, 0, 0, 1, 0, 0])
+        #expect(desktop.consistency == .instrumented)
+        #expect(desktop.frame.som?.px == desktop.frame.clean.px)
+        #expect(desktop.frame.som?.image != desktop.frame.clean.image)
+        let logged = try #require(desktop.logs).lines.map(\.message).joined(separator: "\n")
+        #expect(!logged.contains("sk-"))
+        #expect(!logged.contains("ghp_"))
+        #expect(!logged.contains("10" + ".1.2.3"))
+        #expect(logged.contains("[REDACTED]"))
+        #expect(logged.contains("[REDACTED_IP]"))
+        let pills = await harness.driver.lastPills
+        #expect(pills.count == 2)
+        #expect(!pills[0].rect.intersects(pills[1].rect))
+    }
+
+    @Test("act settles, then a moved ref is STALE_REF and is not sent")
+    func rejectsDriftWithoutReplay() async throws {
+        let harness = try Harness()
+        try await harness.driver.open(session: "desktop", url: "http://fixture.test/desktop", width: 220, height: 140)
+        let observation = try await harness.inspect("desktop", som: false, logs: false)
+        let tap = try ActRequest.Action(op: .tap, ref: "@e1")
+        let receipt = try await harness.driver.act(try ActRequest(
+            session: "desktop", epoch: observation.epoch, snapshot: observation.snapshot,
+            actionId: "tap-1", action: tap, expect: ActRequest.Expectation(route: "opened"), timeoutMs: 1_000
+        ))
+        #expect(receipt.effect == .verified)
+        #expect(receipt.settle == .stable)
+        #expect(receipt.routeObserved == "opened")
+        #expect(await harness.driver.dispatches() == 1)
+
+        try await harness.driver.open(session: "phone", url: "http://fixture.test/phone", width: 120, height: 220)
+        let phone = try await harness.inspect("phone", som: false, logs: false)
+        try await harness.transport.mutatePrimaryButton(session: "phone")
+        let before = await harness.driver.dispatches()
+        let stale = try ActRequest(
+            session: "phone", epoch: phone.epoch, snapshot: phone.snapshot,
+            actionId: "stale-1", action: try ActRequest.Action(op: .tap, ref: "@e1"), timeoutMs: 1_000
+        )
+        await #expect(throws: AgentFailure.self) {
+            try await harness.driver.act(stale)
+        }
+        do {
+            _ = try await harness.driver.act(stale)
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .staleRef)
+            #expect(failure.retry == .inspect)
+            #expect(failure.dispatch == .notSent)
+        }
+        #expect(await harness.driver.dispatches() == before)
+    }
+
+    @Test("a dropped reply is OUTCOME_UNKNOWN and the same action is not sent again")
+    func droppedReplyIsNotReplayed() async throws {
+        let harness = try Harness()
+        try await harness.driver.open(session: "desktop", url: "http://fixture.test/desktop", width: 220, height: 140)
+        let observation = try await harness.inspect("desktop", som: false, logs: false)
+        await harness.transport.armDroppedReply(session: "desktop")
+        let request = try ActRequest(
+            session: "desktop", epoch: observation.epoch, snapshot: observation.snapshot,
+            actionId: "drop-1", action: try ActRequest.Action(op: .tap, ref: "@e1"), timeoutMs: 1_000
+        )
+        do {
+            _ = try await harness.driver.act(request)
+            Issue.record("expected OUTCOME_UNKNOWN")
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .outcomeUnknown)
+            #expect(failure.retry == .never)
+            #expect(failure.dispatch == .unknown)
+            #expect(failure.effect == .unknown)
+        }
+        let once = await harness.driver.dispatches()
+        #expect(once == 1)
+        do {
+            _ = try await harness.driver.act(request)
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .outcomeUnknown)
+        }
+        #expect(await harness.driver.dispatches() == once)
+        #expect(await harness.driver.launches() == 1)
+    }
+
+    @Test("fewer than two quiet frames settle as timeout")
+    func reportsUnsettledFrames() async throws {
+        let harness = try Harness()
+        try await harness.driver.open(session: "desktop", url: "http://fixture.test/desktop", width: 80, height: 60)
+        harness.transport.setQuietFrames(session: "desktop", frames: 0)
+        let observation = try await harness.inspect("desktop", som: false, logs: false)
+        #expect(observation.settle == .timeout)
+    }
+
+    @Test("normalizer, redactor, log cursor, and pill placement")
+    func observabilityContracts() throws {
+        let child = RawAccessibilityNode(role: "button", name: "Go", x: 4, y: 4, width: 20, height: 20, interactive: true, enabled: true)
+        let root = RawAccessibilityNode(role: "main", name: "Home", x: 0, y: 0, width: 100, height: 80, interactive: false, enabled: true, children: [child])
+        let full = try AXNormalizer.normalize([root])
+        #expect(full.map(\.ref) == ["@e1", "@e2"])
+        #expect(full[1].parentRef == "@e1")
+        #expect(full[1].hit?.width == 20)
+        #expect(try AXNormalizer.normalize([root], depth: 1).count == 1)
+
+        var ring = LogRingBuffer(capacity: 2)
+        ring.append(level: "log", message: "ok")
+        ring.append(level: "error", message: "Bearer " + "sk-" + "SECRETKEY12345678")
+        ring.append(level: "log", message: "AIza" + "SY_examplekeyvalue")
+        let page = try ring.page(after: 0, limit: 50)
+        #expect(page.lost == 1)
+        #expect(page.lines.count == 2)
+        let logged = page.lines.map(\.message).joined(separator: "\n")
+        #expect(!logged.contains("AIza"))
+        #expect(!logged.contains("sk-"))
+        #expect(logged.contains("[REDACTED]"))
+
+        let png = InMemoryWebTransport.solidPNG(width: 180, height: 100)
+        let nodes = try AXNormalizer.normalize([
+            RawAccessibilityNode(role: "button", name: "A", x: 8, y: 8, width: 30, height: 16, interactive: true, enabled: true),
+            RawAccessibilityNode(role: "button", name: "B", x: 10, y: 10, width: 30, height: 16, interactive: true, enabled: true),
+        ])
+        let rendered = try SetOfMarkRenderer().render(cleanPNG: png, nodes: nodes, toPx: [2, 0, 0, 2, 0, 0])
+        #expect(rendered.pills.count == 2)
+        #expect(!rendered.pills[0].rect.intersects(rendered.pills[1].rect))
+        #expect(rendered.png != png)
+    }
+
+    @Test("BUG-02: a failed daemon exec is OUTCOME_UNKNOWN and does not launch a second browser")
+    func failedDaemonExecIsNotReplayed() throws {
+        #if FABER_APP_STORE
+        return
+        #else
+        let node = Self.nodeExecutable()
+        guard let node else { return }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-bug02-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hits = root.appendingPathComponent("hits.log")
+        let launches = root.appendingPathComponent("launches.log")
+        let port = 27_000 + Int.random(in: 0..<8_000)
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: node)
+        server.arguments = ["-e", Self.fakeDaemon, String(port), hits.path]
+        try server.run()
+        defer { server.terminate() }
+        Thread.sleep(forTimeInterval: 0.2)
+        let daemonDir = root.appendingPathComponent("daemon", isDirectory: true)
+        try FileManager.default.createDirectory(at: daemonDir, withIntermediateDirectories: true)
+        let state = #"{"pid":1,"port":\#(port),"token":"t"}"#
+        try Data(state.utf8).write(to: daemonDir.appendingPathComponent("daemon.json"))
+        let modules = root.appendingPathComponent("node_modules/playwright", isDirectory: true)
+        try FileManager.default.createDirectory(at: modules, withIntermediateDirectories: true)
+        let shim = """
+        const fs = require('fs');
+        module.exports = { chromium: { executablePath() { return '/mock/chromium'; }, async launch() { fs.appendFileSync(\(String(reflecting: launches.path)), 'launch\\n'); return { isConnected() { return true; }, async close() {} }; } } };
+        """
+        try Data(shim.utf8).write(to: modules.appendingPathComponent("index.js"))
+        let adapter = WebLiveAdapter(daemonDirectory: daemonDir, usePersistentDaemon: true)
+        let spec = try adapter.buildPlaywrightActionCommand(
+            url: "http://127.0.0.1:\(port)/desktop",
+            theme: .light,
+            viewportWidth: 320,
+            viewportHeight: 240,
+            actionPayload: ["kind": "tap", "x": "10", "y": "10"],
+            outputPath: nil,
+            host: nil
+        )
+        #expect(spec.arguments[1].contains("OUTCOME_UNKNOWN"))
+        #expect(spec.arguments[1].contains("retry: 'never'"))
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: node)
+        client.arguments = spec.arguments
+        var env = ProcessInfo.processInfo.environment
+        env["NODE_PATH"] = root.appendingPathComponent("node_modules").path
+        client.environment = env
+        let stderr = Pipe()
+        client.standardError = stderr
+        try client.run()
+        client.waitUntilExit()
+        let err = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(client.terminationStatus == 1)
+        #expect(err.contains("OUTCOME_UNKNOWN"))
+        #expect(err.contains("\"retry\":\"never\""))
+        let hitLog = (try? String(contentsOf: hits, encoding: .utf8)) ?? ""
+        #expect(hitLog.components(separatedBy: "/exec").count - 1 == 1)
+        let launchLog = (try? String(contentsOf: launches, encoding: .utf8)) ?? ""
+        #expect(!launchLog.contains("launch"))
+        #endif
+    }
+
+    private static func nodeExecutable() -> String? {
+        let fixed = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
+        if let found = fixed.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+            return found
+        }
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        for directory in path.split(separator: ":") {
+            let candidate = "\(directory)/node"
+            if FileManager.default.isExecutableFile(atPath: candidate) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private static let fakeDaemon = """
+    const http = require('http');
+    const fs = require('fs');
+    const port = Number(process.argv[1]);
+    const log = process.argv[2];
+    const server = http.createServer((req, res) => {
+      fs.appendFileSync(log, req.url + '\\n');
+      if (req.url === '/health') {
+        res.writeHead(200, {'Content-Type':'application/json'});
+        res.end(JSON.stringify({ok:true}));
+        return;
+      }
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        res.writeHead(500, {'Content-Type':'application/json'});
+        res.end(JSON.stringify({error:'dropped after dispatch'}));
+      });
+    });
+    server.listen(port, '127.0.0.1');
+    """
+
+    private struct Harness {
+        let transport = InMemoryWebTransport()
+        let driver: WebDriver
+        init() throws {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-wd-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            driver = WebDriver(transport: transport, artifacts: dir)
+        }
+
+        func inspect(_ session: String, som: Bool, logs: Bool) async throws -> InspectObservation {
+            let epoch = try #require(await driver.epoch(of: session))
+            let cursor = logs ? InspectRequest.LogCursor(after: 0, limit: 20) : nil
+            return try await driver.inspect(try InspectRequest(session: session, epoch: epoch, som: som, logs: cursor, timeoutMs: 1_000))
+        }
+    }
+}

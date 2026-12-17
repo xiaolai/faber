@@ -504,6 +504,31 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
           ].join('\\n');
         }
 
+        function outcomeUnknown(message) {
+          return {
+            ok: false,
+            code: 'OUTCOME_UNKNOWN',
+            retry: 'never',
+            dispatch: 'unknown',
+            effect: 'unknown',
+            error: message
+          };
+        }
+
+        async function execOnce(info, cfg) {
+          let resp;
+          try {
+            resp = await httpReq(info.port, info.token, '/exec', cfg);
+          } catch (err) {
+            return outcomeUnknown(String(err && err.message || err));
+          }
+          if (!resp || resp.status !== 200) {
+            const detail = (resp && resp.json && (resp.json.error || resp.json.message)) || 'Daemon exec error';
+            return outcomeUnknown(String(detail));
+          }
+          return resp.json;
+        }
+
         async function execViaDaemon(cfg) {
           const daemonDir = cfg.daemonDir;
           const statePath = path.join(daemonDir, 'daemon.json');
@@ -511,14 +536,14 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
           let info = null;
           try { info = JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch {}
           if (info && info.port && info.token) {
+            let healthy = false;
             try {
               const h = await httpReq(info.port, info.token, '/health', null);
-              if (h.status === 200 && h.json.ok) {
-                const resp = await httpReq(info.port, info.token, '/exec', cfg);
-                if (resp.status !== 200) throw new Error(resp.json.error || 'Daemon exec error');
-                return resp.json;
-              }
+              healthy = h.status === 200 && h.json && h.json.ok === true;
             } catch {}
+            if (healthy) {
+              return await execOnce(info, cfg);
+            }
           }
           fs.mkdirSync(daemonDir, { recursive: true });
           fs.writeFileSync(scriptPath, daemonSource());
@@ -528,15 +553,15 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             await new Promise(r => setTimeout(r, 75));
             try {
               info = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-              if (info && info.port && info.token) {
-                const h = await httpReq(info.port, info.token, '/health', null);
-                if (h.status === 200 && h.json.ok) {
-                  const resp = await httpReq(info.port, info.token, '/exec', cfg);
-                  if (resp.status !== 200) throw new Error(resp.json.error || 'Daemon exec error');
-                  return resp.json;
-                }
-              }
-            } catch {}
+            } catch { info = null; }
+            if (!(info && info.port && info.token)) continue;
+            let healthy = false;
+            try {
+              const h = await httpReq(info.port, info.token, '/health', null);
+              healthy = h.status === 200 && h.json && h.json.ok === true;
+            } catch { healthy = false; }
+            if (!healthy) continue;
+            return await execOnce(info, cfg);
           }
           return null;
         }
@@ -549,6 +574,10 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
           if (canPersist) {
             const daemonResult = await execViaDaemon(cfg);
             if (daemonResult) {
+              if (daemonResult.code === 'OUTCOME_UNKNOWN') {
+                console.error(JSON.stringify(daemonResult));
+                process.exit(1);
+              }
               if (daemonResult.tree) console.log(JSON.stringify(daemonResult.tree));
               return;
             }

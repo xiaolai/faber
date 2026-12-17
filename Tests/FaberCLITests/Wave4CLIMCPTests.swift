@@ -198,7 +198,6 @@ struct Wave4CLIMCPTests {
         let imgB = dir.appendingPathComponent("b.png")
         let baselinesDir = dir.appendingPathComponent("baselines", isDirectory: true)
         let heatmapOut = dir.appendingPathComponent("mcp-heatmap.png")
-        let gridOut = dir.appendingPathComponent("mcp-grid.png")
         try makeTestPNG(width: 120, height: 90, background: (0.10, 0.16, 0.24), accent: (0.28, 0.68, 0.96)).write(to: imgA)
         try makeTestPNG(width: 120, height: 90, background: (0.90, 0.22, 0.28), accent: (0.96, 0.88, 0.24)).write(to: imgB)
 
@@ -244,8 +243,9 @@ struct Wave4CLIMCPTests {
                 "id": 3,
                 "method": "tools/call",
                 "params": [
-                    "name": "faber_baseline_save",
+                    "name": "faber_baseline",
                     "arguments": [
+                        "op": "save",
                         "image": imgA.path,
                         "platform": "macos",
                         "name": "home",
@@ -258,8 +258,9 @@ struct Wave4CLIMCPTests {
                 "id": 4,
                 "method": "tools/call",
                 "params": [
-                    "name": "faber_baseline_list",
+                    "name": "faber_baseline",
                     "arguments": [
+                        "op": "list",
                         "dir": baselinesDir.path,
                     ],
                 ],
@@ -269,8 +270,9 @@ struct Wave4CLIMCPTests {
                 "id": 5,
                 "method": "tools/call",
                 "params": [
-                    "name": "faber_baseline_check",
+                    "name": "faber_baseline",
                     "arguments": [
+                        "op": "check",
                         "image": imgA.path,
                         "platform": "macos",
                         "name": "home",
@@ -298,11 +300,10 @@ struct Wave4CLIMCPTests {
                 "id": 7,
                 "method": "tools/call",
                 "params": [
-                    "name": "faber_contact_sheet",
+                    "name": "faber_hig",
                     "arguments": [
-                        "inputs": ["macOS=\(imgA.path)", "Web=\(imgB.path)"],
-                        "out": gridOut.path,
-                        "title": "MCP Grid Test",
+                        "op": "list",
+                        "platform": "web",
                     ],
                 ],
             ],
@@ -311,7 +312,7 @@ struct Wave4CLIMCPTests {
                 "id": 8,
                 "method": "tools/call",
                 "params": [
-                    "name": "faber_live_state",
+                    "name": "faber_status",
                     "arguments": [:],
                 ],
             ],
@@ -349,15 +350,8 @@ struct Wave4CLIMCPTests {
         let listResult = try #require(byID[2]?["result"] as? [String: Any])
         let tools = try #require(listResult["tools"] as? [[String: Any]])
         let toolNames = Set(tools.compactMap { $0["name"] as? String })
-        #expect(toolNames.contains("faber_live_status"))
-        #expect(toolNames.contains("faber_live_navigate"))
-        #expect(toolNames.contains("faber_live_snapshot"))
-        #expect(toolNames.contains("faber_live_ax_tree"))
-        #expect(toolNames.contains("faber_diff"))
-        #expect(toolNames.contains("faber_baseline_save"))
-        #expect(toolNames.contains("faber_baseline_check"))
-        #expect(toolNames.contains("faber_baseline_list"))
-        #expect(toolNames.contains("faber_contact_sheet"))
+        #expect(toolNames == Set(MCPServer.orthogonalToolNames))
+        #expect(tools.count == 12)
 
         // Verify baseline save + list + check PASS
         let saveCall = try #require(byID[3]?["result"] as? [String: Any])
@@ -374,16 +368,13 @@ struct Wave4CLIMCPTests {
         #expect((diffCall["isError"] as? Bool) == true)
         #expect(FileManager.default.fileExists(atPath: heatmapOut.path))
 
-        // Verify contact-sheet created PNG
-        let sheetCall = try #require(byID[7]?["result"] as? [String: Any])
-        #expect((sheetCall["isError"] as? Bool) == false)
-        #expect(FileManager.default.fileExists(atPath: gridOut.path))
+        let higCall = try #require(byID[7]?["result"] as? [String: Any])
+        #expect((higCall["isError"] as? Bool) == false)
 
-        // Verify live_state used isolated temp path
-        let stateCall = try #require(byID[8]?["result"] as? [String: Any])
-        #expect((stateCall["isError"] as? Bool) == false)
-        let stateContent = try #require((stateCall["content"] as? [[String: Any]])?.first?["text"] as? String)
-        #expect(stateContent.contains(dir.lastPathComponent))
+        let statusCall = try #require(byID[8]?["result"] as? [String: Any])
+        #expect((statusCall["isError"] as? Bool) == false)
+        let statusText = try #require((statusCall["content"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(statusText.contains("\"transport\""))
     }
 }
 

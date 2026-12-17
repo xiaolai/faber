@@ -1,0 +1,1161 @@
+import FaberConformance
+import FaberProtocol
+import FaberRuntime
+import FaberSpecRegistry
+import Foundation
+
+struct InspectCommand: Equatable, Sendable {
+    var target: String
+    var interactive: Bool
+    var som: Bool
+    var logs: Bool
+    var after: UInt64?
+    var depth: UInt?
+    var limit: Int
+    var json: Bool
+}
+
+struct ActCommand: Equatable, Sendable {
+    var target: String
+    var op: String
+    var ref: String?
+    var element: String?
+    var norm: String?
+    var xy: String?
+    var endXY: String?
+    var delta: String?
+    var text: String?
+    var key: String?
+    var durationMs: UInt?
+    var snapshot: String?
+    var epoch: UInt64?
+    var actionId: String?
+    var expectRoute: String?
+    var thenInspect: Bool
+    var timeoutMs: UInt
+    var json: Bool
+}
+
+struct MatrixCommand: Equatable, Sendable {
+    var manifest: String?
+    var scenarios: [String]
+    var targets: [String]
+    var json: Bool
+}
+
+struct HIGAuditCommand: Equatable, Sendable {
+    var targetPath: String?
+    var platform: String
+    var staticAudit: Bool
+    var liveAudit: Bool
+    var rubric: Bool
+    var strict: Bool
+    var changedOnly: Bool
+    var baseline: String?
+    var json: Bool
+}
+
+enum TargetVerb: Equatable, Sendable {
+    case list(json: Bool)
+    case up(id: String, url: String, width: Int, height: Int, platform: String, json: Bool)
+    case down(id: String, json: Bool)
+    case set(id: String, theme: String?, json: Bool)
+    case snapshot(id: String, json: Bool)
+    case deferred(op: String, id: String, json: Bool)
+}
+
+enum AppVerb: Equatable, Sendable {
+    case run(op: String, target: String?, manifest: String?, route: String?, url: String?, json: Bool)
+}
+
+enum HIGVerb: Equatable, Sendable {
+    case list(platform: String?, json: Bool)
+    case rule(id: String, platform: String?, json: Bool)
+    case crosswalk(pattern: String, json: Bool)
+    case search(query: String, platform: String?, json: Bool)
+}
+
+struct PinsAdd: Equatable, Sendable {
+    var project: String
+    var session: String
+    var target: String
+    var platform: String
+    var device: String
+    var screen: String
+    var nx: Double
+    var ny: Double
+    var note: String?
+    var role: String?
+    var name: String?
+    var viewport: [Int]
+}
+
+enum PinsVerb: Equatable, Sendable {
+    case list(json: Bool)
+    case add(PinsAdd, json: Bool)
+    case verify(id: String, state: String, json: Bool)
+    case resolve(id: String, sha: String?, json: Bool)
+    case export(format: String, json: Bool)
+}
+
+enum DaemonVerb: Equatable, Sendable {
+    case status(json: Bool)
+    case start(json: Bool)
+    case stop(json: Bool)
+}
+
+enum OrthogonalHelp {
+    static func text(for subcommand: String?) -> String? {
+        switch subcommand?.lowercased() {
+        case "doctor":
+            return """
+            Usage: faber doctor [--fix] [--json]
+
+            Reports guidelines, the control socket, and the selected web transport.
+            --fix creates the local artifact directory. Exit 3 when the web transport cannot start.
+            """
+        case "target":
+            return """
+            Usage:
+              faber target list [--json]
+              faber target up --id <target> --url <url> [--width <px>] [--height <px>] [--platform web] [--json]
+              faber target down --id <target> [--json]
+              faber target set --id <target> [--theme light|dark] [--json]
+              faber target snapshot --id <target> [--json]
+              faber target restore|suspend|resume --id <target> [--json]
+
+            Web targets share one browser and isolated contexts. VM snapshot verbs wait for Wave 2 and exit 3.
+            """
+        case "app":
+            return """
+            Usage:
+              faber app launch --target <id> (--url <url> | --manifest <faber.yaml>) [--json]
+              faber app route --target <id> --route <path> [--url <url>] [--json]
+              faber app kill --target <id> [--json]
+              faber app build|install|seed --manifest <faber.yaml> [--target <id>] [--json]
+
+            Launch, route, and kill drive the web driver. Build, install, and seed report the manifest command and do not run it.
+            """
+        case "inspect":
+            return """
+            Usage: faber inspect --target <id> [--interactive] [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--json]
+
+            Binds @e refs, a clean frame, an optional Set-of-Mark frame, and a redacted log cursor.
+            """
+        case "act":
+            return """
+            Usage: faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--element <name>] [--norm x,y] [--xy x,y] [--end x,y] [--delta x,y] [--text <s>] [--key <name>] [--duration-ms <n>] [--snapshot <pN>] [--epoch <n>] [--action-id <id>] [--expect-route <r>] [--then-inspect] [--timeout-ms <n>] [--json]
+
+            A stale ref exits 1 with STALE_REF and retry inspect. A lost reply exits 1 with OUTCOME_UNKNOWN and retry never.
+            """
+        case "matrix":
+            return """
+            Usage: faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
+
+            Opens one isolated web context per declared matrix cell and returns the observed snapshot.
+            """
+        case "hig":
+            return """
+            Usage:
+              faber hig list [--platform web] [--json]
+              faber hig rule <id> [--platform web] [--json]
+              faber hig crosswalk <pattern> [--json]
+              faber hig search <query> [--platform web] [--json]
+            """
+        case "pins":
+            return """
+            Usage:
+              faber pins list [--json]
+              faber pins add --project <id> --session <id> --target <id> --screen <id> --nx <0..1> --ny <0..1> [--note <text>] [--json]
+              faber pins verify --id <pin> --state still-failing|cleared|needs-a-look [--json]
+              faber pins resolve --id <pin> [--sha <git>] [--json]
+              faber pins export [--format agent-brief|json|markdown] [--json]
+            """
+        case "daemon":
+            return """
+            Usage:
+              faber daemon status [--json]
+              faber daemon start|stop [--json]
+
+            status reports the control socket. start and stop do not spawn faberd from this command.
+            Set FABER_CONTROL_MODE=daemon to forward operate verbs over control.sock.
+            """
+        default:
+            return nil
+        }
+    }
+}
+
+enum OrthogonalCommands {
+    static func doctor(fix: Bool, json: Bool) throws -> CLIOutput {
+        if let forwarded = try forward(method: "daemon.health", params: ["fix": fix], json: json) { return forwarded }
+        let transport = ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"]?.lowercased() ?? "memory"
+        let guidelines: String
+        let guidelinesOK: Bool
+        do {
+            guidelines = try GuidelinesRegistry().resolveGuidelinesDirectory().path
+            guidelinesOK = true
+        } catch {
+            guidelines = error.localizedDescription
+            guidelinesOK = false
+        }
+        let socket = ControlRouter.socketPath()
+        let socketOK = FileManager.default.fileExists(atPath: socket)
+        let artifacts = WebControlPlane.artifactRoot()
+        if fix {
+            try FileManager.default.createDirectory(at: artifacts, withIntermediateDirectories: true)
+        }
+        let nodeOK = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"].contains {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }
+        let receipt = DoctorReceipt(
+            ok: guidelinesOK && (transport != "playwright" || nodeOK),
+            transport: transport,
+            guidelines: guidelines,
+            guidelinesOK: guidelinesOK,
+            controlSocket: socket,
+            controlSocketOK: socketOK,
+            nodeOK: nodeOK,
+            artifacts: artifacts.path,
+            fixed: fix
+        )
+        let exit: Int32 = receipt.ok ? 0 : 3
+        return emit(receipt, exit: exit, json: json, plain: "doctor \(receipt.ok ? "ok" : "degraded") transport=\(transport)")
+    }
+
+    static func target(_ verb: TargetVerb) throws -> CLIOutput {
+        switch verb {
+        case .list(let json):
+            if let forwarded = try forward(method: "session.list", params: [:], json: json) { return forwarded }
+            let plane = try SharedWebControl.plane()
+            let slots = try SyncBridge.wait { await plane.list() }
+            let launches = try SyncBridge.wait { await plane.launches() }
+            let receipt = TargetListReceipt(
+                ok: true,
+                transport: ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"] ?? "memory",
+                browserLaunches: launches,
+                targets: slots.map {
+                    TargetRow(id: $0.targetId, session: $0.session, url: $0.url, width: $0.width, height: $0.height, epoch: $0.latestEpoch, snapshot: $0.latestSnapshot, theme: $0.theme)
+                }
+            )
+            return emit(receipt, exit: 0, json: json, plain: "\(receipt.targets.count) target(s), launches=\(launches)")
+        case .up(let id, let url, let width, let height, let platform, let json):
+            if let forwarded = try forward(method: "session.start", params: ["targetId": id, "url": url, "width": width, "height": height, "platform": platform], json: json) { return forwarded }
+            let plane = try SharedWebControl.plane()
+            let parsed = try faberPlatform(platform)
+            let slot = try SyncBridge.wait { try await plane.up(targetId: id, url: url, width: width, height: height, platform: parsed) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "up \(id) epoch \(slot.latestEpoch ?? 0)")
+        case .down(let id, let json):
+            if let forwarded = try forward(method: "session.stop", params: ["targetId": id], json: json) { return forwarded }
+            let plane = try SharedWebControl.plane()
+            let slot = try SyncBridge.wait { try await plane.down(targetId: id) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "down \(id)")
+        case .set(let id, let theme, let json):
+            if let forwarded = try forward(method: "target.set", params: ["targetId": id, "theme": theme ?? ""], json: json) { return forwarded }
+            let plane = try SharedWebControl.plane()
+            let slot = try SyncBridge.wait { try await plane.set(targetId: id, theme: theme) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "set \(id) theme=\(slot.theme)")
+        case .snapshot(let id, let json):
+            if let forwarded = try forward(method: "inspect", params: ["targetId": id, "snapshot": true], json: json) { return forwarded }
+            let plane = try SharedWebControl.plane()
+            let observation = try SyncBridge.wait { try await plane.inspect(targetId: id, som: false, depth: nil, logs: nil, timeoutMs: 5_000) }
+            let receipt = SnapshotReceipt(ok: true, target: id, snapshot: observation.snapshot, epoch: observation.epoch, image: observation.frame.clean.image, settle: observation.settle.rawValue, routeObserved: observation.routeObserved)
+            return emit(receipt, exit: 0, json: json, plain: "\(observation.snapshot) \(observation.settle.rawValue)")
+        case .deferred(let op, let id, let json):
+            if let forwarded = try forward(method: "target.\(op)", params: ["targetId": id], json: json) { return forwarded }
+            let receipt = InfraReceipt(ok: false, error: "\(op) for \(id) is a Wave 2 VM operation and is not executed by the web driver", exitCode: 3)
+            return emit(receipt, exit: 3, json: json, plain: receipt.error)
+        }
+    }
+
+    static func app(_ verb: AppVerb) throws -> CLIOutput {
+        guard case .run(let op, let target, let manifestPath, let route, let url, let json) = verb else {
+            throw CLIError.usage("incomplete app command")
+        }
+        if let forwarded = try forward(method: "app.run", params: ["op": op, "targetId": target ?? "", "manifest": manifestPath ?? "", "route": route ?? "", "url": url ?? ""], json: json) { return forwarded }
+        switch op {
+        case "launch":
+            guard let target else { throw CLIError.usage("app launch requires --target") }
+            let resolved = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
+            let size = try viewport(manifestPath: manifestPath, target: target) ?? (1440, 900)
+            let plane = try SharedWebControl.plane()
+            let slot = try SyncBridge.wait { try await plane.up(targetId: target, url: resolved, width: size.0, height: size.1, platform: .web) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "launch \(target)")
+        case "route":
+            guard let target, let route else { throw CLIError.usage("app route requires --target and --route") }
+            let base = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
+            let joined = WebControlPlane.join(app: base, open: route.hasPrefix("/") ? route : "/" + route)
+            let size = try viewport(manifestPath: manifestPath, target: target) ?? (1440, 900)
+            let plane = try SharedWebControl.plane()
+            let slot = try SyncBridge.wait { try await plane.up(targetId: target, url: joined, width: size.0, height: size.1, platform: .web) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "route \(target) \(joined)")
+        case "kill":
+            guard let target else { throw CLIError.usage("app kill requires --target") }
+            let plane = try SharedWebControl.plane()
+            let slot = try SyncBridge.wait { try await plane.down(targetId: target) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "kill \(target)")
+        case "build", "install", "seed":
+            let commands = (try? manifest(at: manifestPath)).map { describedCommands($0, op: op, target: target) } ?? []
+            let receipt = AppCommandReceipt(ok: false, op: op, executed: false, commands: commands, exitCode: 3, detail: "\(op) is recorded from the manifest and is not executed by the web driver")
+            return emit(receipt, exit: 3, json: json, plain: receipt.detail)
+        default:
+            throw CLIError.usage("unknown app operation \(op)")
+        }
+    }
+
+    static func inspect(_ command: InspectCommand) throws -> CLIOutput {
+        let depth = command.depth.map { Int($0) } ?? 0
+        if let forwarded = try forward(method: "inspect", params: ["targetId": command.target, "som": command.som, "depth": depth], json: command.json) { return forwarded }
+        let cursor: InspectRequest.LogCursor? = command.logs ? InspectRequest.LogCursor(after: command.after, limit: command.limit) : nil
+        let plane = try SharedWebControl.plane()
+        let observation = try SyncBridge.wait {
+            try await plane.inspect(targetId: command.target, som: command.som, depth: command.depth, logs: cursor, timeoutMs: 5_000)
+        }
+        return emit(observation, exit: 0, json: command.json, plain: "\(observation.snapshot) refs=\(observation.nodes.count) settle=\(observation.settle.rawValue)")
+    }
+
+    static func act(_ command: ActCommand) throws -> CLIOutput {
+        if let forwarded = try forward(method: "act", params: ["targetId": command.target, "op": command.op, "ref": command.ref ?? "", "actionId": command.actionId ?? ""], json: command.json) { return forwarded }
+        let action = try makeAction(command)
+        let actionId = command.actionId ?? UUID().uuidString
+        let plane = try SharedWebControl.plane()
+        let request = try SyncBridge.wait {
+            try await plane.prepareAct(
+                targetId: command.target,
+                snapshot: command.snapshot,
+                epoch: command.epoch,
+                actionId: actionId,
+                action: action,
+                expectRoute: command.expectRoute,
+                timeoutMs: command.timeoutMs,
+                thenInspect: command.thenInspect
+            )
+        }
+        let receipt = try SyncBridge.wait { try await plane.act(request) }
+        let exit: Int32 = receipt.effect == .failed ? 1 : 0
+        return emit(receipt, exit: exit, json: command.json, plain: "\(receipt.actionId) \(receipt.effect.rawValue) \(receipt.settle.rawValue)")
+    }
+
+    static func matrix(_ command: MatrixCommand) throws -> CLIOutput {
+        if let forwarded = try forward(method: "matrix.run", params: ["manifest": command.manifest ?? "", "scenarios": command.scenarios.joined(separator: ","), "targets": command.targets.joined(separator: ",")], json: command.json) { return forwarded }
+        let loaded = try manifest(at: command.manifest)
+        let plane = try SharedWebControl.plane()
+        let cells = try SyncBridge.wait { try await plane.runMatrix(manifest: loaded, onlyScenarios: command.scenarios, onlyTargets: command.targets) }
+        let receipt = MatrixReceipt(ok: cells.allSatisfy(\.ok), cells: cells, count: cells.count)
+        return emit(receipt, exit: receipt.ok ? 0 : 1, json: command.json, plain: "\(cells.count) cell(s)")
+    }
+
+    static func higAudit(_ command: HIGAuditCommand) throws -> CLIOutput {
+        if let forwarded = try forward(method: "audit.run", params: ["platform": command.platform, "static": command.staticAudit, "live": command.liveAudit, "rubric": command.rubric], json: command.json) { return forwarded }
+        let bridge = UnifiedAuditBridge()
+        let receipt = try bridge.run(options: UnifiedAuditOptions(
+            targetPath: command.targetPath.map { URL(fileURLWithPath: $0) },
+            platform: specPlatform(command.platform),
+            staticAudit: command.staticAudit,
+            liveAudit: command.liveAudit,
+            rubricAudit: command.rubric,
+            strict: command.strict,
+            changedOnly: command.changedOnly,
+            baselineURL: command.baseline.map { URL(fileURLWithPath: $0) }
+        ))
+        let exit = Int32(receipt.exitCode)
+        return emit(receipt, exit: exit == 0 ? 0 : (exit == 3 ? 3 : 1), json: command.json, plain: "\(receipt.verdict.rawValue) exit \(receipt.exitCode)")
+    }
+
+    static func hig(_ verb: HIGVerb) throws -> CLIOutput {
+        let registry = GuidelinesRegistry()
+        switch verb {
+        case .list(let platform, let json):
+            if let forwarded = try forward(method: "hig.query", params: ["op": "list", "platform": platform ?? ""], json: json) { return forwarded }
+            let rules = try registry.loadRules(platform: platform.map { specPlatform($0) })
+            return emit(HIGListReceipt(ok: true, count: rules.count, rules: rules), exit: 0, json: json, plain: "\(rules.count) rule(s)")
+        case .rule(let id, let platform, let json):
+            if let forwarded = try forward(method: "hig.query", params: ["op": "rule", "id": id, "platform": platform ?? ""], json: json) { return forwarded }
+            guard let rule = try registry.rule(idOrAlias: id, platform: platform.map { specPlatform($0) }) else {
+                let receipt = InfraReceipt(ok: false, error: "unknown rule \(id)", exitCode: 1)
+                return emit(receipt, exit: 1, json: json, plain: receipt.error)
+            }
+            return emit(rule, exit: 0, json: json, plain: "\(rule.id) \(rule.title)")
+        case .crosswalk(let pattern, let json):
+            if let forwarded = try forward(method: "hig.query", params: ["op": "crosswalk", "pattern": pattern], json: json) { return forwarded }
+            guard let row = try registry.crosswalk(patternID: pattern) else {
+                let receipt = InfraReceipt(ok: false, error: "unknown pattern \(pattern)", exitCode: 1)
+                return emit(receipt, exit: 1, json: json, plain: receipt.error)
+            }
+            return emit(row, exit: 0, json: json, plain: "\(row.id) \(row.title)")
+        case .search(let query, let platform, let json):
+            if let forwarded = try forward(method: "hig.query", params: ["op": "search", "query": query, "platform": platform ?? ""], json: json) { return forwarded }
+            let rules = try registry.searchRules(query: query, platform: platform.map { specPlatform($0) })
+            return emit(HIGListReceipt(ok: true, count: rules.count, rules: rules), exit: 0, json: json, plain: "\(rules.count) match(es)")
+        }
+    }
+
+    static func pins(_ verb: PinsVerb) throws -> CLIOutput {
+        switch verb {
+        case .list(let json):
+            if let forwarded = try forward(method: "pins.op", params: ["op": "list"], json: json) { return forwarded }
+            let pins = try PinStore.load()
+            return emit(PinsReceipt(ok: true, pins: pins), exit: 0, json: json, plain: "\(pins.count) pin(s)")
+        case .add(let add, let json):
+            if let forwarded = try forward(method: "pins.op", params: ["op": "add", "project": add.project, "target": add.target, "screen": add.screen], json: json) { return forwarded }
+            let pin = try makePin(add)
+            var pins = try PinStore.load()
+            pins.append(pin)
+            try PinStore.save(pins)
+            return emit(pin, exit: 0, json: json, plain: pin.pinId)
+        case .verify(let id, let state, let json):
+            if let forwarded = try forward(method: "pins.op", params: ["op": "verify", "id": id, "state": state], json: json) { return forwarded }
+            let verification = try pinVerification(state)
+            let pin = try PinStore.update(id: id) { try replacing($0, verify: verification, status: $0.status, resolvedAt: $0.resolvedAt, resolvedSha: $0.resolvedSha) }
+            return emit(pin, exit: 0, json: json, plain: "\(pin.pinId) \(verification.rawValue)")
+        case .resolve(let id, let sha, let json):
+            if let forwarded = try forward(method: "pins.op", params: ["op": "resolve", "id": id, "sha": sha ?? ""], json: json) { return forwarded }
+            let pin = try PinStore.update(id: id) {
+                try replacing($0, verify: $0.verifyState, status: .resolved, resolvedAt: isoNow(), resolvedSha: sha)
+            }
+            return emit(pin, exit: 0, json: json, plain: "resolved \(pin.pinId)")
+        case .export(let format, let json):
+            if let forwarded = try forward(method: "pins.op", params: ["op": "export", "format": format], json: json) { return forwarded }
+            let pins = try PinStore.load()
+            switch format {
+            case "json":
+                return emit(PinsReceipt(ok: true, pins: pins), exit: 0, json: true, plain: "")
+            case "markdown":
+                let text = pins.map(markdownPin).joined(separator: "\n\n")
+                if json { return emit(ExportReceipt(ok: true, format: format, text: text), exit: 0, json: true, plain: text) }
+                return CLIOutput(stdout: text + (text.isEmpty ? "" : "\n"), stderr: "", exitCode: 0)
+            case "agent-brief":
+                let text = pins.map(agentBrief).joined(separator: "\n\n")
+                if json { return emit(ExportReceipt(ok: true, format: format, text: text), exit: 0, json: true, plain: text) }
+                return CLIOutput(stdout: text + (text.isEmpty ? "" : "\n"), stderr: "", exitCode: 0)
+            default:
+                throw CLIError.usage("unknown pins format \(format)")
+            }
+        }
+    }
+
+    static func daemon(_ verb: DaemonVerb) throws -> CLIOutput {
+        switch verb {
+        case .status(let json):
+            let path = ControlRouter.socketPath()
+            let exists = FileManager.default.fileExists(atPath: path)
+            let receipt = DaemonReceipt(ok: exists, socket: path, mode: ControlRouter.mode(), detail: exists ? "control socket is present" : "control socket is absent")
+            return emit(receipt, exit: exists ? 0 : 3, json: json, plain: receipt.detail)
+        case .start(let json), .stop(let json):
+            let op = if case .start = verb { "start" } else { "stop" }
+            let receipt = InfraReceipt(ok: false, error: "faber daemon \(op) does not spawn or signal faberd. Use the LaunchAgent from the daemon track.", exitCode: 3)
+            return emit(receipt, exit: 3, json: json, plain: receipt.error)
+        }
+    }
+}
+
+// MARK: - Parsing
+
+extension CLIParser {
+    static func parseDoctor(_ args: [String]) throws -> CLICommand {
+        var fix = false
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1 }
+            else if arg == "--fix" { fix = true; i += 1 }
+            else if arg == "-h" || arg == "--help" { return .help(subcommand: "doctor") }
+            else { throw CLIError.usage("Unknown option '\(arg)' for 'doctor'.") }
+        }
+        return .doctor(fix: fix, json: json)
+    }
+
+    static func parseTarget(_ args: [String]) throws -> CLICommand {
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber target list|up|down|set|snapshot|restore|suspend|resume") }
+        if verb == "-h" || verb == "--help" { return .help(subcommand: "target") }
+        var id: String?
+        var url: String?
+        var width = 1440
+        var height = 900
+        var platform = "web"
+        var theme: String?
+        var json = false
+        var i = 1
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "target") }
+            guard let (flag, inline) = splitFlag(arg) else {
+                throw CLIError.usage("Unexpected argument '\(arg)' for 'target'.")
+            }
+            switch flag {
+            case "--id": id = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--url": url = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--width": width = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            case "--height": height = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--theme": theme = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'target'.")
+            }
+        }
+        switch verb {
+        case "list": return .target(.list(json: json))
+        case "up":
+            guard let id, let url else { throw CLIError.usage("target up requires --id and --url") }
+            return .target(.up(id: id, url: url, width: width, height: height, platform: platform, json: json))
+        case "down":
+            guard let id else { throw CLIError.usage("target down requires --id") }
+            return .target(.down(id: id, json: json))
+        case "set":
+            guard let id else { throw CLIError.usage("target set requires --id") }
+            return .target(.set(id: id, theme: theme, json: json))
+        case "snapshot":
+            guard let id else { throw CLIError.usage("target snapshot requires --id") }
+            return .target(.snapshot(id: id, json: json))
+        case "restore", "suspend", "resume":
+            guard let id else { throw CLIError.usage("target \(verb) requires --id") }
+            return .target(.deferred(op: verb, id: id, json: json))
+        default:
+            throw CLIError.usage("Unknown target verb '\(verb)'.")
+        }
+    }
+
+    static func parseApp(_ args: [String]) throws -> CLICommand {
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber app build|install|launch|kill|seed|route") }
+        if verb == "-h" || verb == "--help" { return .help(subcommand: "app") }
+        var target: String?
+        var manifest: String?
+        var route: String?
+        var url: String?
+        var json = false
+        var i = 1
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "app") }
+            guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'app'.") }
+            switch flag {
+            case "--target": target = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--manifest": manifest = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--route": route = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--url": url = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'app'.")
+            }
+        }
+        guard ["build", "install", "launch", "kill", "seed", "route"].contains(verb) else {
+            throw CLIError.usage("Unknown app verb '\(verb)'.")
+        }
+        return .app(.run(op: verb, target: target, manifest: manifest, route: route, url: url, json: json))
+    }
+
+    static func parseInspect(_ args: [String]) throws -> CLICommand {
+        var target: String?
+        var interactive = false
+        var som = false
+        var logs = false
+        var after: UInt64?
+        var depth: UInt?
+        var limit = 50
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--interactive" { interactive = true; i += 1; continue }
+            if arg == "--som" { som = true; i += 1; continue }
+            if arg == "--logs" { logs = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "inspect") }
+            guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'inspect'.") }
+            switch flag {
+            case "--target": target = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--after": after = try uint64Value(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            case "--depth": depth = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            case "--limit": limit = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'inspect'.")
+            }
+        }
+        guard let target else { throw CLIError.usage("inspect requires --target") }
+        guard (1...200).contains(limit) else { throw CLIError.usage("inspect --limit must be 1...200") }
+        return .inspect(InspectCommand(target: target, interactive: interactive, som: som, logs: logs, after: after, depth: depth, limit: limit, json: json))
+    }
+
+    static func parseAct(_ args: [String]) throws -> CLICommand {
+        var target: String?
+        var op: String?
+        var ref: String?
+        var element: String?
+        var norm: String?
+        var xy: String?
+        var endXY: String?
+        var delta: String?
+        var text: String?
+        var key: String?
+        var durationMs: UInt?
+        var snapshot: String?
+        var epoch: UInt64?
+        var actionId: String?
+        var expectRoute: String?
+        var thenInspect = false
+        var timeoutMs: UInt = 5_000
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--then-inspect" { thenInspect = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "act") }
+            if let (flag, inline) = splitFlag(arg) {
+                switch flag {
+                case "--target": target = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--ref": ref = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--element": element = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--norm": norm = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--xy": xy = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--end": endXY = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--delta": delta = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--text": text = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--key": key = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--duration-ms": durationMs = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                case "--snapshot": snapshot = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--epoch": epoch = try uint64Value(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                case "--action-id": actionId = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--expect-route": expectRoute = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--timeout-ms": timeoutMs = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                default: throw CLIError.usage("Unknown option '\(flag)' for 'act'.")
+                }
+            } else if op == nil {
+                op = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected argument '\(arg)' for 'act'.")
+            }
+        }
+        guard let target, let op else { throw CLIError.usage("act requires --target and an operation") }
+        guard timeoutMs > 0 else { throw CLIError.usage("act --timeout-ms must be positive") }
+        return .act(ActCommand(target: target, op: op, ref: ref, element: element, norm: norm, xy: xy, endXY: endXY, delta: delta, text: text, key: key, durationMs: durationMs, snapshot: snapshot, epoch: epoch, actionId: actionId, expectRoute: expectRoute, thenInspect: thenInspect, timeoutMs: timeoutMs, json: json))
+    }
+
+    static func parseMatrix(_ args: [String]) throws -> CLICommand {
+        var manifest: String?
+        var scenarios: [String] = []
+        var targets: [String] = []
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "matrix") }
+            guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'matrix'.") }
+            switch flag {
+            case "--manifest": manifest = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--scenarios":
+                scenarios = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            case "--targets":
+                targets = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'matrix'.")
+            }
+        }
+        return .matrix(MatrixCommand(manifest: manifest, scenarios: scenarios, targets: targets, json: json))
+    }
+
+    static func parseHIGAudit(_ args: [String]) throws -> CLICommand {
+        var targetPath: String?
+        var platform = "web"
+        var staticAudit = false
+        var liveAudit = false
+        var rubric = false
+        var strict = false
+        var changedOnly = false
+        var baseline: String?
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--static" { staticAudit = true; i += 1; continue }
+            if arg == "--live" { liveAudit = true; i += 1; continue }
+            if arg == "--rubric" { rubric = true; i += 1; continue }
+            if arg == "--strict" { strict = true; i += 1; continue }
+            if arg == "--changed-only" { changedOnly = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "audit") }
+            if let (flag, inline) = splitFlag(arg) {
+                switch flag {
+                case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--baseline": baseline = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--target": targetPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                default: throw CLIError.usage("Unknown option '\(flag)' for orthogonal 'audit'.")
+                }
+            } else if targetPath == nil {
+                targetPath = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected argument '\(arg)' for orthogonal 'audit'.")
+            }
+        }
+        if !staticAudit && !liveAudit && !rubric { staticAudit = true }
+        return .higAudit(HIGAuditCommand(targetPath: targetPath, platform: platform, staticAudit: staticAudit, liveAudit: liveAudit, rubric: rubric, strict: strict, changedOnly: changedOnly, baseline: baseline, json: json))
+    }
+
+    static func parseHIG(_ args: [String]) throws -> CLICommand {
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber hig list|rule|crosswalk|search") }
+        if verb == "-h" || verb == "--help" { return .help(subcommand: "hig") }
+        var platform: String?
+        var json = false
+        var positional: [String] = []
+        var i = 1
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "hig") }
+            if let (flag, inline) = splitFlag(arg) {
+                switch flag {
+                case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                default: throw CLIError.usage("Unknown option '\(flag)' for 'hig'.")
+                }
+            } else {
+                positional.append(arg)
+                i += 1
+            }
+        }
+        switch verb {
+        case "list": return .hig(.list(platform: platform, json: json))
+        case "rule":
+            guard let id = positional.first else { throw CLIError.usage("hig rule requires an id") }
+            return .hig(.rule(id: id, platform: platform, json: json))
+        case "crosswalk":
+            guard let pattern = positional.first else { throw CLIError.usage("hig crosswalk requires a pattern id") }
+            return .hig(.crosswalk(pattern: pattern, json: json))
+        case "search":
+            guard let query = positional.first else { throw CLIError.usage("hig search requires a query") }
+            return .hig(.search(query: query, platform: platform, json: json))
+        default: throw CLIError.usage("Unknown hig verb '\(verb)'.")
+        }
+    }
+
+    static func parsePins(_ args: [String]) throws -> CLICommand {
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber pins list|add|verify|resolve|export") }
+        if verb == "-h" || verb == "--help" { return .help(subcommand: "pins") }
+        var project = "local"
+        var session = "s1"
+        var target = "web"
+        var platform = "web"
+        var device = "desktop"
+        var screen = "screen"
+        var nx = 0.5
+        var ny = 0.5
+        var note: String?
+        var role: String?
+        var name: String?
+        var id: String?
+        var state = "needs-a-look"
+        var sha: String?
+        var format = "agent-brief"
+        var json = false
+        var i = 1
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "pins") }
+            guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'pins'.") }
+            let value = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            switch flag {
+            case "--project": project = value
+            case "--session": session = value
+            case "--target": target = value
+            case "--platform": platform = value
+            case "--device": device = value
+            case "--screen": screen = value
+            case "--nx": nx = try doubleValue(flag, value)
+            case "--ny": ny = try doubleValue(flag, value)
+            case "--note": note = value
+            case "--role": role = value
+            case "--name": name = value
+            case "--id": id = value
+            case "--state": state = value
+            case "--sha": sha = value
+            case "--format": format = value
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'pins'.")
+            }
+        }
+        switch verb {
+        case "list": return .pins(.list(json: json))
+        case "add":
+            return .pins(.add(PinsAdd(project: project, session: session, target: target, platform: platform, device: device, screen: screen, nx: nx, ny: ny, note: note, role: role, name: name, viewport: device == "phone" ? [390, 844] : [1440, 900]), json: json))
+        case "verify":
+            guard let id else { throw CLIError.usage("pins verify requires --id") }
+            return .pins(.verify(id: id, state: state, json: json))
+        case "resolve":
+            guard let id else { throw CLIError.usage("pins resolve requires --id") }
+            return .pins(.resolve(id: id, sha: sha, json: json))
+        case "export":
+            return .pins(.export(format: format, json: json))
+        default: throw CLIError.usage("Unknown pins verb '\(verb)'.")
+        }
+    }
+
+    static func parseDaemon(_ args: [String]) throws -> CLICommand {
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber daemon status|start|stop") }
+        if verb == "-h" || verb == "--help" { return .help(subcommand: "daemon") }
+        var json = false
+        for arg in args.dropFirst() {
+            if arg == "--json" { json = true }
+            else if arg == "-h" || arg == "--help" { return .help(subcommand: "daemon") }
+            else { throw CLIError.usage("Unknown option '\(arg)' for 'daemon'.") }
+        }
+        switch verb {
+        case "status": return .daemon(.status(json: json))
+        case "start": return .daemon(.start(json: json))
+        case "stop": return .daemon(.stop(json: json))
+        default: throw CLIError.usage("Unknown daemon verb '\(verb)'.")
+        }
+    }
+
+    private static func intValue(_ flag: String, _ raw: String) throws -> Int {
+        guard let value = Int(raw) else { throw CLIError.usage("Option '\(flag)' expects an integer.") }
+        return value
+    }
+
+    private static func uintValue(_ flag: String, _ raw: String) throws -> UInt {
+        guard let value = UInt(raw) else { throw CLIError.usage("Option '\(flag)' expects an unsigned integer.") }
+        return value
+    }
+
+    private static func uint64Value(_ flag: String, _ raw: String) throws -> UInt64 {
+        guard let value = UInt64(raw) else { throw CLIError.usage("Option '\(flag)' expects an unsigned integer.") }
+        return value
+    }
+
+    private static func doubleValue(_ flag: String, _ raw: String) throws -> Double {
+        guard let value = Double(raw), value.isFinite else { throw CLIError.usage("Option '\(flag)' expects a number.") }
+        return value
+    }
+}
+
+// MARK: - Support
+
+private enum SyncBridge {
+    static func wait<T: Sendable>(_ work: @Sendable @escaping () async throws -> T) throws -> T {
+        let box = LockedResult<T>()
+        let semaphore = DispatchSemaphore(value: 0)
+        Task.detached {
+            do { box.set(.success(try await work())) }
+            catch { box.set(.failure(error)) }
+            semaphore.signal()
+        }
+        semaphore.wait()
+        return try box.get()
+    }
+}
+
+private final class LockedResult<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Result<T, Error>?
+    func set(_ result: Result<T, Error>) {
+        lock.lock()
+        value = result
+        lock.unlock()
+    }
+    func get() throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value else { throw CLIError.runtime("control plane returned no result") }
+        return try value.get()
+    }
+}
+
+private func forward(method: String, params: [String: Any], json: Bool) throws -> CLIOutput? {
+    guard ControlRouter.mode() == "daemon" else { return nil }
+    let data = try ControlRouter.roundTrip(method: method, params: params)
+    let text = String(decoding: data, as: UTF8.self)
+    let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    let exit: Int32 = object?["error"] == nil ? 0 : 1
+    let line = text.hasSuffix("\n") ? text : text + "\n"
+    // Daemon replies are already JSON-RPC. `json` stays in the signature so every
+    // operate verb forwards the same way the local path prints.
+    return CLIOutput(stdout: line, stderr: "", exitCode: exit)
+}
+
+private func emit<T: Encodable>(_ value: T, exit: Int32, json: Bool, plain: String) -> CLIOutput {
+    if json {
+        let text = (try? CLIRunner.encodeJSON(value)) ?? "{}"
+        return CLIOutput(stdout: text + "\n", stderr: "", exitCode: exit)
+    }
+    return CLIOutput(stdout: plain + "\n", stderr: "", exitCode: exit)
+}
+
+private func slotReceipt(_ slot: WebTargetSlot, ok: Bool) -> TargetRowReceipt {
+    TargetRowReceipt(ok: ok, id: slot.targetId, session: slot.session, url: slot.url, width: slot.width, height: slot.height, epoch: slot.latestEpoch, snapshot: slot.latestSnapshot, theme: slot.theme)
+}
+
+private func faberPlatform(_ raw: String) throws -> FaberPlatform {
+    guard let platform = FaberPlatform(rawValue: raw) else {
+        throw CLIError.usage("Unknown platform '\(raw)'.")
+    }
+    return platform
+}
+
+private func specPlatform(_ raw: String) -> PlatformID {
+    if raw == "harmony" { return .harmonyos }
+    return PlatformID(rawValue: raw) ?? .web
+}
+
+private func manifest(at path: String?) throws -> FaberManifest {
+    if let path, !path.isEmpty {
+        return try FaberManifest.load(from: URL(fileURLWithPath: path))
+    }
+    return try FaberManifest.load(fromRepo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+}
+
+private func resolveAppURL(manifestPath: String?, target: String, explicit: String?) throws -> String {
+    if let explicit, !explicit.isEmpty { return explicit }
+    let loaded = try manifest(at: manifestPath)
+    guard let app = loaded.targets[target]?.app, !app.isEmpty else {
+        throw CLIError.usage("app command needs --url or a manifest target app")
+    }
+    return app
+}
+
+private func viewport(manifestPath: String?, target: String) throws -> (Int, Int)? {
+    guard manifestPath != nil || FileManager.default.fileExists(atPath: FileManager.default.currentDirectoryPath + "/faber.yaml") else {
+        return nil
+    }
+    let loaded = try? manifest(at: manifestPath)
+    guard let size = loaded?.targets[target]?.viewport, size.count == 2 else { return nil }
+    return (size[0], size[1])
+}
+
+private func describedCommands(_ manifest: FaberManifest, op: String, target: String?) -> [String] {
+    guard let target, let item = manifest.targets[target] else { return [] }
+    switch op {
+    case "build": return item.build?.argv ?? []
+    case "install": return item.install?.argv ?? []
+    case "seed": return manifest.fixtures.values.compactMap { $0[target]?.seed?.argv }.first ?? []
+    default: return []
+    }
+}
+
+private func makeAction(_ command: ActCommand) throws -> ActRequest.Action {
+    guard let op = ActRequest.Action.Operation(rawValue: command.op) else {
+        throw CLIError.usage("Unknown act operation '\(command.op)'.")
+    }
+    return try ActRequest.Action(
+        op: op,
+        ref: command.ref,
+        target: command.element,
+        norm: try pair(command.norm, name: "--norm"),
+        xy: try pair(command.xy, name: "--xy"),
+        endXY: try pair(command.endXY, name: "--end"),
+        delta: try pair(command.delta, name: "--delta"),
+        text: command.text,
+        key: command.key,
+        durationMs: command.durationMs
+    )
+}
+
+private func pair(_ raw: String?, name: String) throws -> [Double]? {
+    guard let raw else { return nil }
+    let parts = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    guard parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]) else {
+        throw CLIError.usage("\(name) expects x,y")
+    }
+    return [x, y]
+}
+
+private func makePin(_ add: PinsAdd) throws -> PinRecord {
+    let platform = try faberPlatform(add.platform)
+    let device: PinRecord.DeviceClass = add.device == "phone" ? .phone : .desktop
+    var node: InspectNode?
+    if let role = add.role, let name = add.name {
+        node = InspectNode(role: role, name: name, bounds: try AgentRect(x: 0, y: 0, width: 44, height: 44), interactive: true, enabled: true)
+    }
+    let id = "pin-\(add.project)-\(add.screen)-\(UUID().uuidString.prefix(8))"
+    return try PinRecord(
+        pinId: id,
+        projectId: add.project,
+        session: add.session,
+        targetId: add.target,
+        platform: platform,
+        deviceClass: device,
+        screenId: add.screen,
+        scenario: PinRecord.Scenario(name: "Typical", appearance: "light", type: "default", locale: "en-US", viewport: add.viewport),
+        nx: add.nx,
+        ny: add.ny,
+        node: node,
+        measuredRuleIds: [],
+        note: add.note,
+        nodeCrop: "pins/\(id)/node.png",
+        contextCrop: "pins/\(id)/context.png",
+        reproduce: "faber inspect --target \(add.target) --json",
+        createdAt: isoNow()
+    )
+}
+
+private func replacing(_ pin: PinRecord, verify: PinRecord.Verification?, status: PinRecord.Status, resolvedAt: String?, resolvedSha: String?) throws -> PinRecord {
+    try PinRecord(
+        pinId: pin.pinId, projectId: pin.projectId, session: pin.session, targetId: pin.targetId,
+        platform: pin.platform, deviceClass: pin.deviceClass, screenId: pin.screenId, scenario: pin.scenario,
+        nx: pin.nx, ny: pin.ny, node: pin.node, measuredRuleIds: pin.measuredRuleIds, note: pin.note,
+        nodeCrop: pin.nodeCrop, contextCrop: pin.contextCrop, reproduce: pin.reproduce,
+        beforeSha256: pin.beforeSha256, afterSha256: pin.afterSha256, verifyState: verify,
+        status: status, createdAt: pin.createdAt, resolvedAt: resolvedAt, resolvedSha: resolvedSha
+    )
+}
+
+private func pinVerification(_ raw: String) throws -> PinRecord.Verification {
+    switch raw {
+    case "still-failing", "stillFailing": return .stillFailing
+    case "cleared": return .cleared
+    case "needs-a-look", "needsALook": return .needsALook
+    default: throw CLIError.usage("Unknown pin state '\(raw)'.")
+    }
+}
+
+private func agentBrief(_ pin: PinRecord) -> String {
+    let rules = pin.measuredRuleIds.isEmpty ? "human taste" : pin.measuredRuleIds.joined(separator: ", ")
+    let node = pin.node.map { "\($0.role) \($0.name) \($0.ref ?? "")" } ?? "Area / Human Taste"
+    return """
+    Platform: \(pin.platform.rawValue)
+    Device class: \(pin.deviceClass.rawValue)
+    Screen: \(pin.screenId)
+    Scenario: \(pin.scenario.name) \(pin.scenario.appearance) \(pin.scenario.type) \(pin.scenario.locale)
+    Viewport: \(pin.scenario.viewport.map(String.init).joined(separator: "x"))
+    Node: \(node)
+    Measured rules: \(rules)
+    Note: \(pin.note ?? "")
+    Scope: \(pin.scope)
+    Reproduce: \(pin.reproduce)
+    """
+}
+
+private func markdownPin(_ pin: PinRecord) -> String {
+    "- \(pin.pinId) \(pin.platform.rawValue) \(pin.screenId) \(pin.status.rawValue) \(pin.note ?? "")"
+}
+
+private func isoNow() -> String {
+    ISO8601DateFormatter().string(from: Date())
+}
+
+private enum PinStore {
+    static func fileURL() -> URL {
+        if let raw = ProcessInfo.processInfo.environment["FABER_PINS_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return URL(fileURLWithPath: raw)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".faber/pins.json")
+    }
+
+    static func load() throws -> [PinRecord] {
+        let url = fileURL()
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try JSONDecoder().decode([PinRecord].self, from: Data(contentsOf: url))
+    }
+
+    static func save(_ pins: [PinRecord]) throws {
+        let url = fileURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try CLIRunner.encodeJSONData(pins).write(to: url)
+    }
+
+    static func update(id: String, _ body: (PinRecord) throws -> PinRecord) throws -> PinRecord {
+        var pins = try load()
+        guard let index = pins.firstIndex(where: { $0.pinId == id }) else {
+            throw CLIError.usage("unknown pin \(id)")
+        }
+        let updated = try body(pins[index])
+        pins[index] = updated
+        try save(pins)
+        return updated
+    }
+}
+
+private struct DoctorReceipt: Codable {
+    var ok: Bool
+    var transport: String
+    var guidelines: String
+    var guidelinesOK: Bool
+    var controlSocket: String
+    var controlSocketOK: Bool
+    var nodeOK: Bool
+    var artifacts: String
+    var fixed: Bool
+}
+
+private struct TargetListReceipt: Codable {
+    var ok: Bool
+    var transport: String
+    var browserLaunches: Int
+    var targets: [TargetRow]
+}
+
+private struct TargetRow: Codable {
+    var id: String
+    var session: String
+    var url: String
+    var width: Int
+    var height: Int
+    var epoch: UInt64?
+    var snapshot: String?
+    var theme: String
+}
+
+private struct TargetRowReceipt: Codable {
+    var ok: Bool
+    var id: String
+    var session: String
+    var url: String
+    var width: Int
+    var height: Int
+    var epoch: UInt64?
+    var snapshot: String?
+    var theme: String
+}
+
+private struct SnapshotReceipt: Codable {
+    var ok: Bool
+    var target: String
+    var snapshot: String
+    var epoch: UInt64
+    var image: String
+    var settle: String
+    var routeObserved: String?
+}
+
+private struct InfraReceipt: Codable {
+    var ok: Bool
+    var error: String
+    var exitCode: Int
+}
+
+private struct AppCommandReceipt: Codable {
+    var ok: Bool
+    var op: String
+    var executed: Bool
+    var commands: [String]
+    var exitCode: Int
+    var detail: String
+}
+
+private struct MatrixReceipt: Codable {
+    var ok: Bool
+    var cells: [MatrixCellReceipt]
+    var count: Int
+}
+
+private struct HIGListReceipt: Codable {
+    var ok: Bool
+    var count: Int
+    var rules: [GuidelineRule]
+}
+
+private struct PinsReceipt: Codable {
+    var ok: Bool
+    var pins: [PinRecord]
+}
+
+private struct ExportReceipt: Codable {
+    var ok: Bool
+    var format: String
+    var text: String
+}
+
+private struct DaemonReceipt: Codable {
+    var ok: Bool
+    var socket: String
+    var mode: String
+    var detail: String
+}
