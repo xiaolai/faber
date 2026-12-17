@@ -12,6 +12,14 @@ struct RuntimeRegressionTests {
 
     private struct StubExecutor: RuntimeCommandExecutor {
         func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            if spec.executable == "adb" {
+                if spec.arguments == ["devices"] {
+                    return .init(exitCode: 0, stdoutString: "List of devices attached\nemulator-5554 device\nemulator-5556 device\n")
+                }
+                if spec.arguments.last == "print-state" { return .init(exitCode: 0, stdoutString: "2") }
+                if spec.arguments.last == "sys.boot_completed" { return .init(exitCode: 0, stdoutString: "1") }
+                if spec.arguments.last == "name" { return .init(exitCode: 0, stdoutString: "Fold\nOK\n") }
+            }
             if spec.executable == "adb", spec.arguments.contains("screencap") {
                 return RuntimeCommandOutput(exitCode: 0, stdout: Data([137, 80, 78, 71, 13, 10, 26, 10]))
             }

@@ -858,6 +858,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             bundleId: effectiveBundleId,
             allowHostWindow: options.allowHostWindow
         )
+        // Keep the owned process available for rollback until registration commits.
+        let startup = MobileGuestStartup()
         do {
             // Detect a damaged registry before asking an adapter to launch a guest.
             // Re-read under the exclusive lock when inserting, since peers may start meanwhile.
@@ -872,11 +874,17 @@ public final class LiveSessionManager: @unchecked Sendable {
                     throw LiveRuntimeError.invalidInput("A matching managed Windows VM is required. Run faber vm setup windows.")
                 }
             }
-            let started = try adapter.start(options: effectiveOptions)
+            let started: LiveSession
+            if let mobile = adapter as? any MobileStartupAdapter {
+                started = try mobile.start(options: effectiveOptions, startup: startup)
+            } else {
+                started = try adapter.start(options: effectiveOptions)
+            }
             guard started.platform == platform, normalizedOptional(started.sessionId) != nil else {
                 throw LiveRuntimeError.invalidInput("Adapter returned an invalid session identity.")
             }
             var metadata = started.metadata
+            if let effectiveBundleId { metadata["bundleId"] = effectiveBundleId }
             if let owner {
                 let guest = try owner.windowsGuest(forwardedHost: started.host)
                 guard guest.name == (resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)) else {
@@ -918,6 +926,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             }
             return session
         } catch {
+            let error = startup.rollback(error)
             if source != "studio" {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(

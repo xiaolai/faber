@@ -64,16 +64,17 @@ public struct TargetProvisionReceipt: Codable, Equatable, Sendable {
     }
 }
 
-/// Zero-friction `faber target provision|import` for Web, Linux, macOS, and Windows 11 ARM64.
+/// Zero-friction `faber target provision|import` for managed targets.
 ///
 /// Windows acquisition order is local golden, Downloads, LAN `runners.json`, then the official
-/// Microsoft catalog. Untrusted hosts are rejected. HarmonyOS import is reserved for Wave 3.
+/// Microsoft catalog. Untrusted hosts are rejected.
 public struct TargetProvisioner: Sendable {
     public static let baselineHeadroomBytes: Int64 = 16 * 1_024 * 1_024 * 1_024
     public static let heavyCloneBytes: Int64 = 10 * 1_024 * 1_024 * 1_024
     public static let wave2Platforms: Set<String> = ["web", "linux", "macos", "windows"]
-    public static let laterWavePlatforms: Set<String> = ["ios", "android", "harmony"]
+    public static let mobilePlatforms: Set<String> = ["ios", "android", "harmony"]
 
+    public var mobile = MobileProvisionOptions()
     public var executor: any RuntimeCommandExecutor
     public var vmRoot: URL
     public var sourceRoot: URL?
@@ -96,12 +97,13 @@ public struct TargetProvisioner: Sendable {
         windowsISOResolver: WindowsISOResolver = WindowsISOResolver()
     ) {
         self.executor = executor
-        self.vmRoot = (vmRoot ?? LocalVMManager.defaultVMRootDirectory).standardizedFileURL
+        let selectedRoot = (vmRoot ?? LocalVMManager.defaultVMRootDirectory).standardizedFileURL
+        self.vmRoot = selectedRoot
         self.sourceRoot = sourceRoot ?? Self.discoverSourceRoot()
         self.downloadsDirectory = (downloadsDirectory ?? Self.defaultDownloadsDirectory).standardizedFileURL
         self.runnersConfigURL = runnersConfigURL ?? RunnerProfileRegistry.defaultConfigURL
         self.availableBytes = availableBytes ?? {
-            Self.liveAvailableBytes(at: LocalVMManager.defaultVMRootDirectory.deletingLastPathComponent())
+            Int64(clamping: ResourceGovernor.availableCapacity(at: selectedRoot) ?? 0)
         }
         self.clock = clock ?? {
             ISO8601DateFormatter().string(from: Date())
@@ -166,24 +168,19 @@ public struct TargetProvisioner: Sendable {
                 steps: [], remediation: "Invalid --name '\(name)'.", exitCode: 2
             )
         }
-        if Self.laterWavePlatforms.contains(platform) {
-            return make(
-                status: "incompatible", platform: platform, name: resolvedName, channel: channel, source: "none",
-                steps: [],
-                remediation: "\(platform) provisioning is Wave 3. Wave 2 provisions web, linux, macos, and windows.",
-                exitCode: 5
-            )
-        }
-        guard Self.wave2Platforms.contains(platform) else {
+        guard Self.wave2Platforms.contains(platform) || Self.mobilePlatforms.contains(platform) else {
             return make(
                 status: "usage", platform: platform, name: resolvedName, channel: channel, source: "none",
                 steps: [],
-                remediation: "Usage: faber target provision web|linux|macos|windows",
+                remediation: "Usage: faber target provision web|linux|macos|windows|ios|android|harmony",
                 exitCode: 2
             )
         }
         if let blocked = headroomReceipt(platform: platform, name: resolvedName, channel: channel, activeHeavyClones: activeHeavyClones) {
             return blocked
+        }
+        if Self.mobilePlatforms.contains(platform), let target = LivePlatform(rawValue: platform) {
+            return MobileProvisioning(self, target, resolvedName, channel, execute: execute, fromLAN: fromLan).run()
         }
         switch platform {
         case "web":
@@ -205,19 +202,21 @@ public struct TargetProvisioner: Sendable {
         activeHeavyClones: Int = 0
     ) -> TargetProvisionReceipt {
         let platform = rawPlatform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let resolvedName = (try? name.map(RuntimeInputSanitizer.validateDeviceIdentifier)) ?? "faber-windows"
-        if platform == "harmony" {
-            return make(
-                status: "incompatible", platform: platform, name: resolvedName, channel: "stable", source: "import",
-                steps: [],
-                remediation: "HarmonyOS NEXT import is Wave 3 (local scan, DevEco portal, and FSEvents). No portal was opened.",
-                exitCode: 5
-            )
+        let resolvedName = (try? name.map(RuntimeInputSanitizer.validateDeviceIdentifier)) ?? defaultName(platform)
+        if let name, (try? RuntimeInputSanitizer.validateDeviceIdentifier(name)) == nil {
+            return make(status: "usage", platform: platform, name: name, channel: "stable", source: "import",
+                        steps: [], remediation: "Invalid --name.", exitCode: 2)
+        }
+        if Self.mobilePlatforms.contains(platform), let target = LivePlatform(rawValue: platform) {
+            if let blocked = headroomReceipt(platform: platform, name: resolvedName, channel: "stable", activeHeavyClones: activeHeavyClones) {
+                return blocked
+            }
+            return MobileProvisioning(self, target, resolvedName, "stable", execute: execute, path: path).run()
         }
         guard platform == "windows" else {
             return make(
                 status: "usage", platform: platform, name: resolvedName, channel: "stable", source: "import",
-                steps: [], remediation: "Usage: faber target import windows|harmony <path>", exitCode: 2
+                steps: [], remediation: "Usage: faber target import windows|ios|android|harmony <path>", exitCode: 2
             )
         }
         if let blocked = headroomReceipt(platform: "windows", name: resolvedName, channel: "stable", activeHeavyClones: activeHeavyClones) {
@@ -839,7 +838,7 @@ public struct TargetProvisioner: Sendable {
         switch platform {
         case "linux": return LinuxLiveAdapter.defaultInstanceName
         case "macos": return MacOSLiveAdapter.defaultVMName
-        case "windows": return "faber-windows"
+        case "windows", "ios", "android", "harmony": return "faber-\(platform)"
         default: return "playwright"
         }
     }

@@ -16,12 +16,20 @@ public struct LogRingBuffer: Sendable {
     public var count: Int { lines.count }
     public var newestSeq: UInt64 { nextSeq }
 
+    /// A transport overflow precedes its retained tail. Keep the ring contiguous
+    /// so the next page accounts for both the skipped lines and the old prefix.
+    mutating func recordDropped(_ count: UInt64) {
+        guard count > 0 else { return }
+        lines.removeAll(keepingCapacity: true)
+        nextSeq += count
+    }
+
     public mutating func append(level: String, message: String) {
         nextSeq += 1
         if lines.count >= capacity {
             lines.removeFirst()
         }
-        lines.append(InspectLogs.Line(seq: nextSeq, level: level, message: redactor.redact(message)))
+        lines.append(InspectLogs.Line(seq: nextSeq, level: redactor.logField(level, maxBytes: 64), message: redactor.logField(message)))
     }
 
     /// Lines with `seq` in `(after, next]`. Evicted sequence numbers are `lost`.
@@ -31,7 +39,7 @@ public struct LogRingBuffer: Sendable {
         let page = Array(eligible.prefix(capped))
         let next = page.last?.seq ?? after
         let oldest = lines.first?.seq ?? (nextSeq == 0 ? 1 : nextSeq + 1)
-        let lost: UInt64 = after + 1 < oldest ? oldest - (after + 1) : 0
+        let lost: UInt64 = after < oldest ? oldest - after - 1 : 0
         return try InspectLogs(after: after, next: next, lost: lost, lines: page)
     }
 }

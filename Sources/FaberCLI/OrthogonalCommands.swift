@@ -63,14 +63,15 @@ struct HIGAuditCommand: Equatable, Sendable {
 
 enum TargetVerb: Equatable, Sendable {
     case list(json: Bool)
-    case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil, device: String? = nil, json: Bool)
+    case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil,
+            device: String? = nil, posture: String? = nil, bundleId: String? = nil, json: Bool)
     case down(id: String, json: Bool)
     case set(id: String, theme: String?, route: String? = nil, posture: String? = nil, json: Bool)
     case snapshot(id: String, json: Bool)
     case lifecycle(op: String, id: String, json: Bool)
     case activity(id: String, background: Bool, priority: Int, json: Bool)
     case provision(platform: String, name: String?, channel: String, fromLan: String?, dryRun: Bool, json: Bool)
-    case importImage(platform: String, path: String, name: String?, json: Bool)
+    case importImage(platform: String, path: String, name: String?, sha256: String? = nil, dryRun: Bool = false, json: Bool)
 }
 
 enum AppVerb: Equatable, Sendable {
@@ -129,19 +130,25 @@ enum OrthogonalHelp {
               faber target list [--json]
               faber target up --id <target> --url <url> [--width <px>] [--height <px>] [--platform web] [--json]
               faber target up --id <target> --platform macos|linux|windows [--device <vm>] [--json]
+              faber target up --id <target> --platform ios|android|harmony [--device <id>] [--bundle-id <app>] [--posture phone|tablet|folded|half-open|unfolded] [--manifest <faber.yaml>] [--json]
               faber target down --id <target> [--json]
-              faber target set --id <target> [--theme light|dark] [--json]
+              faber target set --id <target> [--theme light|dark] [--route <id>] [--posture <state>] [--json]
               faber target snapshot --id <target> [--json]
               faber target restore|suspend|resume --id <target> [--json]
-              faber target provision <web|linux|macos|windows> [--name <id>] [--channel stable] [--from-lan <host>] [--dry-run] [--json]
-              faber target import <windows|harmony> <path> [--name <id>] [--json]
+              faber target provision <web|linux|macos|windows|ios|android|harmony> [--name <id>] [--channel stable] [--from-lan <host>] [--dry-run] [--json]
+              faber target import <windows|ios|android|harmony> <path> [--name <id>] [--sha256 <digest>] [--dry-run] [--json]
 
               faber target set --id <target> --background|--foreground [--priority <integer>] [--json]
 
             Web targets share one browser and isolated contexts.
+            Native targets use faberd. For Android, use avd:<name> or emulator-<port>.
+            Android and HarmonyOS foldables support folded, half-open, and unfolded.
             VM checkpoints require a daemon session. Only idle background guests can be evicted.
             Lower priority numbers are evicted first under critical memory pressure.
-            provision installs pinned Playwright, a Lima Sway guest, a Tart macOS guest, or a Windows 11 ARM64 image.
+            Mobile provisioning uses the pinned Simulator, ARM64 AVD or HarmonyOS NEXT emulator.
+            Import accepts iOS runtime DMGs, Android image ZIPs/directories and signed DevEco packages.
+            Omit the path for HarmonyOS to resume a local scan. Supply a published SHA-256 for image ZIPs.
+            A mobile runtime is registered only after a successful disposable canary.
             Windows acquisition uses the local golden cache, Downloads, runners.json, then the official Microsoft catalog.
             """
         case "app":
@@ -164,6 +171,7 @@ enum OrthogonalHelp {
             return """
             Usage: faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--element <name>] [--norm x,y] [--xy x,y] [--end x,y] [--delta x,y] [--text <s>] [--key <name>] [--duration-ms <n>] [--snapshot <pN>] [--epoch <n>] [--action-id <id>] [--expect-route <r>] [--then-inspect] [--timeout-ms <n>] [--json]
 
+            --ref uses the current unexpired snapshot or the explicit --snapshot. Run inspect before using a ref.
             A stale ref exits 1 with STALE_REF and retry inspect. A lost reply exits 1 with OUTCOME_UNKNOWN and retry never.
             """
         case "matrix":
@@ -242,15 +250,30 @@ enum OrthogonalCommands {
                 }
             )
             return emit(receipt, exit: 0, json: json, plain: "\(receipt.targets.count) target(s), launches=\(launches)")
-        case .up(let id, let url, let width, let height, let platform, let manifestPath, let device, let json):
+        case .up(let id, let url, let width, let height, let platform, let manifestPath, let device, let posture, let bundleId, let json):
+            #if !FABER_APP_STORE
+            // Provisioning records and the LaunchAgent share the standard
+            // store. A custom socket must never start an unrelated daemon.
+            let env = ProcessInfo.processInfo.environment
+            if TargetProvisioner.mobilePlatforms.contains(platform),
+               env["FABER_CONTROL_MODE"] != "local", env["FABER_VM_ROOT"] == nil,
+               ControlRouter.socketPath() == DaemonPaths.standard.controlURL.path,
+               FileManager.default.fileExists(atPath: MobileTargetInstallation.defaultRoot
+                .appending(path: "\(platform)/installation.json").path) {
+                do { try FaberDaemonClient().ensureDaemonRunning() }
+                catch { throw CLIError.infra("Cannot reach faberd. Install the matching direct build and retry.") }
+            }
+            #endif
             if ControlRouter.mode() == "daemon" {
                 var params: [String: Any] = [
                     "targetId": id,
                     "platform": platform,
-                    "baseURL": url,
                     "viewport": [width, height],
                 ]
+                if platform == "web" { params["baseURL"] = url }
                 if let device { params["device"] = device }
+                if let posture { params["posture"] = posture }
+                if let bundleId { params["bundleId"] = bundleId }
                 if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
                     params["manifestPath"] = resolvedManifest
                 }
@@ -276,7 +299,7 @@ enum OrthogonalCommands {
                 if let theme, !theme.isEmpty { params["theme"] = theme }
                 if let route, !route.isEmpty { params["routeId"] = route }
                 if let posture, !posture.isEmpty { params["posture"] = posture }
-                if let forwarded = try forward(method: "target.set", params: params) { return forwarded }
+                if let forwarded = try forward(method: "target.set", params: params, timeoutMs: 90_000) { return forwarded }
             }
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.set(targetId: id, theme: theme) }
@@ -293,7 +316,7 @@ enum OrthogonalCommands {
                     "som": false,
                     "timeoutMs": 10_000,
                 ]
-                if let forwarded = try forward(method: "inspect", params: params) { return forwarded }
+                if let forwarded = try forward(method: "inspect", params: params, timeoutMs: 90_000) { return forwarded }
             }
             let plane = try SharedWebControl.plane()
             let observation = try SyncBridge.wait { try await plane.inspect(targetId: id, som: false, depth: nil, logs: nil, timeoutMs: 5_000) }
@@ -315,14 +338,36 @@ enum OrthogonalCommands {
                 params: ["session": session.session, "background": background, "priority": priority])
             return CLIOutput(stdout: String(decoding: result.data, as: UTF8.self) + "\n", stderr: "", exitCode: result.exitCode)
         case .provision(let platform, let name, let channel, let fromLan, let dryRun, let json):
-            let receipt = TargetProvisioner().provision(
+            let receipt = provisioner(platform).provision(
                 platform: platform, name: name, channel: channel, fromLan: fromLan, execute: !dryRun
             )
             return emit(receipt, exit: Int32(receipt.exitCode), json: json, plain: provisionPlain(receipt))
-        case .importImage(let platform, let path, let name, let json):
-            let receipt = TargetProvisioner().importImage(platform: platform, path: path, name: name, execute: true)
+        case .importImage(let platform, let path, let name, let sha256, let dryRun, let json):
+            var selected = provisioner(platform)
+            selected.mobile.expectedSHA256 = sha256
+            let receipt = selected.importImage(platform: platform, path: path, name: name, execute: !dryRun)
             return emit(receipt, exit: Int32(receipt.exitCode), json: json, plain: provisionPlain(receipt))
         }
+    }
+
+    private static func provisioner(_ platform: String) -> TargetProvisioner {
+        let mobile = TargetProvisioner.mobilePlatforms.contains(platform.lowercased())
+        var result = TargetProvisioner(vmRoot: mobile ? MobileTargetInstallation.defaultRoot : nil)
+        #if !FABER_APP_STORE
+        let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
+            $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
+        } ?? .standard
+        result.mobile.verify = { candidate in
+            guard let platform = FaberPlatform(rawValue: candidate.platform.rawValue) else {
+                return (5, nil, "Unsupported mobile platform.")
+            }
+            let report = try RuntimeDoctor(paths: paths, mobileCandidate: candidate)
+                .run(platform: platform, deep: true)
+            return (Int(report.exitCode), report.platforms.first?.fingerprint, report.remediation.first)
+        }
+        result.mobile.progress = { message in FileHandle.standardError.write(Data((message + "\n").utf8)) }
+        #endif
+        return result
     }
 
     private static func provisionPlain(_ receipt: TargetProvisionReceipt) -> String {
@@ -407,18 +452,18 @@ enum OrthogonalCommands {
                 "som": command.som,
                 "timeoutMs": 10_000,
             ]
-            if let depth = command.depth { params["depth"] = Int(depth) }
+            if let depth = command.depth { params["depth"] = depth }
             if command.logs {
                 var cursor: [String: Any] = ["limit": command.limit]
                 if let after = command.after { cursor["after"] = after }
                 params["logs"] = cursor
             }
-            if let forwarded = try forward(method: "inspect", params: params) { return forwarded }
+            if let forwarded = try forward(method: "inspect", params: params, timeoutMs: 90_000) { return forwarded }
         }
         let cursor: InspectRequest.LogCursor? = command.logs ? InspectRequest.LogCursor(after: command.after, limit: command.limit) : nil
         let plane = try SharedWebControl.plane()
         let observation = try SyncBridge.wait {
-            try await plane.inspect(targetId: command.target, som: command.som, depth: command.depth, logs: cursor, timeoutMs: 5_000)
+            try await plane.inspect(targetId: command.target, som: command.som, depth: command.depth, logs: cursor, timeoutMs: 5_000, interactive: command.interactive)
         }
         return emit(observation, exit: 0, json: command.json, plain: "\(observation.snapshot) refs=\(observation.nodes.count) settle=\(observation.settle.rawValue)")
     }
@@ -432,10 +477,16 @@ enum OrthogonalCommands {
             let snapshot: String
             if let explicit = command.snapshot {
                 snapshot = explicit
+            } else if let latest = resolved.snapshot, !latest.isEmpty, epoch == resolved.epoch {
+                snapshot = latest
+            } else if action.ref != nil || epoch != resolved.epoch {
+                // A fresh inspection can assign the same ordinal to a different
+                // element. Only the caller can authorize rebinding that ref.
+                throw AgentFailure(code: .staleRef, message: "Inspect the target again before acting.", actionId: actionId)
             } else {
                 let obsData = try ControlRouter.callResult(
                     method: "inspect",
-                    params: ["session": resolved.session, "epoch": epoch, "timeoutMs": command.timeoutMs]
+                    params: ["session": resolved.session, "epoch": epoch, "timeoutMs": command.timeoutMs], timeoutMs: 90_000
                 )
                 guard obsData.exitCode == 0,
                       let decoded = try? JSONDecoder().decode(InspectObservation.self, from: obsData.data) else {
@@ -458,7 +509,7 @@ enum OrthogonalCommands {
             guard let params = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
                 throw CLIError.runtime("Unable to encode ActRequest.")
             }
-            if let forwarded = try forward(method: "act", params: params) { return forwarded }
+            if let forwarded = try forward(method: "act", params: params, timeoutMs: Int(min(600_000, command.timeoutMs)) + 30_000) { return forwarded }
         }
         let plane = try SharedWebControl.plane()
         let request = try SyncBridge.wait {
@@ -736,6 +787,7 @@ extension CLIParser {
         var background: Bool?
         var priority: Int?
         var device: String?
+        var bundleId: String?
         var id: String?
         var url: String?
         var width: Int?
@@ -757,6 +809,12 @@ extension CLIParser {
             switch flag {
             case "--device" where verb == "up":
                 device = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--bundle-id" where verb == "up":
+                let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                guard let value = try? RuntimeInputSanitizer.validateBundleIdentifier(raw) else {
+                    throw CLIError.usage("Expected an application identifier for --bundle-id.")
+                }
+                bundleId = value
             case "--background", "--foreground":
                 guard background == nil, inline == nil else { throw CLIError.usage("Choose one activity state.") }
                 background = flag == "--background"
@@ -775,7 +833,9 @@ extension CLIParser {
             case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--theme": theme = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--route": route = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
-            case "--posture": posture = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--posture" where verb == "up" || verb == "set":
+                let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                posture = try parsePosture(raw).rawValue
             case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             default: throw CLIError.usage("Unknown option '\(flag)' for 'target'.")
             }
@@ -801,17 +861,22 @@ extension CLIParser {
                 if resolvedWidth == nil, target.viewport?.count == 2 { resolvedWidth = target.viewport?[0] }
                 if resolvedHeight == nil, target.viewport?.count == 2 { resolvedHeight = target.viewport?[1] }
                 resolvedPlatform = target.platform.rawValue
+                posture = posture ?? target.posture?.rawValue
             }
             if resolvedPlatform != "web" { _ = try faberPlatform(resolvedPlatform); resolvedURL = resolvedURL ?? "" }
+            if resolvedPlatform == "web", bundleId != nil { throw CLIError.usage("--bundle-id requires a native platform.") }
+            let defaultSize = posture.flatMap(DevicePosture.init(rawValue:))?.defaultViewport ?? DevicePosture.desktop.defaultViewport
             guard let finalURL = resolvedURL else { throw CLIError.usage("target up requires --id and --url") }
             return .target(.up(
                 id: id,
                 url: finalURL,
-                width: resolvedWidth ?? 1440,
-                height: resolvedHeight ?? 900,
+                width: resolvedWidth ?? defaultSize.width,
+                height: resolvedHeight ?? defaultSize.height,
                 platform: resolvedPlatform,
                 manifest: manifestPath,
                 device: device,
+                posture: posture,
+                bundleId: bundleId,
                 json: json
             ))
         case "down":
@@ -833,7 +898,7 @@ extension CLIParser {
 
     static func parseTargetProvision(_ args: [String]) throws -> CLICommand {
         guard let platform = args.first, !platform.hasPrefix("-") else {
-            throw CLIError.usage("Usage: faber target provision <web|linux|macos|windows> [--name <id>] [--channel stable] [--from-lan <host>] [--dry-run] [--json]")
+            throw CLIError.usage("Usage: faber target provision <web|linux|macos|windows|ios|android|harmony> [--name <id>] [--channel stable] [--from-lan <host>] [--dry-run] [--json]")
         }
         var name: String?
         var channel = "stable"
@@ -860,30 +925,32 @@ extension CLIParser {
     }
 
     static func parseTargetImport(_ args: [String]) throws -> CLICommand {
-        guard args.count >= 2, !args[0].hasPrefix("-"), !args[1].hasPrefix("-") else {
-            throw CLIError.usage("Usage: faber target import <windows|harmony> <path> [--name <id>] [--json]")
+        guard let platform = args.first, ["windows", "ios", "android", "harmony"].contains(platform) else {
+            throw CLIError.usage("Usage: faber target import <windows|ios|android|harmony> <path> [--name <id>] [--sha256 <digest>] [--dry-run] [--json]")
         }
-        let platform = args[0]
-        let path = args[1]
-        guard platform == "windows" || platform == "harmony" else {
-            throw CLIError.usage("target import supports windows or harmony.")
-        }
+        let path = args.count > 1 && !args[1].hasPrefix("-") ? args[1] : ""
+        guard !path.isEmpty || platform == "harmony" else { throw CLIError.usage("Specify the runtime image path.") }
         var name: String?
+        var sha256: String?
+        var dryRun = false
         var json = false
-        var i = 2
+        var i = path.isEmpty ? 1 : 2
         while i < args.count {
             let arg = args[i]
+            if arg == "--dry-run" { dryRun = true; i += 1; continue }
             if arg == "--json" { json = true; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "target") }
             guard let (flag, inline) = splitFlag(arg) else {
                 throw CLIError.usage("Unexpected argument '\(arg)' for 'target import'.")
             }
             switch flag {
+            case "--sha256" where platform != "windows":
+                sha256 = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--name": name = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             default: throw CLIError.usage("Unknown option '\(flag)' for 'target import'.")
             }
         }
-        return .target(.importImage(platform: platform, path: path, name: name, json: json))
+        return .target(.importImage(platform: platform, path: path, name: name, sha256: sha256, dryRun: dryRun, json: json))
     }
 
     static func parseApp(_ args: [String]) throws -> CLICommand {
@@ -1259,6 +1326,7 @@ private struct DaemonSessionInfo: Decodable {
     let targetId: String
     let platform: String
     let epoch: UInt64
+    let snapshot: String?
 }
 
 private func listDaemonSessions() throws -> [DaemonSessionInfo] {

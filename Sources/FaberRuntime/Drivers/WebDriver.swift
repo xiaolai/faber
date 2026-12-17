@@ -1,3 +1,4 @@
+import CryptoKit
 import FaberProtocol
 import Foundation
 import ImageIO
@@ -11,7 +12,7 @@ public actor WebDriver: SurfaceDriver {
     private let now: @Sendable () -> Date
     private let renderer = SetOfMarkRenderer()
     private var sessions: [String: Session] = [:]
-    private var ledger: [String: Stored] = [:]
+    private var ledger: [String: (fingerprint: SHA256.Digest, result: Stored)] = [:]
     private var snapshotSerial = 0
     public private(set) var lastPills: [SetOfMarkRenderer.Pill] = []
 
@@ -43,7 +44,8 @@ public actor WebDriver: SurfaceDriver {
     }
 
     public func syncEpoch(_ epoch: UInt64, for session: String) {
-        if var state = sessions[session] {
+        if var state = sessions[session], state.epoch != epoch {
+            state.latest = nil
             state.epoch = epoch
             sessions[session] = state
         }
@@ -61,24 +63,35 @@ public actor WebDriver: SurfaceDriver {
     public func dispatches() async -> Int { await transport.dispatches() }
 
     public func inspect(_ request: InspectRequest) async throws -> InspectObservation {
-        guard var session = sessions[request.session] else {
+        guard let current = sessions[request.session] else {
             throw AgentFailure(code: .staleRef, message: "unknown session \(request.session)")
         }
-        guard request.epoch == session.epoch else {
-            throw AgentFailure(code: .staleRef, message: "epoch \(request.epoch) does not match \(session.epoch)")
+        guard request.epoch == current.epoch else {
+            throw AgentFailure(code: .staleRef, message: "epoch \(request.epoch) does not match \(current.epoch)")
         }
         let page = try await transport.snapshot(session: request.session)
-        append(page.console, to: &session)
-        let nodes = try AXNormalizer.normalize(page.nodes, depth: request.depth)
-        let px = pixelSize(of: page.png) ?? [1, 1]
-        let scale = page.devicePixelRatio == 0 ? 1 : page.devicePixelRatio
+        guard var session = sessions[request.session], session.epoch == request.epoch else {
+            throw AgentFailure(code: .staleRef, message: "Web session changed during inspection.")
+        }
+        append(page, to: &session)
+        // The transport drains console lines on every read, even if a later
+        // screenshot or artifact write fails.
+        sessions[request.session] = session
+        let scale = page.devicePixelRatio
+        guard scale.isFinite, scale > 0, let px = pixelSize(of: page.png) else {
+            throw AgentContractError.invalid("Invalid web frame or display scale")
+        }
+        // Assign refs before filtering. The live probe always walks the full tree.
+        let tree = try AXNormalizer.normalize(page.nodes)
+        let nodes = AXNormalizer.filtered(tree, for: request)
         let toPx = [scale, 0, 0, scale, 0, 0]
         let directory = artifacts.appendingPathComponent(request.session, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let cleanURL = directory.appendingPathComponent("clean-\(snapshotSerial + 1).png")
         try page.png.write(to: cleanURL)
         var somImage: InspectImage?
-        if request.som == true {
+        if request.som == true { lastPills = [] }
+        if request.som == true && !nodes.isEmpty {
             let rendered = try renderer.render(cleanPNG: page.png, nodes: nodes, toPx: toPx)
             lastPills = rendered.pills
             let somURL = directory.appendingPathComponent("som-\(snapshotSerial + 1).png")
@@ -88,17 +101,15 @@ public actor WebDriver: SurfaceDriver {
         snapshotSerial += 1
         let snapshot = "p\(snapshotSerial)"
         let revision = (session.latest?.revision ?? 0) + 1
-        var bounds: [String: AgentRect] = [:]
-        for node in nodes {
-            if let ref = node.ref { bounds[ref] = node.bounds }
-        }
         let binding = Binding(
             epoch: session.epoch,
             snapshot: snapshot,
             expiresAt: now().addingTimeInterval(30),
-            bounds: bounds,
-            revision: revision,
-            depth: request.depth
+            nodes: nodes,
+            identities: AXIdentityIndex(tree),
+            px: px,
+            scale: scale,
+            revision: revision
         )
         session.latest = binding
         let logs = try logPage(request.logs, session: session)
@@ -122,73 +133,90 @@ public actor WebDriver: SurfaceDriver {
             nodes: nodes,
             consistency: .instrumented,
             settle: settle,
-            viewport: try? AgentRect(x: 0, y: 0, width: Double(px[0]) / scale, height: Double(px[1]) / scale),
+            viewport: try AgentRect(x: 0, y: 0, width: Double(px[0]) / scale, height: Double(px[1]) / scale),
             logs: logs
         )
     }
 
     public func act(_ request: ActRequest) async throws -> ActReceipt {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let fingerprint = SHA256.hash(data: try encoder.encode(request))
         if let stored = ledger[request.actionId] {
-            switch stored {
+            // Match the daemon ledger without retaining request text. Never
+            // return another session's observation for a reused action ID.
+            guard fingerprint == stored.fingerprint else {
+                throw AgentFailure(code: .outcomeUnknown, message: "Action ID already used for another request.",
+                                   actionId: request.actionId)
+            }
+            switch stored.result {
             case .receipt(let receipt): return receipt
             case .failure(let failure): throw failure
             }
         }
-        guard var session = sessions[request.session] else {
-            let failure = AgentFailure(code: .staleRef, message: "unknown session \(request.session)", actionId: request.actionId)
-            ledger[request.actionId] = .failure(failure)
-            throw failure
+        func stale() -> AgentFailure {
+            let failure = AgentFailure(code: .staleRef, message: "Web session, viewport or element changed. Inspect again.",
+                                       actionId: request.actionId)
+            ledger[request.actionId] = (fingerprint, .failure(failure))
+            return failure
         }
-        guard let binding = session.latest, binding.snapshot == request.snapshot, binding.epoch == request.epoch else {
-            let failure = AgentFailure(code: .staleRef, message: "snapshot \(request.snapshot) is not current", actionId: request.actionId)
-            ledger[request.actionId] = .failure(failure)
-            throw failure
+        guard let current = sessions[request.session], current.epoch == request.epoch,
+              let binding = current.latest, binding.snapshot == request.snapshot,
+              binding.epoch == request.epoch, now() < binding.expiresAt else { throw stale() }
+
+        // Reserve the ID before suspending. A lost reply or failed follow-up
+        // inspection must never cause a second dispatch.
+        let unknown = AgentFailure(code: .outcomeUnknown, message: "Web input or follow-up capture was not acknowledged.",
+                                   actionId: request.actionId)
+        ledger[request.actionId] = (fingerprint, .failure(unknown))
+        guard let probe = try? await transport.snapshot(session: request.session),
+              var session = sessions[request.session], session.epoch == request.epoch else { throw stale() }
+        append(probe, to: &session)
+        sessions[request.session] = session
+        guard session.latest?.snapshot == binding.snapshot, now() < binding.expiresAt,
+              pixelSize(of: probe.png) == binding.px, probe.devicePixelRatio == binding.scale else { throw stale() }
+        let action = request.action
+        let w = Double(binding.px[0]) / binding.scale, h = Double(binding.px[1]) / binding.scale
+        func inside(_ p: [Double]) -> Bool { (0..<w).contains(p[0]) && (0..<h).contains(p[1]) }
+        var point = action.xy ?? action.norm.map {
+            [min($0[0] * w, w - 1 / binding.scale), min($0[1] * h, h - 1 / binding.scale)]
         }
-        if now() >= binding.expiresAt {
-            let failure = AgentFailure(code: .staleRef, message: "snapshot \(request.snapshot) expired", actionId: request.actionId)
-            ledger[request.actionId] = .failure(failure)
-            throw failure
-        }
-        let probe = try await transport.snapshot(session: request.session)
-        append(probe.console, to: &session)
-        var resolvedAction = request.action
-        if let ref = request.action.ref {
-            guard let stored = binding.bounds[ref], let live = bounds(of: ref, in: probe.nodes, depth: binding.depth) else {
-                let failure = AgentFailure(code: .staleRef, message: "ref \(ref) is gone", actionId: request.actionId)
-                ledger[request.actionId] = .failure(failure)
-                sessions[request.session] = session
-                throw failure
+        if let selector = action.ref ?? action.target {
+            let candidates = binding.nodes.filter {
+                action.ref != nil ? $0.ref == selector : $0.nativeId == selector || $0.name == selector
             }
-            if drifted(stored, live) {
-                let failure = AgentFailure(code: .staleRef, message: "ref \(ref) moved more than 2 logical units", actionId: request.actionId)
-                ledger[request.actionId] = .failure(failure)
-                sessions[request.session] = session
-                throw failure
-            }
-            if request.action.op == .tap {
-                resolvedAction = try ActRequest.Action(op: .tap, xy: [live.x + live.width / 2.0, live.y + live.height / 2.0])
-            }
-        } else if request.action.op == .tap, let norm = request.action.norm, let px = pixelSize(of: probe.png) {
-            let scale = probe.devicePixelRatio == 0 ? 1 : probe.devicePixelRatio
-            let vw = Double(px[0]) / scale
-            let vh = Double(px[1]) / scale
-            resolvedAction = try ActRequest.Action(op: .tap, xy: [norm[0] * vw, norm[1] * vh])
+            guard candidates.count == 1, let old = candidates.first, old.interactive, old.enabled, old.visible != false,
+                  let tree = try? AXNormalizer.normalize(probe.nodes),
+                  let live = tree.first(where: { $0.ref == old.ref }),
+                  binding.identities.matchesPath(to: live, in: AXIdentityIndex(tree)),
+                  live.interactive, live.enabled, live.visible != false,
+                  !drifted(old.bounds, live.bounds) else { throw stale() }
+            let hit = live.hit ?? live.bounds
+            guard hit.width > 0, hit.height > 0, !drifted(old.hit ?? old.bounds, hit) else { throw stale() }
+            let center = [hit.x + hit.width / 2, hit.y + hit.height / 2]
+            guard inside(center) else { throw stale() }
+            point = center
         }
+        if point.map(inside) == false || action.endXY.map(inside) == false ||
+            (action.durationMs ?? 0) > min(request.timeoutMs, 30_000) {
+            let rejected = try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
+                actionId: request.actionId, dispatch: .rejected, effect: .unverified, settle: .timeout)
+            ledger[request.actionId] = (fingerprint, .receipt(rejected))
+            return rejected
+        }
+        if action.op == .scroll && point == nil { point = [w / 2, h / 2] }
+        let resolvedAction = try ActRequest.Action(op: action.op, xy: point, endXY: action.endXY, delta: action.delta,
+                                                  text: action.text, key: action.key, durationMs: action.durationMs)
         let page: WebPageSnapshot
         do {
             page = try await transport.perform(session: request.session, action: resolvedAction)
-        } catch let fault as WebTransportFault {
-            let message: String
-            switch fault {
-            case .outcomeUnknown(let detail): message = detail
-            case .unavailable(let detail): message = detail
-            }
-            let failure = AgentFailure(code: .outcomeUnknown, message: message, actionId: request.actionId)
-            ledger[request.actionId] = .failure(failure)
-            sessions[request.session] = session
-            throw failure
-        }
-        append(page.console, to: &session)
+        } catch let failure as AgentFailure where failure.code == .staleRef {
+            throw stale()
+        } catch { throw unknown }
+        guard let latest = sessions[request.session], latest.epoch == request.epoch else { throw unknown }
+        session = latest
+        append(page, to: &session)
+        sessions[request.session] = session
         let observed = route(from: page.href)
         let effect: ActReceipt.Effect
         if let expected = request.expect?.route {
@@ -205,14 +233,11 @@ public actor WebDriver: SurfaceDriver {
         let settle: ActReceipt.Settle = page.quietFrames >= 2 ? .stable : .timeout
         var observation: InspectObservation?
         if request.thenInspect == true {
-            sessions[request.session] = session
-            observation = try await inspect(try InspectRequest(
-                session: request.session,
-                epoch: session.epoch,
-                som: false,
-                timeoutMs: request.timeoutMs
-            ))
-            session = sessions[request.session] ?? session
+            do {
+                observation = try await inspect(try InspectRequest(
+                    session: request.session, epoch: session.epoch, som: false, timeoutMs: request.timeoutMs
+                ))
+            } catch { throw unknown }
         }
         let receipt = try ActReceipt(
             session: request.session,
@@ -225,13 +250,13 @@ public actor WebDriver: SurfaceDriver {
             routeObserved: observed,
             observation: observation
         )
-        ledger[request.actionId] = .receipt(receipt)
-        sessions[request.session] = session
+        ledger[request.actionId] = (fingerprint, .receipt(receipt))
         return receipt
     }
 
-    private func append(_ lines: [WebConsoleLine], to session: inout Session) {
-        for line in lines {
+    private func append(_ page: WebPageSnapshot, to session: inout Session) {
+        session.logs.recordDropped(page.droppedConsoleLines)
+        for line in page.console {
             session.logs.append(level: line.level, message: line.message)
         }
     }
@@ -239,11 +264,6 @@ public actor WebDriver: SurfaceDriver {
     private func logPage(_ cursor: InspectRequest.LogCursor?, session: Session) throws -> InspectLogs? {
         guard let cursor else { return nil }
         return try session.logs.page(after: cursor.after ?? 0, limit: cursor.limit)
-    }
-
-    /// Re-walk the live tree in the same order inspect used, so `@eN` stays stable until the tree shape changes.
-    private func bounds(of ref: String, in nodes: [RawAccessibilityNode], depth: UInt?) -> AgentRect? {
-        (try? AXNormalizer.normalize(nodes, depth: depth))?.first { $0.ref == ref }?.bounds
     }
 
     private func drifted(_ stored: AgentRect, _ live: AgentRect) -> Bool {
@@ -265,6 +285,7 @@ public actor WebDriver: SurfaceDriver {
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int
         else { return nil }
+        guard (1...65535).contains(width), (1...65535).contains(height), width * height <= 33_554_432 else { return nil }
         return [width, height]
     }
 
@@ -278,9 +299,12 @@ public actor WebDriver: SurfaceDriver {
         var epoch: UInt64
         var snapshot: String
         var expiresAt: Date
-        var bounds: [String: AgentRect]
+        var nodes: [InspectNode]
+        var identities: AXIdentityIndex
+        var px: [Int]
+        var scale: Double
         var revision: UInt64
-        var depth: UInt?
+
     }
 
     private enum Stored {

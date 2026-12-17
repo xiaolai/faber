@@ -42,7 +42,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
             guard let self, let text = String(data: handle.availableData, encoding: .utf8) else { return }
             self.lock.lock()
-            self.stderrText += text
+            self.stderrText = String((self.stderrText + SecretRedactor().redact(text)).suffix(4096))
             self.lock.unlock()
         }
         try process.run()
@@ -133,7 +133,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
     }
 
     public func snapshot(session: String) async throws -> WebPageSnapshot {
-        try decode(try await rpc(["op": "snapshot", "session": session]))
+        try Self.decode(try await rpc(["op": "snapshot", "session": session]))
     }
 
     public func cookies(session: String) async throws -> [String: String] {
@@ -151,10 +151,13 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         lock.withLock { dispatchCount += 1 }
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(action))
         let reply = try await rpc(["op": "perform", "session": session, "action": encoded])
+        if (reply["code"] as? String) == "STALE_REF" {
+            throw AgentFailure(code: .staleRef, message: "No actionable web target.")
+        }
         if (reply["code"] as? String) == "OUTCOME_UNKNOWN" {
             throw WebTransportFault.outcomeUnknown((reply["message"] as? String) ?? "CDP reply dropped after dispatch")
         }
-        return try decode(reply)
+        return try Self.decode(reply)
     }
 
     public func launches() async -> Int {
@@ -218,9 +221,10 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
                   let id = object["id"] as? Int,
                   let waiter = waiters.removeValue(forKey: id)
             else { continue }
-            if object["ok"] as? Bool == false, (object["code"] as? String) != "OUTCOME_UNKNOWN" {
+            if object["ok"] as? Bool == false,
+               !["OUTCOME_UNKNOWN", "STALE_REF"].contains(object["code"] as? String ?? "") {
                 let message = object["message"] as? String ?? "playwright helper failed"
-                deliveries.append((waiter, .failure(WebTransportFault.unavailable(message))))
+                deliveries.append((waiter, .failure(WebTransportFault.unavailable(SecretRedactor().redact(message)))))
             } else {
                 deliveries.append((waiter, .success(object)))
             }
@@ -231,19 +235,23 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         }
     }
 
-    private func doubleValue(_ any: Any?) -> Double? {
+    private static func doubleValue(_ any: Any?) -> Double? {
         any as? Double ?? (any as? Int).map(Double.init)
     }
 
-    private func decode(_ object: [String: Any]) throws -> WebPageSnapshot {
-        let rawNodes = object["nodes"] as? [[String: Any]] ?? []
-        let nodes: [RawAccessibilityNode] = rawNodes.compactMap { item in
-            guard let role = item["role"] as? String,
+    static func decode(_ object: [String: Any]) throws -> WebPageSnapshot {
+        guard let rawNodes = object["nodes"] as? [[String: Any]] else {
+            throw WebTransportFault.unavailable("Missing DOM tree.")
+        }
+        func node(_ item: [String: Any], depth: Int) throws -> RawAccessibilityNode {
+            // A malformed node must not silently shift the remaining @e refs.
+            guard depth <= 128, let children = item["children"] as? [[String: Any]],
+                  let role = item["role"] as? String,
                   let x = doubleValue(item["x"]),
                   let y = doubleValue(item["y"]),
                   let width = doubleValue(item["width"]),
                   let height = doubleValue(item["height"])
-            else { return nil }
+            else { throw WebTransportFault.unavailable("Invalid DOM tree.") }
             return RawAccessibilityNode(
                 role: role,
                 name: item["name"] as? String ?? "",
@@ -251,6 +259,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
                 x: x, y: y, width: width, height: height,
                 interactive: item["interactive"] as? Bool ?? false,
                 enabled: item["enabled"] as? Bool ?? true,
+                children: try children.map { try node($0, depth: depth + 1) },
                 text: item["text"] as? String,
                 scrollWidth: doubleValue(item["scrollWidth"]),
                 clientWidth: doubleValue(item["clientWidth"]),
@@ -266,6 +275,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
                 isUIComponent: item["isUIComponent"] as? Bool
             )
         }
+        let nodes = try rawNodes.map { try node($0, depth: 1) }
         let png = Data(base64Encoded: object["png"] as? String ?? "") ?? Data()
         let dpr = object["dpr"] as? Double ?? (object["dpr"] as? Int).map(Double.init) ?? 1
         let console = (object["console"] as? [[String: Any]] ?? []).compactMap { item -> WebConsoleLine? in
@@ -284,6 +294,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
             href: object["href"] as? String ?? "",
             devicePixelRatio: dpr,
             console: console,
+            droppedConsoleLines: (object["droppedConsoleLines"] as? NSNumber)?.uint64Value ?? 0,
             quietFrames: object["quietFrames"] as? Int ?? 0,
             cookies: cookies
         )
@@ -296,7 +307,187 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         return err.isEmpty ? prefix : "\(prefix): \(err)"
     }
 
+    /// Isolated from Chromium setup so the wire adapter can be tested against
+    /// a recording page without launching a browser.
+    static let pageOperations = #"""
+    // Sanitize before retaining page-controlled text in the helper. Swift also
+    // redacts every entry at the shared ring boundary, for every transport.
+    function logText(value, limit = 4096) {
+      const text = String(value)
+        .replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1')
+        .replace(/\bBearer\s+[A-Za-z0-9._+\/=-]+/gi, 'Bearer [REDACTED]')
+        .replace(/\b(?:sk-|ghp_|AIza)[A-Za-z0-9_-]{8,}/g, '[REDACTED]')
+        .replace(/\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/g, '[REDACTED_IP]');
+      if (text.length <= limit && Buffer.byteLength(text) <= limit) return text;
+      const bytes = Buffer.from(text.slice(0, limit + 1));
+      let end = limit;
+      while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+      return bytes.toString('utf8', 0, end);
+    }
+    function captureConsole(page) {
+      const pending = [];
+      let dropped = 0;
+      function append(level, message) {
+        if (pending.length === 2000) { pending.shift(); dropped++; }
+        pending.push({ level: logText(level, 64), message: logText(message) });
+      }
+      page.on('console', m => append(m.type(), m.text()));
+      page.on('pageerror', error => append('pageerror', String(error)));
+      page.on('response', response => {
+        const status = response.status();
+        if (status < 400) return;
+        // Never forward a URL's credentials, host, query or fragment.
+        let path = '';
+        try { path = new URL(response.url()).pathname; } catch {}
+        append('http', ('HTTP ' + status + ' ' + response.request().method() + ' ' + path).trim());
+      });
+      return () => {
+        const batch = { console: pending.splice(0), droppedConsoleLines: dropped };
+        dropped = 0;
+        return batch;
+      };
+    }
+    function readDOM() {
+      function parseAlpha(color) {
+        if (!color || color === 'transparent' || color === 'none') return 0;
+        const m = color.match(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+(?:\s*,\s*([\d.]+))?\s*\)/i);
+        if (!m) return 1;
+        return m[1] === undefined ? 1 : parseFloat(m[1]);
+      }
+      function resolveBg(el) {
+        let cur = el;
+        while (cur) {
+          const bg = getComputedStyle(cur).backgroundColor;
+          if (parseAlpha(bg) > 0.05) return bg;
+          cur = cur.parentElement;
+        }
+        const rootScheme = (getComputedStyle(document.documentElement).colorScheme || '').toLowerCase();
+        if (rootScheme.includes('dark') && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          return 'rgb(18, 18, 18)';
+        }
+        return 'rgb(255, 255, 255)';
+      }
+      const nodes = [];
+      const represented = new Map();
+      const selector = '[data-faber-role], button, a, input, select, textarea, p, h1, h2, h3, label, main, section, article, [role], [id]';
+      for (const el of document.querySelectorAll(selector)) {
+        const r = el.getBoundingClientRect();
+        const st = getComputedStyle(el);
+        const visible = st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.01 && r.width >= 1 && r.height >= 1;
+        if (!visible && !el.id) continue;
+        if (r.width < 1 || r.height < 1) continue;
+        const interactive = el.matches('button, a, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"]');
+        const tag = el.tagName.toLowerCase();
+        let ownText = '';
+        for (const child of el.childNodes) {
+          if (child.nodeType === 3) ownText += child.textContent || '';
+        }
+        ownText = ownText.trim();
+        const inner = (el.innerText || '').trim();
+        const isLeafText = ['p', 'h1', 'h2', 'h3', 'label', 'a', 'button', 'span'].includes(tag) || !!el.getAttribute('data-faber-role');
+        const text = (isLeafText ? inner : ownText).slice(0, 200);
+        const ariaLabel = el.getAttribute('aria-label');
+        const titleAttr = el.getAttribute('title');
+        const resolvedName = (ariaLabel || (interactive ? inner : '') || titleAttr || el.placeholder || '').trim().slice(0, 80);
+        const fontSizePx = parseFloat(st.fontSize) || 14;
+        const fontSizePt = fontSizePx * 0.75;
+        const lineHeightPx = st.lineHeight === 'normal' ? fontSizePx * 1.2 : (parseFloat(st.lineHeight) || fontSizePx * 1.2);
+        const lineHeightPt = lineHeightPx * 0.75;
+        const weightNum = parseInt(st.fontWeight, 10) || (st.fontWeight === 'bold' ? 700 : 400);
+        const isLargeText = fontSizePx >= 24 || (weightNum >= 700 && fontSizePx >= 18.66);
+        const hasTextColor = (text.length > 0 && isLeafText) || ownText.length > 0 || interactive;
+        const sw = el.scrollWidth;
+        const cw = el.clientWidth;
+        const sh = el.scrollHeight;
+        const ch = el.clientHeight;
+        const hasOverflow = (cw > 0 && sw > cw + 1) || (ch > 0 && sh > ch + 1) || ['section', 'main', 'article', 'div', 'p'].includes(tag);
+        // querySelectorAll walks in document order. Skip layout-only and
+        // invisible ancestors while keeping the nearest represented parent.
+        let parent = el.parentElement;
+        while (parent && !represented.has(parent)) parent = parent.parentElement;
+        const ancestor = represented.get(parent);
+        const depth = (ancestor?.depth ?? 0) + 1;
+        if (depth > 128) throw new Error('DOM tree exceeds the supported inspection depth');
+        const children = [];
+        represented.set(el, { children, depth });
+        (ancestor?.children ?? nodes).push({
+          children,
+          role: el.getAttribute('data-faber-role') || el.getAttribute('role') || tag,
+          name: resolvedName,
+          nativeId: el.id || null,
+          x: r.x, y: r.y, width: r.width, height: r.height,
+          interactive: interactive,
+          enabled: !el.matches(':disabled') && !el.closest('[inert], [aria-disabled="true"]'),
+          text: text,
+          scrollWidth: hasOverflow ? sw : null,
+          clientWidth: hasOverflow ? cw : null,
+          scrollHeight: hasOverflow ? sh : null,
+          clientHeight: hasOverflow ? ch : null,
+          truncated: st.textOverflow === 'ellipsis' && cw > 0 && sw > cw + 1,
+          visible: visible,
+          fontSizePt: fontSizePt,
+          lineHeightPt: lineHeightPt,
+          fgColor: hasTextColor ? st.color : null,
+          bgColor: hasTextColor ? resolveBg(el) : null,
+          isLargeText: isLargeText,
+          isUIComponent: interactive && text.length === 0
+        });
+      }
+      return { nodes, href: location.href, dpr: window.devicePixelRatio || 1 };
+    }
+    async function dispatchAction(page, action) {
+      const xy = action.xy;
+      if (action.ref != null || action.target != null || action.norm != null) return false;
+      switch (action.op) {
+        case 'tap':
+          if (!xy) return false;
+          await page.mouse.click(...xy);
+          break;
+        case 'type': {
+          // Never type into a previously focused field if the selected field
+          // has vanished, is covered or cannot accept input.
+          const editable = await page.evaluate(point => {
+            const el = point ? document.elementFromPoint(...point) : document.activeElement;
+            if (!el || el.matches(':disabled, [readonly], [aria-disabled="true"]') ||
+                !(el.isContentEditable || el.matches('textarea, input:is(:not([type]), [type=text], [type=email], [type=search], [type=tel], [type=url], [type=password], [type=number])'))) return false;
+            if (point) el.focus({ preventScroll: true });
+            if (el !== document.activeElement) throw new Error('Web input focus changed');
+            return true;
+          }, xy || null);
+          if (!editable) return false;
+          await page.keyboard.type(action.text);
+          break;
+        }
+        case 'key': await page.keyboard.press(action.key); break;
+        case 'scroll':
+          if (!xy || !action.delta) return false;
+          await page.mouse.move(...xy);
+          await page.mouse.wheel(...action.delta);
+          break;
+        case 'swipe': {
+          if (!xy || !action.endXY) return false;
+          const ms = action.durationMs ?? 250;
+          const steps = Math.max(1, Math.ceil(ms / 16));
+          await page.mouse.move(...xy);
+          await page.mouse.down();
+          try {
+            for (let i = 1; i <= steps; i++) {
+              if (ms) await page.waitForTimeout(ms / steps);
+              await page.mouse.move(...xy.map((start, k) => start + (action.endXY[k] - start) * i / steps));
+            }
+          } finally { await page.mouse.up(); }
+          break;
+        }
+        case 'back': await page.goBack(); break;
+        case 'wait': await page.waitForTimeout(action.durationMs); break;
+        default: throw new Error('Unsupported web action');
+      }
+      return true;
+    }
+    """#
+
     private static let script = #"""
+    \#(pageOperations)
     const fs = require('fs');
     const os = require('os');
     const path = require('path');
@@ -366,91 +557,11 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
       return data;
     }
     async function describe(entry) {
-      const raw = await entry.page.evaluate(() => {
-        function parseAlpha(color) {
-          if (!color || color === 'transparent' || color === 'none') return 0;
-          const m = color.match(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+(?:\s*,\s*([\d.]+))?\s*\)/i);
-          if (!m) return 1;
-          return m[1] === undefined ? 1 : parseFloat(m[1]);
-        }
-        function resolveBg(el) {
-          let cur = el;
-          while (cur) {
-            const bg = getComputedStyle(cur).backgroundColor;
-            if (parseAlpha(bg) > 0.05) return bg;
-            cur = cur.parentElement;
-          }
-          const rootScheme = (getComputedStyle(document.documentElement).colorScheme || '').toLowerCase();
-          if (rootScheme.includes('dark') && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-            return 'rgb(18, 18, 18)';
-          }
-          return 'rgb(255, 255, 255)';
-        }
-        const nodes = [];
-        const seen = new Set();
-        const selector = '[data-faber-role], button, a, input, select, textarea, p, h1, h2, h3, label, main, section, article, [role], [id]';
-        for (const el of document.querySelectorAll(selector)) {
-          if (seen.has(el)) continue;
-          seen.add(el);
-          const r = el.getBoundingClientRect();
-          const st = getComputedStyle(el);
-          const visible = st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.01 && r.width >= 1 && r.height >= 1;
-          if (!visible && !el.id) continue;
-          if (r.width < 1 || r.height < 1) continue;
-          const interactive = el.matches('button, a, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"]');
-          const tag = el.tagName.toLowerCase();
-          let ownText = '';
-          for (const child of el.childNodes) {
-            if (child.nodeType === 3) ownText += child.textContent || '';
-          }
-          ownText = ownText.trim();
-          const inner = (el.innerText || '').trim();
-          const isLeafText = ['p', 'h1', 'h2', 'h3', 'label', 'a', 'button', 'span'].includes(tag) || !!el.getAttribute('data-faber-role');
-          const text = (isLeafText ? inner : ownText).slice(0, 200);
-          const ariaLabel = el.getAttribute('aria-label');
-          const titleAttr = el.getAttribute('title');
-          const resolvedName = (ariaLabel || (interactive ? inner : '') || titleAttr || el.placeholder || '').trim().slice(0, 80);
-          const fontSizePx = parseFloat(st.fontSize) || 14;
-          const fontSizePt = fontSizePx * 0.75;
-          const lineHeightPx = st.lineHeight === 'normal' ? fontSizePx * 1.2 : (parseFloat(st.lineHeight) || fontSizePx * 1.2);
-          const lineHeightPt = lineHeightPx * 0.75;
-          const weightNum = parseInt(st.fontWeight, 10) || (st.fontWeight === 'bold' ? 700 : 400);
-          const isLargeText = fontSizePx >= 24 || (weightNum >= 700 && fontSizePx >= 18.66);
-          const hasTextColor = (text.length > 0 && isLeafText) || ownText.length > 0 || interactive;
-          const sw = el.scrollWidth;
-          const cw = el.clientWidth;
-          const sh = el.scrollHeight;
-          const ch = el.clientHeight;
-          const hasOverflow = (cw > 0 && sw > cw + 1) || (ch > 0 && sh > ch + 1) || ['section', 'main', 'article', 'div', 'p'].includes(tag);
-          nodes.push({
-            role: el.getAttribute('data-faber-role') || el.getAttribute('role') || tag,
-            name: resolvedName,
-            nativeId: el.id || null,
-            x: r.x, y: r.y, width: r.width, height: r.height,
-            interactive: interactive,
-            enabled: !el.disabled,
-            text: text,
-            scrollWidth: hasOverflow ? sw : null,
-            clientWidth: hasOverflow ? cw : null,
-            scrollHeight: hasOverflow ? sh : null,
-            clientHeight: hasOverflow ? ch : null,
-            truncated: st.textOverflow === 'ellipsis' && cw > 0 && sw > cw + 1,
-            visible: visible,
-            fontSizePt: fontSizePt,
-            lineHeightPt: lineHeightPt,
-            fgColor: hasTextColor ? st.color : null,
-            bgColor: hasTextColor ? resolveBg(el) : null,
-            isLargeText: isLargeText,
-            isUIComponent: interactive && text.length === 0
-          });
-        }
-        return { nodes, href: location.href, dpr: window.devicePixelRatio || 1 };
-      });
+      const raw = await entry.page.evaluate(readDOM);
       await entry.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const png = await grab(entry);
       const cookies = await entry.context.cookies();
-      const consoleLines = entry.logs.splice(0, entry.logs.length);
-      return { ok: true, nodes: raw.nodes, href: raw.href, dpr: raw.dpr, png, cookies, console: consoleLines, quietFrames: 2, launches };
+      return { ok: true, nodes: raw.nodes, href: raw.href, dpr: raw.dpr, png, cookies, ...entry.drainLogs(), quietFrames: 2, launches };
     }
     async function handle(msg) {
       if (msg.op === 'stats') return { ok: true, launches, clicks };
@@ -461,12 +572,10 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         if (msg.theme === 'dark' || msg.theme === 'light') contextOptions.colorScheme = msg.theme;
         const context = await b.newContext(contextOptions);
         const page = await context.newPage();
-        const logs = [];
-        page.on('console', (m) => logs.push({ level: m.type(), message: m.text() }));
-        page.on('pageerror', (err) => logs.push({ level: 'pageerror', message: String(err) }));
+        const drainLogs = captureConsole(page);
         const cdp = await context.newCDPSession(page);
         await page.goto(msg.url, { waitUntil: 'load' });
-        contexts.set(msg.session, { context, page, cdp, logs });
+        contexts.set(msg.session, { context, page, cdp, drainLogs });
         return { ok: true, launches };
       }
       if (msg.op === 'navigate') {
@@ -510,18 +619,11 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
       if (msg.op === 'drop') { drop.add(msg.session); return { ok: true, launches }; }
       if (msg.op === 'perform') {
         const action = msg.action || {};
-        const dropped = drop.delete(msg.session);
-        if (action.op === 'tap') {
-          if (Array.isArray(action.xy)) await entry.page.mouse.click(action.xy[0], action.xy[1]);
-          else await entry.page.click('button');
-          clicks += 1;
-        } else if (action.op === 'type' && action.text) {
-          await entry.page.keyboard.type(action.text);
-        } else if (action.op === 'key' && action.key) {
-          await entry.page.keyboard.press(action.key);
-        } else if (action.op === 'wait') {
-          await entry.page.waitForTimeout(Math.min(action.durationMs || 0, 200));
+        if (!await dispatchAction(entry.page, action)) {
+          return { ok: false, code: 'STALE_REF', message: 'Missing web action target' };
         }
+        if (action.op === 'tap') clicks += 1;
+        const dropped = drop.delete(msg.session);
         if (dropped) return { ok: false, code: 'OUTCOME_UNKNOWN', message: 'CDP reply dropped after dispatch', launches, clicks };
         const body = await describe(entry);
         body.quietFrames = 2;

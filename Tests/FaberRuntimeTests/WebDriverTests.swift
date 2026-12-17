@@ -9,7 +9,7 @@ struct WebDriverTests {
     @Test("Two contexts share one browser and keep separate cookies")
     func isolatesContexts() async throws {
         let harness = try Harness()
-        try await harness.driver.open(session: "desktop", url: "http://fixture.test/desktop", width: 220, height: 140)
+        try await harness.driver.open(session: "desktop", url: "http://fixture.test/desktop", width: 220, height: 180)
         try await harness.driver.open(session: "phone", url: "http://fixture.test/phone", width: 120, height: 220)
         #expect(await harness.driver.launches() == 1)
         #expect(try await harness.driver.cookies(session: "desktop")["lane"] == "desktop")
@@ -32,7 +32,7 @@ struct WebDriverTests {
         #expect(logged.contains("[REDACTED]"))
         #expect(logged.contains("[REDACTED_IP]"))
         let pills = await harness.driver.lastPills
-        #expect(pills.count == 2)
+        try #require(pills.count == 2)
         #expect(!pills[0].rect.intersects(pills[1].rect))
     }
 
@@ -111,6 +111,19 @@ struct WebDriverTests {
         #expect(observation.settle == .timeout)
     }
 
+    @Test("Credential separators and UTF-8 log boundaries are safe across drivers")
+    func logByteLimits() throws {
+        var ring = LogRingBuffer()
+        let key = ["sk", "proj", "Example_1234", "test"].joined(separator: "-")
+        ring.append(level: key, message: "error " + key)
+        ring.append(level: "info", message: String(repeating: "界", count: 1365) + "😀")
+        ring.append(level: "info", message: String(repeating: " ", count: 4086) + key)
+        let rows = try ring.page(after: 0, limit: 3).lines
+        #expect(rows[0].level == "[REDACTED]" && rows[0].message == "error [REDACTED]")
+        #expect(rows[1].message.utf8.count == 4095 && !rows[1].message.contains("�"))
+        #expect(rows[2].message.hasSuffix("[REDACTED]"))
+    }
+
     @Test("normalizer, redactor, log cursor, and pill placement")
     func observabilityContracts() throws {
         let child = RawAccessibilityNode(role: "button", name: "Go", x: 4, y: 4, width: 20, height: 20, interactive: true, enabled: true)
@@ -142,6 +155,15 @@ struct WebDriverTests {
         #expect(rendered.pills.count == 2)
         #expect(!rendered.pills[0].rect.intersects(rendered.pills[1].rect))
         #expect(rendered.png != png)
+
+        let clipped = try AXNormalizer.normalize([
+            RawAccessibilityNode(role: "button", name: "Hidden", x: 1, y: 1, width: 12, height: 12, interactive: true, enabled: true, visible: false),
+            RawAccessibilityNode(role: "button", name: "Outside", x: 300, y: 1, width: 12, height: 12, interactive: true, enabled: true),
+            RawAccessibilityNode(role: "button", name: "Visible", x: 24, y: 12, width: 20, height: 20, interactive: true, enabled: true),
+        ])
+        let marks = try SetOfMarkRenderer().render(cleanPNG: png, nodes: clipped, toPx: [0, 1, -1, 0, 100, 0])
+        #expect(marks.pills.map(\.ref) == ["@e3"])
+        #expect(marks.pills.first?.rect.minX == 68)
     }
 
     @Test("BUG-02: a failed daemon exec is OUTCOME_UNKNOWN and does not launch a second browser")

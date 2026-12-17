@@ -1,0 +1,246 @@
+import FaberProtocol
+import Foundation
+
+/// Native inspect/act transport. All three guests use screen coordinates, so
+/// observation must never use the legacy app-window crops or re-open a route
+/// while trying to capture it. These one-shot images are sampled previews.
+public struct DesktopObservationDriver: NativeObservationDriver {
+    private let executor: any RuntimeCommandExecutor
+
+    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+        self.executor = executor
+    }
+
+    public func frame(_ session: LiveSession) throws -> NativeFrame {
+        let command: RuntimeCommandSpec
+        let scale: Double
+        switch session.platform {
+        case .macos:
+            command = try mac(session, ["capture", "--backend", "screencapturekit", "--output", "-"])
+            scale = 1 // The guest explicitly sizes the stream to display points.
+        case .linux:
+            command = try LinuxLiveAdapter().buildHeadlessCaptureCommand(
+                instance: lima(session), waylandDisplay: session.metadata["waylandDisplay"],
+                host: remoteHost(session), logicalSize: true)
+            scale = 1 // grim -s 1 matches AT-SPI layout coordinates.
+        case .windows:
+            let target = try windows(session)
+            scale = try dpi(target)
+            command = try WindowsLiveAdapter().buildCaptureCommand(
+                host: target.host, port: target.port, proxyJump: target.proxyJump)
+        default: throw unsupported(session)
+        }
+        let output = try run(command)
+        let png = session.platform == .windows ? try WindowsLiveAdapter.decodeCapturedPNG(output) : output
+        guard png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+            throw LiveRuntimeError.ioFailed("Desktop guest did not return a PNG frame.")
+        }
+        return NativeFrame(png: png, scale: scale, captureKind: .sampledPreview)
+    }
+
+    public func tree(_ session: LiveSession) throws -> [RawAccessibilityNode] {
+        let root: LiveAXNode
+        let scale: Double
+        let process = session.metadata["process"] ?? session.metadata["bundleId"]
+        let title = session.metadata["windowTitle"]
+        switch session.platform {
+        case .macos:
+            let command = try mac(session, ["ax-tree", "--max-depth", "16"] + bundleArguments(session))
+            root = try MacOSLiveAdapter.parseAXTreeJSON(run(command), maxDepth: 16)
+            scale = 1
+        case .linux:
+            let command = try LinuxLiveAdapter().buildAXTreeCommand(
+                instance: lima(session), process: process, title: title, maxDepth: 16, host: remoteHost(session))
+            root = try LinuxLiveAdapter.parseAXTreeJSON(run(command), maxDepth: 16)
+            scale = 1
+            // The guest synthesizes a desktop container in multi-app mode.
+            // Its bounds are not measured and must never acquire an @e ref.
+            if root.automationId == "linux-desktop", root.controlType == "desktop" {
+                return root.children.map { node($0, scale: scale) }
+            }
+        case .windows:
+            let target = try windows(session)
+            scale = try dpi(target)
+            let command = try WindowsLiveAdapter().buildAXTreeCommand(
+                process: process, title: title, maxDepth: 16,
+                host: target.host, port: target.port, proxyJump: target.proxyJump)
+            root = try WindowsLiveAdapter.parseAXTreeJSON(run(command))
+        default: throw unsupported(session)
+        }
+        return [node(root, scale: scale)]
+    }
+
+    public func logs(_ session: LiveSession) throws -> [WebConsoleLine] {
+        let command: RuntimeCommandSpec
+        switch session.platform {
+        case .macos:
+            command = try mac(session, ["logs"] + bundleArguments(session))
+        case .linux:
+            let journal = try RuntimeCommandSpec(executable: "limactl", arguments: [
+                "shell", lima(session), "--", "journalctl", "--user", "--no-pager", "--no-hostname",
+                "--output=short-iso-precise", "--lines=2000", "--quiet"
+            ])
+            command = try SSHCommandBuilder.wrap(journal, host: remoteHost(session))
+        case .windows:
+            let target = try windows(session)
+            command = try WindowsLiveAdapter().buildAgentCommand(
+                args: ["logs"], host: target.host, port: target.port, proxyJump: target.proxyJump)
+        default: throw unsupported(session)
+        }
+        let text = String(decoding: try run(command), as: UTF8.self)
+        let redactor = SecretRedactor()
+        return text.split(whereSeparator: \.isNewline).suffix(2_000).map {
+            WebConsoleLine(level: "info", message: redactor.logField(String($0)))
+        }
+    }
+
+    public func send(_ action: LiveInputAction, session: LiveSession) throws {
+        let command: RuntimeCommandSpec
+        switch session.platform {
+        case .macos:
+            let payload = try macInput(action)
+            command = try mac(session, ["input", payload] + bundleArguments(session))
+        case .linux:
+            let input = action == .key(name: "back") ? LiveInputAction.key(name: "XF86Back") : action
+            command = try LinuxLiveAdapter().buildInputCommand(
+                instance: lima(session), action: scaled(input, by: 1), host: remoteHost(session))
+        case .windows:
+            let target = try windows(session)
+            let input = action == .key(name: "back") ? LiveInputAction.key(name: "BrowserBack") : action
+            let scale: Double
+            switch input {
+            case .tap, .swipe: scale = try dpi(target)
+            default: scale = 1
+            }
+            command = try WindowsLiveAdapter().buildInputCommand(
+                action: scaled(input, by: scale), process: session.metadata["process"] ?? session.metadata["bundleId"],
+                host: target.host, port: target.port, proxyJump: target.proxyJump)
+        default: throw unsupported(session)
+        }
+        let result = try run(command)
+        if session.platform == .macos, String(decoding: result, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) != "ok" {
+            throw LiveRuntimeError.ioFailed("No input acknowledgement from the macOS guest. Check the installed helper.")
+        }
+    }
+
+    /// Guest failures must not echo input text, host addresses, log contents
+    /// or even the encoded command back into daemon error receipts.
+    private func run(_ command: RuntimeCommandSpec) throws -> Data {
+        let output = try executor.execute(command)
+        guard output.exitCode == 0 else {
+            throw LiveRuntimeError.ioFailed("Desktop guest command failed (exit \(output.exitCode)). Check its agent and permissions.")
+        }
+        return output.stdout
+    }
+
+    private func mac(_ session: LiveSession, _ args: [String]) throws -> RuntimeCommandSpec {
+        guard session.metadata["allowHostWindow"] != "1", session.metadata["mode"] != "local-window" else {
+            throw LiveRuntimeError.invalidInput("Desktop inspection requires an isolated macOS guest.")
+        }
+        if let host = remoteHost(session) {
+            // Explicit remote runner. Never resolve an empty host to local execution.
+            let guest = RuntimeCommandSpec(executable: QualifiedDesktopDrivers.guestBinary, arguments: args)
+            return try SSHCommandBuilder.wrap(guest, host: host)
+        }
+        let name = try RuntimeInputSanitizer.validateDeviceIdentifier(
+            session.metadata["vmName"] ?? session.device ?? MacOSLiveAdapter.defaultVMName)
+        return RuntimeCommandSpec(executable: "tart", arguments: ["exec", name, QualifiedDesktopDrivers.guestBinary] + args)
+    }
+
+    private func bundleArguments(_ session: LiveSession) throws -> [String] {
+        guard let id = session.metadata["bundleId"] else { return [] }
+        return ["--bundle-id", try RuntimeInputSanitizer.validateBundleIdentifier(id)]
+    }
+
+    private func remoteHost(_ session: LiveSession) -> String? {
+        let host = session.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        return host.isEmpty || host == "local" ? nil : host
+    }
+
+    private func lima(_ session: LiveSession) throws -> String {
+        try RuntimeInputSanitizer.validateDeviceIdentifier(
+            session.device ?? session.metadata["instance"] ?? LinuxLiveAdapter.defaultInstanceName)
+    }
+
+    private func windows(_ session: LiveSession) throws -> SSHConnectionSpec {
+        // WindowsLiveAdapter records the QEMU forwarded port as a real SSH
+        // endpoint. Refuse its legacy "local" pwsh fallback on the user's Mac.
+        guard let host = remoteHost(session) else {
+            throw LiveRuntimeError.invalidInput("Windows inspection requires the guest agent over SSH.")
+        }
+        return try SSHConnectionSpec.parse(host, explicitPort: session.metadata["port"].flatMap(Int.init),
+                                           explicitProxyJump: session.metadata["proxyJump"])
+    }
+
+    private func dpi(_ target: SSHConnectionSpec) throws -> Double {
+        let command = try WindowsLiveAdapter().buildHealthCommand(
+            host: target.host, port: target.port, proxyJump: target.proxyJump)
+        let health = try WindowsLiveAdapter.parseHealthJSON(run(command))
+        guard health.ok, (0.5...8).contains(health.dpiScale) else {
+            throw LiveRuntimeError.ioFailed("The guest did not report a valid display scale.")
+        }
+        return health.dpiScale
+    }
+
+    private func scaled(_ action: LiveInputAction, by scale: Double) throws -> LiveInputAction {
+        func coord(_ value: Double) throws -> Double {
+            let result = value * scale
+            guard (0...65535).contains(result) else {
+                throw LiveRuntimeError.invalidInput("Invalid desktop coordinate.")
+            }
+            return result
+        }
+        switch action {
+        case .tap(let x?, let y?, _):
+            return try .tap(x: coord(x), y: coord(y), target: nil)
+        case .swipe(let x1, let y1, let x2, let y2, let ms):
+            return try .swipe(x1: coord(x1), y1: coord(y1), x2: coord(x2), y2: coord(y2), durationMs: ms)
+        case .type(let text, nil): return .type(text: try RuntimeInputSanitizer.validateTextInput(text), target: nil)
+        case .key(let name): return .key(name: try RuntimeInputSanitizer.validateKeyName(name))
+        default: throw LiveRuntimeError.invalidInput("Resolve desktop input to coordinates or focused text before dispatch.")
+        }
+    }
+
+    private func macInput(_ action: LiveInputAction) throws -> String {
+        let resolved = try scaled(action, by: 1)
+        var data = ["action": resolved.actionName]
+        switch resolved {
+        case .tap(let x?, let y?, _):
+            data["x"] = String(x)
+            data["y"] = String(y)
+        case .type(let text, _): data["text"] = text
+        case .key(let name): data["key"] = name
+        case .swipe(let x1, let y1, let x2, let y2, let duration):
+            data["x1"] = String(x1)
+            data["y1"] = String(y1)
+            data["x2"] = String(x2)
+            data["y2"] = String(y2)
+            data["durationMs"] = String(duration ?? 200)
+        default: throw LiveRuntimeError.invalidInput("Unsupported macOS guest input.")
+        }
+        return try JSONEncoder().encode(data).base64EncodedString()
+    }
+
+    private func node(_ item: LiveAXNode, scale: Double) -> RawAccessibilityNode {
+        let rect = item.bounds
+        let visible = rect.isVisible && item.isOffscreen != true
+        let name = item.controlType.lowercased().filter(\.isLetter)
+        let role = name.hasPrefix("ax") ? String(name.dropFirst(2)) : name
+        let interactive = [
+            "button", "pushbutton", "radiobutton", "togglebutton", "checkbox", "switch", "link", "hyperlink",
+            "textfield", "textarea", "textentry", "edit", "entry", "securetextfield", "combobox", "slider",
+            "tab", "tabitem", "pagetab", "menuitem", "menu", "popupbutton", "listitem", "cell", "row",
+            "disclosuretriangle", "spinbutton", "stepper", "toolbarbutton", "scrollbar"
+        ].contains(role)
+        return RawAccessibilityNode(
+            role: item.controlType, name: item.name, nativeId: item.automationId.isEmpty ? nil : item.automationId,
+            x: Double(rect.x) / scale, y: Double(rect.y) / scale,
+            width: Double(max(0, rect.width)) / scale, height: Double(max(0, rect.height)) / scale,
+            interactive: (item.isInteractive ?? interactive) && visible, enabled: item.isEnabled,
+            children: item.children.map { node($0, scale: scale) }, visible: visible)
+    }
+
+    private func unsupported(_ session: LiveSession) -> LiveRuntimeError {
+        .adapterNotImplemented(platform: session.platform, note: "Not a desktop session.")
+    }
+}

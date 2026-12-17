@@ -87,21 +87,58 @@ struct TargetProvisionCLITests {
         #expect(commands.contains("webkit"))
     }
 
-    @Test("Unknown provision platforms are usage errors and Harmony import stays in Wave 3")
+    @Test("Missing Harmony imports fail without opening a portal and invalid platforms return usage")
     func usageAndHarmony() throws {
         let isolated = try isolatedEnvironment()
         defer { try? FileManager.default.removeItem(at: isolated.root) }
         let usage = try runCLI(["target", "provision", "beos", "--json"], environment: isolated.env)
         #expect(usage.exitCode == 2)
-        let harmony = try runCLI(["target", "import", "harmony", "/tmp/deveco.dmg", "--json"], environment: isolated.env)
-        #expect(harmony.exitCode == 5)
+        let harmony = try runCLI(["target", "import", "harmony", isolated.root.appending(path: "missing.dmg").path, "--json"], environment: isolated.env)
+        #expect(harmony.exitCode == 3)
         let json = try jsonObject(harmony.stdout)
-        #expect(json["status"] as? String == "incompatible")
-        #expect((json["remediation"] as? String)?.contains("Wave 3") == true)
+        #expect(json["status"] as? String == "infra")
+        #expect((json["remediation"] as? String)?.contains("not found") == true)
         let help = try runCLI(["target", "--help"], environment: isolated.env)
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("target provision"))
         #expect(help.stdout.contains("target import"))
+    }
+
+    @Test("All mobile platforms expose pinned CLI plans and accept the VM setup alias", arguments: ["ios", "android", "harmony"])
+    func mobilePlans(_ platform: String) throws {
+        let isolated = try isolatedEnvironment()
+        defer { try? FileManager.default.removeItem(at: isolated.root) }
+        for prefix in [["target", "provision"], ["vm", "setup"]] {
+            let result = try runCLI(prefix + [platform, "--name", "guest", "--dry-run", "--json"], environment: isolated.env)
+            let json = try jsonObject(result.stdout)
+            #expect(result.exitCode == 0)
+            #expect(json["status"] as? String == "planned")
+            #expect(json["name"] as? String == "guest")
+            #expect(json["platform"] as? String == platform)
+            let steps = try #require(json["steps"] as? [[String: Any]])
+            #expect(steps.last?["id"] as? String == "canary")
+            #expect(steps.allSatisfy { $0["state"] as? String == "planned" })
+        }
+        #expect(!FileManager.default.fileExists(atPath: isolated.root.appending(path: "vms").path))
+    }
+
+    @Test("Image import plans validate arguments and never register a runtime")
+    func importPlans() throws {
+        let isolated = try isolatedEnvironment()
+        defer { try? FileManager.default.removeItem(at: isolated.root) }
+        for (platform, filename) in [("ios", "simruntime.dmg"), ("android", "arm64.zip"), ("harmony", "devecostudio-mac-arm.dmg")] {
+            let archive = isolated.root.appending(path: filename)
+            try Data([1]).write(to: archive)
+            let result = try runCLI(["target", "import", platform, archive.path, "--dry-run", "--json"], environment: isolated.env)
+            let json = try jsonObject(result.stdout)
+            #expect(result.exitCode == 0)
+            #expect(json["source"] as? String == "import")
+            #expect(json["status"] as? String == "planned")
+        }
+        let result = try runCLI(["target", "import", "harmony", "--dry-run", "--json"], environment: isolated.env)
+        let json = try jsonObject(result.stdout)
+        #expect(json["platform"] as? String == "harmony")
+        #expect(!FileManager.default.fileExists(atPath: isolated.root.appending(path: "vms").path))
     }
 
     @Test("Windows dry-run without a golden image or VirtIO drivers fails closed")

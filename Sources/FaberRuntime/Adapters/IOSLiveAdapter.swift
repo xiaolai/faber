@@ -8,7 +8,7 @@ import Foundation
 /// optional Facebook `idb`, and optional headless XCUITest/WebDriverAgent (`FABER_IOS_WDA_URL`)
 /// for tap/type/swipe/AX inspection without hard `idb` coupling,
 /// with graceful SSH remote-host delegation (`--host <ssh-alias>`).
-public struct IOSLiveAdapter: LiveSurfaceAdapter {
+public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     public typealias WDATransport = @Sendable (_ method: String, _ url: URL, _ body: Data?) throws -> (statusCode: Int, body: Data)
 
     public let platform: LivePlatform = .ios
@@ -62,17 +62,26 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func start(options: LiveStartOptions) throws -> LiveSession {
+        let startup = MobileGuestStartup()
+        do { return try start(options: options, startup: startup) }
+        catch { throw startup.rollback(error) }
+    }
+
+    func start(options: LiveStartOptions, startup: MobileGuestStartup) throws -> LiveSession {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
+        let bundle = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
         var executedCommands: [String] = []
         let targetDevice = try ensureBootedSimulator(
             requestedDevice: options.device,
             posture: options.posture,
             host: host,
-            commands: &executedCommands
+            commands: &executedCommands, startup: startup
         )
 
         var metadata: [String: String] = ["simulator": targetDevice]
+        metadata["bundleId"] = bundle
+        if host == nil { metadata["installationAgent"] = (try? MobileTargetInstallation.load(platform: .ios))?.agent }
         if let firstCmd = executedCommands.last {
             metadata["bootCommand"] = firstCmd
         }
@@ -442,6 +451,12 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
+    private static func coordinate(_ raw: Any?) -> Int {
+        guard let value = (raw as? NSNumber)?.doubleValue,
+              let bounded = Int32(exactly: value.rounded()) else { return 0 }
+        return Int(bounded)
+    }
+
     public static func parseIDBAXJSON(_ data: Data, maxDepth: Int = 8) throws -> LiveAXNode {
         let raw = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else {
@@ -450,10 +465,10 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
 
         func convert(_ item: [String: Any]) -> LiveAXNode {
             let frame = item["frame"] as? [String: Any] ?? [:]
-            let x = Int((frame["x"] as? Double ?? Double(frame["x"] as? Int ?? 0)).rounded())
-            let y = Int((frame["y"] as? Double ?? Double(frame["y"] as? Int ?? 0)).rounded())
-            let w = Int((frame["width"] as? Double ?? Double(frame["width"] as? Int ?? 0)).rounded())
-            let h = Int((frame["height"] as? Double ?? Double(frame["height"] as? Int ?? 0)).rounded())
+            let x = Self.coordinate(frame["x"])
+            let y = Self.coordinate(frame["y"])
+            let w = Self.coordinate(frame["width"])
+            let h = Self.coordinate(frame["height"])
             let label = (item["AXLabel"] as? String) ?? (item["AXValue"] as? String) ?? (item["title"] as? String) ?? ""
             let id = (item["AXUniqueId"] as? String) ?? (item["identifier"] as? String) ?? ""
             let role = (item["type"] as? String) ?? (item["role_description"] as? String) ?? (item["role"] as? String) ?? "Element"
@@ -521,15 +536,17 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         let rootDict = (obj["value"] as? [String: Any]) ?? obj
         func convert(_ item: [String: Any]) -> LiveAXNode {
             let rect = item["rect"] as? [String: Any] ?? [:]
-            let x = Int((rect["x"] as? Double ?? Double(rect["x"] as? Int ?? 0)).rounded())
-            let y = Int((rect["y"] as? Double ?? Double(rect["y"] as? Int ?? 0)).rounded())
-            let w = Int((rect["width"] as? Double ?? Double(rect["width"] as? Int ?? 0)).rounded())
-            let h = Int((rect["height"] as? Double ?? Double(rect["height"] as? Int ?? 0)).rounded())
+            let x = Self.coordinate(rect["x"])
+            let y = Self.coordinate(rect["y"])
+            let w = Self.coordinate(rect["width"])
+            let h = Self.coordinate(rect["height"])
             let name = (item["label"] as? String) ?? (item["name"] as? String) ?? (item["value"] as? String) ?? ""
-            let id = (item["name"] as? String) ?? (item["identifier"] as? String) ?? ""
+            let id = (item["rawIdentifier"] as? String) ?? (item["identifier"] as? String) ?? (item["name"] as? String) ?? ""
             let role = (item["type"] as? String) ?? "XCUIElementTypeOther"
             let enabled = (item["isEnabled"] as? String).map { $0 != "0" && $0.lowercased() != "false" } ?? ((item["isEnabled"] as? Bool) ?? true)
             let focused = (item["isFocused"] as? Bool) ?? false
+            let hidden = (item["isVisible"] as? String).map { $0 == "0" || $0.lowercased() == "false" }
+                ?? (item["isVisible"] as? Bool).map { !$0 }
             let children = (item["children"] as? [[String: Any]]) ?? []
             return LiveAXNode(
                 automationId: id,
@@ -538,6 +555,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
                 bounds: LiveAXBounds(x: x, y: y, width: w, height: h),
                 isEnabled: enabled,
                 hasKeyboardFocus: focused,
+                isOffscreen: hidden,
                 children: children.map(convert)
             )
         }
@@ -683,7 +701,8 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         requestedDevice: String?,
         posture: DevicePosture? = nil,
         host: String?,
-        commands: inout [String]
+        commands: inout [String],
+        startup: MobileGuestStartup? = nil
     ) throws -> String {
         let preferIPad = (posture == .tablet)
         let trimmedRequested = requestedDevice?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -708,7 +727,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
                 }
                 return alreadyBooted.udid
             }
-            try bootAndAwait(device: explicitDevice, host: host, commands: &commands)
+            try bootAndAwait(device: explicitDevice, host: host, commands: &commands, startup: startup)
             return explicitDevice
         }
 
@@ -733,11 +752,11 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
                 "No booted or available \(preferIPad ? "iPad" : "iPhone") simulator found via 'xcrun simctl list devices available -j' on host '\(host ?? "local")'."
             )
         }
-        try bootAndAwait(device: targetUDID, host: host, commands: &commands)
+        try bootAndAwait(device: targetUDID, host: host, commands: &commands, startup: startup)
         return targetUDID
     }
 
-    private func bootAndAwait(device: String, host: String?, commands: inout [String]) throws {
+    private func bootAndAwait(device: String, host: String?, commands: inout [String], startup: MobileGuestStartup?) throws {
         let bootSpec = try buildBootCommand(device: device, host: host)
         commands.append(bootSpec.displayString)
         let bootOut = try executor.execute(bootSpec)
@@ -748,6 +767,28 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
                 exitCode: bootOut.exitCode,
                 stderr: bootOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
             )
+        }
+        // An already-booted reply may be a concurrent attach. Never claim it.
+        if bootOut.exitCode == 0, UUID(uuidString: device) != nil, let startup {
+            let shutdown = try buildShutdownCommand(device: device, host: host)
+            let inventory = try SSHCommandBuilder.wrap(.init(executable: "xcrun",
+                arguments: ["simctl", "list", "devices", "-j"]), host: host)
+            startup.simulatorBooted { [executor] in
+                struct Inventory: Decodable {
+                    struct Device: Decodable { let udid, state: String }
+                    let devices: [String: [Device]]
+                }
+                guard (try? executor.executeChecked(shutdown)) != nil else { return false }
+                for _ in 0..<30 {
+                    guard let data = try? executor.executeChecked(inventory).stdout,
+                          let listing = try? JSONDecoder().decode(Inventory.self, from: data) else { return false }
+                    let matches = listing.devices.values.joined().filter { $0.udid.caseInsensitiveCompare(device) == .orderedSame }
+                    guard matches.count == 1 else { return false }
+                    if matches.first?.state == "Shutdown" { return true }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                return false
+            }
         }
 
         let statusSpec = try buildBootStatusCommand(device: device, host: host)
@@ -804,7 +845,24 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         (try? performWDARequest(method: "GET", url: baseURL.appendingPathComponent("status"), query: nil, body: nil)) != nil
     }
 
-    private func performWDARequest(
+    private final class WDANetworkDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    private static let wdaNetwork: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        return URLSession(configuration: config, delegate: WDANetworkDelegate(), delegateQueue: nil)
+    }()
+
+    func performWDARequest(
         method: String,
         url: URL,
         query: String? = nil,
@@ -840,13 +898,17 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
             req.httpBody = body
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        URLSession.shared.dataTask(with: req) { data, response, err in
+        let task = Self.wdaNetwork.dataTask(with: req) { data, response, err in
             box.data = data ?? Data()
             box.statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             box.error = err
             sem.signal()
-        }.resume()
-        _ = sem.wait(timeout: .now() + 9.0)
+        }
+        task.resume()
+        guard sem.wait(timeout: .now() + 9.0) == .success else {
+            task.cancel()
+            throw LiveRuntimeError.ioFailed("WebDriverAgent request timed out.")
+        }
         if let err = box.error {
             throw LiveRuntimeError.ioFailed("WebDriverAgent request failed: \(err.localizedDescription)")
         }
@@ -860,7 +922,28 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         return box.data
     }
 
-    private func executeWDAInput(action: LiveInputAction, baseURL: URL) throws -> String {
+    func executeWDAInput(action: LiveInputAction, baseURL: URL, sessionBase existing: URL? = nil) throws -> String {
+        let sessionBase: URL
+        if let existing { sessionBase = existing }
+        else { sessionBase = try startWDASession(baseURL) }
+
+        return try sendWDAInput(action: action, sessionBase: sessionBase)
+    }
+
+    func wdaViewport(_ sessionBase: URL) throws -> (width: Double, height: Double) {
+        struct Viewport: Decodable {
+            struct Size: Decodable { let width, height: Double }
+            let value: Size
+        }
+        let data = try performWDARequest(method: "GET", url: sessionBase.appending(path: "window/size"))
+        let size = try JSONDecoder().decode(Viewport.self, from: data).value
+        guard (1...65535).contains(size.width), (1...65535).contains(size.height) else {
+            throw LiveRuntimeError.ioFailed("Invalid WDA window size.")
+        }
+        return (size.width, size.height)
+    }
+
+    func startWDASession(_ baseURL: URL) throws -> URL {
         let sessionData = try performWDARequest(
             method: "POST",
             url: baseURL.appendingPathComponent("session"),
@@ -869,15 +952,20 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
         let sessionObj = try? JSONSerialization.jsonObject(with: sessionData) as? [String: Any]
         let sessionID = (sessionObj?["sessionId"] as? String)
             ?? ((sessionObj?["value"] as? [String: Any])?["sessionId"] as? String)
-            ?? "active"
-        let sessionBase = baseURL.appendingPathComponent("session").appendingPathComponent(sessionID)
+        guard let sessionID, UUID(uuidString: sessionID) != nil ||
+                sessionID.wholeMatch(of: /[a-zA-Z0-9_-]+/) != nil else {
+            throw LiveRuntimeError.ioFailed("WebDriverAgent returned no valid XCTest session.")
+        }
+        return baseURL.appendingPathComponent("session").appendingPathComponent(sessionID)
+    }
 
+    private func sendWDAInput(action: LiveInputAction, sessionBase: URL) throws -> String {
         switch action {
         case .tap(let x, let y, _):
             guard let x, let y else {
                 throw LiveRuntimeError.invalidInput("iOS WDA tap requires numeric --x and --y coordinates.")
             }
-            let endpoint = sessionBase.appendingPathComponent("wda/tap/0")
+            let endpoint = sessionBase.appendingPathComponent("wda/tap")
             let body = try JSONSerialization.data(withJSONObject: ["x": x, "y": y])
             _ = try performWDARequest(method: "POST", url: endpoint, body: body)
             return "POST \(endpoint.absoluteString)"
@@ -890,7 +978,21 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter {
             return "POST \(endpoint.absoluteString)"
         case .key(let name):
             let clean = try RuntimeInputSanitizer.validateTextInput(name)
-            let endpoint = baseURL.appendingPathComponent("wda/pressButton")
+            // UINavigationController goes back with a leading-edge swipe.
+            // XCUIDevice has no physical "back" button on iOS.
+            if clean.lowercased() == "back" {
+                let size = try wdaViewport(sessionBase)
+                return try sendWDAInput(action: .swipe(x1: 0, y1: size.height / 2,
+                    x2: size.width * 0.85, y2: size.height / 2, durationMs: 100), sessionBase: sessionBase)
+            }
+            let textKeys = ["return": "\n", "enter": "\n", "space": " ", "tab": "\t", "backspace": "\u{8}"]
+            if let value = textKeys[clean.lowercased()] {
+                let endpoint = sessionBase.appendingPathComponent("wda/keys")
+                let body = try JSONSerialization.data(withJSONObject: ["value": [value]])
+                _ = try performWDARequest(method: "POST", url: endpoint, body: body)
+                return "POST \(endpoint.absoluteString)"
+            }
+            let endpoint = sessionBase.appendingPathComponent("wda/pressButton")
             let body = try JSONSerialization.data(withJSONObject: ["name": clean])
             _ = try performWDARequest(method: "POST", url: endpoint, body: body)
             return "POST \(endpoint.absoluteString)"

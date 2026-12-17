@@ -139,3 +139,46 @@ public enum AXNormalizer {
         return nodes
     }
 }
+
+/// Full-tree identity survives interactive-only and depth filtering. Preorder
+/// ordinals alone cannot distinguish a replacement dialog with the same buttons.
+package struct AXIdentityIndex: Sendable {
+    private struct Element: Equatable, Sendable {
+        let role, name: String
+        let nativeId, parentRef: String?
+    }
+
+    private let elements: [String: Element]
+
+    package init(_ tree: [InspectNode]) {
+        var index = [String: Element]()
+        for node in tree {
+            guard let ref = node.ref else { continue }
+            index[ref] = Element(role: node.role, name: node.name, nativeId: node.nativeId, parentRef: node.parentRef)
+        }
+        elements = index
+    }
+
+    package func matchesPath(to node: InspectNode, in current: AXIdentityIndex) -> Bool {
+        var cursor = node.ref
+        var remaining = elements.count
+        while let ref = cursor {
+            guard remaining > 0, let old = elements[ref], current.elements[ref] == old else { return false }
+            remaining -= 1
+            cursor = old.parentRef
+        }
+        return node.ref != nil
+    }
+}
+
+extension AXNormalizer {
+    package static func filtered(_ tree: [InspectNode], for request: InspectRequest) -> [InspectNode] {
+        guard request.depth != nil || request.interactive == true else { return tree }
+        var levels = [String: UInt]()
+        return tree.filter { node in
+            let depth = (node.parentRef.flatMap { levels[$0] } ?? 0) + 1
+            if let ref = node.ref { levels[ref] = depth }
+            return depth <= (request.depth ?? .max) && (request.interactive != true || node.interactive)
+        }
+    }
+}

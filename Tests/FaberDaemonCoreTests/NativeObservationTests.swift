@@ -1,0 +1,262 @@
+#if !FABER_APP_STORE
+import FaberProtocol
+import Foundation
+import Synchronization
+import Testing
+@testable import FaberRuntime
+@testable import FaberDaemonCore
+
+/// Exercise the actual RPC router, live registry, artifact store, and SQLite
+/// action ledger. Only the device boundary is replaced. No guest is launched.
+@Suite("Native inspection and single-dispatch actions")
+struct NativeObservationTests {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+    private final class Guest: NativeObservationDriver {
+        struct State {
+            var nativeID = "send"
+            var containerID = "dialog"
+            var dx = 0.0
+            var scale = 2.0
+            var offscreen = false
+            var kind: CaptureKind = .sampledPreview
+            var rotateNextFrame = false
+            var frames = 0
+            var dropReply = false
+            var tail: [WebConsoleLine] = []
+            var actions: [LiveInputAction] = []
+        }
+        private let states = Mutex<[String: State]>([:])
+        let png = InMemoryWebTransport.solidPNG(width: 320, height: 240)
+        private let rotated = InMemoryWebTransport.solidPNG(width: 240, height: 320)
+
+        func update(_ id: String, _ change: (inout State) -> Void) {
+            states.withLock { change(&$0[id, default: State()]) }
+        }
+
+        func state(_ id: String) -> State {
+            states.withLock { $0[id, default: State()] }
+        }
+
+        func frame(_ session: LiveSession) throws -> NativeFrame {
+            update(session.sessionId) { $0.frames += 1 }
+            let s = state(session.sessionId)
+            let rotated = s.rotateNextFrame && s.frames.isMultiple(of: 2)
+            return NativeFrame(png: rotated ? self.rotated : png, scale: s.scale, captureKind: s.kind)
+        }
+
+        func tree(_ session: LiveSession) throws -> [RawAccessibilityNode] {
+            let s = state(session.sessionId)
+            let button = RawAccessibilityNode(role: "button", name: "Send", nativeId: s.nativeID,
+                x: 30 + s.dx, y: 30, width: 40, height: 32, hitX: 26 + s.dx, hitY: 28, hitWidth: 52, hitHeight: 40,
+                interactive: true, enabled: true, visible: !s.offscreen)
+            return [.init(role: "group", name: session.sessionId, nativeId: s.containerID, x: 0, y: 0, width: 160, height: 120,
+                          interactive: false, enabled: true, children: [button])]
+        }
+
+        func logs(_ session: LiveSession) throws -> [WebConsoleLine] { state(session.sessionId).tail }
+
+        func send(_ action: LiveInputAction, session: LiveSession) throws {
+            update(session.sessionId) { $0.actions.append(action) }
+            if state(session.sessionId).dropReply { throw POSIXError(.ECONNRESET) }
+        }
+    }
+
+    private struct Harness {
+        let paths: DaemonPaths
+        let runtime: RuntimeSessions
+        let router: DaemonRouter
+        let driver: Guest
+
+        init(root: URL) throws {
+            paths = .init(rootURL: root)
+            driver = Guest()
+            runtime = RuntimeSessions(paths: paths, nativeDriver: driver)
+            router = try DaemonRouter(paths: paths, runtime: runtime)
+        }
+
+        func register(_ platform: FaberPlatform, id: String = "primary") throws -> Session {
+            let device = "device-" + id
+            let live = LiveSession(sessionId: id, platform: try #require(LivePlatform(rawValue: platform.rawValue)),
+                                   device: device, posture: nil, host: "local", status: "running", startedAt: "")
+            let records = try runtime.registrations() + [live]
+            try JSONEncoder().encode(records).write(to: paths.rootURL.appending(path: "state/live-sessions.json"))
+            return try router.ledger.startSession(targetId: id, platform: platform, device: device,
+                                                  captureKind: .continuousVideo, sessionId: id)
+        }
+
+        func inspect(_ session: Session, som: Bool = false, interactive: Bool = false,
+                     after: UInt64? = nil, limit: Int = 200) throws -> InspectObservation {
+            let request = try InspectRequest(session: session.session, epoch: session.epoch, interactive: interactive,
+                som: som, logs: after.map { .init(after: $0, limit: limit) }, timeoutMs: 5_000)
+            return try router.handle("inspect", JSONValue(encoding: request)).decode(InspectObservation.self)
+        }
+
+        func tap(_ observation: InspectObservation, id: String = "a", thenInspect: Bool = false,
+                 session: String? = nil, on replacement: DaemonRouter? = nil) throws -> ActReceipt {
+            let request = try ActRequest(session: session ?? observation.session, epoch: observation.epoch,
+                snapshot: observation.snapshot, actionId: id, action: .init(op: .tap, ref: "@e2"),
+                timeoutMs: 5_000, thenInspect: thenInspect)
+            return try (replacement ?? router).handle("act", JSONValue(encoding: request)).decode(ActReceipt.self)
+        }
+    }
+
+    @Test("Every native platform preserves logical hit geometry and separate clean and marked artifacts",
+          arguments: FaberPlatform.allCases.filter { $0 != .web })
+    func nativeParity(_ platform: FaberPlatform) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(platform)
+        h.driver.update(session.session) {
+            $0.tail = [.init(level: "info", message: "first event")]
+            $0.kind = platform == .harmony ? .sampledPreview : .continuousVideo
+        }
+        let observation = try h.inspect(session, som: true, interactive: true, after: 0)
+        #expect(observation.platform == platform && observation.epoch == session.epoch)
+        #expect(observation.consistency == .bracketed && observation.skewBoundMs != nil)
+        #expect(observation.settle == .stable && observation.expiresInMs == 30_000)
+        #expect(observation.frame.clean.px == [320, 240])
+        #expect(observation.frame.toPx == [2, 0, 0, 2, 0, 0])
+        #expect(observation.viewport?.width == 160 && observation.viewport?.height == 120)
+        let units: [FaberPlatform: InspectFrame.Unit] = [.ios: .pt, .macos: .pt, .android: .dp,
+                                                         .linux: .dip, .windows: .dip, .harmony: .vp]
+        #expect(units[platform] == observation.frame.unit)
+        #expect(observation.nodes.map(\.ref) == ["@e2"])
+        #expect(observation.nodes.first?.parentRef == "@e1")
+        #expect(observation.nodes.first?.nativeId == "send")
+        #expect(observation.logs?.next == 1)
+        let marked = try #require(observation.frame.som)
+        #expect(marked.px == observation.frame.clean.px && marked.image != observation.frame.clean.image)
+        let clean = try Data(contentsOf: URL(fileURLWithPath: observation.frame.clean.image))
+        let annotated = try Data(contentsOf: URL(fileURLWithPath: marked.image))
+        #expect(clean == h.driver.png && annotated != clean)
+        let hash = try #require(try h.router.ledger.snapshotTreeSHA256(session: session.session, snapshot: observation.snapshot))
+        let stored = try JSONDecoder().decode(InspectObservation.self, from: h.router.artifacts.read(hash))
+        #expect(stored == observation)
+        let receipt = try h.tap(observation, thenInspect: true)
+        #expect(receipt.dispatch == .sent && receipt.settle == .stable)
+        let next = try #require(receipt.observation)
+        #expect(next.snapshot != observation.snapshot && next.nodes.map(\.ref) == ["@e1", "@e2"])
+        #expect(try h.router.ledger.latestSnapshot(session: session.session) == next.snapshot)
+        let replay = try h.tap(observation, thenInspect: true)
+        #expect(replay.dispatch == .sent)
+        #expect(h.driver.state(session.session).actions == [.tap(x: 52, y: 48, target: nil)])
+    }
+
+    @Test("Reused ordinal, bounds drift, visibility, changed scale and replacement guest reject dispatch",
+          arguments: ["identity", "ancestor", "drift", "hidden", "scale", "registration", "superseded"])
+    func stale(_ mutation: String) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.android)
+        let observation = try h.inspect(session, interactive: mutation == "ancestor")
+        switch mutation {
+        case "ancestor": h.driver.update(session.session) { $0.containerID = "another-dialog" }
+        case "identity": h.driver.update(session.session) { $0.nativeID = "replacement" }
+        case "drift": h.driver.update(session.session) { $0.dx = 2.01 }
+        case "hidden": h.driver.update(session.session) { $0.offscreen = true }
+        case "scale": h.driver.update(session.session) { $0.scale = 3 }
+        case "registration":
+            let replacement = LiveSession(sessionId: session.session, platform: .android, device: "replacement",
+                                          posture: nil, host: "local", status: "running", startedAt: "")
+            try JSONEncoder().encode([replacement]).write(to: root.appending(path: "state/live-sessions.json"))
+        default: _ = try h.inspect(session)
+        }
+        do {
+            _ = try h.tap(observation)
+            Issue.record("Issued a stale guest action")
+        } catch let error as AgentFailure {
+            #expect(error.code == .staleRef && error.retry == .inspect)
+        }
+        #expect(h.driver.state(session.session).actions.isEmpty)
+    }
+
+    @Test("A dropped native reply remains OUTCOME_UNKNOWN after reopening SQLite")
+    func lostReply() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.ios)
+        let observation = try h.inspect(session)
+        h.driver.update(session.session) { $0.dropReply = true }
+        for attempt in 0...2 {
+            let router = attempt == 2 ? try DaemonRouter(paths: h.paths, runtime: h.runtime) : h.router
+            do {
+                _ = try h.tap(observation, on: router)
+                Issue.record("Lost acknowledgement was accepted")
+            } catch let failure as AgentFailure {
+                #expect(failure.code == .outcomeUnknown && failure.retry == .never)
+            }
+        }
+        #expect(h.driver.state(session.session).actions.count == 1)
+    }
+
+    @Test("Repeated lines survive overlap, cursor pages and snapshots stay isolated between same-platform sessions")
+    func logCursors() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let phone = try h.register(.android)
+        let folded = try h.register(.android, id: "folded")
+        let line = WebConsoleLine(level: "info", message: "duplicate")
+        h.driver.update(phone.session) {
+            $0.tail = [.init(level: "Bearer " + "fixture", message: "Bearer " + "fixture"), line, line]
+        }
+        h.driver.update(folded.session) { $0.tail = [.init(level: "debug", message: "other device")] }
+        let a = try h.inspect(phone, after: 0, limit: 2)
+        let b = try h.inspect(folded, after: 0)
+        let first = try #require(a.logs)
+        #expect(first.next == 2 && first.lines.map(\.seq) == [1, 2])
+        #expect(first.lines.first?.message == "Bearer [REDACTED]")
+        #expect(first.lines.first?.level == "Bearer [REDACTED]")
+        #expect(b.logs?.lines.map(\.message) == ["other device"] && b.logs?.next == 1)
+        #expect(a.nodes.first?.name == phone.session && b.nodes.first?.name == folded.session)
+        do {
+            _ = try h.tap(a, session: folded.session)
+            Issue.record("Snapshot crossed guest sessions")
+        } catch let failure as AgentFailure { #expect(failure.code == .staleRef) }
+        h.driver.update(phone.session) { $0.tail = [line, line, .init(level: "info", message: "new")] }
+        let page = try #require(try h.inspect(phone, after: first.next).logs)
+        #expect(page.lines.map(\.message) == ["duplicate", "new"])
+        #expect(page.next == 4 && page.lost == 0)
+        #expect(try h.inspect(phone, after: page.next).logs?.lines.isEmpty == true)
+        #expect(try h.inspect(phone, after: .max).logs?.next == UInt64.max)
+        #expect(h.driver.state(phone.session).actions.isEmpty && h.driver.state(folded.session).actions.isEmpty)
+        h.driver.update(phone.session) { $0.tail = (1...2_000).map { .init(level: "info", message: "event \($0)") } }
+        let overrun = try #require(try h.inspect(phone, after: 0).logs)
+        #expect(overrun.lines.count == 200 && overrun.lost == 4 && overrun.next == 204)
+        #expect(try h.inspect(folded, after: 1).logs?.lines.isEmpty == true)
+    }
+
+    @Test("A settled Harmony sample stays Sampled, then follows the actual source when consent changes")
+    func captureKind() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.harmony)
+        for kind in [CaptureKind.sampledPreview, .continuousVideo, .sampledPreview] {
+            h.driver.update(session.session) { $0.kind = kind }
+            let reply = try h.router.handle("target.set", .object(["session": .string(session.session)]))
+            guard case .object(let fields) = reply, case .object(let results)? = fields["resultsBySession"],
+                  case .object(let values)? = results[session.session] else {
+                Issue.record("Missing target status")
+                return
+            }
+            #expect(values["status"] == .string(kind == .sampledPreview ? "sampled" : "settled"))
+            let current = try #require(try h.router.ledger.sessions().first)
+            #expect(current.captureKind == kind)
+            let observed = try h.inspect(current)
+            #expect(observed.settle == .stable && observed.frame.captureKind == kind)
+            #expect(h.router.media.hasFrame(session: current.session, generation: current.epoch))
+        }
+    }
+
+    @Test("Rotation within an AX bracket cannot qualify as stable evidence")
+    func rotation() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.ios)
+        h.driver.update(session.session) { $0.rotateNextFrame = true }
+        let observed = try h.inspect(session)
+        #expect(observed.frame.clean.px == [240, 320])
+        #expect(observed.consistency == .unstable && observed.settle == .timeout && !observed.isGradable)
+    }
+}
+#endif

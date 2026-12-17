@@ -179,7 +179,7 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
 
     /// Ensures LaunchServices-launched macOS apps (`Faber.app`) discover Homebrew, mise, local user binaries,
     /// and Android platform-tools identically to interactive terminal shells.
-    private static func augmentedPATH(existing: String?) -> String {
+    package static func augmentedPATH(existing: String?) -> String {
         let baseEntries = (existing ?? "/usr/bin:/bin:/usr/sbin:/sbin")
             .split(separator: ":")
             .map(String.init)

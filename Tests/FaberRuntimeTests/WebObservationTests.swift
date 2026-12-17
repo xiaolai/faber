@@ -1,0 +1,293 @@
+import FaberProtocol
+import Foundation
+import Testing
+@testable import FaberRuntime
+
+@Suite("Web reference, overlay and console parity")
+struct WebObservationTests {
+    private actor Page: WebContextTransport {
+        private(set) var actions = [ActRequest.Action]()
+        var value: WebPageSnapshot
+        private var failAfterInput = false
+
+        init() {
+            let input = RawAccessibilityNode(role: "textbox", name: "Email", nativeId: "contact",
+                x: 10, y: 12, width: 30, height: 14, hitX: 8, hitY: 10, hitWidth: 40, hitHeight: 20,
+                interactive: true, enabled: true, visible: true)
+            let main = RawAccessibilityNode(role: "main", name: "", x: 0, y: 0, width: 160, height: 100,
+                interactive: false, enabled: true, children: [input])
+            var other = input
+            other.name = "Name"
+            other.nativeId = "name"
+            other.x = 70
+            other.hitX = 62
+            value = WebPageSnapshot(nodes: [main, other], png: InMemoryWebTransport.solidPNG(width: 320, height: 200),
+                href: "https://fixture.test/", devicePixelRatio: 2, quietFrames: 2)
+        }
+
+        func change(_ update: @Sendable (inout WebPageSnapshot) -> Void) { update(&value) }
+        func loseFollowup() { failAfterInput = true }
+        func open(session: String, url: String, width: Int, height: Int) async throws {}
+        func launches() async -> Int { 1 }
+        func dispatches() async -> Int { actions.count }
+        func cookies(session: String) async throws -> [String: String] { [:] }
+        func snapshot(session: String) async throws -> WebPageSnapshot {
+            if failAfterInput && !actions.isEmpty { throw WebTransportFault.unavailable("fixture") }
+            defer { value.console = []; value.droppedConsoleLines = 0 }
+            return value
+        }
+        func perform(session: String, action: ActRequest.Action) async throws -> WebPageSnapshot {
+            actions.append(action)
+            return value
+        }
+    }
+
+    private struct Fixture {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let page = Page()
+        let driver: WebDriver
+
+        init() async throws {
+            driver = WebDriver(transport: page, artifacts: directory)
+            try await driver.open(session: "web", url: "https://fixture.test/", width: 160, height: 100)
+        }
+
+        func inspect(interactive: Bool = true, depth: UInt? = nil, after: UInt64? = nil) async throws -> InspectObservation {
+            try await driver.inspect(InspectRequest(session: "web", epoch: 1, interactive: interactive, depth: depth,
+                som: true, logs: after.map { .init(after: $0, limit: 2) }, timeoutMs: 1_000))
+        }
+
+        func act(_ observation: InspectObservation, _ action: ActRequest.Action, id: String = UUID().uuidString,
+                 thenInspect: Bool = false) async throws -> ActReceipt {
+            try await driver.act(ActRequest(session: "web", epoch: 1, snapshot: observation.snapshot, actionId: id,
+                action: action, timeoutMs: 1_000, thenInspect: thenInspect))
+        }
+
+        func clean() { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    @Test("Filters and Set-of-Mark use full-tree refs and act uses the logical hit center")
+    func filteredRefs() async throws {
+        let f = try await Fixture()
+        defer { f.clean() }
+        let single = try await f.inspect(depth: 1)
+        #expect(single.nodes.map(\.ref) == ["@e3"])
+        #expect(await f.driver.lastPills.map(\.ref) == ["@e3"])
+        await #expect(throws: AgentFailure.self) { try await f.act(single, .init(op: .tap, ref: "@e2")) }
+        _ = try await f.act(single, .init(op: .tap, ref: "@e3"))
+        let all = try await f.inspect()
+        #expect(all.nodes.map(\.ref) == ["@e2", "@e3"])
+        #expect(all.viewport?.width == 160)
+        #expect(all.frame.som?.px == [320, 200])
+        _ = try await f.act(all, .init(op: .type, ref: "@e2", text: "hello"))
+        _ = try await f.act(all, .init(op: .scroll, target: "contact", delta: [0, 20]))
+        _ = try await f.act(all, .init(op: .tap, norm: [1, 1]))
+        let rejected = try await f.act(all, .init(op: .tap, xy: [160, 10]))
+        #expect(rejected.dispatch == .rejected)
+        #expect(await f.page.actions.map(\.xy) == [[82, 20], [28, 20], [28, 20], [159.5, 99.5]])
+        let empty = try await f.inspect(depth: 0)
+        #expect(empty.nodes.isEmpty && empty.frame.som == nil)
+        #expect(await f.driver.lastPills.isEmpty)
+    }
+
+    @Test("Reject changed identity, visibility, readiness and geometry before dispatch",
+          arguments: ["role", "name", "id", "parent", "replacedAncestor", "disabled", "hidden", "passive", "hit", "zero", "scale", "frame", "epoch"])
+    func stale(_ change: String) async throws {
+        let f = try await Fixture()
+        defer { f.clean() }
+        let seen = try await f.inspect()
+        await f.page.change { page in
+            switch change {
+            case "role": page.nodes[0].children[0].role = "button"
+            case "name": page.nodes[0].children[0].name = "Replacement"
+            case "id": page.nodes[0].children[0].nativeId = "different"
+            case "parent":
+                let child = page.nodes[0].children.removeFirst()
+                page.nodes.insert(child, at: 1)
+            case "replacedAncestor": page.nodes[0].nativeId = "replacement-dialog"
+            case "disabled": page.nodes[0].children[0].enabled = false
+            case "hidden": page.nodes[0].children[0].visible = false
+            case "passive": page.nodes[0].children[0].interactive = false
+            case "hit": page.nodes[0].children[0].hitX = 11
+            case "zero": page.nodes[0].children[0].hitWidth = 0
+            case "scale": page.devicePixelRatio = 1
+            case "frame": page.png = InMemoryWebTransport.solidPNG(width: 321, height: 200)
+            default: break
+            }
+        }
+        if change == "epoch" { await f.driver.syncEpoch(2, for: "web") }
+        do {
+            _ = try await f.act(seen, .init(op: .tap, ref: "@e2"))
+            Issue.record("stale ref was dispatched")
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .staleRef && failure.dispatch == .notSent)
+        }
+        #expect(await f.page.actions.isEmpty)
+    }
+
+    @Test("A missing target, ambiguous target or passive ref never falls back to the first button")
+    func missingTarget() async throws {
+        let f = try await Fixture()
+        defer { f.clean() }
+        await f.page.change { $0.nodes[1].name = "Email" }
+        let seen = try await f.inspect(interactive: false)
+        for target in ["Email", "missing"] {
+            await #expect(throws: AgentFailure.self) { try await f.act(seen, .init(op: .tap, target: target)) }
+        }
+        await #expect(throws: AgentFailure.self) { try await f.act(seen, .init(op: .tap, ref: "@e1")) }
+        #expect(await f.page.actions.isEmpty)
+    }
+
+    @Test("Transport overflow, repeated lines, redaction and stale preflight logs survive pagination")
+    func cursor() async throws {
+        let f = try await Fixture()
+        defer { f.clean() }
+        await f.page.change { page in
+            page.console = [.init(level: "log", message: "before")]
+        }
+        let seen = try await f.inspect()
+        await f.page.change { page in
+            page.droppedConsoleLines = 7
+            let repeated = WebConsoleLine(level: "log", message: "again")
+            page.console = [repeated, repeated, .init(level: "error", message: InMemoryWebTransport.sampleBearer)]
+            page.nodes[0].children[0].enabled = false
+        }
+        await #expect(throws: AgentFailure.self) { try await f.act(seen, .init(op: .tap, ref: "@e2")) }
+        let first = try #require(try await f.inspect(after: 0).logs)
+        #expect(first.lost == 8 && first.next == 10)
+        #expect(first.lines.map(\.message) == ["again", "again"])
+        let second = try #require(try await f.inspect(after: first.next).logs)
+        #expect(second.next == 11 && second.lost == 0)
+        #expect(second.lines.map(\.message) == ["Bearer [REDACTED]"])
+        #expect(try await f.inspect(after: second.next).logs?.lines.isEmpty == true)
+    }
+
+    @Test("Reusing an action ID cannot return a different session's cached observation")
+    func actionIdentity() async throws {
+        let f = try await Fixture()
+        defer { f.clean() }
+        let seen = try await f.inspect()
+        let tap = try ActRequest.Action(op: .tap, ref: "@e2")
+        let first = try await f.act(seen, tap, id: "shared", thenInspect: true)
+        #expect(first.observation != nil)
+        #expect(try await f.act(seen, tap, id: "shared", thenInspect: true) == first)
+        try await f.driver.open(session: "other", url: "https://fixture.test/other", width: 160, height: 100)
+        let second = try await f.driver.inspect(.init(session: "other", epoch: 1, timeoutMs: 1_000))
+        do {
+            _ = try await f.driver.act(.init(session: "other", epoch: 1, snapshot: second.snapshot, actionId: "shared",
+                                             action: tap, timeoutMs: 1_000, thenInspect: true))
+            Issue.record("Unexpected receipt for reused action ID")
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .outcomeUnknown)
+        }
+        #expect(await f.page.actions.count == 1)
+    }
+
+    @Test("Losing a post-action inspection never permits another dispatch")
+    func noReplay() async throws {
+        let f = try await Fixture()
+        defer { f.clean() }
+        let seen = try await f.inspect()
+        await f.page.loseFollowup()
+        for _ in 0..<2 {
+            do {
+                _ = try await f.act(seen, .init(op: .tap, ref: "@e2"), id: "once", thenInspect: true)
+                Issue.record("missing unknown outcome")
+            } catch let failure as AgentFailure {
+                #expect(failure.code == .outcomeUnknown && failure.retry == .never)
+            }
+        }
+        #expect(await f.page.actions.count == 1)
+    }
+
+    #if !FABER_APP_STORE
+    @Test("Playwright helper dispatches through a recording page and caps its pending console")
+    func bridgeOperations() throws {
+        guard let node = PlaywrightBridge.resolveNodeExecutable() else { return }
+        let script = PlaywrightBridge.pageOperations + #"""
+        const assert = require('node:assert/strict');
+        (async () => {
+          const events = [], handlers = {};
+          const record = name => (...args) => events.push([name, ...args]);
+          const page = {
+            on: (name, callback) => handlers[name] = callback,
+            evaluate: (fn, point) => fn(point),
+            mouse: {click: record('click'), move: record('move'), wheel: record('wheel'), down: record('down'), up: record('up')},
+            keyboard: {type: record('type'), press: record('press')},
+            waitForTimeout: record('wait'), goBack: record('back')
+          };
+          const drain = captureConsole(page);
+          for (let i = 0; i < 2002; i++) handlers.console({type: () => 'log', text: () => String(i)});
+          handlers.pageerror('error');
+          const batch = drain();
+          assert.equal(batch.droppedConsoleLines, 3);
+          assert.equal(batch.console.length, 2000);
+          assert.equal(batch.console[0].message, '3');
+          assert.equal(batch.console.at(-1).level, 'pageerror');
+          assert.deepEqual(drain(), {console: [], droppedConsoleLines: 0});
+          const response = status => ({status: () => status, request: () => ({method: () => 'GET'}),
+            url: () => 'https://fixture.test/missing?q=hidden#hidden'});
+          handlers.response(response(399));
+          handlers.response(response(400));
+          handlers.response(response(503));
+          handlers.pageerror('Bearer ' + 'x'.repeat(10000));
+          handlers.console({type: () => 'log', text: () => 'A' + '漢'.repeat(5000)});
+          handlers.console({type: () => 'info', text: () => 'https://fixture.test/o?q=hidden'});
+          const safe = drain().console;
+          assert.equal(safe.length, 5);
+          assert.deepEqual(safe[0], {level:'http', message:'HTTP 400 GET /missing'});
+          assert.equal(safe[1].message, 'HTTP 503 GET /missing');
+          assert.equal(safe[2].message, 'Bearer [REDACTED]');
+          assert.equal(safe[3].message, 'A' + '漢'.repeat(1365));
+          assert.equal(safe[4].message, 'https://fixture.test/o');
+          assert.equal(logText('漢'.repeat(2000)), '漢'.repeat(1365));
+          global.document = {elementFromPoint: () => null};
+          assert.equal(await dispatchAction(page, {op: 'tap', target: 'missing'}), false);
+          assert.equal(await dispatchAction(page, {op: 'type', xy: [1,2], text: 'no'}), false);
+          assert.equal(events.length, 0);
+          const field = {matches: s => s.startsWith('textarea'), focus() { document.activeElement = this; }};
+          document.elementFromPoint = () => field;
+          for (const action of [{op:'type', xy:[1,2], text:'yes'}, {op:'tap', xy:[3,4]},
+            {op:'scroll', xy:[1,2], delta:[0,5]}, {op:'swipe', xy:[1,2], endXY:[3,4], durationMs:0},
+            {op:'key', key:'Enter'}, {op:'back'}, {op:'wait', durationMs:320}]) {
+            assert.equal(await dispatchAction(page, action), true);
+          }
+          assert.deepEqual(events, [['type','yes'],['click',3,4],['move',1,2],['wheel',0,5],
+            ['move',1,2],['down'],['move',3,4],['up'],['press','Enter'],['back'],['wait',320]]);
+          await assert.rejects(dispatchAction(page, {op: 'bogus'}), /Unsupported/);
+          const element = (tagName, id, parentElement) => ({
+            tagName, id, parentElement, childNodes: [], innerText: id,
+            getAttribute: () => null, closest: () => null,
+            matches: selector => tagName === 'BUTTON' && selector.startsWith('button,'),
+            getBoundingClientRect: () => ({x: 1, y: 2, width: 50, height: 20})
+          });
+          const main = element('MAIN', 'main');
+          const wrapper = element('DIV', '', main);
+          const btn = element('BUTTON', 'inside', wrapper);
+          const external = element('BUTTON', 'outside');
+          document.querySelectorAll = () => [main, btn, external];
+          global.getComputedStyle = () => ({color: 'black', backgroundColor: 'rgb(255, 255, 255)'});
+          global.location = {href: 'https://fixture.test/'};
+          global.window = {devicePixelRatio: 2};
+          process.stdout.write(JSON.stringify(readDOM()));
+        })().catch(e => {console.error(e); process.exitCode = 1;});
+        """#
+        let runner = Process()
+        runner.executableURL = URL(fileURLWithPath: node)
+        runner.arguments = ["-e", script]
+        let output = Pipe()
+        runner.standardOutput = output
+        try runner.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        runner.waitUntilExit()
+        try #require(runner.terminationStatus == 0)
+        let payload = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let page = try PlaywrightBridge.decode(payload)
+        let nodes = try AXNormalizer.normalize(page.nodes)
+        #expect(nodes.map(\.nativeId) == ["main", "inside", "outside"])
+        #expect(nodes.map(\.parentRef) == [nil, "@e1", nil])
+        #expect(try AXNormalizer.normalize(page.nodes, depth: 1).map(\.nativeId) == ["main", "outside"])
+        #expect(throws: WebTransportFault.self) { try PlaywrightBridge.decode(["nodes": [["role": "button"]]]) }
+    }
+    #endif
+}

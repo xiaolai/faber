@@ -1,0 +1,465 @@
+import Foundation
+import Testing
+@testable import FaberRuntime
+
+@Suite("Qualified mobile observation")
+struct MobileObservationTests {
+    #if !FABER_APP_STORE
+    @Test("Opt-in read-only scrcpy, UiAutomation and log proof on an idle emulator",
+          .enabled(if: ProcessInfo.processInfo.environment["FABER_AVD_SMOKE_SERIAL"] != nil))
+    func liveAVDObservation() throws {
+        let env = ProcessInfo.processInfo.environment
+        let serial = try #require(env["FABER_AVD_SMOKE_SERIAL"])
+        let name = try #require(env["FABER_AVD_SMOKE_NAME"])
+        let session = LiveSession(sessionId: "avd-smoke", platform: .android, device: serial, posture: .phone,
+            host: "local", status: "running", startedAt: "", metadata: [
+                "serial": serial, "avdName": name, "bundleId": env["FABER_AVD_SMOKE_BUNDLE"] ?? "com.android.systemui"
+            ])
+        let driver = MobileObservationDriver()
+        defer { driver.close(session) }
+        let first = try driver.frame(session)
+        #expect(first.captureKind == .continuousVideo)
+        #expect(first.png.starts(with: [137,80,78,71,13,10,26,10]))
+        #expect(first.scale > 0)
+        let nodes = try driver.tree(session)
+        #expect(!nodes.isEmpty)
+        if env["FABER_AVD_SMOKE_IDLE"] == "1" { Thread.sleep(forTimeInterval: 11) }
+        let second = try driver.frame(session)
+        #expect(second.captureKind == .continuousVideo)
+        #expect(second.scale == first.scale)
+        let logs = try driver.logs(session)
+        #expect(logs.count <= 2000)
+        print("scrcpy PNG bytes \(first.png.count), \(second.png.count), scale \(first.scale), roots \(nodes.count), log lines \(logs.count)")
+    }
+    #endif
+}
+
+extension MobileObservationTests {
+    private func android(_ device: String = "emulator-5554", avd: String = "TestFold") -> LiveSession {
+        .init(sessionId: "avd", platform: .android, device: device, posture: .folded, host: "local", status: "running",
+              startedAt: "", metadata: ["serial": device, "avdName": avd, "bundleId": "org.example.app"])
+    }
+
+    private func harmony(_ device: String = "127.0.0.1:14800") -> LiveSession {
+        .init(sessionId: "hvd", platform: .harmony, device: device, posture: .phone, host: "local", status: "running",
+              startedAt: "", metadata: ["target": device, "emulatorName": "TestHVD", "canary": "sampled"])
+    }
+
+    @Test("No physical or ambiguous device may receive daemon operations")
+    func rejectsUnknownDevices() throws {
+        let mock = MockCommandExecutor { _ in .init(exitCode: 0, stdoutString: "ok") }
+        let driver = MobileObservationDriver(executor: mock)
+        for invalid in ["emulator-", "emulator-0000", "emulator-65536", "emulator-5554:usb", "physical"] {
+            #expect(!AndroidLiveAdapter.isEmulatorSerial(invalid))
+            #expect(throws: LiveRuntimeError.self) { try driver.send(.key(name: "enter"), session: android(invalid)) }
+        }
+        #expect(throws: LiveRuntimeError.self) { try driver.tree(harmony("USB_device")) }
+        #expect(mock.executedSpecs.isEmpty)
+        #expect(throws: LiveRuntimeError.self) { try driver.send(.key(name: "enter"), session: android()) }
+        #expect(!mock.executedSpecs.contains { $0.arguments.contains("input") })
+        #expect(throws: LiveRuntimeError.self) { try AndroidLiveAdapter(executor: mock).start(options: .init()) }
+        #expect(throws: LiveRuntimeError.self) { try AndroidLiveAdapter(executor: mock).capture(outputPath: "/dev/null", session: nil) }
+        #expect(!mock.executedSpecs.contains { $0.arguments.contains("screencap") })
+        #expect(MobileObservationDriver.scrcpyPin("scrcpy 5.1 <upstream>") == "5.1")
+        #expect(MobileObservationDriver.scrcpyPin("scrcpy 5.1.99") == nil)
+        #expect(MobileObservationDriver.scrcpyPin("scrcpy 5.1-preview") == nil)
+        #expect(AndroidLiveAdapter.runningAVDName("OK") == nil)
+        #expect(AndroidLiveAdapter.runningAVDName("Fold\nKO: failure") == nil)
+        #expect(AndroidLiveAdapter.runningAVDName("Fold\nOK\n") == "Fold")
+    }
+
+    @Test("An existing emulator must be booted before a posture command")
+    func attachBootGuard() {
+        let mock = MockCommandExecutor { spec in
+            if spec.arguments == ["devices"] { return .init(exitCode: 0, stdoutString: "List of devices attached\nemulator-5554 device\n") }
+            if spec.arguments.last == "name" { return .init(exitCode: 0, stdoutString: "Fold\nOK") }
+            if spec.arguments.last == "sys.boot_completed" { return .init(exitCode: 0, stdoutString: "0") }
+            return .init(exitCode: 1)
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            try AndroidLiveAdapter(executor: mock).start(options: .init(device: "emulator-5554", posture: .folded))
+        }
+        #expect(!mock.executedSpecs.contains { $0.arguments.contains("device_state") })
+    }
+
+    @Test("ADB uses the selected AVD, scales pixels to dp and back, and scopes logs to the app PID")
+    func androidObservation() throws {
+        let mock = MockCommandExecutor { spec in
+            let args = spec.arguments
+            guard args.prefix(2) == ["-s", "emulator-5554"] else { return .init(exitCode: 8) }
+            if args.last == "name" { return .init(exitCode: 0, stdoutString: "TestFold\nOK\n") }
+            if args.last == "sys.boot_completed" { return .init(exitCode: 0, stdoutString: "1\n") }
+            if args.last == "density" { return .init(exitCode: 0, stdoutString: "Physical density: 480\nOverride density: 320") }
+            if args.last?.contains("uiautomator dump") == true {
+                return .init(exitCode: 0, stdoutString: #"<hierarchy><node text="Save" resource-id="save" class="android.view.View" clickable="true" enabled="true" bounds="[24,48][88,144]"/></hierarchy>"#)
+            }
+            if args.contains("pidof") { return .init(exitCode: 0, stdoutString: "343\n") }
+            if args.contains("--pid=343") {
+                return .init(exitCode: 0, stdoutString: "--------- beginning of main\n12.1 Info Bearer example\n--------- switch to system\n")
+            }
+            if args.contains("input") { return .init(exitCode: 0) }
+            return .init(exitCode: 4)
+        }
+        let driver = MobileObservationDriver(executor: mock)
+        let session = android()
+        let node = try #require(driver.tree(session).first)
+        #expect(node.nativeId == "save" && node.interactive && node.enabled)
+        #expect(node.x == 12 && node.y == 24 && node.width == 32 && node.height == 48)
+        try driver.send(.tap(x: 28, y: 48, target: nil), session: session)
+        #expect(mock.executedSpecs.last?.arguments.suffix(3) == ["tap", "56", "96"])
+        try driver.send(.swipe(x1: 5, y1: 6, x2: 35, y2: 95, durationMs: 280), session: session)
+        #expect(mock.executedSpecs.last?.arguments.suffix(6) == ["swipe", "10", "12", "70", "190", "280"])
+        #expect(try driver.logs(session).map(\.message) == ["12.1 Info Bearer [REDACTED]"])
+        #expect(throws: LiveRuntimeError.self) { try driver.tree(android(avd: "AnotherAVD")) }
+    }
+
+    @Test("Simulator logs exclude query headers and redact before the UTF-8 byte cap")
+    func simulatorLogHeaders() throws {
+        let id = UUID().uuidString
+        let live = LiveSession(sessionId: "sim", platform: .ios, device: id, posture: .phone, host: "local",
+            status: "running", startedAt: "", metadata: ["simulator": id, "bundleId": "org.example.demo"])
+        let padding = String(repeating: "x", count: 4089) + " "
+        let mock = MockCommandExecutor { spec in
+            if spec.arguments == ["simctl", "spawn", id, "launchctl", "list"] {
+                return .init(exitCode: 0, stdoutString: """
+                322   0   UIKitApplication:org.example.demo.extension[abcd][rb-legacy]
+                328   0   UIKitApplication:org.example.demo[abcd][rb-legacy]
+                """)
+            }
+            guard spec.arguments.prefix(5) == ["simctl", "spawn", id, "log", "show"],
+                  spec.arguments.last == "processIdentifier == 328" else { return .init(exitCode: 7) }
+            return .init(exitCode: 0, stdoutString: """
+            Filtering the log data using "subsystem BEGINSWITH..."
+            Skipping info and debug messages, pass --info and/or --debug to include.
+            Timestamp               Ty Process[PID:TID]
+            \(padding)sk-\(String(repeating: "a", count: 18))
+            2026-01-01 app changed
+            """)
+        }
+        let lines = try MobileObservationDriver(executor: mock).logs(live)
+        #expect(lines.map(\.message) == [padding + "[REDAC", "2026-01-01 app changed"])
+    }
+
+    @Test("Postures are applied once, and only an observed transition succeeds")
+    func postures() throws {
+        for (posture, state, mode, status) in [(DevicePosture.folded, "0", "-p", "FOLDED"),
+            (.halfOpen, "1", "-z", "HALF_FOLD"), (.unfolded, "2", "-y", "EXPAND")] {
+            let mock = MockCommandExecutor { spec in
+                if spec.arguments.last == "name" { return .init(exitCode: 0, stdoutString: "TestFold\nOK") }
+                if spec.arguments.last == "print-state" { return .init(exitCode: 0, stdoutString: state) }
+                if spec.arguments.last == "DisplayManagerService" { return .init(exitCode: 0, stdoutString: " -p |switch to fold status\n -z |switch to fold half status\n -y |switch to expand status") }
+                if spec.arguments.contains("hidumper") { return .init(exitCode: 0, stdoutString: "PhysicalFoldStatus: EXPAND\nDisplayFoldStatus: \(status)") }
+                return .init(exitCode: 0)
+            }
+            let avd = AndroidLiveAdapter(executor: mock)
+            _ = try avd.input(action: .posture(posture), session: android())
+            #expect(mock.executedSpecs[1].arguments.suffix(3) == ["device_state", "state", state])
+            let h = HarmonyOSLiveAdapter(executor: mock)
+            _ = try h.input(action: .posture(posture), session: harmony())
+            #expect(mock.executedSpecs[4].arguments == ["-t", "127.0.0.1:14800", "shell", "hidumper", "-s", "DisplayManagerService", "-a", mode])
+            #expect(mock.executedSpecs[5].arguments.suffix(2) == ["-a", "-a"])
+            #expect(mock.executedSpecs.count == 6)
+        }
+        let wrong = MockCommandExecutor { spec in
+            .init(exitCode: 0, stdoutString: spec.arguments.last == "name" ? "TestFold\nOK" : "Base state: 2")
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            try AndroidLiveAdapter(executor: wrong).input(action: .posture(.unfolded), session: android())
+        }
+        #expect(wrong.executedSpecs.filter { $0.arguments.contains("state") }.count == 1)
+    }
+
+    @Test("Unadvertised and ambiguous fold controls never pass as a confirmed transition")
+    func harmonyPostureProof() throws {
+        let mock = MockCommandExecutor { _ in .init(exitCode: 0, stdoutString: " -yy |expand both axes") }
+        #expect(throws: LiveRuntimeError.self) {
+            try HarmonyOSLiveAdapter(executor: mock).input(action: .posture(.unfolded), session: harmony())
+        }
+        #expect(mock.executedSpecs.count == 1)
+        for invalid in ["PhysicalFoldStatus: FOLDED", "FoldStatus: UNKNOWN", "FoldStatus: 1\nFoldStatus: 2",
+                        "DisplayFoldStatus: 2abc", "FoldStatus: 11", "FoldStatus: FOLD_STATE_EXPAND_WITH_SECOND_EXPAND"] {
+            #expect(HarmonyOSLiveAdapter.observedPosture(invalid) == nil)
+        }
+        #expect(HarmonyOSLiveAdapter.observedPosture("FoldStatus: 3") == .halfOpen)
+        let spec = try HarmonyOSLiveAdapter(executor: mock).buildStartEmulatorCommand(
+            emulatorName: "Fold", host: nil, hdcPort: 14561, noWindow: true)
+        #expect(spec.arguments.last?.contains("-noWindow -hdcPort 14561") == true)
+    }
+
+    @Test("The DevEco CLI needs positive evidence and rejects conflicting versions")
+    func headlessGuard() {
+        for bad in [nil, "", "ok", "DevEco Emulator 5.0", "6.x.1", "6.1-preview", "-list", "-start",
+                    "Android emulator version 36", "Unknown option -list -start"] as [String?] {
+            #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: bad, sdkPackageVersion: nil))
+        }
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "6.1", sdkPackageVersion: "6.a.1"))
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "6.0", sdkPackageVersion: "6.2"))
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "6.x.0", sdkPackageVersion: "6.2"))
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "-list -start", sdkPackageVersion: "5.0"))
+        #expect(HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "HarmonyOS Emulator :6.1.1.200", sdkPackageVersion: nil))
+        #expect(HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: nil, sdkPackageVersion: "6.1"))
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "Emulator 5.0 -list -start", sdkPackageVersion: "6.2"))
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "HarmonyOS Emulator :5.0.1\n-list -start", sdkPackageVersion: "6.2"))
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "5.0.1\n-list -start", sdkPackageVersion: "6.2"))
+        #expect(HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "Emulator 6.1 -list -start", sdkPackageVersion: nil))
+        #expect(HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "HarmonyOS Emulator :6.1.1.200\n-list -start", sdkPackageVersion: nil))
+        #expect(HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "Emulator [-start <name>]\n-list: available HVDs", sdkPackageVersion: "6.1.1.200"))
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "Emulator [-startup <name>]\n-list: available HVDs", sdkPackageVersion: "6.1.1.200"))
+        #expect(!HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: "Usage:\n -list\n -start <name>", sdkPackageVersion: nil))
+    }
+
+    @Test("A failed or contradicted DevEco probe cannot enumerate or launch a guest", arguments: [true, false])
+    func failedProbe(nonzero: Bool) {
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "which" { return .init(exitCode: 0, stdoutString: "/opt/sdk/\(spec.arguments[0])") }
+            if spec.arguments == ["-version"] {
+                return .init(exitCode: nonzero ? 1 : 0, stdoutString: "HarmonyOS Emulator 6.1.1",
+                             stderrString: nonzero ? "" : "Unknown option -version")
+            }
+            if spec.arguments == ["list", "targets"] { return .init(exitCode: 0, stdoutString: "[Empty]") }
+            return .init(exitCode: 0, stdoutString: "TestHVD")
+        }
+        let adapter = HarmonyOSLiveAdapter(executor: mock, emulatorBootWaitMilliseconds: 0)
+        #expect(throws: LiveRuntimeError.self) { try adapter.start(options: .init(device: "emulator:TestHVD")) }
+        #expect(!mock.executedSpecs.contains { $0.arguments == ["-list"] || $0.executable == "/bin/sh" })
+    }
+
+    @Test("Harmony canary takes a real sampled route and does not request recording")
+    func harmonyObservation() throws {
+        let mock = MockCommandExecutor { spec in
+            let args = spec.arguments
+            guard args.prefix(2) == ["-t", "127.0.0.1:14800"] else { return .init(exitCode: 7) }
+            if args.last == "const.display.density" { return .init(exitCode: 0, stdoutString: "320") }
+            if args.contains("recv"), let path = args.last {
+                let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+                try? png?.write(to: URL(fileURLWithPath: path))
+            }
+            if args.last?.contains("dumpLayout") == true {
+                return .init(exitCode: 0, stdoutString: #"{"attributes":{"id":"field","type":"TextInput","clickable":"true","focused":"true","bounds":"[20,40][100,120]"}}"#)
+            }
+            return .init(exitCode: 0)
+        }
+        let driver = MobileObservationDriver(executor: mock)
+        let frame = try driver.frame(harmony())
+        #expect(frame.captureKind == .sampledPreview && frame.scale == 2)
+        #expect(mock.executedSpecs.contains { $0.arguments.contains("screenCap") })
+        #expect(!mock.executedSpecs.contains { $0.arguments.contains("send") })
+        let root = try #require(driver.tree(harmony()).first)
+        #expect(root.x == 10 && root.y == 20 && root.nativeId == "field")
+        try driver.send(.type(text: "two words", target: nil), session: harmony())
+        #expect(mock.executedSpecs.last?.arguments.suffix(4) == ["inputText", "60", "80", "'two words'"])
+    }
+
+    @Test("MJPEG and PNG framing handle chunk boundaries and multiple frames")
+    func framing() throws {
+        let jpeg = Data([255,216,7,8,255,217])
+        let png = Data([137,80,78,71,13,10,26,10,0,73,69,78,68,174,66,96,130])
+        #expect(throws: LiveRuntimeError.self) { try MobileImageStream.decoded(png) }
+        for (format, image) in [(MobileImageStream.Format.jpeg, jpeg), (.png, png)] {
+            var parser = MobileImageStream(format)
+            var decoded: [Data] = []
+            let header = format == .jpeg ? Data("--Boundary\r\nContent-Type: image/jpeg\r\n\r\n".utf8) : Data()
+            for byte in header + image + header + image {
+                try parser.append(Data([byte])) { decoded.append($0) }
+            }
+            #expect(decoded == [image, image])
+        }
+    }
+
+    @Test("Only sequenced, consented raw RGBA screen packets become PNGs")
+    func permission() throws {
+        var parser = MobileImageStream(.consentedRGBA)
+        var output = Data()
+        let payload = Data("FSC1".utf8) + Data([0,0,0,1, 0,0,0,1, 0,0,0,1, 45,0,12,255])
+        try parser.append(payload.prefix(17)) { _ in Issue.record("An incomplete frame was emitted") }
+        try parser.append(payload.suffix(3)) { output = $0 }
+        #expect(output.starts(with: [137,80,78,71,13,10,26,10]))
+        #expect(throws: LiveRuntimeError.self) { try parser.append(payload) { _ in } }
+        var denied = MobileImageStream(.consentedRGBA)
+        #expect(throws: LiveRuntimeError.self) { try denied.append(Data("permission denied".utf8)) { _ in } }
+    }
+
+    @Test("iOS semantic fallback and input are bound to idb's specific simulator")
+    func simulator() throws {
+        let id = UUID().uuidString
+        let mock = MockCommandExecutor { spec in
+            guard spec.executable == "idb", spec.arguments.suffix(2) == ["--udid", id] else { return .init(exitCode: 7) }
+            return .init(exitCode: 0, stdoutString: #"[{"AXLabel":"Go","type":"Button","frame":{"x":10,"y":12,"width":40,"height":44}}]"#)
+        }
+        let driver = MobileObservationDriver(executor: mock)
+        let live = LiveSession(sessionId: "sim", platform: .ios, device: id, posture: .phone, host: "local",
+            status: "running", startedAt: "", metadata: ["simulator": id])
+        let item = try #require(driver.tree(live).first)
+        #expect(item.name == "Go" && item.x == 10 && item.interactive)
+        try driver.send(.tap(x: 30, y: 34, target: nil), session: live)
+        #expect(mock.executedSpecs.last?.arguments == ["ui", "tap", "30", "34", "--udid", id])
+        let source = Data(#"{"value":{"rawIdentifier":"go","name":"Go","type":"Button","isVisible":"0","rect":{"x":1,"y":2,"width":24,"height":44}}}"#.utf8)
+        let node = try IOSLiveAdapter.parseWDASourceJSON(source)
+        #expect(node.automationId == "go" && node.isOffscreen == true)
+    }
+
+    @Test("WDA navigates back using the active viewport and uses text keys for return")
+    func simulatorBack() throws {
+        let base = try #require(URL(string: "http://127.0.0.1:8100/session/sim"))
+        let adapter = IOSLiveAdapter { method, url, body in
+            switch (method, url.path) {
+            case ("GET", "/session/sim/window/size"):
+                return (200, Data(#"{"value":{"width":400,"height":820}}"#.utf8))
+            case ("POST", "/session/sim/wda/dragfromtoforduration"):
+                let values = try JSONDecoder().decode([String: Double].self, from: body ?? Data())
+                #expect(values["fromX"] == 0 && values["toX"] == 340)
+                #expect(values["fromY"] == 410 && values["toY"] == 410)
+            case ("POST", "/session/sim/wda/keys"):
+                let values = try JSONDecoder().decode([String: [String]].self, from: body ?? Data())
+                #expect(values["value"] == ["\n"])
+            default: Issue.record("Unexpected WDA input route")
+            }
+            return (200, Data())
+        }
+        _ = try adapter.executeWDAInput(action: .key(name: "back"), baseURL: base, sessionBase: base)
+        _ = try adapter.executeWDAInput(action: .key(name: "enter"), baseURL: base, sessionBase: base)
+    }
+
+    #if !FABER_APP_STORE
+    @Test("WDA uses dedicated ports and never attaches to a remote endpoint")
+    func wdaRunner() throws {
+        #expect(MobileVideo.isReadySimulator(Data(#"{"value":{"ready":true,"ios":{"simulatorVersion":"26.1"}}}"#.utf8)))
+        for other in [#"{"value":{"ready":true,"ios":{}}}"#, #"{"value":{"ready":false,"ios":{"simulatorVersion":"26.1"}}}"#,
+                      #"{"value":{"ready":true,"ios":{"simulatorVersion":"unknown"}}}"#, "ok"] {
+            #expect(!MobileVideo.isReadySimulator(Data(other.utf8)))
+        }
+        #expect(throws: LiveRuntimeError.self) { try MobileVideo.loopback("https://example.org:8100") }
+        #expect(throws: LiveRuntimeError.self) { try MobileVideo.loopback("http://localhost:8100/?device=x") }
+        let input = ["WebDriverAgentRunner": ["TestBundlePath": "__TESTROOT__/WebDriverAgentRunner.xctest"]]
+        let data = try PropertyListSerialization.data(fromPropertyList: input, format: .binary, options: 0)
+        let vars = ["USE_PORT": "12345", "MJPEG_SERVER_PORT": "12346"]
+        let configured = try MobileVideo.configuredTests(data, variables: vars)
+        let decoded = try #require(PropertyListSerialization.propertyList(from: configured, format: nil) as? [String: [String: Any]])
+        #expect(decoded["WebDriverAgentRunner"]?["EnvironmentVariables"] as? [String: String] == vars)
+    }
+    #endif
+}
+
+extension MobileObservationTests {
+    @Test("AVD hinge geometry follows actual display rotation and is never actionable")
+    func rotatedHinge() throws {
+        let size = "Physical size: 1800x2400"
+        let feature = try #require(MobileObservationDriver.foldingFeature("hinge-[890,0,910,2400]",
+                                                                         size: size, rotation: 1, scale: 2))
+        #expect(feature.role == "FoldingFeature" && !feature.interactive && !feature.enabled)
+        #expect(feature.x == 0 && feature.y == 445 && feature.width == 1200 && feature.height == 10)
+        #expect(MobileObservationDriver.foldingFeature("null", size: size, rotation: 0, scale: 2) == nil)
+        #expect(MobileObservationDriver.foldingFeature("fold-[2000,0,2000,2400]", size: size, rotation: 0, scale: 2) == nil)
+    }
+}
+
+extension MobileObservationTests {
+    /// A pre-existing device and an unrelated handset may be present throughout.
+    /// Only a successful spawn returns a scoped cancellation operation.
+    private final class StartupProbe: MobileGuestLaunching, @unchecked Sendable {
+        let existing: Bool
+        let timesOut: Bool
+        var spawned: RuntimeCommandSpec?
+        var stopped = 0
+        var unsafeStop = false
+        var poisonRegistry: URL?
+        init(existing: Bool = false, timesOut: Bool = false) {
+            self.existing = existing
+            self.timesOut = timesOut
+        }
+
+        func launchMobileGuest(_ command: RuntimeCommandSpec) throws -> () -> Bool {
+            spawned = command
+            if let poisonRegistry { try Data("unreadable".utf8).write(to: poisonRegistry) }
+            return { self.stopped += 1; return true }
+        }
+
+        func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            let args = spec.arguments
+            if args.contains("-stop") || args.contains("kill") { unsafeStop = true }
+            if spec.executable == "which" { return .init(exitCode: 0, stdoutString: "/opt/sdk/bin/\(args[0])") }
+            if args == ["-version"] { return .init(exitCode: 0, stdoutString: "HarmonyOS Emulator 6.1.1") }
+            if args == ["-list"] { return .init(exitCode: 0, stdoutString: "Fold") }
+            if args == ["list", "targets"] {
+                var list = "USB_phone\n127.0.0.1:9000"
+                if !timesOut, let spawn = spawned, let port = spawn.arguments.last { list += "\n127.0.0.1:\(port)" }
+                return .init(exitCode: 0, stdoutString: list)
+            }
+            if args == ["devices"] {
+                var list = "List of devices attached\nemulator-5554 device\n"
+                if !timesOut && spawned != nil { list += "emulator-5556 device\n" }
+                return .init(exitCode: 0, stdoutString: list)
+            }
+            if args.last == "name" {
+                let name = existing || args.contains("emulator-5556") ? "Fold" : "Other"
+                return .init(exitCode: 0, stdoutString: name + "\nOK")
+            }
+            if args.last == "sys.boot_completed" { return .init(exitCode: 0, stdoutString: "1") }
+            return .init(exitCode: 0, stdoutString: "unconfirmed")
+        }
+    }
+
+    @Test("Failed boot or posture confirmation stops only the launched process", arguments: [false, true])
+    func rollbackFailedStart(timesOut: Bool) {
+        let android = StartupProbe(timesOut: timesOut)
+        let avd = AndroidLiveAdapter(executor: android, bootTimeoutSeconds: 0.05, bootPollIntervalMilliseconds: 5)
+        #expect(throws: LiveRuntimeError.self) { try avd.start(options: .init(device: "avd:Fold", posture: .halfOpen)) }
+        #expect(android.spawned?.arguments.prefix(2) == ["-avd", "Fold"])
+        #expect(android.stopped == 1 && !android.unsafeStop)
+        let harmony = StartupProbe(timesOut: timesOut)
+        let hvd = HarmonyOSLiveAdapter(executor: harmony, emulatorBootWaitMilliseconds: 0)
+        #expect(throws: LiveRuntimeError.self) { try hvd.start(options: .init(device: "emulator:Fold", posture: .halfOpen)) }
+        #expect(harmony.spawned?.arguments.prefix(2) == ["-start", "Fold"])
+        #expect(harmony.spawned?.arguments.contains("-hdcPort") == true)
+        #expect(harmony.spawned?.arguments.contains("-noWindow") == false)
+        #expect(harmony.stopped == 1 && !harmony.unsafeStop)
+    }
+
+    @Test("Failed session registration rolls back the new process and preserves the registry")
+    func failedRegistration() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "sessions.json")
+        let probe = StartupProbe()
+        probe.poisonRegistry = file
+        let manager = LiveSessionManager(executor: probe, sessionsFileURL: file)
+        #expect(throws: LiveRuntimeError.self) {
+            try manager.start(platform: .android, options: .init(device: "avd:Fold"), source: "studio")
+        }
+        #expect(probe.stopped == 1 && !probe.unsafeStop)
+        #expect(try Data(contentsOf: file) == Data("unreadable".utf8))
+    }
+
+    @Test("A failed attach never acquires permission to stop an existing guest")
+    func existingGuestSurvives() {
+        let probe = StartupProbe(existing: true)
+        #expect(throws: LiveRuntimeError.self) {
+            try AndroidLiveAdapter(executor: probe).start(options: .init(device: "avd:Fold", posture: .folded))
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            try HarmonyOSLiveAdapter(executor: probe).start(options: .init(device: "127.0.0.1:9000", posture: .folded))
+        }
+        #expect(probe.spawned == nil && probe.stopped == 0 && !probe.unsafeStop)
+    }
+
+    @Test("A Simulator startup failure rolls back only our own successful UDID boot", arguments: [false, true])
+    func simulatorRollback(raced: Bool) {
+        let udid = UUID().uuidString
+        let mock = MockCommandExecutor { spec in
+            switch spec.arguments {
+            case ["simctl", "list", "devices", "booted", "-j"]: return .init(exitCode: 0, stdoutString: #"{"devices":{}}"#)
+            case ["simctl", "boot", udid]:
+                return raced ? .init(exitCode: 149, stdoutString: "", stderrString: "Already Booted") : .init(exitCode: 0)
+            case ["simctl", "bootstatus", udid, "-b"]: return .init(exitCode: 1, stdoutString: "", stderrString: "Failed to start")
+            case ["simctl", "shutdown", udid]: return .init(exitCode: 0)
+            case ["simctl", "list", "devices", "-j"]:
+                return .init(exitCode: 0, stdoutString: #"{"devices":{"iOS":[{"udid":"\#(udid)","state":"Shutdown"}]}}"#)
+            default: Issue.record("Unexpected Simulator command"); return .init(exitCode: 1)
+            }
+        }
+        let adapter = IOSLiveAdapter(executor: mock)
+        #expect(throws: LiveRuntimeError.self) { try adapter.start(options: .init(device: udid)) }
+        #expect(mock.executedSpecs.filter { $0.arguments.contains("shutdown") }.count == (raced ? 0 : 1))
+        #expect(mock.executedSpecs.filter { $0.arguments == ["simctl", "list", "devices", "-j"] }.count == (raced ? 0 : 1))
+    }
+}

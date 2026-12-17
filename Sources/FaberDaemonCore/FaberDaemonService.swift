@@ -96,6 +96,8 @@ final class DaemonRouter: Sendable {
     let runtime: any SessionRuntime
     let governor: ResourceGovernor
     let evictionError = Mutex<String?>(nil)
+    let mobileIdentity = MobileRuntimeIdentity()
+    private let previewing = Mutex<Set<String>>([])
     private let boot = DispatchTime.now().uptimeNanoseconds
     // Serialize changes to one surface without holding a global lock during I/O.
     private let lanes = Mutex<[String: (lock: NSLock, users: Int)]>([:])
@@ -161,7 +163,14 @@ final class DaemonRouter: Sendable {
                 struct Filter: Decodable { let targetId: String?; let platform: FaberPlatform? }
                 let filter = try value.decode(Filter.self)
                 let sessions = try ledger.sessions(targetId: filter.targetId, platform: filter.platform, includeSuspended: true)
-                return .object(["sessions": try JSONValue(encoding: sessions)])
+                let rows = try sessions.map { session -> JSONValue in
+                    guard case .object(var row) = try JSONValue(encoding: session) else { throw JSONRPCError.invalid() }
+                    if let snapshot = try ledger.latestSnapshot(session: session.session) {
+                        row["snapshot"] = .string(snapshot)
+                    }
+                    return .object(row)
+                }
+                return .object(["sessions": .array(rows)])
             case "app.run": return try app(value)
             case "matrix.run": return try matrix(value)
             case "pins.op": return try pins(value)
@@ -169,7 +178,7 @@ final class DaemonRouter: Sendable {
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
                 let (observation, sha, unverified) = try applyTarget(fields, session: id)
                 var result: [String: JSONValue] = [
-                    "status": .string(observation.isGradable && unverified.isEmpty ? "settled" : "sampled"),
+                    "status": .string(observation.frame.captureKind != .sampledPreview && observation.isGradable && unverified.isEmpty ? "settled" : "sampled"),
                     "frameSha256": .string(sha), "epoch": .unsigned(observation.epoch)
                 ]
                 if !unverified.isEmpty { result["unverifiedSettings"] = .array(unverified.map(JSONValue.string)) }
@@ -313,8 +322,12 @@ final class DaemonRouter: Sendable {
                     try persist(preview, in: current, previewOnly: true)
                 }
                 let peer = DaemonServer.requestPeer
-                return try media.subscribe(session: id, generation: current.epoch, maxFps: preference.maxFps,
-                                           peer: peer, dedicated: peer == nil || preference.binding == .token)
+                let subscription = try media.subscribe(session: id, generation: current.epoch, maxFps: preference.maxFps,
+                                                       peer: peer, dedicated: peer == nil || preference.binding == .token)
+                if [.ios, .android, .harmony].contains(current.platform), runtime is RuntimeSessions {
+                    startPreview(id)
+                }
+                return subscription
             case "inspect":
                 let request = try value.decode(InspectRequest.self)
                 guard request.epoch == current.epoch else { throw AgentFailure(code: .staleRef, message: "Epoch changed.") }
@@ -323,6 +336,46 @@ final class DaemonRouter: Sendable {
                 try persist(observation, in: current)
                 return try JSONValue(encoding: observation)
             default: throw JSONRPCError(code: -32601, message: "Method not found")
+            }
+        }
+    }
+
+    /// One producer per subscribed guest. No preview traffic is written into
+    /// the artifact store or the action ledger. The hub drops slow consumers'
+    /// intermediate frames independently of this producer.
+    private func startPreview(_ id: String) {
+        guard previewing.withLock({ $0.insert(id).inserted }) else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            while let self {
+                do {
+                    let sampled = try self.serialized(id) { () throws -> Bool? in
+                        guard self.media.hasSubscribers(session: id), let sessions = self.runtime as? RuntimeSessions,
+                              let current = try self.ledger.sessions().first(where: { $0.session == id }) else {
+                            self.previewing.withLock { _ = $0.remove(id) }
+                            return nil
+                        }
+                        try self.requireCapability(.capture, for: current.platform)
+                        let frame = try sessions.native.preview(sessions.nativeGuest(current))
+                        guard let size = LayerNormalizer.rasterDimensions(from: frame.png) else {
+                            throw JSONRPCError.offline("Invalid mobile preview")
+                        }
+                        try self.ledger.recordCaptureKind(frame.captureKind, session: current)
+                        let now = DispatchTime.now().uptimeNanoseconds
+                        let header = try MediaFrameHeader(codec: .png, captureKind: frame.captureKind, flags: [.keyframe],
+                            sessionHash: MediaFrameHeader.sessionHash(id), generation: current.epoch, seq: now, ptsNs: now,
+                            width: UInt16(size.width), height: UInt16(size.height), payloadLen: UInt32(frame.png.count))
+                        try self.media.publish(MediaFrame(header: header, payload: frame.png))
+                        return frame.captureKind == .sampledPreview
+                    }
+                    guard let sampled else { return }
+                    Thread.sleep(forTimeInterval: sampled ? 1 : 1.0 / 30)
+                } catch {
+                    self.serialized(id) {
+                        self.previewing.withLock { _ = $0.remove(id) }
+                        self.media.end(session: id)
+                    }
+                    return
+                }
             }
         }
     }
@@ -339,6 +392,7 @@ final class DaemonRouter: Sendable {
               bytes.starts(with: [0xff, 0xd8]) || bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
             throw JSONRPCError.offline("Invalid capture or frame dimensions")
         }
+        try ledger.recordCaptureKind(frame.captureKind, session: session)
         let clean = try artifacts.put(bytes)
         if !previewOnly {
             let som = try frame.som.map { try artifacts.put(Data(contentsOf: URL(fileURLWithPath: $0.image))) }
@@ -348,7 +402,7 @@ final class DaemonRouter: Sendable {
         let now = DispatchTime.now().uptimeNanoseconds
         let header = try MediaFrameHeader(
             codec: bytes.starts(with: [0xff, 0xd8]) ? .jpeg : .png,
-            captureKind: observation.isGradable ? .settledStill : .sampledPreview,
+            captureKind: frame.captureKind,
             flags: observation.isGradable ? [.keyframe, .settled] : [.keyframe],
             sessionHash: MediaFrameHeader.sessionHash(session.session), generation: session.epoch,
             seq: now, ptsNs: now, width: UInt16(frame.clean.px[0]), height: UInt16(frame.clean.px[1]),

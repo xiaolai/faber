@@ -301,17 +301,22 @@ struct WindowsLiveAdapterTests {
         #expect(matrix.captures.allSatisfy { $0.bytes == fakePNG.count })
     }
 
-    @Test("Bundled scripts/win-agent/faber-win-agent.ps1 exists and implements all required subcommands")
-    func bundledAgentScriptIntegrity() throws {
+    private func bundledScript() throws -> String {
         let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let scriptURL = packageRoot.appendingPathComponent("scripts/win-agent/faber-win-agent.ps1")
-        let content = try String(contentsOf: scriptURL, encoding: .utf8)
+        return try String(contentsOf: scriptURL, encoding: .utf8)
+    }
+
+    @Test("Bundled scripts/win-agent/faber-win-agent.ps1 exists and implements all required subcommands")
+    func bundledAgentScriptIntegrity() throws {
+        let content = try bundledScript()
 
         for required in [
             "'health'",
+            "'logs'",
             "'theme'",
             "ImmersiveColorSet",
             "AppsUseLightTheme",
@@ -329,6 +334,64 @@ struct WindowsLiveAdapterTests {
         ] {
             #expect(content.contains(required), "faber-win-agent.ps1 missing required token: \(required)")
         }
+    }
+
+    @Test("Win32 partial input batches cannot be acknowledged or retried")
+    func windowsInputAcknowledgement() throws {
+        let source = try bundledScript()
+        // One P/Invoke declaration and one checked call for every input kind.
+        #expect(source.components(separatedBy: "SendInput(").count == 3)
+        #expect(source.contains("uint sent = SendInput(requested, events,"))
+        #expect(source.contains("if (sent != requested)"))
+        #expect(source.contains("SendChecked(list.ToArray());"))
+        #expect(source.contains("SendChecked(move);"))
+        #expect(source.components(separatedBy: "SendChecked(inputs);").count == 3)
+        let drag = try #require(source.range(of: "public static void Drag("))
+        let release = try #require(source.range(of: "SendChecked(up);"))
+        #expect(source[drag.upperBound..<release.lowerBound].contains("finally"))
+
+        let guest = MockCommandExecutor { _ in
+            RuntimeCommandOutput(exitCode: 1, stdoutString: "", stderrString: "partial input batch")
+        }
+        let live = LiveSession(sessionId: "sample", platform: .windows, device: nil, posture: .desktop,
+            host: "127.0.0.1:2222", status: "running", startedAt: "")
+        #expect(throws: LiveRuntimeError.self) {
+            try DesktopObservationDriver(executor: guest).send(.key(name: "Enter"), session: live)
+        }
+        #expect(guest.executedSpecs.count == 1)
+    }
+
+    @Test("UIA leaves at depth 16 keep their measured bounds and event bursts span multiple cursor pages")
+    func windowsTreeAndLogCapacity() throws {
+        let source = try bundledScript()
+        #expect(source.contains("ConvertTo-Json -Depth 64 -Compress"))
+        #expect(source.contains("Get-WinEvent -LogName Application -MaxEvents 2000"))
+        #expect(source.contains("[array]::Reverse($events)"))
+        var node = LiveAXNode(automationId: "action", name: "Open", controlType: "Button",
+                              bounds: .init(x: 9, y: 10, width: 44, height: 32),
+                              isEnabled: true, hasKeyboardFocus: false)
+        for level in 1...16 {
+            node = LiveAXNode(automationId: "group-\(level)", name: "", controlType: "Group",
+                              bounds: .init(x: 0, y: 0, width: 500, height: 400),
+                              isEnabled: true, hasKeyboardFocus: false, children: [node])
+        }
+        var decoded = try WindowsLiveAdapter.parseAXTreeJSON(JSONEncoder().encode(node))
+        for _ in 1...16 { decoded = try #require(decoded.children.first) }
+        #expect(decoded.automationId == "action")
+        #expect(decoded.bounds == LiveAXBounds(x: 9, y: 10, width: 44, height: 32))
+
+        let events = (1...2000).map { "event \($0)" }.joined(separator: "\r\n")
+        let guest = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0, stdoutString: events) }
+        let live = LiveSession(sessionId: "sample", platform: .windows, device: nil, posture: .desktop,
+            host: "127.0.0.1:2222", status: "running", startedAt: "")
+        let lines = try DesktopObservationDriver(executor: guest).logs(live)
+        #expect(lines.count == 2000)
+        var ring = LogRingBuffer()
+        for line in lines { ring.append(level: line.level, message: line.message) }
+        let first = try ring.page(after: 0, limit: 200)
+        #expect(first.lines.first?.message == "event 1" && first.next == 200 && first.lost == 0)
+        let last = try ring.page(after: 1800, limit: 200)
+        #expect(last.lines.last?.message == "event 2000" && last.next == 2000 && last.lost == 0)
     }
 
     @Test("WindowsLiveAdapter infers process from custom deep-link scheme and auto-launches on missing window")

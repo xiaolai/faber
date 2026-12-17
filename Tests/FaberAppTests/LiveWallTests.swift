@@ -7,10 +7,24 @@ import Foundation
 import Testing
 @testable import FaberApp
 
+private func isolatedAndroidReply(_ spec: RuntimeCommandSpec) -> RuntimeCommandOutput? {
+    guard spec.executable == "adb" else { return nil }
+    if spec.arguments == ["devices"] {
+        return .init(exitCode: 0, stdoutString: "List of devices attached\nemulator-5554 device\n")
+    }
+    switch spec.arguments.last {
+    case "sys.boot_completed": return .init(exitCode: 0, stdoutString: "1")
+    case "name": return .init(exitCode: 0, stdoutString: "Fold\nOK\n")
+    case "print-state": return .init(exitCode: 0, stdoutString: "2")
+    default: return nil
+    }
+}
+
 private final class StubLiveWallExecutor: RuntimeCommandExecutor, @unchecked Sendable {
     let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
 
     func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+        if let reply = isolatedAndroidReply(spec) { return reply }
         if spec.executable == "which" {
             return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "tool")\n")
         }
@@ -731,6 +745,7 @@ struct LiveWallTests {
             var screencapCount = 0
 
             func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                if let reply = isolatedAndroidReply(spec) { return reply }
                 if spec.executable == "which" {
                     return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "adb")\n")
                 }
@@ -790,7 +805,7 @@ struct LiveWallTests {
             imagePixelSize: CGSize(width: 1080, height: 2400)
         )
         #expect(tapReceipt?.ok == true)
-        #expect(exec.tapArguments == [["shell", "input", "tap", "540", "1200"]])
+        #expect(exec.tapArguments == [["-s", "emulator-5554", "shell", "input", "tap", "540", "1200"]])
         #expect(exec.screencapCount == 1)
         #expect(vm.capturedFramePaths[.android] != nil)
         #expect(vm.tapFeedbacks[.android] == nil)
@@ -815,12 +830,12 @@ struct LiveWallTests {
         // 4. Text and quick key actions forward and trigger fresh PNG capture
         let typeReceipt = await vm.sendText(platform: .android, text: "hello world")
         #expect(typeReceipt?.ok == true)
-        #expect(exec.typeArguments == [["shell", "input", "text", "hello%sworld"]])
+        #expect(exec.typeArguments == [["-s", "emulator-5554", "shell", "input", "text", "hello%sworld"]])
         #expect(exec.screencapCount == 2)
 
         let keyReceipt = await vm.sendKey(platform: .android, key: .enter)
         #expect(keyReceipt?.ok == true)
-        #expect(exec.keyArguments == [["shell", "input", "keyevent", "KEYCODE_ENTER"]])
+        #expect(exec.keyArguments == [["-s", "emulator-5554", "shell", "input", "keyevent", "KEYCODE_ENTER"]])
         #expect(exec.screencapCount == 3)
 
         // 5. Layout mode and Grid columns are strictly Tab/Grid and 1/2 columns

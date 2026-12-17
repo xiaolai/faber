@@ -4,7 +4,7 @@ import Foundation
 /// (`Emulator -start <name>`, `Emulator -stop <name>`, `Emulator -list`) and `hdc`
 /// (`aa start -U`, `uitest uiInput click/inputText`, `uitest screenCap -p`, dark mode setting),
 /// with SSH remote-host delegation (`--host <ssh-alias>`).
-public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
+public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     public let platform: LivePlatform = .harmony
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
@@ -27,10 +27,26 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         self.bootPollIntervalMilliseconds = max(5, bootPollIntervalMilliseconds)
     }
 
+    private var installation: MobileTargetInstallation? {
+        guard executor is ProcessCommandExecutor else { return nil }
+        return try? MobileTargetInstallation.load(platform: .harmony)
+    }
+
+    private func tool(_ name: String, host: String?) -> String {
+        guard host == nil, let installation else { return name }
+        return (name == "hdc" ? installation.hdc : installation.emulator) ?? name
+    }
+
+    private func probeHDC(_ prober: ToolProber, host: String?) -> LiveToolProbe {
+        let executable = tool("hdc", host: host)
+        if executable == "hdc" { return prober.probeTool("hdc", versionArgs: ["-v"], host: host) }
+        return LiveToolProbe(tool: "hdc", available: FileManager.default.isExecutableFile(atPath: executable), path: executable)
+    }
+
     public func probe(host: String?) -> LiveCapabilityStatus {
         let prober = ToolProber(executor: executor)
         let hostLabel = normalizedHostLabel(host)
-        let hdcProbe = prober.probeTool("hdc", versionArgs: ["-v"], host: host)
+        let hdcProbe = probeHDC(prober, host: host)
         let emuInfo = inspectHarmonyEmulator(prober: prober, host: host)
         let emulatorProbe = emuInfo.toolProbe
 
@@ -64,7 +80,8 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             return "DevEco Emulator available (\(emulators.joined(separator: ", "))); no HarmonyOS target currently booted ('hdc list targets' empty)."
         }()
 
-        let available = !hdcTargets.isEmpty || (emuInfo.supportsHeadlessCLI && !emulators.isEmpty)
+        let available = hdcProbe.available && (hdcTargets.contains(where: Self.isLocalEmulatorTarget)
+            || (emuInfo.supportsHeadlessCLI && !emulators.isEmpty))
 
         return LiveCapabilityStatus(
             platform: .harmony,
@@ -79,72 +96,51 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func start(options: LiveStartOptions) throws -> LiveSession {
+        let startup = MobileGuestStartup()
+        do { return try start(options: options, startup: startup) }
+        catch { throw startup.rollback(error) }
+    }
+
+    func start(options: LiveStartOptions, startup: MobileGuestStartup) throws -> LiveSession {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
-        let requestedDevice = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let selector = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let managed = selector?.hasPrefix("emulator:") == true
+        let requestedDevice = managed ? String(selector!.dropFirst("emulator:".count)) : selector
         let posture = options.posture ?? .phone
 
         let prober = ToolProber(executor: executor)
-        let hdcProbe = prober.probeTool("hdc", versionArgs: ["-v"], host: host)
+        let hdcProbe = probeHDC(prober, host: host)
         let emuInfo = inspectHarmonyEmulator(prober: prober, host: host)
         let emulatorProbe = emuInfo.toolProbe
         let hdcTargets = hdcProbe.available ? discoverHDCTargets(host: host) : []
 
-        if let requestedDevice {
-            let isConnectedTarget = hdcTargets.contains(requestedDevice)
-            if isConnectedTarget {
-                return LiveSession(
-                    sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
-                    platform: .harmony,
-                    device: requestedDevice,
-                    posture: posture,
-                    host: hostLabel,
-                    status: "running",
-                    startedAt: ISO8601DateFormatter().string(from: Date()),
-                    metadata: ["target": requestedDevice]
-                )
+        var metadata: [String: String] = [:]
+        metadata["bundleId"] = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
+        if host == nil {
+            metadata["hdc"] = installation?.hdc
+            metadata["emulator"] = installation?.emulator
+        }
+        func session(_ device: String) throws -> LiveSession {
+            metadata["target"] = device
+            let result = LiveSession(sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
+                platform: .harmony, device: device, posture: posture, host: hostLabel,
+                status: "running", startedAt: ISO8601DateFormatter().string(from: Date()), metadata: metadata)
+            if [.folded, .halfOpen, .unfolded].contains(posture) {
+                _ = try input(action: .posture(posture), session: result)
             }
-            if emulatorProbe.available && emuInfo.supportsHeadlessCLI {
-                let startSpec = try buildStartEmulatorCommand(emulatorName: requestedDevice, host: host)
-                try executor.executeChecked(startSpec)
-                let bootedTarget = try waitForBootedHDCTarget(
-                    emulatorName: requestedDevice,
-                    startCommand: startSpec.displayString,
-                    host: host
-                )
-                return LiveSession(
-                    sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
-                    platform: .harmony,
-                    device: bootedTarget,
-                    posture: posture,
-                    host: hostLabel,
-                    status: "running",
-                    startedAt: ISO8601DateFormatter().string(from: Date()),
-                    metadata: [
-                        "target": bootedTarget,
-                        "emulatorName": requestedDevice,
-                        "startCommand": startSpec.displayString,
-                    ]
-                )
-            }
-        } else if let connected = hdcTargets.first {
-            return LiveSession(
-                sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
-                platform: .harmony,
-                device: connected,
-                posture: posture,
-                host: hostLabel,
-                status: "running",
-                startedAt: ISO8601DateFormatter().string(from: Date()),
-                metadata: ["target": connected]
-            )
+            return result
+        }
+        if !managed, let requestedDevice, hdcTargets.contains(requestedDevice) { return try session(requestedDevice) }
+        if requestedDevice == nil, let connected = hdcTargets.first(where: Self.isLocalEmulatorTarget) {
+            return try session(connected)
         }
 
         if emulatorProbe.available && !emuInfo.supportsHeadlessCLI {
             throw guiOnlyEmulatorError(emuInfo: emuInfo, hostLabel: hostLabel)
         }
 
-        guard emulatorProbe.available else {
+        guard emulatorProbe.available && hdcProbe.available else {
             if !hdcProbe.available {
                 throw LiveRuntimeError.missingTool(
                     platform: .harmony,
@@ -158,42 +154,45 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         let discoveredEmulators = discoverEmulators(host: host)
-        guard let emulatorName = requestedDevice ?? discoveredEmulators.first, !emulatorName.isEmpty else {
+        guard let emulatorName = requestedDevice ?? discoveredEmulators.first, discoveredEmulators.contains(emulatorName) else {
             throw LiveRuntimeError.invalidInput(
                 "No HarmonyOS device connected ('hdc list targets' empty) and no configured HarmonyOS emulator found ('Emulator -list' empty) on '\(hostLabel)'."
             )
         }
-        let startSpec = try buildStartEmulatorCommand(emulatorName: emulatorName, host: host)
-        try executor.executeChecked(startSpec)
+        guard let port = (10000...16555).filter({ !hdcTargets.contains("127.0.0.1:\($0)") }).randomElement()
+        else { throw LiveRuntimeError.ioFailed("No available local HarmonyOS emulator port.") }
+        // DevEco 6.1.1 accepts -hdcPort but rejects the newer -noWindow
+        // and -instance commands. Never infer optional flags from the version.
+        let noWindow = emuInfo.flags.contains("-noWindow")
+        let startSpec = try buildStartEmulatorCommand(emulatorName: emulatorName, host: host, hdcPort: port,
+                                                       noWindow: noWindow)
+        var arguments = ["-start", emulatorName] + (noWindow ? ["-noWindow"] : []) + ["-hdcPort", String(port)]
+        if host == nil, let root = installation?.sdkRoot { arguments += ["-imageRoot", root] }
+        let command = RuntimeCommandSpec(executable: tool("Emulator", host: host), arguments: arguments)
+        try startup.launch(command, detached: startSpec, host: host, executor: executor)
         let bootedTarget = try waitForBootedHDCTarget(
-            emulatorName: emulatorName,
-            startCommand: startSpec.displayString,
-            host: host
-        )
+            emulatorName: emulatorName, startCommand: startSpec.displayString,
+            host: host, expected: "127.0.0.1:\(port)")
+        metadata["emulatorName"] = emulatorName
+        if emuInfo.flags.isSuperset(of: ["-instance", "-foldedState"]) {
+            metadata["foldControl"] = "emulator"
+        }
+        metadata["startCommand"] = host == nil ? command.displayString : startSpec.displayString
+        return try session(bootedTarget)
+    }
 
-        let metadata: [String: String] = [
-            "target": bootedTarget,
-            "emulatorName": emulatorName,
-            "startCommand": startSpec.displayString,
-        ]
-
-        return LiveSession(
-            sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
-            platform: .harmony,
-            device: bootedTarget,
-            posture: posture,
-            host: hostLabel,
-            status: "running",
-            startedAt: ISO8601DateFormatter().string(from: Date()),
-            metadata: metadata
-        )
+    /// DevEco connects via local TCP. Never mistake an attached handset for a newly booted emulator.
+    public static func isLocalEmulatorTarget(_ target: String) -> Bool {
+        guard let match = target.wholeMatch(of: /127\.0\.0\.1:([1-9][0-9]{0,4})/) else { return false }
+        return UInt16(match.1) != nil
     }
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
         let prober = ToolProber(executor: executor)
-        let emulatorProbe = probeHarmonyEmulator(prober: prober, host: cleanHost)
-        if emulatorProbe.available, let emuName = discoverEmulators(host: cleanHost).first {
+        let emulator = inspectHarmonyEmulator(prober: prober, host: cleanHost)
+        let names = emulator.supportsHeadlessCLI ? discoverEmulators(host: cleanHost) : []
+        if names.count == 1, let emuName = names.first {
             let spec = try buildStopEmulatorCommand(emulatorName: emuName, host: cleanHost)
             let out = try executor.execute(spec)
             let note = out.exitCode == 0
@@ -225,8 +224,8 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         theme: LiveTheme?,
         session: LiveSession?
     ) throws -> LiveActionReceipt {
-        let target = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
+        let target = try resolveConnectedTarget(requestedTarget: session?.device, host: host)
         var executed: [String] = []
 
         if let theme {
@@ -250,14 +249,33 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
-        let target = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
+        let target = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+            ?? resolveConnectedTarget(requestedTarget: nil, host: host)
 
         if case .wait(let ms) = action {
             return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "HarmonyOS NEXT surface")
         }
 
         var commands: [String] = []
+        if case .posture(let posture) = action {
+            guard let name = session?.metadata["emulatorName"], let target, Self.isLocalEmulatorTarget(target) else {
+                throw LiveRuntimeError.invalidInput("A bound DevEco emulator is required to change posture.")
+            }
+            let command: RuntimeCommandSpec
+            if session?.metadata["foldControl"] == "emulator" {
+                command = try buildFoldCommand(emulatorName: name, posture: posture, host: host)
+            } else {
+                command = try displayFoldCommand(target: target, posture: posture, host: host)
+            }
+            let result = try executor.executeChecked(command)
+            let output = (result.stdoutString + "\n" + result.stderrString).lowercased()
+            guard !["illegal", "unknown option", "not supported", "denied", "failed", "error:"].contains(where: output.contains)
+            else { throw LiveRuntimeError.ioFailed("The guest rejected the HarmonyOS posture change.") }
+            try verifyPosture(posture, target: target, host: host)
+            return LiveActionReceipt(ok: true, platform: .harmony, sessionId: session?.sessionId,
+                action: action.actionName, detail: "Confirmed \(posture.rawValue).", commands: [command.displayString])
+        }
         if case .type(let text, let targetLabel?) = action,
            !targetLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let treeReceipt = try axTree(maxDepth: 8, session: session)
@@ -336,7 +354,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         let requestedTarget = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
         let prober = ToolProber(executor: executor)
-        let hdcProbe = prober.probeTool("hdc", versionArgs: ["-v"], host: host)
+        let hdcProbe = probeHDC(prober, host: host)
         guard hdcProbe.available else {
             throw LiveRuntimeError.missingTool(
                 platform: .harmony,
@@ -346,41 +364,22 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         var commands: [String] = []
-        var activeTargets = discoverHDCTargets(host: host)
-        var target = requestedTarget
-
-        if activeTargets.isEmpty {
-            let emuInfo = inspectHarmonyEmulator(prober: prober, host: host)
-            let emulatorProbe = emuInfo.toolProbe
-            if emulatorProbe.available && !emuInfo.supportsHeadlessCLI {
-                throw guiOnlyEmulatorError(emuInfo: emuInfo, hostLabel: host ?? "local")
+        let activeTargets = discoverHDCTargets(host: host)
+        let target: String
+        if let requestedTarget {
+            guard activeTargets.contains(requestedTarget) else {
+                throw LiveRuntimeError.ioFailed("The registered HarmonyOS target disconnected.")
             }
-            let emulators = (emulatorProbe.available && emuInfo.supportsHeadlessCLI) ? discoverEmulators(host: host) : []
-            if emulatorProbe.available && emuInfo.supportsHeadlessCLI,
-               let candidateEmulator = session?.metadata["emulatorName"] ?? requestedTarget ?? emulators.first,
-               !candidateEmulator.isEmpty {
-                let startSpec = try buildStartEmulatorCommand(emulatorName: candidateEmulator, host: host)
-                commands.append(startSpec.displayString)
-                try executor.executeChecked(startSpec)
-                if let bootedTarget = pollForHDCTarget(host: host) {
-                    activeTargets = [bootedTarget]
-                    target = (requestedTarget == candidateEmulator) ? bootedTarget : (requestedTarget ?? bootedTarget)
-                } else {
-                    activeTargets = discoverHDCTargets(host: host)
-                    if let firstTarget = activeTargets.first {
-                        target = (requestedTarget == candidateEmulator) ? firstTarget : (requestedTarget ?? firstTarget)
-                    }
-                }
+            target = requestedTarget
+        } else if let existing = activeTargets.first(where: Self.isLocalEmulatorTarget) {
+            target = existing
+        } else {
+            let live = try start(options: LiveStartOptions(host: host))
+            guard let device = live.device, Self.isLocalEmulatorTarget(device) else {
+                throw LiveRuntimeError.ioFailed("Cannot bind HarmonyOS capture to a local emulator.")
             }
-            guard !activeTargets.isEmpty else {
-                throw LiveRuntimeError.invalidInput(
-                    "No HarmonyOS device or running emulator found ('hdc list targets' returned [Empty]) on '\(host ?? "local")'. Connect a HarmonyOS device or boot a DevEco Emulator."
-                )
-            }
-        } else if let requestedTarget, !activeTargets.contains(requestedTarget) {
-            target = activeTargets.first
-        } else if target == nil {
-            target = activeTargets.first
+            target = device
+            if let start = live.metadata["startCommand"] { commands.append(start) }
         }
 
         let remoteShot = "/data/local/tmp/faber-harmony-\(UUID().uuidString.prefix(8).lowercased()).png"
@@ -436,9 +435,18 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     /// Launches a HarmonyOS Emulator 6.1+ instance (`Emulator -start <name>`) detached in the
     /// background so `ProcessCommandExecutor` does not deadlock waiting for the long-running
     /// emulator process to exit. Note: Emulator 6.1.1.200 does not accept `-headLess` or `-streamOutput`.
-    public func buildStartEmulatorCommand(emulatorName: String, host: String?) throws -> RuntimeCommandSpec {
+    public func buildStartEmulatorCommand(emulatorName: String, host: String?, hdcPort: Int? = nil,
+                                          noWindow: Bool = false) throws -> RuntimeCommandSpec {
         let safeName = try RuntimeInputSanitizer.validateDeviceIdentifier(emulatorName)
-        let script = "nohup Emulator -start \(SSHCommandBuilder.shellQuote(safeName)) >/dev/null 2>&1 </dev/null &"
+        let executable = tool("Emulator", host: host)
+        let program = executable == "Emulator" ? executable : SSHCommandBuilder.shellQuote(executable)
+        var options = noWindow ? " -noWindow" : ""
+        if let hdcPort {
+            guard (10000...16555).contains(hdcPort) else { throw LiveRuntimeError.invalidInput("Invalid DevEco hdc port.") }
+            options += " -hdcPort \(hdcPort)"
+            if host == nil, let sdkRoot = installation?.sdkRoot { options += " -imageRoot " + SSHCommandBuilder.shellQuote(sdkRoot) }
+        }
+        let script = "nohup \(program) -start \(SSHCommandBuilder.shellQuote(safeName))\(options) >/dev/null 2>&1 </dev/null &"
         let local = RuntimeCommandSpec(executable: "/bin/sh", arguments: ["-c", script])
         return try SSHCommandBuilder.wrap(local, host: host)
     }
@@ -446,7 +454,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     public func buildStopEmulatorCommand(emulatorName: String, host: String?) throws -> RuntimeCommandSpec {
         let safeName = try RuntimeInputSanitizer.validateDeviceIdentifier(emulatorName)
         let local = RuntimeCommandSpec(
-            executable: "Emulator",
+            executable: tool("Emulator", host: host),
             arguments: ["-stop", safeName]
         )
         return try SSHCommandBuilder.wrap(local, host: host)
@@ -459,7 +467,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             fullArgs += ["-t", safeTarget]
         }
         fullArgs.append(contentsOf: args)
-        let local = RuntimeCommandSpec(executable: "hdc", arguments: fullArgs)
+        let local = RuntimeCommandSpec(executable: tool("hdc", host: host), arguments: fullArgs)
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
@@ -610,6 +618,8 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             let focused = focusedStr.map { $0 == "true" || $0 == "1" } ?? ((attrs["focused"] as? Bool) ?? false)
             let boundsStr = (attrs["bounds"] as? String) ?? ""
             let bounds = AndroidLiveAdapter.parseUIAutomatorBounds(boundsStr)
+            let flags = ["clickable", "longClickable", "scrollable", "checkable", "editable"].compactMap { attrs[$0] }
+            let interactive = flags.contains { ($0 as? Bool) == true || ($0 as? String) == "true" }
             let rawChildren = (item["children"] as? [[String: Any]]) ?? []
             return LiveAXNode(
                 automationId: id,
@@ -618,6 +628,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
                 bounds: bounds,
                 isEnabled: enabled,
                 hasKeyboardFocus: focused,
+                isInteractive: flags.isEmpty ? nil : interactive,
                 children: rawChildren.map(convert)
             )
         }
@@ -627,10 +638,14 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     private func resolveConnectedTarget(requestedTarget: String?, host: String?) throws -> String? {
         let cleanReq = try requestedTarget.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let active = discoverHDCTargets(host: host)
-        if let cleanReq, active.contains(cleanReq) {
+        if let cleanReq {
+            guard active.contains(cleanReq) else { throw LiveRuntimeError.ioFailed("The registered HarmonyOS target disconnected.") }
             return cleanReq
         }
-        return active.first ?? cleanReq
+        guard let target = active.first(where: Self.isLocalEmulatorTarget) else {
+            throw LiveRuntimeError.ioFailed("No local HarmonyOS emulator is connected.")
+        }
+        return target
     }
 
     // MARK: - Private Helpers
@@ -651,19 +666,96 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     /// (`-list`, `-start <name>`, `-stop <name>`). Pre-6.1 binaries (e.g. 5.0.3.405)
     /// reject `-version`/`-list`/`-start` with `Unknown option` and only offer a GUI Cocoa window.
     public static func isHeadlessCLISupported(versionOutput: String?, sdkPackageVersion: String?) -> Bool {
-        if let versionOutput, versionOutput.localizedCaseInsensitiveContains("unknown option") {
-            return false
+        let output = (versionOutput ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !["unknown option", "unrecognized option", "unsupported", "android emulator", "error:"]
+            .contains(where: { output.contains($0) }) else { return false }
+
+        func supported(_ version: String) -> Bool {
+            guard let match = version.wholeMatch(of: /([0-9]+)\.([0-9]+)(?:\.[0-9]+){0,3}/),
+                  let major = Int(match.1), let minor = Int(match.2) else { return false }
+            return major > 6 || (major == 6 && minor >= 1)
         }
-        if let sdkPackageVersion {
-            let parts = sdkPackageVersion.split(separator: ".").compactMap { Int($0) }
-            if let major = parts.first {
-                let minor = parts.count > 1 ? parts[1] : 0
-                if major < 6 || (major == 6 && minor < 1) {
-                    return false
-                }
+        if let sdkPackageVersion, !supported(sdkPackageVersion) { return false }
+        if let match = output.wholeMatch(of: /(?:(?:harmonyos|deveco(?: studio)?)\s+)?(?:emulator\s*)?(?:version\s*)?:?\s*([0-9]+(?:\.[0-9]+)+)/) {
+            return supported(String(match.1))
+        }
+        // A valid package is sufficient only if the version probe was absent.
+        // Never let it conceal malformed or conflicting executable output.
+        if output.isEmpty { return sdkPackageVersion != nil }
+        guard cliFlags(output).isSuperset(of: ["-list", "-start"]) else { return false }
+        // Help with no version cannot establish that a 6.1+ SDK is installed.
+        // A version on the executable must also agree with the package floor.
+        let versions = output.matches(of: /(?:^|\b(?:deveco(?: studio)?|emulator)(?: emulator)?(?: version)?[ \t]*:?[ \t]*)([0-9][^\s,;]*)/)
+        if versions.isEmpty { return sdkPackageVersion != nil }
+        return versions.allSatisfy { supported(String($0.1)) }
+    }
+
+    public static func cliFlags(_ help: String) -> Set<String> {
+        Set(help.split(whereSeparator: { $0.isWhitespace || "[],|:<>()=".contains($0) })
+            .filter { $0.hasPrefix("-") }.map(String.init))
+    }
+
+    public func buildFoldCommand(emulatorName: String, posture: DevicePosture, host: String?) throws -> RuntimeCommandSpec {
+        let name = try RuntimeInputSanitizer.validateDeviceIdentifier(emulatorName)
+        let value: String
+        switch posture {
+        case .folded: value = "close"
+        case .halfOpen: value = "half-open"
+        case .unfolded: value = "open"
+        default: throw LiveRuntimeError.invalidInput("Expected folded, half-open or unfolded.")
+        }
+        return try SSHCommandBuilder.wrap(.init(executable: tool("Emulator", host: host),
+            arguments: ["-instance", name, "-foldedState", value]), host: host)
+    }
+
+    /// Older DevEco builds expose fold simulation through the guest's display
+    /// service. Only dispatch a switch advertised by this guest, never an
+    /// adjacent option such as -yy (expand both axes of a tri-fold).
+    private func displayFoldCommand(target: String, posture: DevicePosture, host: String?) throws -> RuntimeCommandSpec {
+        let flag: String
+        switch posture {
+        case .folded: flag = "-p"
+        case .halfOpen: flag = "-z"
+        case .unfolded: flag = "-y"
+        default: throw LiveRuntimeError.invalidInput("Expected folded, half-open or unfolded.")
+        }
+        let args = ["shell", "hidumper", "-s", "DisplayManagerService"]
+        let help = try executor.executeChecked(buildHDCCommand(target: target, args: args, host: host))
+        guard Self.cliFlags(help.stdoutString).contains(flag) else {
+            throw LiveRuntimeError.ioFailed("This HarmonyOS guest does not advertise the requested fold control.")
+        }
+        return try buildHDCCommand(target: target, args: args + ["-a", flag], host: host)
+    }
+
+    static func observedPosture(_ output: String) -> DevicePosture? {
+        var observed: DevicePosture?
+        for line in output.lowercased().split(whereSeparator: \.isNewline) {
+            // New services distinguish physical hardware from display state.
+            // Reading PhysicalFoldStatus alone cannot verify the simulated UI.
+            guard let row = line.wholeMatch(of: /\s*(?:display)?fold\s*status\s*[:=]\s*(\S+)\s*/) else { continue }
+            let value: DevicePosture
+            switch row.1 {
+            case "expand", "expanded", "1": value = .unfolded
+            case "folded", "2": value = .folded
+            case "half_fold", "half_folded", "3": value = .halfOpen
+            default: return nil
             }
+            if let observed, observed != value { return nil }
+            observed = value
         }
-        return true
+        return observed
+    }
+
+    func verifyPosture(_ posture: DevicePosture, target: String, host: String?) throws {
+        let spec = try buildHDCCommand(target: target, args: ["shell", "hidumper", "-s", "DisplayManagerService", "-a", "-a"], host: host)
+        let deadline = Date().addingTimeInterval(min(4, bootTimeoutSeconds))
+        repeat {
+            let text = try executor.executeChecked(spec).stdoutString
+            guard let current = Self.observedPosture(text) else { break }
+            if current == posture { return }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        throw LiveRuntimeError.ioFailed("DevEco did not confirm the requested foldable posture.")
     }
 
     private struct HarmonyEmulatorInspection {
@@ -671,6 +763,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         let supportsHeadlessCLI: Bool
         let sdkPackageVersion: String?
         let installedSystemImages: [String]
+        var flags: Set<String> = []
     }
 
     private func guiOnlyEmulatorError(emuInfo: HarmonyEmulatorInspection, hostLabel: String) -> LiveRuntimeError {
@@ -728,7 +821,8 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             toolProbe: enrichedProbe,
             supportsHeadlessCLI: headlessOK,
             sdkPackageVersion: sdkVersion,
-            installedSystemImages: images
+            installedSystemImages: images,
+            flags: Self.cliFlags(baseProbe.version ?? "")
         )
     }
 
@@ -781,11 +875,11 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     /// Probes for Huawei DevEco Studio's `Emulator` binary while rejecting macOS APFS case-insensitive
     /// collisions with Android SDK's lowercase `emulator` binary.
     private func probeHarmonyEmulator(prober: ToolProber, host: String?) -> LiveToolProbe {
-        let probe = prober.probeTool("Emulator", versionArgs: ["-version"], host: host)
+        let executable = tool("Emulator", host: host)
+        let probe = executable == "Emulator"
+            ? prober.probeTool("Emulator", versionArgs: [], host: host)
+            : LiveToolProbe(tool: "Emulator", available: FileManager.default.isExecutableFile(atPath: executable), path: executable)
         guard probe.available else { return probe }
-        if let ver = probe.version, ver.localizedCaseInsensitiveContains("android emulator") {
-            return LiveToolProbe(tool: "Emulator", available: false)
-        }
         if let path = probe.path {
             if path.localizedCaseInsensitiveContains("/android/sdk/") {
                 return LiveToolProbe(tool: "Emulator", available: false)
@@ -799,7 +893,22 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
                 return LiveToolProbe(tool: "Emulator", available: false)
             }
         }
-        return probe
+        // ToolProber normally keeps only the first line and ignores the exit
+        // status. A failed CLI query cannot qualify a GUI-only executable, even
+        // when an adjacent package or the first line advertises a new version.
+        let args = executable == "Emulator" ? ["-version"] : ["-help"]
+        guard let path = probe.path,
+              let command = try? SSHCommandBuilder.wrap(.init(executable: path, arguments: args), host: host),
+              let result = try? executor.execute(command), result.exitCode == 0 else {
+            return LiveToolProbe(tool: "Emulator", available: true, path: probe.path, version: "unsupported")
+        }
+        let evidence = [result.stdoutString, result.stderrString].joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !evidence.localizedCaseInsensitiveContains("android emulator") else {
+            return LiveToolProbe(tool: "Emulator", available: false)
+        }
+        return LiveToolProbe(tool: "Emulator", available: true, path: path,
+                             version: evidence.isEmpty ? "unsupported" : evidence)
     }
 
     /// Parses `hdc list targets` stdout, discarding `[Empty]`, `[W]`/`[E]`/`[I]`/`[D]`/`[F]`
@@ -826,6 +935,20 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         return targets
     }
 
+    /// The CLI may return a JSON device array or one HVD name per line.
+    public static func emulatorNames(_ text: String) -> [String] {
+        if let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)) {
+            let items = (value as? [Any]) ?? (value as? [String: Any])?["devices"] as? [Any] ?? []
+            return items.compactMap { item in
+                let row = item as? [String: Any]
+                guard let name = (item as? String) ?? row?["name"] as? String ?? row?["deviceName"] as? String,
+                      !name.contains(":") else { return nil }
+                return try? RuntimeInputSanitizer.validateDeviceIdentifier(name)
+            }
+        }
+        return parseHDCTargets(text).filter { !$0.contains(":") }
+    }
+
     /// Strips any leading `hdc` stdout warning lines emitted before the PNG magic header
     /// when pulling screenshots via `hdc shell cat`.
     public static func sanitizePulledSnapshotData(_ data: Data) -> Data {
@@ -842,9 +965,10 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     private func waitForBootedHDCTarget(
         emulatorName: String,
         startCommand: String,
-        host: String?
+        host: String?,
+        expected: String
     ) throws -> String {
-        if let target = pollForHDCTarget(host: host) {
+        if let target = pollForHDCTarget(host: host, expected: expected) {
             return target
         }
         throw LiveRuntimeError.commandFailed(
@@ -854,19 +978,18 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         )
     }
 
-    private func pollForHDCTarget(host: String?) -> String? {
-        if let first = discoverHDCTargets(host: host).first {
-            return first
+    private func pollForHDCTarget(host: String?, expected: String) -> String? {
+        func candidate() -> String? {
+            discoverHDCTargets(host: host).contains(expected) ? expected : nil
         }
+        if let target = candidate() { return target }
         guard emulatorBootWaitMilliseconds > 0 else {
             return nil
         }
         let deadline = Date().addingTimeInterval(bootTimeoutSeconds)
         while Date() < deadline {
             Thread.sleep(forTimeInterval: Double(bootPollIntervalMilliseconds) / 1000.0)
-            if let first = discoverHDCTargets(host: host).first {
-                return first
-            }
+            if let target = candidate() { return target }
         }
         return nil
     }
@@ -885,12 +1008,12 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     private func discoverEmulators(host: String?) -> [String] {
         do {
             let spec = try SSHCommandBuilder.wrap(
-                RuntimeCommandSpec(executable: "Emulator", arguments: ["-list"]),
+                RuntimeCommandSpec(executable: tool("Emulator", host: host), arguments: ["-list"]),
                 host: host
             )
             let out = try executor.execute(spec)
             guard out.exitCode == 0 else { return [] }
-            return Self.parseHDCTargets(out.stdoutString)
+            return Self.emulatorNames(out.stdoutString)
         } catch {
             return []
         }

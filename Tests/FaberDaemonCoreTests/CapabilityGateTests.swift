@@ -69,6 +69,39 @@ struct CapabilityGateTests {
         try router.requireCapability(.inspect, for: .linux)
     }
 
+    @Test("A managed mobile record requires a matching live and retained fingerprint on every operation")
+    func managedFingerprints() throws {
+        defer { cleanup() }
+        let router = try router()
+        let paths = DaemonPaths(rootURL: root)
+        let dir = paths.mobileVMRoot.appending(path: "ios")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let agent = dir.appending(path: "agent")
+        for name in ["tool", "agent", "image"] {
+            try Data(name.utf8).write(to: dir.appending(path: name))
+        }
+        let candidate = MobileTargetInstallation(platform: .ios, name: "sim", sdkVersion: "26.0",
+            runtimeID: "iOS-26-0", phone: UUID().uuidString, imageEvidence: dir.appending(path: "image").path,
+            toolchain: dir.appending(path: "tool").path, agent: agent.path)
+        let file = dir.appending(path: "installation.json")
+        try JSONEncoder().encode(candidate).write(to: file)
+        try denied(router, .start, .ios, code: 3)
+        let inputs = try LocalRuntimeCanary(paths: paths).inputs(for: .ios)
+        let identity = try inputs.identity()
+        try VerifiedRuntimePair(root: dir).publish(inputs, identity: identity)
+        try router.ledger.saveRuntimeCapability(record(.ios, fingerprint: identity.fingerprint))
+        try router.requireCapability(.start, for: .ios)
+        try router.requireCapability(.capture, for: .ios)
+        try Data("other".utf8).write(to: agent, options: .atomic)
+        try denied(router, .act, .ios, code: 3)
+        try Data("agent".utf8).write(to: agent, options: .atomic)
+        try router.requireCapability(.act, for: .ios)
+        try Data("damage".utf8).write(to: dir.appending(path: "verified-current/image"))
+        try denied(router, .inspect, .ios, code: 3)
+        try FileManager.default.removeItem(at: file)
+        try denied(router, .start, .ios, code: 3)
+    }
+
     @Test func matrixCoversEveryCanaryWithoutInventingProof() throws {
         defer { cleanup() }
         let router = try router()

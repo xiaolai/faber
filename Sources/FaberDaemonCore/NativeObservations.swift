@@ -1,0 +1,252 @@
+#if !FABER_APP_STORE
+import FaberCore
+import FaberProtocol
+import FaberRuntime
+import Foundation
+import Synchronization
+
+/// The router serializes a session's RPCs. Different guests can still capture
+/// concurrently. The only shared lock here protects short log-ring updates.
+final class NativeObservations: Sendable {
+    private let mobile, desktop: any NativeObservationDriver
+    private let store: ArtifactStore
+    private struct Tail {
+        var ring = LogRingBuffer()
+        var previous: [String] = []
+    }
+    private let bindings = Mutex<[String: (snapshot: String, index: AXIdentityIndex)]>([:])
+    private let tails = Mutex<[String: Tail]>([:])
+
+    init(store: ArtifactStore, mobile: any NativeObservationDriver, desktop: any NativeObservationDriver) {
+        self.store = store
+        self.mobile = mobile
+        self.desktop = desktop
+    }
+
+    private func driver(_ live: LiveSession) -> any NativeObservationDriver {
+        [.ios, .android, .harmony].contains(live.platform) ? mobile : desktop
+    }
+
+    func resetVideo(_ live: LiveSession) {
+        driver(live).close(live)
+    }
+
+    func close(_ live: LiveSession) {
+        bindings.withLock { $0[live.sessionId] = nil }
+        tails.withLock { $0[live.sessionId] = nil }
+        driver(live).close(live)
+    }
+
+    private func logs(_ cursor: InspectRequest.LogCursor, live: LiveSession) throws -> InspectLogs {
+        // Logcat, hilog and journalctl expose rolling windows. Remove only the
+        // suffix/prefix overlap. Repeated messages within a tail are real lines.
+        let lines = try driver(live).logs(live).suffix(2_000)
+        let keys = lines.map { ArtifactStore.sha256(Data(($0.level + "\0" + $0.message).utf8)) }
+        return try tails.withLock { tails in
+            var tail = tails.removeValue(forKey: live.sessionId) ?? Tail()
+            defer { tails[live.sessionId] = tail }
+            var overlap = min(keys.count, tail.previous.count)
+            while overlap > 0 && !tail.previous.suffix(overlap).elementsEqual(keys.prefix(overlap)) {
+                overlap -= 1
+            }
+            for line in lines.dropFirst(overlap) {
+                tail.ring.append(level: line.level, message: line.message)
+            }
+            if !keys.isEmpty { tail.previous = keys }
+            return try tail.ring.page(after: cursor.after ?? 0, limit: cursor.limit)
+        }
+    }
+
+    struct Sample {
+        let frame: NativeFrame
+        let px: [Int]
+        let nodes: [InspectNode]
+        let bracketed: Bool
+        let skewMs: UInt
+        let stable: Bool
+    }
+
+    private func dimensions(_ frame: NativeFrame) throws -> [Int] {
+        guard frame.scale.isFinite, frame.scale > 0, frame.png.count <= MediaFrameHeader.maxPayloadSize,
+              let size = LayerNormalizer.rasterDimensions(from: frame.png),
+              (1...65535).contains(size.width), (1...65535).contains(size.height), size.width * size.height <= 33_554_432 else {
+            throw JSONRPCError.offline("Invalid native frame or display scale.")
+        }
+        return [Int(size.width), Int(size.height)]
+    }
+
+    private func similar(_ first: Data, _ second: Data, px: [Int]) throws -> Bool {
+        if first == second { return true }
+        let a = try LayerNormalizer.cgImage(from: first)
+        let b = try LayerNormalizer.cgImage(from: second)
+        let w = px[0], h = px[1]
+        let lhs = try VisualDiffEngine.renderRGBA(image: a, canvasWidth: w, canvasHeight: h)
+        let rhs = try VisualDiffEngine.renderRGBA(image: b, canvasWidth: w, canvasHeight: h)
+        return VisualDiffEngine.computeSSIM(beforeRGBA: lhs, afterRGBA: rhs, width: w, height: h) >= 0.995
+    }
+
+    /// Take two semantic reads between frames. Matching AX and SSIM establish
+    /// settle. Only identical frame hashes qualify for bracketed measurements.
+    private func sample(_ live: LiveSession, until deadline: ContinuousClock.Instant, retry: Bool) throws -> Sample {
+        let source = driver(live)
+        let clock = ContinuousClock()
+        var began = DispatchTime.now().uptimeNanoseconds
+        var first = try source.frame(live)
+        var firstSize = try dimensions(first)
+        var tree = try source.tree(live)
+        while true {
+            let next = try source.tree(live)
+            guard !next.isEmpty else { throw JSONRPCError.offline("Native accessibility tree is empty.") }
+            let beforeFrame = DispatchTime.now().uptimeNanoseconds
+            let last = try source.frame(live)
+            let px = try dimensions(last)
+            let skew = DispatchTime.now().uptimeNanoseconds - began
+            let sameGeometry = px == firstSize && first.scale == last.scale && first.captureKind == last.captureKind
+            let exact = sameGeometry && first.png == last.png
+            let matched = try sameGeometry && tree == next && similar(first.png, last.png, px: px)
+            let stable = matched && clock.now <= deadline
+            if !retry || stable || clock.now >= deadline {
+                return Sample(frame: last, px: px, nodes: try AXNormalizer.normalize(next), bracketed: exact,
+                              skewMs: UInt((skew + 999_999) / 1_000_000), stable: stable)
+            }
+            began = beforeFrame
+            first = last
+            firstSize = px
+            tree = next
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+    }
+
+    private func observation(_ sample: Sample, request: InspectRequest, live: LiveSession) throws -> InspectObservation {
+        guard let platform = FaberPlatform(rawValue: live.platform.rawValue), platform != .web,
+              request.session == live.sessionId else { throw JSONRPCError.invalid() }
+        let unit: InspectFrame.Unit = switch platform {
+        case .ios, .macos: .pt
+        case .windows, .linux: .dip
+        case .android: .dp
+        case .harmony: .vp
+        case .web: .csspx
+        }
+        let scale = sample.frame.scale
+        let transform: [Double] = [scale, 0, 0, scale, 0, 0]
+        let px = sample.px
+        let clean = try store.url(for: store.put(sample.frame.png))
+        // Apply filters after assigning refs so the same preorder walk can
+        // revalidate an action without retaining request options out-of-band.
+        let nodes = AXNormalizer.filtered(sample.nodes, for: request)
+        var som: InspectImage?
+        if request.som == true && !nodes.isEmpty {
+            let marked = try SetOfMarkRenderer().render(cleanPNG: sample.frame.png, nodes: nodes, toPx: transform)
+            som = try InspectImage(image: store.url(for: store.put(marked.png)).path, px: px)
+        }
+        let frame = try InspectFrame(clean: .init(image: clean.path, px: px), som: som,
+                                     unit: unit, toPx: transform, captureKind: sample.frame.captureKind)
+        let page = try request.logs.map { try logs($0, live: live) }
+        let revision = DispatchTime.now().uptimeNanoseconds
+        let result = try InspectObservation(session: request.session, epoch: request.epoch, snapshot: "p\(revision)",
+            revision: revision, platform: platform, frame: frame, nodes: nodes,
+            consistency: sample.bracketed ? .bracketed : .unstable, settle: sample.stable ? .stable : .timeout,
+            viewport: AgentRect(x: 0, y: 0, width: Double(px[0]) / scale, height: Double(px[1]) / scale),
+            skewBoundMs: sample.skewMs, logs: page)
+        let index = AXIdentityIndex(sample.nodes)
+        bindings.withLock { $0[live.sessionId] = (result.snapshot, index) }
+        return result
+    }
+
+    func inspect(_ request: InspectRequest, live: LiveSession) throws -> InspectObservation {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
+        return try observation(sample(live, until: deadline, retry: false), request: request, live: live)
+    }
+
+    func preview(_ live: LiveSession) throws -> NativeFrame {
+        let frame = try driver(live).frame(live)
+        _ = try dimensions(frame)
+        return frame
+    }
+
+    func act(_ request: ActRequest, previous: InspectObservation, live: LiveSession) throws -> ActReceipt {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
+        let stale = AgentFailure(code: .staleRef, message: "The guest, viewport or element changed. Inspect again.",
+                                 actionId: request.actionId)
+        guard live.sessionId == request.session, previous.session == request.session, previous.epoch == request.epoch,
+              previous.snapshot == request.snapshot, previous.platform.rawValue == live.platform.rawValue,
+              let viewport = previous.viewport else { throw stale }
+        func receipt(_ dispatch: ActReceipt.Dispatch, _ sample: Sample? = nil) throws -> ActReceipt {
+            var result: InspectObservation?
+            if let sample, request.thenInspect == true {
+                result = try observation(sample, request: InspectRequest(session: request.session, epoch: request.epoch,
+                    timeoutMs: request.timeoutMs), live: live)
+            }
+            return try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
+                actionId: request.actionId, dispatch: dispatch, effect: .unverified,
+                settle: sample?.stable == true ? .stable : .timeout, observation: result)
+        }
+
+        let action = request.action
+        guard (action.durationMs ?? 0) <= min(request.timeoutMs, 30_000) else { return try receipt(.rejected) }
+        let w = viewport.width, h = viewport.height
+        let sx = 1 / previous.frame.toPx[0]
+        func clamp(_ x: Double, _ y: Double) -> [Double] {
+            [max(0, min(w - sx, x)), max(0, min(h - sx, y))]
+        }
+        func inside(_ p: [Double]) -> Bool { (0..<w).contains(p[0]) && (0..<h).contains(p[1]) }
+        var point = action.xy ?? action.norm.map { clamp($0[0] * w, $0[1] * h) }
+        let source = driver(live)
+        if let ref = action.ref ?? action.target {
+            let binding = bindings.withLock { $0[live.sessionId] }
+            let identities = binding?.snapshot == previous.snapshot ? binding?.index : AXIdentityIndex(previous.nodes)
+            let bound = previous.nodes.filter { action.ref != nil ? $0.ref == ref : $0.nativeId == ref || $0.name == ref }
+            guard bound.count == 1, let old = bound.first, old.interactive, old.enabled, old.visible != false,
+                  let raw = try? source.tree(live), let current = try? AXNormalizer.normalize(raw),
+                  let node = current.first(where: { $0.ref == old.ref }),
+                  identities?.matchesPath(to: node, in: AXIdentityIndex(current)) == true,
+                  node.enabled, node.interactive, node.visible != false else { throw stale }
+            let hit = node.hit ?? node.bounds
+            func near(_ a: AgentRect, _ b: AgentRect) -> Bool {
+                abs(a.x - b.x) <= 2 && abs(a.y - b.y) <= 2 &&
+                abs(a.width - b.width) <= 2 && abs(a.height - b.height) <= 2
+            }
+            guard near(node.bounds, old.bounds), near(hit, old.hit ?? old.bounds),
+                  hit.width > 0, hit.height > 0 else { throw stale }
+            point = [hit.x + hit.width / 2, hit.y + hit.height / 2]
+        }
+        if point != nil || action.op == .scroll {
+            guard let frame = try? source.frame(live), (try? dimensions(frame)) == previous.frame.clean.px,
+                  frame.scale == previous.frame.toPx[0] else { throw stale }
+        }
+        guard point.map(inside) != false, action.endXY.map(inside) != false else { return try receipt(.rejected) }
+        let commands: [LiveInputAction]
+        switch action.op {
+        case .tap:
+            guard let point else { return try receipt(.rejected) }
+            commands = [.tap(x: point[0], y: point[1], target: nil)]
+        case .type:
+            let focus: [LiveInputAction] = point.map { [.tap(x: $0[0], y: $0[1], target: nil)] } ?? []
+            commands = focus + [.type(text: action.text!, target: nil)]
+        case .swipe:
+            guard let p = point, let q = action.endXY else { return try receipt(.rejected) }
+            commands = [.swipe(x1: p[0], y1: p[1], x2: q[0], y2: q[1], durationMs: action.durationMs.map { Int($0) })]
+        case .scroll:
+            let p = point ?? [w / 2, h / 2]
+            let delta = action.delta!
+            let q = clamp(p[0] - delta[0], p[1] - delta[1])
+            guard p != q else { return try receipt(.rejected) }
+            commands = [.swipe(x1: p[0], y1: p[1], x2: q[0], y2: q[1], durationMs: 250)]
+        case .key: commands = [.key(name: action.key!)]
+        case .back: commands = [.key(name: "back")]
+        case .wait: commands = [.wait(durationMs: Int(action.durationMs!))]
+        }
+        guard ContinuousClock.now < deadline else { return try receipt(.rejected) }
+        do {
+            for command in commands {
+                if case .wait(let ms) = command { Thread.sleep(forTimeInterval: Double(ms) / 1_000) }
+                else { try source.send(command, session: live) }
+            }
+            return try receipt(.sent, sample(live, until: deadline, retry: true))
+        } catch {
+            throw AgentFailure(code: .outcomeUnknown, message: "Input or follow-up observation was not acknowledged.",
+                               actionId: request.actionId)
+        }
+    }
+}
+#endif

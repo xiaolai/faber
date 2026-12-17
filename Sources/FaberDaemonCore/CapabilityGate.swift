@@ -1,5 +1,6 @@
 #if !FABER_APP_STORE
 import FaberProtocol
+import FaberRuntime
 import Foundation
 
 /// Check the proof needed for the requested operation, not the overall
@@ -68,8 +69,12 @@ extension DaemonRouter {
 
         // Existing installations without a doctor history keep the legacy
         // sampled-preview path. A pending or damaged record is not legacy.
-        guard let proof = try ledger.runtimeCapability(platform, includePending: true) else { return }
-        let valid = proof.platform == platform && proof.fingerprint?.wholeMatch(of: /[0-9a-f]{64}/) != nil &&
+        let recorded = try ledger.runtimeCapability(platform, includePending: true)
+        let matches = mobileIdentity.matches(paths: paths, platform: platform, fingerprint: recorded?.fingerprint)
+        if matches && recorded == nil { return }
+        let proof = recorded ?? RuntimeCapability(platform: platform, fingerprint: nil, checkedAt: "",
+            status: "UNKNOWN", passed: [], quarantined: [], remediation: nil)
+        let valid = matches && proof.platform == platform && proof.fingerprint?.wholeMatch(of: /[0-9a-f]{64}/) != nil &&
             ["VERIFIED", "UNKNOWN", "INCOMPATIBLE"].contains(proof.status)
         let quarantined = required.intersection(proof.quarantined)
         let missing = valid ? required.subtracting(proof.passed).union(quarantined) : required

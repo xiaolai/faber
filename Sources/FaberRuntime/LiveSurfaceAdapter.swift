@@ -361,6 +361,9 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
     public let bounds: LiveAXBounds
     public let isEnabled: Bool
     public let hasKeyboardFocus: Bool
+    /// Native visibility when the guest can distinguish an offscreen node from a visible rectangle.
+    public let isOffscreen: Bool?
+    public let isInteractive: Bool?
     public let children: [LiveAXNode]
 
     public init(
@@ -370,6 +373,8 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
         bounds: LiveAXBounds,
         isEnabled: Bool,
         hasKeyboardFocus: Bool,
+        isOffscreen: Bool? = nil,
+        isInteractive: Bool? = nil,
         children: [LiveAXNode] = []
     ) {
         self.automationId = automationId
@@ -378,6 +383,8 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
         self.bounds = bounds
         self.isEnabled = isEnabled
         self.hasKeyboardFocus = hasKeyboardFocus
+        self.isOffscreen = isOffscreen
+        self.isInteractive = isInteractive
         self.children = children
     }
 
@@ -391,6 +398,8 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
                 bounds: bounds,
                 isEnabled: isEnabled,
                 hasKeyboardFocus: hasKeyboardFocus,
+                isOffscreen: isOffscreen,
+                isInteractive: isInteractive,
                 children: []
             )
         }
@@ -401,6 +410,8 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
             bounds: bounds,
             isEnabled: isEnabled,
             hasKeyboardFocus: hasKeyboardFocus,
+            isOffscreen: isOffscreen,
+            isInteractive: isInteractive,
             children: children.map { $0.clipped(toMaxDepth: clamped - 1) }
         )
     }

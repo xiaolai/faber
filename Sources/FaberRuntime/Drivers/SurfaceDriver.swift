@@ -22,6 +22,8 @@ public struct WebPageSnapshot: Sendable {
     public var href: String
     public var devicePixelRatio: Double
     public var console: [WebConsoleLine]
+    /// Number of older lines evicted before this drained console batch.
+    public var droppedConsoleLines: UInt64
     public var quietFrames: Int
     public var cookies: [String: String]
 
@@ -31,6 +33,7 @@ public struct WebPageSnapshot: Sendable {
         href: String,
         devicePixelRatio: Double,
         console: [WebConsoleLine] = [],
+        droppedConsoleLines: UInt64 = 0,
         quietFrames: Int,
         cookies: [String: String] = [:]
     ) {
@@ -39,6 +42,7 @@ public struct WebPageSnapshot: Sendable {
         self.href = href
         self.devicePixelRatio = devicePixelRatio
         self.console = console
+        self.droppedConsoleLines = droppedConsoleLines
         self.quietFrames = quietFrames
         self.cookies = cookies
     }

@@ -127,7 +127,7 @@ public actor WebControlPlane {
         return slot
     }
 
-    public func inspect(targetId: String, som: Bool, depth: UInt?, logs: InspectRequest.LogCursor?, timeoutMs: UInt) async throws -> InspectObservation {
+    public func inspect(targetId: String, som: Bool, depth: UInt?, logs: InspectRequest.LogCursor?, timeoutMs: UInt, interactive: Bool = false) async throws -> InspectObservation {
         guard let session = resolve(targetId), let slot = slots[session] else {
             throw AgentFailure(code: .staleRef, message: "unknown target \(targetId)")
         }
@@ -143,6 +143,7 @@ public actor WebControlPlane {
         let observation = try await driver.inspect(try InspectRequest(
             session: session,
             epoch: epoch,
+            interactive: interactive,
             depth: depth,
             som: som,
             logs: logs,

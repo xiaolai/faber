@@ -23,6 +23,16 @@ final class MockCommandExecutor: RuntimeCommandExecutor, @unchecked Sendable {
 
 @Suite("FaberRuntime Adapters, Security Sanitization & SessionManager Tests")
 struct LiveAdaptersAndManagerTests {
+    /// Android operations must observe a real inventory and committed posture.
+    private static func foldableFixture(_ spec: RuntimeCommandSpec) -> RuntimeCommandOutput? {
+        guard spec.executable == "adb" else { return nil }
+        if spec.arguments == ["devices"] { return .init(exitCode: 0, stdoutString: "List of devices attached\nemulator-5554\tdevice\n") }
+        if spec.arguments.last == "print-state" { return .init(exitCode: 0, stdoutString: "2\n") }
+        if spec.arguments.last == "sys.boot_completed" { return .init(exitCode: 0, stdoutString: "1\n") }
+        if spec.arguments.suffix(3) == ["emu", "avd", "name"] { return .init(exitCode: 0, stdoutString: "Fold\nOK\n") }
+        return nil
+    }
+
     // MARK: - Security & SSH Wrapping
 
     @Test("SSHCommandBuilder rejects option injection and shell metacharacters")
@@ -154,6 +164,7 @@ struct LiveAdaptersAndManagerTests {
     func sessionManagerEndToEndOrchestration() throws {
         let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         let mock = MockCommandExecutor { spec in
+            if let output = Self.foldableFixture(spec) { return output }
             if spec.executable == "which" {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "tool")\n")
             }
@@ -222,7 +233,14 @@ struct LiveAdaptersAndManagerTests {
     @Test("HarmonyOSLiveAdapter builds DevEco headless emulator, hdc deep-link, uitest uiInput, dark mode, snapshot_display, and SSH commands")
     func harmonyAdapterCommandBuildersAndLifecycle() throws {
         let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        final class Boot: @unchecked Sendable { var port: String? }
+        let boot = Boot()
         let mock = MockCommandExecutor { spec in
+            if spec.arguments == ["-version"] { return .init(exitCode: 0, stdoutString: "HarmonyOS Emulator 6.1.1") }
+            if spec.executable == "/bin/sh", let script = spec.arguments.last,
+               let port = script.firstMatch(of: /-hdcPort ([0-9]+)/) { boot.port = String(port.1) }
+            if spec.arguments.last == "DisplayManagerService" { return .init(exitCode: 0, stdoutString: " -y  |switch to expand status") }
+            if spec.arguments.contains("hidumper") { return .init(exitCode: 0, stdoutString: "FoldStatus: EXPAND") }
             if spec.executable == "which" {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/deveco/bin/\(spec.arguments.first ?? "hdc")\n")
             }
@@ -230,7 +248,7 @@ struct LiveAdaptersAndManagerTests {
                 return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
             }
             if spec.executable == "hdc" && spec.arguments == ["list", "targets"] {
-                return RuntimeCommandOutput(exitCode: 0, stdoutString: "127.0.0.1:5555\n")
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: boot.port.map { "127.0.0.1:\($0)\n" } ?? "127.0.0.1:5555\n")
             }
             if spec.executable == "Emulator" && spec.arguments == ["-list"] {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "Huawei_Mate_XT\n")
@@ -280,8 +298,9 @@ struct LiveAdaptersAndManagerTests {
         let session = try adapter.start(options: LiveStartOptions(device: "Huawei_Mate_XT", posture: .unfolded))
         #expect(session.platform == .harmony)
         #expect(session.status == "running")
-        #expect(session.device == "127.0.0.1:5555")
-        #expect(session.metadata["target"] == "127.0.0.1:5555")
+        let port = try #require(boot.port)
+        #expect(session.device == "127.0.0.1:\(port)")
+        #expect(session.metadata["target"] == session.device)
         #expect(session.metadata["emulatorName"] == "Huawei_Mate_XT")
 
         let route = RouteManifest.gravitasStarter().route(id: "chat-populated")!
@@ -477,6 +496,7 @@ struct LiveAdaptersAndManagerTests {
         // Capture matrix with both chat.detail and chat_detail writes two distinct PNG files
         let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         let capMock = MockCommandExecutor { spec in
+            if let output = Self.foldableFixture(spec) { return output }
             if spec.executable == "adb" && spec.arguments.contains("screencap") {
                 return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
             }
@@ -514,6 +534,7 @@ struct LiveAdaptersAndManagerTests {
         var managerRef: LiveSessionManager?
         var replacementSessionId: String?
         let interleavedMock = MockCommandExecutor { spec in
+            if let output = Self.foldableFixture(spec) { return output }
             if spec.executable == "adb" && spec.arguments.contains("kill") {
                 _ = try? managerRef?.start(platform: .web)
                 replacementSessionId = try? managerRef?.start(platform: .android).sessionId
@@ -533,6 +554,7 @@ struct LiveAdaptersAndManagerTests {
         let navRaceFile = tmpDir.appendingPathComponent("nav-race-sessions.json")
         var navRaceManagerRef: LiveSessionManager?
         let navRaceMock = MockCommandExecutor { spec in
+            if let output = Self.foldableFixture(spec) { return output }
             if spec.executable == "adb" && spec.arguments.contains("start") {
                 _ = try? navRaceManagerRef?.stop(platform: .android)
             }
@@ -551,6 +573,7 @@ struct LiveAdaptersAndManagerTests {
         var ephRaceManagerRef: LiveSessionManager?
         var shouldStopOnNavigate = false
         let ephRaceMock = MockCommandExecutor { spec in
+            if let output = Self.foldableFixture(spec) { return output }
             if shouldStopOnNavigate && spec.executable == "adb" && spec.arguments.contains("start") {
                 _ = try? ephRaceManagerRef?.stop(platform: .android)
             }
@@ -572,6 +595,7 @@ struct LiveAdaptersAndManagerTests {
         let mergeRaceFile = tmpDir.appendingPathComponent("merge-race-sessions.json")
         var mergeRaceManagerRef: LiveSessionManager?
         let mergeRaceMock = MockCommandExecutor { spec in
+            if let output = Self.foldableFixture(spec) { return output }
             if spec.executable == "adb" && spec.arguments.contains("start") {
                 _ = try? mergeRaceManagerRef?.input(platform: .android, action: .posture(.unfolded))
             }
@@ -830,7 +854,7 @@ struct LiveAdaptersAndManagerTests {
         // 3. hdc list targets initially [Empty] + Emulator -list has real emulator -> boots real emulator and captures
         let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x55])
         final class HarmonyBootState: @unchecked Sendable {
-            var booted = false
+            var port: String?
         }
         let hState = HarmonyBootState()
         let bootableMock = MockCommandExecutor { spec in
@@ -838,17 +862,17 @@ struct LiveAdaptersAndManagerTests {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/deveco/bin/\(spec.arguments.first ?? "hdc")\n")
             }
             if spec.executable == "/opt/deveco/bin/Emulator" && spec.arguments == ["-version"] {
-                return RuntimeCommandOutput(exitCode: 0, stdoutString: "DevEco Emulator 5.0\n")
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "DevEco Emulator 6.1\n")
             }
             if spec.executable == "Emulator" && spec.arguments == ["-list"] {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "Huawei_Mate_XT\n")
             }
             if spec.executable == "/bin/sh" && spec.arguments.last?.contains("Emulator -start 'Huawei_Mate_XT'") == true {
-                hState.booted = true
+                hState.port = spec.arguments.last?.firstMatch(of: /-hdcPort ([0-9]+)/).map { String($0.1) }
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "started\n")
             }
             if spec.executable == "hdc" && spec.arguments == ["list", "targets"] {
-                return RuntimeCommandOutput(exitCode: 0, stdoutString: hState.booted ? "127.0.0.1:5555\n" : "[Empty]\n")
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: hState.port.map { "127.0.0.1:\($0)\n" } ?? "[Empty]\n")
             }
             if spec.executable == "hdc" && spec.arguments.contains("cat") {
                 return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
@@ -874,6 +898,7 @@ struct LiveAdaptersAndManagerTests {
     func harmonyStartPollsHDCTargetsAfterDetachedLaunch() throws {
         final class PollState: @unchecked Sendable {
             var launched = false
+            var port: String?
             var pollCount = 0
         }
         let state = PollState()
@@ -889,6 +914,7 @@ struct LiveAdaptersAndManagerTests {
             }
             if spec.executable == "/bin/sh" && spec.arguments.last?.contains("nohup Emulator -start 'HarmonyOS_Phone'") == true {
                 state.launched = true
+                state.port = spec.arguments.last?.firstMatch(of: /-hdcPort ([0-9]+)/).map { String($0.1) }
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
             }
             if spec.executable == "hdc" && spec.arguments == ["list", "targets"] {
@@ -897,7 +923,7 @@ struct LiveAdaptersAndManagerTests {
                 }
                 state.pollCount += 1
                 if state.pollCount >= 2 {
-                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "127.0.0.1:5555\n")
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "127.0.0.1:\(state.port ?? "")\n")
                 }
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "[Empty]\n")
             }
@@ -913,8 +939,8 @@ struct LiveAdaptersAndManagerTests {
         let session = try adapter.start(options: LiveStartOptions())
         #expect(state.launched)
         #expect(state.pollCount >= 2)
-        #expect(session.device == "127.0.0.1:5555")
-        #expect(session.metadata["target"] == "127.0.0.1:5555")
+        #expect(session.device == "127.0.0.1:\(state.port ?? "")")
+        #expect(session.metadata["target"] == "127.0.0.1:\(state.port ?? "")")
         #expect(session.metadata["emulatorName"] == "HarmonyOS_Phone")
         #expect(mock.executedSpecs.allSatisfy { spec in
             !spec.displayString.contains("-headLess") && !spec.displayString.contains("-streamOutput")
@@ -973,6 +999,7 @@ struct LiveAdaptersAndManagerTests {
         }
         let selector = FrameSelector()
         let mock = MockCommandExecutor { spec in
+            if let output = Self.foldableFixture(spec) { return output }
             if spec.executable == "which" {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "tool")\n")
             }
@@ -1111,6 +1138,7 @@ struct LiveAdaptersAndManagerTests {
         let bootState = AVDBootState()
 
         let mock = MockCommandExecutor { spec in
+            if spec.arguments.suffix(3) == ["emu", "avd", "name"] { return .init(exitCode: 0, stdoutString: "Pixel_Fold_API_35\nOK\n") }
             if spec.executable == "which" {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/android/bin/\(spec.arguments.first ?? "adb")\n")
             }
@@ -1152,6 +1180,8 @@ struct LiveAdaptersAndManagerTests {
     func androidDefaultIgnoresPhysicalPhoneAndAllowsExplicitOptIn() throws {
         // Case 1: Both physical phone (listed FIRST) and emulator are connected -> default must pick emulator-5554
         let bothMock = MockCommandExecutor { spec in
+            if spec.arguments.suffix(3) == ["emu", "avd", "name"] { return .init(exitCode: 0, stdoutString: "Pixel_8_Pro_API_35\nOK\n") }
+            if spec.arguments.last == "sys.boot_completed" { return .init(exitCode: 0, stdoutString: "1\n") }
             if spec.executable == "which" {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/android/bin/\(spec.arguments.first ?? "adb")\n")
             }
@@ -1194,6 +1224,7 @@ struct LiveAdaptersAndManagerTests {
         }
         let pollState = PollState()
         let physicalPlusAVDMock = MockCommandExecutor { spec in
+            if spec.arguments.suffix(3) == ["emu", "avd", "name"] { return .init(exitCode: 0, stdoutString: "Pixel_8_Pro_API_35\nOK\n") }
             if spec.executable == "which" {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/android/bin/\(spec.arguments.first ?? "adb")\n")
             }
@@ -1742,10 +1773,10 @@ struct LiveAdaptersAndManagerTests {
         let ax = try adapter.axTree(maxDepth: 4, allowHostWindow: false, session: session)
 
         #expect(ax.tree.findTarget("Sign In")?.automationId == "auth_submit")
-        #expect(state.requests.contains { $0.method == "POST" && $0.path == "/session/wda-sess-1/wda/tap/0" })
+        #expect(state.requests.contains { $0.method == "POST" && $0.path == "/session/wda-sess-1/wda/tap" })
         #expect(state.requests.contains { $0.method == "POST" && $0.path == "/session/wda-sess-1/wda/keys" })
         #expect(state.requests.contains { $0.method == "POST" && $0.path == "/session/wda-sess-1/wda/dragfromtoforduration" })
-        #expect(state.requests.contains { $0.method == "POST" && $0.path == "/wda/pressButton" })
+        #expect(state.requests.contains { $0.method == "POST" && $0.path == "/session/wda-sess-1/wda/pressButton" })
         #expect(state.requests.contains { $0.method == "GET" && $0.path == "/source" && $0.query == "format=json" })
     }
 

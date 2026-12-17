@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberCLI
@@ -12,6 +13,41 @@ struct MCPParityTests {
         let tools = try #require((object["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         let names = tools.compactMap { $0["name"] as? String }
         #expect(names == MCPServer.orthogonalToolNames)
+        let target = try #require(tools.first { $0["name"] as? String == "faber_target" })
+        let schema = try #require(target["inputSchema"] as? [String: Any])
+        let properties = try #require(schema["properties"] as? [String: Any])
+        #expect(["device", "posture", "bundleId", "manifest", "route", "path", "name", "dryRun", "sha256"].allSatisfy(properties.keys.contains))
+        for (tool, option) in [("faber_inspect", "limit"), ("faber_act", "timeoutMs")] {
+            let declaration = try #require(tools.first { $0["name"] as? String == tool })
+            let input = try #require(declaration["inputSchema"] as? [String: Any])
+            #expect((input["properties"] as? [String: Any])?[option] != nil)
+        }
+    }
+
+    @Test("MCP plans mobile provisioning and local HarmonyOS discovery with no side effects")
+    func mobilePlans() throws {
+        for platform in ["ios", "android", "harmony"] {
+            let result = try call("faber_target", ["op": "provision", "platform": platform, "name": "Proof", "dryRun": true])
+            #expect(result.contains("planned") && result.contains("Proof"))
+        }
+        let result = try call("faber_target", ["op": "import", "platform": "harmony", "dryRun": true])
+        #expect(result.contains("planned") && result.contains("scan"))
+    }
+
+    @Test("Mobile target arguments reject invalid posture and bundle values before contacting the daemon")
+    func mobileOptions() {
+        for args in [
+            ["up", "--platform", "android", "--posture", "missing"],
+            ["up", "--platform", "ios", "--bundle-id", "bad app"],
+            ["set", "--bundle-id", "org.example.app"],
+            ["set", "--posture", "invalid"],
+            ["down", "--posture", "phone"],
+        ] {
+            let response = CLIRunner.run(arguments: ["target"] + args + ["--id", "mobile", "--json"])
+            #expect(response.exitCode == 2)
+        }
+        let help = CLIRunner.run(arguments: ["target", "--help"])
+        #expect(help.stdout.contains("--bundle-id") && help.stdout.contains("half-open"))
     }
 
     @Test("doctor, target, inspect, act, matrix, hig, and pins match across CLI and MCP")
@@ -90,6 +126,8 @@ struct MCPParityTests {
         defer { unlink(path) }
         let fd = try bindSocket(path)
         defer { _ = Darwin.close(fd) }
+        #expect(ControlRouter.mode(environment: ["FABER_CONTROL_SOCK": path]) == "daemon")
+        #expect(ControlRouter.mode(environment: ["FABER_CONTROL_SOCK": path, "FABER_CONTROL_MODE": "local"]) == "local")
         let ready = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             ready.signal()
@@ -117,6 +155,29 @@ struct MCPParityTests {
         let text = String(decoding: data, as: UTF8.self)
         #expect(text.contains("faberd"))
         #expect(!text.contains("OUTCOME_UNKNOWN"))
+    }
+
+    @Test("A dropped control reply after act reports OUTCOME_UNKNOWN and forbids replay")
+    func droppedActReply() throws {
+        let path = "/tmp/faber-sock-\(UUID().uuidString).sock"
+        defer { unlink(path) }
+        let fd = try bindSocket(path)
+        defer { _ = Darwin.close(fd) }
+        DispatchQueue.global().async {
+            let client = accept(fd, nil, nil)
+            guard client >= 0 else { return }
+            defer { _ = Darwin.close(client) }
+            var body = [UInt8](repeating: 0, count: 4096)
+            _ = body.withUnsafeMutableBytes { Darwin.read(client, $0.baseAddress, $0.count) }
+        }
+        do {
+            _ = try ControlRouter.callResult(method: "act", params: ["actionId": "one-tap"],
+                environment: ["FABER_CONTROL_SOCK": path], timeoutMs: 1_000)
+            Issue.record("An unacknowledged action cannot succeed")
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .outcomeUnknown && failure.retry == .never)
+            #expect(failure.actionId == "one-tap" && failure.dispatch == .unknown)
+        }
     }
 
     @Test("Daemon mode CLI and MCP align with DaemonRouter schemas for target, inspect, act, and audit")
@@ -158,6 +219,23 @@ struct MCPParityTests {
         let rejected = try runFaber(["target", "up", "--id", "linuxDesktop", "--platform", "linux",
                                      "--device", "faber-linux-qemu", "--json"])
         #expect(rejected.exitCode == 3 && rejected.stdout.contains("capacity"))
+        let up = try runFaber(["target", "up", "--id", "mobile", "--platform", "android",
+                              "--device", "avd:Fold", "--posture", "half_open", "--bundle-id", "org.example.app", "--json"])
+        #expect(up.exitCode == 0)
+        let start = try #require(JSONSerialization.jsonObject(with: Data(up.stdout.utf8)) as? [String: Any])
+        #expect(start["posture"] as? String == "half-open" && start["device"] as? String == "avd:Fold")
+        #expect(start["bundleId"] as? String == "org.example.app" && start["platform"] as? String == "android")
+        #expect(start["baseURL"] == nil)
+        let set = try runFaber(["target", "set", "--id", "mobile", "--posture", "unfolded", "--json"])
+        #expect(set.exitCode == 0 && set.stdout.contains("unfolded") && set.stdout.contains("s-mobile"))
+        let before = server.snapshot().methods.count
+        let bound = try runFaber(["act", "--target", "mobile", "tap", "--ref", "@e2", "--json"])
+        #expect(bound.exitCode == 0 && bound.stdout.contains("\"snapshot\":\"p-mobile\""))
+        let missing = try runFaber(["act", "--target", "linuxDesktop", "tap", "--ref", "@e2", "--json"])
+        #expect(missing.exitCode == 1 && missing.stdout.contains("STALE_REF") && missing.stdout.contains("inspect"))
+        let expiredEpoch = try runFaber(["act", "--target", "mobile", "tap", "--ref", "@e2", "--epoch", "1", "--json"])
+        #expect(expiredEpoch.exitCode == 1 && expiredEpoch.stdout.contains("STALE_REF"))
+        #expect(Array(server.snapshot().methods.dropFirst(before)) == ["session.list", "act", "session.list", "session.list"])
         let activity = try runFaber(["target", "set", "--id", "linuxDesktop", "--background", "--priority", "-5", "--json"])
         #expect(activity.exitCode == 0 && activity.stdout.contains("background"))
         let inspectOut = try runFaber(["inspect", "--target", "webDesktop", "--json"])
@@ -200,13 +278,30 @@ struct MCPParityTests {
                 ],
             ],
         ]
-        var reqData = try JSONSerialization.data(withJSONObject: mcpReq)
+        let mobileRequest: [String: Any] = [
+            "jsonrpc": "2.0", "id": 98, "method": "tools/call",
+            "params": ["name": "faber_target", "arguments": [
+                "op": "up", "id": "mobile", "platform": "harmony", "bundleId": "org.example.harmony", "posture": "folded"
+            ]] as [String: Any],
+        ]
+        var reqData = try JSONSerialization.data(withJSONObject: mobileRequest)
+        reqData.append(0x0A)
+        for (name, args) in [("faber_inspect", ["target": "mobile", "logs": true, "after": 9, "limit": 7] as [String: Any]),
+                             ("faber_act", ["target": "mobile", "op": "tap", "ref": "@e2", "timeoutMs": 8173])] {
+            let request: [String: Any] = ["jsonrpc": "2.0", "id": name, "method": "tools/call",
+                "params": ["name": name, "arguments": args] as [String: Any]]
+            reqData.append(try JSONSerialization.data(withJSONObject: request))
+            reqData.append(0x0A)
+        }
+        reqData.append(try JSONSerialization.data(withJSONObject: mcpReq))
         reqData.append(0x0A)
         inPipe.fileHandleForWriting.write(reqData)
         inPipe.fileHandleForWriting.closeFile()
         let mcpOut = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         mcpProc.waitUntilExit()
         #expect(mcpOut.contains("web.target.hit-area"))
+        #expect(mcpOut.contains("org.example.harmony") && mcpOut.contains("folded"))
+        #expect(mcpOut.contains("cursor-forwarded") && mcpOut.contains("timeout-forwarded"))
 
         let snapshot = server.snapshot()
         #expect(snapshot.methods.contains("inspect"))
@@ -314,26 +409,37 @@ struct MCPParityTests {
             case "target.snapshot", "target.restore", "target.suspend", "target.resume":
                 result = ["ok": params["session"] as? String == "s-linux", "operation": method]
             case "session.start":
-                guard params["device"] as? String == "faber-linux-qemu" else { return }
-                result = ["exitCode": 3, "capacity": ["reason": "Managed RAM ceiling exceeded"]]
+                if params["platform"] as? String == "linux" {
+                    guard params["device"] as? String == "faber-linux-qemu" else { return }
+                    result = ["exitCode": 3, "capacity": ["reason": "Managed RAM ceiling exceeded"]]
+                } else { result = params }
+            case "target.set":
+                result = params
             case "session.list":
                 result = ["sessions": [["session": "s-web-1", "targetId": "webDesktop", "platform": "web", "epoch": 2, "captureKind": "continuousVideo", "status": "running"],
+                                       ["session": "s-mobile", "targetId": "mobile", "platform": "android", "epoch": 3, "snapshot": "p-mobile"],
                                        ["session": "s-linux", "targetId": "linuxDesktop", "platform": "linux", "epoch": 1]]]
             case "inspect":
+                if let cursor = params["logs"] as? [String: Int], cursor == ["after": 9, "limit": 7] {
+                    result = ["snapshot": "cursor-forwarded"]
+                    break
+                }
                 result = [
                     "session": "s-web-1", "epoch": 2, "snapshot": "p7", "revision": 1, "platform": "web",
                     "frame": ["clean": ["image": "/tmp/clean.png", "px": [1280, 800]], "unit": "csspx", "toPx": [1, 0, 0, 1, 0, 0], "captureKind": "continuousVideo"],
                     "nodes": [], "consistency": "instrumented", "settle": "stable",
                 ]
             case "act":
-                result = ["session": "s-web-1", "epoch": 2, "snapshot": "p7", "actionId": params["actionId"] ?? "a1", "dispatch": "sent", "effect": "verified", "settle": "stable"]
+                result = ["session": params["session"] ?? "", "epoch": params["epoch"] ?? 0, "snapshot": params["snapshot"] ?? "",
+                          "actionId": params["actionId"] ?? "a1", "dispatch": "sent", "effect": "verified", "settle": "stable",
+                          "proof": params["timeoutMs"] as? Int == 8173 ? "timeout-forwarded" : "default"]
             case "audit.run":
                 result = ["platform": "web", "status": "fail", "verdict": "FAIL", "exitCode": 1, "findings": [["ruleId": "web.target.hit-area", "tier": "runtime", "severity": "error", "confidence": "measured", "message": "small"]]]
             default:
                 result = ["ok": true]
             }
             var response: [String: Any] = ["jsonrpc": "2.0", "id": req["id"] ?? 1]
-            if method == "session.start" {
+            if method == "session.start", params["platform"] as? String == "linux" {
                 response["error"] = ["code": -32003, "message": "Not enough RAM", "data": result] as [String: Any]
             } else { response["result"] = result }
             let reply = (try? JSONSerialization.data(withJSONObject: response)) ?? Data()

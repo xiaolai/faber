@@ -1110,7 +1110,7 @@ public enum VisualDiffEngine {
 
     // MARK: - CoreGraphics Rendering Helpers
 
-    private static func renderRGBA(image: CGImage, canvasWidth: Int, canvasHeight: Int) throws -> [UInt8] {
+    package static func renderRGBA(image: CGImage, canvasWidth: Int, canvasHeight: Int) throws -> [UInt8] {
         let bytesPerRow = canvasWidth * 4
         var buffer = [UInt8](repeating: 0, count: canvasHeight * bytesPerRow)
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()

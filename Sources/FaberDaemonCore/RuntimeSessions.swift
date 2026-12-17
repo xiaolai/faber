@@ -10,6 +10,7 @@ struct RuntimeSessions: SessionRuntime {
     let paths: DaemonPaths
     let windows: LocalVMManager
     private let webPool: WebDriverPool
+    let native: NativeObservations
     // Windows sessions on separate RPC lanes can share a single guest. A
     // lifecycle operation takes this lock before any short registry access.
     // Never hold a registry file lock while asking the VM owner to stop.
@@ -21,10 +22,14 @@ struct RuntimeSessions: SessionRuntime {
     init(
         paths: DaemonPaths,
         windows: LocalVMManager = LocalVMManager(),
+        nativeDriver: (any NativeObservationDriver)? = nil,
         webTransportFactory: (@Sendable () throws -> any WebContextTransport)? = nil
     ) {
         self.paths = paths
         self.windows = windows
+        native = NativeObservations(store: ArtifactStore(root: paths.artifactsURL),
+            mobile: nativeDriver ?? MobileObservationDriver(executor: windows.executor),
+            desktop: nativeDriver ?? DesktopObservationDriver(executor: windows.executor))
         self.webPool = WebDriverPool(artifactsURL: paths.directory.appendingPathComponent("web-driver"), factory: webTransportFactory)
     }
 
@@ -147,8 +152,35 @@ struct RuntimeSessions: SessionRuntime {
         guard let platform = LivePlatform(rawValue: request.platform.rawValue) else { throw JSONRPCError.invalid() }
         let viewport = request.viewport ?? target?.viewport
         let posture = (request.posture ?? target?.posture).flatMap { DevicePosture(rawValue: $0.rawValue) }
+        var device = request.device
+        if [.ios, .android, .harmony].contains(platform), device == nil,
+           let installation = try? MobileTargetInstallation.load(root: paths.mobileVMRoot, platform: platform) {
+            if let posture, [.folded, .halfOpen, .unfolded].contains(posture) {
+                guard let foldable = installation.foldable else { throw JSONRPCError.invalid("No foldable AVD installed.") }
+                device = foldable
+            } else { device = installation.phone }
+            if platform == .android, let name = device { device = "avd:" + name }
+        }
+        if platform == .android {
+            // A runner profile must not opt the daemon into a physical phone.
+            device = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: device)
+            if let device, !AndroidLiveAdapter.isEmulatorSerial(device),
+               device.wholeMatch(of: /avd:[a-zA-Z0-9][a-zA-Z0-9_.-]*/) == nil {
+                throw JSONRPCError.invalid("Use avd:<name> or a connected emulator-<port>.")
+            }
+        }
+        if platform == .harmony {
+            guard let selection = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: device) else {
+                throw JSONRPCError.invalid("Provision HarmonyOS NEXT or select a named emulator.")
+            }
+            let name = selection.hasPrefix("emulator:") ? String(selection.dropFirst("emulator:".count)) : selection
+            guard name.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9_.-]*/) != nil else {
+                throw JSONRPCError.invalid("Select a named HarmonyOS emulator.")
+            }
+            device = "emulator:" + name
+        }
         let options = LiveStartOptions(
-            device: request.device, posture: posture, host: "local",
+            device: device, posture: posture, host: "local",
             baseURL: platform == .web ? request.baseURL ?? target?.app : nil,
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
             bundleId: platform == .web ? nil : request.bundleId ?? target?.app,
@@ -182,6 +214,9 @@ struct RuntimeSessions: SessionRuntime {
     func stop(_ session: Session) throws -> StopOutcome {
         guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
+        if platform != .web, let live = manager.activeSession(for: platform, sessionId: session.session) {
+            native.close(live)
+        }
         if [.ios, .android, .harmony].contains(platform) {
             return try lifecycle(platform) { try stopMobile(session, manager: manager, platform: platform) }
         }
@@ -320,6 +355,9 @@ struct RuntimeSessions: SessionRuntime {
 
         func resize() throws {
             guard let posture = change.posture, posture != live.posture else { return }
+            // The display may be physically replaced when a hinge closes.
+            // Rebind the decoder, preserving this session's log cursor.
+            if platform == .android { native.resetVideo(live) }
             let receipt = try manager.input(platform: platform, action: .posture(posture),
                                             sessionId: session.session, source: "studio")
             guard receipt.ok else { throw JSONRPCError.offline("Resize failed") }
@@ -381,27 +419,16 @@ struct RuntimeSessions: SessionRuntime {
                 )
             }
         }
-        let staging = paths.directory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: staging) }
-        let capture = try manager.snapshot(platform: platform, outputPath: staging.path,
-                                           sessionId: session.session, source: "studio")
-        guard capture.ok else { throw JSONRPCError.offline("Capture failed") }
-        let bytes = try Data(contentsOf: staging)
-        let image = try LayerNormalizer.cgImage(from: bytes)
-        let store = ArtifactStore(root: paths.artifactsURL)
-        let url = try store.url(for: store.put(bytes))
-        let units: InspectFrame.Unit = switch platform {
-        case .web: .csspx
-        case .macos, .ios: .pt
-        case .android: .dp
-        case .windows, .linux: .dip
-        case .harmony: .vp
+        return try native.inspect(request, live: nativeGuest(session))
+    }
+
+    func nativeGuest(_ session: Session) throws -> LiveSession {
+        guard session.platform != .web, let platform = LivePlatform(rawValue: session.platform.rawValue),
+              let live = manager(for: session).activeSession(for: platform, sessionId: session.session),
+              live.device == session.device, live.status != "suspended" else {
+            throw JSONRPCError.offline("Missing or changed guest registration.")
         }
-        let frame = try InspectFrame(clean: .init(image: url.path, px: [image.width, image.height]),
-                                     unit: units, toPx: [1, 0, 0, 1, 0, 0], captureKind: .sampledPreview)
-        return try InspectObservation(session: request.session, epoch: request.epoch,
-            snapshot: "p" + UUID().uuidString, revision: DispatchTime.now().uptimeNanoseconds,
-            platform: session.platform, frame: frame, nodes: [], consistency: .unstable, settle: .timeout)
+        return live
     }
 
     func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt {
@@ -411,52 +438,10 @@ struct RuntimeSessions: SessionRuntime {
                 try await pool.act(request: request)
             }
         }
-        // A pixels-only fallback never invents @e references or reports an
-        // effect as verified. Refuse any operation that cannot be sent once.
-        guard request.action.ref == nil, let platform = LivePlatform(rawValue: session.platform.rawValue) else {
-            throw AgentFailure(code: .staleRef, message: "No matching element.", actionId: request.actionId)
+        guard let live = try? nativeGuest(session) else {
+            throw AgentFailure(code: .staleRef, message: "Guest registration changed.", actionId: request.actionId)
         }
-        let input: LiveInputAction
-        let action = request.action
-        let width = Double(previous.frame.clean.px[0])
-        let height = Double(previous.frame.clean.px[1])
-        let validCoordinates = [action.xy, action.endXY].compactMap { $0 }.allSatisfy {
-            (0..<width).contains($0[0]) && (0..<height).contains($0[1])
-        }
-        guard validCoordinates, action.op != .type || (action.xy == nil && action.norm == nil),
-              (action.durationMs ?? 0) <= min(request.timeoutMs, 30_000),
-              platform != .web || action.op == .wait else {
-            // The legacy web adapter may retry dispatched input internally.
-            // Only a driver providing a single-dispatch contract may send it.
-            return try ActReceipt(session: session.session, epoch: request.epoch, snapshot: request.snapshot,
-                actionId: request.actionId, dispatch: .rejected, effect: .unverified, settle: .timeout)
-        }
-        switch action.op {
-        case .wait:
-            input = .wait(durationMs: Int(clamping: action.durationMs ?? 0))
-        case .tap:
-            let point = action.xy ?? action.norm.map {
-                [min(width - 1, $0[0] * width), min(height - 1, $0[1] * height)]
-            }
-            input = .tap(x: point?.first, y: point?.last, target: action.target)
-        case .key: input = .key(name: action.key!)
-        case .type: input = .type(text: action.text!, target: action.target)
-        case .swipe:
-            input = .swipe(x1: action.xy![0], y1: action.xy![1], x2: action.endXY![0], y2: action.endXY![1],
-                           durationMs: action.durationMs.map(Int.init(clamping:)))
-        case .back, .scroll:
-            return try ActReceipt(session: session.session, epoch: request.epoch, snapshot: request.snapshot,
-                actionId: request.actionId, dispatch: .rejected, effect: .unverified, settle: .timeout)
-        }
-        let result = try manager(for: session).input(platform: platform, action: input,
-            sessionId: session.session, source: "studio")
-        let observation = try request.thenInspect == true
-            ? inspect(InspectRequest(session: request.session, epoch: request.epoch, timeoutMs: request.timeoutMs),
-                      session: session)
-            : nil
-        return try ActReceipt(session: session.session, epoch: request.epoch, snapshot: request.snapshot,
-                              actionId: request.actionId, dispatch: .sent, effect: result.ok ? .unverified : .failed,
-                              settle: .timeout, observation: observation)
+        return try native.act(request, previous: previous, live: live)
     }
 }
 

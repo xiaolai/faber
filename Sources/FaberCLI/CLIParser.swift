@@ -3001,7 +3001,7 @@ enum CLIParser {
                     switch flag {
                     case "--platform", "-p":
                         let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                        platform = try LocalVMManager.validateVMPlatform(try parseLivePlatform(raw))
+                        platform = try parseLivePlatform(raw)
                     case "--name", "--device":
                         name = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--image", "--iso":
@@ -3028,15 +3028,26 @@ enum CLIParser {
                         throw CLIError.usage("Unknown option '\(flag)' for 'vm setup'.")
                     }
                 } else if platform == nil {
-                    platform = try LocalVMManager.validateVMPlatform(try parseLivePlatform(arg))
+                    platform = try parseLivePlatform(arg)
                     i += 1
                 } else {
                     throw CLIError.usage("Unexpected positional argument '\(arg)' for 'vm setup'.")
                 }
             }
             guard let resolvedPlatform = platform else {
-                throw CLIError.usage("Missing required <macos|linux|windows> argument for 'vm setup'.")
+                throw CLIError.usage("Missing required platform argument for 'vm setup'.")
             }
+            if TargetProvisioner.mobilePlatforms.contains(resolvedPlatform.rawValue) {
+                guard cpus == nil, memoryGiB == nil, diskGiB == nil, !checkpointable, !noFetch || image != nil else {
+                    throw CLIError.usage("Mobile setup accepts --name, --image, --dry-run and --json.")
+                }
+                if let image {
+                    return .target(.importImage(platform: resolvedPlatform.rawValue, path: image, name: name, dryRun: resolveOnly, json: json))
+                }
+                return .target(.provision(platform: resolvedPlatform.rawValue, name: name, channel: "stable", fromLan: nil,
+                                          dryRun: resolveOnly, json: json))
+            }
+            _ = try LocalVMManager.validateVMPlatform(resolvedPlatform)
             guard !checkpointable || resolvedPlatform == .linux else {
                 throw CLIError.usage("--checkpointable selects the QEMU backend for new Linux guests.")
             }
@@ -3563,6 +3574,7 @@ enum CLIParser {
               faber vm status [--json]
               faber vm list [--json]
               faber vm setup <macos|linux|windows> [--name <vm>] [--image|--iso <oci-or-iso>] [--cpus <n>] [--memory-gib <n>] [--disk-gib <n>] [--resolve-only|--dry-run] [--no-fetch] [--checkpointable] [--json]
+              faber vm setup <ios|android|harmony> [--name <id>] [--image <path>] [--dry-run] [--json]
               faber vm start <macos|linux|windows> [--name <vm>] [--json]
               faber vm stop <macos|linux|windows> [--name <vm>] [--json]
 
@@ -3673,7 +3685,7 @@ enum CLIParser {
 
             Live OS & Route Engine (v3) Commands:
               faber routes init | list | validate --repo <path> [--json]
-              faber vm status | list | setup <macos|linux|windows> | start | stop [--json]
+              faber vm status | list | setup <macos|linux|windows|ios|android|harmony> | start | stop [--json]
               faber live status [--platform <csv>] [--host <ssh>] [--fast] [--no-probe] [--json]
               faber live state [--json]
               faber live errors [--platform <p>] [--limit <n>] [--clear] [--json]

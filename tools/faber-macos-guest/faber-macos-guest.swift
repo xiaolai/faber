@@ -3,11 +3,12 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
+import OSLog
 
 // MARK: - Faber macOS Isolated Guest Runner
 // Compiles cleanly with `swiftc faber-macos-guest.swift -o faber-macos-guest` inside an isolated
 // macOS Tart/VZ VM and services VirtioFSMailbox (`--mailbox <dir>`) or single-shot JSON CLI verbs:
-// `ax-tree`, `tap`, `type`, `key`, `swipe`, `open`, `theme`, `install`, `capture`.
+// `ax-tree`, `input` (base64 JSON), `logs`, `capture --output -`.
 
 struct BoundsJSON: Codable {
     let x: Int
@@ -23,6 +24,7 @@ struct AXNodeJSON: Codable {
     let bounds: BoundsJSON
     let isEnabled: Bool
     let hasKeyboardFocus: Bool
+    let isInteractive: Bool?
     let children: [AXNodeJSON]
 }
 
@@ -77,6 +79,9 @@ func dumpAXNode(_ element: AXUIElement, depth: Int, maxDepth: Int) -> AXNodeJSON
             children = list.prefix(64).map { dumpAXNode($0, depth: depth + 1, maxDepth: maxDepth) }
         }
     }
+    var actions: CFArray?
+    let supportsPress = AXUIElementCopyActionNames(element, &actions) == .success
+        && (actions as? [String])?.contains(kAXPressAction as String) == true
     let title = str(kAXTitleAttribute as CFString)
     let desc = str(kAXDescriptionAttribute as CFString)
     let val = str(kAXValueAttribute as CFString)
@@ -87,20 +92,20 @@ func dumpAXNode(_ element: AXUIElement, depth: Int, maxDepth: Int) -> AXNodeJSON
         bounds: bounds,
         isEnabled: isEnabled,
         hasKeyboardFocus: hasFocus,
+        isInteractive: supportsPress ? true : nil,
         children: children
     )
 }
 
 func targetPID(bundleId: String?) -> pid_t? {
-    if let bundleId, !bundleId.isEmpty,
-       let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first {
-        return app.processIdentifier
+    if let bundleId, !bundleId.isEmpty {
+        return NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first?.processIdentifier
     }
     return NSWorkspace.shared.frontmostApplication?.processIdentifier
 }
 
 func runAXTree(bundleId: String?, maxDepth: Int) -> Data? {
-    guard let pid = targetPID(bundleId: bundleId) else { return nil }
+    guard AXIsProcessTrusted(), let pid = targetPID(bundleId: bundleId) else { return nil }
     let root = dumpAXNode(AXUIElementCreateApplication(pid), depth: 1, maxDepth: maxDepth)
     return try? JSONEncoder().encode(root)
 }
@@ -115,14 +120,15 @@ func postClick(x: Double, y: Double) {
     up?.post(tap: .cghidEventTap)
 }
 
-func postDrag(x1: Double, y1: Double, x2: Double, y2: Double, steps: Int = 12) {
+func postDrag(x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Int = 200) {
+    let steps = max(1, min(120, durationMs / 16))
     let p1 = CGPoint(x: x1, y: y1)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p1, mouseButton: .left)?.post(tap: .cghidEventTap)
     for i in 1...steps {
         let t = Double(i) / Double(steps)
         let cur = CGPoint(x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t)
         CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: cur, mouseButton: .left)?.post(tap: .cghidEventTap)
-        usleep(16_000)
+        usleep(useconds_t(durationMs * 1000 / steps))
     }
     let p2 = CGPoint(x: x2, y: y2)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p2, mouseButton: .left)?.post(tap: .cghidEventTap)
@@ -141,7 +147,7 @@ func postUnicodeText(_ text: String) {
     }
 }
 
-func captureScreenCaptureKit(to url: URL) -> Bool {
+func captureScreenCaptureKit(to url: URL?) -> Bool {
     let group = DispatchGroup()
     let box = CaptureBox()
     group.enter()
@@ -149,14 +155,15 @@ func captureScreenCaptureKit(to url: URL) -> Bool {
         defer { group.leave() }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let display = content.displays.first else {
+            guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
                 fputs("ScreenCaptureKit found no display.\n", stderr)
                 return
             }
             let filter = SCContentFilter(display: display, excludingWindows: [])
             let config = SCStreamConfiguration()
-            config.width = display.width
-            config.height = display.height
+            // Align output to AX / CGEvent screen points even on Retina guests.
+            config.width = Int(display.frame.width)
+            config.height = Int(display.frame.height)
             config.showsCursor = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             let rep = NSBitmapImageRep(cgImage: image)
@@ -164,7 +171,8 @@ func captureScreenCaptureKit(to url: URL) -> Bool {
                 fputs("ScreenCaptureKit PNG encode failed.\n", stderr)
                 return
             }
-            try png.write(to: url, options: .atomic)
+            if let url { try png.write(to: url, options: .atomic) }
+            else { try FileHandle.standardOutput.write(contentsOf: png) }
             box.ok = true
         } catch {
             fputs("ScreenCaptureKit failed: \(error)\n", stderr)
@@ -187,7 +195,69 @@ func runShell(_ executable: String, _ args: [String]) -> Int32 {
     return p.terminationStatus
 }
 
+/// Match mailbox and CLI input, with all payload validation before the
+/// first CGEvent. Never post to another application after focus changes.
+func sendInput(_ action: String, payload: [String: String], bundle: String?) -> Bool {
+    guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { return false }
+    if let bundle, NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle { return false }
+    func point(_ x: String, _ y: String) -> CGPoint? {
+        guard let a = Double(payload[x] ?? ""), let b = Double(payload[y] ?? ""), a.isFinite, b.isFinite,
+              CGDisplayBounds(CGMainDisplayID()).contains(CGPoint(x: a, y: b)) else { return nil }
+        return CGPoint(x: a, y: b)
+    }
+    switch action {
+    case "tap":
+        guard let p = point("x", "y") else { return false }
+        postClick(x: p.x, y: p.y)
+    case "type":
+        guard let text = payload["text"] else { return false }
+        postUnicodeText(text)
+    case "key":
+        let keys: [String: CGKeyCode] = [
+            "back": 33, "return": 36, "enter": 36, "tab": 48, "space": 49, "backspace": 51, "delete": 117,
+            "escape": 53, "esc": 53, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+            "left": 123, "right": 124, "down": 125, "up": 126,
+            "arrowleft": 123, "arrowright": 124, "arrowdown": 125, "arrowup": 126,
+        ]
+        guard let key = payload["key"] else { return false }
+        if let code = keys[key.lowercased()] {
+            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return false }
+            if key.lowercased() == "back" { down.flags = .maskCommand; up.flags = .maskCommand }
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+        } else if key.count == 1 {
+            postUnicodeText(key)
+        } else { return false }
+    case "swipe":
+        guard let start = point("x1", "y1"), let end = point("x2", "y2"),
+              let ms = Int(payload["durationMs"] ?? "200"), (0...30_000).contains(ms) else { return false }
+        postDrag(x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationMs: ms)
+    default: return false
+    }
+    return true
+}
+
+func printLogTail(pid: pid_t) throws {
+    let store = try OSLogStore.local()
+    let recent = try store.getEntries(with: .reverse, at: nil, matching: nil)
+    let cutoff = Date().addingTimeInterval(-60)
+    var tail: [String] = []
+    for entry in recent.prefix(20_000) {
+        if entry.date < cutoff || tail.count >= 2_000 { break }
+        guard let line = entry as? OSLogEntryLog, line.processIdentifier == pid else { continue }
+        let message = line.composedMessage.prefix(4096).split(whereSeparator: \.isNewline).joined(separator: " ")
+        tail.append("\(line.date.timeIntervalSince1970) [\(line.level.rawValue)] \(message)")
+    }
+    for line in tail.reversed() { print(line) }
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
+func argument(_ name: String) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    return args[i + 1]
+}
+let targetBundle = argument("--bundle-id") ?? ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"]
 if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
     let root = URL(fileURLWithPath: args[mbIdx + 1], isDirectory: true)
     let reqDir = root.appendingPathComponent("requests", isDirectory: true)
@@ -228,17 +298,9 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
                 ok = captureScreenCaptureKit(to: out)
                 if ok { relArt = "artifacts/\(name)" }
                 else { detail = "ScreenCaptureKit capture failed" }
-            case "tap":
-                if let x = Double(req.payload?["x"] ?? ""), let y = Double(req.payload?["y"] ?? "") {
-                    postClick(x: x, y: y)
-                } else { ok = false; detail = "Missing x/y" }
-            case "type":
-                postUnicodeText(req.payload?["text"] ?? "")
-            case "swipe":
-                if let x1 = Double(req.payload?["x1"] ?? ""), let y1 = Double(req.payload?["y1"] ?? ""),
-                   let x2 = Double(req.payload?["x2"] ?? ""), let y2 = Double(req.payload?["y2"] ?? "") {
-                    postDrag(x1: x1, y1: y1, x2: x2, y2: y2)
-                } else { ok = false; detail = "Missing drag coordinates" }
+            case "tap", "type", "key", "swipe":
+                ok = sendInput(req.action, payload: req.payload ?? [:], bundle: req.payload?["bundleId"])
+                if !ok { detail = "Invalid input, inaccessible guest or changed foreground app" }
             case "ax-tree":
                 let depth = Int(req.payload?["maxDepth"] ?? "8") ?? 8
                 if let json = runAXTree(bundleId: req.payload?["bundleId"], maxDepth: depth) {
@@ -285,17 +347,31 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
         fputs("Qualified macOS capture accepts only --backend screencapturekit.\n", stderr)
         exit(2)
     }
-    let url = URL(fileURLWithPath: output)
+    let url = output == "-" ? nil : URL(fileURLWithPath: output)
     if captureScreenCaptureKit(to: url) { exit(0) }
     exit(1)
 } else if args.first == "ax-tree" {
-    let bid = ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"]
-    let depth = Int(ProcessInfo.processInfo.environment["FABER_AX_MAX_DEPTH"] ?? "8") ?? 8
-    if let data = runAXTree(bundleId: bid, maxDepth: depth),
+    let depth = Int(argument("--max-depth") ?? ProcessInfo.processInfo.environment["FABER_AX_MAX_DEPTH"] ?? "8") ?? 8
+    if let data = runAXTree(bundleId: targetBundle, maxDepth: max(1, min(16, depth))),
        let str = String(data: data, encoding: .utf8) {
         print(str)
         exit(0)
     }
     fputs("No matching macOS application for AX inspection.\n", stderr)
     exit(1)
+} else if args.first == "logs" {
+    guard let pid = targetPID(bundleId: targetBundle) else { exit(1) }
+    do { try printLogTail(pid: pid) }
+    catch { fputs("Unable to read the guest unified log.\n", stderr); exit(1) }
+} else if args.first == "input" {
+    guard args.count >= 2, let json = Data(base64Encoded: args[1]),
+          let payload = try? JSONDecoder().decode([String: String].self, from: json),
+          let action = payload["action"], sendInput(action, payload: payload, bundle: targetBundle) else {
+        fputs("Invalid input, inaccessible guest or changed foreground app.\n", stderr)
+        exit(1)
+    }
+    print("ok")
+} else {
+    fputs("Expected capture, ax-tree, logs, input, or --mailbox.\n", stderr)
+    exit(2)
 }

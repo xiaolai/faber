@@ -8,6 +8,7 @@
     Commands:
       --version | version
       health
+      logs
       theme <light|dark> | theme --mode <light|dark>
       open <uri-or-exe> [--args <str>]
       navigate --url <uri> [--fixture <name>]
@@ -38,7 +39,9 @@ try {
 
 function Write-JsonOut {
     param([Parameter(Mandatory = $true)]$Object)
-    $json = $Object | ConvertTo-Json -Depth 32 -Compress
+    # Each UIA level includes a node and its children array. At max depth
+    # 16, the leaf's nested bounds exceed PowerShell's 32-level limit.
+    $json = $Object | ConvertTo-Json -Depth 64 -Compress
     [Console]::Out.WriteLine($json)
 }
 
@@ -482,6 +485,15 @@ namespace FaberWinAgent
             MoveWindow(hWnd, bounds.Left, bounds.Top, Math.Max(320, width), Math.Max(320, height), true);
         }
 
+        private static void SendChecked(INPUT[] events)
+        {
+            uint requested = (uint)events.Length;
+            uint sent = SendInput(requested, events, Marshal.SizeOf(typeof(INPUT)));
+            // A short write can be partially visible. Never replay the batch.
+            if (sent != requested)
+                throw new InvalidOperationException("Windows did not acknowledge every input event.");
+        }
+
         public static void ClickAt(int x, int y)
         {
             EnableDpiAwareness();
@@ -491,7 +503,7 @@ namespace FaberWinAgent
             inputs[0].U.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             inputs[1].type = INPUT_MOUSE;
             inputs[1].U.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+            SendChecked(inputs);
         }
 
         public static void Drag(int x1, int y1, int x2, int y2, int durationMs)
@@ -502,21 +514,26 @@ namespace FaberWinAgent
             var down = new INPUT[1];
             down[0].type = INPUT_MOUSE;
             down[0].U.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-            SendInput(1, down, Marshal.SizeOf(typeof(INPUT)));
-
-            int stepDelay = steps > 0 ? Math.Max(0, durationMs / steps) : 0;
-            for (int i = 1; i <= steps; i++)
+            SendChecked(down);
+            try
             {
-                int cx = x1 + ((x2 - x1) * i) / steps;
-                int cy = y1 + ((y2 - y1) * i) / steps;
-                MovePointerAbsolute(cx, cy);
-                if (stepDelay > 0) Thread.Sleep(stepDelay);
+                int stepDelay = Math.Max(0, durationMs / steps);
+                for (int i = 1; i <= steps; i++)
+                {
+                    int cx = x1 + ((x2 - x1) * i) / steps;
+                    int cy = y1 + ((y2 - y1) * i) / steps;
+                    MovePointerAbsolute(cx, cy);
+                    if (stepDelay > 0) Thread.Sleep(stepDelay);
+                }
             }
-
-            var up = new INPUT[1];
-            up[0].type = INPUT_MOUSE;
-            up[0].U.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            SendInput(1, up, Marshal.SizeOf(typeof(INPUT)));
+            finally
+            {
+                // Release a confirmed press even if a later pointer move failed.
+                var up = new INPUT[1];
+                up[0].type = INPUT_MOUSE;
+                up[0].U.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+                SendChecked(up);
+            }
         }
 
         private static void MovePointerAbsolute(int x, int y)
@@ -532,7 +549,7 @@ namespace FaberWinAgent
             move[0].U.mi.dx = absX;
             move[0].U.mi.dy = absY;
             move[0].U.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-            SendInput(1, move, Marshal.SizeOf(typeof(INPUT)));
+            SendChecked(move);
         }
 
         public static void SendUnicodeText(string text)
@@ -553,7 +570,7 @@ namespace FaberWinAgent
                 up.U.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
                 list.Add(up);
             }
-            SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+            SendChecked(list.ToArray());
         }
 
         public static void SendVirtualKey(string keyName)
@@ -565,7 +582,7 @@ namespace FaberWinAgent
             inputs[1].type = INPUT_KEYBOARD;
             inputs[1].U.ki.wVk = vk;
             inputs[1].U.ki.dwFlags = KEYEVENTF_KEYUP;
-            SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+            SendChecked(inputs);
         }
 
         private static ushort ResolveVirtualKey(string name)
@@ -577,6 +594,7 @@ namespace FaberWinAgent
                 case "esc": case "escape": return 0x1B;
                 case "space": return 0x20;
                 case "backspace": case "back": return 0x08;
+                case "browserback": return 0xA6;
                 case "delete": case "del": return 0x2E;
                 case "left": return 0x25;
                 case "up": return 0x26;
@@ -711,6 +729,7 @@ namespace FaberWinAgent
             string ctrlType = "Unknown";
             bool isEnabled = false;
             bool hasFocus = false;
+            bool isOffscreen = true;
             int bx = 0, by = 0, bw = 0, bh = 0;
 
             try { autoId = el.Current.AutomationId ?? ""; } catch { }
@@ -726,6 +745,7 @@ namespace FaberWinAgent
             catch { }
             try { isEnabled = el.Current.IsEnabled; } catch { }
             try { hasFocus = el.Current.HasKeyboardFocus; } catch { }
+            try { isOffscreen = el.Current.IsOffscreen; } catch { }
             try
             {
                 var r = el.Current.BoundingRectangle;
@@ -770,6 +790,7 @@ namespace FaberWinAgent
             node["bounds"] = bounds;
             node["isEnabled"] = isEnabled;
             node["hasKeyboardFocus"] = hasFocus;
+            node["isOffscreen"] = isOffscreen;
             node["children"] = children;
             return node;
         }
@@ -1038,7 +1059,7 @@ if ($RawArgs) {
 $RawArgs = $effectiveRawArgs.ToArray()
 
 if (-not $RawArgs -or $RawArgs.Count -eq 0) {
-    Fail-Agent "Missing command. Expected: health|theme|open|navigate|capture|ax-tree|tap|type|key|input|start|stop|version"
+    Fail-Agent "Missing command. Expected: health|logs|theme|open|navigate|capture|ax-tree|tap|type|key|input|start|stop|version"
 }
 
 $cmd = $RawArgs[0].ToLowerInvariant()
@@ -1063,6 +1084,23 @@ try {
     switch ($cmd) {
         { $_ -in @('--version', '-v', 'version') } {
             [Console]::Out.WriteLine("faber-win-agent $AgentVersion")
+            exit 0
+        }
+
+        'logs' {
+            try {
+                $events = @(Get-WinEvent -LogName Application -MaxEvents 2000 -ErrorAction Stop)
+            } catch {
+                # An empty log is valid. Access and provider failures must surface.
+                if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound,*') { exit 0 }
+                throw
+            }
+            [array]::Reverse($events)
+            foreach ($event in $events) {
+                $msg = ([string]$event.Message -replace '[\r\n]+', ' ')
+                if ($msg.Length -gt 4096) { $msg = $msg.Substring(0, 4096) }
+                [Console]::Out.WriteLine(('{0:o} #{1} {2} {3} {4}' -f $event.TimeCreated.ToUniversalTime(), $event.RecordId, $event.LevelDisplayName, $event.ProviderName, $msg))
+            }
             exit 0
         }
 

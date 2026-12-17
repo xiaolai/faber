@@ -134,8 +134,10 @@ struct QualifiedDesktopAndProvisionTests {
         #expect(mac.steps.contains { $0.id == "guest-compile" && $0.detail.contains("ScreenCaptureKit") && $0.state == "deferred" })
         #expect(executor.commands.isEmpty)
 
-        let later = provisioner.provision(platform: "harmony")
-        #expect(later.exitCode == 5 && later.status == "incompatible")
+        let mobile = provisioner.provision(platform: "harmony")
+        #expect(mobile.exitCode == 0 && mobile.status == "planned")
+        #expect(mobile.steps.contains { $0.id == "cli-proof" })
+        #expect(executor.commands.isEmpty)
         let usage = provisioner.provision(platform: "beos")
         #expect(usage.exitCode == 2)
     }
@@ -295,9 +297,9 @@ struct QualifiedDesktopAndProvisionTests {
         #expect(imported.exitCode == 0 && imported.status == "imported")
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("vms/windows/faber-windows/Win11_ARM64.qcow2").path))
 
-        let harmony = provisioner.importImage(platform: "harmony", path: "/tmp/deveco.dmg")
-        #expect(harmony.exitCode == 5)
-        #expect(harmony.remediation?.contains("Wave 3") == true)
-        #expect(harmony.remediation?.contains("portal") == true)
+        let harmony = provisioner.importImage(platform: "harmony", path: root.appending(path: "missing.dmg").path)
+        #expect(harmony.exitCode == 3)
+        #expect(harmony.remediation?.contains("not found") == true)
+        #expect(harmony.steps.isEmpty)
     }
 }

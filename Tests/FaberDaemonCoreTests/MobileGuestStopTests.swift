@@ -29,7 +29,8 @@ struct MobileGuestStopTests {
     }
 
     private func fixture(_ platform: LivePlatform, _ device: String, _ commands: Commands,
-                         shared: Bool = false, host: String = "local") throws -> (RuntimeSessions, Session, LiveSessionManager) {
+                         shared: Bool = false, host: String = "local",
+                         metadata: [String: String] = [:]) throws -> (RuntimeSessions, Session, LiveSessionManager) {
         let paths = DaemonPaths(rootURL: root)
         let ledger = try SQLiteLedger(url: paths.databaseURL)
         let session = try ledger.startSession(targetId: "phone", platform: #require(FaberPlatform(rawValue: platform.rawValue)),
@@ -37,7 +38,8 @@ struct MobileGuestStopTests {
         let registry = root.appendingPathComponent("state/live-sessions.json")
         let records = (shared ? ["mobile", "peer"] : ["mobile"]).map {
             LiveSession(sessionId: $0, platform: platform, device: device, posture: .phone, host: host,
-                        status: "running", startedAt: "", metadata: [platform == .ios ? "simulator" : "serial": device])
+                        status: "running", startedAt: "", metadata: metadata.merging(
+                            [platform == .ios ? "simulator" : "serial": device]) { _, actual in actual })
         }
         try JSONEncoder().encode(records).write(to: registry)
         let runtime = RuntimeSessions(paths: paths, windows: LocalVMManager(executor: commands, vmRootDirectory: root))
@@ -88,6 +90,17 @@ struct MobileGuestStopTests {
         let (runtime, session, manager) = try fixture(.android, serial, commands)
         #expect(throws: JSONRPCError.self) { try runtime.stopMobile(session, manager: manager, platform: .android) }
         #expect(try manager.loadSessions().count == 1)
+    }
+
+    @Test func reusedSerialNeverReceivesKill() throws {
+        defer { cleanup() }
+        let commands = Commands([header + "\(serial) device\n", "OtherAVD\nOK\n"])
+        let adb = "/sdk/platform-tools/adb"
+        let (runtime, session, manager) = try fixture(.android, serial, commands,
+            metadata: ["adb": adb, "avdName": "FaberFold"])
+        #expect(throws: JSONRPCError.self) { try runtime.stopMobile(session, manager: manager, platform: .android) }
+        #expect(try manager.loadSessions().count == 1)
+        #expect(commands.issued.withLock { $0 } == [[adb, "devices", "-l"], [adb, "-s", serial, "emu", "avd", "name"]])
     }
 
     @Test func daemonOnlyRefundsAfterTheBoundSimulatorReportsShutdown() throws {

@@ -590,20 +590,22 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     public func buildHeadlessCaptureCommand(
         instance: String,
         waylandDisplay: String? = nil,
-        host: String? = nil
+        host: String? = nil,
+        logicalSize: Bool = false
     ) throws -> RuntimeCommandSpec {
         let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let grim = logicalSize ? "grim -s 1 -" : "grim -"
         let script: String
         if let waylandDisplay, !waylandDisplay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let cleanDisplay = try RuntimeInputSanitizer.validateDeviceIdentifier(waylandDisplay)
-            script = "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; export WAYLAND_DISPLAY=\"\(cleanDisplay)\"; exec grim -"
+            script = "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; export WAYLAND_DISPLAY=\"\(cleanDisplay)\"; exec \(grim)"
         } else {
             script = """
             export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; \
             find_sock() { for s in "$XDG_RUNTIME_DIR"/wayland-*; do case "$s" in *.lock) continue;; esac; [ -S "$s" ] && printf '%s' "$(basename "$s")" && return 0; done; return 1; }; \
             if [ -z "${WAYLAND_DISPLAY:-}" ]; then WAYLAND_DISPLAY="$(find_sock || true)"; [ -n "$WAYLAND_DISPLAY" ] && export WAYLAND_DISPLAY; fi; \
             if [ -z "${WAYLAND_DISPLAY:-}" ] && command -v systemctl >/dev/null 2>&1; then systemctl --user start faber-sway.service >/dev/null 2>&1 && sleep 1; WAYLAND_DISPLAY="$(find_sock || true)"; [ -n "$WAYLAND_DISPLAY" ] && export WAYLAND_DISPLAY; fi; \
-            exec grim -
+            exec \(grim)
             """
         }
         let local = RuntimeCommandSpec(
@@ -659,10 +661,12 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 pass
             enabled = True
             focused = False
+            offscreen = None
             try:
                 st = acc.get_state_set()
                 enabled = bool(st.contains(Atspi.StateType.ENABLED))
                 focused = bool(st.contains(Atspi.StateType.FOCUSED))
+                offscreen = not st.contains(Atspi.StateType.SHOWING)
             except Exception:
                 pass
             children = []
@@ -672,6 +676,13 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                     c = acc.get_child_at_index(idx)
                     if c is not None:
                         children.append(dump(c, depth + 1))
+            interactive = None
+            try:
+                actions = acc.get_action_iface()
+                if actions is not None and actions.get_n_actions() > 0:
+                    interactive = True
+            except Exception:
+                pass
             aid = ''
             try:
                 aid = acc.get_accessible_id() or ''
@@ -684,6 +695,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 'bounds': bounds,
                 'isEnabled': enabled,
                 'hasKeyboardFocus': focused,
+                'isOffscreen': offscreen,
+                'isInteractive': interactive,
                 'children': children,
             }
 

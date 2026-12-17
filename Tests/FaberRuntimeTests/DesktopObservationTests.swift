@@ -1,0 +1,162 @@
+import FaberRuntime
+import Foundation
+import Synchronization
+import Testing
+
+@Suite("Desktop observation guest boundaries")
+struct DesktopObservationTests {
+    private final class Guest: RuntimeCommandExecutor, Sendable {
+        private let commands = Mutex<[RuntimeCommandSpec]>([])
+        private let responses: Mutex<[RuntimeCommandOutput]>
+
+        init(_ responses: [RuntimeCommandOutput]) {
+            self.responses = Mutex(responses)
+        }
+
+        var history: [RuntimeCommandSpec] { commands.withLock { $0 } }
+
+        func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            commands.withLock { $0.append(spec) }
+            return try responses.withLock {
+                guard !$0.isEmpty else { throw LiveRuntimeError.ioFailed("Unexpected guest command") }
+                return $0.removeFirst()
+            }
+        }
+    }
+
+    private func session(_ platform: LivePlatform, host: String = "local",
+                         metadata: [String: String] = [:]) -> LiveSession {
+        LiveSession(sessionId: "session", platform: platform, device: "test-guest", posture: .desktop,
+                    host: host, status: "running", startedAt: "", metadata: metadata)
+    }
+
+    private func response(_ text: String) -> RuntimeCommandOutput {
+        .init(exitCode: 0, stdoutString: text)
+    }
+
+    private var image: Data {
+        Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+    }
+
+    private func tree(_ role: String, offscreen: Bool? = nil, interactive: Bool? = nil) throws -> RuntimeCommandOutput {
+        let root = LiveAXNode(automationId: "form", name: "Form", controlType: "Window",
+                              bounds: LiveAXBounds(x: 0, y: 0, width: 900, height: 600),
+                              isEnabled: true, hasKeyboardFocus: false, children: [
+            LiveAXNode(automationId: "confirm", name: "Send", controlType: role,
+                       bounds: LiveAXBounds(x: 15, y: 30, width: 150, height: 90),
+                       isEnabled: true, hasKeyboardFocus: false,
+                       isOffscreen: offscreen, isInteractive: interactive)
+        ])
+        return .init(exitCode: 0, stdout: try JSONEncoder().encode(root))
+    }
+
+    private func powershell(_ command: RuntimeCommandSpec) throws -> String {
+        #expect(command.executable == "/usr/bin/ssh")
+        #expect(command.arguments.contains("BatchMode=yes"))
+        let arg = try #require(command.arguments.last?.split(separator: " ").last)
+        return try #require(WindowsLiveAdapter.decodePowerShellCommand(String(arg)))
+    }
+
+    @Test("Tart delivers raw sampled frames, scoped AX, timestamped tails and one acknowledged input")
+    func macGuest() throws {
+        let guest = try Guest([.init(exitCode: 0, stdout: image), tree("AXButton"), response("12.5 App event\n"), response("ok\n")])
+        let driver = DesktopObservationDriver(executor: guest)
+        let live = session(.macos, metadata: ["bundleId": "org.example.fixture"])
+        let frame = try driver.frame(live)
+        #expect(frame.png == image && frame.captureKind == .sampledPreview && frame.scale == 1)
+        let nodes = try AXNormalizer.normalize(driver.tree(live))
+        #expect(nodes.map(\.ref) == ["@e1", "@e2"])
+        #expect(nodes[1].nativeId == "confirm" && nodes[1].parentRef == "@e1" && nodes[1].interactive)
+        #expect(try driver.logs(live).first?.message == "12.5 App event")
+        let text = "--mailbox 'special' 字"
+        try driver.send(.type(text: text, target: nil), session: live)
+        let calls = guest.history
+        #expect(calls.count == 4)
+        #expect(calls.allSatisfy { $0.executable == "tart" && $0.arguments.prefix(3) == ["exec", "test-guest", QualifiedDesktopDrivers.guestBinary] })
+        #expect(calls[0].arguments.suffix(2) == ["--output", "-"])
+        #expect(calls[1].arguments.contains("ax-tree") && calls[2].arguments.contains("logs"))
+        #expect(calls.dropFirst().allSatisfy { $0.arguments.suffix(2) == ["--bundle-id", "org.example.fixture"] })
+        #expect(!calls[3].displayString.contains(text))
+        let payload = try #require(Data(base64Encoded: calls[3].arguments[4]))
+        let request = try JSONDecoder().decode([String: String].self, from: payload)
+        #expect(request == ["action": "type", "text": text])
+    }
+
+    @Test("Lima binds the same instance and logical display, preserves native actions and redacts the bounded tail")
+    func linuxGuest() throws {
+        let tail = (0...2049).map { "\($0) Bearer fixture" }.joined(separator: "\n")
+        let guest = try Guest([.init(exitCode: 0, stdout: image), tree("custom", interactive: true), response(tail), response("")])
+        let driver = DesktopObservationDriver(executor: guest)
+        let live = session(.linux)
+        let frame = try driver.frame(live)
+        #expect(frame.png == image && frame.scale == 1 && frame.captureKind == .sampledPreview)
+        let node = try #require(driver.tree(live).first?.children.first)
+        #expect(node.interactive && node.x == 15 && node.y == 30)
+        let lines = try driver.logs(live)
+        #expect(lines.count == 2_000)
+        #expect(lines.first?.message == "50 Bearer [REDACTED]")
+        #expect(lines.last?.message == "2049 Bearer [REDACTED]")
+        try driver.send(.tap(x: 90, y: 75, target: nil), session: live)
+        let calls = guest.history
+        #expect(calls.count == 4)
+        #expect(calls.allSatisfy { $0.executable == "limactl" && $0.arguments.prefix(3) == ["shell", "test-guest", "--"] })
+        #expect(calls[0].displayString.contains("grim -s 1 -"))
+        #expect(calls[1].displayString.contains("Atspi.CoordType.SCREEN"))
+        #expect(calls[2].displayString.contains("journalctl --user"))
+        #expect(calls[3].displayString.contains("ydotool mousemove --absolute -x 90 -y 75"))
+    }
+
+    @Test("Windows uses interactive guest screen coordinates and round-trips UIA pixels through DIPs")
+    func windowsGuest() throws {
+        let dpi = response(#"{"ok":true,"dpiScale":1.5,"osVersion":"11","arch":"arm64","theme":"dark","dotnetVersion":"8"}"#)
+        let guest = try Guest([dpi, response(image.base64EncodedString()), dpi, tree("Button"), dpi, response("{}"),
+                               dpi, tree("Button", offscreen: true), response("12:00 #12 Info test\r\n")])
+        let driver = DesktopObservationDriver(executor: guest)
+        let live = session(.windows, host: "guest.invalid:2300", metadata: ["process": "ExampleApp"])
+        let frame = try driver.frame(live)
+        #expect(frame.png == image && frame.scale == 1.5 && frame.captureKind == .sampledPreview)
+        let node = try #require(driver.tree(live).first?.children.first)
+        #expect(node.interactive && node.x == 10 && node.y == 20 && node.width == 100 && node.height == 60)
+        try driver.send(.tap(x: 60, y: 50, target: nil), session: live)
+        let hidden = try #require(driver.tree(live).first?.children.first)
+        #expect(!hidden.interactive && hidden.visible == false)
+        #expect(try driver.logs(live).first?.message == "12:00 #12 Info test")
+        let calls = guest.history
+        #expect(calls.count == 9 && calls.allSatisfy { $0.arguments.contains("2300") })
+        let capture = try powershell(calls[1])
+        #expect(capture.contains("'capture'") && !capture.contains("--process"))
+        #expect(try powershell(calls[3]).contains("'ax-tree' '--process' 'ExampleApp'"))
+        #expect(try powershell(calls[5]).contains("'tap' '--target' '90,75'"))
+        #expect(try powershell(calls[8]).contains("'logs'"))
+    }
+
+    @Test("No host desktop, local pwsh, invalid VM, or unsupported platform fallback")
+    func isolation() throws {
+        let guest = Guest([])
+        let driver = DesktopObservationDriver(executor: guest)
+        for live in [session(.macos, metadata: ["allowHostWindow": "1"]),
+                     session(.macos, metadata: ["vmName": "-bad"]), session(.windows), session(.web)] {
+            #expect(throws: LiveRuntimeError.self) { try driver.frame(live) }
+            #expect(throws: LiveRuntimeError.self) { try driver.tree(live) }
+            #expect(throws: LiveRuntimeError.self) { try driver.logs(live) }
+            #expect(throws: LiveRuntimeError.self) { try driver.send(.key(name: "enter"), session: live) }
+        }
+        #expect(guest.history.isEmpty)
+    }
+
+    @Test("Dropped input reply is never replayed and cannot echo text or guest diagnostics")
+    func droppedReply() throws {
+        let guest = Guest([.init(exitCode: 1, stdoutString: "", stderrString: "guest diagnostic")])
+        let driver = DesktopObservationDriver(executor: guest)
+        do {
+            try driver.send(.type(text: "sample input", target: nil), session: session(.linux))
+            Issue.record("Missing guest input failure")
+        } catch {
+            #expect(!error.localizedDescription.contains("sample input"))
+            #expect(!error.localizedDescription.contains("guest diagnostic"))
+        }
+        #expect(guest.history.count == 1)
+        #expect(throws: LiveRuntimeError.self) { try driver.send(.tap(x: .nan, y: 2, target: nil), session: session(.linux)) }
+        #expect(guest.history.count == 1)
+    }
+}

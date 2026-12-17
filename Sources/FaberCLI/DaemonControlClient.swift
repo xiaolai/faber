@@ -1,9 +1,10 @@
 import Darwin
+import FaberProtocol
 import Foundation
 
 /// 4-byte big-endian length prefix plus one JSON-RPC 2.0 body, matching `faberd` `control.sock`.
 enum DaemonControlClient {
-    static func exchange(socketPath: String, request: Data, timeoutMs: Int = 30_000) throws -> Data {
+    static func exchange(socketPath: String, request: Data, timeoutMs: Int = 30_000, actionId: String? = nil) throws -> Data {
         guard request.count > 0, request.count <= 16 * 1024 * 1024 else {
             throw CLIError.infra("control request exceeds the 16 MiB frame limit")
         }
@@ -32,13 +33,30 @@ enum DaemonControlClient {
         var length = UInt32(request.count).bigEndian
         withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
         frame.append(request)
-        try writeAll(fd, frame, timeoutMs: timeoutMs)
-        let prefix = try readExact(fd, 4, timeoutMs: timeoutMs)
-        let size = prefix.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-        guard size > 0, size <= 16 * 1024 * 1024 else {
-            throw CLIError.infra("control response length is invalid")
+        var suppressSignal: Int32 = 1
+        guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &suppressSignal, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+            throw CLIError.infra("unable to configure the control socket")
         }
-        return try readExact(fd, Int(size), timeoutMs: timeoutMs)
+        do {
+            try writeAll(fd, frame, timeoutMs: timeoutMs)
+            let prefix = try readExact(fd, 4, timeoutMs: timeoutMs)
+            let size = prefix.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).bigEndian }
+            guard size > 0, size <= 16 * 1024 * 1024 else {
+                throw CLIError.infra("control response length is invalid")
+            }
+            let body = try readExact(fd, Int(size), timeoutMs: timeoutMs)
+            if let actionId {
+                switch try JSONDecoder().decode(JSONRPCMessage.self, from: body) {
+                case .error(.integer(1), _): break
+                case .result(.integer(1), .object(let receipt)) where receipt["actionId"] == .string(actionId): break
+                default: throw CLIError.infra("invalid action acknowledgement")
+                }
+            }
+            return body
+        } catch {
+            guard let actionId else { throw error }
+            throw AgentFailure(code: .outcomeUnknown, message: "No valid reply after dispatch.", actionId: actionId)
+        }
     }
 
     private static func writeAll(_ fd: Int32, _ data: Data, timeoutMs: Int) throws {
@@ -89,7 +107,14 @@ enum DaemonControlClient {
 
 enum ControlRouter {
     static func mode(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        environment["FABER_CONTROL_MODE"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "local"
+        if let mode = environment["FABER_CONTROL_MODE"]?.trimmingCharacters(in: .whitespacesAndNewlines), !mode.isEmpty {
+            return mode.lowercased()
+        }
+        // One source of truth whenever faberd owns the session. Do not retry a
+        // failed RPC in local mode, even if the socket disappears mid-command.
+        var info = stat()
+        return lstat(socketPath(environment: environment), &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK
+            && info.st_uid == geteuid() ? "daemon" : "local"
     }
 
     static func socketPath(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
@@ -98,6 +123,9 @@ enum ControlRouter {
         }
         if let dir = environment["FABER_DAEMON_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty {
             return URL(fileURLWithPath: dir).appendingPathComponent("control.sock").path
+        }
+        if let home = environment["FABER_HOME"], home.hasPrefix("/") {
+            return URL(fileURLWithPath: home).appending(path: "daemon/control.sock").path
         }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".faber/daemon/control.sock").path
@@ -119,7 +147,8 @@ enum ControlRouter {
         return try DaemonControlClient.exchange(
             socketPath: socketPath(environment: environment),
             request: request,
-            timeoutMs: timeoutMs
+            timeoutMs: timeoutMs,
+            actionId: method == "act" ? params["actionId"] as? String : nil
         )
     }
 

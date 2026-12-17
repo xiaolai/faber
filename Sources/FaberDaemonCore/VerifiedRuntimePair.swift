@@ -2,6 +2,7 @@
 import CryptoKit
 import Darwin
 import FaberProtocol
+import FaberRuntime
 import Foundation
 
 /// A bundle is copied as a unit (for example Chromium.app). The actual
@@ -36,6 +37,7 @@ struct RuntimeInputs {
     let sdkBuild: String
     let hostBuild: String
     let files: [String: RuntimeComponent]
+    var mobile: MobileTargetInstallation? = nil
 
     struct Identity: Codable, Equatable {
         let platform: FaberPlatform
@@ -138,8 +140,19 @@ struct VerifiedRuntimePair {
         for (name, component) in inputs.files {
             let copy = stage.appendingPathComponent(name)
             // Never accidentally expand a sparse VM into a multi-GB full copy.
-            guard clonefile(component.root.path, copy.path, 0) == 0,
-                  try RuntimeComponent(copy, binary: component.binary).sha256() == identity.sha256[name]
+            if clonefile(component.root.path, copy.path, 0) != 0 {
+                // CoreSimulator can mount its signed runtime on a separate
+                // volume. Only its small manifest may cross that boundary.
+                var info = stat()
+                guard errno == EXDEV, inputs.platform == .ios, name == "image",
+                      component.root.lastPathComponent == "Info.plist", component.binary.isEmpty,
+                      lstat(component.root.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                      info.st_size <= 1_048_576 else {
+                    throw DoctorFailure.unavailable("Unable to retain a verified APFS clone. Check disk space and volume.")
+                }
+                try fm.copyItem(at: component.root, to: copy)
+            }
+            guard try RuntimeComponent(copy, binary: component.binary).sha256() == identity.sha256[name]
             else { throw DoctorFailure.unavailable("Unable to retain a verified APFS clone. Check disk space and volume.") }
         }
         try JSONEncoder().encode(identity).write(to: stage.appendingPathComponent("pair.json"))

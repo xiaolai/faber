@@ -108,8 +108,9 @@ public struct RuntimeDoctor: Sendable {
     private let probe: any RuntimeCanary
 
     public init(paths: DaemonPaths = .standard, ledger: SQLiteLedger? = nil,
-                governor: ResourceGovernor = .shared) throws {
-        try self.init(paths: paths, ledger: ledger, governor: governor, probe: LocalRuntimeCanary(paths: paths))
+                governor: ResourceGovernor = .shared, mobileCandidate: MobileTargetInstallation? = nil) throws {
+        try self.init(paths: paths, ledger: ledger, governor: governor,
+                      probe: LocalRuntimeCanary(paths: paths, mobileCandidate: mobileCandidate))
     }
 
     init(paths: DaemonPaths, ledger: SQLiteLedger? = nil, governor: ResourceGovernor = .shared,
@@ -128,7 +129,8 @@ public struct RuntimeDoctor: Sendable {
                                                     attributes: [.posixPermissions: 0o700])
         }
         let reports = try (platform.map { [$0] } ?? FaberPlatform.allCases).map { target in
-            let pair = VerifiedRuntimePair(root: paths.rootURL.appendingPathComponent("vms/\(target.rawValue)"))
+            let root = [.ios, .android, .harmony].contains(target) ? paths.mobileVMRoot : paths.rootURL.appending(path: "vms")
+            let pair = VerifiedRuntimePair(root: root.appending(path: target.rawValue))
             return try pair.withLock { try check(target, pair: pair, deep: deep || fix) }
         }
         let verified = reports.filter { $0.status == "VERIFIED" }.count

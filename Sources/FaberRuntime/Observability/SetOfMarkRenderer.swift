@@ -16,7 +16,7 @@ public struct SetOfMarkRenderer: Sendable {
 
     /// Draws `@eN` pills. Placement order is top-left, top-right, bottom-left, bottom-right, then a clamped in-viewport slot.
     public func render(cleanPNG: Data, nodes: [InspectNode], toPx: [Double]) throws -> (png: Data, pills: [Pill]) {
-        guard toPx.count == 6 else {
+        guard toPx.count == 6, toPx.allSatisfy(\.isFinite) else {
             throw AgentContractError.invalid("toPx must have six finite components")
         }
         guard let image = cgImage(from: cleanPNG) else {
@@ -41,9 +41,13 @@ public struct SetOfMarkRenderer: Sendable {
 
         var placed: [CGRect] = []
         var pills: [Pill] = []
+        let viewport = CGRect(x: 0, y: 0, width: width, height: height)
         for node in nodes {
-            guard let ref = node.ref else { continue }
-            let mapped = map(node.bounds, toPx)
+            guard let ref = node.ref, node.visible != false,
+                  node.bounds.width > 0, node.bounds.height > 0 else { continue }
+            let mapped = map(node.bounds, toPx).intersection(viewport)
+            // Clamping a fully offscreen element invents a mark at the edge.
+            guard !mapped.isNull, !mapped.isEmpty else { continue }
             let pill = place(ref: ref, anchor: mapped, width: CGFloat(width), height: CGFloat(height), placed: placed)
             placed.append(pill)
             pills.append(Pill(ref: ref, rect: pill))
@@ -56,11 +60,8 @@ public struct SetOfMarkRenderer: Sendable {
     }
 
     private func map(_ rect: AgentRect, _ toPx: [Double]) -> CGRect {
-        let x = toPx[0] * rect.x + toPx[2] * rect.y + toPx[4]
-        let y = toPx[1] * rect.x + toPx[3] * rect.y + toPx[5]
-        let w = abs(toPx[0]) * rect.width
-        let h = abs(toPx[3]) * rect.height
-        return CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1))
+        let transform = CGAffineTransform(a: toPx[0], b: toPx[1], c: toPx[2], d: toPx[3], tx: toPx[4], ty: toPx[5])
+        return CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height).applying(transform)
     }
 
     private func place(ref: String, anchor: CGRect, width: CGFloat, height: CGFloat, placed: [CGRect]) -> CGRect {

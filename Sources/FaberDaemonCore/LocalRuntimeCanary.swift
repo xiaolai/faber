@@ -4,15 +4,35 @@ import FaberProtocol
 import FaberRuntime
 import Foundation
 
+extension DaemonPaths {
+    var mobileVMRoot: URL {
+        if let root = ProcessInfo.processInfo.environment["FABER_VM_ROOT"], !root.isEmpty {
+            return LocalVMManager.defaultVMRootDirectory
+        }
+        return rootURL.appending(path: "vms")
+    }
+}
+
 /// Each provisioned native runtime owns a private driver. Its argument list
 /// never comes from the project, a target ID, a URL, or the RPC caller.
 struct LocalRuntimeCanary: RuntimeCanary {
     let paths: DaemonPaths
+    var mobileCandidate: MobileTargetInstallation? = nil
 
     private var hostBuild: String { ProcessInfo.processInfo.operatingSystemVersionString }
 
     func inputs(for platform: FaberPlatform) throws -> RuntimeInputs {
         if platform == .web { return try webInputs() }
+        if let live = LivePlatform(rawValue: platform.rawValue), [.ios, .android, .harmony].contains(live) {
+            let root = paths.mobileVMRoot
+            if let mobileCandidate, mobileCandidate.platform == live {
+                return try MobileRuntimeCanary(mobileCandidate).inputs(hostBuild: hostBuild)
+            }
+            if FileManager.default.fileExists(atPath: root.appending(path: "\(live.rawValue)/installation.json").path) {
+                let installed = try MobileTargetInstallation.load(root: root, platform: live)
+                return try MobileRuntimeCanary(installed).inputs(hostBuild: hostBuild)
+            }
+        }
         let directory = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/doctor")
         let missing = DoctorFailure.unavailable(
             "Install the isolated \(platform.rawValue) doctor driver and verified image with faber target provision \(platform.rawValue).")
@@ -30,6 +50,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
     }
 
     func discover(_ inputs: RuntimeInputs) throws -> CanaryEvidence {
+        if let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).discover() }
         if inputs.platform == .web { return try discoverBrowser(inputs) }
         let result = try invoke(inputs, action: "discover", instance: UUID().uuidString)
         if inputs.platform == .harmony {
@@ -44,6 +65,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
     }
 
     func canary(_ inputs: RuntimeInputs, run: inout CanaryRun) throws -> CanaryEvidence {
+        if let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).run(&run) }
         if inputs.platform == .web { return try runBrowser(inputs) }
         let instance = run.instance
         // Mark the guest at risk only when the driver actually launches.

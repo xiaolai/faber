@@ -202,11 +202,20 @@ enum MCPServer {
                 "fix": boolProp("Create the local artifact directory."),
             ]),
             tool("faber_target", "Manage a target, including snapshot, restore, suspend and resume.", [
-                "op": stringProp("list, up, down, set, snapshot, restore, suspend, or resume."),
+                "op": stringProp("list, up, down, set, snapshot, restore, suspend, resume, provision, or import."),
+                "name": stringProp("Device name for provision or import."),
+                "path": stringProp("Local image for import. Omit for a HarmonyOS rescan."),
+                "sha256": stringProp("Published digest of the mobile image to import."),
+                "channel": stringProp("Release channel for provision. Defaults to stable."),
+                "dryRun": boolProp("Plan provision or import without installing or launching anything."),
                 "id": stringProp("Target id."),
                 "url": stringProp("Page URL for up."),
                 "platform": stringProp("Target platform."),
-                "device": stringProp("Managed VM name for up."),
+                "device": stringProp("Managed VM, simulator, avd:<name> or emulator-<port> for up."),
+                "bundleId": stringProp("Native application identifier for up."),
+                "posture": stringProp("Device posture for up or set, including folded, half-open and unfolded."),
+                "manifest": stringProp("Path to faber.yaml for up."),
+                "route": stringProp("Route id for set."),
                 "background": boolProp("Allow pressure eviction while idle."),
                 "priority": intProp("Lower numbers are evicted first."),
                 "width": intProp("Viewport width."),
@@ -225,6 +234,7 @@ enum MCPServer {
                 "som": boolProp("Render the Set-of-Mark frame."),
                 "logs": boolProp("Include the redacted log cursor."),
                 "after": intProp("Return log lines after this sequence."),
+                "limit": intProp("Maximum number of log lines, from 1 to 200."),
                 "depth": intProp("Accessibility tree depth."),
                 "interactive": boolProp("Request an interactive inspection."),
             ], required: ["target"]),
@@ -240,6 +250,7 @@ enum MCPServer {
                 "delta": stringProp("Scroll delta x,y."),
                 "norm": stringProp("Normalized x,y in 0...1."),
                 "durationMs": intProp("Wait or swipe duration."),
+                "timeoutMs": intProp("Time budget for dispatch and settling in milliseconds."),
                 "snapshot": stringProp("Explicit snapshot id."),
                 "epoch": intProp("Explicit epoch."),
                 "actionId": stringProp("Idempotency key."),
@@ -329,11 +340,28 @@ enum MCPServer {
             if (arguments["fix"] as? Bool) == true { cliArgs.append("--fix") }
         case "faber_target":
             guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing target op.") }
+            if op == "provision" || op == "import" {
+                guard let platform = arguments["platform"] as? String, !platform.isEmpty else {
+                    return mcpToolError("A platform is required for target \(op).")
+                }
+                cliArgs = ["target", op, platform]
+                if op == "import" {
+                    if let path = arguments["path"] as? String, !path.isEmpty { cliArgs.append(path) }
+                    append(&cliArgs, "--sha256", arguments["sha256"])
+                } else {
+                    append(&cliArgs, "--channel", arguments["channel"])
+                }
+                append(&cliArgs, "--name", arguments["name"])
+                if arguments["dryRun"] as? Bool == true { cliArgs.append("--dry-run") }
+                cliArgs.append("--json")
+                break
+            }
             cliArgs = ["target", op, "--json"]
             if let background = arguments["background"] as? Bool { cliArgs.append(background ? "--background" : "--foreground") }
             if let priority = intArg(arguments["priority"]) { cliArgs.append(contentsOf: ["--priority", String(priority)]) }
             append(&cliArgs, "--id", arguments["id"] ?? arguments["target"])
             append(&cliArgs, "--device", arguments["device"])
+            append(&cliArgs, "--bundle-id", arguments["bundleId"])
             append(&cliArgs, "--url", arguments["url"])
             append(&cliArgs, "--platform", arguments["platform"])
             append(&cliArgs, "--theme", arguments["theme"])
@@ -356,6 +384,7 @@ enum MCPServer {
             if (arguments["logs"] as? Bool) == true { cliArgs.append("--logs") }
             if (arguments["interactive"] as? Bool) == true { cliArgs.append("--interactive") }
             if let after = intArg(arguments["after"]) { cliArgs.append(contentsOf: ["--after", String(after)]) }
+            if let limit = intArg(arguments["limit"]) { cliArgs.append(contentsOf: ["--limit", String(limit)]) }
             if let depth = intArg(arguments["depth"]) { cliArgs.append(contentsOf: ["--depth", String(depth)]) }
         case "faber_act":
             guard let target = arguments["target"] as? String, let op = arguments["op"] as? String else {
@@ -374,6 +403,7 @@ enum MCPServer {
             append(&cliArgs, "--action-id", arguments["actionId"])
             append(&cliArgs, "--expect-route", arguments["expectRoute"])
             if let duration = intArg(arguments["durationMs"]) { cliArgs.append(contentsOf: ["--duration-ms", String(duration)]) }
+            if let timeout = intArg(arguments["timeoutMs"]) { cliArgs.append(contentsOf: ["--timeout-ms", String(timeout)]) }
             if let epoch = intArg(arguments["epoch"]) { cliArgs.append(contentsOf: ["--epoch", String(epoch)]) }
             if (arguments["thenInspect"] as? Bool) == true { cliArgs.append("--then-inspect") }
         case "faber_matrix":

@@ -23,6 +23,11 @@ public final class MediaHub: Sendable {
     let allowsListeners: Bool
     public init(allowsListeners: Bool = false) { self.allowsListeners = allowsListeners }
 
+    func hasSubscribers(session: String) -> Bool {
+        let hash = MediaFrameHeader.sessionHash(session)
+        return state.withLock { $0.subscriptions.values.contains { $0.hash == hash } }
+    }
+
     func hasFrame(session: String, generation: UInt64) -> Bool {
         let hash = MediaFrameHeader.sessionHash(session)
         return state.withLock { $0.streams[hash]?.keyframe?.header.generation == generation }

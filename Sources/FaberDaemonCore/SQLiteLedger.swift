@@ -204,6 +204,16 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
+    func recordCaptureKind(_ kind: CaptureKind, session: Session) throws {
+        guard kind != session.captureKind else { return }
+        try lock.withLock {
+            try query("""
+                UPDATE sessions SET capture_kind=? WHERE session_id=? AND epoch=? AND status='running'
+                """, [kind.rawValue, session.session, String(session.epoch)])
+            guard sqlite3_changes(db) == 1 else { throw Self.stale() }
+        }
+    }
+
     public func saveSnapshot(_ observation: InspectObservation, cleanSHA256: String? = nil,
                              somSHA256: String? = nil, treeSHA256: String? = nil) throws {
         try lock.withLock {
