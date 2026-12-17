@@ -1,7 +1,5 @@
 import FaberConformance
 import FaberSpecRegistry
-import FaberTokens
-import FaberUICompiler
 import Foundation
 import Testing
 
@@ -22,20 +20,12 @@ struct ConformanceBridgeTests {
     #if !FABER_APP_STORE
     @Test("GateBridge executes conformance/gate.py --strict and decodes PASS receipt")
     func gateBridgeDecodesPassReceipt() throws {
-        let doc = try FaberUIDocument.starter(archetype: .studioThreePane, targets: [.macos])
-        let tokens = try FaberStarterTokens.defaultResolvedTokens()
-        let result = try SpikeCompilerRegistry.default.compile(
-            document: doc,
-            tokens: tokens,
-            rawTokensJSON: FaberStarterTokens.defaultJSON,
-            target: .macos
-        )
-        let spike = try #require(result.emittedSpike)
-
         let spikeDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-bridge-pass-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: spikeDir) }
-        try spike.write(to: spikeDir)
+        try FileManager.default.copyItem(
+            at: Self.conformanceDirURL.appending(path: "testdata/clean/compliant-spike"), to: spikeDir
+        )
 
         let bridge = GateBridge(conformanceDirectory: Self.conformanceDirURL)
         let receipt = try bridge.run(targetURL: spikeDir, options: GateOptions(strict: true))
@@ -54,20 +44,12 @@ struct ConformanceBridgeTests {
 
     @Test("GateBridge decodes FAIL receipt when Generated/DS.swift is tampered")
     func gateBridgeDecodesFailReceiptOnTamper() throws {
-        let doc = try FaberUIDocument.starter(archetype: .listDetail, targets: [.ios])
-        let tokens = try FaberStarterTokens.defaultResolvedTokens()
-        let result = try SpikeCompilerRegistry.default.compile(
-            document: doc,
-            tokens: tokens,
-            rawTokensJSON: FaberStarterTokens.defaultJSON,
-            target: .ios
-        )
-        let spike = try #require(result.emittedSpike)
-
         let spikeDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-bridge-fail-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: spikeDir) }
-        try spike.write(to: spikeDir)
+        try FileManager.default.copyItem(
+            at: Self.conformanceDirURL.appending(path: "testdata/clean/compliant-spike"), to: spikeDir
+        )
 
         let dsURL = spikeDir.appendingPathComponent("Generated/DS.swift")
         let original = try String(contentsOf: dsURL, encoding: .utf8)
@@ -203,7 +185,7 @@ struct ConformanceBridgeTests {
         let linuxReceipt = try bridge.run(targetURL: linuxDir, options: GateOptions(strict: true))
         #expect(linuxReceipt.verdict == .fail)
         let linuxRuleIDs = Set(linuxReceipt.findings.map(\.ruleID))
-        #expect(linuxRuleIDs.contains("SDK-001"))
+        #expect(linuxRuleIDs.contains("linux.adw.window"))
         #expect(linuxRuleIDs.contains("SDK-004"))
         #expect(linuxRuleIDs.contains("TOK-002"))
     }

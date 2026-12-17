@@ -1,4 +1,5 @@
 import FaberSpecRegistry
+import FaberProtocol
 import Foundation
 
 // MARK: - Unified HIG Audit Receipt Models (conformance/audit.py)
@@ -61,6 +62,8 @@ public struct UnifiedAuditFinding: Codable, Equatable, Hashable, Sendable {
     public let line: Int
     public let snippet: String
     public let elementId: String
+    public let cellId: String?
+    public let metrics: JSONValue?
     public let officialCitation: String?
     public let nativeFix: String?
 
@@ -76,6 +79,8 @@ public struct UnifiedAuditFinding: Codable, Equatable, Hashable, Sendable {
         line: Int = 0,
         snippet: String = "",
         elementId: String = "",
+        cellId: String? = nil,
+        metrics: JSONValue? = nil,
         officialCitation: String? = nil,
         nativeFix: String? = nil
     ) {
@@ -90,6 +95,8 @@ public struct UnifiedAuditFinding: Codable, Equatable, Hashable, Sendable {
         self.line = line
         self.snippet = snippet
         self.elementId = elementId
+        self.cellId = cellId
+        self.metrics = metrics
         self.officialCitation = officialCitation
         self.nativeFix = nativeFix
     }
@@ -138,6 +145,7 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
     public let suppressed: [UnifiedAuditSuppressedItem]
     public let baseline: UnifiedAuditBaselineInfo?
     public let reason: String?
+    public let rubric: JSONValue?
 
     public var passed: Bool {
         verdict == .pass
@@ -155,7 +163,8 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
         findings: [UnifiedAuditFinding] = [],
         suppressed: [UnifiedAuditSuppressedItem] = [],
         baseline: UnifiedAuditBaselineInfo? = nil,
-        reason: String? = nil
+        reason: String? = nil,
+        rubric: JSONValue? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.verdict = verdict
@@ -169,6 +178,7 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
         self.suppressed = suppressed
         self.baseline = baseline
         self.reason = reason
+        self.rubric = rubric
     }
 }
 
@@ -195,7 +205,7 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
         bundleDirectory: URL? = nil,
         imageURL: URL? = nil,
         platform: PlatformID = .web,
-        staticAudit: Bool = true,
+        staticAudit: Bool? = nil,
         liveAudit: Bool = false,
         rubricAudit: Bool = false,
         strict: Bool = true,
@@ -210,7 +220,7 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
         self.bundleDirectory = bundleDirectory
         self.imageURL = imageURL
         self.platform = platform
-        self.staticAudit = staticAudit
+        self.staticAudit = staticAudit ?? !rubricAudit
         self.liveAudit = liveAudit
         self.rubricAudit = rubricAudit
         self.strict = strict
@@ -241,7 +251,7 @@ public struct UnifiedAuditBridge: Sendable {
 
     public func run(options: UnifiedAuditOptions) throws -> UnifiedAuditReceipt {
         var args: [String] = [
-            "--platform", options.platform.rawValue,
+            "--platform", options.platform.guidelinesKey,
             "--json",
         ]
         var policyURL: URL?
@@ -254,12 +264,20 @@ public struct UnifiedAuditBridge: Sendable {
                 args += ["--project-rules", url.path]
             }
         } catch {
+            // Advisory-only review must not fall back to an unpinned checklist.
+            let advisoryOnly = options.rubricAudit && !options.staticAudit && !options.liveAudit
             return UnifiedAuditReceipt(
-                verdict: .infraError, exitCode: 3, platform: options.platform.rawValue, strict: options.strict,
+                verdict: advisoryOnly ? .skipped : .infraError, exitCode: advisoryOnly ? 0 : 3,
+                platform: options.platform.guidelinesKey, strict: options.strict,
                 modes: .init(staticEnabled: options.staticAudit, liveEnabled: options.liveAudit, rubricEnabled: options.rubricAudit),
                 summary: .init(totalFindings: 0, measuredCount: 0, inferredCount: 0, advisoryCount: 0,
                                suppressedCount: 0, filesScanned: 0, elementsInspected: 0),
-                reason: error.localizedDescription
+                reason: error.localizedDescription,
+                rubric: advisoryOnly ? .object([
+                    "platform": .string(options.platform.guidelinesKey), "limit": .integer(12),
+                    "screens": .array([]), "criteria": .array([]), "checklist": .array([]),
+                    "truncated": .bool(false), "reason": .string("PROJECT_RULES_UNAVAILABLE")
+                ]) : nil
             )
         }
         if options.staticAudit { args.append("--static") }

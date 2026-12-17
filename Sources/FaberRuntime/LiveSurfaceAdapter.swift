@@ -364,6 +364,10 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
     /// Native visibility when the guest can distinguish an offscreen node from a visible rectangle.
     public let isOffscreen: Bool?
     public let isInteractive: Bool?
+    /// Optional guest observations. A missing measurement carries no default style.
+    public let rowGroup, fgColor, bgColor: String?
+    public let fontSizePt: Double?
+    public let fontCJKVerified: Bool?
     public let children: [LiveAXNode]
 
     public init(
@@ -375,6 +379,11 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
         hasKeyboardFocus: Bool,
         isOffscreen: Bool? = nil,
         isInteractive: Bool? = nil,
+        rowGroup: String? = nil,
+        fgColor: String? = nil,
+        bgColor: String? = nil,
+        fontSizePt: Double? = nil,
+        fontCJKVerified: Bool? = nil,
         children: [LiveAXNode] = []
     ) {
         self.automationId = automationId
@@ -385,24 +394,16 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
         self.hasKeyboardFocus = hasKeyboardFocus
         self.isOffscreen = isOffscreen
         self.isInteractive = isInteractive
+        self.rowGroup = rowGroup
+        self.fgColor = fgColor
+        self.bgColor = bgColor
+        self.fontSizePt = fontSizePt
+        self.fontCJKVerified = fontCJKVerified
         self.children = children
     }
 
     public func clipped(toMaxDepth maxDepth: Int) -> LiveAXNode {
-        let clamped = max(1, maxDepth)
-        if clamped <= 1 || children.isEmpty {
-            return LiveAXNode(
-                automationId: automationId,
-                name: name,
-                controlType: controlType,
-                bounds: bounds,
-                isEnabled: isEnabled,
-                hasKeyboardFocus: hasKeyboardFocus,
-                isOffscreen: isOffscreen,
-                isInteractive: isInteractive,
-                children: []
-            )
-        }
+        if children.isEmpty { return self }
         return LiveAXNode(
             automationId: automationId,
             name: name,
@@ -412,7 +413,9 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
             hasKeyboardFocus: hasKeyboardFocus,
             isOffscreen: isOffscreen,
             isInteractive: isInteractive,
-            children: children.map { $0.clipped(toMaxDepth: clamped - 1) }
+            rowGroup: rowGroup, fgColor: fgColor, bgColor: bgColor,
+            fontSizePt: fontSizePt, fontCJKVerified: fontCJKVerified,
+            children: maxDepth <= 1 ? [] : children.map { $0.clipped(toMaxDepth: maxDepth - 1) }
         )
     }
 

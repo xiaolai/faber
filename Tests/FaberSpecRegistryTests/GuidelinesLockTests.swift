@@ -17,19 +17,20 @@ struct GuidelinesLockTests {
         #expect(disk.stackPins.count == 7)
         #expect(disk.stackPins == bundled.stackPins)
         #expect(disk.rulePacks == bundled.rulePacks)
-        #expect(disk.rulePacks[.web] != nil)
+        #expect(Set(disk.rulePacks.keys) == Set(PlatformID.allCases))
         #expect(disk.allIconSpecs == bundled.allIconSpecs)
         #expect(disk.allUISpecs == bundled.allUISpecs)
         #expect(disk.stackPins[.android]?.runtimePins["material3"] == "1.4.0")
     }
 
-    @Test(arguments: ["guidelines/web/rules.yaml", "guidelines/registry.json",
+    @Test(arguments: ["guidelines/web/rules.yaml", "guidelines/harmony/rules.yaml", "guidelines/linux/rules.yaml", "guidelines/registry.json",
                       "stacks/android/pins.lock.json", "guidelines/pins.lock.json"])
     func tamperingFailsClosed(_ path: String) throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         var inputs = PlatformID.allCases.map { "stacks/\($0.rawValue)/pins.lock.json" }
-        inputs += ["guidelines/pins.lock.json", "guidelines/registry.json", "guidelines/web/rules.yaml"]
+        inputs += ["guidelines/pins.lock.json", "guidelines/registry.json"]
+        inputs += PlatformID.allCases.map { "guidelines/\($0.guidelinesKey)/rules.yaml" }
         for input in inputs {
             let file = root.appending(path: input)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "android",
+  "citations": {
+    "android-access": {
+      "id": "android-access",
+      "title": "Accessibility defaults in Compose",
+      "url": "https://developer.android.com/develop/ui/compose/accessibility/api-defaults",
+      "summary": "Compose can expand the touch region beyond the visible bounds. Measure the effective 48 dp target and name meaningful icons.",
+      "source": "Android Developers"
+    },
+    "android-insets": {
+      "id": "android-insets",
+      "title": "Set up window insets",
+      "url": "https://developer.android.com/develop/ui/compose/system/insets-ui",
+      "summary": "Consume padding already applied to the layout so nested components account for only the remaining insets.",
+      "source": "Android Developers"
+    },
+    "android-nav": {
+      "id": "android-nav",
+      "title": "Build adaptive navigation",
+      "url": "https://developer.android.com/develop/ui/compose/layouts/adaptive/build-adaptive-navigation",
+      "summary": "Select a navigation bar or rail from current window information and keep navigation state across configuration changes.",
+      "source": "Android Developers"
+    },
+    "android-text": {
+      "id": "android-text",
+      "title": "Configure text fields",
+      "url": "https://developer.android.com/develop/ui/compose/text/user-input",
+      "summary": "Keep editor state, composition and keyboard actions coordinated while the user enters text.",
+      "source": "Android Developers"
+    },
+    "android-theme": {
+      "id": "android-theme",
+      "title": "Material Design 3 in Compose",
+      "url": "https://developer.android.com/develop/ui/compose/designsystems/material3",
+      "summary": "Use MaterialTheme roles for color, typography and shapes. Support dynamic colors where available and supply an alternate scheme.",
+      "source": "Android Developers"
+    },
+    "apca-w3": {
+      "id": "apca-w3",
+      "title": "APCA perceptual contrast",
+      "source": "APCA project",
+      "url": "https://git.apcacontrast.com/",
+      "summary": "Faber supplements WCAG ratios with absolute Lc floors of 60 for body text and 45 for large text and controls. These are Faber thresholds."
+    },
+    "w3c-cjk-typography": {
+      "id": "w3c-cjk-typography",
+      "title": "Requirements for Chinese Text Layout (CLREQ)",
+      "source": "W3C Internationalization",
+      "url": "https://www.w3.org/TR/clreq/",
+      "summary": "Chinese layout needs sufficient space for glyphs and line composition. Faber checks for clipping and sets a line-height to font-size floor of 1.35."
+    },
+    "wcag22-sc-1-4-11": {
+      "id": "wcag22-sc-1-4-11",
+      "title": "WCAG 2.2 SC 1.4.11 Non-text Contrast",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#non-text-contrast",
+      "summary": "User interface components and graphical objects require >= 3.0:1 contrast against adjacent colors."
+    },
+    "wcag22-sc-1-4-3": {
+      "id": "wcag22-sc-1-4-3",
+      "title": "WCAG 2.2 SC 1.4.3 Contrast (Minimum)",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#contrast-minimum",
+      "summary": "Normal text requires >= 4.5:1 contrast ratio; large text (>= 18pt or 14pt bold) requires >= 3.0:1."
+    }
+  }
+}

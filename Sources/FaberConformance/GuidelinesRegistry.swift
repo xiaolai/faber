@@ -32,6 +32,8 @@ public struct GuidelineRule: Codable, Equatable, Hashable, Sendable, Identifiabl
     public let officialCitation: String
     public let nativeFix: String
     public let legacyAliases: [String]
+    public let engineID: String?
+    public let since, until, threshold, goldenSnippet: String?
 
     public init(
         id: String,
@@ -45,7 +47,9 @@ public struct GuidelineRule: Codable, Equatable, Hashable, Sendable, Identifiabl
         skipWhen: String = "",
         officialCitation: String = "",
         nativeFix: String = "",
-        legacyAliases: [String] = []
+        legacyAliases: [String] = [],
+        engineID: String? = nil,
+        since: String? = nil, until: String? = nil, threshold: String? = nil, goldenSnippet: String? = nil
     ) {
         self.id = id
         self.platform = platform
@@ -59,6 +63,11 @@ public struct GuidelineRule: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.officialCitation = officialCitation
         self.nativeFix = nativeFix
         self.legacyAliases = legacyAliases
+        self.engineID = engineID
+        self.since = since
+        self.until = until
+        self.threshold = threshold
+        self.goldenSnippet = goldenSnippet
     }
 }
 
@@ -248,7 +257,7 @@ public struct GuidelinesRegistry: Sendable {
         let fm = FileManager.default
         let targetPlatforms: [String]
         if let platform {
-            targetPlatforms = [platform.rawValue]
+            targetPlatforms = [platform.guidelinesKey]
         } else {
             let contents = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
             targetPlatforms = contents.compactMap { url in
@@ -284,7 +293,10 @@ public struct GuidelinesRegistry: Sendable {
                         skipWhen: m["skip_when"]?.stringValue ?? "",
                         officialCitation: m["official_citation"]?.stringValue ?? "",
                         nativeFix: m["native_fix"]?.stringValue ?? "",
-                        legacyAliases: aliases
+                        legacyAliases: aliases,
+                        engineID: m["engine_id"]?.stringValue,
+                        since: m["since"]?.stringValue, until: m["until"]?.stringValue,
+                        threshold: m["threshold"]?.stringValue, goldenSnippet: m["golden_snippet"]?.stringValue
                     )
                 )
             }
@@ -295,6 +307,7 @@ public struct GuidelinesRegistry: Sendable {
     public func rule(idOrAlias: String, platform: PlatformID? = nil) throws -> GuidelineRule? {
         let all = try loadRules(platform: platform)
         return all.first { $0.id == idOrAlias || $0.legacyAliases.contains(idOrAlias) }
+            ?? (platform == nil ? nil : all.first { $0.engineID == idOrAlias })
     }
 
     public func searchRules(query: String, platform: PlatformID? = nil) throws -> [GuidelineRule] {
@@ -312,7 +325,7 @@ public struct GuidelinesRegistry: Sendable {
 
     public func loadCitations(platform: PlatformID) throws -> [String: GuidelineCitation] {
         let root = try resolveGuidelinesDirectory()
-        let fileURL = root.appendingPathComponent(platform.rawValue).appendingPathComponent("citations.json")
+        let fileURL = root.appendingPathComponent(platform.guidelinesKey).appendingPathComponent("citations.json")
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             return [:]
         }
@@ -330,14 +343,14 @@ public struct GuidelinesRegistry: Sendable {
 
     public func loadPatterns(platform: PlatformID) throws -> [GuidelinePattern] {
         let root = try resolveGuidelinesDirectory()
-        let fileURL = root.appendingPathComponent(platform.rawValue).appendingPathComponent("patterns.yaml")
+        let fileURL = root.appendingPathComponent(platform.guidelinesKey).appendingPathComponent("patterns.yaml")
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             return []
         }
         let raw = try String(contentsOf: fileURL, encoding: .utf8)
         let parsed = try MiniYAMLParser.parse(raw, path: fileURL.path)
         guard let doc = parsed.mapValue else { return [] }
-        let platName = doc["platform"]?.stringValue ?? platform.rawValue
+        let platName = doc["platform"]?.stringValue ?? platform.guidelinesKey
         return (doc["patterns"]?.arrayValue ?? []).compactMap { item -> GuidelinePattern? in
             guard let m = item.mapValue, let id = m["id"]?.stringValue else { return nil }
             return GuidelinePattern(

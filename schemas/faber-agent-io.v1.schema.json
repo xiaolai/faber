@@ -74,7 +74,10 @@
         "truncated": { "type": "boolean" }, "visible": { "type": "boolean" },
         "fontSizePt": { "type": "number" }, "lineHeightPt": { "type": "number" },
         "fgColor": { "type": "string" }, "bgColor": { "type": "string" },
-        "isLargeText": { "type": "boolean" }, "isUIComponent": { "type": "boolean" }
+        "isLargeText": { "type": "boolean" }, "isUIComponent": { "type": "boolean" },
+        "fontCJKVerified": { "type": "boolean" },
+        "overflowX": { "type": "string" }, "overflowY": { "type": "string" },
+        "isInline": { "type": "boolean" }, "decorative": { "type": "boolean" }
       }
     },
     "InspectLogs": {
@@ -235,6 +238,29 @@
       "required": ["platform", "findings", "status", "exitCode"],
       "properties": {
         "platform": { "$ref": "#/$defs/platform" }, "skipReason": { "type": "string", "pattern": "\\S" },
+        "rubric": {
+          "type": "object", "additionalProperties": false,
+          "required": ["platform", "limit", "screens", "checklist", "criteria", "truncated"],
+          "properties": {
+            "platform": { "$ref": "#/$defs/platform" }, "limit": { "const": 12 },
+            "screens": {
+              "type": "array", "maxItems": 12,
+              "items": {
+                "type": "object", "required": ["id", "bounds", "quote", "citation", "units"],
+                "properties": {
+                  "id": { "type": "string" }, "bounds": { "$ref": "#/$defs/AgentRect" },
+                  "units": { "enum": ["px", "logical"] }, "quote": { "type": "string" },
+                  "citation": { "type": "string" }, "image": { "type": "string" },
+                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "elementId": { "type": "string" }
+                }
+              }
+            },
+            "criteria": { "type": "array", "items": { "type": "object" } },
+            "checklist": { "type": "array", "items": { "type": "object" } },
+            "truncated": { "type": "boolean" }, "reason": { "type": "string" }
+          }
+        },
         "findings": { "type": "array", "items": { "$ref": "#/$defs/AuditFinding" } },
         "status": { "enum": ["PASS", "FAIL", "SKIPPED"] }, "exitCode": { "enum": [0, 1, 3] }
       },

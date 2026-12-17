@@ -1,0 +1,135 @@
+schema_version: "1.0"
+platform: ios
+patterns:
+  - id: navigation-shell
+    title: "Tabs on iPhone and split navigation on iPad"
+    summary: "Give each top-level destination its own navigation path. Preserve selection when a split view collapses in a narrow iPad window."
+    recommended_elements:
+      - "TabView and NavigationStack"
+      - "NavigationSplitView with column visibility"
+    anti_patterns:
+      - "A fixed Mac sidebar stealing room on iPhone"
+      - "Losing the selected document during rotation"
+    rule_ids:
+      - ios.layout.clip
+      - ios.layout.safe-area
+      - ios.rubric.navigation
+      - ios.chrome.native
+
+  - id: toolbar-and-command-bar
+    title: "Navigation and bottom bar actions"
+    summary: "Place actions in the navigation or bottom bar using standard positions. Let the system group related controls and preserve the back gesture."
+    recommended_elements:
+      - "ToolbarItem with topBarTrailing or bottomBar placement"
+      - "ToolbarItemGroup and Menu"
+    anti_patterns:
+      - "Custom back chevrons that break swipe-back"
+      - "Two stacked glass layers behind the same action"
+    rule_ids:
+      - ios.glass.native
+      - ios.layout.row-alignment
+      - ios.rubric.glass
+      - ios.toolbar.symbol-weight
+
+  - id: inspector-and-detail-pane
+    title: "Adaptive details and preferences"
+    summary: "Show contextual properties alongside the selection when space allows. In compact width, present an inspector or push a detail and retain its title."
+    recommended_elements:
+      - "inspector(isPresented:content:)"
+      - "Form and Section inside NavigationStack"
+    anti_patterns:
+      - "An always-visible inspector covering phone content"
+      - "Per-document properties mixed into global settings"
+    rule_ids:
+      - ios.layout.clip
+      - ios.layout.safe-area
+      - ios.rubric.navigation
+
+  - id: modal-sheet-and-popover
+    title: "Detents, safe areas and dismissal"
+    summary: "Use a sheet for an interruptible task. Fit its actions above the keyboard and make the same content usable in a compact popover adaptation."
+    recommended_elements:
+      - "sheet and presentationDetents"
+      - "popover and confirmationDialog"
+    anti_patterns:
+      - "A fixed-height sheet hiding the Done action at large text sizes"
+      - "A second sheet for a simple destructive confirmation"
+    rule_ids:
+      - ios.layout.safe-area
+      - ios.layout.clip
+      - ios.a11y.name
+
+  - id: action-buttons-and-hit-targets
+    title: "Finger-sized, named buttons"
+    summary: "Keep the tappable region at least 44 by 44 pt under the Faber profile. Use a system button so VoiceOver can announce the action."
+    recommended_elements:
+      - "Button with Label and SF Symbols"
+      - "contentShape(Rectangle()) on the padded label"
+    anti_patterns:
+      - "Tapping only the visible pixels of a small glyph"
+      - "An icon announced as an asset name"
+    rule_ids:
+      - ios.target.hit-area
+      - ios.a11y.icon-button-name
+      - ios.a11y.name
+      - ios.layout.sibling-overlap
+
+  - id: forms-and-text-input
+    title: "Keyboard-aware forms and composers"
+    summary: "Attach a composer to the bottom safe area. Keep the current field visible as the keyboard changes and let the keyboard finish marked text before sending."
+    recommended_elements:
+      - "Form, TextField and FocusState"
+      - "safeAreaInset(edge: .bottom) and UITextInput.markedTextRange"
+    anti_patterns:
+      - "Ignoring the keyboard safe area on the send bar"
+      - "Sending a message while a candidate is still highlighted"
+    rule_ids:
+      - ios.input.ime-composition
+      - ios.layout.safe-area
+      - ios.a11y.name
+
+  - id: lists-tables-and-collections
+    title: "Scrolling lists and adaptive collections"
+    summary: "Use sections and stable IDs for editable lists. Let a photo grid reduce the column count as the window narrows or Dynamic Type increases."
+    recommended_elements:
+      - "List with Section and swipeActions"
+      - "LazyVGrid with adaptive GridItem"
+    anti_patterns:
+      - "A fixed column count across every window width"
+      - "Separators drawn on top of native row boundaries"
+    rule_ids:
+      - ios.layout.semantic-separator
+      - ios.layout.tokens
+      - ios.layout.clip
+
+  - id: typography-contrast-and-cjk
+    title: "Dynamic Type and legible labels"
+    summary: "Use text styles that scale with Dynamic Type. Allow multiline Chinese labels and move secondary metadata below the title at accessibility sizes."
+    recommended_elements:
+      - "Font.body and dynamicTypeSize"
+      - "ViewThatFits and foregroundStyle(.secondary)"
+    anti_patterns:
+      - "Tiny fixed fonts used to avoid wrapping"
+      - "White text that disappears over a light material"
+    rule_ids:
+      - ios.color.semantic
+      - ios.contrast.text
+      - ios.contrast.ui
+      - ios.layout.cjk-leading
+      - ios.layout.cjk-truncation
+      - ios.contrast.apca-text
+      - ios.contrast.apca-ui
+
+  - id: feedback-empty-and-motion
+    title: "Empty results and motion preferences"
+    summary: "Explain an empty search and offer a recovery action. Check Reduce Motion and keep the Home Screen icon legible in tinted and dark appearances."
+    recommended_elements:
+      - "ContentUnavailableView.search and ProgressView"
+      - "accessibilityReduceMotion and Icon Composer variants"
+    anti_patterns:
+      - "A looping zoom when motion is reduced"
+      - "A placeholder identity in an empty profile"
+    rule_ids:
+      - ios.status.placeholder
+      - ios.rubric.glass
+      - ios.contrast.ui

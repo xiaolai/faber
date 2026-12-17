@@ -80,7 +80,7 @@ def _parse_scalar(raw: str) -> Any:
     if s in ("false", "False", "FALSE"):
         return False
     if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
-        return bytes(s[1:-1], "utf-8").decode("unicode_escape")
+        return json.loads(s)
     if len(s) >= 2 and s[0] == "'" and s[-1] == "'":
         return s[1:-1].replace("''", "'")
     if s.startswith("[") and s.endswith("]"):

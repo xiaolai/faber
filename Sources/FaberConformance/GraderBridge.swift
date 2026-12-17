@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 // MARK: - Grader Receipt Models (conformance/grader.py)
@@ -77,17 +78,29 @@ public struct GraderContrastReport: Codable, Equatable, Hashable, Sendable {
     public let minUIRatio: Double?
     public let contrastStatus: String?
     public let checkedColorPairs: Int?
+    public let minApcaAbsLc: Double?
+    public let flattenedPixelPairs: Int?
+    public let unverifiableCount: Int?
+    public let unverifiable: [JSONValue]?
 
     public init(
         minTextRatio: Double? = nil,
         minUIRatio: Double? = nil,
         contrastStatus: String? = nil,
-        checkedColorPairs: Int? = nil
+        checkedColorPairs: Int? = nil,
+        minApcaAbsLc: Double? = nil,
+        flattenedPixelPairs: Int? = nil,
+        unverifiableCount: Int? = nil,
+        unverifiable: [JSONValue]? = nil
     ) {
         self.minTextRatio = minTextRatio
         self.minUIRatio = minUIRatio
         self.contrastStatus = contrastStatus
         self.checkedColorPairs = checkedColorPairs
+        self.minApcaAbsLc = minApcaAbsLc
+        self.flattenedPixelPairs = flattenedPixelPairs
+        self.unverifiableCount = unverifiableCount
+        self.unverifiable = unverifiable
     }
 }
 

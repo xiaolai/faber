@@ -6,11 +6,13 @@ rules:
     severity: error
     confidence: measured
     title: "Interactive Hit Target Size Floor (24x24 CSS px)"
-    description: "Interactive enabled Web controls must provide a hit target of at least 24x24 CSS pixels."
+    description: "Faber checks the 24 by 24 CSS pixel size branch of WCAG 2.2. Review documented spacing, equivalent control and essential exceptions separately."
     applies_when: "Visible enabled interactive control (button, link, tab, checkbox, radio, switch, menuitem, input) on web"
     skip_when: "Control is disabled, hidden, or an inline text link inside prose"
     official_citation: wcag22-sc-2-5-8
-    native_fix: "Increase control min-width and min-height (or hit-target padding) to at least 24px CSS px."
+    native_fix: "Increase min-width and min-height or pad the interactive element to at least 24 by 24 CSS px."
+    threshold: "each side >= 24 CSS px"
+    golden_snippet: "hit: {x: 0, y: 0, width: 24, height: 24}"
     legacy_aliases: []
 
   - id: a11y.name.missing
@@ -23,6 +25,8 @@ rules:
     skip_when: "Element is hidden, aria-hidden='true', or decorative img with empty alt"
     official_citation: wcag22-sc-4-1-2
     native_fix: "Add descriptive text content, aria-label, aria-labelledby, or alt text."
+    threshold: "name length after trimming > 0"
+    golden_snippet: "<button aria-label=\"Save\"><svg aria-hidden=\"true\"></svg></button>"
     legacy_aliases: []
 
   - id: layout.clip
@@ -35,6 +39,8 @@ rules:
     skip_when: "Element is intentionally scrollable (overflow: auto/scroll) or collapsed child of an already-clipped parent"
     official_citation: wcag22-sc-1-4-10
     native_fix: "Use flex/grid wrapping, min-width: 0 on flex children, or min(..., 100%) in grid tracks."
+    threshold: "unintended overflow <= 0.5 CSS px"
+    golden_snippet: "{scrollWidth: 320, clientWidth: 320}"
     legacy_aliases:
       - CLIP-001
 
@@ -48,6 +54,8 @@ rules:
     skip_when: "Node contains no CJK characters"
     official_citation: w3c-cjk-typography
     native_fix: "Allow text wrapping or widen container rather than truncating CJK labels with ellipsis."
+    threshold: "0 truncated CJK labels"
+    golden_snippet: "{truncated: false, scrollWidth: 160, clientWidth: 160}"
     legacy_aliases:
       - CJK-001
 
@@ -55,12 +63,14 @@ rules:
     tier: runtime
     severity: error
     confidence: measured
-    title: "CJK Line-Height Breathing Room Floor (1.35x)"
+    title: "CJK line-height ratio (Faber floor 1.35)"
     description: "CJK text requires a line-height to font-size ratio of at least 1.35x."
     applies_when: "Visible node containing CJK characters with measured fontSizePt and lineHeightPt"
     skip_when: "Node contains no CJK characters or lineHeightPt is unavailable"
     official_citation: w3c-cjk-typography
     native_fix: "Set CSS line-height to >= 1.35 (for example 1.5) on CJK typography."
+    threshold: "lineHeight / fontSize >= 1.35"
+    golden_snippet: "{fontSizePt: 16, lineHeightPt: 24}"
     legacy_aliases:
       - CJK-002
 
@@ -74,6 +84,8 @@ rules:
     skip_when: "Fewer than 2 visible nodes share the rowGroup"
     official_citation: mdn-css-grid-viewport
     native_fix: "Use align-items: center and symmetric vertical padding on horizontal toolbar/row siblings."
+    threshold: "max(midY) - min(midY) <= 1 CSS px"
+    golden_snippet: "{rowGroup: actions, bounds: {x: 0, y: 4, width: 48, height: 48}}"
     legacy_aliases:
       - GEO-001
 
@@ -87,6 +99,8 @@ rules:
     skip_when: "Background is high-variance photo/texture (contrast.unverifiable) or no color pairs were measured"
     official_citation: wcag22-sc-1-4-3
     native_fix: "Darken text or lighten surface token in :root and [data-theme='dark'] until ratio >= 4.5:1."
+    threshold: "contrast ratio >= 4.5:1"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\"}"
     legacy_aliases: []
 
   - id: contrast.wcag-aa.ui
@@ -99,6 +113,8 @@ rules:
     skip_when: "Background variance is too high or no color pairs were measured"
     official_citation: wcag22-sc-1-4-11
     native_fix: "Adjust component foreground/border token contrast to >= 3.0:1 in both Light and Dark themes."
+    threshold: "contrast ratio >= 3:1"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\", isUIComponent: true}"
     legacy_aliases: []
 
   - id: contrast.apca.text
@@ -111,6 +127,8 @@ rules:
     skip_when: "Background is high-variance photo/texture or unmeasured"
     official_citation: apca-w3
     native_fix: "Increase luminance separation between foreground text token and background surface token."
+    threshold: "absolute Lc >= 60"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\"}"
     legacy_aliases: []
 
   - id: contrast.apca.ui
@@ -123,6 +141,8 @@ rules:
     skip_when: "Background is high-variance photo/texture or unmeasured"
     official_citation: apca-w3
     native_fix: "Increase luminance separation on control fill/icon tokens."
+    threshold: "absolute Lc >= 45"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\", isUIComponent: true}"
     legacy_aliases: []
 
   - id: web.a11y.div-click
@@ -135,6 +155,8 @@ rules:
     skip_when: "Explicitly annotated with faber-allow: web.a11y.div-click <reason>"
     official_citation: wcag22-sc-2-1-1
     native_fix: "Replace <div onClick=...> with <button type='button' onClick=...> or <a href=...>."
+    threshold: "0 violations"
+    golden_snippet: "<button type=\"button\" onclick=\"save()\">Save</button>"
     legacy_aliases:
       - WEB-CLICKABLE-NONSEMANTIC
 
@@ -148,6 +170,8 @@ rules:
     skip_when: "Paired with explicit :focus-visible indicator or faber-allow: web.focus.outline-none <reason>"
     official_citation: wcag22-sc-2-4-7
     native_fix: "Keep :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } whenever resetting base outline."
+    threshold: "0 violations"
+    golden_snippet: ":focus-visible { outline: 2px solid var(--accent); }"
     legacy_aliases:
       - WEB-OUTLINE-NONE
 
@@ -161,6 +185,8 @@ rules:
     skip_when: "Image tag uses spread props {...props} or faber-allow: web.a11y.img-no-alt <reason>"
     official_citation: wcag22-sc-1-1-1
     native_fix: "Add alt='...' describing the image or alt='' for purely decorative images."
+    threshold: "0 violations"
+    golden_snippet: "<img src=\"chart.svg\" alt=\"Daily active users doubled in May\">"
     legacy_aliases:
       - WEB-IMG-NO-ALT
 
@@ -174,6 +200,8 @@ rules:
     skip_when: "Explicit faber-allow: web.a11y.block-paste <reason>"
     official_citation: wcag22-sc-3-3-8
     native_fix: "Remove onPaste preventDefault() and normalize pasted values instead."
+    threshold: "0 violations"
+    golden_snippet: "<input type=\"text\" autocomplete=\"one-time-code\">"
     legacy_aliases:
       - WEB-BLOCK-PASTE
 
@@ -182,11 +210,13 @@ rules:
     severity: error
     confidence: measured
     title: "Mobile 375px Grid Overflow Guard"
-    description: "CSS Grid minmax(Npx, 1fr) with N > 200 overflows 375px viewports unless wrapped in min(Npx, 100%)."
+    description: "An inflexible minimum above 200 CSS px can overflow a narrow grid. Faber flags the source pattern for responsive layouts."
     applies_when: "CSS grid-template-columns uses bare minmax(>200px, 1fr)"
     skip_when: "Uses minmax(min(Npx, 100%), 1fr) or explicit media query override"
-    official_citation: mdn-css-grid-viewport
+    official_citation: mdn-grid
     native_fix: "Write minmax(min(280px, 100%), 1fr) so tracks shrink cleanly on 375px mobile viewports."
+    threshold: "0 violations"
+    golden_snippet: "grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));"
     legacy_aliases:
       - WEB-GRID-OVERFLOW-375
 
@@ -200,6 +230,8 @@ rules:
     skip_when: "Explicit faber-allow: web.motion.transition-all <reason>"
     official_citation: mdn-css-grid-viewport
     native_fix: "Replace transition: all with transition: transform 150ms ease-out, opacity 150ms ease-out."
+    threshold: "0 violations"
+    golden_snippet: "transition: opacity 150ms ease-out;"
     legacy_aliases:
       - WEB-TRANSITION-ALL
 
@@ -211,8 +243,10 @@ rules:
     description: "Stylesheets defining animations or transitions must declare a prefers-reduced-motion: reduce override."
     applies_when: "Stylesheet contains @keyframes or animation/transition rules without prefers-reduced-motion"
     skip_when: "Stylesheet defines no transitions or animations"
-    official_citation: mdn-css-grid-viewport
+    official_citation: mdn-motion
     native_fix: "Add @media (prefers-reduced-motion: reduce) { * { animation: none; transition: none; } }."
+    threshold: "0 violations"
+    golden_snippet: "@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }"
     legacy_aliases:
       - WEB-REDUCED-MOTION
 
@@ -226,6 +260,8 @@ rules:
     skip_when: "Uses dvh fallback or faber-allow: web.layout.raw-vh <reason>"
     official_citation: mdn-css-grid-viewport
     native_fix: "Replace 100vh with 100dvh (or min-height: 100dvh)."
+    threshold: "0 violations"
+    golden_snippet: "min-height: 100dvh;"
     legacy_aliases:
       - WEB-RAW-VH
 
@@ -239,6 +275,8 @@ rules:
     skip_when: "Applied strictly to non-prose drag handles or canvas controls"
     official_citation: mdn-html-semantics
     native_fix: "Remove user-select: none from prose/container rules."
+    threshold: "0 violations"
+    golden_snippet: "article { user-select: text; }"
     legacy_aliases:
       - WEB-USER-SELECT-NONE
 
@@ -252,4 +290,158 @@ rules:
     skip_when: "Explicit faber-allow: web.chrome.no-fake-traffic-lights <reason>"
     official_citation: mdn-html-semantics
     native_fix: "Use standard semantic Web <header> / <nav> chrome instead of simulated desktop window controls."
+    threshold: "0 violations"
+    golden_snippet: "<header><nav aria-label=\"Main\"></nav></header>"
+    legacy_aliases: []
+
+  - id: web.layout.tokens
+    tier: static
+    severity: error
+    confidence: measured
+    since: "2023"
+    engine_id: TOK-001
+    title: "Web layout tokens"
+    description: "Use the project spacing and type scale so component dimensions change together."
+    applies_when: "The Web source contains a raw or computed layout metric outside the token definitions."
+    skip_when: "The metric is an approved design token or a permitted neutral value."
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Use padding: var(--ds-space-md) and define missing values in the source for Generated/tokens.css."
+    threshold: "0 violations"
+    golden_snippet: "padding: var(--ds-space-md)"
+    legacy_aliases: []
+
+  - id: web.color.semantic
+    tier: static
+    severity: error
+    confidence: measured
+    since: "2023"
+    engine_id: TOK-002
+    title: "Appearance-aware colors"
+    description: "Use a color role that adapts to the active appearance and preserves foreground contrast."
+    applies_when: "A view supplies a literal color or a hard-coded focus treatment."
+    skip_when: "The color is a theme resource or comes from Generated/tokens.css."
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Apply color: var(--ds-text-primary) for primary content. Use a text and surface pair that adapts to the current color scheme."
+    threshold: "0 violations"
+    golden_snippet: "color: var(--ds-text-primary)"
+    legacy_aliases: []
+
+  - id: web.layout.semantic-separator
+    tier: static
+    severity: error
+    confidence: measured
+    since: "2023"
+    engine_id: TOK-003
+    title: "Separators with a purpose"
+    description: "Reserve a separator for a meaningful boundary between groups."
+    applies_when: "A view introduces an hr or hairline border outside an approved boundary."
+    skip_when: "A faber-allow: semantic-separator annotation explains the grouping."
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Use native section spacing or document why the boundary needs a separator."
+    threshold: "0 violations"
+    golden_snippet: "faber-allow: semantic-separator Separate account actions from deletion"
+    legacy_aliases: []
+
+  - id: web.a11y.icon-button-name
+    tier: static
+    severity: error
+    confidence: measured
+    since: "2023"
+    engine_id: TOK-004
+    title: "Named icon commands"
+    description: "A symbol alone does not explain the action to a screen reader."
+    applies_when: "An icon-only button is the sole visible content of an action."
+    skip_when: "The control has a localized action label or a native text label."
+    official_citation: wcag22-sc-4-1-2
+    native_fix: "Supply a localized action name using aria-label=\"Send\"."
+    threshold: "0 violations"
+    golden_snippet: "aria-label=\"Send\""
+    legacy_aliases: []
+
+  - id: web.input.ime-composition
+    tier: static
+    severity: error
+    confidence: measured
+    since: "2023"
+    engine_id: STA-001
+    title: "Preserve marked text"
+    description: "Leave candidate selection and deletion to the input method while composition is active."
+    applies_when: "An editor key handler intercepts a commit or editing key."
+    skip_when: "The native editor owns the event or the handler checks composition before dispatch."
+    official_citation: mdn-ime
+    native_fix: "Check event.isComposing before handling the shortcut and defer the action during composition."
+    threshold: "0 violations"
+    golden_snippet: "event.isComposing"
+    legacy_aliases: []
+
+  - id: web.status.placeholder
+    tier: static
+    severity: error
+    confidence: measured
+    since: "2023"
+    engine_id: OPT-003
+    title: "Meaningful empty states"
+    description: "Use a contextual empty state or the real item name in a shipped view."
+    applies_when: "A visible identity or message contains known filler copy."
+    skip_when: "The source is a test fixture or the text is a supported input prompt."
+    official_citation: mdn-html-semantics
+    native_fix: "Name the missing content and tell the user how to add or retrieve it."
+    threshold: "0 violations"
+    golden_snippet: "No saved items"
+    legacy_aliases: []
+
+  - id: layout.safe-area
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "2023"
+    title: "Reachable controls near system edges"
+    description: "Keep the effective action region inside the declared safe area and clear of known obstructions."
+    applies_when: "A measured action has a safe-area rectangle or explicit occlusion geometry."
+    skip_when: "The action is disabled or inline, or its declared layout permits extending beyond the safe area."
+    official_citation: mdn-safe
+    native_fix: "Pad fixed actions with env(safe-area-inset-bottom) and respect the visual viewport."
+    threshold: "intrusion <= 0.5 CSS px"
+    golden_snippet: "{safeAreaInsets: {top: 20, right: 0, bottom: 0, left: 0}}"
+    legacy_aliases: []
+
+  - id: layout.sibling-overlap
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "2023"
+    title: "Distinct controls in each row"
+    description: "Keep the bounds of neighboring controls from obscuring each other."
+    applies_when: "Visible actions have the same parent and explicit row group."
+    skip_when: "An intentional overlap is declared or there is no measured sibling pair."
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Wrap actions or move secondary commands into a menu."
+    threshold: "no intersection wider and taller than 0.5 CSS px"
+    golden_snippet: "{rowGroup: commands, bounds: {x: 0, y: 4, width: 48, height: 48}}"
+    legacy_aliases: []
+
+  - id: web.rubric.landmarks
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "2023"
+    title: "Page hierarchy and browser conventions"
+    description: "Can readers identify the main task and distinguish page navigation from browser controls?"
+    applies_when: "The page shell, main content and navigation are visible."
+    skip_when: "The capture only shows a transient menu or detached region."
+    official_citation: mdn-html-semantics
+    native_fix: "Cite the competing regions and group page actions in named landmarks. Keep the primary heading visible."
+    legacy_aliases: []
+
+  - id: web.rubric.focus-return
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "2023"
+    title: "Modal focus and dismissal"
+    description: "Is the active dialog clearly distinct from its background and can the user find the close action?"
+    applies_when: "A modal surface is open or the evidence shows its dismissal."
+    skip_when: "No modal surface is present."
+    official_citation: aria-dialog
+    native_fix: "Cite the dialog bounds, preserve the visible keyboard focus ring and return focus to the invoker when closing."
     legacy_aliases: []

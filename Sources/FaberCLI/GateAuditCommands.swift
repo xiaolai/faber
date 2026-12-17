@@ -53,7 +53,7 @@ enum GateAuditCommands {
             receipt = try bridge.run(targetURL: targetURL, options: options)
         }
 
-        let exitCode: Int32 = receipt.passed ? 0 : 1
+        let exitCode: Int32 = receipt.verdict == .skipped ? 3 : (receipt.passed ? 0 : 1)
 
         if json {
             return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: exitCode)
@@ -72,7 +72,7 @@ enum GateAuditCommands {
         if receipt.passed {
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
         }
-        return CLIOutput(stdout: "", stderr: lines.joined(separator: "\n") + "\n", exitCode: 1)
+        return CLIOutput(stdout: "", stderr: lines.joined(separator: "\n") + "\n", exitCode: exitCode)
     }
 
     /// Detects a multi-platform spike workspace root (`<root>/<platform>/faber.lock.json`)
@@ -109,6 +109,7 @@ enum GateAuditCommands {
         var allFindings: [GateFinding] = []
         var verifiedFiles: [String: VerifiedFileRecord] = [:]
         var allPassed = true
+        var anySkipped = false
         var anyTier0Fail = false
         var anyTier1Fail = false
         var anyTier2Fail = false
@@ -128,6 +129,7 @@ enum GateAuditCommands {
             rulesTotal = max(rulesTotal, sub.rulesTotal)
             allFindings.append(contentsOf: sub.findings)
             if !sub.passed { allPassed = false }
+            if sub.verdict == .skipped { anySkipped = true }
             if !sub.provenance.lockfileFound { allLockfilesFound = false }
             if !sub.provenance.uiIRFound { allUIIRFound = false }
             for (relPath, rec) in sub.provenance.verifiedFiles {
@@ -161,7 +163,7 @@ enum GateAuditCommands {
             : nil
 
         return GateReceipt(
-            verdict: allPassed ? .pass : .fail,
+            verdict: anySkipped ? .skipped : (allPassed ? .pass : .fail),
             strict: options.strict,
             target: rootURL.path,
             filesScanned: totalFiles,

@@ -200,6 +200,17 @@ struct WebObservationTests {
         #expect(await f.page.actions.count == 1)
     }
 
+    @Test("Normalized observations preserve explicit font evidence and absent Web measurements")
+    func optionalEvidence() throws {
+        let root = RawAccessibilityNode(role: "window", name: "", x: 0, y: 0, width: 160, height: 100,
+                                        interactive: false, enabled: true, fontCJKVerified: false)
+        let encoded = try JSONEncoder().encode(AXNormalizer.normalize([root]))
+        let node = try #require(try JSONDecoder().decode([InspectNode].self, from: encoded).first)
+        #expect(node.fontCJKVerified == false)
+        #expect(node.overflowX == nil && node.overflowY == nil)
+        #expect(node.isInline == nil && node.decorative == nil && node.rowGroup == nil)
+    }
+
     #if !FABER_APP_STORE
     @Test("Playwright helper dispatches through a recording page and caps its pending console")
     func bridgeOperations() throws {
@@ -272,6 +283,123 @@ struct WebObservationTests {
           process.stdout.write(JSON.stringify(readDOM()));
         })().catch(e => {console.error(e); process.exitCode = 1;});
         """#
+        let page = try runPageScript(node, script)
+        let nodes = try AXNormalizer.normalize(page.nodes)
+        #expect(nodes.map(\.nativeId) == ["main", "inside", "outside"])
+        #expect(nodes.map(\.parentRef) == [nil, "@e1", nil])
+        #expect(try AXNormalizer.normalize(page.nodes, depth: 1).map(\.nativeId) == ["main", "outside"])
+        #expect(throws: WebTransportFault.self) { try PlaywrightBridge.decode(["nodes": [["role": "button"]]]) }
+    }
+
+    @Test("Mock DOM preserves measured styles, explicit rows, labels and capture stability")
+    func measuredDOM() throws {
+        guard let node = PlaywrightBridge.resolveNodeExecutable() else { return }
+        let script = PlaywrightBridge.pageOperations + #"""
+        const assert = require('node:assert/strict');
+        (async () => {
+          const element = (tagName, id, attrs = {}, style = {}) => ({
+            tagName, id, style, childNodes: [], innerText: '',
+            getAttribute: key => attrs[key] ?? null,
+            matches: s => s.startsWith('button,') ? ['BUTTON','INPUT','A'].includes(tagName)
+              : s.startsWith('div,') && tagName === 'DIV',
+            closest: () => null, querySelector: () => null,
+            getBoundingClientRect: () => ({x: 0, y: 0, width: 32, height: 32})
+          });
+          const scroll = element('DIV', '', {}, {overflowX:'auto', overflowY:'scroll'});
+          const save = element('BUTTON', 'save', {'data-faber-row-group':' actions ', 'data-row-group':'ignored',
+            'aria-labelledby':'verb missing object', 'aria-label':'fallback'});
+          save.parentElement = scroll;
+          const input = element('INPUT', 'field', {'data-row-group':'actions'}, {lineHeight:'24px'});
+          input.labels = [{textContent:' Search '}];
+          const decorative = element('IMG', 'ornament', {alt:''});
+          const named = element('IMG', 'photo', {alt:'Lake'});
+          const missing = element('IMG', 'unlabelled');
+          const link = element('A', 'inline', {}, {display:'inline'});
+          link.innerText = 'Terms';
+          link.closest = s => s.startsWith('p,') ? {innerText:'Read the Terms'} : null;
+          const nav = element('A', 'nav', {}, {display:'inline', backgroundColor:'rgb(10, 20, 30)'});
+          nav.innerText = 'Home';
+          const gradient = element('BUTTON', 'gradient', {'aria-label':'More'},
+            {backgroundColor:'rgb(255, 255, 255)', backgroundImage:'linear-gradient(black, white)'});
+          const all = [scroll, save, input, decorative, named, missing, link, nav, gradient];
+          global.document = {
+            querySelectorAll: () => all,
+            getElementById: id => ({verb:{textContent:'Save'}, object:{textContent:'file'}})[id]
+          };
+          global.getComputedStyle = el => ({color:'rgb(1, 2, 3)', backgroundColor:'rgba(0, 0, 0, 0)',
+            fontSize:'16px', lineHeight:'normal', ...el.style});
+          global.location = {href:'https://fixture.test/'};
+          global.window = {devicePixelRatio:2};
+          global.requestAnimationFrame = callback => callback();
+          const page = {evaluate: fn => fn()};
+          const moved = await sampleDOM(page, () => { nav.innerText = 'Changed'; return ''; });
+          assert.equal(moved.quietFrames, 0);
+          assert.equal(moved.nodes.at(-2).name, 'Changed');
+          const stable = await sampleDOM(page, () => '');
+          process.stdout.write(JSON.stringify(stable));
+        })().catch(e => {console.error(e); process.exitCode = 1;});
+        """#
+        let page = try runPageScript(node, script)
+        #expect(page.quietFrames == 2)
+        let data = try JSONEncoder().encode(AXNormalizer.normalize(page.nodes))
+        let nodes = try JSONDecoder().decode([InspectNode].self, from: data)
+        try #require(nodes.count == 9)
+        #expect(nodes[0].overflowX == "auto" && nodes[0].overflowY == "scroll")
+        #expect(nodes[1].parentRef == nodes[0].ref)
+        #expect(nodes[1].name == "Save file" && nodes[2].name == "Search")
+        #expect(nodes[1].rowGroup == "actions" && nodes[2].rowGroup == "actions")
+        #expect(nodes[1].bgColor == nil && nodes[1].lineHeightPt == nil)
+        #expect(nodes[2].fontSizePt == 12 && nodes[2].lineHeightPt == 18)
+        #expect(nodes[3].decorative == true && nodes[4].decorative == false)
+        #expect(nodes[4].name == "Lake" && nodes[5].decorative == false && nodes[5].name.isEmpty)
+        #expect(nodes[6].isInline == true && nodes[7].isInline == false)
+        #expect(nodes[7].bgColor == "rgb(10, 20, 30)" && nodes[8].bgColor == nil)
+    }
+
+    @Test("Only a scrollable document grants vertical overflow to its contents and excludes fixed overlays")
+    func documentScrollEvidence() throws {
+        guard let node = PlaywrightBridge.resolveNodeExecutable() else { return }
+        let script = PlaywrightBridge.pageOperations + #"""
+        const assert = require('node:assert/strict');
+        const element = (tagName, id, parentElement, y, height, style = {}) => ({
+          tagName, id, parentElement, style, childNodes: [], innerText: '',
+          getAttribute: () => null, closest: () => null,
+          matches: s => s.startsWith('div,') && tagName === 'DIV',
+          getBoundingClientRect: () => ({x:0, y, width:360, height})
+        });
+        const root = element('HTML', 'html', null, -300, 1400);
+        Object.assign(root, {clientWidth:360, clientHeight:700, scrollWidth:365, scrollHeight:1400});
+        const body = element('BODY', '', root, -300, 1400);
+        const main = element('MAIN', 'main', body, -300, 1400);
+        const hidden = element('DIV', '', main, 900, 40, {overflowY:'hidden'});
+        const clipped = element('P', 'cut', hidden, 920, 40);
+        const fixed = element('DIV', '', main, 680, 40, {position:'fixed'});
+        const content = element('P', 'overlay', fixed, 680, 40);
+        global.document = {scrollingElement:root, documentElement:root, body,
+          querySelectorAll: () => [root, main, hidden, clipped, fixed, content]};
+        global.getComputedStyle = el => ({overflowX:'visible', overflowY:'visible', ...el.style});
+        global.location = {href:'https://fixture.test/'};
+        global.window = {devicePixelRatio:1};
+        body.style.overflowY = 'hidden';
+        assert.equal(readDOM().nodes[0].role, 'html');
+        body.style.overflowY = 'visible';
+        root.scrollHeight = 700;
+        assert.equal(readDOM().nodes[0].role, 'html');
+        root.scrollHeight = 1400;
+        process.stdout.write(JSON.stringify(readDOM()));
+        """#
+        let page = try runPageScript(node, script)
+        let nodes = try AXNormalizer.normalize(page.nodes)
+        try #require(nodes.count == 6)
+        #expect(nodes[0].role == "document" && nodes[0].overflowY == "auto" && nodes[0].overflowX == nil)
+        #expect(nodes[0].scrollHeight == 1400 && nodes[0].clientHeight == 700)
+        #expect(nodes[0].scrollWidth == 365 && nodes[0].clientWidth == 360)
+        #expect(nodes[1].parentRef == nodes[0].ref && nodes[1].bounds.y == -300)
+        #expect(nodes[2].overflowY == "hidden" && nodes[3].parentRef == nodes[2].ref)
+        #expect(nodes[4].parentRef == nil && nodes[5].parentRef == nodes[4].ref)
+    }
+
+    private func runPageScript(_ node: String, _ script: String) throws -> WebPageSnapshot {
         let runner = Process()
         runner.executableURL = URL(fileURLWithPath: node)
         runner.arguments = ["-e", script]
@@ -282,12 +410,7 @@ struct WebObservationTests {
         runner.waitUntilExit()
         try #require(runner.terminationStatus == 0)
         let payload = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let page = try PlaywrightBridge.decode(payload)
-        let nodes = try AXNormalizer.normalize(page.nodes)
-        #expect(nodes.map(\.nativeId) == ["main", "inside", "outside"])
-        #expect(nodes.map(\.parentRef) == [nil, "@e1", nil])
-        #expect(try AXNormalizer.normalize(page.nodes, depth: 1).map(\.nativeId) == ["main", "outside"])
-        #expect(throws: WebTransportFault.self) { try PlaywrightBridge.decode(["nodes": [["role": "button"]]]) }
+        return try PlaywrightBridge.decode(payload)
     }
     #endif
 }

@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "harmony",
+  "citations": {
+    "apca-w3": {
+      "id": "apca-w3",
+      "title": "APCA perceptual contrast",
+      "source": "APCA project",
+      "url": "https://git.apcacontrast.com/",
+      "summary": "Faber supplements WCAG ratios with absolute Lc floors of 60 for body text and 45 for large text and controls. These are Faber thresholds."
+    },
+    "harmony-access": {
+      "id": "harmony-access",
+      "title": "Accessibility attributes",
+      "url": "https://developer.huawei.com/consumer/en/doc/harmonyos-guides/arkts-universal-attributes-accessibility/",
+      "summary": "Provide accessible text and group related elements to expose a useful description to assistive technology.",
+      "source": "Huawei Developer"
+    },
+    "harmony-grid": {
+      "id": "harmony-grid",
+      "title": "Grid layout",
+      "url": "https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/arkts-layout-development-grid-layout/",
+      "summary": "Choose GridCol spans and gutters according to the GridRow breakpoint in the current window.",
+      "source": "Huawei Developer"
+    },
+    "harmony-ime": {
+      "id": "harmony-ime",
+      "title": "TextInput",
+      "url": "https://developer.huawei.com/consumer/en/doc/doccenter-references/api/ts-basic-components-textinput/",
+      "summary": "Respect the editing state and preview text while an input method is composing a value.",
+      "source": "Huawei Developer"
+    },
+    "harmony-nav": {
+      "id": "harmony-nav",
+      "title": "Navigation",
+      "url": "https://developer.huawei.com/consumer/en/doc/harmonyos-references/ts-basic-components-navigation/",
+      "summary": "Navigation manages a hierarchy of destinations and can adapt its layout between stack and split modes.",
+      "source": "Huawei Developer"
+    },
+    "harmony-target": {
+      "id": "harmony-target",
+      "title": "Touch target",
+      "url": "https://developer.huawei.com/consumer/en/doc/harmonyos-references/ts-universal-attributes-touch-target/",
+      "summary": "A response region can extend the tappable area beyond the visual component. Faber sets a 48 vp working floor.",
+      "source": "Huawei Developer"
+    },
+    "harmony-theme": {
+      "id": "harmony-theme",
+      "title": "Dark and light mode adaptation",
+      "url": "https://developer.huawei.com/consumer/en/doc/harmonyos-guides-V5/arkts-light-dark-color-adaptation-V5/",
+      "summary": "Use resources that adapt to the current color mode and provide corresponding light and dark values.",
+      "source": "Huawei Developer"
+    },
+    "w3c-cjk-typography": {
+      "id": "w3c-cjk-typography",
+      "title": "Requirements for Chinese Text Layout (CLREQ)",
+      "source": "W3C Internationalization",
+      "url": "https://www.w3.org/TR/clreq/",
+      "summary": "Chinese layout needs sufficient space for glyphs and line composition. Faber checks for clipping and sets a line-height to font-size floor of 1.35."
+    },
+    "wcag22-sc-1-4-11": {
+      "id": "wcag22-sc-1-4-11",
+      "title": "WCAG 2.2 SC 1.4.11 Non-text Contrast",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#non-text-contrast",
+      "summary": "User interface components and graphical objects require >= 3.0:1 contrast against adjacent colors."
+    },
+    "wcag22-sc-1-4-3": {
+      "id": "wcag22-sc-1-4-3",
+      "title": "WCAG 2.2 SC 1.4.3 Contrast (Minimum)",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#contrast-minimum",
+      "summary": "Normal text requires >= 4.5:1 contrast ratio; large text (>= 18pt or 14pt bold) requires >= 3.0:1."
+    }
+  }
+}

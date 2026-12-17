@@ -51,6 +51,9 @@ struct HIGAuditCommand: Equatable, Sendable {
     var targetId: String? = nil
     var manifestPath: String? = nil
     var geometryJSON: String? = nil
+    var bundlePath: String? = nil
+    var imagePath: String? = nil
+    var includeInferred = false
     var platform: String
     var staticAudit: Bool
     var liveAudit: Bool
@@ -547,8 +550,11 @@ enum OrthogonalCommands {
     }
 
     static func higAudit(_ command: HIGAuditCommand) throws -> CLIOutput {
-        if ControlRouter.mode() == "daemon" {
-            var resolvedStaticDir = command.targetPath
+        // Explicit evidence files belong to the caller, never substitute a daemon's latest frame.
+        let suppliedEvidence = command.geometryJSON != nil || command.bundlePath != nil || command.imagePath != nil
+        if ControlRouter.mode() == "daemon" && !suppliedEvidence {
+            var resolvedStaticDir = command.targetPath.map { URL(fileURLWithPath: $0).path }
+                ?? command.manifestPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
             if command.staticAudit && resolvedStaticDir == nil {
                 if let explicitManifest = resolvedManifestPathIfPresent(explicit: command.manifestPath) {
                     resolvedStaticDir = URL(fileURLWithPath: explicitManifest).deletingLastPathComponent().path
@@ -561,20 +567,21 @@ enum OrthogonalCommands {
                 "static": command.staticAudit,
                 "live": command.liveAudit,
                 "rubric": command.rubric,
+                "includeInferred": command.includeInferred,
                 "strict": command.strict,
                 "changedOnly": command.changedOnly,
             ]
             if let resolvedStaticDir { params["targetPath"] = resolvedStaticDir }
-            if let baseline = command.baseline { params["baseline"] = baseline }
-            if command.liveAudit {
+            if let baseline = command.baseline { params["baseline"] = URL(fileURLWithPath: baseline).path }
+            if command.liveAudit || (command.rubric && command.targetId != nil) {
                 let targetHint = command.targetId ?? command.platform
                 if let resolved = try? resolveDaemonSession(targetOrSession: targetHint) {
                     params["session"] = resolved.session
                 } else {
                     let all = try listDaemonSessions()
-                    if let matching = all.last(where: { $0.platform == command.platform }) ?? all.last {
+                    if command.targetId == nil, let matching = all.last(where: { $0.platform == command.platform }) {
                         params["session"] = matching.session
-                    } else if let targetId = command.targetId {
+                    } else if let targetId = command.targetId, command.liveAudit {
                         throw CLIError.infra("No active daemon session found for target '\(targetId)'.")
                     }
                 }
@@ -583,27 +590,33 @@ enum OrthogonalCommands {
         }
 
         var localInspectURL = command.geometryJSON.map { URL(fileURLWithPath: $0) }
-        var localImageURL: URL?
+        var localImageURL = command.imagePath.map { URL(fileURLWithPath: $0) }
         var tempInspectURL: URL?
         defer { if let tempInspectURL { try? FileManager.default.removeItem(at: tempInspectURL) } }
 
-        if command.liveAudit, localInspectURL == nil, let targetId = command.targetId {
-            let plane = try SharedWebControl.plane()
-            let obs = try SyncBridge.wait {
-                try await plane.inspect(targetId: targetId, som: false, depth: nil, logs: nil, timeoutMs: 5_000)
+        if command.liveAudit || command.rubric, !suppliedEvidence, let targetId = command.targetId {
+            do {
+                let plane = try SharedWebControl.plane()
+                let obs = try SyncBridge.wait {
+                    try await plane.inspect(targetId: targetId, som: false, depth: nil, logs: nil, timeoutMs: 5_000)
+                }
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-live-audit-\(UUID().uuidString).json")
+                try JSONEncoder().encode(obs).write(to: tmp)
+                tempInspectURL = tmp
+                localInspectURL = tmp
+                localImageURL = URL(fileURLWithPath: obs.frame.clean.image)
+            } catch {
+                // An optional rubric can still return its checklist without a capture.
+                if command.liveAudit { throw error }
             }
-            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-live-audit-\(UUID().uuidString).json")
-            try JSONEncoder().encode(obs).write(to: tmp)
-            tempInspectURL = tmp
-            localInspectURL = tmp
-            localImageURL = URL(fileURLWithPath: obs.frame.clean.image)
         }
 
         let resolvedTargetPath: URL? = if let path = command.targetPath {
             URL(fileURLWithPath: path)
+        } else if let manifest = command.manifestPath {
+            URL(fileURLWithPath: manifest).deletingLastPathComponent()
         } else if command.staticAudit {
-            command.manifestPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
-                ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         } else {
             nil
         }
@@ -612,17 +625,32 @@ enum OrthogonalCommands {
         let receipt = try bridge.run(options: UnifiedAuditOptions(
             targetPath: resolvedTargetPath,
             inspectJSONURL: localInspectURL,
+            bundleDirectory: command.bundlePath.map { URL(fileURLWithPath: $0) },
             imageURL: localImageURL,
             platform: specPlatform(command.platform),
             staticAudit: command.staticAudit,
             liveAudit: command.liveAudit,
             rubricAudit: command.rubric,
             strict: command.strict,
+            includeInferred: command.includeInferred,
             changedOnly: command.changedOnly,
             baselineURL: command.baseline.map { URL(fileURLWithPath: $0) }
         ))
         let exit = Int32(receipt.exitCode)
-        return emit(receipt, exit: exit == 0 ? 0 : (exit == 3 ? 3 : 1), json: command.json, plain: "\(receipt.verdict.rawValue) exit \(receipt.exitCode)")
+        var lines = ["\(receipt.verdict.rawValue) exit \(receipt.exitCode)"]
+        if let reason = receipt.reason { lines.append(reason) }
+        if command.rubric {
+            lines += receipt.findings.map { "\($0.ruleId) (\($0.confidence)) \($0.message)" }
+            if case .object(let shelf) = receipt.rubric, case .string(let reason) = shelf["reason"] {
+                lines.append(reason)
+                if case .array(let criteria) = shelf["criteria"] {
+                    for case .object(let item) in criteria {
+                        if case .string(let prompt) = item["prompt"] { lines.append(prompt) }
+                    }
+                }
+            }
+        }
+        return emit(receipt, exit: exit, json: command.json, plain: lines.joined(separator: "\n"))
     }
 
     static func hig(_ verb: HIGVerb) throws -> CLIOutput {
@@ -1096,6 +1124,9 @@ extension CLIParser {
         var targetId: String?
         var manifestPath: String?
         var geometryJSON: String?
+        var bundlePath: String?
+        var imagePath: String?
+        var includeInferred = false
         var platform = "web"
         var staticAudit = false
         var liveAudit = false
@@ -1110,6 +1141,7 @@ extension CLIParser {
             if arg == "--json" { json = true; i += 1; continue }
             if arg == "--static" { staticAudit = true; i += 1; continue }
             if arg == "--live" { liveAudit = true; i += 1; continue }
+            if arg == "--include-inferred" { includeInferred = true; i += 1; continue }
             if arg == "--rubric" { rubric = true; i += 1; continue }
             if arg == "--strict" { strict = true; i += 1; continue }
             if arg == "--changed-only" { changedOnly = true; i += 1; continue }
@@ -1120,6 +1152,8 @@ extension CLIParser {
                 case "--baseline": baseline = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--path": targetPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--bundle": bundlePath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--image": imagePath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--geometry-json", "--inspect-json": geometryJSON = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--target":
                     let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
@@ -1137,12 +1171,23 @@ extension CLIParser {
                 throw CLIError.usage("Unexpected argument '\(arg)' for orthogonal 'audit'.")
             }
         }
-        if !staticAudit && !liveAudit && !rubric { staticAudit = true }
+        platform = platform == "harmonyos" ? "harmony" : platform
+        _ = try faberPlatform(platform)
+        if bundlePath != nil && (geometryJSON != nil || imagePath != nil) {
+            throw CLIError.usage("Use either --bundle or a single observation with --inspect-json and --image.")
+        }
+        if !staticAudit && !liveAudit && !rubric {
+            liveAudit = geometryJSON != nil || bundlePath != nil
+            staticAudit = !liveAudit
+        }
         return .higAudit(HIGAuditCommand(
             targetPath: targetPath,
             targetId: targetId,
             manifestPath: manifestPath,
             geometryJSON: geometryJSON,
+            bundlePath: bundlePath,
+            imagePath: imagePath,
+            includeInferred: includeInferred,
             platform: platform,
             staticAudit: staticAudit,
             liveAudit: liveAudit,
@@ -1175,6 +1220,8 @@ extension CLIParser {
                 i += 1
             }
         }
+        if platform == "harmonyos" { platform = "harmony" }
+        if let platform { _ = try faberPlatform(platform) }
         switch verb {
         case "list": return .hig(.list(platform: platform, json: json))
         case "rule":

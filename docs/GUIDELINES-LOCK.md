@@ -41,9 +41,25 @@ Project evaluation exits with code 3 when an era, pin, rule pack, or release obj
 
 ## Release inputs
 
-[The v2 aggregate](../guidelines/pins.lock.json) binds the exact bytes of the seven stack pins, [icon and UI records](../guidelines/registry.json), and every available rule pack. The wire key `harmony` maps to the existing `stacks/harmonyos` directory. The Web rule pack is present. Other platforms show `PARTIAL` until curated packs ship. Null image, toolchain, corpus, and verification digests explicitly indicate missing evidence.
+[The v2 aggregate](../guidelines/pins.lock.json) binds the exact bytes of the seven stack pins, [icon and UI records](../guidelines/registry.json), all seven rule packs and the [labeled source corpus](../conformance/testdata/wave4/README.md). The wire key `harmony` maps to the existing `stacks/harmonyos` directory. A null image, toolchain or verification digest means that evidence has yet to be recorded. Registry presence alone cannot certify a running target.
 
 SwiftPM embeds the original files through relative links in `Sources/FaberSpecRegistry/Bundled`. Both the CLI and sandboxed app can read them without a source checkout, subprocess, or network access. Changes to tracked inputs require a matching [v2 lock](../schemas/guidelines-lock.v2.schema.json). The registry tests verify parity between bundled data and the checkout and reject digest drift.
+
+## Inspect an audit
+
+Use `macos`, `ios`, `windows`, `android`, `harmony`, `linux` or `web`. Each [platform directory](../guidelines) contains executable rules, nine native patterns, citations and a short digest. The [crosswalk](../guidelines/crosswalk.yaml) links the same task across platforms.
+
+```sh
+faber hig crosswalk navigation-shell --json
+faber audit . --platform linux --static --strict --json
+faber audit --platform linux --live --inspect-json observation.json --image clean.png --json
+faber audit --platform linux --live --bundle evidence --baseline faber-baseline.json --json
+faber audit --platform linux --rubric --bundle evidence --strict --json
+```
+
+Use an inspect tree and its matching clean frame or a bundle with a capture manifest. The grader checks declared rows, hit geometry, clipping, contrast and platform-specific constraints. It reports unmeasurable color pairs separately. A missing referenced frame, an unsettled observation or a failed guest font probe can produce an infrastructure skip with exit 3. Use a prior JSON receipt as the baseline. A changed measurement or an additional affected screen cannot spend the same allowance twice.
+
+A rubric-only audit returns review prompts with quoted regions from at most 12 usable screens. With no usable input it explains the missing evidence and provides the applicable criteria. A missing project pin prevents loading those criteria. Rubric-only review exits 0 even under `--strict`. Add `--static` or `--live` to request a measured verdict as well. Only measured errors and, in strict mode, measured warnings can exit 1. Inferred findings require `--include-inferred` and never block.
 
 ## Read-only drift checks
 

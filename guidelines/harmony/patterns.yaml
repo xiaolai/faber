@@ -1,0 +1,132 @@
+schema_version: "1.0"
+platform: harmony
+patterns:
+  - id: navigation-shell
+    title: "Adaptive ArkUI navigation"
+    summary: "Keep destinations in one NavPathStack. Let Navigation switch between stack and split modes as a phone unfolds or the active window changes."
+    recommended_elements:
+      - "Navigation with NavigationMode.Auto"
+      - "NavPathStack, NavDestination and routerMap"
+    anti_patterns:
+      - "A fixed two-pane shell on the cover display"
+      - "Using a hard-coded device name to choose the navigation mode"
+    rule_ids:
+      - harmony.layout.clip
+      - harmony.layout.safe-area
+      - harmony.rubric.posture
+
+  - id: toolbar-and-command-bar
+    title: "Title bar commands and symbols"
+    summary: "Place frequent actions in the destination title bar and keep secondary actions in its menu. Use system symbols that follow text color and scale."
+    recommended_elements:
+      - "NavDestination.title and menus"
+      - "SymbolGlyph with a system symbol resource"
+    anti_patterns:
+      - "A second toolbar duplicating the title actions"
+      - "An unlabelled glyph standing in for a command"
+    rule_ids:
+      - harmony.layout.row-alignment
+      - harmony.a11y.name
+      - harmony.rubric.navigation
+
+  - id: inspector-and-detail-pane
+    title: "Adaptive details and grouped settings"
+    summary: "Let the selected destination occupy the available detail area. Group preferences by purpose and keep switches next to their labels when the width changes."
+    recommended_elements:
+      - "Navigation and SideBarContainer"
+      - "ListItemGroup with Toggle and Text"
+    anti_patterns:
+      - "A floating inspector blocking compact navigation"
+      - "A two-column setting split across the hinge"
+    rule_ids:
+      - harmony.layout.clip
+      - harmony.layout.tokens
+      - harmony.rubric.posture
+
+  - id: modal-sheet-and-popover
+    title: "Attached sheets and confirmation dialogs"
+    summary: "Use a bound sheet for a task that retains context. Keep cancellation accessible and ensure the keyboard leaves the primary action reachable."
+    recommended_elements:
+      - "bindSheet with SheetOptions"
+      - "AlertDialog and bindPopup"
+    anti_patterns:
+      - "A full-screen overlay for a short option list"
+      - "A fixed bottom action under the soft keyboard"
+    rule_ids:
+      - harmony.layout.safe-area
+      - harmony.layout.clip
+      - harmony.rubric.navigation
+
+  - id: action-buttons-and-hit-targets
+    title: "Named actions and response regions"
+    summary: "Keep the response region at least 48 by 48 vp under the Faber profile. Expose an action label once even when the button contains several decorative children."
+    recommended_elements:
+      - "Button with accessibilityText"
+      - "responseRegion and accessibilityGroup"
+    anti_patterns:
+      - "A tiny SymbolGlyph as the entire response region"
+      - "Two response regions competing for the same tap"
+    rule_ids:
+      - harmony.target.hit-area
+      - harmony.a11y.name
+      - harmony.layout.sibling-overlap
+
+  - id: forms-and-text-input
+    title: "Keyboard avoidance and composition"
+    summary: "Set keyboard avoidance through the UI context and preserve the composing range in TextInput. Let the editor finish a candidate before an Enter shortcut submits."
+    recommended_elements:
+      - "TextInput and TextArea"
+      - "UIContext.setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)"
+    anti_patterns:
+      - "Calling setKeyboardAvoidMode on a Window"
+      - "Sending preview text from onKeyEvent"
+    rule_ids:
+      - harmony.input.ime-composition
+      - harmony.layout.safe-area
+      - harmony.a11y.name
+
+  - id: lists-tables-and-collections
+    title: "Responsive grids and long lists"
+    summary: "Choose column spans from the current GridRow breakpoint and use stable keys for lazy items. Preserve the scroll anchor when the layout changes."
+    recommended_elements:
+      - "GridRow and GridCol"
+      - "List with LazyForEach and ListItem"
+    anti_patterns:
+      - "Hard-coded pixel columns overflowing a compact window"
+      - "A Divider between every native list row"
+    rule_ids:
+      - harmony.layout.tokens
+      - harmony.layout.semantic-separator
+      - harmony.layout.clip
+
+  - id: typography-contrast-and-cjk
+    title: "Resource-driven color and type"
+    summary: "Use system colors and scalable fp text. Check dark mode, large text and mixed Han and Latin lines at each column width."
+    recommended_elements:
+      - "Text with fontColor($r('sys.color.font_primary'))"
+      - "Resource-backed fontSize and lineHeight"
+    anti_patterns:
+      - "Color literals carried over from the light palette"
+      - "A clipped final line in an enlarged label"
+    rule_ids:
+      - harmony.color.semantic
+      - harmony.contrast.text
+      - harmony.contrast.ui
+      - harmony.layout.cjk-leading
+      - harmony.layout.cjk-truncation
+      - harmony.contrast.apca-text
+      - harmony.contrast.apca-ui
+
+  - id: feedback-empty-and-motion
+    title: "Progress and layered app identity"
+    summary: "Keep a loading message near the region it describes. Offer a retry action on failure and check the launcher mark with separate background and foreground layers."
+    recommended_elements:
+      - "LoadingProgress, Progress and a status Text"
+      - "Layered image resources and a retry Button"
+    anti_patterns:
+      - "A permanently spinning placeholder"
+      - "An imitation material button used as a launcher tile"
+    rule_ids:
+      - harmony.status.placeholder
+      - harmony.contrast.ui
+      - harmony.rubric.navigation

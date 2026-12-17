@@ -8,26 +8,27 @@ recording `"parser_backend": "tree-sitter" | "fallback"` in output metadata.
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from ..rules import Finding, make_finding
 from .common import (
     CallExpr,
+    HEX_COLOR_RE,
     extract_balanced_calls,
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
     has_token_arithmetic,
+    is_generated_token_file,
     is_test_file,
     line_at_offset,
     split_top_level_args,
-    strip_c_comments,
     strip_rust_cfg_test_blocks,
     try_fold_numeric_expr,
 )
 from .ts_backend import (
-    extract_calls_from_tree,
     get_backend_name,
     iter_nodes,
     node_lines,
@@ -60,6 +61,28 @@ RUST_LAYOUT_CALLEES: Set[str] = {
 def get_parser_backend() -> str:
     """Return 'tree-sitter' when tree_sitter_rust is available, else 'fallback'."""
     return get_backend_name("rust")
+
+
+def _layout_calls(code: str, root: Any, source: bytes) -> List[CallExpr]:
+    """Read the method field of each node, including nested builder calls."""
+    if root is None or not hasattr(root, "child_by_field_name") or root.has_error:
+        return extract_balanced_calls(code, RUST_LAYOUT_CALLEES)
+    calls: List[CallExpr] = []
+    for node in iter_nodes(root):
+        if node.type != "call_expression":
+            continue
+        function = node.child_by_field_name("function")
+        args = node.child_by_field_name("arguments")
+        if function is None or args is None or function.type != "field_expression":
+            continue
+        field = function.child_by_field_name("field")
+        if field is None:
+            continue
+        name = "." + node_text(field, source)
+        if name in RUST_LAYOUT_CALLEES:
+            text = node_text(args, source)
+            calls.append(CallExpr(name, text[1:-1], node_lines(field)[0], node_lines(args)[1], name + text))
+    return sorted(calls, key=lambda call: call.start_line)
 
 
 def _extract_rust_constants(
@@ -150,6 +173,377 @@ def _check_laundering_modules(
                 )
 
 
+_CHROME_COLORS = {"#FF5F56", "#FFBD2E", "#27C93F"}
+_WARNINGS = {"TOK-003", "linux.list.no-tree-view", "linux.style.no-prefer-dark", "linux.css.button-min-height"}
+_EXCEPTION_TAGS = {
+    "TOK-003": ("semantic-separator", "linux.layout.semantic-separator"),
+    "linux.adw.window": ("raw-gtk-window",),
+    "linux.shell.no-root-webview": ("sidecar-webview",),
+}
+# Match raw strings before ordinary quoted literals. CSS and user-facing
+# examples can contain semicolons, braces and convincing Rust expressions.
+_STRING = re.compile(r'\b(?:b|c)?r(?P<hashes>#{0,255})"(?P<raw>.*?)"(?P=hashes)|"(?P<text>(?:\\.|[^"\\])*)"', re.S)
+_CSS_BLOCK = re.compile(r"(?:^|(?<=[{}]))(?P<selector>[^{}]+)\{(?P<body>[^{}]*)\}")
+_FIXED_COLOR = re.compile(HEX_COLOR_RE.pattern + r"|\b(?:rgba?|hsla?)\(\s*[\d.]+[^)]*\)", re.I)
+
+
+_LEXEME = re.compile(_STRING.pattern + r"|//[^\n]*|/\*|'(?:\\.|[^'\\])'", re.S)
+_BLOCK_DELIMITER = re.compile(r"/\*|\*/")
+
+
+def _strip_comments(source: str) -> str:
+    """Handle nested block comments and raw strings without treating lifetimes as quotes."""
+    parts: List[str] = []
+    offset = 0
+    while token := _LEXEME.search(source, offset):
+        parts.append(source[offset : token.start()])
+        offset = token.end()
+        if token[0] == "/*":
+            depth = 1
+            for marker in _BLOCK_DELIMITER.finditer(source, offset):
+                depth += 1 if marker[0] == "/*" else -1
+                if not depth:
+                    offset = marker.end()
+                    break
+            else:
+                offset = len(source)
+            parts.append(" " + "\n" * source.count("\n", token.start(), offset))
+        elif not token[0].startswith("//"):
+            parts.append(token[0])
+    parts.append(source[offset:])
+    return "".join(parts)
+
+
+def _emit(
+    path: Path, raw: List[str], findings: List[Finding], line: int, rule: str, message: str, snippet: str
+) -> None:
+    if has_allow_comment(raw, line, rule, aliases=_EXCEPTION_TAGS.get(rule, ())):
+        return
+    findings.append(
+        make_finding(
+            rule,
+            message,
+            path=str(path),
+            line=line,
+            snippet=snippet,
+            severity="warning" if rule in _WARNINGS else "error",
+        )
+    )
+
+
+def _color(path: Path, raw: List[str], findings: List[Finding], line: int, text: str) -> None:
+    if text.upper() in _CHROME_COLORS:
+        _emit(
+            path,
+            raw,
+            findings,
+            line,
+            "linux.chrome.no-fake-traffic-lights",
+            "Use native AdwHeaderBar window controls instead of imitation traffic lights.",
+            text,
+        )
+    else:
+        _emit(
+            path,
+            raw,
+            findings,
+            line,
+            "linux.tokens.named-colors",
+            "Use an Adwaita color variable or a generated theme token.",
+            text,
+        )
+
+
+def _check_css(path: Path, css: str, raw: List[str], findings: List[Finding], first_line: int) -> None:
+    css = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group().count("\n"), css, flags=re.S)
+    for definition in re.finditer(r"@define-color\s+[\w-]+\s+([^;]+)", css):
+        for color in _FIXED_COLOR.finditer(definition[1]):
+            _color(path, raw, findings, first_line + css.count("\n", 0, definition.start()), color.group())
+    css = re.sub(r"@(?:import|define-color)\b[^;]*;", lambda m: "\n" * m.group().count("\n"), css)
+    for block in _CSS_BLOCK.finditer(css):
+        selector, body = block.group("selector", "body")
+        selectors = [item.strip() for item in selector.split(",")]
+        line = (
+            first_line
+            + css.count("\n", 0, block.start())
+            + selector[: len(selector) - len(selector.lstrip())].count("\n")
+        )
+        if any(re.fullmatch(r"(?:button|entry|headerbar)(?::[\w-]+)*", item) for item in selectors):
+            _emit(
+                path,
+                raw,
+                findings,
+                line,
+                "linux.css.no-global-widget-override",
+                "Scope GTK styling to a component class so the rest of the theme stays intact.",
+                selector.strip(),
+            )
+        for declaration in re.finditer(r"(?P<property>[\w-]+)\s*:\s*(?P<value>[^;{}]+)", body):
+            prop, value = declaration.group("property", "value")
+            decl_line = first_line + css.count("\n", 0, block.start("body") + declaration.start())
+            if prop == "min-height" and any(re.search(r"(?:^|[\s>+~])button\b", item) for item in selectors):
+                size = re.fullmatch(r"(\d+(?:\.\d+)?)px|0", value.strip())
+                if size and float(size[1] or 0) < 24:
+                    _emit(
+                        path,
+                        raw,
+                        findings,
+                        decl_line,
+                        "linux.css.button-min-height",
+                        "Restore the Adwaita 1.6 button minimum height of 24px.",
+                        declaration.group(),
+                    )
+            if prop in ("font", "font-family") and re.search(
+                r"\b(?:Inter|SF Pro(?: Display| Text)?|Segoe(?: UI)?)\b", value, re.I
+            ):
+                if not re.search(r"\b(?:sans-serif|system-ui|CJK|Noto Sans SC|WenQuanYi)\b", value, re.I):
+                    _emit(
+                        path,
+                        raw,
+                        findings,
+                        decl_line,
+                        "linux.font.system-cjk-safe",
+                        "Use the system font and preserve Pango fallback for CJK.",
+                        declaration.group(),
+                    )
+            # A CSS ID selector, URL fragment, or icon name is not a color.
+            if prop.startswith("--") or re.search(r"color|background|border|shadow|outline|fill|stroke", prop):
+                for color in _FIXED_COLOR.finditer(re.sub(r"url\([^)]*\)", "", value)):
+                    _color(path, raw, findings, decl_line, color.group())
+
+
+def analyze_gtk_css(path: Path, source: str) -> List[Finding]:
+    """Check GTK styles separately from Web CSS, including generated-token exemptions."""
+    findings: List[Finding] = []
+    if not is_generated_token_file(path, source):
+        _check_css(path, source, source.splitlines(), findings, 1)
+    return findings
+
+
+def _mask_literals(path: Path, code: str, source: str, findings: List[Finding]) -> str:
+    raw = source.splitlines()
+
+    def mask(match: re.Match) -> str:
+        value = match["raw"] if match["raw"] is not None else match["text"]
+        if "{" in value and ":" in value:
+            _check_css(path, value, raw, findings, line_at_offset(code, match.start()))
+        elif _FIXED_COLOR.fullmatch(value.strip()):
+            _color(path, raw, findings, line_at_offset(code, match.start()), value.strip())
+        # Preserve identifiers, action names and other simple property values.
+        # Rust examples in strings must not create statements or function scopes.
+        if re.search(r"[{}();]|\b(?:let|fn|use)\s+\w+", value):
+            value = "example" + "\n" * value.count("\n")
+        return '"' + re.sub(r"[^\w .#\-\n]", " ", value) + '"'
+
+    return _STRING.sub(mask, code)
+
+
+def _resolve_imports(code: str) -> str:
+    """Resolve GTK aliases without treating unrelated Dialog or Button types as GTK."""
+    aliases: Dict[str, str] = {}
+    for imp in re.finditer(r"\buse\s+(gtk4?|adw|libadwaita|webkit6|webkit2gtk)(?:\s+as\s+(\w+)|::([^;]+))\s*;", code):
+        crate, alias, names = imp.groups()
+        if alias:
+            aliases[alias] = crate
+        else:
+            for item in names.strip().strip("{}").split(","):
+                name = re.fullmatch(r"(\w+)(?:\s+as\s+(\w+))?", item.strip())
+                if name:
+                    aliases[name[2] or name[1]] = f"{crate}::{name[1]}"
+    if not aliases:
+        return code
+    return re.sub(r"(?<![:\w])(\w+)(?=::)", lambda m: aliases.get(m[1], m[1]), code)
+
+
+_GTK_CTOR = re.compile(
+    r"\b(?:gtk4?::|Gtk)(?P<widget>ApplicationWindow|Window|MessageDialog|Dialog|ActionBar|TreeView|Separator|Button|ToggleButton|MenuButton)"
+    r"\s*::\s*(?P<ctor>new|builder|with_model|with_buttons|from_icon_name|with_label)\s*\("
+)
+_WINDOW_CTOR = re.compile(r"\b(?:(?:adw|libadwaita|gtk4?)::|Adw|Gtk)(?:Application)?Window::(?:new|builder)\s*\(")
+_WEBVIEW_CTOR = re.compile(r"\b(?:(?:webkit6|webkit2gtk)::)?WebView::(?:new|builder|with_context)\s*\(")
+_BINDING = re.compile(r"\blet\s+(?:mut\s+)?(\w+)(?:\s*:[^=]+)?\s*=\s*")
+_METHOD = re.compile(r"\b(\w+)\s*\.\s*(\w+)\s*\(")
+_ACTION_STYLE = re.compile(r'\.(?:add_css_class|set_css_classes|css_classes|css_class)\s*\([^)]*"suggested-action"')
+_DESTRUCTIVE = re.compile(r'\.(?:set_)?action_name\s*\(\s*(?:Some\(\s*)?"(?:[\w-]+\.)?(?:delete|erase|discard|purge)"')
+_ICON = re.compile(r"\b(?:from_icon_name|set_icon_name|icon_name)\s*\(")
+_NONEMPTY_ARG = r'\(\s*(?!(?:Some\(\s*)?"\s*"|None\b|\))\S'
+_TOOLTIP = re.compile(r"\.(?:set_)?tooltip_(?:text|markup)\s*" + _NONEMPTY_ARG)
+_LABEL = re.compile(r"\b(?:Label|LabelledBy|accessible_label|set_accessible_label|labelled_by)\s*" + _NONEMPTY_ARG)
+_VISIBLE_LABEL = re.compile(r"\.(?:set_)?label\s*" + _NONEMPTY_ARG)
+_SHELL_RULES = {
+    "ApplicationWindow": ("linux.adw.window", "Use adw::ApplicationWindow with adw::ToolbarView and adw::HeaderBar."),
+    "TreeView": ("linux.list.no-tree-view", "Replace the deprecated GtkTreeView with GtkColumnView or GtkListView."),
+    "Separator": ("TOK-003", "Use native grouping or document the semantic separator."),
+    "Dialog": ("linux.dialog.adw-alert", "Use adw::AlertDialog for decisions or adw::Dialog for custom content."),
+    "MessageDialog": ("linux.dialog.adw-alert", "Present an adw::AlertDialog on the parent window."),
+}
+
+
+def _function_scopes(code: str, root: Any, source: bytes) -> Iterator[Tuple[int, str]]:
+    """Keep window ownership and setter resolution local to each Rust function."""
+    if root is None or not hasattr(root, "child_by_field_name") or root.has_error:
+        for scope in re.finditer(r"(?:\bfn\s+\w+|^).*?(?=\bfn\s+\w+|\Z)", code, re.S):
+            if scope.group():
+                yield line_at_offset(code, scope.start()), scope.group()
+        return
+
+    # Nodes use UTF-8 byte offsets, while diagnostics use one-based lines.
+    # Include top-level statements so examples and macro bodies are covered.
+    cursor = 0
+    line = 1
+    for node in iter_nodes(root):
+        if node.type != "function_item" or node.start_byte < cursor:
+            continue
+        if node.start_byte > cursor:
+            yield line, source[cursor : node.start_byte].decode("utf-8")
+        start, line = node_lines(node)
+        yield start, node_text(node, source)
+        cursor = node.end_byte
+    if cursor < len(source):
+        yield line, source[cursor:].decode("utf-8")
+
+
+def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root: Any, source_bytes: bytes) -> None:
+    # A string that documents an exception tag is not itself an exception.
+    raw = _STRING.sub(lambda m: "\n" * m.group().count("\n"), source).splitlines() if "faber-allow:" in source else []
+    for first_line, fragment in _function_scopes(code, root, source_bytes):
+
+        def report(match: re.Match, rule: str, message: str) -> None:
+            line = first_line + fragment.count("\n", 0, match.start())
+            _emit(path, raw, findings, line, rule, message, match.group().strip())
+
+        for match in _GTK_CTOR.finditer(fragment):
+            if match["widget"] in _SHELL_RULES:
+                report(match, *_SHELL_RULES[match["widget"]])
+
+        if _WINDOW_CTOR.search(fragment):
+            for match in re.finditer(r"\b(?:gtk4?::|Gtk)HeaderBar::(?:new|builder)\s*\(", fragment):
+                report(match, "linux.adw.window", "Use adw::HeaderBar for the application toolbar.")
+
+        for pattern, rule, message in (
+            (
+                r'\.(?:set_)?decorated\s*\(\s*false\s*\)|\b(?:let\s+(?:mut\s+)?traffic_lights?\b|(?:add_css_class|css_class)\(\s*"traffic[-_]lights?")',
+                "linux.chrome.no-fake-traffic-lights",
+                "Keep native window decorations and AdwHeaderBar controls.",
+            ),
+            (
+                r'\.(?:set_)?gtk_application_prefer_dark_theme\s*\(|\.set_property\s*\(\s*"(?:gtk-application-prefer-dark-theme|prefer-dark)"',
+                "linux.style.no-prefer-dark",
+                "Use adw::StyleManager to follow the active color scheme.",
+            ),
+            (
+                r'(?:\.(?:set_)?gtk_font_name|FontDescription::from_string)\s*\(\s*(?:Some\(\s*)?"(?:Inter|SF Pro(?: Display| Text)?|Segoe(?: UI)?)(?: [\d.]+)?"',
+                "linux.font.system-cjk-safe",
+                "Keep system font fallback for CJK text.",
+            ),
+            (
+                r"\b(?:BottomNavigationBar|BottomTabBar|BottomTabs)::(?:new|builder)\s*\(",
+                "linux.nav.no-bottom-tabs-desktop",
+                "Use an adaptive AdwNavigationSplitView for desktop destinations.",
+            ),
+        ):
+            for match in re.finditer(pattern, fragment):
+                report(match, rule, message)
+
+        # Collect named widgets and later setter calls before checking builder
+        # chains. This also supports a WebView held in a differently named local.
+        statements = list(re.finditer(r"[^\s;{}][^;{}]*", fragment))
+        related: Dict[str, List[str]] = defaultdict(list)
+        windows: Set[str] = set()
+        webviews: Set[str] = set()
+        switchers: Set[str] = set()
+        parents: Dict[str, str] = {}
+        bindings: Dict[int, str] = {}
+        for stmt in statements:
+            text = stmt.group()
+            binding = _BINDING.search(text)
+            method = _METHOD.search(text)
+            owner = binding[1] if binding else method[1] if method else ""
+            if not owner:
+                continue
+            related[owner].append(text)
+            bindings[stmt.start()] = owner
+            if binding:
+                if _WINDOW_CTOR.match(text, binding.end()):
+                    windows.add(owner)
+                if _WEBVIEW_CTOR.match(text, binding.end()):
+                    webviews.add(owner)
+                if re.search(r"\b(?:StackSwitcher|ViewSwitcher|TabBar)::(?:new|builder)\(", text):
+                    switchers.add(owner)
+            for child in re.finditer(
+                r"\.(?:append|prepend|pack_start|pack_end|add_top_bar|add_bottom_bar|(?:set_)?(?:content|child|titlebar))\s*\(\s*(?:Some\(\s*)?&?(\w+)\s*\)",
+                text,
+            ):
+                parents[child[1]] = owner
+
+        suggested: Dict[str, Set[str]] = defaultdict(set)
+        widget_text = {key: "\n".join(parts) for key, parts in related.items()}
+        for stmt in statements:
+            text = stmt.group()
+            owner = bindings.get(stmt.start(), "")
+            context = widget_text.get(owner, text)
+            gtk = _GTK_CTOR.search(text)
+            if _WINDOW_CTOR.search(text) or (gtk and gtk["widget"] == "Dialog"):
+                if re.search(r'\.(?:set_)?title\s*\(\s*(?:Some\(\s*)?"(?:Settings|Preferences)"', context, re.I):
+                    report(stmt, "linux.prefs.adw", "Use AdwPreferencesDialog with pages and groups for settings.")
+            if gtk and gtk["widget"] == "ActionBar":
+                if (
+                    owner in {"bottom_tabs", "bottom_nav", "bottom_tab_bar", "bottom_navigation"}
+                    or re.search(
+                        r'\b(?:StackSwitcher|ViewSwitcher|TabBar)::|"(?:bottom-tabs|bottom-navigation|tab-bar)"',
+                        context,
+                    )
+                    or any(re.search(rf"&{name}\b", context) for name in switchers)
+                ):
+                    report(stmt, "linux.nav.no-bottom-tabs-desktop", "Move desktop navigation out of GtkActionBar.")
+            if gtk and gtk["widget"] in {"Button", "ToggleButton", "MenuButton"}:
+                if (
+                    _ICON.search(context)
+                    and not _VISIBLE_LABEL.search(context)
+                    and not (_TOOLTIP.search(context) and _LABEL.search(context))
+                ):
+                    report(
+                        stmt,
+                        "linux.a11y.icon-button-name",
+                        "Provide an accessible label and tooltip for the icon button.",
+                    )
+                if _DESTRUCTIVE.search(context) and '"destructive-action"' not in context:
+                    report(
+                        stmt, "linux.actions.single-suggested", "Mark the destructive command with destructive-action."
+                    )
+            if _WINDOW_CTOR.search(text) or (owner in windows and not _BINDING.search(text)):
+                for child in re.finditer(r"\.(?:set_)?(?:child|content)\s*\(\s*(?:Some\(\s*)?&?\s*", text):
+                    arg = text[child.end() :]
+                    name = re.match(r"\w+", arg)
+                    if _WEBVIEW_CTOR.match(arg) or (name and name[0] in webviews):
+                        report(
+                            stmt,
+                            "linux.shell.no-root-webview",
+                            "Move the WebKitGTK preview inside a native application shell.",
+                        )
+                    break  # A nested toolbar or preview pane can have its own content.
+            response = re.search(
+                r'\.set_response_appearance\(\s*"(\w+)"\s*,\s*(?:adw::)?ResponseAppearance::(\w+)', text
+            )
+            if response and response[1] in {"delete", "erase", "discard", "purge"} and response[2] != "Destructive":
+                report(stmt, "linux.actions.single-suggested", "Mark an irreversible response as destructive.")
+            if _ACTION_STYLE.search(text) or (response and response[2] == "Suggested"):
+                ancestor = owner
+                seen: Set[str] = set()
+                while ancestor in parents and ancestor not in seen:
+                    seen.add(ancestor)
+                    ancestor = parents[ancestor]
+                if len(windows) > 1 and ancestor not in windows:
+                    continue  # ambiguous ownership cannot support a measured failure
+                window = ancestor if ancestor in windows else next(iter(windows), "")
+                if response:
+                    window = owner
+                action = response[1] if response else owner or str(stmt.start())
+                if action not in suggested[window] and suggested[window]:
+                    report(stmt, "linux.actions.single-suggested", "Keep one suggested-action per window.")
+                suggested[window].add(action)
+
+
 def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze Rust GTK4 / Libadwaita files for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
@@ -159,25 +553,27 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
         return findings, {"parser_backend": get_parser_backend()}
 
     root, source_bytes, backend = parse_source("rust", source)
-    raw_lines = source.splitlines()
 
     if root is not None:
         code = strip_comments_from_tree(root, source_bytes, {"line_comment", "block_comment"})
     else:
-        code = strip_c_comments(source, nested_block=True)
+        code = _strip_comments(source)
 
+    unmasked = strip_rust_cfg_test_blocks(code)
+    code = _resolve_imports(_mask_literals(path, unmasked, source, findings))
+    # The source for AST offsets must match the normalized text. This also
+    # prevents constants in test modules from tainting production layout.
+    if root is not None and code != source:
+        root, source_bytes, _ = parse_source("rust", code)
     local_consts = _extract_rust_constants(code, root=root, source_bytes=source_bytes)
 
     # TOK-001: Local metrics laundering module (e.g., `mod local_metrics { pub const PAD: i32 = 12; }`)
     _check_laundering_modules(code, file_str, findings, root=root, source_bytes=source_bytes)
 
     # TOK-001: Layout builder calls (multiline, constant-folded, indirect const, token arithmetic)
-    if root is not None:
-        calls: List[CallExpr] = extract_calls_from_tree(root, source_bytes, RUST_LAYOUT_CALLEES, {"call_expression"})
-        if not calls:
-            calls = extract_balanced_calls(code, RUST_LAYOUT_CALLEES)
-    else:
-        calls = extract_balanced_calls(code, RUST_LAYOUT_CALLEES)
+    # Inspect every link of a builder chain, even when other layout calls
+    # in the same file were successfully parsed as standalone expressions.
+    calls = _layout_calls(code, root, source_bytes)
 
     for call in calls:
         for arg in split_top_level_args(call.args_text):
@@ -216,94 +612,9 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
                     )
                 )
 
-    # SDK-001: Require AdwApplicationWindow instead of raw gtk4::ApplicationWindow
-    for m in re.finditer(r"\bgtk4::ApplicationWindow::(?:new|builder)\s*\(", code):
-        line_no = line_at_offset(code, m.start())
-        if not has_allow_comment(raw_lines, line_no, "raw-gtk-window"):
-            findings.append(
-                make_finding(
-                    "SDK-001",
-                    f"Use adw::ApplicationWindow + adw::HeaderBar instead of raw '{m.group(0)}' on Linux (Libadwaita HIG).",
-                    path=file_str,
-                    line=line_no,
-                    snippet=m.group(0),
-                )
-            )
-
-    # SDK-001: Forbid fake macOS traffic light widgets/identifiers on Linux
-    for m in re.finditer(r"\btraffic_lights?\b|\"[^\"]*traffic[-_ ]?light[^\"]*\"", code, re.IGNORECASE):
-        line_no = line_at_offset(code, m.start())
-        findings.append(
-            make_finding(
-                "SDK-001",
-                "Fake macOS traffic lights are forbidden on Linux GTK4/Libadwaita (use native AdwHeaderBar window buttons).",
-                path=file_str,
-                line=line_no,
-                snippet=m.group(0)[:100],
-            )
-        )
-
-    # SDK-004: WebKitGTK is sidecar-only; forbid binding WebView directly as ApplicationWindow root content
-    if re.search(r"\b(?:webkit6::)?WebView::(?:new|builder)\b", code):
-        for m in re.finditer(
-            r"ApplicationWindow::builder\s*\([^;]*\.(?:content|child)\s*\(\s*&?\s*[A-Za-z0-9_]*web_?view[A-Za-z0-9_]*\s*\)",
-            code,
-            re.IGNORECASE | re.DOTALL,
-        ):
-            line_no = line_at_offset(code, m.start())
-            if not has_allow_comment(raw_lines, line_no, "sidecar-webview"):
-                findings.append(
-                    make_finding(
-                        "SDK-004",
-                        "WebKitGTK WebView is sidecar-only and forbidden as the root ApplicationWindow shell (Decision #197).",
-                        path=file_str,
-                        line=line_no,
-                        snippet=m.group(0)[:100],
-                    )
-                )
-
-    # TOK-002: Raw hex colors in embedded CSS/strings
-    for m in re.finditer(r'"[^"]*(#[0-9a-fA-F]{6,8})[^"]*"', code):
-        hex_upper = m.group(1).upper()
-        if hex_upper in {"#FF5F56", "#FFBD2E", "#27C93F"}:
-            findings.append(
-                make_finding(
-                    "SDK-001",
-                    f"Fake macOS traffic light color '{m.group(1)}' forbidden in Linux GTK4/Libadwaita UI.",
-                    path=file_str,
-                    line=line_at_offset(code, m.start()),
-                    snippet=m.group(0)[:100],
-                )
-            )
-        else:
-            findings.append(
-                make_finding(
-                    "TOK-002",
-                    f"Raw hex color '{m.group(1)}' forbidden in Rust GTK4 UI; use Libadwaita named colors or ds_tokens.",
-                    path=file_str,
-                    line=line_at_offset(code, m.start()),
-                    snippet=m.group(0)[:100],
-                )
-            )
-
-    # TOK-003: Stray GTK4 Separator
-    for m in re.finditer(r"\b(?:gtk4::)?Separator::(?:new|builder)\s*\(", code):
-        line_no = line_at_offset(code, m.start())
-        if not has_allow_comment(raw_lines, line_no, "semantic-separator"):
-            findings.append(
-                make_finding(
-                    "TOK-003",
-                    f"Stray GTK4 Separator '{m.group(0)}' forbidden without '// faber-allow: semantic-separator'.",
-                    path=file_str,
-                    line=line_no,
-                    snippet=m.group(0),
-                )
-            )
-
-    # OPT-003: Placeholders (skip unit test files and #[cfg(test)] blocks; sanitizer checks skipped in find_placeholders)
+    _check_gtk(path, code, source, findings, root, source_bytes)
     if not is_test_file(path):
-        non_test_code = strip_rust_cfg_test_blocks(code)
-        for line_no, lit in find_placeholders(non_test_code):
+        for line_no, lit in find_placeholders(unmasked):
             findings.append(
                 make_finding(
                     "OPT-003",
@@ -313,7 +624,6 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
                     snippet=lit,
                 )
             )
-
     return findings, {"parser_backend": backend}
 
 

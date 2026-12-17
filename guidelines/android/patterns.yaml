@@ -1,0 +1,133 @@
+schema_version: "1.0"
+platform: android
+patterns:
+  - id: navigation-shell
+    title: "Navigation across window sizes and folds"
+    summary: "Select a bar or rail from the current window size. Restore the active destination across folding and keep critical controls clear of separating hinges."
+    recommended_elements:
+      - "NavigationSuiteScaffold and currentWindowAdaptiveInfo"
+      - "WindowLayoutInfo with FoldingFeature"
+    anti_patterns:
+      - "A permanent bottom bar in a desktop window"
+      - "Choosing the number of panes from device model alone"
+    rule_ids:
+      - android.layout.clip
+      - android.layout.safe-area
+      - android.rubric.posture
+
+  - id: toolbar-and-command-bar
+    title: "Top app bar and overflow menu"
+    summary: "Let the app bar coordinate scrolling with its content. Keep the navigation icon separate from contextual actions and put secondary commands in overflow."
+    recommended_elements:
+      - "TopAppBar and TopAppBarDefaults"
+      - "IconButton and DropdownMenu"
+    anti_patterns:
+      - "An iOS back label beside a second navigation affordance"
+      - "A row of tiny symbols that pushes out the title"
+    rule_ids:
+      - android.a11y.icon-button-name
+      - android.layout.row-alignment
+      - android.rubric.material
+
+  - id: inspector-and-detail-pane
+    title: "List-detail and supporting panes"
+    summary: "Keep a selected list item in view when a second pane opens. Show a single destination on compact screens and place settings in labeled groups."
+    recommended_elements:
+      - "NavigableListDetailPaneScaffold"
+      - "SupportingPaneScaffold and ListItem"
+    anti_patterns:
+      - "An inspector drawn over a separating fold"
+      - "Two phone-width panes squeezed onto a cover display"
+    rule_ids:
+      - android.layout.clip
+      - android.layout.tokens
+      - android.rubric.posture
+
+  - id: modal-sheet-and-popover
+    title: "Bottom sheets and alerts"
+    summary: "Use an anchored bottom sheet for a short task and a dialog for a consequential decision. Preserve the system back action and fit the keyboard."
+    recommended_elements:
+      - "ModalBottomSheet with rememberModalBottomSheetState"
+      - "AlertDialog with onDismissRequest"
+    anti_patterns:
+      - "A second modal surface above an open sheet"
+      - "A confirmation row hidden behind the navigation bar"
+    rule_ids:
+      - android.layout.safe-area
+      - android.layout.clip
+      - android.rubric.material
+
+  - id: action-buttons-and-hit-targets
+    title: "TalkBack-friendly touch regions"
+    summary: "Keep each interactive region at least 48 by 48 dp and separate adjacent targets. Expose a concise description once for an icon-only action."
+    recommended_elements:
+      - "IconButton with Icon(contentDescription = ...)"
+      - "Modifier.minimumInteractiveComponentSize()"
+    anti_patterns:
+      - "Sizing the clickable surface to a 24 dp glyph"
+      - "Overlapping expanded touch targets"
+    rule_ids:
+      - android.target.hit-area
+      - android.a11y.icon-button-name
+      - android.a11y.name
+      - android.layout.sibling-overlap
+
+  - id: forms-and-text-input
+    title: "Inset-aware input and IME actions"
+    summary: "Apply the scaffold padding once and consume it before adding IME padding. Let the editor commit composing text before handling a send action."
+    recommended_elements:
+      - "OutlinedTextField and KeyboardActions"
+      - "Modifier.consumeWindowInsets(innerPadding).imePadding()"
+    anti_patterns:
+      - "A second bottom inset applied to the same composer"
+      - "A Key.Enter handler that dismisses candidate text"
+    rule_ids:
+      - android.insets.composer
+      - android.input.ime-composition
+      - android.layout.safe-area
+
+  - id: lists-tables-and-collections
+    title: "Stable lazy collections"
+    summary: "Keep stable item keys so selection and scroll position survive reordering. Let the grid choose a column count from its available pane width."
+    recommended_elements:
+      - "LazyColumn with items(key = ...)"
+      - "LazyVerticalGrid with GridCells.Adaptive"
+    anti_patterns:
+      - "Using list positions as identities across a sort"
+      - "Manually inserting a hairline after each card"
+    rule_ids:
+      - android.layout.tokens
+      - android.layout.semantic-separator
+      - android.layout.clip
+
+  - id: typography-contrast-and-cjk
+    title: "Scalable type and tonal surfaces"
+    summary: "Use Material type roles and matching on-surface colors. Verify Chinese labels at larger font scales with dynamic color enabled and with the static palette."
+    recommended_elements:
+      - "MaterialTheme.typography.bodyLarge"
+      - "MaterialTheme.colorScheme.surface and onSurface"
+    anti_patterns:
+      - "A raw color left over from the light theme"
+      - "A single-line label that clips at twice the font size"
+    rule_ids:
+      - android.color.semantic
+      - android.contrast.text
+      - android.contrast.ui
+      - android.layout.cjk-leading
+      - android.layout.cjk-truncation
+      - android.contrast.apca-text
+      - android.contrast.apca-ui
+
+  - id: feedback-empty-and-motion
+    title: "Transient feedback and adaptive identity"
+    summary: "Offer undo from a Snackbar and give a failed request a durable retry action. Check the launcher foreground under several masks and themed icon mode."
+    recommended_elements:
+      - "SnackbarHostState and LinearProgressIndicator"
+      - "Adaptive icon with foreground, background and monochrome layers"
+    anti_patterns:
+      - "A snackbar covering the focused editor"
+      - "Using a flattened rounded launcher tile as a toolbar icon"
+    rule_ids:
+      - android.status.placeholder
+      - android.contrast.ui
+      - android.rubric.material

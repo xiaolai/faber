@@ -68,7 +68,7 @@ let package = Package(
         ),
         .target(
             name: "FaberConformance",
-            dependencies: ["FaberSpecRegistry", "FaberProtocol", "FaberTokens", "FaberUICompiler"],
+            dependencies: ["FaberSpecRegistry", "FaberProtocol"],
             path: "Sources/FaberConformance"
         ),
         .target(
@@ -131,7 +131,7 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberConformanceTests",
-            dependencies: ["FaberConformance", "FaberUICompiler", "FaberTokens", "FaberSpecRegistry"],
+            dependencies: ["FaberConformance", "FaberSpecRegistry"],
             path: "Tests/FaberConformanceTests"
         ),
         .testTarget(

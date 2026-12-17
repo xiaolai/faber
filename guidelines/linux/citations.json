@@ -1,0 +1,146 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "linux",
+  "citations": {
+    "adw-window": {
+      "id": "adw-window",
+      "title": "Application windows",
+      "source": "Libadwaita API",
+      "url": "https://gnome.pages.gitlab.gnome.org/libadwaita/doc/1.6/class.ApplicationWindow.html",
+      "summary": "AdwApplicationWindow hosts a toolbar view with a header bar and application content."
+    },
+    "hig-header": {
+      "id": "hig-header",
+      "title": "Header bars",
+      "source": "GNOME Human Interface Guidelines",
+      "url": "https://developer.gnome.org/hig/patterns/containers/header-bars.html",
+      "summary": "Use a draggable header with native window controls and a small set of frequent actions."
+    },
+    "adw-prefs": {
+      "id": "adw-prefs",
+      "title": "Preferences dialogs",
+      "source": "Libadwaita API",
+      "url": "https://gnome.pages.gitlab.gnome.org/libadwaita/doc/1.6/class.PreferencesDialog.html",
+      "summary": "AdwPreferencesDialog organizes application settings into pages and groups."
+    },
+    "adw-nav": {
+      "id": "adw-nav",
+      "title": "Navigation split views",
+      "source": "Libadwaita API",
+      "url": "https://gnome.pages.gitlab.gnome.org/libadwaita/doc/1.6/class.NavigationSplitView.html",
+      "summary": "A sidebar and content page can collapse into a navigation stack."
+    },
+    "adw-alert": {
+      "id": "adw-alert",
+      "title": "Alert dialogs",
+      "source": "Libadwaita API",
+      "url": "https://gnome.pages.gitlab.gnome.org/libadwaita/doc/1.6/class.AlertDialog.html",
+      "summary": "Use a parented alert with clear responses and an explicit default and close response."
+    },
+    "hig-buttons": {
+      "id": "hig-buttons",
+      "title": "Buttons",
+      "source": "GNOME Human Interface Guidelines",
+      "url": "https://developer.gnome.org/hig/patterns/controls/buttons.html",
+      "summary": "Distinguish the suggested action from destructive actions and provide tooltips for symbolic buttons."
+    },
+    "adw-colors": {
+      "id": "adw-colors",
+      "title": "CSS variables",
+      "source": "Libadwaita API",
+      "url": "https://gnome.pages.gitlab.gnome.org/libadwaita/doc/1.6/css-variables.html",
+      "summary": "Pair each semantic background with the associated foreground and let the active style resolve both."
+    },
+    "hig-style": {
+      "id": "hig-style",
+      "title": "UI styling",
+      "source": "GNOME Human Interface Guidelines",
+      "url": "https://developer.gnome.org/hig/guidelines/ui-styling.html",
+      "summary": "Keep the standard Adwaita treatment for controls and account for appearance preferences."
+    },
+    "hig-type": {
+      "id": "hig-type",
+      "title": "Typography",
+      "source": "GNOME Human Interface Guidelines",
+      "url": "https://developer.gnome.org/hig/guidelines/typography.html",
+      "summary": "The system font and text styles respond to user preferences and scaling."
+    },
+    "hig-a11y": {
+      "id": "hig-a11y",
+      "title": "Accessibility",
+      "source": "GNOME Human Interface Guidelines",
+      "url": "https://developer.gnome.org/hig/guidelines/accessibility.html",
+      "summary": "Provide meaningful control names and test with assistive technology, large text and high contrast."
+    },
+    "gtk-tree": {
+      "id": "gtk-tree",
+      "title": "Tree views",
+      "source": "GTK 4 API",
+      "url": "https://docs.gtk.org/gtk4/class.TreeView.html",
+      "summary": "GtkTreeView was deprecated in GTK 4.10 in favor of list and column views."
+    },
+    "adw-style": {
+      "id": "adw-style",
+      "title": "Style manager",
+      "source": "Libadwaita API",
+      "url": "https://gnome.pages.gitlab.gnome.org/libadwaita/doc/1.6/class.StyleManager.html",
+      "summary": "Observe the active color scheme and high contrast with AdwStyleManager."
+    },
+    "scss-button": {
+      "id": "scss-button",
+      "title": "Default button sizing",
+      "source": "Libadwaita 1.6.0 source",
+      "url": "https://gitlab.gnome.org/GNOME/libadwaita/-/blob/1.6.0/src/stylesheet/widgets/_buttons.scss",
+      "summary": "The 1.6.0 base button rule sets a 24px minimum content height before padding."
+    },
+    "hig-adaptive": {
+      "id": "hig-adaptive",
+      "title": "Scaling and adaptiveness",
+      "source": "GNOME Human Interface Guidelines",
+      "url": "https://developer.gnome.org/hig/guidelines/adaptive.html",
+      "summary": "Keep controls and content usable when the available space or text size changes."
+    },
+    "hig-popover": {
+      "id": "hig-popover",
+      "title": "Popovers",
+      "source": "GNOME Human Interface Guidelines",
+      "url": "https://developer.gnome.org/hig/patterns/containers/popovers.html",
+      "summary": "Keep short contextual content anchored to its trigger and easy to dismiss."
+    },
+    "hig-window": {
+      "id": "hig-window",
+      "title": "Windows",
+      "source": "GNOME Human Interface Guidelines",
+      "url": "https://developer.gnome.org/hig/patterns/containers/windows.html",
+      "summary": "Handle different window sizes and preserve useful window state across launches."
+    },
+    "wcag-text": {
+      "id": "wcag-text",
+      "title": "Text contrast",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#contrast-minimum",
+      "summary": "Faber applies the WCAG AA text thresholds to measured foreground and background pairs."
+    },
+    "wcag-ui": {
+      "id": "wcag-ui",
+      "title": "Non-text contrast",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#non-text-contrast",
+      "summary": "Faber checks essential control boundaries and states against adjacent colors."
+    },
+    "apca-w3": {
+      "id": "apca-w3",
+      "title": "APCA perceptual contrast",
+      "source": "APCA project",
+      "url": "https://git.apcacontrast.com/",
+      "summary": "Faber supplements WCAG ratios with absolute Lc floors of 60 for body text and 45 for large text and controls. These are Faber thresholds."
+    },
+    "w3c-cjk-typography": {
+      "id": "w3c-cjk-typography",
+      "title": "Requirements for Chinese Text Layout (CLREQ)",
+      "source": "W3C Internationalization",
+      "url": "https://www.w3.org/TR/clreq/",
+      "summary": "Chinese layout needs sufficient space for glyphs and line composition. Faber checks for clipping and sets a line-height to font-size floor of 1.35."
+    }
+  }
+}

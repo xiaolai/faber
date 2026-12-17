@@ -1,52 +1,52 @@
 {
   "schemaVersion": 2,
-  "release": "2026.12.1",
-  "previousRelease": null,
+  "release": "2026.12.2",
+  "previousRelease": "2026.12.1",
   "registrySHA256": "e8e3658a5204f25ef3e8626d79a32cf9eec331c58cb0cf1c0fdf369dace5488d",
   "platforms": {
     "android": {
       "stackLockSHA256": "0e29712db128bbddf607093b47dea9c84c34b0b325f3ac8334edc057ca3fbffd",
-      "rulesSHA256": null,
+      "rulesSHA256": "d6213b6f1b207c35c7047ef08270730b72170420b427039438b999ca9f05aa34",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },
     "harmony": {
       "stackLockSHA256": "3aec85a991090e51f0b7000829d2f6d0f393fe180d4bd85364e0679752d7a127",
-      "rulesSHA256": null,
+      "rulesSHA256": "fc8ab985880408be46c2c14339777308341712ae82b1a08a3f2cd004f8973cf3",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },
     "ios": {
       "stackLockSHA256": "9343e2f77d4054b8bf269cc9aaf44c5eac3ed0f57f22058d5e577e5e8e1e7dce",
-      "rulesSHA256": null,
+      "rulesSHA256": "a698d7fdd35071bddc81dbbf2872acd9011e03eceee9aaac1730b04ef000b6cb",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },
     "linux": {
       "stackLockSHA256": "037423420ac00aafd8fdb01eddcf65c7fe62be437fec21c7d19f5e9c863a95e1",
-      "rulesSHA256": null,
+      "rulesSHA256": "69b76e5467cf042eb2d76d38e9cf270e60fcbeb896d7742a4cf97634320245f4",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },
     "macos": {
       "stackLockSHA256": "beaa199344ca7cc7f742d24363779057a0fd9c36c8165bf619382caff4b47041",
-      "rulesSHA256": null,
+      "rulesSHA256": "0d754ee4da84501918c21446fc998717dda76c8cafbea147201f59789e66a6bb",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },
     "web": {
       "stackLockSHA256": "641876beb52ad718ebabcb864f27557be30e9dbb3be8bc5be72fd29715b0cf45",
-      "rulesSHA256": "8d593c25ef6d441968f26f0f9d28b2dccd1b72ebde71cf9409f16ab43ea48151",
+      "rulesSHA256": "67cf50f9047c3cd6e8b1eccee2f93afc8b53f744bb830e87a309b1aa051c7e52",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     },
     "windows": {
       "stackLockSHA256": "e6957125c0459551b4e6343a459bf8db4ca152798ffd7c1226ca8fcf407f8929",
-      "rulesSHA256": null,
+      "rulesSHA256": "d87d4cc75c32610270097f3b45962171b790fec186b6862d6a6c6a94ed21fb4f",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null
     }
   },
-  "corpusSHA256": null,
+  "corpusSHA256": "e273b2f6da2195ec79cbf2b4fba5ea6ac10f86ce4bc7f5b589f64e15954c9601",
   "verificationReceiptSHA256": null
 }

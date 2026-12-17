@@ -1,0 +1,134 @@
+schema_version: "1.0"
+platform: macos
+patterns:
+  - id: navigation-shell
+    title: "Resizable document workspace"
+    summary: "Let the window own its title and traffic lights. Keep a selection in the sidebar when the detail updates or the window narrows."
+    recommended_elements:
+      - "WindowGroup or DocumentGroup"
+      - "NavigationSplitView with List(selection:)"
+    anti_patterns:
+      - "A hidden title bar with three painted dots"
+      - "A bottom tab bar that duplicates the sidebar"
+    rule_ids:
+      - macos.chrome.native
+      - macos.layout.clip
+      - macos.rubric.workspace
+      - macos.layout.safe-area
+
+  - id: toolbar-and-command-bar
+    title: "Unified toolbar and menu commands"
+    summary: "Group related commands near the content they affect. Keep an unobstructed drag area and give frequent commands matching menu shortcuts."
+    recommended_elements:
+      - "ToolbarItemGroup and ToolbarSpacer"
+      - "Commands and keyboardShortcut(_:modifiers:)"
+    anti_patterns:
+      - "Opaque capsules drawn around every toolbar button"
+      - "Mismatched icon weights in one command group"
+    rule_ids:
+      - macos.glass.native
+      - macos.toolbar.symbol-weight
+      - macos.layout.row-alignment
+      - macos.rubric.glass
+
+  - id: inspector-and-detail-pane
+    title: "Document inspector and app settings"
+    summary: "Attach the inspector to the current selection. Put app-wide preferences in a Settings scene reachable with Command-comma."
+    recommended_elements:
+      - "inspector(isPresented:content:)"
+      - "Settings and SettingsLink"
+    anti_patterns:
+      - "A second navigation sidebar for document properties"
+      - "A fixed inspector obscuring the canvas at narrow widths"
+    rule_ids:
+      - macos.layout.clip
+      - macos.layout.tokens
+      - macos.rubric.workspace
+
+  - id: modal-sheet-and-popover
+    title: "Sized sheets and anchored popovers"
+    summary: "Attach the sheet to its document window and give scrolling content a useful minimum and ideal size. Anchor a short popover to the invoking control."
+    recommended_elements:
+      - "sheet with frame(minWidth:idealWidth:minHeight:idealHeight:)"
+      - "popover with frame(width:height:)"
+    anti_patterns:
+      - "A scrollable sheet collapsed to one row"
+      - "An editor popover with clipped actions"
+    rule_ids:
+      - macos.glass.native
+      - macos.layout.clip
+      - macos.a11y.name
+
+  - id: action-buttons-and-hit-targets
+    title: "Pointer and keyboard actions"
+    summary: "Give a symbol button an action name for VoiceOver and a help tag for pointer users. Keep small artwork inside a larger interactive frame."
+    recommended_elements:
+      - "Button with Label and labelStyle(.iconOnly)"
+      - "help(_:) and contentShape(Rectangle())"
+    anti_patterns:
+      - "A bare image with an unlabelled tap gesture"
+      - "Resizing a glyph without increasing its hit area"
+    rule_ids:
+      - macos.target.hit-area
+      - macos.a11y.icon-button-name
+      - macos.a11y.name
+      - macos.layout.sibling-overlap
+
+  - id: forms-and-text-input
+    title: "Editing, marked text and shortcuts"
+    summary: "Keep focus in the editor while the input method displays candidates. Handle Return as a command only after marked text is committed."
+    recommended_elements:
+      - "TextField and TextEditor"
+      - "FocusState and NSTextInputClient.hasMarkedText()"
+    anti_patterns:
+      - "A window-wide Return handler sending an unfinished phrase"
+      - "Replacing the field label with its transient prompt"
+    rule_ids:
+      - macos.input.ime-composition
+      - macos.a11y.name
+
+  - id: lists-tables-and-collections
+    title: "Selectable tables and source lists"
+    summary: "Use a Table for sortable columns and a sidebar List for navigation. Retain identity and selection while filtering and resizing columns."
+    recommended_elements:
+      - "TableColumn and Table(selection:)"
+      - "List with stable Identifiable rows"
+    anti_patterns:
+      - "A horizontal stack of independently scrolling columns"
+      - "A Divider between every source-list item"
+    rule_ids:
+      - macos.layout.semantic-separator
+      - macos.layout.tokens
+      - macos.layout.clip
+
+  - id: typography-contrast-and-cjk
+    title: "Adaptive text over materials"
+    summary: "Pair system text styles with semantic foregrounds. Check Chinese labels over both light and dark content with Reduce Transparency enabled."
+    recommended_elements:
+      - "Font.body and foregroundStyle(.primary)"
+      - "accessibilityReduceTransparency and colorSchemeContrast"
+    anti_patterns:
+      - "A fixed foreground over a translucent toolbar"
+      - "A single-line title clipped at the sidebar edge"
+    rule_ids:
+      - macos.color.semantic
+      - macos.contrast.text
+      - macos.contrast.ui
+      - macos.layout.cjk-leading
+      - macos.layout.cjk-truncation
+      - macos.contrast.apca-text
+      - macos.contrast.apca-ui
+
+  - id: feedback-empty-and-motion
+    title: "Quiet progress and recognizable status"
+    summary: "Show progress in the affected view and keep the menu-bar symbol stable. Check the Dock icon at small sizes with the system mask applied."
+    recommended_elements:
+      - "ContentUnavailableView and ProgressView"
+      - "MenuBarExtra with a template image and an Icon Composer app icon"
+    anti_patterns:
+      - "A menu-bar image that flashes on each progress tick"
+      - "An empty document showing sample names"
+    rule_ids:
+      - macos.status.placeholder
+      - macos.tray.stable
+      - macos.rubric.workspace

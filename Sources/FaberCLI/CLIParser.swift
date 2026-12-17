@@ -3254,7 +3254,7 @@ enum CLIParser {
 
     static func isOrthogonalAudit(_ args: [String]) -> Bool {
         args.contains("--static") || args.contains("--live") || args.contains("--rubric")
-            || args.contains("--platform") || args.contains(where: { $0.hasPrefix("--platform=") })
+            || args.contains { ["--platform", "--bundle", "--inspect-json", "--geometry-json", "--image"].contains(splitFlag($0)?.flag ?? "") }
     }
 
     static func splitFlag(_ arg: String) -> (flag: String, inlineValue: String?)? {
@@ -3550,7 +3550,8 @@ enum CLIParser {
             return """
             Usage:
               faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--allow-local-headless] [--cells <csv>] [--lima-instance <name>] [--app-cmd <cmd>] [--serial <id>] [--udid <id>] [--bundle-id <id>] [--url <url>] [--windows-transport ssh|winrm] [--json]
-              faber audit [--static] [--live] [--rubric] [--platform web] [--baseline <file>] [--changed-only] [--strict] [--json]
+              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--baseline <file>] [--changed-only] [--strict] [--include-inferred] [--json]
+              faber audit --live|--rubric [--bundle <dir> | --inspect-json <file> [--image <png>]] [--platform <os>] [--json]
               faber audit diff <runA> <runB> [--out <contact-sheet-or-dir>] [--threshold <float>] [--json]
               faber audit --assets --path <dir> [--platform macos|ios|windows|android|harmonyos|linux|web] [--json]
 

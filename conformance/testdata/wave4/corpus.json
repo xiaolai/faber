@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "platform": "macos",
+      "repository": "xiaolai/claviger",
+      "commit": "7069235b5f7c1e6e692f64cb4a2eef964f643dbd",
+      "path": "apps/apple/Claviger/QuickAccessView.swift",
+      "lines": [
+        360,
+        360
+      ],
+      "fileSHA256": "2951a5c8c74dd1268d4b8e5f686a464df61bdbf04476b94eccf9d9fa3187b9c7",
+      "excerptSHA256": "dc28945a89517c0226e25841f7ad715fa9c3ccdab16a1486bb06d50adbadca04",
+      "original": "repaired",
+      "excerpt": "        .padding(ClavigerMetrics.QuickAccess.lockedPadding)\n",
+      "replace": [
+        "ClavigerMetrics.QuickAccess.lockedPadding",
+        "13"
+      ],
+      "expected": "macos.layout.tokens",
+      "prefix": "VStack { Text(lockedFooterHint) }\n",
+      "suffix": ""
+    },
+    {
+      "platform": "ios",
+      "repository": "xiaolai/claviger",
+      "commit": "7069235b5f7c1e6e692f64cb4a2eef964f643dbd",
+      "path": "apps/apple/Mobile/MobileVault.swift",
+      "lines": [
+        2031,
+        2031
+      ],
+      "fileSHA256": "85179cf144448810f0c9d0da4d30a4d07a1dc1b26665dfe78cd8daedf9e0ba9e",
+      "excerptSHA256": "46b28096a8181119c7c72bbe7ce1662a04d7bda9bbfc0bd5f5037ad1c2da7af6",
+      "original": "repaired",
+      "excerpt": "            .frame(height: MobileMetrics.Touch.chipHeight)\n",
+      "replace": [
+        "MobileMetrics.Touch.chipHeight",
+        "19"
+      ],
+      "expected": "ios.layout.tokens",
+      "prefix": "Text(title)\n",
+      "suffix": ""
+    },
+    {
+      "platform": "windows",
+      "repository": "microsoft/WinUI-Gallery",
+      "commit": "8ead97498abe4dceed7d37f32133c6e8bfad8155",
+      "path": "WinUIGallery/Pages/SettingsPage.xaml",
+      "lines": [
+        92,
+        92
+      ],
+      "fileSHA256": "c08b853a9a9e33d436001d16ce7f4f3efa68a93cf027b5b936b62318c64ee8f7",
+      "excerptSHA256": "4160c6c73e3bc279bec7422edf107fc94272e4d30b7a3098655e08294078ddcc",
+      "original": "bad",
+      "excerpt": "                        <StackPanel Orientation=\"Horizontal\" Spacing=\"8\">\n",
+      "replace": [
+        "Spacing=\"8\"",
+        "Spacing=\"{StaticResource SettingsCardSpacing}\""
+      ],
+      "expected": "windows.layout.tokens",
+      "prefix": "",
+      "suffix": "\n  <Button Content=\"Clear recents\" />\n</StackPanel>"
+    },
+    {
+      "platform": "android",
+      "repository": "xiaolai/claviger",
+      "commit": "7069235b5f7c1e6e692f64cb4a2eef964f643dbd",
+      "path": "apps/android/app/src/main/kotlin/dev/claviger/android/AdaptiveVaultScreen.kt",
+      "lines": [
+        808,
+        808
+      ],
+      "fileSHA256": "2f05f609f25e5c2923c1cbd63b882bbdd5833e90982d02926681e7c573431349",
+      "excerptSHA256": "9b0c4c5638757997cfe1fa3016501a47521157c58ac5d1b40ee6763ee07c1d15",
+      "original": "repaired",
+      "excerpt": "                            modifier = Modifier.size(ClavigerTokens.Row.minTouchTarget),\n",
+      "replace": [
+        "ClavigerTokens.Row.minTouchTarget",
+        "16.dp"
+      ],
+      "expected": "android.layout.tokens",
+      "prefix": "IconButton(\n    ",
+      "suffix": "\n    onClick = onClick\n) { Icon(icon, contentDescription = label) }"
+    },
+    {
+      "platform": "harmony",
+      "repository": "xiaolai/claviger",
+      "commit": "7069235b5f7c1e6e692f64cb4a2eef964f643dbd",
+      "path": "apps/harmonyos/entry/src/main/ets/pages/SettingsPage.ets",
+      "lines": [
+        500,
+        504
+      ],
+      "fileSHA256": "3fdec79b67fbbfb46d84f5e6372bfce53d3a154631619f9dc71ea51b90f8e936",
+      "excerptSHA256": "da823a22907ed56ce588abcdb7c3e909da38b0a9e0e2e3e9e45598f2376522f4",
+      "original": "repaired",
+      "excerpt": "              Button($r('app.string.common_confirm'))\n                .height(ClavigerLayout.compactTouchTarget)\n                .backgroundColor(getClavigerColors(this.darkMode).accentPrimary)\n                .fontColor(getClavigerColors(this.darkMode).textOnAccent)\n                .borderRadius(ClavigerRadius.control)\n",
+      "replace": [
+        "ClavigerLayout.compactTouchTarget",
+        "20"
+      ],
+      "expected": "harmony.layout.tokens",
+      "prefix": "",
+      "suffix": ""
+    },
+    {
+      "platform": "linux",
+      "repository": "SeaDve/Kooha",
+      "commit": "17bc7efd87d242396c2097de7182da4c5ff89113",
+      "path": "src/window/mod.rs",
+      "lines": [
+        207,
+        212
+      ],
+      "fileSHA256": "0ddb9ff9d974fd1c4f09fdbdf4165be1e9aa27ca071f47e5233346129ca83c51",
+      "excerptSHA256": "cc058b1e726b2c1f8e5af80743c215619dbb9f4d9f93f46319f4b7233f7cb13b",
+      "original": "repaired",
+      "excerpt": "        let dialog = adw::AlertDialog::builder()\n            .heading(gettext(\"Quit the Application?\"))\n            .body(body_text)\n            .close_response(CANCEL_RESPONSE_ID)\n            .default_response(CANCEL_RESPONSE_ID)\n            .build();\n",
+      "replace": [
+        "adw::AlertDialog",
+        "gtk4::MessageDialog"
+      ],
+      "expected": "linux.dialog.adw-alert",
+      "prefix": "fn confirm_close() {\n",
+      "suffix": "\n}"
+    },
+    {
+      "platform": "web",
+      "repository": "xiaolai/claviger",
+      "commit": "7069235b5f7c1e6e692f64cb4a2eef964f643dbd",
+      "path": "apps/site/index.html",
+      "lines": [
+        445,
+        445
+      ],
+      "fileSHA256": "81c4a065ba7ccf32ff8e7c4be2ec5aab0998473c411404bb41ebf12de0394693",
+      "excerptSHA256": "ee834bd7ab376292942782349fba1a2e4c384eeac8e8c56adffa19280039d215",
+      "original": "repaired",
+      "excerpt": "                <button class=\"query-chip\" type=\"button\" data-demo-query=\"gihub\" aria-pressed=\"false\">gihub</button>\n",
+      "replace": [
+        "<button class=\"query-chip\" type=\"button\" data-demo-query=\"gihub\" aria-pressed=\"false\">gihub</button>",
+        "<div onclick=\"filter()\" class=\"query-chip\" data-demo-query=\"gihub\" aria-pressed=\"false\">gihub</div>"
+      ],
+      "expected": "web.a11y.div-click",
+      "prefix": "",
+      "suffix": ""
+    }
+  ]
+}

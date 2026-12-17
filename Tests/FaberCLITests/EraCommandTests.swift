@@ -60,6 +60,7 @@ struct EraCommandTests {
         let shipped = CLIRunner.run(arguments: ["spec", "status", "--json"])
         #expect(shipped.exitCode == 0)
         #expect(shipped.stdout.contains("BUNDLED"))
-        #expect(shipped.stdout.contains("PARTIAL"))
+        #expect(!shipped.stdout.contains("PARTIAL"))
+        #expect(shipped.stdout.components(separatedBy: "PRESENT").count == 8)
     }
 }

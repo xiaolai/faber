@@ -1,0 +1,134 @@
+schema_version: "1.0"
+platform: windows
+patterns:
+  - id: navigation-shell
+    title: "Windows 11 navigation and caption area"
+    summary: "Leave the caption buttons and Snap Layouts under system control. Let NavigationView collapse its pane when the window narrows."
+    recommended_elements:
+      - "AppWindowTitleBar and MicaBackdrop"
+      - "NavigationView with PaneDisplayMode Auto"
+    anti_patterns:
+      - "A frameless window with imitation traffic lights"
+      - "A WebView2 occupying the entire native shell"
+    rule_ids:
+      - windows.chrome.native
+      - windows.shell.winui
+      - windows.layout.clip
+      - windows.rubric.caption
+      - windows.layout.safe-area
+
+  - id: toolbar-and-command-bar
+    title: "CommandBar and keyboard access"
+    summary: "Put frequent actions in PrimaryCommands and move lower-frequency actions to overflow. Give keyboard users access keys and visible focus."
+    recommended_elements:
+      - "CommandBar and AppBarButton"
+      - "AccessKey and KeyboardAccelerator"
+    anti_patterns:
+      - "Every command forced into the title bar"
+      - "An icon without a UI Automation name"
+    rule_ids:
+      - windows.layout.row-alignment
+      - windows.a11y.icon-button-name
+      - windows.rubric.caption
+
+  - id: inspector-and-detail-pane
+    title: "Selected-item details and settings"
+    summary: "Keep item properties beside the selection in wide windows. At compact widths show a separate detail page and a clear route back to the list."
+    recommended_elements:
+      - "Grid with VisualStateManager and AdaptiveTrigger"
+      - "NavigationView.SettingsInvoked and BreadcrumbBar"
+    anti_patterns:
+      - "A rigid inspector wider than the available window"
+      - "An app-wide setting on a temporary selection flyout"
+    rule_ids:
+      - windows.layout.clip
+      - windows.layout.tokens
+      - windows.rubric.density
+
+  - id: modal-sheet-and-popover
+    title: "Rooted dialogs and contextual flyouts"
+    summary: "Associate a ContentDialog with the current XamlRoot and choose a safe default. Use a flyout anchored to its invoker for a short action list."
+    recommended_elements:
+      - "ContentDialog with XamlRoot and DefaultButton"
+      - "Flyout or MenuFlyout"
+    anti_patterns:
+      - "A full-window acrylic overlay for a menu"
+      - "A clipped confirmation button at high DPI"
+    rule_ids:
+      - windows.layout.clip
+      - windows.a11y.name
+      - windows.rubric.density
+
+  - id: action-buttons-and-hit-targets
+    title: "Named Fluent commands"
+    summary: "Size the hit area independently of the symbol. Preserve default touch spacing on touch-first layouts and check keyboard reachability in compact density."
+    recommended_elements:
+      - "Button or AppBarButton with SymbolIcon"
+      - "AutomationProperties.Name and ToolTipService.ToolTip"
+    anti_patterns:
+      - "Using the automation ID as the spoken label"
+      - "A small icon with no additional clickable area"
+    rule_ids:
+      - windows.target.hit-area
+      - windows.a11y.icon-button-name
+      - windows.a11y.name
+      - windows.layout.sibling-overlap
+
+  - id: forms-and-text-input
+    title: "Labeled editors and input methods"
+    summary: "Give each editor a persistent header. Keep the IME candidate window active until text is committed and avoid firing a default action on composition."
+    recommended_elements:
+      - "TextBox.Header and PasswordBox"
+      - "KeyboardAccelerator and TextBox.TextCompositionStarted"
+    anti_patterns:
+      - "A KeyDown shortcut that confirms a dialog during composition"
+      - "A placeholder that disappears with the field label"
+    rule_ids:
+      - windows.input.ime-composition
+      - windows.a11y.name
+
+  - id: lists-tables-and-collections
+    title: "Virtualized item and column views"
+    summary: "Keep ListView in a bounded grid cell so the built-in scroll viewer can recycle rows. Align headings and values at each display scale."
+    recommended_elements:
+      - "ListView with a Grid item template"
+      - "GridView or ItemsRepeater with a scrolling host"
+    anti_patterns:
+      - "A ListView measured with infinite height inside another ScrollViewer"
+      - "Hard-coded column widths that cut off translated values"
+    rule_ids:
+      - windows.layout.tokens
+      - windows.layout.clip
+      - windows.layout.semantic-separator
+
+  - id: typography-contrast-and-cjk
+    title: "Theme resources and contrast themes"
+    summary: "Use paired ThemeResource brushes and Fluent text styles. Check the active contrast theme and localized strings at multiple display scales."
+    recommended_elements:
+      - "TextFillColorPrimaryBrush and BodyTextBlockStyle"
+      - "ResourceDictionary.ThemeDictionaries with HighContrast"
+    anti_patterns:
+      - "Hard-coded text colors that disappear in contrast themes"
+      - "A fixed row height clipping CJK text"
+    rule_ids:
+      - windows.color.semantic
+      - windows.contrast.text
+      - windows.contrast.ui
+      - windows.layout.cjk-leading
+      - windows.layout.cjk-truncation
+      - windows.contrast.apca-text
+      - windows.contrast.apca-ui
+
+  - id: feedback-empty-and-motion
+    title: "Inline feedback and taskbar identity"
+    summary: "Show a recoverable error in an InfoBar near its cause and use determinate progress when possible. Check the small unplated taskbar icon against both themes."
+    recommended_elements:
+      - "InfoBar with an action button"
+      - "ProgressBar or ProgressRing and targetsize unplated assets"
+    anti_patterns:
+      - "An indefinite spinner after a request has failed"
+      - "A second colored tile painted behind the taskbar glyph"
+    rule_ids:
+      - windows.status.placeholder
+      - windows.rubric.density
+      - windows.contrast.ui

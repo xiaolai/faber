@@ -49,10 +49,13 @@ if __package__ in (None, ""):
         EXIT_PASS,
         EXIT_USAGE,
         Verdict,
+        clean_frame_path,
         grade_bundle,
         grade_inspect_payload,
     )
-    from conformance.guidelines import get_rule_metadata_map  # type: ignore[import-not-found]
+    from conformance.analyzers.rust_ast import analyze_gtk_css
+    from conformance.rubric import build_rubric, MAX_SCREENS
+    from conformance.guidelines import PLATFORMS, get_rule_metadata_map, platform_key  # type: ignore[import-not-found]
     from conformance.rules import ALL_RULES, Finding  # type: ignore[import-not-found]
 else:
     from .analyzers import (
@@ -79,10 +82,13 @@ else:
         EXIT_PASS,
         EXIT_USAGE,
         Verdict,
+        clean_frame_path,
         grade_bundle,
         grade_inspect_payload,
     )
-    from .guidelines import get_rule_metadata_map
+    from .analyzers.rust_ast import analyze_gtk_css
+    from .rubric import build_rubric, MAX_SCREENS
+    from .guidelines import PLATFORMS, get_rule_metadata_map, platform_key
     from .rules import ALL_RULES, Finding
 
 PLATFORM_EXTENSIONS: Dict[str, Set[str]] = {
@@ -92,7 +98,7 @@ PLATFORM_EXTENSIONS: Dict[str, Set[str]] = {
     "android": {".kt"},
     "windows": {".xaml", ".cs"},
     "linux": {".rs", ".css"},
-    "harmonyos": {".ets"},
+    "harmony": {".ets"},
 }
 
 EXTENSION_ANALYZERS = {
@@ -137,6 +143,13 @@ def _scan_inline_allows(file_path: Path, root: Path) -> List[Dict[str, Any]]:
     return records
 
 
+def _lower_level(detector: str, metadata: Dict[str, Any], key: str) -> str:
+    """Neither the detector nor a pinned policy can promote the other's evidence."""
+    levels = ("info", "warning", "error") if key == "severity" else ("advisory", "inferred", "measured")
+    configured = metadata.get(key, detector)
+    return next(level for level in levels if level in (detector, configured))
+
+
 def _enrich_static_finding(
     finding: Finding,
     root: Path,
@@ -148,12 +161,12 @@ def _enrich_static_finding(
     if not legacy_alias and meta.get("legacy_aliases"):
         legacy_alias = str(meta["legacy_aliases"][0])
     return {
-        "ruleId": finding.rule_id,
+        "ruleId": meta.get("id", finding.rule_id),
         "legacyAlias": legacy_alias,
         "source": "static",
         "tier": "static",
-        "severity": str(meta.get("severity") or finding.severity),
-        "confidence": str(meta.get("confidence") or finding.confidence or "measured"),
+        "severity": _lower_level(finding.severity, meta, "severity"),
+        "confidence": _lower_level(finding.confidence, meta, "confidence"),
         "message": finding.message,
         "path": _normalize_finding_path(finding.path, root) if finding.path else "",
         "line": int(finding.line or 0),
@@ -177,54 +190,60 @@ def _enrich_live_finding(
     raw_sev = str(raw.get("severity") or "error").lower()
     severity = "error" if raw_sev in ("fail", "error") else ("warning" if raw_sev in ("warn", "warning", "review_required") else "info")
     return {
-        "ruleId": code,
+        "ruleId": meta.get("id", code),
         "legacyAlias": legacy_alias,
         "source": "live",
         "tier": "runtime",
-        "severity": severity,
-        "confidence": str(raw.get("confidence") or meta.get("confidence") or "measured"),
+        "severity": _lower_level(severity, meta, "severity"),
+        "confidence": _lower_level(raw.get("confidence") or "measured", meta, "confidence"),
         "message": str(raw.get("message") or ""),
         "path": "",
         "line": 0,
         "snippet": str(raw.get("element_id") or raw.get("cell_id") or ""),
+        "cellId": str(raw.get("cell_id") or ""),
+        "metrics": raw.get("metrics") or {},
         "elementId": str(raw.get("element_id") or ""),
         "officialCitation": meta.get("official_citation"),
         "nativeFix": meta.get("native_fix"),
     }
 
 
-def _unified_fingerprint(item: Dict[str, Any]) -> Tuple[str, str, str, str]:
+def _canonical_metrics(value: Any) -> Any:
+    # Swift re-encodes integral JSON doubles as integers. Preserve fractional
+    # differences, which can represent a regression in the same control.
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {k: _canonical_metrics(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_canonical_metrics(v) for v in value]
+    return value
+
+
+def _unified_fingerprint(item: Dict[str, Any]) -> Tuple[str, ...]:
+    # One occurrence cannot buy a waiver for another screen or a more severe finding.
     return (
-        str(item.get("ruleId") or ""),
-        str(item.get("source") or ""),
-        str(item.get("path") or item.get("elementId") or ""),
+        str(item.get("ruleId") or item.get("rule_id") or item.get("code") or ""),
+        str(item.get("source") or ("live" if item.get("element_id") or item.get("elementId") else "static")),
+        str(item.get("path") or item.get("elementId") or item.get("element_id") or ""),
+        str(item.get("cellId") or item.get("cell_id") or ""),
         str(item.get("snippet") or item.get("message") or ""),
+        str(item.get("severity", "error")),
+        # Match the actual measured violation, even if a control kept the same ref.
+        json.dumps(_canonical_metrics(item.get("metrics") or {}), sort_keys=True, separators=(",", ":")),
     )
 
 
-def _load_unified_baseline(baseline_path: Path) -> Counter[Tuple[str, str, str, str]]:
+def _load_unified_baseline(baseline_path: Path, platform: str) -> Counter[Tuple[str, ...]]:
     data = json.loads(baseline_path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
-        entries = data.get("findings") or data.get("entries") or []
-    elif isinstance(data, list):
-        entries = data
-    else:
+        if data.get("platform") and platform_key(data["platform"]) != platform:
+            return Counter()
+        data = data.get("findings") or data.get("entries") or []
+    if not isinstance(data, list):
         raise ValueError(f"Invalid baseline JSON structure in {baseline_path}")
-    counts: Counter[Tuple[str, str, str, str]] = Counter()
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        rid = str(entry.get("ruleId") or entry.get("rule_id") or entry.get("code") or "").strip()
-        if not rid:
-            continue
-        fp = (
-            rid,
-            str(entry.get("source") or ("live" if entry.get("element_id") or entry.get("elementId") else "static")),
-            str(entry.get("path") or entry.get("elementId") or entry.get("element_id") or ""),
-            str(entry.get("snippet") or entry.get("message") or ""),
-        )
-        counts[fp] += 1
-    return counts
+    return Counter(_unified_fingerprint(item) for item in data
+                   if isinstance(item, dict) and item.get("confidence", "measured") == "measured")
 
 
 def run_unified_audit(
@@ -234,7 +253,7 @@ def run_unified_audit(
     bundle_dir: Optional[Path] = None,
     image_path: Optional[Path] = None,
     platform: str = "web",
-    static: bool = True,
+    static: Optional[bool] = None,
     live: bool = False,
     rubric: bool = False,
     strict: bool = True,
@@ -247,6 +266,11 @@ def run_unified_audit(
     project_rules: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run unified static + live + advisory HIG audit and return a structured receipt."""
+    if static is None:
+        static = not rubric
+    platform = platform_key(platform)
+    if platform not in PLATFORMS:
+        raise ValueError(f"Unknown audit platform: {platform}")
     # The Swift resolver binds this policy to the project's exact release and
     # target era. Filter before applying any allowlist or baseline budget.
     rule_meta = project_rules["metadata"] if project_rules is not None else get_rule_metadata_map(platform)
@@ -304,7 +328,7 @@ def run_unified_audit(
 
         allowed_exts = PLATFORM_EXTENSIONS.get(platform)
         raw_static: List[Finding] = []
-        if platform != "web":
+        if platform in ("windows", "macos", "linux"):
             raw_static.extend(_check_repo_level_guards(resolved, changed_paths=changed_paths))
 
         files = _collect_source_files(resolved, changed_paths=changed_paths)
@@ -312,16 +336,34 @@ def run_unified_audit(
             files = [f for f in files if f.suffix.lower() in allowed_exts]
         files_scanned = len(files)
 
+        inline = {}
         for fpath in files:
-            suppressed.extend(item for item in _scan_inline_allows(fpath, root) if item["ruleId"] not in excluded)
+            for item in _scan_inline_allows(fpath, root):
+                if item["ruleId"] not in excluded:
+                    inline[(item["path"], item["line"], item["ruleId"])] = item
+                    suppressed.append(item)
             src = fpath.read_text(encoding="utf-8")
-            analyzer = EXTENSION_ANALYZERS[fpath.suffix.lower()]
-            raw_static.extend(analyzer(fpath, src))
+            ext = fpath.suffix.lower()
+            if ext == ".swift":
+                raw_static.extend(analyze_swift(fpath, src, platform=platform))
+            elif platform == "linux" and ext == ".css":
+                raw_static.extend(analyze_gtk_css(fpath, src))
+            else:
+                raw_static.extend(EXTENSION_ANALYZERS[ext](fpath, src))
 
         for sf in raw_static:
             if sf.rule_id in excluded or sf.legacy_alias in excluded:
                 continue
-            if sf.tier != "tier0" and _is_allowlisted(sf, allowlist):
+            enriched = _enrich_static_finding(sf, root, rule_meta)
+            ids = (sf.rule_id, sf.legacy_alias, enriched["ruleId"])
+            if sf.tier != "tier0" and any(
+                (enriched["path"], line, key) in inline for key in ids for line in (sf.line, sf.line - 1)
+            ):
+                continue
+            if sf.tier != "tier0" and (_is_allowlisted(sf, allowlist) or any(
+                entry["rule"] == enriched["ruleId"] and (entry.get("path") or "") in sf.path
+                for entry in allowlist
+            )):
                 suppressed.append(
                     {
                         "ruleId": sf.rule_id,
@@ -332,7 +374,7 @@ def run_unified_audit(
                     }
                 )
                 continue
-            findings.append(_enrich_static_finding(sf, root, rule_meta))
+            findings.append(enriched)
 
     # 2. Live pass
     if live:
@@ -350,7 +392,7 @@ def run_unified_audit(
                 if isinstance(entry, dict) and entry.get("rule"):
                     allow_map[str(entry["rule"])] = str(entry.get("reason") or "explicit faber-allow")
         elif bundle_dir is not None:
-            live_report = grade_bundle(bundle_dir)
+            live_report = grade_bundle(bundle_dir, platform_override=platform)
             allow_map = {}
         else:
             live_report = {
@@ -371,7 +413,12 @@ def run_unified_audit(
         contrast_report = live_report.get("contrast")
         elements_inspected = int((live_report.get("summary") or {}).get("elementsInspected") or 0)
 
-        if live_report.get("reason") == "UNSETTLED_FRAME" or live_report.get("verdict") == Verdict.INFRA_ERROR.value:
+        observed = (inspect_payload or {}).get("platform") or live_report.get("platform")
+        if observed and observed != "unknown" and platform_key(observed) != platform:
+            live_report = {"verdict": Verdict.INFRA_ERROR.value, "reason": "PLATFORM_MISMATCH"}
+            contrast_report = None
+        if (live_report.get("exitCodeHint") == EXIT_INFRA or
+                live_report.get("verdict") in (Verdict.INFRA_ERROR.value, Verdict.SKIPPED.value)):
             reason = str(live_report.get("reason") or "INFRA_ERROR")
             return {
                 "schemaVersion": "1.0",
@@ -396,13 +443,16 @@ def run_unified_audit(
                 "reason": reason,
             }
 
+        contrast_failed = False
         for lf in live_report.get("findings", []):
             enriched = _enrich_live_finding(lf, rule_meta)
             rid = enriched["ruleId"]
             alias = enriched.get("legacyAlias")
-            if rid in excluded or alias in excluded:
+            if rid in excluded or alias in excluded or lf.get("code") in excluded:
                 continue
-            allow_reason = allow_map.get(rid) or (allow_map.get(alias) if alias else None)
+            if str(lf.get("code")).startswith("contrast.") and enriched["confidence"] == "measured":
+                contrast_failed = True
+            allow_reason = allow_map.get(rid) or allow_map.get(lf.get("code")) or allow_map.get(alias)
             if allow_reason:
                 suppressed.append(
                     {
@@ -416,9 +466,25 @@ def run_unified_audit(
                 continue
             findings.append(enriched)
 
+        if project_rules is not None and contrast_report:
+            contrast_codes = ("contrast.wcag-aa.text", "contrast.wcag-aa.ui", "contrast.apca.text", "contrast.apca.ui")
+            if not any(code in rule_meta and code not in excluded and
+                       rule_meta[code].get("confidence") == "measured" for code in contrast_codes):
+                contrast_report = {"contrastStatus": "UNMEASURED", "checkedColorPairs": 0,
+                                   "minTextRatio": None, "minUIRatio": None}
+            elif contrast_report["checkedColorPairs"]:
+                contrast_report["contrastStatus"] = "FAIL" if contrast_failed else "PASS"
+
     # 3. Optional advisory rubric findings (never exit 1)
-    if rubric and advisory_findings:
-        for af in advisory_findings:
+    shelf = None
+    if rubric:
+        shelf, prompts = build_rubric(
+            platform, rule_meta, excluded, inspect=inspect_payload, image=image_path,
+            bundle=bundle_dir or target_path, pinned=project_rules is not None,
+        )
+        for af in [*prompts, *(advisory_findings or [])[:MAX_SCREENS]]:
+            if af.get("ruleId") in excluded:
+                continue
             findings.append(
                 {
                     "ruleId": str(af.get("ruleId") or "advisory.taste"),
@@ -443,13 +509,17 @@ def run_unified_audit(
 
     # 5. Apply optional --baseline ratchet
     baseline_meta: Optional[Dict[str, Any]] = None
-    if baseline_path is not None:
-        budget = _load_unified_baseline(baseline_path)
+    if baseline_path is not None and (static or live):
+        try:
+            budget = _load_unified_baseline(baseline_path, platform)
+        except (OSError, ValueError):
+            reason = "INVALID_BASELINE"
+            budget = Counter()
         ratcheted: List[Dict[str, Any]] = []
         suppressed_count = 0
         for item in findings:
             fp = _unified_fingerprint(item)
-            if budget[fp] > 0:
+            if item["confidence"] == "measured" and budget[fp] > 0:
                 budget[fp] -= 1
                 suppressed_count += 1
                 continue
@@ -469,10 +539,12 @@ def run_unified_audit(
     blocking = [
         f
         for f in findings
-        if f["confidence"] == "measured" and (strict or f["severity"] == "error")
+        if f["confidence"] == "measured" and (f["severity"] == "error" or (strict and f["severity"] == "warning"))
     ]
     verdict = Verdict.FAIL if blocking else Verdict.PASS
     exit_code = EXIT_FAIL if blocking else EXIT_PASS
+    if reason == "INVALID_BASELINE":
+        verdict, exit_code = Verdict.INFRA_ERROR, EXIT_INFRA
 
     return {
         "schemaVersion": "1.0",
@@ -494,6 +566,7 @@ def run_unified_audit(
         "findings": findings,
         "suppressed": suppressed,
         "baseline": baseline_meta,
+        **({"rubric": shelf} if shelf is not None else {}),
         "reason": reason,
     }
 
@@ -514,7 +587,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument("--bundle", type=Path, default=None, help="EvidenceBundle directory for live audit")
     parser.add_argument("--image", type=Path, default=None, help="Captured frame PNG for --geometry-json")
-    parser.add_argument("--platform", type=str, default="web", help="Target platform (default: web)")
+    parser.add_argument("--platform", type=platform_key, choices=PLATFORMS, default="web", help="Target platform (default: web)")
     parser.add_argument("--static", action="store_true", help="Enable static AST/structural checks")
     parser.add_argument("--live", action="store_true", help="Enable live geometry/contrast/tier2 checks")
     parser.add_argument("--rubric", action="store_true", help="Enable Tier 3 advisory rubric checks (exit 0)")
@@ -528,44 +601,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     args = parser.parse_args(argv)
 
-    run_static = args.static or (not args.static and not args.live and args.target is not None)
-    run_live = args.live or (not args.static and not args.live and (args.geometry_json is not None or args.bundle is not None))
+    implicit = not (args.static or args.live or args.rubric)
+    run_static = args.static or (implicit and args.target is not None)
+    run_live = args.live or (implicit and (args.geometry_json is not None or args.bundle is not None))
 
     if not run_static and not run_live and not args.rubric:
         parser.error("Provide --target and/or --geometry-json / --bundle")
         return EXIT_USAGE
 
-    inspect_payload: Optional[Dict[str, Any]] = None
+    inspect_payload = None
     if args.geometry_json is not None:
-        if not args.geometry_json.is_file():
-            err = {
-                "schemaVersion": "1.0",
-                "verdict": Verdict.INFRA_ERROR.value,
-                "exitCode": EXIT_INFRA,
-                "platform": args.platform,
-                "strict": args.strict,
-                "modes": {"static": run_static, "live": run_live, "rubric": args.rubric},
-                "summary": {
-                    "totalFindings": 0,
-                    "measuredCount": 0,
-                    "inferredCount": 0,
-                    "advisoryCount": 0,
-                    "suppressedCount": 0,
-                    "filesScanned": 0,
-                    "elementsInspected": 0,
-                },
-                "contrast": None,
-                "findings": [],
-                "suppressed": [],
-                "baseline": None,
-                "reason": f"GEOMETRY_JSON_MISSING:{args.geometry_json}",
-            }
-            if args.json:
-                print(json.dumps(err, indent=2))
-            else:
-                print(f"Faber Audit: INFRA_ERROR (missing {args.geometry_json})", file=sys.stderr)
-            return EXIT_INFRA
-        inspect_payload = json.loads(args.geometry_json.read_text(encoding="utf-8"))
+        try:
+            inspect_payload = json.loads(args.geometry_json.read_text(encoding="utf-8"))
+            if not isinstance(inspect_payload, dict):
+                raise ValueError("Expected an observation object")
+            if args.image is None:
+                args.image = clean_frame_path(inspect_payload, args.geometry_json.parent)
+        except (OSError, ValueError, RuntimeError):
+            inspect_payload = {"status": "INFRA_ERROR", "reason": "INVALID_INSPECT_EVIDENCE"}
 
     receipt = run_unified_audit(
         target_path=args.target,
@@ -596,6 +649,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for f in receipt["findings"]:
             loc = f"{f['path']}:{f['line']}" if f.get("line") else (f.get("elementId") or f.get("path") or "-")
             print(f"  {f['ruleId']} ({f['confidence']}/{f['severity']}) {loc}: {f['message']}")
+        if receipt.get("reason"):
+            print(receipt["reason"])
+        if receipt.get("rubric", {}).get("reason"):
+            print(receipt["rubric"]["reason"])
+            for criterion in receipt["rubric"]["criteria"]:
+                print(f"  {criterion['ruleId']} (advisory) {criterion['prompt']}")
 
     return int(receipt["exitCode"])
 

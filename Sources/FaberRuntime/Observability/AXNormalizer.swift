@@ -15,10 +15,13 @@ public struct RawAccessibilityNode: Sendable, Equatable {
     public var fullText, rowGroup: String?
     public var container: AgentRect?
     public var scrollWidth, clientWidth, scrollHeight, clientHeight: Double?
+    public var overflowX, overflowY: String?
+    public var isInline, decorative: Bool?
     public var truncated, visible: Bool?
     public var fontSizePt, lineHeightPt: Double?
     public var fgColor, bgColor: String?
     public var isLargeText, isUIComponent: Bool?
+    public var fontCJKVerified: Bool?
 
     public init(
         role: String,
@@ -43,6 +46,10 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         clientWidth: Double? = nil,
         scrollHeight: Double? = nil,
         clientHeight: Double? = nil,
+        overflowX: String? = nil,
+        overflowY: String? = nil,
+        isInline: Bool? = nil,
+        decorative: Bool? = nil,
         truncated: Bool? = nil,
         visible: Bool? = nil,
         fontSizePt: Double? = nil,
@@ -50,7 +57,8 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         fgColor: String? = nil,
         bgColor: String? = nil,
         isLargeText: Bool? = nil,
-        isUIComponent: Bool? = nil
+        isUIComponent: Bool? = nil,
+        fontCJKVerified: Bool? = nil
     ) {
         self.role = role
         self.name = name
@@ -74,6 +82,10 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         self.clientWidth = clientWidth
         self.scrollHeight = scrollHeight
         self.clientHeight = clientHeight
+        self.overflowX = overflowX
+        self.overflowY = overflowY
+        self.isInline = isInline
+        self.decorative = decorative
         self.truncated = truncated
         self.visible = visible
         self.fontSizePt = fontSizePt
@@ -82,6 +94,7 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         self.bgColor = bgColor
         self.isLargeText = isLargeText
         self.isUIComponent = isUIComponent
+        self.fontCJKVerified = fontCJKVerified
     }
 }
 
@@ -120,6 +133,10 @@ public enum AXNormalizer {
             inspect.clientWidth = node.clientWidth
             inspect.scrollHeight = node.scrollHeight
             inspect.clientHeight = node.clientHeight
+            inspect.overflowX = node.overflowX
+            inspect.overflowY = node.overflowY
+            inspect.isInline = node.isInline
+            inspect.decorative = node.decorative
             inspect.truncated = node.truncated
             inspect.visible = node.visible
             inspect.fontSizePt = node.fontSizePt
@@ -128,6 +145,7 @@ public enum AXNormalizer {
             inspect.bgColor = node.bgColor
             inspect.isLargeText = node.isLargeText
             inspect.isUIComponent = node.isUIComponent
+            inspect.fontCJKVerified = node.fontCJKVerified
             nodes.append(inspect)
             for child in node.children {
                 try visit(child, parent: ref, level: level + 1)

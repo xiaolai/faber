@@ -261,10 +261,15 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
                 enabled: item["enabled"] as? Bool ?? true,
                 children: try children.map { try node($0, depth: depth + 1) },
                 text: item["text"] as? String,
+                rowGroup: item["rowGroup"] as? String,
                 scrollWidth: doubleValue(item["scrollWidth"]),
                 clientWidth: doubleValue(item["clientWidth"]),
                 scrollHeight: doubleValue(item["scrollHeight"]),
                 clientHeight: doubleValue(item["clientHeight"]),
+                overflowX: item["overflowX"] as? String,
+                overflowY: item["overflowY"] as? String,
+                isInline: item["isInline"] as? Bool,
+                decorative: item["decorative"] as? Bool,
                 truncated: item["truncated"] as? Bool,
                 visible: item["visible"] as? Bool,
                 fontSizePt: doubleValue(item["fontSizePt"]),
@@ -357,26 +362,62 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
       function resolveBg(el) {
         let cur = el;
         while (cur) {
-          const bg = getComputedStyle(cur).backgroundColor;
-          if (parseAlpha(bg) > 0.05) return bg;
+          const style = getComputedStyle(cur);
+          // Images, gradients and translucent paints need flattened pixels.
+          if (style.backgroundImage && style.backgroundImage !== 'none') return null;
+          const bg = style.backgroundColor;
+          if (parseAlpha(bg) > 0) return bg;
           cur = cur.parentElement;
         }
-        const rootScheme = (getComputedStyle(document.documentElement).colorScheme || '').toLowerCase();
-        if (rootScheme.includes('dark') && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-          return 'rgb(18, 18, 18)';
-        }
-        return 'rgb(255, 255, 255)';
+        return null;
+      }
+      function nameFromLabels(el) {
+        const ids = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+        const referenced = ids.map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean);
+        if (referenced.length) return referenced.join(' ');
+        const aria = el.getAttribute('aria-label')?.trim();
+        if (aria) return aria;
+        return Array.from(el.labels || [], label => label.innerText?.trim() || label.textContent?.trim())
+          .filter(Boolean).join(' ');
+      }
+      function points(value) {
+        return /^\d+(?:\.\d+)?px$/.test(value) ? parseFloat(value) * 0.75 : null;
       }
       const nodes = [];
       const represented = new Map();
-      const selector = '[data-faber-role], button, a, input, select, textarea, p, h1, h2, h3, label, main, section, article, [role], [id]';
-      for (const el of document.querySelectorAll(selector)) {
-        const r = el.getBoundingClientRect();
+      const root = document.scrollingElement;
+      if (root && root.clientWidth > 0 && root.clientHeight > 0 && root.scrollHeight > root.clientHeight) {
+        // The viewport normally scrolls even when <html> computes to
+        // overflow:visible. In that case the body's overflow propagates.
+        const style = getComputedStyle(root);
+        const useBody = root === document.documentElement && document.body &&
+          style.overflowX === 'visible' && style.overflowY === 'visible';
+        const overflow = useBody ? getComputedStyle(document.body).overflowY : style.overflowY;
+        if (['visible', 'auto', 'scroll'].includes(overflow)) {
+          const children = [];
+          represented.set(root, {children, depth:1});
+          nodes.push({
+            role:'document', name:'', nativeId:root.id || null, children,
+            x:0, y:0, width:root.clientWidth, height:root.clientHeight,
+            scrollHeight:root.scrollHeight, clientHeight:root.clientHeight,
+            scrollWidth:root.scrollWidth, clientWidth:root.clientWidth,
+            overflowY:'auto', interactive:false, enabled:true, visible:true
+          });
+        }
+      }
+      const selector = '[data-faber-role], [data-faber-row-group], [data-row-group], button, a, input, select, textarea, img, p, h1, h2, h3, label, main, section, article, [role], [id]';
+      // Preserve even unnamed scroll containers as ancestors of offscreen children.
+      const wrappers = 'div, ul, ol, aside, nav, form, header, footer, dialog';
+      for (const el of document.querySelectorAll(selector + ', ' + wrappers)) {
+        if (el === root && represented.has(root)) continue;
         const st = getComputedStyle(el);
+        if (el.matches(wrappers) && !el.matches(selector) && st.position !== 'fixed' &&
+            ![st.overflowX, st.overflowY].some(v => ['auto','scroll','hidden','clip'].includes(v))) continue;
+        const r = el.getBoundingClientRect();
         const visible = st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.01 && r.width >= 1 && r.height >= 1;
         if (!visible && !el.id) continue;
         if (r.width < 1 || r.height < 1) continue;
-        const interactive = el.matches('button, a, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"]');
+        const interactive = el.matches('button, a[href], input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"]');
         const tag = el.tagName.toLowerCase();
         let ownText = '';
         for (const child of el.childNodes) {
@@ -386,15 +427,23 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         const inner = (el.innerText || '').trim();
         const isLeafText = ['p', 'h1', 'h2', 'h3', 'label', 'a', 'button', 'span'].includes(tag) || !!el.getAttribute('data-faber-role');
         const text = (isLeafText ? inner : ownText).slice(0, 200);
-        const ariaLabel = el.getAttribute('aria-label');
-        const titleAttr = el.getAttribute('title');
-        const resolvedName = (ariaLabel || (interactive ? inner : '') || titleAttr || el.placeholder || '').trim().slice(0, 80);
-        const fontSizePx = parseFloat(st.fontSize) || 14;
-        const fontSizePt = fontSizePx * 0.75;
-        const lineHeightPx = st.lineHeight === 'normal' ? fontSizePx * 1.2 : (parseFloat(st.lineHeight) || fontSizePx * 1.2);
-        const lineHeightPt = lineHeightPx * 0.75;
+        const role = el.getAttribute('data-faber-role') || el.getAttribute('role') || tag;
+        const isImage = tag === 'img' || role === 'img';
+        const labels = nameFromLabels(el);
+        const alt = el.getAttribute('alt');
+        const decorative = isImage && (role === 'presentation' || role === 'none' ||
+          !!el.closest('[aria-hidden="true"]') || (alt === '' && !labels));
+        const prose = tag === 'a' && interactive && st.display === 'inline' &&
+          !el.closest('nav, [role="navigation"], [role="toolbar"]') &&
+          el.closest('p, li, blockquote, dd, figcaption');
+        const isInline = !!prose && (prose.innerText || '').trim() !== inner;
+        const contentName = interactive && !['input','select','textarea'].includes(tag)
+          ? inner || el.querySelector('img[alt]')?.getAttribute('alt') : '';
+        const resolvedName = (labels || alt || contentName || el.getAttribute('title') || el.placeholder || '').trim().slice(0, 80);
+        const fontSizePt = points(st.fontSize);
+        const lineHeightPt = points(st.lineHeight);
         const weightNum = parseInt(st.fontWeight, 10) || (st.fontWeight === 'bold' ? 700 : 400);
-        const isLargeText = fontSizePx >= 24 || (weightNum >= 700 && fontSizePx >= 18.66);
+        const isLargeText = fontSizePt == null ? null : fontSizePt >= 18 || (weightNum >= 700 && fontSizePt >= 14);
         const hasTextColor = (text.length > 0 && isLeafText) || ownText.length > 0 || interactive;
         const sw = el.scrollWidth;
         const cw = el.clientWidth;
@@ -403,8 +452,13 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         const hasOverflow = (cw > 0 && sw > cw + 1) || (ch > 0 && sh > ch + 1) || ['section', 'main', 'article', 'div', 'p'].includes(tag);
         // querySelectorAll walks in document order. Skip layout-only and
         // invisible ancestors while keeping the nearest represented parent.
-        let parent = el.parentElement;
-        while (parent && !represented.has(parent)) parent = parent.parentElement;
+        // A viewport-fixed overlay must not inherit the document's scrolling
+        // exemption. Preserve its own descendants and any nested scroll areas.
+        let parent = st.position === 'fixed' ? null : el.parentElement;
+        while (parent && !represented.has(parent)) {
+          if (getComputedStyle(parent).position === 'fixed') { parent = null; break; }
+          parent = parent.parentElement;
+        }
         const ancestor = represented.get(parent);
         const depth = (ancestor?.depth ?? 0) + 1;
         if (depth > 128) throw new Error('DOM tree exceeds the supported inspection depth');
@@ -412,13 +466,17 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         represented.set(el, { children, depth });
         (ancestor?.children ?? nodes).push({
           children,
-          role: el.getAttribute('data-faber-role') || el.getAttribute('role') || tag,
+          role,
           name: resolvedName,
           nativeId: el.id || null,
           x: r.x, y: r.y, width: r.width, height: r.height,
           interactive: interactive,
           enabled: !el.matches(':disabled') && !el.closest('[inert], [aria-disabled="true"]'),
           text: text,
+          rowGroup: el.getAttribute('data-faber-row-group')?.trim() || el.getAttribute('data-row-group')?.trim() || null,
+          overflowX: st.overflowX,
+          overflowY: st.overflowY,
+          isInline, decorative,
           scrollWidth: hasOverflow ? sw : null,
           clientWidth: hasOverflow ? cw : null,
           scrollHeight: hasOverflow ? sh : null,
@@ -434,6 +492,20 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         });
       }
       return { nodes, href: location.href, dpr: window.devicePixelRatio || 1 };
+    }
+    async function sampleDOM(page, capture) {
+      // Count consecutive matching observations, bracketing the actual PNG.
+      let previous = JSON.stringify(await page.evaluate(readDOM));
+      let quietFrames = 0, raw, png;
+      for (let i = 0; i < 2; ++i) {
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+        if (i === 1) png = await capture();
+        raw = await page.evaluate(readDOM);
+        const current = JSON.stringify(raw);
+        quietFrames = current === previous ? quietFrames + 1 : 0;
+        previous = current;
+      }
+      return { ...raw, png, quietFrames };
     }
     async function dispatchAction(page, action) {
       const xy = action.xy;
@@ -557,11 +629,9 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
       return data;
     }
     async function describe(entry) {
-      const raw = await entry.page.evaluate(readDOM);
-      await entry.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const png = await grab(entry);
+      const sample = await sampleDOM(entry.page, () => grab(entry));
       const cookies = await entry.context.cookies();
-      return { ok: true, nodes: raw.nodes, href: raw.href, dpr: raw.dpr, png, cookies, ...entry.drainLogs(), quietFrames: 2, launches };
+      return { ok: true, ...sample, cookies, ...entry.drainLogs(), launches };
     }
     async function handle(msg) {
       if (msg.op === 'stats') return { ok: true, launches, clicks };
@@ -625,9 +695,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         if (action.op === 'tap') clicks += 1;
         const dropped = drop.delete(msg.session);
         if (dropped) return { ok: false, code: 'OUTCOME_UNKNOWN', message: 'CDP reply dropped after dispatch', launches, clicks };
-        const body = await describe(entry);
-        body.quietFrames = 2;
-        return body;
+        return await describe(entry);
       }
       return { ok: false, message: 'unknown op ' + msg.op };
     }

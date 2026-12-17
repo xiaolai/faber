@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "windows",
+  "citations": {
+    "apca-w3": {
+      "id": "apca-w3",
+      "title": "APCA perceptual contrast",
+      "source": "APCA project",
+      "url": "https://git.apcacontrast.com/",
+      "summary": "Faber supplements WCAG ratios with absolute Lc floors of 60 for body text and 45 for large text and controls. These are Faber thresholds."
+    },
+    "w3c-cjk-typography": {
+      "id": "w3c-cjk-typography",
+      "title": "Requirements for Chinese Text Layout (CLREQ)",
+      "source": "W3C Internationalization",
+      "url": "https://www.w3.org/TR/clreq/",
+      "summary": "Chinese layout needs sufficient space for glyphs and line composition. Faber checks for clipping and sets a line-height to font-size floor of 1.35."
+    },
+    "wcag22-sc-1-4-11": {
+      "id": "wcag22-sc-1-4-11",
+      "title": "WCAG 2.2 SC 1.4.11 Non-text Contrast",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#non-text-contrast",
+      "summary": "User interface components and graphical objects require >= 3.0:1 contrast against adjacent colors."
+    },
+    "wcag22-sc-1-4-3": {
+      "id": "wcag22-sc-1-4-3",
+      "title": "WCAG 2.2 SC 1.4.3 Contrast (Minimum)",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#contrast-minimum",
+      "summary": "Normal text requires >= 4.5:1 contrast ratio; large text (>= 18pt or 14pt bold) requires >= 3.0:1."
+    },
+    "win-access": {
+      "id": "win-access",
+      "title": "Expose basic accessibility information",
+      "url": "https://learn.microsoft.com/en-us/windows/apps/design/accessibility/basic-accessibility-information",
+      "summary": "Expose a meaningful accessible name to UI Automation, including when the visible content is a symbol.",
+      "source": "Microsoft Learn"
+    },
+    "win-color": {
+      "id": "win-color",
+      "title": "Contrast themes",
+      "url": "https://learn.microsoft.com/en-us/windows/apps/design/accessibility/high-contrast-themes",
+      "summary": "Use theme-aware resource pairs and check content and controls under contrast themes.",
+      "source": "Microsoft Learn"
+    },
+    "win-ime": {
+      "id": "win-ime",
+      "title": "TextBox.TextCompositionStarted",
+      "url": "https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.textbox.textcompositionstarted",
+      "summary": "Track the interval from TextCompositionStarted through TextCompositionEnded to distinguish candidate editing from a completed command.",
+      "source": "Microsoft Learn"
+    },
+    "win-layout": {
+      "id": "win-layout",
+      "title": "Responsive design techniques",
+      "url": "https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design",
+      "summary": "Resize, reflow or move controls as window space changes.",
+      "source": "Microsoft Learn"
+    },
+    "win-nav": {
+      "id": "win-nav",
+      "title": "NavigationView",
+      "url": "https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/navigationview",
+      "summary": "Use the built-in navigation pane and its adaptive display modes to organize primary destinations.",
+      "source": "Microsoft Learn"
+    },
+    "win-target": {
+      "id": "win-target",
+      "title": "Guidelines for touch targets",
+      "url": "https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-targeting",
+      "summary": "Microsoft describes a typical 40 by 40 effective-pixel touch target. The compact 28 DIP pointer profile is specific to Faber.",
+      "source": "Microsoft Learn"
+    },
+    "win-title": {
+      "id": "win-title",
+      "title": "Windows app title bar",
+      "url": "https://learn.microsoft.com/en-us/windows/apps/design/basics/titlebar-design",
+      "summary": "Keep system caption buttons available and preserve the draggable title-bar region when adding content.",
+      "source": "Microsoft Learn"
+    }
+  }
+}

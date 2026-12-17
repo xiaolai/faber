@@ -139,15 +139,17 @@ def _normalize_finding_path(raw_path: str, root: Path) -> str:
         return p.as_posix()
 
 
-def _finding_fingerprint(path_str: str, rule_id: str, snippet: str, root: Path) -> Tuple[str, str, str]:
+def _finding_fingerprint(path_str: str, rule_id: str, snippet: str, root: Path, message: str = '') -> Tuple[str, ...]:
     return (
         _normalize_finding_path(path_str, root),
         rule_id.strip(),
         snippet.strip(),
+        # A smaller target or worse contrast on the same screen is new debt.
+        message.strip() if rule_id in ALL_RULES and ALL_RULES[rule_id].tier == "tier2" else "",
     )
 
 
-def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, str, str]]:
+def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, ...]]:
     """Load baseline findings from a gate JSON receipt or dedicated baseline JSON file."""
     data = json.loads(baseline_path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
@@ -159,7 +161,7 @@ def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, str, s
     else:
         raise ValueError(f"Invalid baseline JSON structure in {baseline_path}")
 
-    counts: Counter[Tuple[str, str, str]] = Counter()
+    counts: Counter[Tuple[str, ...]] = Counter()
     for item in raw_entries:
         if not isinstance(item, dict):
             continue
@@ -168,7 +170,7 @@ def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, str, s
             continue
         path_str = str(item.get("path", ""))
         snippet = str(item.get("snippet", ""))
-        counts[_finding_fingerprint(path_str, rule_id, snippet, root)] += 1
+        counts[_finding_fingerprint(path_str, rule_id, snippet, root, str(item.get("message") or ""))] += 1
     return counts
 
 
@@ -369,7 +371,7 @@ def run_gate(
             }
 
     # Optional baseline ratchet (--baseline <file>)
-    baseline_counts: Optional[Counter[Tuple[str, str, str]]] = None
+    baseline_counts: Optional[Counter[Tuple[str, ...]]] = None
     if baseline_path is not None:
         try:
             baseline_counts = _load_baseline(baseline_path, root)
@@ -430,7 +432,7 @@ def run_gate(
         tier2_status, tier2_findings, tier2_meta = evaluate_tier2(
             root,
             require_tier2=require_tier2,
-            baseline_path=baseline_path,
+            # The combined gate applies the budget once, after allowlisting.
         )
     else:
         tier2_status, tier2_findings, tier2_meta = "SKIPPED", [], {"evidence_found": False}
@@ -451,7 +453,7 @@ def run_gate(
         suppressed_count = 0
         for f in after_allowlist:
             if f.tier != "tier0":
-                fp = _finding_fingerprint(f.path, f.rule_id, f.snippet, root)
+                fp = _finding_fingerprint(f.path, f.rule_id, f.snippet, root, f.message)
                 if remaining_budget[fp] > 0:
                     remaining_budget[fp] -= 1
                     suppressed_count += 1
@@ -475,14 +477,16 @@ def run_gate(
     tier1_status = "FAIL" if t1_fail else "PASS"
     if t2_fail:
         tier2_status = "FAIL"
+    elif tier2_status == "FAIL":
+        tier2_status = "PASS"
 
-    if strict:
-        failed = bool(filtered)
-    else:
-        failed = any(f.severity == "error" for f in filtered)
+    failed = any(f.confidence == "measured" and (f.severity == "error" or
+                 (strict and f.severity == "warning")) for f in filtered)
+    infrastructure = tier2_meta.get("exit_code") == 3
 
     receipt: Dict[str, Any] = {
-        "verdict": "FAIL" if failed else "PASS",
+        "verdict": "SKIPPED" if infrastructure else "FAIL" if failed else "PASS",
+        "exitCode": 3 if infrastructure else int(failed),
         "strict": strict,
         "target": str(target),
         "files_scanned": len(files),
@@ -563,7 +567,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             loc = f"{f['path']}:{f['line']}" if f["line"] else f["path"]
             print(f"  {f['rule_id']} ({f['tier']}/{f['severity']}) {loc}: {f['message']}")
 
-    return 0 if receipt["verdict"] == "PASS" else 1
+    return receipt.get("exitCode", 0 if receipt["verdict"] == "PASS" else 1)
 
 
 if __name__ == "__main__":

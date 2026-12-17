@@ -1,276 +1,891 @@
 schema_version: "1.0"
 platforms:
-  - apple
-  - web
-  - android
+  - macos
+  - ios
   - windows
+  - android
+  - harmony
   - linux
-  - harmonyos
+  - web
 patterns:
   - id: navigation-shell
-    title: "Primary App Shell & Navigation"
-    intent: "Provide predictable top-level navigation and content hierarchy matching platform windowing."
+    title: "App shell and navigation"
+    intent: "Keep the current destination and selection clear across window sizes."
     shared_invariants:
-      - "Honor native system chrome instead of re-implementing foreign titlebars."
-      - "Preserve clean hierarchy across narrow and wide breakpoints without clipping."
+      - "Use the platform navigation model and leave system chrome operable."
+      - "Retain state across resize, rotation and supported fold postures."
     platforms:
+      macos:
+        native_constructs:
+          - "WindowGroup or DocumentGroup"
+          - "NavigationSplitView with List(selection:)"
+        key_rules:
+          - macos.chrome.native
+          - macos.layout.clip
+          - macos.rubric.workspace
+          - macos.layout.safe-area
+        anti_patterns:
+          - "A hidden title bar with three painted dots"
+          - "A bottom tab bar that duplicates the sidebar"
+        notes: "Let the window own its title and traffic lights. Keep a selection in the sidebar when the detail updates or the window narrows."
+      ios:
+        native_constructs:
+          - "TabView and NavigationStack"
+          - "NavigationSplitView with column visibility"
+        key_rules:
+          - ios.layout.clip
+          - ios.layout.safe-area
+          - ios.rubric.navigation
+          - ios.chrome.native
+        anti_patterns:
+          - "A fixed Mac sidebar stealing room on iPhone"
+          - "Losing the selected document during rotation"
+        notes: "Give each top-level destination its own navigation path. Preserve selection when a split view collapses in a narrow iPad window."
+      windows:
+        native_constructs:
+          - "AppWindowTitleBar and MicaBackdrop"
+          - "NavigationView with PaneDisplayMode Auto"
+        key_rules:
+          - windows.chrome.native
+          - windows.shell.winui
+          - windows.layout.clip
+          - windows.rubric.caption
+          - windows.layout.safe-area
+        anti_patterns:
+          - "A frameless window with imitation traffic lights"
+          - "A WebView2 occupying the entire native shell"
+        notes: "Leave the caption buttons and Snap Layouts under system control. Let NavigationView collapse its pane when the window narrows."
+      android:
+        native_constructs:
+          - "NavigationSuiteScaffold and currentWindowAdaptiveInfo"
+          - "WindowLayoutInfo with FoldingFeature"
+        key_rules:
+          - android.layout.clip
+          - android.layout.safe-area
+          - android.rubric.posture
+        anti_patterns:
+          - "A permanent bottom bar in a desktop window"
+          - "Choosing the number of panes from device model alone"
+        notes: "Select a bar or rail from the current window size. Restore the active destination across folding and keep critical controls clear of separating hinges."
+      harmony:
+        native_constructs:
+          - "Navigation with NavigationMode.Auto"
+          - "NavPathStack, NavDestination and routerMap"
+        key_rules:
+          - harmony.layout.clip
+          - harmony.layout.safe-area
+          - harmony.rubric.posture
+        anti_patterns:
+          - "A fixed two-pane shell on the cover display"
+          - "Using a hard-coded device name to choose the navigation mode"
+        notes: "Keep destinations in one NavPathStack. Let Navigation switch between stack and split modes as a phone unfolds or the active window changes."
+      linux:
+        native_constructs:
+          - "AdwApplicationWindow with AdwToolbarView and AdwHeaderBar"
+          - "AdwNavigationSplitView, AdwNavigationView and AdwBreakpoint"
+        key_rules:
+          - linux.adw.window
+          - linux.chrome.no-fake-traffic-lights
+          - linux.nav.no-bottom-tabs-desktop
+          - linux.shell.no-root-webview
+          - linux.window.settle
+          - linux.layout.safe-area
+          - linux.rubric.foreign-controls
+        anti_patterns:
+          - "An undecorated GtkApplicationWindow with painted window buttons"
+          - "Desktop destinations in a permanent bottom tab strip"
+          - "A WebKitGTK view as the entire application shell"
+        notes: "Use an AdwApplicationWindow containing an AdwToolbarView. Collapse a navigation split view to one page at a narrow breakpoint."
       web:
         native_constructs:
-          - "<header>, <nav>, <main>, <aside> landmarks"
-          - "CSS Grid / Flexbox responsive shell with min-width: 0"
+          - "<nav aria-label='Primary'>"
+          - "<main>"
+          - "<aside aria-label='Inspector'>"
         key_rules:
           - web.chrome.no-fake-traffic-lights
           - layout.clip
+          - web.rubric.landmarks
+          - layout.safe-area
         anti_patterns:
-          - "Fake macOS traffic-light dots in web headers"
-          - "Nested div containers without landmark roles"
-        notes: "Desktop web uses multi-column landmark layout; narrow viewports collapse nav cleanly."
-      apple:
-        native_constructs:
-          - "NavigationSplitView (macOS / iPadOS)"
-          - "TabView (iOS compact)"
-        key_rules:
-          - SDK-001
-          - SDK-003
-        anti_patterns:
-          - "hiddenTitleBar + NSVisualEffectView fake sidebar"
-          - "iOS insetGrouped list chrome on macOS"
-        notes: "Keep native macOS 26/27 Liquid Glass sidebar and unified toolbar."
+          - "Nested div soup with zero semantic landmarks"
+          - "Fake macOS traffic-light dots inside web header"
+        notes: "Use named landmarks and real URLs so the current destination survives reload and browser history navigation. Collapse navigation at narrow widths."
 
   - id: toolbar-and-command-bar
-    title: "Toolbar & Command Bar"
-    intent: "Present primary context actions without horizontal misalignment or overflow clutter."
+    title: "Toolbars and commands"
+    intent: "Keep frequent actions discoverable as the available width changes."
     shared_invariants:
-      - "Horizontal bar siblings share midY centerline within 1.0pt."
-      - "Every icon-only toolbar control exposes an accessible label."
+      - "Align controls in a declared row within one logical unit."
+      - "Give icon-only commands an accessible name and preserve input focus."
     platforms:
+      macos:
+        native_constructs:
+          - "ToolbarItemGroup and ToolbarSpacer"
+          - "Commands and keyboardShortcut(_:modifiers:)"
+        key_rules:
+          - macos.glass.native
+          - macos.toolbar.symbol-weight
+          - macos.layout.row-alignment
+          - macos.rubric.glass
+        anti_patterns:
+          - "Opaque capsules drawn around every toolbar button"
+          - "Mismatched icon weights in one command group"
+        notes: "Group related commands near the content they affect. Keep an unobstructed drag area and give frequent commands matching menu shortcuts."
+      ios:
+        native_constructs:
+          - "ToolbarItem with topBarTrailing or bottomBar placement"
+          - "ToolbarItemGroup and Menu"
+        key_rules:
+          - ios.glass.native
+          - ios.layout.row-alignment
+          - ios.rubric.glass
+          - ios.toolbar.symbol-weight
+        anti_patterns:
+          - "Custom back chevrons that break swipe-back"
+          - "Two stacked glass layers behind the same action"
+        notes: "Place actions in the navigation or bottom bar using standard positions. Let the system group related controls and preserve the back gesture."
+      windows:
+        native_constructs:
+          - "CommandBar and AppBarButton"
+          - "AccessKey and KeyboardAccelerator"
+        key_rules:
+          - windows.layout.row-alignment
+          - windows.a11y.icon-button-name
+          - windows.rubric.caption
+        anti_patterns:
+          - "Every command forced into the title bar"
+          - "An icon without a UI Automation name"
+        notes: "Put frequent actions in PrimaryCommands and move lower-frequency actions to overflow. Give keyboard users access keys and visible focus."
+      android:
+        native_constructs:
+          - "TopAppBar and TopAppBarDefaults"
+          - "IconButton and DropdownMenu"
+        key_rules:
+          - android.a11y.icon-button-name
+          - android.layout.row-alignment
+          - android.rubric.material
+        anti_patterns:
+          - "An iOS back label beside a second navigation affordance"
+          - "A row of tiny symbols that pushes out the title"
+        notes: "Let the app bar coordinate scrolling with its content. Keep the navigation icon separate from contextual actions and put secondary commands in overflow."
+      harmony:
+        native_constructs:
+          - "NavDestination.title and menus"
+          - "SymbolGlyph with a system symbol resource"
+        key_rules:
+          - harmony.layout.row-alignment
+          - harmony.a11y.name
+          - harmony.rubric.navigation
+        anti_patterns:
+          - "A second toolbar duplicating the title actions"
+          - "An unlabelled glyph standing in for a command"
+        notes: "Place frequent actions in the destination title bar and keep secondary actions in its menu. Use system symbols that follow text color and scale."
+      linux:
+        native_constructs:
+          - "AdwHeaderBar with AdwWindowTitle"
+          - "GtkMenuButton backed by GMenuModel"
+        key_rules:
+          - linux.chrome.no-fake-traffic-lights
+          - linux.headerbar.alignment
+          - linux.layout.sibling-overlap
+          - linux.rubric.header-clutter
+        anti_patterns:
+          - "A header full of equally prominent actions"
+          - "A second row of close, minimize and maximize buttons"
+        notes: "Pack frequent actions at the start and a primary menu at the end. Leave room to drag the window and let AdwHeaderBar place the system buttons."
       web:
         native_constructs:
-          - "<header> / role='toolbar' with flex align-items: center"
-          - "Native <button type='button'> with :focus-visible ring"
+          - "<header role='banner'>"
+          - "<button type='button'>"
         key_rules:
           - layout.row-alignment
           - web.target.hit-area
           - web.focus.outline-none
+          - web.a11y.icon-button-name
+          - layout.sibling-overlap
         anti_patterns:
+          - "Misaligned icon pills with asymmetric vertical padding"
           - "outline: none without :focus-visible"
-          - "Targets smaller than 24x24 CSS px"
-        notes: "Keep controls keyboard-navigable with visible focus rings."
-      apple:
-        native_constructs:
-          - ".toolbar { ToolbarItemGroup / ToolbarSpacer }"
-          - ".buttonStyle(.glass) / .buttonStyle(.glassProminent)"
-        key_rules:
-          - SDK-002
-          - TOK-004
-          - OPT-002
-        anti_patterns:
-          - "Custom .buttonStyle(.plain).background(Capsule()) toolbar pills"
-          - "Toolbar '>>' overflow at default window width"
-        notes: "Group Liquid Glass controls inside GlassEffectContainer without nested glass."
+        notes: "Center related controls in a declared row, preserve a visible keyboard focus ring and leave room for controls to wrap."
 
   - id: inspector-and-detail-pane
-    title: "Contextual Inspector & Detail Pane"
-    intent: "Surface secondary properties, metadata, and diagnostics in a toggleable side pane."
+    title: "Inspectors, details and settings"
+    intent: "Distinguish item properties from app-wide preferences."
     shared_invariants:
-      - "Inspector fields align cleanly and avoid double-stacked secondary chrome."
-      - "Unmeasured metrics display honestly instead of synthetic defaults."
+      - "Keep the selected item identifiable when opening or dismissing its details."
+      - "Provide a way back to the list in compact layouts."
     platforms:
+      macos:
+        native_constructs:
+          - "inspector(isPresented:content:)"
+          - "Settings and SettingsLink"
+        key_rules:
+          - macos.layout.clip
+          - macos.layout.tokens
+          - macos.rubric.workspace
+        anti_patterns:
+          - "A second navigation sidebar for document properties"
+          - "A fixed inspector obscuring the canvas at narrow widths"
+        notes: "Attach the inspector to the current selection. Put app-wide preferences in a Settings scene reachable with Command-comma."
+      ios:
+        native_constructs:
+          - "inspector(isPresented:content:)"
+          - "Form and Section inside NavigationStack"
+        key_rules:
+          - ios.layout.clip
+          - ios.layout.safe-area
+          - ios.rubric.navigation
+        anti_patterns:
+          - "An always-visible inspector covering phone content"
+          - "Per-document properties mixed into global settings"
+        notes: "Show contextual properties alongside the selection when space allows. In compact width, present an inspector or push a detail and retain its title."
+      windows:
+        native_constructs:
+          - "Grid with VisualStateManager and AdaptiveTrigger"
+          - "NavigationView.SettingsInvoked and BreadcrumbBar"
+        key_rules:
+          - windows.layout.clip
+          - windows.layout.tokens
+          - windows.rubric.density
+        anti_patterns:
+          - "A rigid inspector wider than the available window"
+          - "An app-wide setting on a temporary selection flyout"
+        notes: "Keep item properties beside the selection in wide windows. At compact widths show a separate detail page and a clear route back to the list."
+      android:
+        native_constructs:
+          - "NavigableListDetailPaneScaffold"
+          - "SupportingPaneScaffold and ListItem"
+        key_rules:
+          - android.layout.clip
+          - android.layout.tokens
+          - android.rubric.posture
+        anti_patterns:
+          - "An inspector drawn over a separating fold"
+          - "Two phone-width panes squeezed onto a cover display"
+        notes: "Keep a selected list item in view when a second pane opens. Show a single destination on compact screens and place settings in labeled groups."
+      harmony:
+        native_constructs:
+          - "Navigation and SideBarContainer"
+          - "ListItemGroup with Toggle and Text"
+        key_rules:
+          - harmony.layout.clip
+          - harmony.layout.tokens
+          - harmony.rubric.posture
+        anti_patterns:
+          - "A floating inspector blocking compact navigation"
+          - "A two-column setting split across the hinge"
+        notes: "Let the selected destination occupy the available detail area. Group preferences by purpose and keep switches next to their labels when the width changes."
+      linux:
+        native_constructs:
+          - "AdwOverlaySplitView with AdwToolbarView"
+          - "AdwPreferencesDialog, AdwPreferencesPage and AdwPreferencesGroup"
+        key_rules:
+          - linux.prefs.adw
+          - linux.layout.clip
+          - linux.rubric.sidebar-density
+        anti_patterns:
+          - "A raw GtkWindow titled Preferences"
+          - "A fixed-width sidebar that squeezes the document at narrow sizes"
+        notes: "Keep document properties in a collapsible utility pane. Move application settings to an AdwPreferencesDialog with labeled groups."
       web:
         native_constructs:
-          - "<aside aria-label='Inspector'> with <dl> / fieldset groups"
+          - "<aside>"
+          - "<dl>"
         key_rules:
           - layout.clip
           - contrast.wcag-aa.text
+          - web.layout.tokens
         anti_patterns:
-          - "Second full-width control strip stacked under top header"
-        notes: "Use tabular-nums for numeric bounds and contrast ratios."
-      apple:
-        native_constructs:
-          - ".inspector(isPresented:) + Form.formStyle(.grouped)"
-          - ".monospacedDigit()"
-        key_rules:
-          - SDK-001
-          - TOK-001
-        anti_patterns:
-          - "Nested cards inside cards in macOS inspectors"
-        notes: "Prefer native SwiftUI .inspector over custom HStack splitters."
+          - "Secondary floating toolbars stacked above viewport"
+        notes: "Place selection properties in a named aside. Keep account settings on a linkable page and restore focus when a temporary inspector closes."
 
   - id: modal-sheet-and-popover
-    title: "Modal Sheets, Dialogs & Popovers"
-    intent: "Focus transient user decisions with clear dismissal, bounds, and keyboard containment."
+    title: "Sheets, dialogs and popovers"
+    intent: "Match the scope of a transient surface to the decision it requests."
     shared_invariants:
-      - "Escape key dismisses transient layers cleanly."
-      - "Background content becomes inert while modal dialog is open."
+      - "Keep all actions within the available bounds."
+      - "Contain focus during a modal task and return it to the invoker on dismissal."
     platforms:
+      macos:
+        native_constructs:
+          - "sheet with frame(minWidth:idealWidth:minHeight:idealHeight:)"
+          - "popover with frame(width:height:)"
+        key_rules:
+          - macos.glass.native
+          - macos.layout.clip
+          - macos.a11y.name
+        anti_patterns:
+          - "A scrollable sheet collapsed to one row"
+          - "An editor popover with clipped actions"
+        notes: "Attach the sheet to its document window and give scrolling content a useful minimum and ideal size. Anchor a short popover to the invoking control."
+      ios:
+        native_constructs:
+          - "sheet and presentationDetents"
+          - "popover and confirmationDialog"
+        key_rules:
+          - ios.layout.safe-area
+          - ios.layout.clip
+          - ios.a11y.name
+        anti_patterns:
+          - "A fixed-height sheet hiding the Done action at large text sizes"
+          - "A second sheet for a simple destructive confirmation"
+        notes: "Use a sheet for an interruptible task. Fit its actions above the keyboard and make the same content usable in a compact popover adaptation."
+      windows:
+        native_constructs:
+          - "ContentDialog with XamlRoot and DefaultButton"
+          - "Flyout or MenuFlyout"
+        key_rules:
+          - windows.layout.clip
+          - windows.a11y.name
+          - windows.rubric.density
+        anti_patterns:
+          - "A full-window acrylic overlay for a menu"
+          - "A clipped confirmation button at high DPI"
+        notes: "Associate a ContentDialog with the current XamlRoot and choose a safe default. Use a flyout anchored to its invoker for a short action list."
+      android:
+        native_constructs:
+          - "ModalBottomSheet with rememberModalBottomSheetState"
+          - "AlertDialog with onDismissRequest"
+        key_rules:
+          - android.layout.safe-area
+          - android.layout.clip
+          - android.rubric.material
+        anti_patterns:
+          - "A second modal surface above an open sheet"
+          - "A confirmation row hidden behind the navigation bar"
+        notes: "Use an anchored bottom sheet for a short task and a dialog for a consequential decision. Preserve the system back action and fit the keyboard."
+      harmony:
+        native_constructs:
+          - "bindSheet with SheetOptions"
+          - "AlertDialog and bindPopup"
+        key_rules:
+          - harmony.layout.safe-area
+          - harmony.layout.clip
+          - harmony.rubric.navigation
+        anti_patterns:
+          - "A full-screen overlay for a short option list"
+          - "A fixed bottom action under the soft keyboard"
+        notes: "Use a bound sheet for a task that retains context. Keep cancellation accessible and ensure the keyboard leaves the primary action reachable."
+      linux:
+        native_constructs:
+          - "AdwAlertDialog and AdwResponseAppearance"
+          - "GtkPopoverMenu with GtkMenuButton"
+        key_rules:
+          - linux.dialog.adw-alert
+          - linux.actions.single-suggested
+          - linux.popover.containment
+        anti_patterns:
+          - "New GtkMessageDialog instances"
+          - "An anchored menu with actions outside the available work area"
+        notes: "Present an AdwAlertDialog on its parent for consequential choices. Use an anchored popover for short contextual actions."
       web:
         native_constructs:
-          - "<dialog> via showModal()"
-          - "Native popover='auto' attribute"
+          - "<dialog>"
+          - "popover='auto'"
         key_rules:
           - web.a11y.div-click
           - web.focus.outline-none
+          - web.rubric.focus-return
         anti_patterns:
-          - "Unmanaged z-index: 9999 div backdrops without inert"
-        notes: "Set transform-origin from trigger anchor for popovers."
-      apple:
-        native_constructs:
-          - ".sheet with explicit .frame(minWidth:idealWidth:minHeight:idealHeight:)"
-          - ".popover with explicit .frame(width:height:)"
-        key_rules:
-          - SDK-001
-          - GEO-001
-        anti_patterns:
-          - "Unsized macOS List/ScrollView sheets collapsing to slivers"
-        notes: "Always supply explicit macOS popover and scroll-sheet dimensions."
+          - "High z-index div overlays lacking keyboard focus management"
+        notes: "Use showModal() for a blocking decision and return focus on close. Use a nonmodal popover for contextual actions that leave the page interactive."
 
   - id: action-buttons-and-hit-targets
-    title: "Buttons & Minimum Hit Targets"
-    intent: "Make every interactive control clearly clickable, focusable, and large enough to hit reliably."
+    title: "Buttons and hit targets"
+    intent: "Measure the clickable or tappable area separately from the glyph."
     shared_invariants:
-      - "Icon-only buttons always carry an accessible name."
-      - "Interactive controls honor platform minimum hit-area floors."
+      - "Follow the input mode and platform sizing profile."
+      - "Keep neighboring controls distinct and name each action."
     platforms:
+      macos:
+        native_constructs:
+          - "Button with Label and labelStyle(.iconOnly)"
+          - "help(_:) and contentShape(Rectangle())"
+        key_rules:
+          - macos.target.hit-area
+          - macos.a11y.icon-button-name
+          - macos.a11y.name
+          - macos.layout.sibling-overlap
+        anti_patterns:
+          - "A bare image with an unlabelled tap gesture"
+          - "Resizing a glyph without increasing its hit area"
+        notes: "Give a symbol button an action name for VoiceOver and a help tag for pointer users. Keep small artwork inside a larger interactive frame."
+      ios:
+        native_constructs:
+          - "Button with Label and SF Symbols"
+          - "contentShape(Rectangle()) on the padded label"
+        key_rules:
+          - ios.target.hit-area
+          - ios.a11y.icon-button-name
+          - ios.a11y.name
+          - ios.layout.sibling-overlap
+        anti_patterns:
+          - "Tapping only the visible pixels of a small glyph"
+          - "An icon announced as an asset name"
+        notes: "Keep the tappable region at least 44 by 44 pt under the Faber profile. Use a system button so VoiceOver can announce the action."
+      windows:
+        native_constructs:
+          - "Button or AppBarButton with SymbolIcon"
+          - "AutomationProperties.Name and ToolTipService.ToolTip"
+        key_rules:
+          - windows.target.hit-area
+          - windows.a11y.icon-button-name
+          - windows.a11y.name
+          - windows.layout.sibling-overlap
+        anti_patterns:
+          - "Using the automation ID as the spoken label"
+          - "A small icon with no additional clickable area"
+        notes: "Size the hit area independently of the symbol. Preserve default touch spacing on touch-first layouts and check keyboard reachability in compact density."
+      android:
+        native_constructs:
+          - "IconButton with Icon(contentDescription = ...)"
+          - "Modifier.minimumInteractiveComponentSize()"
+        key_rules:
+          - android.target.hit-area
+          - android.a11y.icon-button-name
+          - android.a11y.name
+          - android.layout.sibling-overlap
+        anti_patterns:
+          - "Sizing the clickable surface to a 24 dp glyph"
+          - "Overlapping expanded touch targets"
+        notes: "Keep each interactive region at least 48 by 48 dp and separate adjacent targets. Expose a concise description once for an icon-only action."
+      harmony:
+        native_constructs:
+          - "Button with accessibilityText"
+          - "responseRegion and accessibilityGroup"
+        key_rules:
+          - harmony.target.hit-area
+          - harmony.a11y.name
+          - harmony.layout.sibling-overlap
+        anti_patterns:
+          - "A tiny SymbolGlyph as the entire response region"
+          - "Two response regions competing for the same tap"
+        notes: "Keep the response region at least 48 by 48 vp under the Faber profile. Expose an action label once even when the button contains several decorative children."
+      linux:
+        native_constructs:
+          - "GtkButton with a symbolic icon and GtkAccessible label"
+          - "suggested-action or destructive-action style class"
+        key_rules:
+          - linux.a11y.icon-button-name
+          - linux.actions.single-suggested
+          - linux.target.hit-area
+          - linux.css.button-min-height
+        anti_patterns:
+          - "Two competing suggested actions in one window"
+          - "Compact buttons forced below the active theme minimum"
+        notes: "Give symbolic buttons a tooltip and an accessible name. Let the active theme allocate their height and reserve suggested-action for one action."
       web:
         native_constructs:
-          - "<button type='button|submit'> and <a href>"
-          - "min-width: 24px; min-height: 24px (prefer 32-44px)"
+          - "<button type='button'>"
+          - "<a href='...'>"
         key_rules:
-          - web.target.hit-area
           - web.a11y.div-click
+          - web.target.hit-area
           - a11y.name.missing
+          - web.a11y.icon-button-name
         anti_patterns:
-          - "<div onClick> or <span onClick> pseudo-buttons"
-          - "18x18 icon buttons missing aria-label"
-        notes: "WCAG 2.2 SC 2.5.8 enforces 24x24 CSS px minimum target size."
-      apple:
-        native_constructs:
-          - "SwiftUI Button with .accessibilityLabel(...) and .contentShape(Rectangle())"
-          - "44x44pt iOS / 28-32pt macOS hit area"
-        key_rules:
-          - TOK-004
-          - OPT-002
-        anti_patterns:
-          - "Icon-only Button missing accessibilityLabel"
-        notes: "Keep sibling icon weights consistent across button groups."
+          - "<div onClick=...>"
+          - "18x18 icon-only buttons without aria-label"
+        notes: "Use native buttons and links. Aim for 44 by 44 CSS px on touch layouts and check the 24 by 24 CSS px minimum with applicable exceptions."
 
   - id: forms-and-text-input
-    title: "Forms, Composers & CJK IME Input"
-    intent: "Deliver frictionless typing, validation, paste support, and CJK IME composition safety."
+    title: "Forms, shortcuts and CJK input"
+    intent: "Protect ongoing composition and keep focused fields accessible."
     shared_invariants:
-      - "Never submit or clear input on Enter/Backspace while IME composition is active."
-      - "Keep full composer hit area focusable and controls vertically centered."
+      - "Defer submission shortcuts while an IME candidate is active."
+      - "Keep labels visible after typing and associate validation with the field."
     platforms:
+      macos:
+        native_constructs:
+          - "TextField and TextEditor"
+          - "FocusState and NSTextInputClient.hasMarkedText()"
+        key_rules:
+          - macos.input.ime-composition
+          - macos.a11y.name
+        anti_patterns:
+          - "A window-wide Return handler sending an unfinished phrase"
+          - "Replacing the field label with its transient prompt"
+        notes: "Keep focus in the editor while the input method displays candidates. Handle Return as a command only after marked text is committed."
+      ios:
+        native_constructs:
+          - "Form, TextField and FocusState"
+          - "safeAreaInset(edge: .bottom) and UITextInput.markedTextRange"
+        key_rules:
+          - ios.input.ime-composition
+          - ios.layout.safe-area
+          - ios.a11y.name
+        anti_patterns:
+          - "Ignoring the keyboard safe area on the send bar"
+          - "Sending a message while a candidate is still highlighted"
+        notes: "Attach a composer to the bottom safe area. Keep the current field visible as the keyboard changes and let the keyboard finish marked text before sending."
+      windows:
+        native_constructs:
+          - "TextBox.Header and PasswordBox"
+          - "KeyboardAccelerator and TextBox.TextCompositionStarted"
+        key_rules:
+          - windows.input.ime-composition
+          - windows.a11y.name
+        anti_patterns:
+          - "A KeyDown shortcut that confirms a dialog during composition"
+          - "A placeholder that disappears with the field label"
+        notes: "Give each editor a persistent header. Keep the IME candidate window active until text is committed and avoid firing a default action on composition."
+      android:
+        native_constructs:
+          - "OutlinedTextField and KeyboardActions"
+          - "Modifier.consumeWindowInsets(innerPadding).imePadding()"
+        key_rules:
+          - android.insets.composer
+          - android.input.ime-composition
+          - android.layout.safe-area
+        anti_patterns:
+          - "A second bottom inset applied to the same composer"
+          - "A Key.Enter handler that dismisses candidate text"
+        notes: "Apply the scaffold padding once and consume it before adding IME padding. Let the editor commit composing text before handling a send action."
+      harmony:
+        native_constructs:
+          - "TextInput and TextArea"
+          - "UIContext.setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)"
+        key_rules:
+          - harmony.input.ime-composition
+          - harmony.layout.safe-area
+          - harmony.a11y.name
+        anti_patterns:
+          - "Calling setKeyboardAvoidMode on a Window"
+          - "Sending preview text from onKeyEvent"
+        notes: "Set keyboard avoidance through the UI context and preserve the composing range in TextInput. Let the editor finish a candidate before an Enter shortcut submits."
+      linux:
+        native_constructs:
+          - "AdwEntryRow and AdwPasswordEntryRow"
+          - "GtkEntry, GtkIMContext and GtkShortcutController"
+        key_rules:
+          - linux.prefs.adw
+          - linux.css.no-global-widget-override
+          - linux.a11y.name
+        anti_patterns:
+          - "Global entry CSS that hides keyboard focus"
+          - "Placeholder text as the only label for a required field"
+        notes: "Use labeled preference rows for editable values. Keep composition and caret movement in the native entry and scope shortcuts to the focused widget."
       web:
         native_constructs:
-          - "<label for> + autocomplete + inputmode"
-          - "onKeyDown checking event.isComposing"
+          - "<label for='...'>"
+          - "<input autocomplete='...'>"
+          - "<textarea>"
         key_rules:
           - web.a11y.block-paste
-          - STA-001
           - a11y.name.missing
+          - web.input.ime-composition
         anti_patterns:
-          - "onPaste preventDefault on auth/code fields"
-          - "Enter key handler missing isComposing check"
-        notes: "Check e.isComposing and keyCode !== 229 before intercepting Enter."
-      apple:
-        native_constructs:
-          - "Form + TextField / TextEditor"
-          - "hasMarkedText() guard in keyDown / textDidChange"
-        key_rules:
-          - STA-001
-          - STA-003
-        anti_patterns:
-          - "Asymmetric padding(.bottom) vs padding(.vertical) in composer rows"
-        notes: "Verify center and bottom-right click focuses the full composer editor."
+          - "onPaste preventDefault"
+          - "Submitting on Enter during CJK IME composition"
+        notes: "Keep a persistent field label, allow paste and defer shortcuts during composition. Associate errors with their fields using aria-describedby."
 
   - id: lists-tables-and-collections
-    title: "Lists, Tables & Responsive Grids"
-    intent: "Display dense collections cleanly across desktop and narrow mobile viewports."
+    title: "Lists, tables and collections"
+    intent: "Show dense collections with their structure and selection intact."
     shared_invariants:
-      - "Rows avoid clipping, sibling overlap, and horizontal scroll overflow."
+      - "Retain item identity while filtering or sorting."
+      - "Avoid accidental clipping and preserve deliberate scrolling."
     platforms:
+      macos:
+        native_constructs:
+          - "TableColumn and Table(selection:)"
+          - "List with stable Identifiable rows"
+        key_rules:
+          - macos.layout.semantic-separator
+          - macos.layout.tokens
+          - macos.layout.clip
+        anti_patterns:
+          - "A horizontal stack of independently scrolling columns"
+          - "A Divider between every source-list item"
+        notes: "Use a Table for sortable columns and a sidebar List for navigation. Retain identity and selection while filtering and resizing columns."
+      ios:
+        native_constructs:
+          - "List with Section and swipeActions"
+          - "LazyVGrid with adaptive GridItem"
+        key_rules:
+          - ios.layout.semantic-separator
+          - ios.layout.tokens
+          - ios.layout.clip
+        anti_patterns:
+          - "A fixed column count across every window width"
+          - "Separators drawn on top of native row boundaries"
+        notes: "Use sections and stable IDs for editable lists. Let a photo grid reduce the column count as the window narrows or Dynamic Type increases."
+      windows:
+        native_constructs:
+          - "ListView with a Grid item template"
+          - "GridView or ItemsRepeater with a scrolling host"
+        key_rules:
+          - windows.layout.tokens
+          - windows.layout.clip
+          - windows.layout.semantic-separator
+        anti_patterns:
+          - "A ListView measured with infinite height inside another ScrollViewer"
+          - "Hard-coded column widths that cut off translated values"
+        notes: "Keep ListView in a bounded grid cell so the built-in scroll viewer can recycle rows. Align headings and values at each display scale."
+      android:
+        native_constructs:
+          - "LazyColumn with items(key = ...)"
+          - "LazyVerticalGrid with GridCells.Adaptive"
+        key_rules:
+          - android.layout.tokens
+          - android.layout.semantic-separator
+          - android.layout.clip
+        anti_patterns:
+          - "Using list positions as identities across a sort"
+          - "Manually inserting a hairline after each card"
+        notes: "Keep stable item keys so selection and scroll position survive reordering. Let the grid choose a column count from its available pane width."
+      harmony:
+        native_constructs:
+          - "GridRow and GridCol"
+          - "List with LazyForEach and ListItem"
+        key_rules:
+          - harmony.layout.tokens
+          - harmony.layout.semantic-separator
+          - harmony.layout.clip
+        anti_patterns:
+          - "Hard-coded pixel columns overflowing a compact window"
+          - "A Divider between every native list row"
+        notes: "Choose column spans from the current GridRow breakpoint and use stable keys for lazy items. Preserve the scroll anchor when the layout changes."
+      linux:
+        native_constructs:
+          - "GtkListView or GtkColumnView with GtkSelectionModel"
+          - "AdwActionRow in AdwPreferencesGroup"
+        key_rules:
+          - linux.list.no-tree-view
+          - linux.layout.semantic-separator
+          - linux.layout.tokens
+        anti_patterns:
+          - "A new GtkTreeView for a flat list"
+          - "A manually inserted GtkSeparator between every row"
+        notes: "Bind a selection model and list item factory to a list or column view. Group related settings into boxed rows with built-in spacing."
       web:
         native_constructs:
-          - "<ul> / <table> and grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr))"
+          - "<ul> / <li>"
+          - "<table>"
         key_rules:
           - web.layout.grid-overflow-375
           - layout.clip
+          - web.layout.semantic-separator
         anti_patterns:
-          - "Bare minmax(280px, 1fr) causing 375px horizontal scroll"
-        notes: "Always put min-width: 0 on flex/grid children containing long labels."
-      apple:
-        native_constructs:
-          - "SwiftUI List / Table with selection"
-          - "LazyVGrid with adaptive columns"
-        key_rules:
-          - SDK-003
-          - GEO-001
-        anti_patterns:
-          - "Heavy custom cards wrapping every list row"
-        notes: "Use native platform list styles; avoid insetGrouped on macOS."
+          - "Bare minmax(280px, 1fr) overflowing 375px viewports"
+        notes: "Use headers in data tables and a responsive grid for cards. Contain intentional horizontal scrolling inside the table region."
 
   - id: typography-contrast-and-cjk
-    title: "Typography, Contrast & CJK Rhythm"
-    intent: "Guarantee legible typography, WCAG AA / APCA contrast, and proper CJK vertical breathing room."
+    title: "Typography, contrast and CJK"
+    intent: "Keep text legible over the actual rendered surface."
     shared_invariants:
-      - "Normal text >= 4.5:1 (APCA |Lc| >= 60); UI/large text >= 3.0:1 (|Lc| >= 45)."
-      - "CJK text maintains >= 1.35x line-height and zero unintended truncation."
+      - "Measure resolved color pairs and report gaps in evidence."
+      - "Check wrapping and leading with CJK text in each supported appearance."
     platforms:
+      macos:
+        native_constructs:
+          - "Font.body and foregroundStyle(.primary)"
+          - "accessibilityReduceTransparency and colorSchemeContrast"
+        key_rules:
+          - macos.color.semantic
+          - macos.contrast.text
+          - macos.contrast.ui
+          - macos.layout.cjk-leading
+          - macos.layout.cjk-truncation
+          - macos.contrast.apca-text
+          - macos.contrast.apca-ui
+        anti_patterns:
+          - "A fixed foreground over a translucent toolbar"
+          - "A single-line title clipped at the sidebar edge"
+        notes: "Pair system text styles with semantic foregrounds. Check Chinese labels over both light and dark content with Reduce Transparency enabled."
+      ios:
+        native_constructs:
+          - "Font.body and dynamicTypeSize"
+          - "ViewThatFits and foregroundStyle(.secondary)"
+        key_rules:
+          - ios.color.semantic
+          - ios.contrast.text
+          - ios.contrast.ui
+          - ios.layout.cjk-leading
+          - ios.layout.cjk-truncation
+          - ios.contrast.apca-text
+          - ios.contrast.apca-ui
+        anti_patterns:
+          - "Tiny fixed fonts used to avoid wrapping"
+          - "White text that disappears over a light material"
+        notes: "Use text styles that scale with Dynamic Type. Allow multiline Chinese labels and move secondary metadata below the title at accessibility sizes."
+      windows:
+        native_constructs:
+          - "TextFillColorPrimaryBrush and BodyTextBlockStyle"
+          - "ResourceDictionary.ThemeDictionaries with HighContrast"
+        key_rules:
+          - windows.color.semantic
+          - windows.contrast.text
+          - windows.contrast.ui
+          - windows.layout.cjk-leading
+          - windows.layout.cjk-truncation
+          - windows.contrast.apca-text
+          - windows.contrast.apca-ui
+        anti_patterns:
+          - "Hard-coded text colors that disappear in contrast themes"
+          - "A fixed row height clipping CJK text"
+        notes: "Use paired ThemeResource brushes and Fluent text styles. Check the active contrast theme and localized strings at multiple display scales."
+      android:
+        native_constructs:
+          - "MaterialTheme.typography.bodyLarge"
+          - "MaterialTheme.colorScheme.surface and onSurface"
+        key_rules:
+          - android.color.semantic
+          - android.contrast.text
+          - android.contrast.ui
+          - android.layout.cjk-leading
+          - android.layout.cjk-truncation
+          - android.contrast.apca-text
+          - android.contrast.apca-ui
+        anti_patterns:
+          - "A raw color left over from the light theme"
+          - "A single-line label that clips at twice the font size"
+        notes: "Use Material type roles and matching on-surface colors. Verify Chinese labels at larger font scales with dynamic color enabled and with the static palette."
+      harmony:
+        native_constructs:
+          - "Text with fontColor($r('sys.color.font_primary'))"
+          - "Resource-backed fontSize and lineHeight"
+        key_rules:
+          - harmony.color.semantic
+          - harmony.contrast.text
+          - harmony.contrast.ui
+          - harmony.layout.cjk-leading
+          - harmony.layout.cjk-truncation
+          - harmony.contrast.apca-text
+          - harmony.contrast.apca-ui
+        anti_patterns:
+          - "Color literals carried over from the light palette"
+          - "A clipped final line in an enlarged label"
+        notes: "Use system colors and scalable fp text. Check dark mode, large text and mixed Han and Latin lines at each column width."
+      linux:
+        native_constructs:
+          - "AdwStyleManager and Libadwaita CSS variables"
+          - "Pango font fallback and Adwaita title and body styles"
+        key_rules:
+          - linux.font.system-cjk-safe
+          - linux.font.cjk-missing
+          - linux.tokens.named-colors
+          - linux.style.no-prefer-dark
+          - linux.contrast.text
+          - linux.contrast.apca-text
+          - linux.contrast.apca-ui
+          - linux.contrast.ui
+          - linux.layout.cjk-leading
+          - linux.layout.cjk-truncation
+        anti_patterns:
+          - "A Latin-only font override on every label"
+          - "A fixed text color over a theme-dependent background"
+        notes: "Use Adwaita text styles and paired foreground and background variables. Check light, dark and high contrast captures with the guest CJK font available."
       web:
         native_constructs:
-          - ":root CSS custom properties with color-scheme: light dark"
-          - "line-height >= 1.35 on CJK copy"
+          - ":root { color-scheme: light dark; }"
         key_rules:
           - contrast.wcag-aa.text
           - contrast.wcag-aa.ui
           - layout.cjk-truncation
           - layout.cjk-leading
           - web.typography.user-select-none
+          - web.color.semantic
+          - contrast.apca.text
+          - contrast.apca.ui
         anti_patterns:
-          - "Low-contrast #777 on #999 body text"
-          - "user-select: none on body/article/p"
-        notes: "Sample flattened pixels on transparent layers and skip high-variance photo regions."
-      apple:
-        native_constructs:
-          - "Dynamic Type (.body, .headline, .caption) + semantic colors (.primary, .secondary)"
-        key_rules:
-          - TOK-002
-          - VIS-002
-          - CJK-001
-          - CJK-002
-        anti_patterns:
-          - "Hardcoded #FFFFFF / #000000 breaking Dark Mode or Increase Contrast"
-        notes: "Respect Increase Contrast and Dynamic Type sizes across Light & Dark."
+          - "Low-contrast body copy (#777 on #999)"
+          - "Cramped CJK line-height < 1.35x"
+          - "user-select: none on prose"
+        notes: "Check text against its rendered background in both color schemes. Keep CJK lines readable at 200% text zoom and allow prose selection."
 
   - id: feedback-empty-and-motion
-    title: "Async Feedback, Empty States & Motion"
-    intent: "Communicate loading/error/empty states clearly while respecting reduced-motion preferences."
+    title: "Feedback, empty states and motion"
+    intent: "Keep progress, failure and recovery recognizable at a glance."
     shared_invariants:
-      - "Honor reduced-motion accessibility settings and avoid jarring transitions on frequent actions."
-      - "Provide actionable retry/recovery rather than silent spinners or placeholder strings."
+      - "Respect reduced motion and provide a persistent recovery action."
+      - "Check small app and status icons in context across appearances."
     platforms:
+      macos:
+        native_constructs:
+          - "ContentUnavailableView and ProgressView"
+          - "MenuBarExtra with a template image and an Icon Composer app icon"
+        key_rules:
+          - macos.status.placeholder
+          - macos.tray.stable
+          - macos.rubric.workspace
+        anti_patterns:
+          - "A menu-bar image that flashes on each progress tick"
+          - "An empty document showing sample names"
+        notes: "Show progress in the affected view and keep the menu-bar symbol stable. Check the Dock icon at small sizes with the system mask applied."
+      ios:
+        native_constructs:
+          - "ContentUnavailableView.search and ProgressView"
+          - "accessibilityReduceMotion and Icon Composer variants"
+        key_rules:
+          - ios.status.placeholder
+          - ios.rubric.glass
+          - ios.contrast.ui
+        anti_patterns:
+          - "A looping zoom when motion is reduced"
+          - "A placeholder identity in an empty profile"
+        notes: "Explain an empty search and offer a recovery action. Check Reduce Motion and keep the Home Screen icon legible in tinted and dark appearances."
+      windows:
+        native_constructs:
+          - "InfoBar with an action button"
+          - "ProgressBar or ProgressRing and targetsize unplated assets"
+        key_rules:
+          - windows.status.placeholder
+          - windows.rubric.density
+          - windows.contrast.ui
+        anti_patterns:
+          - "An indefinite spinner after a request has failed"
+          - "A second colored tile painted behind the taskbar glyph"
+        notes: "Show a recoverable error in an InfoBar near its cause and use determinate progress when possible. Check the small unplated taskbar icon against both themes."
+      android:
+        native_constructs:
+          - "SnackbarHostState and LinearProgressIndicator"
+          - "Adaptive icon with foreground, background and monochrome layers"
+        key_rules:
+          - android.status.placeholder
+          - android.contrast.ui
+          - android.rubric.material
+        anti_patterns:
+          - "A snackbar covering the focused editor"
+          - "Using a flattened rounded launcher tile as a toolbar icon"
+        notes: "Offer undo from a Snackbar and give a failed request a durable retry action. Check the launcher foreground under several masks and themed icon mode."
+      harmony:
+        native_constructs:
+          - "LoadingProgress, Progress and a status Text"
+          - "Layered image resources and a retry Button"
+        key_rules:
+          - harmony.status.placeholder
+          - harmony.contrast.ui
+          - harmony.rubric.navigation
+        anti_patterns:
+          - "A permanently spinning placeholder"
+          - "An imitation material button used as a launcher tile"
+        notes: "Keep a loading message near the region it describes. Offer a retry action on failure and check the launcher mark with separate background and foreground layers."
+      linux:
+        native_constructs:
+          - "AdwStatusPage, AdwToastOverlay and AdwToast"
+          - "GtkProgressBar and GtkSpinner"
+        key_rules:
+          - linux.status.placeholder
+          - linux.contrast.ui
+          - linux.layout.clip
+        anti_patterns:
+          - "Placeholder identity text on an empty page"
+          - "Feedback that obscures the active control or relies on color alone"
+        notes: "Use a status page for an empty result and an actionable toast for reversible work. Keep progress visible while a long task runs."
       web:
         native_constructs:
-          - "aria-live='polite' regions + explicit empty/error states"
-          - "Compositor-only transform/opacity + @media (prefers-reduced-motion: reduce)"
+          - "role='status' or aria-live='polite'"
+          - "@media (prefers-reduced-motion: reduce)"
+          - "Web app manifest icons with purpose maskable"
         key_rules:
           - web.motion.transition-all
           - web.motion.reduced-motion
           - web.layout.raw-vh
           - web.a11y.img-no-alt
+          - web.status.placeholder
+          - web.rubric.landmarks
         anti_patterns:
-          - "transition: all or 100vh mobile clipping"
-          - "Placeholder strings like 'Unassigned' / 'Lorem ipsum'"
-        notes: "Frequent 100+/day triggers should settle instantly (0ms)."
-      apple:
-        native_constructs:
-          - "ContentUnavailableView + ProgressView"
-          - "@Environment(\\.accessibilityReduceMotion)"
-        key_rules:
-          - OPT-003
-          - STA-002
-          - STA-004
-        anti_patterns:
-          - "MenuBarExtra opacity/image bound to high-frequency progress ticks"
-        notes: "Keep dock/menu-bar status icons static or debounced."
+          - "transition: all"
+          - "100vh viewport clipping"
+        notes: "Announce status changes without stealing focus. Offer retry after an error and respect reduced motion. Check the favicon at 16 px and the installed app mask."

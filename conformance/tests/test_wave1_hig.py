@@ -113,12 +113,11 @@ def test_zero_rule_id_collisions_and_crosswalk_integrity() -> None:
         cit = rule.get("official_citation")
         assert cit in web_citations, f"Missing citation {cit!r} for rule {rule['id']}"
 
-    # Crosswalk defines 9 canonical patterns with Web + Apple baseline entries
+    # Crosswalk defines 9 canonical patterns across all seven platforms
     crosswalk = load_crosswalk()
     assert len(crosswalk["patterns"]) == 9
     for pat in crosswalk["patterns"]:
-        assert "web" in pat["platforms"], f"Pattern {pat['id']} missing web baseline"
-        assert "apple" in pat["platforms"], f"Pattern {pat['id']} missing apple baseline"
+        assert set(pat["platforms"]) == {"macos", "ios", "windows", "android", "harmony", "linux", "web"}
 
 
 # ---------------------------------------------------------------------------
@@ -413,11 +412,11 @@ def test_tier2_skips_unsettled_frames_and_supports_allow_and_baseline(tmp_path: 
         "bundleId": "com.example.web",
         "windowTitle": "My Web App",
         "states": {
-            "multi_view": "a.png",
-            "populated_scrolled": "b.png",
-            "interactive": "c.png",
-            "light_mode": "d.png",
-            "dark_mode": "e.png",
+            "multi_view": True,
+            "populated_scrolled": True,
+            "interactive": True,
+            "light_mode": True,
+            "dark_mode": True,
         },
         "contrast": {"minTextRatio": 2.4, "minUIRatio": 4.0},
         "minFrameEntropy": 3.2,

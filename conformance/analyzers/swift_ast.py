@@ -13,7 +13,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..rules import Finding, make_finding
 from .common import (
-    HEX_COLOR_RE,
     LAUNDERING_CONTAINER_RE,
     CallExpr,
     extract_balanced_calls,
@@ -279,7 +278,7 @@ def _check_ime_and_tray_state(code: str, file_str: str, findings: List[Finding])
     """Check STA-001 (missing hasMarkedText in keyDown/textDidChange) and STA-002 (MenuBarExtra bound to progress)."""
     for m in re.finditer(r"\bfunc\s+(keyDown|textDidChange)\s*\([^)]*\)[^{]*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
-        if "hasMarkedText" not in body and "markedRange" not in body:
+        if not any(guard in body for guard in ("hasMarkedText", "markedRange", "markedTextRange")):
             findings.append(
                 make_finding(
                     "STA-001",
@@ -346,6 +345,7 @@ def _check_apple_hig_rules(
     local_consts: Dict[str, float],
     file_str: str,
     findings: List[Finding],
+    *, macos: bool,
 ) -> None:
     """High-severity Apple HIG rules ported from `audit_apple.py`."""
     is_swiftui_view = bool(SWIFTUI_VIEW_FILE_RE.search(code))
@@ -355,7 +355,7 @@ def _check_apple_hig_rules(
     )
 
     # 1. Banned AppKit window hack: .windowStyle(.hiddenTitleBar)
-    for m in HIDDEN_TITLEBAR_RE.finditer(code):
+    for m in HIDDEN_TITLEBAR_RE.finditer(code) if macos else ():
         line_no = line_at_offset(code, m.start())
         if not has_allow_comment(raw_lines, line_no, "appkit-bridge"):
             findings.append(
@@ -369,7 +369,7 @@ def _check_apple_hig_rules(
             )
 
     # 2. Banned AppKit window hack: non-nil window.toolbar = ... inside SwiftUI-hosted windows (KVO SIGTRAP)
-    if not is_test_file(path):
+    if macos and not is_test_file(path):
         owns_appkit_window = bool(
             APPKIT_OWNED_WINDOW_CONTROLLER_RE.search(code) and APPKIT_CONTENT_RECT_RE.search(code)
         )
@@ -398,7 +398,7 @@ def _check_apple_hig_rules(
                 )
 
     # 3. Unsized .sheet wrapping List/Form/ScrollView without minWidth+idealWidth frame
-    for m in SHEET_CALL_RE.finditer(code):
+    for m in SHEET_CALL_RE.finditer(code) if macos else ():
         line_no = line_at_offset(code, m.start())
         if has_allow_comment(raw_lines, line_no, "unsized-sheet"):
             continue
@@ -415,7 +415,7 @@ def _check_apple_hig_rules(
             )
 
     # 4. Unsized .popover without explicit .frame(width:height:)
-    for m in POPOVER_CALL_RE.finditer(code):
+    for m in POPOVER_CALL_RE.finditer(code) if macos else ():
         line_no = line_at_offset(code, m.start())
         if has_allow_comment(raw_lines, line_no, "unsized-popover"):
             continue
@@ -493,7 +493,7 @@ def _check_apple_hig_rules(
                 )
 
 
-def analyze_swift_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict[str, Any]]:
+def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos") -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze a Swift source file for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
     file_str = str(path)
@@ -512,8 +512,10 @@ def analyze_swift_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dic
 
     local_consts = _extract_local_constants(code, root=root, source_bytes=source_bytes)
 
+    macos = platform == "macos"
+
     # SDK-001: AppKit window chrome
-    for m in APPKIT_CHROME_RE.finditer(code):
+    for m in APPKIT_CHROME_RE.finditer(code) if macos else ():
         line_no = line_at_offset(code, m.start())
         if not has_allow_comment(raw_lines, line_no, "appkit-bridge"):
             findings.append(
@@ -529,7 +531,7 @@ def analyze_swift_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dic
     _check_fake_traffic_lights(code, file_str, findings)
 
     # SDK-003: iOS grouped chrome / toolbarBackground override on macOS
-    for m in IOS_CHROME_ON_MACOS_RE.finditer(code):
+    for m in IOS_CHROME_ON_MACOS_RE.finditer(code) if macos else ():
         line_no = line_at_offset(code, m.start())
         findings.append(
             make_finding(
@@ -542,7 +544,7 @@ def analyze_swift_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dic
         )
 
     # High-severity Apple HIG rules ported from audit_apple.py
-    _check_apple_hig_rules(path, code, raw_lines, local_consts, file_str, findings)
+    _check_apple_hig_rules(path, code, raw_lines, local_consts, file_str, findings, macos=macos)
 
     # TOK-001: Laundering containers (e.g. StudioMetrics)
     _check_laundering_containers(code, file_str, findings, root=root, source_bytes=source_bytes)
@@ -735,7 +737,7 @@ def analyze_swift_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dic
     return findings, {"parser_backend": backend}
 
 
-def analyze_swift(path: Path, source: str) -> List[Finding]:
+def analyze_swift(path: Path, source: str, *, platform: str = "macos") -> List[Finding]:
     """Analyze a Swift source file for Tier 1 scar rules."""
-    findings, _ = analyze_swift_with_meta(path, source)
+    findings, _ = analyze_swift_with_meta(path, source, platform=platform)
     return findings

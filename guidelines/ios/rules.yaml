@@ -1,0 +1,363 @@
+schema_version: "1.0"
+platform: ios
+rules:
+  - id: ios.layout.tokens
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: TOK-001
+    title: "SwiftUI layout tokens"
+    description: "Use the project spacing and type scale so component dimensions change together."
+    applies_when: "The SwiftUI source contains a raw or computed layout metric outside the token definitions."
+    skip_when: "The metric is an approved design token or a permitted neutral value."
+    official_citation: apple-layout
+    native_fix: "Use .padding(DS.spaceMd) and define missing values in the source for Generated/DS.swift."
+    threshold: "0 violations"
+    golden_snippet: ".padding(DS.spaceMd)"
+    legacy_aliases: []
+
+  - id: ios.color.semantic
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: TOK-002
+    title: "Appearance-aware colors"
+    description: "Use a color role that adapts to the active appearance and preserves foreground contrast."
+    applies_when: "A view supplies a literal color or a hard-coded focus treatment."
+    skip_when: "The color is a theme resource or comes from Generated/DS.swift."
+    official_citation: apple-color
+    native_fix: "Apply foregroundStyle(.primary) for primary content. Use primary text over the system background."
+    threshold: "0 violations"
+    golden_snippet: "foregroundStyle(.primary)"
+    legacy_aliases: []
+
+  - id: ios.layout.semantic-separator
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: TOK-003
+    title: "Separators with a purpose"
+    description: "Reserve a separator for a meaningful boundary between groups."
+    applies_when: "A view introduces Divider() outside an approved boundary."
+    skip_when: "A faber-allow: semantic-separator annotation explains the grouping."
+    official_citation: apple-layout
+    native_fix: "Use native section spacing or document why the boundary needs a separator."
+    threshold: "0 violations"
+    golden_snippet: "faber-allow: semantic-separator Separate account actions from deletion"
+    legacy_aliases: []
+
+  - id: ios.a11y.icon-button-name
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: TOK-004
+    title: "Named icon commands"
+    description: "A symbol alone does not explain the action to a screen reader."
+    applies_when: "A symbol-only Button uses an image as its label."
+    skip_when: "The control has a localized action label or a native text label."
+    official_citation: apple-access
+    native_fix: "Supply a localized action name using .accessibilityLabel(\"Send\")."
+    threshold: "0 violations"
+    golden_snippet: ".accessibilityLabel(\"Send\")"
+    legacy_aliases: []
+
+  - id: ios.input.ime-composition
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: STA-001
+    title: "Preserve marked text"
+    description: "Leave candidate selection and deletion to the input method while composition is active."
+    applies_when: "An editor key handler intercepts a commit or editing key."
+    skip_when: "The native editor owns the event or the handler checks composition before dispatch."
+    official_citation: apple-marked-ios
+    native_fix: "Check markedTextRange != nil before handling the shortcut and defer the action during composition."
+    threshold: "0 violations"
+    golden_snippet: "markedTextRange != nil"
+    legacy_aliases: []
+
+  - id: ios.status.placeholder
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: OPT-003
+    title: "Meaningful empty states"
+    description: "Use a contextual empty state or the real item name in a shipped view."
+    applies_when: "A visible identity or message contains known filler copy."
+    skip_when: "The source is a test fixture or the text is a supported input prompt."
+    official_citation: apple-ios
+    native_fix: "Name the missing content and tell the user how to add or retrieve it."
+    threshold: "0 violations"
+    golden_snippet: "No saved items"
+    legacy_aliases: []
+
+  - id: ios.chrome.native
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: SDK-001
+    title: "Platform navigation chrome"
+    description: "Preserve the native navigation model on iPhone and iPad."
+    applies_when: "The view constructs imitation desktop traffic-light controls."
+    skip_when: "The system renders platform window controls."
+    official_citation: apple-ios
+    native_fix: "Use NavigationStack and ToolbarItem to expose the current destination and actions."
+    threshold: "0 violations"
+    golden_snippet: "NavigationStack { InboxView() }"
+    legacy_aliases: []
+
+  - id: ios.glass.native
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: SDK-003
+    title: "System materials and presentation"
+    description: "Let the toolbar manage its material and group custom glass siblings in a single container."
+    applies_when: "A toolbar uses a custom pill or nested glass."
+    skip_when: "The control has native styling and the system manages its background."
+    official_citation: apple-materials
+    native_fix: "Use ToolbarItem and GlassEffectContainer for related controls."
+    threshold: "0 violations"
+    golden_snippet: "GlassEffectContainer { RelatedActions() }"
+    legacy_aliases: []
+
+  - id: ios.toolbar.symbol-weight
+    tier: static
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: OPT-002
+    title: "Consistent symbol weights"
+    description: "Keep peer actions visually balanced while preserving the hierarchy of primary actions."
+    applies_when: "A group of sibling toolbar symbols declares conflicting weights."
+    skip_when: "The symbols inherit one weight or belong to different command groups."
+    official_citation: apple-toolbar
+    native_fix: "Set symbol weight once on the containing toolbar group."
+    threshold: "0 violations"
+    golden_snippet: "Image(systemName: \"plus\").fontWeight(.regular)"
+    legacy_aliases: []
+
+  - id: ios.target.hit-area
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    title: "Effective hit area in pt"
+    description: "The Faber profile checks an effective target of at least 44 by 44 pt."
+    applies_when: "An enabled action has a measured hit region in logical coordinates."
+    skip_when: "The action is hidden, disabled, inline or lacks a measured hit region."
+    official_citation: apple-access
+    native_fix: "Expand the interactive region to 44 by 44 pt without enlarging the artwork."
+    threshold: "each side >= 44 pt"
+    golden_snippet: "hit: {x: 0, y: 0, width: 44, height: 44}"
+    legacy_aliases: []
+
+  - id: ios.a11y.name
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: a11y.name.missing
+    title: "Accessible names in iOS accessibility"
+    description: "Expose an action or a meaningful image with a nonempty name in the iOS accessibility tree."
+    applies_when: "A visible, enabled control or image is exposed to assistive technology."
+    skip_when: "An image is decorative or the element is hidden or disabled."
+    official_citation: apple-access
+    native_fix: "Use a localized text label or .accessibilityLabel(\"Send\")."
+    threshold: "name length after trimming > 0"
+    golden_snippet: "name: \"Send\""
+    legacy_aliases: []
+
+  - id: ios.layout.clip
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: layout.clip
+    title: "Visible content within bounds"
+    description: "Keep essential content visible at the current viewport size. Report the outermost clipped container once."
+    applies_when: "A visible node exposes bounds or content and client extents."
+    skip_when: "Scrolling is intentional on the overflowing axis or a clipped ancestor already explains it."
+    official_citation: apple-layout
+    native_fix: "Adapt with NavigationStack and allow labels to wrap before reducing the usable width."
+    threshold: "unintended overflow <= 0.5 pt"
+    golden_snippet: "{scrollWidth: 320, clientWidth: 320}"
+    legacy_aliases: []
+
+  - id: ios.layout.row-alignment
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: layout.row-alignment
+    title: "Aligned command rows"
+    description: "Align the vertical centers of controls assigned to the same horizontal row."
+    applies_when: "At least two visible members with bounds share a declared row group."
+    skip_when: "The row is inferred from proximity or has fewer than two measured members."
+    official_citation: apple-layout
+    native_fix: "Use HStack(alignment: .center) and symmetric vertical padding on sibling actions."
+    threshold: "max(midY) - min(midY) <= 1 pt"
+    golden_snippet: "{rowGroup: actions, bounds: {x: 0, y: 4, width: 48, height: 48}}"
+    legacy_aliases: []
+
+  - id: ios.layout.cjk-truncation
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: layout.cjk-truncation
+    title: "Complete CJK labels"
+    description: "Keep localized labels complete when text length changes."
+    applies_when: "A visible CJK label reports truncation, a full-text mismatch or unintentional text overflow."
+    skip_when: "The title has an accessible navigation name or the text contains no CJK characters."
+    official_citation: w3c-cjk-typography
+    native_fix: "Use Text with a flexible lineLimit and let the parent grow when the translation needs another line."
+    threshold: "0 truncated CJK labels"
+    golden_snippet: "{truncated: false, scrollWidth: 160, clientWidth: 160}"
+    legacy_aliases: []
+
+  - id: ios.layout.cjk-leading
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: layout.cjk-leading
+    title: "CJK line spacing"
+    description: "Faber reserves at least 1.35 times the font size for a CJK line."
+    applies_when: "A visible CJK label supplies both line height and a positive font size."
+    skip_when: "The line metrics are unavailable or the label contains no CJK characters."
+    official_citation: w3c-cjk-typography
+    native_fix: "Use Font.body scaled by Dynamic Type and remeasure at the largest supported text size."
+    threshold: "lineHeight / fontSize >= 1.35"
+    golden_snippet: "{fontSizePt: 16, lineHeightPt: 24}"
+    legacy_aliases: []
+
+  - id: ios.contrast.text
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: contrast.wcag-aa.text
+    title: "WCAG contrast for body text"
+    description: "Faber applies a 4.5:1 contrast floor to body text in each measured appearance."
+    applies_when: "The active appearance exposes a resolved color pair or a measurable flattened background for body text."
+    skip_when: "The foreground is fully transparent or the color pair is missing or unverifiable over a varied background."
+    official_citation: wcag22-sc-1-4-3
+    native_fix: "Use primary text over the system background. Recheck the resolved ratio."
+    threshold: "contrast ratio >= 4.5:1"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\"}"
+    legacy_aliases: []
+
+  - id: ios.contrast.apca-text
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: contrast.apca.text
+    title: "Perceptual contrast for body text"
+    description: "Faber supplements the WCAG check with an APCA lightness contrast floor for body text."
+    applies_when: "The active appearance exposes a resolved color pair or a measurable flattened background for body text."
+    skip_when: "The foreground is fully transparent or the color pair is missing or unverifiable over a varied background."
+    official_citation: apca-w3
+    native_fix: "Use primary text over the system background. Increase the lightness difference until the APCA check passes."
+    threshold: "absolute Lc >= 60"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\"}"
+    legacy_aliases: []
+
+  - id: ios.contrast.ui
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: contrast.wcag-aa.ui
+    title: "WCAG contrast for large text and controls"
+    description: "Faber applies a 3:1 contrast floor to large text and controls in each measured appearance."
+    applies_when: "The active appearance exposes a resolved color pair or a measurable flattened background for large text and controls."
+    skip_when: "The foreground is fully transparent or the color pair is missing or unverifiable over a varied background."
+    official_citation: wcag22-sc-1-4-11
+    native_fix: "Use primary text over the system background. Recheck the resolved ratio."
+    threshold: "contrast ratio >= 3:1"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\", isUIComponent: true}"
+    legacy_aliases: []
+
+  - id: ios.contrast.apca-ui
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: contrast.apca.ui
+    title: "Perceptual contrast for large text and controls"
+    description: "Faber supplements the WCAG check with an APCA lightness contrast floor for large text and controls."
+    applies_when: "The active appearance exposes a resolved color pair or a measurable flattened background for large text and controls."
+    skip_when: "The foreground is fully transparent or the color pair is missing or unverifiable over a varied background."
+    official_citation: apca-w3
+    native_fix: "Use primary text over the system background. Increase the lightness difference until the APCA check passes."
+    threshold: "absolute Lc >= 45"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\", isUIComponent: true}"
+    legacy_aliases: []
+
+  - id: ios.layout.safe-area
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: layout.safe-area
+    title: "Reachable controls near system edges"
+    description: "Keep the effective action region inside the declared safe area and clear of known obstructions."
+    applies_when: "A measured action has a safe-area rectangle or explicit occlusion geometry."
+    skip_when: "The action is disabled or inline, or its declared layout permits extending beyond the safe area."
+    official_citation: apple-layout
+    native_fix: "Use safeAreaInset for the composer and keep actions above the home indicator."
+    threshold: "intrusion <= 0.5 pt"
+    golden_snippet: "{safeAreaInsets: {top: 20, right: 0, bottom: 0, left: 0}}"
+    legacy_aliases: []
+
+  - id: ios.layout.sibling-overlap
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "26.0"
+    engine_id: layout.sibling-overlap
+    title: "Distinct controls in each row"
+    description: "Keep the bounds of neighboring controls from obscuring each other."
+    applies_when: "Visible actions have the same parent and explicit row group."
+    skip_when: "An intentional overlap is declared or there is no measured sibling pair."
+    official_citation: apple-layout
+    native_fix: "Collapse secondary toolbar actions into a Menu."
+    threshold: "no intersection wider and taller than 0.5 pt"
+    golden_snippet: "{rowGroup: commands, bounds: {x: 0, y: 4, width: 48, height: 48}}"
+    legacy_aliases: []
+
+  - id: ios.rubric.navigation
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "26.0"
+    title: "Compact navigation continuity"
+    description: "Is the way back to the selected destination clear after navigating or rotating?"
+    applies_when: "A compact destination, expanded detail or adapted sheet is visible."
+    skip_when: "The screen is a standalone full-screen activity without navigation."
+    official_citation: apple-ios
+    native_fix: "Identify the affected region and retain the selected item and navigation path across size changes."
+    legacy_aliases: []
+
+  - id: ios.rubric.glass
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "26.0"
+    title: "Foreground control clarity"
+    description: "Are floating controls easy to identify over the current image or scrolling content?"
+    applies_when: "A tab bar or floating controls overlap content."
+    skip_when: "The screen contains no floating controls."
+    official_citation: apple-materials
+    native_fix: "Group related controls and use a system material that keeps labels legible in the cited region."
+    legacy_aliases: []

@@ -122,6 +122,17 @@ struct AnalysisRPCTests {
         let audit = try daemon.handle("audit.run", .object(fields)).decode(AuditReceipt.self)
         #expect(audit.exitCode == 1)
         #expect(audit.findings.contains { $0.ruleId == "web.target.hit-area" && $0.ref == "@e1" })
+        let review = try daemon.handle("audit.run", .object([
+            "rubric": .bool(true), "session": .string(session.session), "strict": .bool(true)
+        ])).decode(AuditReceipt.self)
+        #expect(review.exitCode == 0 && !review.findings.isEmpty)
+        #expect(review.findings.allSatisfy { $0.confidence == .advisory && $0.bounds == bounds })
+        guard case .object(let shelf) = review.rubric, case .array(let screens) = shelf["screens"],
+              case .object(let screen) = screens.first else {
+            Issue.record("Missing screenshot evidence")
+            return
+        }
+        #expect(screens.count == 1 && screen["sha256"] == .string(clean))
         // A live-only run still belongs to the session's project. Missing
         // project era evidence must not fall back to the current Web rules.
         try "version: 1\nproject: {id: demo, name: Demo}\ntargets:\n  webDesktop: {platform: web}\n"

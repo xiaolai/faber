@@ -1,0 +1,142 @@
+schema_version: "1.0"
+platform: linux
+patterns:
+  - id: navigation-shell
+    title: "Adaptive Adwaita window"
+    summary: "Use an AdwApplicationWindow containing an AdwToolbarView. Collapse a navigation split view to one page at a narrow breakpoint."
+    recommended_elements:
+      - "AdwApplicationWindow with AdwToolbarView and AdwHeaderBar"
+      - "AdwNavigationSplitView, AdwNavigationView and AdwBreakpoint"
+    anti_patterns:
+      - "An undecorated GtkApplicationWindow with painted window buttons"
+      - "Desktop destinations in a permanent bottom tab strip"
+      - "A WebKitGTK view as the entire application shell"
+    rule_ids:
+      - linux.adw.window
+      - linux.chrome.no-fake-traffic-lights
+      - linux.nav.no-bottom-tabs-desktop
+      - linux.shell.no-root-webview
+      - linux.window.settle
+      - linux.layout.safe-area
+      - linux.rubric.foreign-controls
+
+  - id: toolbar-and-command-bar
+    title: "Header bar actions"
+    summary: "Pack frequent actions at the start and a primary menu at the end. Leave room to drag the window and let AdwHeaderBar place the system buttons."
+    recommended_elements:
+      - "AdwHeaderBar with AdwWindowTitle"
+      - "GtkMenuButton backed by GMenuModel"
+    anti_patterns:
+      - "A header full of equally prominent actions"
+      - "A second row of close, minimize and maximize buttons"
+    rule_ids:
+      - linux.chrome.no-fake-traffic-lights
+      - linux.headerbar.alignment
+      - linux.layout.sibling-overlap
+      - linux.rubric.header-clutter
+
+  - id: inspector-and-detail-pane
+    title: "Context pane and preferences"
+    summary: "Keep document properties in a collapsible utility pane. Move application settings to an AdwPreferencesDialog with labeled groups."
+    recommended_elements:
+      - "AdwOverlaySplitView with AdwToolbarView"
+      - "AdwPreferencesDialog, AdwPreferencesPage and AdwPreferencesGroup"
+    anti_patterns:
+      - "A raw GtkWindow titled Preferences"
+      - "A fixed-width sidebar that squeezes the document at narrow sizes"
+    rule_ids:
+      - linux.prefs.adw
+      - linux.layout.clip
+      - linux.rubric.sidebar-density
+
+  - id: modal-sheet-and-popover
+    title: "Adaptive alerts and anchored popovers"
+    summary: "Present an AdwAlertDialog on its parent for consequential choices. Use an anchored popover for short contextual actions."
+    recommended_elements:
+      - "AdwAlertDialog and AdwResponseAppearance"
+      - "GtkPopoverMenu with GtkMenuButton"
+    anti_patterns:
+      - "New GtkMessageDialog instances"
+      - "An anchored menu with actions outside the available work area"
+    rule_ids:
+      - linux.dialog.adw-alert
+      - linux.actions.single-suggested
+      - linux.popover.containment
+
+  - id: action-buttons-and-hit-targets
+    title: "Named, theme-sized actions"
+    summary: "Give symbolic buttons a tooltip and an accessible name. Let the active theme allocate their height and reserve suggested-action for one action."
+    recommended_elements:
+      - "GtkButton with a symbolic icon and GtkAccessible label"
+      - "suggested-action or destructive-action style class"
+    anti_patterns:
+      - "Two competing suggested actions in one window"
+      - "Compact buttons forced below the active theme minimum"
+    rule_ids:
+      - linux.a11y.icon-button-name
+      - linux.actions.single-suggested
+      - linux.target.hit-area
+      - linux.css.button-min-height
+
+  - id: forms-and-text-input
+    title: "Editable preferences and input methods"
+    summary: "Use labeled preference rows for editable values. Keep composition and caret movement in the native entry and scope shortcuts to the focused widget."
+    recommended_elements:
+      - "AdwEntryRow and AdwPasswordEntryRow"
+      - "GtkEntry, GtkIMContext and GtkShortcutController"
+    anti_patterns:
+      - "Global entry CSS that hides keyboard focus"
+      - "Placeholder text as the only label for a required field"
+    rule_ids:
+      - linux.prefs.adw
+      - linux.css.no-global-widget-override
+      - linux.a11y.name
+
+  - id: lists-tables-and-collections
+    title: "Model-backed lists and columns"
+    summary: "Bind a selection model and list item factory to a list or column view. Group related settings into boxed rows with built-in spacing."
+    recommended_elements:
+      - "GtkListView or GtkColumnView with GtkSelectionModel"
+      - "AdwActionRow in AdwPreferencesGroup"
+    anti_patterns:
+      - "A new GtkTreeView for a flat list"
+      - "A manually inserted GtkSeparator between every row"
+    rule_ids:
+      - linux.list.no-tree-view
+      - linux.layout.semantic-separator
+      - linux.layout.tokens
+
+  - id: typography-contrast-and-cjk
+    title: "System type and active style colors"
+    summary: "Use Adwaita text styles and paired foreground and background variables. Check light, dark and high contrast captures with the guest CJK font available."
+    recommended_elements:
+      - "AdwStyleManager and Libadwaita CSS variables"
+      - "Pango font fallback and Adwaita title and body styles"
+    anti_patterns:
+      - "A Latin-only font override on every label"
+      - "A fixed text color over a theme-dependent background"
+    rule_ids:
+      - linux.font.system-cjk-safe
+      - linux.font.cjk-missing
+      - linux.tokens.named-colors
+      - linux.style.no-prefer-dark
+      - linux.contrast.text
+      - linux.contrast.apca-text
+      - linux.contrast.apca-ui
+      - linux.contrast.ui
+      - linux.layout.cjk-leading
+      - linux.layout.cjk-truncation
+
+  - id: feedback-empty-and-motion
+    title: "Status pages and transient feedback"
+    summary: "Use a status page for an empty result and an actionable toast for reversible work. Keep progress visible while a long task runs."
+    recommended_elements:
+      - "AdwStatusPage, AdwToastOverlay and AdwToast"
+      - "GtkProgressBar and GtkSpinner"
+    anti_patterns:
+      - "Placeholder identity text on an empty page"
+      - "Feedback that obscures the active control or relies on color alone"
+    rule_ids:
+      - linux.status.placeholder
+      - linux.contrast.ui
+      - linux.layout.clip

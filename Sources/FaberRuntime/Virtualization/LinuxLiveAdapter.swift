@@ -635,7 +635,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         }
 
         let pyScript = """
-        import json, os, sys
+        import json, math, os, subprocess, sys
         try:
             import gi
             gi.require_version('Atspi', '2.0')
@@ -647,6 +647,47 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         proc_filter = os.environ.get('FABER_AX_PROCESS', '').lower().strip()
         title_filter = os.environ.get('FABER_AX_TITLE', '').lower().strip()
         max_depth = max(1, min(16, int(os.environ.get('FABER_AX_MAX_DEPTH', '8'))))
+
+        # Check the isolated guest, never the host. Keep inspection operable
+        # when the prerequisite is absent and carry the result to the audit.
+        try:
+            families = subprocess.check_output(['fc-list', ':', 'family'], text=True, timeout=2)
+            cjk_verified = any('Noto Sans CJK SC' == family.strip()
+                               for line in families.splitlines() for family in line.split(','))
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            cjk_verified = False
+
+        def rgb(value):
+            parts = (value or '').split(',')
+            if len(parts) == 3 and all(p.strip().isdigit() and 0 <= int(p) <= 255 for p in parts):
+                return 'rgb(' + ','.join(p.strip() for p in parts) + ')'
+            return None
+
+        def measurements(acc):
+            result = {}
+            try:
+                attrs = acc.get_attributes() or {}
+                row = (attrs.get('faber-row-group') or attrs.get('row-group') or '').strip()
+                if row and attrs.get('widget-type') != 'AdwWindowTitle':
+                    result['rowGroup'] = row
+            except Exception:
+                pass
+            try:
+                text = acc.get_text_iface()
+                count = text.get_character_count() if text is not None else 0
+                if count > 0:
+                    # Read style only, never the text of an entry. A single
+                    # sample is representative only for a uniform text run.
+                    attrs, start, end = text.get_attribute_run(0, True)
+                    if start == 0 and end >= count:
+                        result['fgColor'] = rgb(attrs.get('fg-color'))
+                        result['bgColor'] = rgb(attrs.get('bg-color'))
+                        size = float(attrs.get('size', '0'))
+                        if math.isfinite(size) and size > 0:
+                            result['fontSizePt'] = size
+            except Exception:
+                pass
+            return result
 
         def dump(acc, depth):
             name = (acc.get_name() or '').strip()
@@ -697,6 +738,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 'hasKeyboardFocus': focused,
                 'isOffscreen': offscreen,
                 'isInteractive': interactive,
+                **measurements(acc),
                 'children': children,
             }
 
@@ -722,6 +764,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             'hasKeyboardFocus': False,
             'children': apps,
         }
+        root['fontCJKVerified'] = cjk_verified
         print(json.dumps(root))
         """
 

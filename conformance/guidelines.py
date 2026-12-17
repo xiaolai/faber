@@ -10,6 +10,13 @@ from typing import Any, Dict, List, Optional
 from .rules import ALL_RULES
 from .yaml_compat import loads_yaml
 
+PLATFORMS = ("macos", "ios", "windows", "android", "harmony", "linux", "web")
+
+
+def platform_key(name: str) -> str:
+    return "harmony" if name == "harmonyos" else name
+
+
 DEFAULT_GUIDELINES_DIR = Path(__file__).resolve().parent.parent / "guidelines"
 
 
@@ -21,7 +28,7 @@ def find_guidelines_dir(guidelines_dir: Optional[Path] = None) -> Path:
 
 def load_platform_rules(platform: str, guidelines_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     gdir = find_guidelines_dir(guidelines_dir)
-    rules_path = gdir / platform / "rules.yaml"
+    rules_path = gdir / platform_key(platform) / "rules.yaml"
     if not rules_path.is_file():
         return []
     data = loads_yaml(rules_path.read_text(encoding="utf-8"))
@@ -31,7 +38,7 @@ def load_platform_rules(platform: str, guidelines_dir: Optional[Path] = None) ->
 
 def load_platform_patterns(platform: str, guidelines_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     gdir = find_guidelines_dir(guidelines_dir)
-    pat_path = gdir / platform / "patterns.yaml"
+    pat_path = gdir / platform_key(platform) / "patterns.yaml"
     if not pat_path.is_file():
         return []
     data = loads_yaml(pat_path.read_text(encoding="utf-8"))
@@ -41,7 +48,7 @@ def load_platform_patterns(platform: str, guidelines_dir: Optional[Path] = None)
 
 def load_platform_citations(platform: str, guidelines_dir: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
     gdir = find_guidelines_dir(guidelines_dir)
-    cit_path = gdir / platform / "citations.json"
+    cit_path = gdir / platform_key(platform) / "citations.json"
     if not cit_path.is_file():
         return {}
     data = json.loads(cit_path.read_text(encoding="utf-8"))
@@ -66,6 +73,8 @@ def get_rule_metadata_map(platform: str = "web", guidelines_dir: Optional[Path] 
         if not rid:
             continue
         out[rid] = rule
+        if rule.get("engine_id"):
+            out[rule["engine_id"]] = rule
         for alias in rule.get("legacy_aliases") or []:
             a = str(alias).strip()
             if a and a not in out:
@@ -104,6 +113,23 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
             collisions.append({"id": emitted_code, "first": "conformance/rules.py", "second": "conformance/grader.py"})
             errors.append(f"BUG-08 collision: grader.py emits reserved code {emitted_code!r}")
 
+    # A release is only complete if each pattern resolves within each platform.
+    crosswalk = load_crosswalk(gdir)
+    rows = crosswalk.get("patterns") or []
+    canonical = {row.get("id") for row in rows}
+    if len(rows) != 9 or len(canonical) != 9 or not all(canonical):
+        errors.append("Expected nine unique crosswalk patterns")
+    if sorted(crosswalk.get("platforms") or []) != sorted(PLATFORMS):
+        errors.append("Crosswalk must list all seven platform keys")
+    for row in rows:
+        if set(row.get("platforms") or {}) != set(PLATFORMS):
+            errors.append(f"Incomplete crosswalk row {row.get('id')!r}")
+    for platform in PLATFORMS:
+        for name in ("rules.yaml", "patterns.yaml", "citations.json", "digest.md"):
+            artifact = gdir / platform / name
+            if not artifact.is_file() or not artifact.stat().st_size:
+                errors.append(f"Missing or empty {platform}/{name}")
+
     # 3. Check all guidelines/*/rules.yaml packs
     seen_yaml_ids: Dict[str, str] = {}
     seen_yaml_aliases: Dict[str, str] = {}
@@ -112,18 +138,53 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
             platform = rules_file.parent.name
             rules = load_platform_rules(platform, gdir)
             citations = load_platform_citations(platform, gdir)
+            for name in ("rules.yaml", "patterns.yaml"):
+                path = rules_file.parent / name
+                if path.is_file() and loads_yaml(path.read_text(encoding="utf-8")).get("platform") != platform:
+                    errors.append(f"Platform mismatch in {path}")
+            patterns = load_platform_patterns(platform, gdir)
+            ids = {r.get("id") for r in rules}
+            if len(patterns) != 9 or {p.get("id") for p in patterns} != canonical:
+                errors.append(f"Pattern set mismatch for {platform}")
+            for pattern in patterns:
+                refs = pattern.get("rule_ids")
+                if not refs or not set(refs) <= ids:
+                    errors.append(f"Broken rule reference in {platform}/{pattern.get('id')}")
+            for row in rows:
+                cell = (row.get("platforms") or {}).get(platform, {})
+                if not all(cell.get(k) for k in ("native_constructs", "key_rules", "anti_patterns", "notes")):
+                    errors.append(f"Incomplete crosswalk cell {platform}/{row.get('id')}")
+                elif not set(cell["key_rules"]) <= ids:
+                    errors.append(f"Broken crosswalk reference in {platform}/{row.get('id')}")
+            bindings = set()
             for rule in rules:
                 rid = str(rule.get("id") or "").strip()
                 if not rid:
                     errors.append(f"Rule missing 'id' in {rules_file}")
                     continue
+                if not all(rule.get(field) for field in ("severity", "tier", "confidence", "applies_when", "skip_when", "native_fix")):
+                    errors.append(f"Incomplete rule {rid!r}")
+                if rule.get("confidence") == "measured" and not (rule.get("threshold") and rule.get("golden_snippet")):
+                    errors.append(f"Measured rule {rid!r} lacks a threshold or golden snippet")
+                if rule.get("tier") == "rubric" and rule.get("confidence") != "advisory":
+                    errors.append(f"Rubric rule {rid!r} cannot block")
+                if rule.get("engine_id") and rule["engine_id"] not in ALL_RULES:
+                    errors.append(f"Unknown engine binding for {rid!r}")
+                if rid in seen_yaml_aliases:
+                    collisions.append({"id": rid, "first": seen_yaml_aliases[rid], "second": rid})
+                    errors.append(f"Canonical rule {rid!r} collides with a legacy alias")
+                for key in [rid, rule.get("engine_id")] + (rule.get("legacy_aliases") or []):
+                    if key and key in bindings:
+                        errors.append(f"Ambiguous binding {key!r} in {platform}")
+                    if key:
+                        bindings.add(key)
                 if rid in seen_yaml_ids:
                     collisions.append({"id": rid, "first": seen_yaml_ids[rid], "second": f"{rules_file}"})
                     errors.append(f"Duplicate rule id {rid!r} across guidelines packs")
                 seen_yaml_ids[rid] = str(rules_file)
 
                 cit = rule.get("official_citation")
-                if citations and cit not in citations:
+                if cit not in citations:
                     errors.append(f"Rule {rid!r} references missing citation {cit!r} in {platform}/citations.json")
 
                 for alias in rule.get("legacy_aliases") or []:

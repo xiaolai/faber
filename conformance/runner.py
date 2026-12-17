@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import shlex
-import subprocess
 import sys
 import time
 import uuid
@@ -161,6 +160,8 @@ def _manifest_from_driver_receipt(
         "bundleId": f"com.faber.{target}.{product_name.lower()}",
         "windowTitle": "Faber Studio",
         "driver": driver_receipt.get("driver", f"stacks/{target}/capture.py"),
+        **({"font_cjk_verified": driver_receipt["font_cjk_verified"]}
+           if target == "linux" and "font_cjk_verified" in driver_receipt else {}),
         "states": {
             "multi_view": len(cells) >= 1,
             "populated_scrolled": len(cells) >= 2,
@@ -356,9 +357,10 @@ class AuditRunner:
                     else:
                         env = linux_capture.probe_environment(lima_instance=lima_instance)
                         if not env.get("ready"):
-                            verdict = Verdict.SKIPPED
-                            verdict_reason = "UNSUPPORTED_ENV"
-                            record_phase(LifecyclePhase.PREFLIGHT, "SKIPPED", t0, str(env.get("reason", "Linux Wayland unavailable")))
+                            missing_font = "Noto Sans CJK SC" in env.get("missing", [])
+                            verdict = Verdict.INFRA_ERROR if missing_font else Verdict.SKIPPED
+                            verdict_reason = "linux.font.cjk-missing" if missing_font else "UNSUPPORTED_ENV"
+                            record_phase(LifecyclePhase.PREFLIGHT, verdict.value, t0, str(env.get("reason", "Linux Wayland unavailable")))
                             aborted = True
                         else:
                             record_phase(LifecyclePhase.PREFLIGHT, "OK", t0, str(env.get("reason", "Linux Wayland ready")))
@@ -693,6 +695,7 @@ class AuditRunner:
                 t0 = time.monotonic()
                 grader_report = grade_bundle(bundle_dir, baseline_dir=baseline_dir)
                 verdict = Verdict(grader_report["verdict"])
+                verdict_reason = grader_report.get("reason") or verdict_reason
                 status_str = "OK" if verdict in (Verdict.PASS, Verdict.SKIPPED) else verdict.value
                 record_phase(
                     LifecyclePhase.ASSERT,
@@ -723,6 +726,7 @@ class AuditRunner:
                         },
                     ),
                     "minFrameEntropy": grader_report.get("minFrameEntropy"),
+                    "reason": verdict_reason or None,
                     "verdict": verdict.value,
                 }
                 (bundle_dir / "state-matrix.json").write_text(json.dumps(state_matrix, indent=2), encoding="utf-8")
@@ -817,6 +821,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(receipt, indent=2))
     else:
         print(f"Faber Runner [{args.target}]: {receipt['verdict']} -> {receipt['bundleDir']}")
+    if receipt["verdict"] == Verdict.INFRA_ERROR.value or receipt["grader"].get("exitCodeHint") == 3:
+        return 3
     return 0 if receipt["verdict"] in (Verdict.PASS.value, Verdict.SKIPPED.value) else 1
 
 

@@ -1,0 +1,535 @@
+schema_version: "1.0"
+platform: linux
+rules:
+  - id: linux.adw.window
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Adwaita application window"
+    description: "Use the Adwaita shell and header bar for GNOME 47 application windows."
+    applies_when: "Rust constructs a raw GtkApplicationWindow."
+    skip_when: "An explicit faber-allow: raw-gtk-window documents a platform exception."
+    official_citation: adw-window
+    native_fix: "Use adw::ApplicationWindow with adw::ToolbarView and adw::HeaderBar."
+    threshold: "0 violations"
+    golden_snippet: "adw::ApplicationWindow::builder().content(&toolbar_view).build()"
+    legacy_aliases: []
+
+  - id: linux.chrome.no-fake-traffic-lights
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Native window controls"
+    description: "Preserve window decorations and let the desktop choose button placement."
+    applies_when: "Window decorations are disabled or the source constructs imitation traffic lights with reserved chrome colors."
+    skip_when: "Window controls are provided by the toolkit."
+    official_citation: hig-header
+    native_fix: "Remove the imitation buttons and keep AdwHeaderBar window controls enabled."
+    threshold: "0 violations"
+    golden_snippet: "toolbar_view.add_top_bar(&adw::HeaderBar::new())"
+    legacy_aliases: []
+
+  - id: linux.prefs.adw
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Grouped preferences"
+    description: "Use a dedicated preferences container for global settings."
+    applies_when: "A plain GTK window or dialog is explicitly titled Settings or Preferences."
+    skip_when: "An AdwPreferencesDialog or existing AdwPreferencesWindow owns the settings."
+    official_citation: adw-prefs
+    native_fix: "Place AdwPreferencesGroup sections in an AdwPreferencesPage and present an AdwPreferencesDialog."
+    threshold: "0 violations"
+    golden_snippet: "page.add(&adw::PreferencesGroup::new())"
+    legacy_aliases: []
+
+  - id: linux.nav.no-bottom-tabs-desktop
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Desktop navigation"
+    description: "Desktop destinations belong in adaptive navigation or a view switcher."
+    applies_when: "A mobile bottom tab bar is built or a GtkActionBar hosts a tab switcher."
+    skip_when: "A normal action bar contains commands or a native adaptive switcher is used."
+    official_citation: adw-nav
+    native_fix: "Use AdwNavigationSplitView for destinations, AdwOverlaySplitView for utility panes or AdwNavigationView for a stack."
+    threshold: "0 violations"
+    golden_snippet: "adw::NavigationSplitView::new()"
+    legacy_aliases: []
+
+  - id: linux.dialog.adw-alert
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Parented alert dialogs"
+    description: "Present decisions in an adaptive Adwaita dialog."
+    applies_when: "New GtkDialog or GtkMessageDialog is constructed."
+    skip_when: "Use AdwDialog for a custom form or AdwAlertDialog for a question."
+    official_citation: adw-alert
+    native_fix: "Present an adw::AlertDialog on the parent and define named responses."
+    threshold: "0 violations"
+    golden_snippet: "adw::AlertDialog::builder().heading(\"Discard changes?\").build()"
+    legacy_aliases: []
+
+  - id: linux.actions.single-suggested
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "One suggested action"
+    description: "Limit each window to one suggested action and distinguish destructive responses."
+    applies_when: "Two controls share suggested-action in one window or a destructive action has a conflicting appearance."
+    skip_when: "The buttons belong to distinct windows or the same control is styled twice."
+    official_citation: hig-buttons
+    native_fix: "Keep a single suggested-action and mark irreversible choices with destructive-action or AdwResponseAppearance::Destructive."
+    threshold: "at most one suggested action per window and no destructive command with conflicting style"
+    golden_snippet: "discard.add_css_class(\"destructive-action\")"
+    legacy_aliases: []
+
+  - id: linux.tokens.named-colors
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Semantic GTK colors"
+    description: "Resolve colors through the active Adwaita palette."
+    applies_when: "A CSS declaration or Rust color literal supplies a fixed hex or RGB value."
+    skip_when: "The source is a generated token file or the value comes from the theme."
+    official_citation: adw-colors
+    native_fix: "Use --window-bg-color with --window-fg-color, or a generated design token."
+    threshold: "0 violations"
+    golden_snippet: ".editor { color: var(--window-fg-color); }"
+    legacy_aliases: []
+
+  - id: linux.css.no-global-widget-override
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Scoped widget styling"
+    description: "Preserve the default styling of standard controls throughout the application."
+    applies_when: "An unscoped headerbar, button or entry selector overrides the theme."
+    skip_when: "A selector is scoped by a component class or ancestor."
+    official_citation: hig-style
+    native_fix: "Add a local style class and limit the selector to that component."
+    threshold: "0 violations"
+    golden_snippet: ".editor button { margin: 0; }"
+    legacy_aliases: []
+
+  - id: linux.font.system-cjk-safe
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "System text and CJK fallback"
+    description: "Keep font fallback available to multilingual labels."
+    applies_when: "A style forces Inter, SF Pro or Segoe UI without a fallback."
+    skip_when: "The system stack or a CJK-capable fallback remains available."
+    official_citation: hig-type
+    native_fix: "Remove the font override and use Adwaita text style classes."
+    threshold: "0 violations"
+    golden_snippet: "label.add_css_class(\"body\")"
+    legacy_aliases: []
+
+  - id: linux.shell.no-root-webview
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Native application shell"
+    description: "Keep browser content out of the window root."
+    applies_when: "A WebKitGTK WebView is installed directly as application window content."
+    skip_when: "Web content is a nested preview or has an explicit sidecar-webview exception."
+    official_citation: adw-window
+    native_fix: "Build a native AdwToolbarView and host the preview in a separate content pane."
+    threshold: "0 violations"
+    golden_snippet: "window.set_content(Some(&toolbar_view))"
+    legacy_aliases: []
+
+  - id: linux.a11y.icon-button-name
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Named symbolic buttons"
+    description: "An icon-only command needs both a tooltip and an accessible name."
+    applies_when: "A GtkButton uses a symbolic icon without visible text."
+    skip_when: "A label, linked label or accessible label provides the name and the command has a tooltip."
+    official_citation: hig-a11y
+    native_fix: "Set tooltip_text and update GtkAccessible Property::Label with a localized action name."
+    threshold: "0 violations"
+    golden_snippet: "copy.set_tooltip_text(Some(\"Copy\")); copy.update_property(&[gtk::accessible::Property::Label(\"Copy\")]);"
+    legacy_aliases: []
+
+  - id: linux.list.no-tree-view
+    tier: static
+    severity: warning
+    confidence: measured
+    since: "4.16"
+    title: "Modern list models"
+    description: "GtkTreeView is deprecated in the target GTK release."
+    applies_when: "A new GtkTreeView is constructed."
+    skip_when: "The code only refers to an existing instance or uses GtkListView."
+    official_citation: gtk-tree
+    native_fix: "Use GtkListView or GtkColumnView backed by a selection model."
+    threshold: "0 violations"
+    golden_snippet: "gtk::ColumnView::new(Some(selection))"
+    legacy_aliases: []
+
+  - id: linux.style.no-prefer-dark
+    tier: static
+    severity: warning
+    confidence: measured
+    since: "4.16"
+    title: "System appearance"
+    description: "Use the style manager to resolve light and dark variants."
+    applies_when: "Code writes the legacy GTK application prefer-dark setting."
+    skip_when: "AdwStyleManager handles the color scheme."
+    official_citation: adw-style
+    native_fix: "Set a supported color scheme on adw::StyleManager and observe changes."
+    threshold: "0 violations"
+    golden_snippet: "adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default)"
+    legacy_aliases: []
+
+  - id: linux.layout.semantic-separator
+    tier: static
+    severity: warning
+    confidence: measured
+    since: "4.16"
+    title: "Meaningful separators"
+    description: "Prefer native grouping and spacing to manual divider lines."
+    applies_when: "A GtkSeparator is constructed manually."
+    skip_when: "A faber-allow: semantic-separator comment documents the boundary."
+    official_citation: hig-style
+    native_fix: "Use an AdwPreferencesGroup or a boxed list for related rows."
+    threshold: "0 violations"
+    golden_snippet: "group.add(&adw::ActionRow::new())"
+    legacy_aliases: []
+    engine_id: TOK-003
+
+  - id: linux.css.button-min-height
+    tier: static
+    severity: warning
+    confidence: measured
+    since: "4.16"
+    title: "Theme minimum button height"
+    description: "The base Adwaita 1.6 button has a minimum content height of 24px."
+    applies_when: "A button CSS rule sets an explicit minimum height below 24px."
+    skip_when: "The theme supplies the minimum or the override is at least 24px."
+    official_citation: scss-button
+    native_fix: "Remove the minimum-height override and rely on Adwaita."
+    threshold: "min-height >= 24px"
+    golden_snippet: ".editor button { min-height: 24px; }"
+    legacy_aliases: []
+
+  - id: linux.layout.tokens
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Tokenized layout"
+    description: "Keep GTK spacing and margins consistent across repeated controls."
+    applies_when: "A layout call uses a raw constant, local metric or arithmetic on a token."
+    skip_when: "The value is a generated token or a toolkit reset sentinel."
+    official_citation: hig-adaptive
+    native_fix: "Use a named ds_tokens spacing or size constant."
+    threshold: "0 violations"
+    golden_snippet: "row.set_spacing(ds_tokens::SPACE_MD)"
+    legacy_aliases: []
+    engine_id: TOK-001
+
+  - id: linux.status.placeholder
+    tier: static
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Meaningful empty content"
+    description: "Show an actionable empty state when content is unavailable."
+    applies_when: "Application source contains a placeholder identity string."
+    skip_when: "The text is in a test or sanitizer."
+    official_citation: hig-a11y
+    native_fix: "Give AdwStatusPage a useful title and a way to continue."
+    threshold: "0 violations"
+    golden_snippet: "adw::StatusPage::builder().title(\"No documents\").build()"
+    legacy_aliases: []
+    engine_id: OPT-003
+
+  - id: linux.target.hit-area
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Allocated button height"
+    description: "A button needs at least 24 logical pixels of allocated height, or the active theme minimum when custom CSS overrides it."
+    applies_when: "A visible enabled button has a measured allocation."
+    skip_when: "A glyph alone was measured or the control is hidden or disabled."
+    official_citation: scss-button
+    native_fix: "Remove custom sizing and let the theme allocate the button."
+    threshold: "allocatedHeight >= max(24px, overridden theme floor)"
+    golden_snippet: "{role: button, allocatedHeight: 34}"
+    legacy_aliases: []
+
+  - id: linux.popover.containment
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Popover containment"
+    description: "Keep the full popover inside its available work area."
+    applies_when: "A settled, visible popover has bounds and an available area."
+    skip_when: "The popover is hidden or its bounds are unavailable."
+    official_citation: hig-popover
+    native_fix: "Anchor GtkPopover to its trigger and let GTK choose a fitting side."
+    threshold: "overflow <= 0.5px"
+    golden_snippet: "{role: popover, bounds: {x: 10, y: 20, width: 160, height: 120}}"
+    legacy_aliases: []
+
+  - id: linux.window.settle
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Window size after relaunch"
+    description: "Faber allows a two-pixel difference in each measured window dimension."
+    applies_when: "A settled window size and its requested or prior size are available."
+    skip_when: "The window is still changing or there is no comparison size."
+    official_citation: hig-window
+    native_fix: "Restore the saved size before presenting the window and avoid resize loops."
+    threshold: "width and height drift <= 2px"
+    golden_snippet: "{windowSizeDeltaPx: 1}"
+    legacy_aliases: []
+
+  - id: linux.font.cjk-missing
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Guest CJK font prerequisite"
+    description: "Faber treats missing Noto Sans CJK SC as an infrastructure error with exit code 3."
+    applies_when: "The Linux guest font probe confirms that the required face is absent."
+    skip_when: "The face is present or the probe made no assertion."
+    official_citation: hig-type
+    native_fix: "Install fonts-noto-cjk in the isolated guest and recapture the affected state."
+    threshold: "Noto Sans CJK SC present"
+    golden_snippet: "{availableFonts: [\"Noto Sans CJK SC\"]}"
+    legacy_aliases: []
+
+  - id: linux.headerbar.alignment
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Header bar centerline"
+    description: "Button and label centers in the same declared header row may differ by at most one pixel."
+    applies_when: "Visible controls share a declared row group."
+    skip_when: "AdwWindowTitle, hidden controls and undeclared groups are excluded from measured failure."
+    official_citation: hig-header
+    native_fix: "Use native header bar start and end slots and remove asymmetric margins."
+    threshold: "midY spread <= 1px"
+    golden_snippet: "{rowGroup: header, role: button, y: 8, height: 32}"
+    legacy_aliases: []
+    engine_id: layout.row-alignment
+
+  - id: linux.layout.clip
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Adaptive layout containment"
+    description: "Keep the outermost visible content within its allocated container."
+    applies_when: "A node exceeds its measured clipping bounds."
+    skip_when: "The content scrolls intentionally or an ancestor already accounts for the same clip."
+    official_citation: hig-adaptive
+    native_fix: "Collapse the split view at a breakpoint or let long labels wrap."
+    threshold: "overflow <= 0.5px"
+    golden_snippet: "{clientWidth: 320, scrollWidth: 320}"
+    legacy_aliases: []
+    engine_id: layout.clip
+
+  - id: linux.a11y.name
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Accessible action names"
+    description: "Expose the purpose of each interactive control through AT-SPI."
+    applies_when: "A visible interactive control exposes an empty accessible name."
+    skip_when: "The element is hidden or purely decorative."
+    official_citation: hig-a11y
+    native_fix: "Associate the control with a visible label or update its GtkAccessible label."
+    threshold: "0 unnamed controls"
+    golden_snippet: "{role: button, name: Copy}"
+    legacy_aliases: []
+    engine_id: a11y.name.missing
+
+  - id: linux.layout.cjk-leading
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "CJK line spacing"
+    description: "Faber checks a minimum line height of 1.35 times the text size for CJK body and title text."
+    applies_when: "The captured text, line height and font size are available."
+    skip_when: "The label has no CJK characters or the metrics are unavailable."
+    official_citation: w3c-cjk-typography
+    native_fix: "Restore the native text style and leave room for the measured line box."
+    threshold: "lineHeight / fontSize >= 1.35"
+    golden_snippet: "{fontSizePt: 16, lineHeightPt: 24}"
+    legacy_aliases: []
+    engine_id: layout.cjk-leading
+
+  - id: linux.layout.cjk-truncation
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Readable CJK labels"
+    description: "Keep translated body text and controls readable at the active scale."
+    applies_when: "Measured CJK text is truncated."
+    skip_when: "Intentional navigation title ellipsis has a full accessible name."
+    official_citation: w3c-cjk-typography
+    native_fix: "Wrap the label or widen its allocation and provide a complete accessible name."
+    threshold: "0 truncated CJK labels"
+    golden_snippet: "{truncated: false, scrollWidth: 128, clientWidth: 128}"
+    legacy_aliases: []
+    engine_id: layout.cjk-truncation
+
+  - id: linux.contrast.text
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Active text contrast"
+    description: "Check text at 4.5:1 or 3:1 for large type in the active style, including high contrast."
+    applies_when: "Settled pixels or an opaque foreground and background pair are available."
+    skip_when: "The measured background is ambiguous or the color pair is unavailable."
+    official_citation: wcag-text
+    native_fix: "Use the matching foreground variable for the active Adwaita surface."
+    threshold: "contrast ratio >= 4.5:1"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\"}"
+    legacy_aliases: []
+    engine_id: contrast.wcag-aa.text
+
+  - id: linux.contrast.ui
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Active control contrast"
+    description: "Check essential control boundaries against adjacent colors at 3:1 in each active style."
+    applies_when: "A control has a measurable foreground and background pair."
+    skip_when: "The control is inactive or its background cannot be measured reliably."
+    official_citation: wcag-ui
+    native_fix: "Keep the native focus ring and use paired theme variables."
+    threshold: "contrast ratio >= 3:1"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\", isUIComponent: true}"
+    legacy_aliases: []
+    engine_id: contrast.wcag-aa.ui
+
+  - id: linux.rubric.sidebar-density
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "4.16"
+    title: "Sidebar density"
+    description: "Does the sidebar preserve native row spacing and leave the selected document readable at narrow widths?"
+    applies_when: "A screenshot shows a populated sidebar alongside content."
+    skip_when: "The sidebar is collapsed or absent."
+    official_citation: adw-nav
+    native_fix: "Use native list rows and collapse the split at a content-driven breakpoint."
+    legacy_aliases: []
+
+  - id: linux.rubric.header-clutter
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "4.16"
+    title: "Header bar focus"
+    description: "Can the user identify the main action and still find room to drag the window?"
+    applies_when: "A visible header contains multiple actions."
+    skip_when: "There is no visible header."
+    official_citation: hig-header
+    native_fix: "Move secondary actions to the primary menu and retain a clear title."
+    legacy_aliases: []
+
+  - id: linux.rubric.foreign-controls
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "4.16"
+    title: "GNOME control conventions"
+    description: "Do pill tabs, imitation traffic lights or a phone-style back chevron compete with familiar GNOME controls?"
+    applies_when: "A screen shows navigation or window controls."
+    skip_when: "The region is content artwork or a platform preview."
+    official_citation: hig-header
+    native_fix: "Use AdwHeaderBar, a symbolic back button and the appropriate native navigation view."
+    legacy_aliases: []
+
+  - id: linux.layout.safe-area
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Available work area"
+    description: "Keep interactive controls clear of reserved system regions."
+    applies_when: "Measured clickable bounds intersect an occlusion or exceed the reported safe area."
+    skip_when: "The guest provides no hit bounds or the control explicitly draws into that area."
+    official_citation: hig-adaptive
+    native_fix: "Keep actions in the toolbar allocation and avoid absolute screen positions."
+    threshold: "intrusion <= 0.5px"
+    golden_snippet: "{safeAreaInsets: {top: 32, left: 0, right: 0, bottom: 0}}"
+    legacy_aliases: []
+    engine_id: layout.safe-area
+
+  - id: linux.layout.sibling-overlap
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Separate sibling actions"
+    description: "Each action in a shared row needs its own allocation."
+    applies_when: "Visible sibling controls overlap inside one declared row."
+    skip_when: "A deliberate overlay is marked as such or no row is declared."
+    official_citation: hig-header
+    native_fix: "Let GTK allocate button widths and move less frequent actions to the primary menu."
+    threshold: "no intersection wider and taller than 0.5px"
+    golden_snippet: "{rowGroup: header, allowsOverlap: false}"
+    legacy_aliases: []
+    engine_id: layout.sibling-overlap
+
+  - id: linux.contrast.apca-text
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Body text lightness contrast"
+    description: "Faber uses an additional perceptual contrast floor of absolute APCA Lc 60 for body text."
+    applies_when: "The active style supplies a measurable body text and background pair."
+    skip_when: "The background varies too much to identify the surface under the glyphs."
+    official_citation: apca-w3
+    native_fix: "Pair the active surface with its Adwaita foreground and remove low-opacity text overrides."
+    threshold: "absolute Lc >= 60"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\"}"
+    legacy_aliases: []
+    engine_id: contrast.apca.text
+
+  - id: linux.contrast.apca-ui
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "4.16"
+    title: "Control and large type lightness contrast"
+    description: "Faber uses an additional perceptual contrast floor of absolute APCA Lc 45 for controls and large type."
+    applies_when: "The active style supplies a measurable large text or control color pair."
+    skip_when: "The foreground or flattened background is unavailable."
+    official_citation: apca-w3
+    native_fix: "Use the native contrasting color for the current control state and check high contrast again."
+    threshold: "absolute Lc >= 45"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\", isUIComponent: true}"
+    legacy_aliases: []
+    engine_id: contrast.apca.ui

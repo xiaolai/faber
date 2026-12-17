@@ -64,7 +64,12 @@ struct RegistryInputs {
             .harmonyos: Data(PackageResources.harmonyos_json), .linux: Data(PackageResources.linux_json),
             .web: Data(PackageResources.web_json),
         ],
-        rules: [.web: Data(PackageResources.web_yaml)]
+        rules: [
+            .macos: Data(PackageResources.macos_yaml), .ios: Data(PackageResources.ios_yaml),
+            .android: Data(PackageResources.android_yaml), .windows: Data(PackageResources.windows_yaml),
+            .harmonyos: Data(PackageResources.harmony_yaml), .linux: Data(PackageResources.linux_yaml),
+            .web: Data(PackageResources.web_yaml),
+        ]
     )
 
     static func read(root: URL) throws -> Self {
@@ -73,7 +78,7 @@ struct RegistryInputs {
         for platform in PlatformID.allCases {
             stacks[platform] = try Data(contentsOf: root.appending(path: "stacks/\(platform.rawValue)/pins.lock.json"))
             do {
-                rules[platform] = try Data(contentsOf: root.appending(path: "guidelines/\(platform.rawValue)/rules.yaml"))
+                rules[platform] = try Data(contentsOf: root.appending(path: "guidelines/\(platform.guidelinesKey)/rules.yaml"))
             } catch CocoaError.fileReadNoSuchFile {
                 // A missing pack is legal only if the aggregate has no digest.
             }

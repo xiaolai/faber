@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Dict, Optional
+
+from .yaml_compat import loads_yaml
 
 
 @dataclass(frozen=True)
@@ -348,6 +351,25 @@ ALL_RULES: Dict[str, RuleSpec] = {
         "Rejects Gallery/Storybook/Preview-only receipts lacking a real app bundle identifier.",
     ),
 }
+
+
+def _register_pack_rules() -> None:
+    """Keep new, platform-specific detectors and the legacy gate on the same catalog."""
+    root = Path(__file__).resolve().parents[1] / "guidelines"
+    for file in sorted(root.glob("*/rules.yaml")):
+        for rule in loads_yaml(file.read_text(encoding="utf-8"))["rules"]:
+            rid = rule["id"]
+            if rid in ALL_RULES or rule["tier"] == "rubric":
+                continue
+            ALL_RULES[rid] = RuleSpec(
+                rid, file.parent.name, "tier1" if rule["tier"] == "static" else "tier2",
+                rule["severity"], rule["title"], rule["description"], canonical_id=rid,
+                legacy_alias=next(iter(rule.get("legacy_aliases") or []), None),
+                confidence=rule["confidence"],
+            )
+
+
+_register_pack_rules()
 
 
 def make_finding(

@@ -67,8 +67,21 @@ struct UnifiedAuditBridgeTests {
         let crosswalk = try registry.loadCrosswalk()
         #expect(crosswalk.count == 9)
         for pattern in crosswalk {
-            #expect(pattern.platforms["web"] != nil)
-            #expect(pattern.platforms["apple"] != nil)
+            #expect(Set(pattern.platforms.keys) == Set(PlatformID.allCases.map(\.guidelinesKey)))
+        }
+        for platform in PlatformID.allCases {
+            let rules = try registry.loadRules(platform: platform)
+            let patterns = try registry.loadPatterns(platform: platform)
+            let citations = try registry.loadCitations(platform: platform)
+            #expect(!rules.isEmpty)
+            #expect(rules.allSatisfy { $0.platform == platform.guidelinesKey && citations[$0.officialCitation] != nil })
+            #expect(Set(patterns.map(\.id)) == Set(crosswalk.map(\.id)))
+            for row in crosswalk {
+                let native = try #require(row.platforms[platform.guidelinesKey])
+                #expect(!native.nativeConstructs.isEmpty)
+                #expect(!native.keyRules.isEmpty)
+                #expect(Set(native.keyRules).isSubset(of: Set(rules.map(\.id))))
+            }
         }
 
         let webPatterns = try registry.loadPatterns(platform: .web)

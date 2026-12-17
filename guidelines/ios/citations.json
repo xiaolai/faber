@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "ios",
+  "citations": {
+    "apca-w3": {
+      "id": "apca-w3",
+      "title": "APCA perceptual contrast",
+      "source": "APCA project",
+      "url": "https://git.apcacontrast.com/",
+      "summary": "Faber supplements WCAG ratios with absolute Lc floors of 60 for body text and 45 for large text and controls. These are Faber thresholds."
+    },
+    "apple-access": {
+      "id": "apple-access",
+      "title": "Accessibility",
+      "url": "https://developer.apple.com/design/human-interface-guidelines/accessibility",
+      "summary": "Apple lists default control sizes of 28 by 28 pt on macOS and 44 by 44 pt on iOS and iPadOS. Faber uses these defaults as its working floors.",
+      "source": "Apple Human Interface Guidelines"
+    },
+    "apple-color": {
+      "id": "apple-color",
+      "title": "Color",
+      "url": "https://developer.apple.com/design/human-interface-guidelines/color",
+      "summary": "Prefer semantic system colors that adapt to the current appearance and contrast settings.",
+      "source": "Apple Human Interface Guidelines"
+    },
+    "apple-ios": {
+      "id": "apple-ios",
+      "title": "Designing for iOS",
+      "url": "https://developer.apple.com/design/human-interface-guidelines/designing-for-ios",
+      "summary": "Adapt navigation, content and direct manipulation to the available display and how people hold the device.",
+      "source": "Apple Human Interface Guidelines"
+    },
+    "apple-layout": {
+      "id": "apple-layout",
+      "title": "Layout",
+      "url": "https://developer.apple.com/design/human-interface-guidelines/layout",
+      "summary": "Adapt to the available window, safe area, text size and content rather than assuming one fixed frame.",
+      "source": "Apple Human Interface Guidelines"
+    },
+    "apple-marked-ios": {
+      "id": "apple-marked-ios",
+      "title": "UITextInput.markedTextRange",
+      "url": "https://developer.apple.com/documentation/uikit/uitextinput/markedtextrange",
+      "summary": "Marked text is provisional input that the user has yet to confirm.",
+      "source": "Apple UIKit"
+    },
+    "apple-materials": {
+      "id": "apple-materials",
+      "title": "Materials",
+      "url": "https://developer.apple.com/design/human-interface-guidelines/materials",
+      "summary": "Use system materials to distinguish navigation and controls from content. Check translucency with accessibility settings active.",
+      "source": "Apple Human Interface Guidelines"
+    },
+    "apple-toolbar": {
+      "id": "apple-toolbar",
+      "title": "Toolbars",
+      "url": "https://developer.apple.com/design/human-interface-guidelines/toolbars",
+      "summary": "Make common commands easy to locate and group related actions. Preserve the system appearance of controls.",
+      "source": "Apple Human Interface Guidelines"
+    },
+    "w3c-cjk-typography": {
+      "id": "w3c-cjk-typography",
+      "title": "Requirements for Chinese Text Layout (CLREQ)",
+      "source": "W3C Internationalization",
+      "url": "https://www.w3.org/TR/clreq/",
+      "summary": "Chinese layout needs sufficient space for glyphs and line composition. Faber checks for clipping and sets a line-height to font-size floor of 1.35."
+    },
+    "wcag22-sc-1-4-11": {
+      "id": "wcag22-sc-1-4-11",
+      "title": "WCAG 2.2 SC 1.4.11 Non-text Contrast",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#non-text-contrast",
+      "summary": "User interface components and graphical objects require >= 3.0:1 contrast against adjacent colors."
+    },
+    "wcag22-sc-1-4-3": {
+      "id": "wcag22-sc-1-4-3",
+      "title": "WCAG 2.2 SC 1.4.3 Contrast (Minimum)",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#contrast-minimum",
+      "summary": "Normal text requires >= 4.5:1 contrast ratio; large text (>= 18pt or 14pt bold) requires >= 3.0:1."
+    }
+  }
+}

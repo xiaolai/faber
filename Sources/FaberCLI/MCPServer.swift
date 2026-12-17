@@ -292,7 +292,11 @@ enum MCPServer {
                 "assets": boolProp("Measure Dock, tray, Windows, Android, HarmonyOS, Linux, and web icons."),
                 "static": boolProp("Run static rules."),
                 "live": boolProp("Grade a live observation."),
-                "rubric": boolProp("Include advisory rubric findings."),
+                "rubric": boolProp("Prepare advisory prompts for up to 12 screens."),
+                "bundle": stringProp("EvidenceBundle directory."),
+                "inspectJson": stringProp("Inspect observation JSON file."),
+                "image": stringProp("Matching clean PNG capture."),
+                "includeInferred": boolProp("Include non-blocking inferred findings."),
                 "strict": boolProp("Fail on measured violations."),
                 "changedOnly": boolProp("Limit to changed files."),
                 "baseline": stringProp("Ratchet baseline file."),
@@ -459,10 +463,12 @@ enum MCPServer {
                 cliArgs = ["audit", "--json"]
                 if (arguments["static"] as? Bool) == true { cliArgs.append("--static") }
                 if (arguments["live"] as? Bool) == true { cliArgs.append("--live") }
-                if (arguments["static"] as? Bool) == nil && (arguments["live"] as? Bool) == nil && (arguments["rubric"] as? Bool) != true {
-                    cliArgs.append("--static")
-                }
+                // The CLI infers live mode for supplied evidence and static
+                // mode for source paths. Keep that decision in one place.
                 if (arguments["rubric"] as? Bool) == true { cliArgs.append("--rubric") }
+                if (arguments["includeInferred"] as? Bool) == true { cliArgs.append("--include-inferred") }
+                append(&cliArgs, "--bundle", arguments["bundle"])
+                append(&cliArgs, "--image", arguments["image"])
                 if (arguments["strict"] as? Bool) == true { cliArgs.append("--strict") }
                 if (arguments["changedOnly"] as? Bool) == true { cliArgs.append("--changed-only") }
                 append(&cliArgs, "--platform", arguments["platform"] ?? "web")

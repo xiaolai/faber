@@ -158,20 +158,20 @@ extension DaemonRouter {
     }
 
     private func audit(_ request: AuditOptions) throws -> JSONValue {
-        let useStatic = request.static ?? (request.targetPath != nil)
-        let useLive = request.live ?? (request.session != nil || request.snapshot != nil)
         let useRubric = request.rubric ?? false
+        let useStatic = request.static ?? (!useRubric && request.targetPath != nil)
+        let useLive = request.live ?? (!useRubric && (request.session != nil || request.snapshot != nil))
         guard useStatic || useLive || useRubric else { throw JSONRPCError.invalid("Missing audit input.") }
-        let capture = useLive ? try evidence(request) : nil
+        let capture = useLive || (useRubric && request.session != nil) ? try evidence(request) : nil
         let platform = capture?.observation.platform ?? request.platform ?? .web
         if useLive { try requireCapability(.audit, for: platform) }
-        if let capture, !capture.observation.isGradable {
+        if useLive, let capture, !capture.observation.isGradable {
             return try JSONValue(encoding: FaberProtocol.AuditReceipt(
                 platform: platform, findings: [], skipReason: "UNSETTLED_FRAME"
             ))
         }
         let options = try UnifiedAuditOptions(
-            targetPath: useStatic ? file(request.targetPath) : capture?.projectRoot,
+            targetPath: useStatic ? file(request.targetPath) : request.targetPath.map(file) ?? capture?.projectRoot,
             inspectJSONURL: capture?.treeURL, imageURL: capture?.cleanURL, platform: platform.specPlatformID,
             staticAudit: useStatic, liveAudit: useLive, rubricAudit: useRubric,
             strict: request.strict ?? false, includeInferred: request.includeInferred ?? false,
@@ -192,7 +192,7 @@ extension DaemonRouter {
             let rect = bounds[item.elementId]
             return try AuditFinding(
                 ruleId: item.ruleId, tier: tier,
-                severity: report.strict && confidence == .measured ? .error : severity,
+                severity: report.strict && confidence == .measured && severity == .warning ? .error : severity,
                 confidence: confidence, message: item.message, ref: rect == nil ? nil : item.elementId,
                 bounds: rect, officialCitation: item.officialCitation, nativeFix: item.nativeFix
             )
@@ -205,7 +205,8 @@ extension DaemonRouter {
         }
         let receipt = try FaberProtocol.AuditReceipt(
             platform: platform, findings: findings,
-            skipReason: report.exitCode == 3 ? (report.reason ?? "INFRA_ERROR") : nil
+            skipReason: report.exitCode == 3 ? (report.reason ?? "INFRA_ERROR") : nil,
+            rubric: report.rubric
         )
         guard receipt.exitCode == report.exitCode else {
             throw JSONRPCError.offline("Inconsistent audit verdict.")

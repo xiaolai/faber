@@ -123,6 +123,7 @@ public struct LinuxBackend: SpikeEmitter, Sendable {
                     .icon_name("\(escapeRust(gtkIcon))")
                     .tooltip_text("\(label)")
                     .build();
+                btn_\(Self.snakeIdentifier(from: action.id)).update_property(&[gtk4::accessible::Property::Label("\(label)")]);
                 header_bar.pack_end(&btn_\(Self.snakeIdentifier(from: action.id)));
             """
         }.joined(separator: "\n")

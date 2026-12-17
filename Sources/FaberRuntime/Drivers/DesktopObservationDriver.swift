@@ -56,7 +56,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             // The guest synthesizes a desktop container in multi-app mode.
             // Its bounds are not measured and must never acquire an @e ref.
             if root.automationId == "linux-desktop", root.controlType == "desktop" {
-                return root.children.map { node($0, scale: scale) }
+                return root.children.map { node($0, scale: scale, fontCJKVerified: root.fontCJKVerified) }
             }
         case .windows:
             let target = try windows(session)
@@ -221,7 +221,9 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         return try JSONEncoder().encode(data).base64EncodedString()
     }
 
-    private func node(_ item: LiveAXNode, scale: Double) -> RawAccessibilityNode {
+    private func node(_ item: LiveAXNode, scale: Double, fontCJKVerified: Bool? = nil) -> RawAccessibilityNode {
+        // The guest probe belongs to the frame, including filtered interactive-only snapshots.
+        let verified = item.fontCJKVerified ?? fontCJKVerified
         let rect = item.bounds
         let visible = rect.isVisible && item.isOffscreen != true
         let name = item.controlType.lowercased().filter(\.isLetter)
@@ -237,7 +239,9 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             x: Double(rect.x) / scale, y: Double(rect.y) / scale,
             width: Double(max(0, rect.width)) / scale, height: Double(max(0, rect.height)) / scale,
             interactive: (item.isInteractive ?? interactive) && visible, enabled: item.isEnabled,
-            children: item.children.map { node($0, scale: scale) }, visible: visible)
+            children: item.children.map { node($0, scale: scale, fontCJKVerified: verified) },
+            rowGroup: item.rowGroup, visible: visible, fontSizePt: item.fontSizePt,
+            fgColor: item.fgColor, bgColor: item.bgColor, fontCJKVerified: verified)
     }
 
     private func unsupported(_ session: LiveSession) -> LiveRuntimeError {

@@ -4,6 +4,7 @@ import Foundation
 public enum GateVerdict: String, Codable, Hashable, Sendable {
     case pass = "PASS"
     case fail = "FAIL"
+    case skipped = "SKIPPED"
 }
 
 /// Individual finding reported by `conformance/gate.py`.
@@ -264,7 +265,7 @@ public struct GateBridge: Sendable {
 
         let output = try runner.run(scriptName: "gate.py", arguments: args)
 
-        // gate.py exits 0 for PASS and 1 for FAIL while emitting valid JSON receipt on stdout.
+        // gate.py exits 0 for PASS, 1 for FAIL and 3 for SKIPPED while emitting valid JSON receipt on stdout.
         guard !output.stdout.isEmpty else {
             throw ConformanceBridgeError.executionFailed(
                 script: "gate.py",

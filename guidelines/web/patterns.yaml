@@ -3,7 +3,7 @@ platform: web
 patterns:
   - id: navigation-shell
     title: "Semantic Landmark App Shell"
-    summary: "Structure desktop and mobile web workbenches using <header>, <nav>, <main>, and <aside> landmarks with overflow-safe CSS Grid."
+    summary: "Use named landmarks and real URLs so the current destination survives reload and browser history navigation. Collapse navigation at narrow widths."
     recommended_elements:
       - "<nav aria-label='Primary'>"
       - "<main>"
@@ -14,10 +14,12 @@ patterns:
     rule_ids:
       - web.chrome.no-fake-traffic-lights
       - layout.clip
+      - web.rubric.landmarks
+      - layout.safe-area
 
   - id: toolbar-and-command-bar
     title: "Semantic Action Toolbar"
-    summary: "Align horizontal header controls on one baseline with >= 24x24 CSS px targets and clear :focus-visible indicators."
+    summary: "Center related controls in a declared row, preserve a visible keyboard focus ring and leave room for controls to wrap."
     recommended_elements:
       - "<header role='banner'>"
       - "<button type='button'>"
@@ -28,10 +30,12 @@ patterns:
       - layout.row-alignment
       - web.target.hit-area
       - web.focus.outline-none
+      - web.a11y.icon-button-name
+      - layout.sibling-overlap
 
   - id: inspector-and-detail-pane
     title: "Contextual Inspector Side Panel"
-    summary: "Keep contextual property controls inside a collapsible <aside> inspector with tabular numeric readouts and clean empty states."
+    summary: "Place selection properties in a named aside. Keep account settings on a linkable page and restore focus when a temporary inspector closes."
     recommended_elements:
       - "<aside>"
       - "<dl>"
@@ -40,10 +44,11 @@ patterns:
     rule_ids:
       - layout.clip
       - contrast.wcag-aa.text
+      - web.layout.tokens
 
   - id: modal-sheet-and-popover
     title: "Native Dialog and Popover Layer"
-    summary: "Use native <dialog> (showModal()) or popover='auto' with Escape dismissal, focus trapping, and background inertness."
+    summary: "Use showModal() for a blocking decision and return focus on close. Use a nonmodal popover for contextual actions that leave the page interactive."
     recommended_elements:
       - "<dialog>"
       - "popover='auto'"
@@ -52,10 +57,11 @@ patterns:
     rule_ids:
       - web.a11y.div-click
       - web.focus.outline-none
+      - web.rubric.focus-return
 
   - id: action-buttons-and-hit-targets
     title: "Native Buttons and Hit Target Floor"
-    summary: "Use <button type='button|submit'> and <a href> with >= 24x24 CSS px hit areas and accessible labels."
+    summary: "Use native buttons and links. Aim for 44 by 44 CSS px on touch layouts and check the 24 by 24 CSS px minimum with applicable exceptions."
     recommended_elements:
       - "<button type='button'>"
       - "<a href='...'>"
@@ -66,10 +72,11 @@ patterns:
       - web.a11y.div-click
       - web.target.hit-area
       - a11y.name.missing
+      - web.a11y.icon-button-name
 
   - id: forms-and-text-input
     title: "Accessible Forms and CJK IME Composers"
-    summary: "Pair <label for> with inputs, set autocomplete/inputmode, allow paste, and guard Enter/Backspace with event.isComposing."
+    summary: "Keep a persistent field label, allow paste and defer shortcuts during composition. Associate errors with their fields using aria-describedby."
     recommended_elements:
       - "<label for='...'>"
       - "<input autocomplete='...'>"
@@ -80,10 +87,11 @@ patterns:
     rule_ids:
       - web.a11y.block-paste
       - a11y.name.missing
+      - web.input.ime-composition
 
   - id: lists-tables-and-collections
     title: "Reflow-Safe Grids and Structured Lists"
-    summary: "Use semantic <ul>/<table> markup and guard responsive grid tracks with minmax(min(280px, 100%), 1fr)."
+    summary: "Use headers in data tables and a responsive grid for cards. Contain intentional horizontal scrolling inside the table region."
     recommended_elements:
       - "<ul> / <li>"
       - "<table>"
@@ -92,10 +100,11 @@ patterns:
     rule_ids:
       - web.layout.grid-overflow-375
       - layout.clip
+      - web.layout.semantic-separator
 
   - id: typography-contrast-and-cjk
     title: "Tokenized Color Schemes, Contrast, and CJK Leading"
-    summary: "Define Light/Dark CSS custom properties with WCAG AA / APCA contrast and >= 1.35x CJK line-height."
+    summary: "Check text against its rendered background in both color schemes. Keep CJK lines readable at 200% text zoom and allow prose selection."
     recommended_elements:
       - ":root { color-scheme: light dark; }"
     anti_patterns:
@@ -108,13 +117,17 @@ patterns:
       - layout.cjk-truncation
       - layout.cjk-leading
       - web.typography.user-select-none
+      - web.color.semantic
+      - contrast.apca.text
+      - contrast.apca.ui
 
   - id: feedback-empty-and-motion
-    title: "Fail-Loud Feedback and Reduced-Motion Physics"
-    summary: "Surface async status via aria-live, animate only transform/opacity, and honor prefers-reduced-motion: reduce."
+    title: "Status updates and reduced motion"
+    summary: "Announce status changes without stealing focus. Offer retry after an error and respect reduced motion. Check the favicon at 16 px and the installed app mask."
     recommended_elements:
-      - "aria-live='polite'"
+      - "role='status' or aria-live='polite'"
       - "@media (prefers-reduced-motion: reduce)"
+      - "Web app manifest icons with purpose maskable"
     anti_patterns:
       - "transition: all"
       - "100vh viewport clipping"
@@ -123,3 +136,5 @@ patterns:
       - web.motion.reduced-motion
       - web.layout.raw-vh
       - web.a11y.img-no-alt
+      - web.status.placeholder
+      - web.rubric.landmarks

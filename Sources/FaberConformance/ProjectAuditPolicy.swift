@@ -45,10 +45,10 @@ struct ProjectAuditPolicy: Encodable {
     }
 
     init(data: Data, platform: FaberPlatform, eras: PlatformEras) throws {
-        let invalid = GuidelinesLockError.invalid("guidelines/\(platform.specPlatformID.rawValue)/rules.yaml")
+        let invalid = GuidelinesLockError.invalid("guidelines/\(platform.specPlatformID.guidelinesKey)/rules.yaml")
         guard let source = String(data: data, encoding: .utf8),
               case .object(let pack) = try YAMLParser.parse(source),
-              case .string(let name) = pack["platform"], name == platform.specPlatformID.rawValue,
+              case .string(let name) = pack["platform"], name == platform.specPlatformID.guidelinesKey,
               case .array(let rules) = pack["rules"], !rules.isEmpty else { throw invalid }
         var metadata = [String: JSONValue]()
         var excluded = Set<String>()
@@ -65,7 +65,8 @@ struct ProjectAuditPolicy: Encodable {
                 included = try eras.applies(to: platform, since: since, until: until)
             default: throw invalid
             }
-            for key in [.string(id)] + aliases {
+            let engines = fields["engine_id"].map { [$0] } ?? []
+            for key in [.string(id)] + aliases + engines {
                 guard case .string(let key) = key, !key.isEmpty, metadata[key] == nil else { throw invalid }
                 metadata[key] = rule
                 if !included { excluded.insert(key) }

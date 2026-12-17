@@ -139,10 +139,13 @@ public struct InspectNode: Codable, Hashable, Sendable {
     public var text, fullText, rowGroup: String?
     public var container: AgentRect?
     public var scrollWidth, clientWidth, scrollHeight, clientHeight: Double?
+    public var overflowX, overflowY: String?
+    public var isInline, decorative: Bool?
     public var truncated, visible: Bool?
     public var fontSizePt, lineHeightPt: Double?
     public var fgColor, bgColor: String?
     public var isLargeText, isUIComponent: Bool?
+    public var fontCJKVerified: Bool?
 
     public init(ref: String? = nil, role: String, name: String, nativeId: String? = nil, bounds: AgentRect,
                 hit: AgentRect? = nil, interactive: Bool, enabled: Bool) {
@@ -173,6 +176,10 @@ public struct InspectNode: Codable, Hashable, Sendable {
         clientWidth = try c.decodeIfPresent(Double.self, forKey: .clientWidth)
         scrollHeight = try c.decodeIfPresent(Double.self, forKey: .scrollHeight)
         clientHeight = try c.decodeIfPresent(Double.self, forKey: .clientHeight)
+        overflowX = try c.decodeIfPresent(String.self, forKey: .overflowX)
+        overflowY = try c.decodeIfPresent(String.self, forKey: .overflowY)
+        isInline = try c.decodeIfPresent(Bool.self, forKey: .isInline)
+        decorative = try c.decodeIfPresent(Bool.self, forKey: .decorative)
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated)
         visible = try c.decodeIfPresent(Bool.self, forKey: .visible)
         fontSizePt = try c.decodeIfPresent(Double.self, forKey: .fontSizePt)
@@ -181,6 +188,7 @@ public struct InspectNode: Codable, Hashable, Sendable {
         bgColor = try c.decodeIfPresent(String.self, forKey: .bgColor)
         isLargeText = try c.decodeIfPresent(Bool.self, forKey: .isLargeText)
         isUIComponent = try c.decodeIfPresent(Bool.self, forKey: .isUIComponent)
+        fontCJKVerified = try c.decodeIfPresent(Bool.self, forKey: .fontCJKVerified)
     }
 }
 
