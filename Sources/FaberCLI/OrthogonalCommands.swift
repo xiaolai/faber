@@ -65,6 +65,8 @@ enum TargetVerb: Equatable, Sendable {
     case set(id: String, theme: String?, route: String? = nil, posture: String? = nil, json: Bool)
     case snapshot(id: String, json: Bool)
     case deferred(op: String, id: String, json: Bool)
+    case provision(platform: String, name: String?, channel: String, fromLan: String?, dryRun: Bool, json: Bool)
+    case importImage(platform: String, path: String, name: String?, json: Bool)
 }
 
 enum AppVerb: Equatable, Sendable {
@@ -126,8 +128,12 @@ enum OrthogonalHelp {
               faber target set --id <target> [--theme light|dark] [--json]
               faber target snapshot --id <target> [--json]
               faber target restore|suspend|resume --id <target> [--json]
+              faber target provision <web|linux|macos|windows> [--name <id>] [--channel stable] [--from-lan <host>] [--dry-run] [--json]
+              faber target import <windows|harmony> <path> [--name <id>] [--json]
 
-            Web targets share one browser and isolated contexts. VM snapshot verbs wait for Wave 2 and exit 3.
+            Web targets share one browser and isolated contexts. VM snapshot verbs wait for the resource governor and exit 3.
+            provision installs pinned Playwright, a Lima Sway guest, a Tart macOS guest, or a Windows 11 ARM64 image.
+            Windows acquisition uses the local golden cache, Downloads, runners.json, then the official Microsoft catalog.
             """
         case "app":
             return """
@@ -297,7 +303,25 @@ enum OrthogonalCommands {
         case .deferred(let op, let id, let json):
             let receipt = InfraReceipt(ok: false, error: "\(op) for \(id) is a Wave 2 VM operation and is not executed by the web driver", exitCode: 3)
             return emit(receipt, exit: 3, json: json, plain: receipt.error)
+        case .provision(let platform, let name, let channel, let fromLan, let dryRun, let json):
+            let receipt = TargetProvisioner().provision(
+                platform: platform, name: name, channel: channel, fromLan: fromLan, execute: !dryRun
+            )
+            return emit(receipt, exit: Int32(receipt.exitCode), json: json, plain: provisionPlain(receipt))
+        case .importImage(let platform, let path, let name, let json):
+            let receipt = TargetProvisioner().importImage(platform: platform, path: path, name: name, execute: true)
+            return emit(receipt, exit: Int32(receipt.exitCode), json: json, plain: provisionPlain(receipt))
         }
+    }
+
+    private static func provisionPlain(_ receipt: TargetProvisionReceipt) -> String {
+        var lines = ["\(receipt.status) \(receipt.platform) source=\(receipt.source) exit=\(receipt.exitCode)"]
+        for step in receipt.steps {
+            let command = step.command.map { " \($0)" } ?? ""
+            lines.append("  \(step.state) \(step.id): \(step.detail)\(command)")
+        }
+        if let remediation = receipt.remediation { lines.append(remediation) }
+        return lines.joined(separator: "\n")
     }
 
     static func app(_ verb: AppVerb) throws -> CLIOutput {
@@ -684,8 +708,12 @@ extension CLIParser {
     }
 
     static func parseTarget(_ args: [String]) throws -> CLICommand {
-        guard let verb = args.first else { throw CLIError.usage("Usage: faber target list|up|down|set|snapshot|restore|suspend|resume") }
+        guard let verb = args.first else {
+            throw CLIError.usage("Usage: faber target list|up|down|set|snapshot|restore|suspend|resume|provision|import")
+        }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "target") }
+        if verb == "provision" { return try parseTargetProvision(Array(args.dropFirst())) }
+        if verb == "import" { return try parseTargetImport(Array(args.dropFirst())) }
         var id: String?
         var url: String?
         var width: Int?
@@ -758,6 +786,61 @@ extension CLIParser {
         default:
             throw CLIError.usage("Unknown target verb '\(verb)'.")
         }
+    }
+
+    static func parseTargetProvision(_ args: [String]) throws -> CLICommand {
+        guard let platform = args.first, !platform.hasPrefix("-") else {
+            throw CLIError.usage("Usage: faber target provision <web|linux|macos|windows> [--name <id>] [--channel stable] [--from-lan <host>] [--dry-run] [--json]")
+        }
+        var name: String?
+        var channel = "stable"
+        var fromLan: String?
+        var dryRun = false
+        var json = false
+        var i = 1
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--dry-run" { dryRun = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "target") }
+            guard let (flag, inline) = splitFlag(arg) else {
+                throw CLIError.usage("Unexpected argument '\(arg)' for 'target provision'.")
+            }
+            switch flag {
+            case "--name": name = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--channel": channel = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--from-lan": fromLan = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'target provision'.")
+            }
+        }
+        return .target(.provision(platform: platform, name: name, channel: channel, fromLan: fromLan, dryRun: dryRun, json: json))
+    }
+
+    static func parseTargetImport(_ args: [String]) throws -> CLICommand {
+        guard args.count >= 2, !args[0].hasPrefix("-"), !args[1].hasPrefix("-") else {
+            throw CLIError.usage("Usage: faber target import <windows|harmony> <path> [--name <id>] [--json]")
+        }
+        let platform = args[0]
+        let path = args[1]
+        guard platform == "windows" || platform == "harmony" else {
+            throw CLIError.usage("target import supports windows or harmony.")
+        }
+        var name: String?
+        var json = false
+        var i = 2
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "target") }
+            guard let (flag, inline) = splitFlag(arg) else {
+                throw CLIError.usage("Unexpected argument '\(arg)' for 'target import'.")
+            }
+            switch flag {
+            case "--name": name = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'target import'.")
+            }
+        }
+        return .target(.importImage(platform: platform, path: path, name: name, json: json))
     }
 
     static func parseApp(_ args: [String]) throws -> CLICommand {

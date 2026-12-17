@@ -1037,7 +1037,10 @@ public struct LocalVMManager: Sendable {
                 commands.append("QMP quit")
             }
             // Up to five seconds of grace, then one second for a forced exit.
-            for _ in 0..<(signal == SIGTERM ? 50 : 10) {
+            let polls = signal == SIGTERM
+                ? QualifiedDesktopDrivers.sigtermPolls
+                : QualifiedDesktopDrivers.sigkillPolls
+            for _ in 0..<polls {
                 qemu.pause()
                 let state = qemu.signal(pid, 0)
                 if state == ESRCH { return verifiedExit() }

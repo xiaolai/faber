@@ -722,9 +722,13 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         title: String? = nil,
         host: String?,
         port: Int? = nil,
-        proxyJump: String? = nil
+        proxyJump: String? = nil,
+        backend: String? = nil
     ) throws -> RuntimeCommandSpec {
         var args = ["capture", "--base64"]
+        if let backend, !backend.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            args += ["--backend", try RuntimeInputSanitizer.validateDeviceIdentifier(backend)]
+        }
         if let process, !process.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             args += ["--process", try RuntimeInputSanitizer.validateTextInput(process)]
         }

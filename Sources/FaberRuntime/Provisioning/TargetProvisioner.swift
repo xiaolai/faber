@@ -1,0 +1,888 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+public struct TargetProvisionStep: Codable, Equatable, Sendable {
+    public let id: String
+    public let detail: String
+    public let command: String?
+    public let state: String
+
+    public init(id: String, detail: String, command: String? = nil, state: String) {
+        self.id = id
+        self.detail = detail
+        self.command = command
+        self.state = state
+    }
+}
+
+public struct TargetProvisionReceipt: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let ok: Bool
+    public let status: String
+    public let platform: String
+    public let name: String
+    public let channel: String
+    public let source: String
+    public let steps: [TargetProvisionStep]
+    public let rejections: [String]
+    public let artifact: String?
+    public let sha256: String?
+    public let remediation: String?
+    public let exitCode: Int
+    public let checkedAt: String
+
+    public init(
+        schemaVersion: Int = 1,
+        status: String,
+        platform: String,
+        name: String,
+        channel: String,
+        source: String,
+        steps: [TargetProvisionStep],
+        rejections: [String] = [],
+        artifact: String? = nil,
+        sha256: String? = nil,
+        remediation: String? = nil,
+        exitCode: Int,
+        checkedAt: String
+    ) {
+        self.schemaVersion = schemaVersion
+        self.ok = exitCode == 0
+        self.status = status
+        self.platform = platform
+        self.name = name
+        self.channel = channel
+        self.source = source
+        self.steps = steps
+        self.rejections = rejections
+        self.artifact = artifact
+        self.sha256 = sha256
+        self.remediation = remediation
+        self.exitCode = exitCode
+        self.checkedAt = checkedAt
+    }
+}
+
+/// Zero-friction `faber target provision|import` for Web, Linux, macOS, and Windows 11 ARM64.
+///
+/// Windows acquisition order is local golden, Downloads, LAN `runners.json`, then the official
+/// Microsoft catalog. Untrusted hosts are rejected. HarmonyOS import is reserved for Wave 3.
+public struct TargetProvisioner: Sendable {
+    public static let baselineHeadroomBytes: Int64 = 16 * 1_024 * 1_024 * 1_024
+    public static let heavyCloneBytes: Int64 = 10 * 1_024 * 1_024 * 1_024
+    public static let wave2Platforms: Set<String> = ["web", "linux", "macos", "windows"]
+    public static let laterWavePlatforms: Set<String> = ["ios", "android", "harmony"]
+
+    public var executor: any RuntimeCommandExecutor
+    public var vmRoot: URL
+    public var sourceRoot: URL?
+    public var downloadsDirectory: URL
+    public var runnersConfigURL: URL
+    public var availableBytes: @Sendable () -> Int64
+    public var clock: @Sendable () -> String
+    public var windowsISOResolver: WindowsISOResolver
+    public var resolveOfficialISO: (@Sendable () throws -> WindowsISOResolution)?
+    public var loadESDCatalog: (@Sendable () throws -> String)?
+
+    public init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        vmRoot: URL? = nil,
+        sourceRoot: URL? = nil,
+        downloadsDirectory: URL? = nil,
+        runnersConfigURL: URL? = nil,
+        availableBytes: (@Sendable () -> Int64)? = nil,
+        clock: (@Sendable () -> String)? = nil,
+        windowsISOResolver: WindowsISOResolver = WindowsISOResolver()
+    ) {
+        self.executor = executor
+        self.vmRoot = (vmRoot ?? LocalVMManager.defaultVMRootDirectory).standardizedFileURL
+        self.sourceRoot = sourceRoot ?? Self.discoverSourceRoot()
+        self.downloadsDirectory = (downloadsDirectory ?? Self.defaultDownloadsDirectory).standardizedFileURL
+        self.runnersConfigURL = runnersConfigURL ?? RunnerProfileRegistry.defaultConfigURL
+        self.availableBytes = availableBytes ?? {
+            Self.liveAvailableBytes(at: LocalVMManager.defaultVMRootDirectory.deletingLastPathComponent())
+        }
+        self.clock = clock ?? {
+            ISO8601DateFormatter().string(from: Date())
+        }
+        self.windowsISOResolver = windowsISOResolver
+        self.resolveOfficialISO = nil
+        self.loadESDCatalog = nil
+    }
+
+    public static func requiredHeadroomBytes(platform: String, activeHeavyClones: Int) -> Int64 {
+        let adding = Self.wave2Platforms.contains(platform) && platform != "web" ? 1 : 0
+        return baselineHeadroomBytes + Int64(max(0, activeHeavyClones) + adding) * heavyCloneBytes
+    }
+
+    public static var defaultDownloadsDirectory: URL {
+        if let env = ProcessInfo.processInfo.environment["FABER_DOWNLOADS_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            return URL(fileURLWithPath: env).standardizedFileURL
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Downloads", isDirectory: true)
+    }
+
+    public static func discoverSourceRoot(startingAt cwd: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) -> URL? {
+        if let env = ProcessInfo.processInfo.environment["FABER_SOURCE_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            return URL(fileURLWithPath: env).standardizedFileURL
+        }
+        var url = cwd.standardizedFileURL
+        for _ in 0..<8 {
+            let pin = url.appendingPathComponent("stacks/web/pins.lock.json")
+            if FileManager.default.fileExists(atPath: pin.path) { return url }
+            let parent = url.deletingLastPathComponent()
+            if parent.path == url.path { break }
+            url = parent
+        }
+        return nil
+    }
+
+    public static func liveAvailableBytes(at url: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey]
+        if let values = try? url.resourceValues(forKeys: keys),
+           let capacity = values.volumeAvailableCapacityForImportantUsage {
+            return Int64(capacity)
+        }
+        return 0
+    }
+
+    public func provision(
+        platform rawPlatform: String,
+        name: String? = nil,
+        channel: String = "stable",
+        fromLan: String? = nil,
+        execute: Bool = false,
+        activeHeavyClones: Int = 0
+    ) -> TargetProvisionReceipt {
+        let platform = rawPlatform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let resolvedName = (try? name.map(RuntimeInputSanitizer.validateDeviceIdentifier)) ?? defaultName(platform)
+        if let name, (try? RuntimeInputSanitizer.validateDeviceIdentifier(name)) == nil {
+            return make(
+                status: "usage", platform: platform, name: name, channel: channel, source: "none",
+                steps: [], remediation: "Invalid --name '\(name)'.", exitCode: 2
+            )
+        }
+        if Self.laterWavePlatforms.contains(platform) {
+            return make(
+                status: "incompatible", platform: platform, name: resolvedName, channel: channel, source: "none",
+                steps: [],
+                remediation: "\(platform) provisioning is Wave 3. Wave 2 provisions web, linux, macos, and windows.",
+                exitCode: 5
+            )
+        }
+        guard Self.wave2Platforms.contains(platform) else {
+            return make(
+                status: "usage", platform: platform, name: resolvedName, channel: channel, source: "none",
+                steps: [],
+                remediation: "Usage: faber target provision web|linux|macos|windows",
+                exitCode: 2
+            )
+        }
+        if let blocked = headroomReceipt(platform: platform, name: resolvedName, channel: channel, activeHeavyClones: activeHeavyClones) {
+            return blocked
+        }
+        switch platform {
+        case "web":
+            return provisionWeb(name: resolvedName, channel: channel, execute: execute)
+        case "linux":
+            return provisionLinux(name: resolvedName, channel: channel, execute: execute)
+        case "macos":
+            return provisionMacOS(name: resolvedName, channel: channel, execute: execute)
+        default:
+            return provisionWindows(name: resolvedName, channel: channel, fromLan: fromLan, execute: execute, importURL: nil)
+        }
+    }
+
+    public func importImage(
+        platform rawPlatform: String,
+        path: String,
+        name: String? = nil,
+        execute: Bool = false,
+        activeHeavyClones: Int = 0
+    ) -> TargetProvisionReceipt {
+        let platform = rawPlatform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let resolvedName = (try? name.map(RuntimeInputSanitizer.validateDeviceIdentifier)) ?? "faber-windows"
+        if platform == "harmony" {
+            return make(
+                status: "incompatible", platform: platform, name: resolvedName, channel: "stable", source: "import",
+                steps: [],
+                remediation: "HarmonyOS NEXT import is Wave 3 (local scan, DevEco portal, and FSEvents). No portal was opened.",
+                exitCode: 5
+            )
+        }
+        guard platform == "windows" else {
+            return make(
+                status: "usage", platform: platform, name: resolvedName, channel: "stable", source: "import",
+                steps: [], remediation: "Usage: faber target import windows|harmony <path>", exitCode: 2
+            )
+        }
+        if let blocked = headroomReceipt(platform: "windows", name: resolvedName, channel: "stable", activeHeavyClones: activeHeavyClones) {
+            return blocked
+        }
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        switch validateImport(url) {
+        case .failure(let receipt):
+            return receipt.replacing(name: resolvedName, checkedAt: clock())
+        case .success(let pick):
+            return finishWindows(pick: pick, name: resolvedName, channel: "stable", execute: execute, imported: true)
+        }
+    }
+
+    // MARK: - Platforms
+
+    private func provisionWeb(name: String, channel: String, execute: Bool) -> TargetProvisionReceipt {
+        guard let root = sourceRoot else {
+            return make(status: "infra", platform: "web", name: name, channel: channel, source: "pins", steps: [],
+                        remediation: "Cannot find stacks/web/pins.lock.json. Set FABER_SOURCE_ROOT.", exitCode: 3)
+        }
+        let pinURL = root.appendingPathComponent("stacks/web/pins.lock.json")
+        guard let data = try? Data(contentsOf: pinURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pins = json["runtimePins"] as? [String: String],
+              let playwright = pins["playwright"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !playwright.isEmpty else {
+            return make(status: "infra", platform: "web", name: name, channel: channel, source: "pins", steps: [],
+                        remediation: "stacks/web/pins.lock.json has no runtimePins.playwright.", exitCode: 3)
+        }
+        let version = playwright.hasPrefix("v") ? String(playwright.dropFirst()) : playwright
+        let spec = RuntimeCommandSpec(
+            executable: "npx",
+            arguments: ["--yes", "playwright@\(version)", "install", "chromium", "webkit"]
+        )
+        var steps: [TargetProvisionStep] = []
+        let ok = perform(spec, id: "playwright-install", detail: "Install pinned Playwright Chromium and WebKit \(version).", steps: &steps, execute: execute)
+        return make(
+            status: ok ? (execute ? "provisioned" : "planned") : "failed",
+            platform: "web", name: name, channel: channel, source: "pins", steps: steps,
+            artifact: "playwright@\(version)", remediation: ok ? nil : "Playwright install failed.",
+            exitCode: ok ? 0 : 1
+        )
+    }
+
+    private func provisionLinux(name: String, channel: String, execute: Bool) -> TargetProvisionReceipt {
+        guard let root = sourceRoot else {
+            return make(status: "infra", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
+                        remediation: "Cannot find the Faber source root.", exitCode: 3)
+        }
+        let template = root.appendingPathComponent("stacks/linux/faber-linux.yaml")
+        guard let yaml = try? String(contentsOf: template, encoding: .utf8) else {
+            return make(status: "infra", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
+                        remediation: "Missing stacks/linux/faber-linux.yaml.", exitCode: 3)
+        }
+        let required = ["sway", "grim", "ydotool", "python3-gi", "fonts-noto-cjk"]
+        let missing = required.filter { !yaml.contains($0) }
+        if !missing.isEmpty {
+            return make(status: "blocked", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
+                        remediation: "Linux template is missing Sway guest packages: \(missing.joined(separator: ", ")).", exitCode: 3)
+        }
+        let dest = vmRoot.appendingPathComponent("linux/\(name).yaml")
+        var steps = [TargetProvisionStep(
+            id: "cloud-init",
+            detail: "Lima cloud-init installs sway, grim, ydotool, python3-gi, and fonts-noto-cjk.",
+            command: dest.path,
+            state: execute ? "done" : "planned"
+        )]
+        if execute {
+            do {
+                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try yaml.write(to: dest, atomically: true, encoding: .utf8)
+            } catch {
+                return make(status: "failed", platform: "linux", name: name, channel: channel, source: "lima", steps: steps,
+                            remediation: "Could not stage the Lima template.", exitCode: 1)
+            }
+        }
+        let spec = RuntimeCommandSpec(
+            executable: "limactl",
+            arguments: ["create", "--name=\(name)", "--vm-type=vz", "--cpus=4", "--memory=4", "--disk=30", "--tty=false", execute ? dest.path : template.path]
+        )
+        let ok = perform(spec, id: "limactl-create", detail: "Create the Lima Sway guest from the signed Ubuntu template.", steps: &steps, execute: execute)
+        return make(
+            status: ok ? (execute ? "provisioned" : "planned") : "failed",
+            platform: "linux", name: name, channel: channel, source: "lima-simplestreams", steps: steps,
+            artifact: execute ? dest.path : template.path,
+            remediation: ok ? nil : "limactl create failed.", exitCode: ok ? 0 : 1
+        )
+    }
+
+    private func provisionMacOS(name: String, channel: String, execute: Bool) -> TargetProvisionReceipt {
+        guard let root = sourceRoot else {
+            return make(status: "infra", platform: "macos", name: name, channel: channel, source: "tart", steps: [],
+                        remediation: "Cannot find the Faber source root for faber-macos-guest.", exitCode: 3)
+        }
+        let guestSource = root.appendingPathComponent("tools/faber-macos-guest/faber-macos-guest.swift")
+        guard FileManager.default.fileExists(atPath: guestSource.path) else {
+            return make(status: "infra", platform: "macos", name: name, channel: channel, source: "tart", steps: [],
+                        remediation: "Missing tools/faber-macos-guest/faber-macos-guest.swift.", exitCode: 3)
+        }
+        var steps: [TargetProvisionStep] = []
+        let clone = RuntimeCommandSpec(
+            executable: "tart",
+            arguments: ["clone", QualifiedDesktopDrivers.pinnedMacOSImage, name]
+        )
+        guard perform(clone, id: "tart-clone", detail: "Clone the pinned macOS OCI base.", steps: &steps, execute: execute) else {
+            return make(status: "failed", platform: "macos", name: name, channel: channel, source: "tart-oci", steps: steps,
+                        remediation: "tart clone failed.", exitCode: 1)
+        }
+        let set = RuntimeCommandSpec(executable: "tart", arguments: ["set", name, "--cpu", "4", "--memory", "8192"])
+        guard perform(set, id: "tart-set", detail: "Set 4 CPUs and 8 GiB of guest RAM.", steps: &steps, execute: execute) else {
+            return make(status: "failed", platform: "macos", name: name, channel: channel, source: "tart-oci", steps: steps,
+                        remediation: "tart set failed.", exitCode: 1)
+        }
+        let staged = vmRoot.appendingPathComponent("macos/\(name)/guest/faber-macos-guest.swift")
+        if execute {
+            do {
+                try FileManager.default.createDirectory(at: staged.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if FileManager.default.fileExists(atPath: staged.path) {
+                    try FileManager.default.removeItem(at: staged)
+                }
+                try FileManager.default.copyItem(at: guestSource, to: staged)
+                steps.append(TargetProvisionStep(id: "guest-stage", detail: "Staged the ScreenCaptureKit guest agent.", command: staged.path, state: "done"))
+            } catch {
+                return make(status: "failed", platform: "macos", name: name, channel: channel, source: "tart-oci", steps: steps,
+                            remediation: "Could not stage faber-macos-guest.", exitCode: 1)
+            }
+        } else {
+            steps.append(TargetProvisionStep(id: "guest-stage", detail: "Stage the ScreenCaptureKit guest agent.", command: staged.path, state: "planned"))
+        }
+        let compile = "tart exec \(name) -- swiftc \(staged.path) -o \(QualifiedDesktopDrivers.guestBinary)"
+        steps.append(TargetProvisionStep(
+            id: "guest-compile",
+            detail: "Compile faber-macos-guest inside the Tart guest after first boot. Capture uses ScreenCaptureKit, not the host.",
+            command: compile,
+            state: "deferred"
+        ))
+        return make(
+            status: execute ? "provisioned" : "planned",
+            platform: "macos", name: name, channel: channel, source: "tart-oci", steps: steps,
+            artifact: staged.path, exitCode: 0
+        )
+    }
+
+    private func provisionWindows(
+        name: String,
+        channel: String,
+        fromLan: String?,
+        execute: Bool,
+        importURL: URL?
+    ) -> TargetProvisionReceipt {
+        if let importURL {
+            switch validateImport(importURL) {
+            case .failure(let failure):
+                return failure
+            case .success(let pick):
+                return finishWindows(pick: pick, name: name, channel: channel, execute: execute, imported: true)
+            }
+        }
+        var rejections: [String] = []
+        if let pick = cachedWindowsImage(fromLan: fromLan, rejections: &rejections) {
+            return finishWindows(pick: pick, name: name, channel: channel, execute: execute, imported: false)
+        }
+        if !execute {
+            var steps = [TargetProvisionStep(
+                id: "microsoft-catalog",
+                detail: "No local or LAN golden image. Execute resolves the official Eval Center ISO, then the ESD catalog on *.download.prss.microsoft.com or dl.delivery.mp.microsoft.com.",
+                command: MicrosoftESDCatalog.officialCatalogURL.absoluteString,
+                state: "planned"
+            )]
+            if virtioDirectory() == nil {
+                steps.append(TargetProvisionStep(id: "virtio", detail: "Signed VirtIO ARM64 drivers are required before an ISO install.", state: "blocked"))
+                return make(status: "blocked", platform: "windows", name: name, channel: channel, source: "microsoft-catalog",
+                            steps: steps, rejections: rejections, remediation: virtioRemediation(), exitCode: 3)
+            }
+            return make(status: "planned", platform: "windows", name: name, channel: channel, source: "microsoft-catalog",
+                        steps: steps, rejections: rejections, exitCode: 0)
+        }
+        if let official = resolveOfficialWindows(rejections: &rejections) {
+            return finishWindows(pick: official, name: name, channel: channel, execute: true, imported: false)
+        }
+        return make(status: "infra", platform: "windows", name: name, channel: channel, source: "microsoft-catalog",
+                    steps: [], rejections: rejections,
+                    remediation: "No local, LAN, or official Microsoft ARM64 image was accepted.", exitCode: 3)
+    }
+
+    // MARK: - Windows waterfall
+
+    private struct WindowsPick {
+        var source: String
+        var location: String
+        var sha256: String?
+        var kind: String
+        var needsUnattend: Bool
+        var rejections: [String]
+    }
+
+    private func cachedWindowsImage(fromLan: String?, rejections: inout [String]) -> WindowsPick? {
+        let windowsDir = vmRoot.appendingPathComponent("windows", isDirectory: true)
+        if let golden = acceptedGolden(in: windowsDir, source: "local-golden", rejections: &rejections) {
+            return golden
+        }
+        if let downloaded = acceptedDownload(rejections: &rejections) {
+            return downloaded
+        }
+        return acceptedLAN(fromLan: fromLan, rejections: &rejections)
+    }
+
+    private func acceptedGolden(in directory: URL, source: String, rejections: inout [String]) -> WindowsPick? {
+        let exact = directory.appendingPathComponent(QualifiedDesktopDrivers.goldenImageName)
+        let extras = regularFiles(in: directory).filter {
+            $0.lastPathComponent != exact.lastPathComponent && $0.lastPathComponent.lowercased().hasSuffix(".qcow2.zst")
+                && isARM64WindowsName($0.lastPathComponent)
+        }
+        for url in [exact] + extras where FileManager.default.fileExists(atPath: url.path) {
+            if isSymlink(url) {
+                rejections.append("Refusing symlink \(url.path)")
+                continue
+            }
+            guard let sidecar = readSidecar(for: url) else {
+                rejections.append("Missing SHA-256 sidecar for \(url.lastPathComponent)")
+                continue
+            }
+            guard let actual = try? Self.sha256File(url), actual == sidecar else {
+                rejections.append("SHA-256 mismatch for \(url.lastPathComponent)")
+                continue
+            }
+            return WindowsPick(source: source, location: url.path, sha256: actual, kind: "qcow2.zst", needsUnattend: false, rejections: rejections)
+        }
+        return nil
+    }
+
+    private func acceptedDownload(rejections: inout [String]) -> WindowsPick? {
+        let files = regularFiles(in: downloadsDirectory).filter { isARM64WindowsName($0.lastPathComponent) && !isSymlink($0) }
+        let goldens = files.filter { $0.lastPathComponent.lowercased().hasSuffix(".qcow2.zst") }
+        for url in goldens {
+            guard let sidecar = readSidecar(for: url) else {
+                rejections.append("Missing SHA-256 sidecar for \(url.lastPathComponent)")
+                continue
+            }
+            guard let actual = try? Self.sha256File(url), actual == sidecar else {
+                rejections.append("SHA-256 mismatch for \(url.lastPathComponent)")
+                continue
+            }
+            return WindowsPick(source: "downloads-golden", location: url.path, sha256: actual, kind: "qcow2.zst", needsUnattend: false, rejections: rejections)
+        }
+        if let iso = files.first(where: { ["iso", "esd"].contains($0.pathExtension.lowercased()) }) {
+            return WindowsPick(source: "downloads", location: iso.path, sha256: try? Self.sha256File(iso), kind: iso.pathExtension.lowercased(), needsUnattend: true, rejections: rejections)
+        }
+        return nil
+    }
+
+    private func acceptedLAN(fromLan: String?, rejections: inout [String]) -> WindowsPick? {
+        guard let data = try? Data(contentsOf: runnersConfigURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let runners = json["runners"] as? [String: Any],
+              let windows = runners["windows"] as? [String: Any],
+              let path = windows["goldenCache"] as? String,
+              !path.isEmpty else {
+            return nil
+        }
+        let host = windows["host"] as? String
+        if let fromLan {
+            guard host == fromLan else {
+                rejections.append("LAN cache host '\(host ?? "none")' does not match --from-lan \(fromLan)")
+                return nil
+            }
+        }
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path), !isSymlink(url) else {
+            rejections.append("LAN golden cache is missing at \(path)")
+            return nil
+        }
+        let expected = (windows["goldenSHA256"] as? String)?.lowercased()
+        guard let expected, expected.count == 64 else {
+            rejections.append("LAN golden cache has no goldenSHA256")
+            return nil
+        }
+        guard let actual = try? Self.sha256File(url), actual == expected else {
+            rejections.append("SHA-256 mismatch for LAN golden cache")
+            return nil
+        }
+        return WindowsPick(source: "lan-golden", location: url.path, sha256: actual, kind: "qcow2.zst", needsUnattend: false, rejections: rejections)
+    }
+
+    private func resolveOfficialWindows(rejections: inout [String]) -> WindowsPick? {
+        let resolve = resolveOfficialISO ?? { try self.windowsISOResolver.resolveOfficialARM64ISO() }
+        if let resolution = try? resolve() {
+            if let url = URL(string: resolution.downloadURL),
+               url.scheme?.lowercased() == "https",
+               let host = url.host,
+               WindowsISOResolver.isTrustedMicrosoftDownloadHost(host) {
+                return WindowsPick(source: "microsoft-iso", location: url.absoluteString, sha256: nil, kind: "iso", needsUnattend: true, rejections: rejections)
+            }
+            rejections.append("Rejected untrusted Microsoft ISO redirect \(resolution.downloadURL)")
+        } else {
+            rejections.append("Official Eval Center ISO was not resolved")
+        }
+        let load = loadESDCatalog ?? { try self.fetchESDCatalog() }
+        guard let xml = try? load() else {
+            rejections.append("Official ESD catalog was not readable")
+            return nil
+        }
+        let selection = MicrosoftESDCatalog.selectARM64(xml: xml)
+        if let host = selection.rejectedHost {
+            rejections.append("Rejected untrusted ESD host \(host)")
+            return nil
+        }
+        guard let link = selection.links.first else {
+            rejections.append("ESD catalog has no ARM64 Windows link")
+            return nil
+        }
+        return WindowsPick(source: "microsoft-esd", location: link.absoluteString, sha256: nil, kind: "esd", needsUnattend: true, rejections: rejections)
+    }
+
+    private func fetchESDCatalog() throws -> String {
+        let response = try windowsISOResolver.transport.get(
+            url: MicrosoftESDCatalog.officialCatalogURL,
+            headers: WindowsISOResolver.defaultRequestHeaders
+        )
+        guard (200...299).contains(response.statusCode), let xml = String(data: response.body, encoding: .utf8) else {
+            throw LiveRuntimeError.ioFailed("Official ESD catalog returned HTTP \(response.statusCode).")
+        }
+        return xml
+    }
+
+    private func finishWindows(pick: WindowsPick, name: String, channel: String, execute: Bool, imported: Bool) -> TargetProvisionReceipt {
+        var steps: [TargetProvisionStep] = []
+        let rejections = pick.rejections
+        let state = execute ? "done" : "planned"
+        steps.append(TargetProvisionStep(id: "acquire", detail: "Selected \(pick.source) \(pick.kind).", command: pick.location, state: state))
+        if pick.needsUnattend {
+            guard let root = sourceRoot, FileManager.default.fileExists(atPath: root.appendingPathComponent("stacks/windows/Autounattend.xml").path) else {
+                return make(status: "infra", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                            rejections: rejections, remediation: "Missing stacks/windows/Autounattend.xml.", exitCode: 3)
+            }
+            let unattend = root.appendingPathComponent("stacks/windows/Autounattend.xml")
+            let text = (try? String(contentsOf: unattend, encoding: .utf8)) ?? ""
+            if !text.contains("BypassTPMCheck") || !text.contains("HideOnlineAccountScreens") || !text.contains(">faber<") {
+                return make(status: "blocked", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                            rejections: rejections, remediation: "Autounattend.xml is missing the unattended faber admin contract.", exitCode: 3)
+            }
+            guard let virtio = virtioDirectory() else {
+                steps.append(TargetProvisionStep(id: "virtio", detail: "Signed VirtIO ARM64 drivers are required.", state: "blocked"))
+                return make(status: "blocked", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                            rejections: rejections, remediation: virtioRemediation(), exitCode: 3)
+            }
+            let stage = vmRoot.appendingPathComponent("windows/\(name)/unattend")
+            steps.append(TargetProvisionStep(id: "autounattend", detail: "Package Autounattend.xml, VirtIO ARM64, and faber-win-agent.", command: stage.path, state: state))
+            let iso = vmRoot.appendingPathComponent("windows/\(name)/faber-unattend.iso")
+            let hybrid = RuntimeCommandSpec(
+                executable: "/usr/bin/hdiutil",
+                arguments: ["makehybrid", "-iso", "-joliet", "-default-volume-name", "FABER_UNATTEND", "-o", iso.path, stage.path]
+            )
+            if execute {
+                do {
+                    try stageUnattend(from: unattend, virtio: virtio, to: stage, sourceRoot: sourceRoot)
+                } catch {
+                    return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                                rejections: rejections, remediation: "Could not stage faber-unattend.", exitCode: 1)
+                }
+                guard perform(hybrid, id: "unattend-iso", detail: "Build faber-unattend.iso.", steps: &steps, execute: true) else {
+                    return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                                rejections: rejections, artifact: iso.path, remediation: "hdiutil makehybrid failed.", exitCode: 1)
+                }
+            } else {
+                steps.append(TargetProvisionStep(id: "unattend-iso", detail: "Build faber-unattend.iso.", command: hybrid.displayString, state: "planned"))
+            }
+            if pick.location.hasPrefix("https://") {
+                let dest = vmRoot.appendingPathComponent("windows/\(name)/\(sanitizedFileName(pick.location))")
+                let curl = RuntimeCommandSpec(
+                    executable: "/usr/bin/curl",
+                    arguments: ["-fL", "--retry", "3", "-C", "-", "-o", dest.path, pick.location]
+                )
+                guard perform(curl, id: "download", detail: "Resumable official Microsoft download.", steps: &steps, execute: execute) else {
+                    return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                                rejections: rejections, remediation: "Official download failed.", exitCode: 1)
+                }
+                if execute, !FileManager.default.fileExists(atPath: dest.path) {
+                    return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                                rejections: rejections, remediation: "Download command succeeded but the image is missing.", exitCode: 1)
+                }
+            }
+            steps.append(TargetProvisionStep(
+                id: "golden-seal",
+                detail: "After faber-win-agent /health, seal the golden QCOW2 snapshot.",
+                command: "qemu-img snapshot -c golden \(vmRoot.appendingPathComponent("windows/\(name)/disk.qcow2").path)",
+                state: "deferred"
+            ))
+        } else if pick.kind == "qcow2.zst" {
+            let dest = vmRoot.appendingPathComponent("windows/\(name)/disk.qcow2")
+            let unpack = RuntimeCommandSpec(
+                executable: "zstd",
+                arguments: ["-d", "-f", pick.location, "-o", dest.path]
+            )
+            guard perform(unpack, id: "unpack-golden", detail: "Unpack the golden QCOW2.", steps: &steps, execute: execute) else {
+                return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                            rejections: rejections, remediation: "zstd unpack failed.", exitCode: 1)
+            }
+            if execute && !FileManager.default.fileExists(atPath: dest.path) {
+                return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                            rejections: rejections, remediation: "zstd reported success but the QCOW2 is missing.", exitCode: 1)
+            }
+        } else {
+            let dest = vmRoot.appendingPathComponent("windows/\(name)/\(URL(fileURLWithPath: pick.location).lastPathComponent)")
+            if execute && pick.kind == "qcow2" {
+                do {
+                    try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
+                    try FileManager.default.copyItem(at: URL(fileURLWithPath: pick.location), to: dest)
+                    steps.append(TargetProvisionStep(id: "register", detail: "Registered the ARM64 QCOW2.", command: dest.path, state: "done"))
+                } catch {
+                    return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                                rejections: rejections, remediation: "Could not register the QCOW2.", exitCode: 1)
+                }
+            } else {
+                steps.append(TargetProvisionStep(id: "register", detail: "Register the imported ARM64 image.", command: pick.location, state: execute ? "done" : "planned"))
+            }
+        }
+        let status = execute ? (imported ? "imported" : "provisioned") : "planned"
+        return make(status: status, platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
+                    rejections: rejections, artifact: pick.location, sha256: pick.sha256, exitCode: 0)
+    }
+
+    private enum ImportResult {
+        case success(WindowsPick)
+        case failure(TargetProvisionReceipt)
+    }
+
+    private func validateImport(_ url: URL) -> ImportResult {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
+            return .failure(make(status: "infra", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                                 steps: [], remediation: "Image not found at \(url.path).", exitCode: 3))
+        }
+        if isSymlink(url) {
+            return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                                 steps: [], remediation: "Refusing to import a symlink.", exitCode: 5))
+        }
+        let name = url.lastPathComponent
+        if isExplicitIntelName(name) {
+            return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                                 steps: [], remediation: "Refusing non-ARM64 Windows image '\(name)'.", exitCode: 5))
+        }
+        if isDir.boolValue {
+            let config = url.appendingPathComponent("config.plist")
+            let text = (try? String(contentsOf: config, encoding: .utf8))?.lowercased() ?? ""
+            guard text.contains("arm64") || text.contains("aarch64") else {
+                return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                                     steps: [], remediation: "UTM bundle is not marked ARM64.", exitCode: 5))
+            }
+            return .success(WindowsPick(source: "import", location: url.path, sha256: nil, kind: "utm", needsUnattend: false, rejections: []))
+        }
+        let ext = url.pathExtension.lowercased()
+        let armNamed = isARM64WindowsName(name) || name.lowercased().contains("arm64") || name.lowercased().contains("aarch64")
+        if name.lowercased().hasSuffix(".qcow2.zst") {
+            guard armNamed, hasMagic(url, bytes: [0x28, 0xB5, 0x2F, 0xFD]) else {
+                return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                                     steps: [], remediation: "QCOW2.zst is not an ARM64 zstd image.", exitCode: 5))
+            }
+            return .success(WindowsPick(source: "import", location: url.path, sha256: try? Self.sha256File(url), kind: "qcow2.zst", needsUnattend: false, rejections: []))
+        }
+        if ext == "qcow2" {
+            guard armNamed, hasMagic(url, bytes: [0x51, 0x46, 0x49, 0xFB]) else {
+                return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                                     steps: [], remediation: "QCOW2 is not an ARM64 image.", exitCode: 5))
+            }
+            return .success(WindowsPick(source: "import", location: url.path, sha256: try? Self.sha256File(url), kind: "qcow2", needsUnattend: false, rejections: []))
+        }
+        if ext == "iso" || ext == "esd" {
+            guard armNamed else {
+                return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                                     steps: [], remediation: "ISO/ESD name does not identify ARM64.", exitCode: 5))
+            }
+            if ext == "iso" && !isISO9660(url) {
+                return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                                     steps: [], remediation: "ISO is missing the CD001 volume descriptor.", exitCode: 5))
+            }
+            return .success(WindowsPick(source: "import", location: url.path, sha256: try? Self.sha256File(url), kind: ext, needsUnattend: true, rejections: []))
+        }
+        return .failure(make(status: "usage", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
+                             steps: [], remediation: "Import accepts an ARM64 iso, esd, qcow2, qcow2.zst, or UTM bundle.", exitCode: 2))
+    }
+
+    // MARK: - Shared helpers
+
+    private func headroomReceipt(platform: String, name: String, channel: String, activeHeavyClones: Int) -> TargetProvisionReceipt? {
+        let required = Self.requiredHeadroomBytes(platform: platform, activeHeavyClones: activeHeavyClones)
+        let available = availableBytes()
+        guard available >= required else {
+            return make(
+                status: "infra", platform: platform, name: name, channel: channel, source: "disk-gate", steps: [],
+                remediation: "APFS headroom \(available) bytes is below the \(required) byte gate (16 GiB plus heavy clone reservations).",
+                exitCode: 3
+            )
+        }
+        return nil
+    }
+
+    private func perform(
+        _ spec: RuntimeCommandSpec,
+        id: String,
+        detail: String,
+        steps: inout [TargetProvisionStep],
+        execute: Bool
+    ) -> Bool {
+        if !execute {
+            steps.append(TargetProvisionStep(id: id, detail: detail, command: spec.displayString, state: "planned"))
+            return true
+        }
+        do {
+            let output = try executor.execute(spec)
+            let ok = output.exitCode == 0
+            steps.append(TargetProvisionStep(id: id, detail: detail, command: spec.displayString, state: ok ? "done" : "failed"))
+            return ok
+        } catch {
+            steps.append(TargetProvisionStep(id: id, detail: detail, command: spec.displayString, state: "failed"))
+            return false
+        }
+    }
+
+    private func stageUnattend(from unattend: URL, virtio: URL, to stage: URL, sourceRoot: URL?) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: stage.path) { try fm.removeItem(at: stage) }
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+        try fm.copyItem(at: unattend, to: stage.appendingPathComponent("Autounattend.xml"))
+        try copyDirectory(virtio, to: stage.appendingPathComponent("virtio-win-arm64", isDirectory: true))
+        if let root = sourceRoot {
+            let agent = root.appendingPathComponent("tools/faber-win-agent", isDirectory: true)
+            if fm.fileExists(atPath: agent.path) {
+                try copyDirectory(agent, to: stage.appendingPathComponent("faber-win-agent", isDirectory: true))
+            }
+        }
+    }
+
+    private func copyDirectory(_ source: URL, to dest: URL) throws {
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        let items = try FileManager.default.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
+        for item in items where !item.lastPathComponent.hasPrefix(".") {
+            try FileManager.default.copyItem(at: item, to: dest.appendingPathComponent(item.lastPathComponent))
+        }
+    }
+
+    private func virtioDirectory() -> URL? {
+        let candidates = [
+            vmRoot.appendingPathComponent("windows/virtio-win-arm64"),
+            sourceRoot?.appendingPathComponent("stacks/windows/virtio-win-arm64"),
+        ].compactMap { $0 }
+        return candidates.first { directoryHasFiles($0) }
+    }
+
+    private func virtioRemediation() -> String {
+        "Place signed VirtIO ARM64 drivers in \(vmRoot.appendingPathComponent("windows/virtio-win-arm64").path). Faber does not fetch third-party driver mirrors."
+    }
+
+    private func directoryHasFiles(_ url: URL) -> Bool {
+        guard let items = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) else { return false }
+        return items.contains { !$0.lastPathComponent.hasPrefix(".") }
+    }
+
+    private func regularFiles(in directory: URL) -> [URL] {
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        return items.filter { url in
+            (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true && !isSymlink(url)
+        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private func isSymlink(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    private func readSidecar(for url: URL) -> String? {
+        let sidecar = URL(fileURLWithPath: url.path + ".sha256")
+        guard let text = try? String(contentsOf: sidecar, encoding: .utf8) else { return nil }
+        let token = text.split(whereSeparator: \.isWhitespace).first.map(String.init)?.lowercased() ?? ""
+        guard token.count == 64, token.allSatisfy(\.isHexDigit) else { return nil }
+        return token
+    }
+
+    private func isARM64WindowsName(_ name: String) -> Bool {
+        if isExplicitIntelName(name) { return false }
+        let lower = name.lowercased()
+        let arm = lower.contains("arm64") || lower.contains("aarch64")
+        let win = lower.contains("win11") || lower.contains("windows11") || lower.contains("windows-11")
+        return arm && win
+    }
+
+    private func isExplicitIntelName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.contains("x86_64") || lower.contains("amd64") || lower.contains("x64")
+    }
+
+    private func hasMagic(_ url: URL, bytes: [UInt8]) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: bytes.count), data.count == bytes.count else { return false }
+        return [UInt8](data) == bytes
+    }
+
+    private func isISO9660(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 0x8006), data.count >= 0x8006 else { return false }
+        return data[0x8001..<0x8006] == Data("CD001".utf8)
+    }
+
+    private func sanitizedFileName(_ urlString: String) -> String {
+        let raw = URL(string: urlString)?.lastPathComponent ?? "Win11_ARM64.img"
+        let cleaned = raw.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" }
+        return cleaned.isEmpty ? "Win11_ARM64.img" : cleaned
+    }
+
+    private func defaultName(_ platform: String) -> String {
+        switch platform {
+        case "linux": return LinuxLiveAdapter.defaultInstanceName
+        case "macos": return MacOSLiveAdapter.defaultVMName
+        case "windows": return "faber-windows"
+        default: return "playwright"
+        }
+    }
+
+    private func make(
+        status: String,
+        platform: String,
+        name: String,
+        channel: String,
+        source: String,
+        steps: [TargetProvisionStep],
+        rejections: [String] = [],
+        artifact: String? = nil,
+        sha256: String? = nil,
+        remediation: String? = nil,
+        exitCode: Int
+    ) -> TargetProvisionReceipt {
+        TargetProvisionReceipt(
+            status: status, platform: platform, name: name, channel: channel, source: source,
+            steps: steps, rejections: rejections, artifact: artifact, sha256: sha256,
+            remediation: remediation, exitCode: exitCode, checkedAt: clock()
+        )
+    }
+
+    public static func sha256File(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 1_048_576) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+private extension TargetProvisionReceipt {
+    func replacing(name: String, checkedAt: String) -> TargetProvisionReceipt {
+        TargetProvisionReceipt(
+            status: status, platform: platform, name: name, channel: channel, source: source,
+            steps: steps, rejections: rejections, artifact: artifact, sha256: sha256,
+            remediation: remediation, exitCode: exitCode, checkedAt: checkedAt
+        )
+    }
+}

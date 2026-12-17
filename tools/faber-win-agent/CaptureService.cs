@@ -54,6 +54,11 @@ public sealed class CaptureService
         {
             throw new ArgumentException($"Unsupported capture backend '{backend}'. Expected auto, dxgi, wgc, or gdi.");
         }
+        if (normalizedBackend == "wgc")
+        {
+            throw new InvalidOperationException(
+                "WGC capture is required and is not available in this session. Refusing to relabel a GDI frame as WGC.");
+        }
 
         IntPtr targetHwnd = IntPtr.Zero;
         if (!string.IsNullOrWhiteSpace(processName))
@@ -113,7 +118,7 @@ public sealed class CaptureService
             if (!capturedByWindow)
             {
                 graphics.CopyFromScreen(x, y, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
-                if (normalizedBackend is "auto" or "dxgi" or "wgc")
+                if (normalizedBackend is "auto" or "dxgi")
                 {
                     effectiveBackend = $"{normalizedBackend}-gdi-fallback";
                 }

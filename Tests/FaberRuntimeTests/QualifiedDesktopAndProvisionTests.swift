@@ -1,0 +1,303 @@
+import CryptoKit
+import Foundation
+import FaberRuntime
+import Testing
+
+@Suite("Qualified desktop drivers and target provisioning")
+struct QualifiedDesktopAndProvisionTests {
+    private final class RecordingExecutor: RuntimeCommandExecutor, @unchecked Sendable {
+        var commands: [RuntimeCommandSpec] = []
+        var handler: (RuntimeCommandSpec) -> RuntimeCommandOutput = { _ in
+            RuntimeCommandOutput(exitCode: 0)
+        }
+
+        func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            commands.append(spec)
+            return handler(spec)
+        }
+    }
+
+    private func packageRoot() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private func makeProvisioner(
+        executor: RecordingExecutor = RecordingExecutor(),
+        vmRoot: URL,
+        downloads: URL,
+        runners: URL,
+        available: Int64 = .max
+    ) -> TargetProvisioner {
+        var provisioner = TargetProvisioner(
+            executor: executor,
+            vmRoot: vmRoot,
+            sourceRoot: packageRoot(),
+            downloadsDirectory: downloads,
+            runnersConfigURL: runners,
+            availableBytes: { available },
+            clock: { "2026-12-17T00:00:00Z" }
+        )
+        provisioner.resolveOfficialISO = { throw LiveRuntimeError.ioFailed("offline") }
+        provisioner.loadESDCatalog = { throw LiveRuntimeError.ioFailed("offline") }
+        return provisioner
+    }
+
+    private func tempDir() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("faber-provision-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test("Desktop qualifications name Tart, Lima, and QEMU owners and refuse the host desktop")
+    func qualifiedDrivers() throws {
+        let all = try QualifiedDesktopDrivers.qualifyAll()
+        #expect(all.map(\.platform) == ["macos", "linux", "windows"])
+        #expect(all.allSatisfy { $0.qualified && $0.refusesHostDesktop && $0.captureKind == "continuousVideo" && $0.gaps.isEmpty })
+        let mac = try #require(all.first { $0.platform == "macos" })
+        #expect(mac.vmOwner == "tart")
+        #expect(mac.captureBackend == "ScreenCaptureKit")
+        #expect(mac.semanticTree == "AXUIElement")
+        #expect(mac.captureCommand.contains("tart exec"))
+        #expect(mac.captureCommand.contains("screencapturekit"))
+        #expect(!mac.captureCommand.contains("screencapture "))
+        let linux = try #require(all.first { $0.platform == "linux" })
+        #expect(linux.vmOwner == "lima")
+        #expect(linux.semanticTree == "AT-SPI2")
+        #expect(linux.captureCommand.contains("grim"))
+        #expect(linux.captureCommand.contains("faber-sway"))
+        #expect(linux.semanticCommand.contains("Atspi"))
+        let windows = try #require(all.first { $0.platform == "windows" })
+        #expect(windows.vmOwner == "qemu-hvf")
+        #expect(windows.captureBackend == "WGC")
+        #expect(windows.semanticTree == "UIAutomation")
+        #expect(windows.captureCommand.contains("--backend"))
+        #expect(windows.captureCommand.contains("wgc"))
+        #expect(windows.semanticCommand.contains("ax-tree"))
+        #expect(windows.shutdown.contains("kill(pid, 0)"))
+        #expect(QualifiedDesktopDrivers.sigtermBudgetSeconds == 5.0)
+        #expect(QualifiedDesktopDrivers.sigkillBudgetSeconds == 1.0)
+    }
+
+    @Test("ESD catalog accepts only official Microsoft hosts")
+    func esdHostAllowlist() {
+        let good = """
+        <File><Architecture>ARM64</Architecture><FileName>Win11_ARM64.esd</FileName>
+        <Uri>https://dl.delivery.mp.microsoft.com/filestreamingservice/files/aa/Win11_ARM64.esd</Uri></File>
+        """
+        let selected = MicrosoftESDCatalog.selectARM64(xml: good)
+        #expect(selected.accepted)
+        #expect(selected.links.first?.host == "dl.delivery.mp.microsoft.com")
+
+        let prss = """
+        <File><Architecture>ARM64</Architecture><FileName>Win11.iso</FileName>
+        <Uri>https://software.download.prss.microsoft.com/dbazure/Win11_ARM64.iso</Uri></File>
+        """
+        #expect(MicrosoftESDCatalog.selectARM64(xml: prss).accepted)
+
+        let evil = """
+        <File><Architecture>ARM64</Architecture><FileName>Win11_ARM64.esd</FileName>
+        <Uri>https://mirror.example.com/Win11_ARM64.esd</Uri></File>
+        <File><Architecture>ARM64</Architecture>
+        <Uri>https://dl.delivery.mp.microsoft.com/ok.esd</Uri></File>
+        """
+        let rejected = MicrosoftESDCatalog.selectARM64(xml: evil)
+        #expect(rejected.rejectedHost == "mirror.example.com")
+        #expect(rejected.links.isEmpty)
+    }
+
+    @Test("Web, Linux, and macOS plans stay pinned and do not launch tools during dry-run")
+    func desktopAndWebPlans() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executor = RecordingExecutor()
+        let provisioner = makeProvisioner(
+            executor: executor,
+            vmRoot: root.appendingPathComponent("vms"),
+            downloads: root.appendingPathComponent("Downloads"),
+            runners: root.appendingPathComponent("runners.json")
+        )
+        let web = provisioner.provision(platform: "web")
+        #expect(web.exitCode == 0 && web.status == "planned" && web.source == "pins")
+        #expect(web.steps.contains { $0.command?.contains("playwright@1.50") == true && $0.command?.contains("chromium") == true && $0.command?.contains("webkit") == true })
+
+        let linux = provisioner.provision(platform: "linux", name: "faber-linux")
+        #expect(linux.exitCode == 0 && linux.source == "lima-simplestreams")
+        #expect(linux.steps.contains { $0.detail.contains("sway") && $0.detail.contains("fonts-noto-cjk") })
+        #expect(linux.steps.contains { $0.command?.contains("limactl create") == true && $0.command?.contains("faber-linux.yaml") == true })
+
+        let mac = provisioner.provision(platform: "macos")
+        #expect(mac.exitCode == 0 && mac.source == "tart-oci")
+        #expect(mac.steps.contains { $0.command?.contains("tart clone \(QualifiedDesktopDrivers.pinnedMacOSImage)") == true })
+        #expect(mac.steps.contains { $0.id == "guest-compile" && $0.detail.contains("ScreenCaptureKit") && $0.state == "deferred" })
+        #expect(executor.commands.isEmpty)
+
+        let later = provisioner.provision(platform: "harmony")
+        #expect(later.exitCode == 5 && later.status == "incompatible")
+        let usage = provisioner.provision(platform: "beos")
+        #expect(usage.exitCode == 2)
+    }
+
+    @Test("The disk gate refuses provisioning below 16 GiB plus the heavy clone reservation")
+    func diskGate() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provisioner = makeProvisioner(
+            vmRoot: root,
+            downloads: root,
+            runners: root.appendingPathComponent("missing.json"),
+            available: 1
+        )
+        let receipt = provisioner.provision(platform: "windows")
+        #expect(receipt.exitCode == 3 && receipt.source == "disk-gate")
+        let required = TargetProvisioner.requiredHeadroomBytes(platform: "windows", activeHeavyClones: 0)
+        #expect(required == TargetProvisioner.baselineHeadroomBytes + TargetProvisioner.heavyCloneBytes)
+        #expect(receipt.remediation?.contains("\(required)") == true)
+    }
+
+    @Test("Windows waterfall prefers a verified local golden image over Downloads and rejects a bad digest")
+    func windowsGoldenWaterfall() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let windows = root.appendingPathComponent("vms/windows", isDirectory: true)
+        let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: windows, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let golden = windows.appendingPathComponent(QualifiedDesktopDrivers.goldenImageName)
+        let payload = Data("golden-arm64".utf8)
+        try payload.write(to: golden)
+        try (TargetProvisioner.sha256File(golden) + "\n").write(to: URL(fileURLWithPath: golden.path + ".sha256"), atomically: true, encoding: .utf8)
+        try Data("iso".utf8).write(to: downloads.appendingPathComponent("Win11_ARM64.iso"))
+
+        let provisioner = makeProvisioner(vmRoot: root.appendingPathComponent("vms"), downloads: downloads, runners: root.appendingPathComponent("none.json"))
+        let planned = provisioner.provision(platform: "windows", name: "faber-windows")
+        #expect(planned.exitCode == 0 && planned.source == "local-golden" && planned.status == "planned")
+        #expect(planned.sha256 == SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined())
+        #expect(planned.steps.contains { $0.id == "unpack-golden" && $0.command?.contains("zstd") == true })
+        #expect(!planned.steps.contains { $0.command?.contains("hdiutil") == true })
+
+        try "0000000000000000000000000000000000000000000000000000000000000000\n".write(
+            to: URL(fileURLWithPath: golden.path + ".sha256"), atomically: true, encoding: .utf8
+        )
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("vms/windows/virtio-win-arm64"), withIntermediateDirectories: true)
+        try Data("driver".utf8).write(to: root.appendingPathComponent("vms/windows/virtio-win-arm64/viostor.inf"))
+        let fallback = provisioner.provision(platform: "windows")
+        #expect(fallback.source == "downloads")
+        #expect(fallback.rejections.contains { $0.contains("SHA-256 mismatch") })
+        #expect(fallback.steps.contains { $0.id == "autounattend" })
+        #expect(fallback.steps.contains { $0.command?.contains("hdiutil") == true && $0.command?.contains("FABER_UNATTEND") == true })
+        #expect(fallback.steps.contains { $0.id == "golden-seal" && $0.state == "deferred" })
+    }
+
+    @Test("Official ESD links must stay on the Microsoft allowlist and download with curl -C -")
+    func officialESDDownload() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let virtio = root.appendingPathComponent("vms/windows/virtio-win-arm64", isDirectory: true)
+        try FileManager.default.createDirectory(at: virtio, withIntermediateDirectories: true)
+        try Data("driver".utf8).write(to: virtio.appendingPathComponent("viostor.inf"))
+        let executor = RecordingExecutor()
+        executor.handler = { spec in
+            if spec.executable == "/usr/bin/curl", let index = spec.arguments.firstIndex(of: "-o"), index + 1 < spec.arguments.count {
+                let dest = URL(fileURLWithPath: spec.arguments[index + 1])
+                try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: dest.path, contents: Data("esd".utf8))
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+        var provisioner = makeProvisioner(
+            executor: executor,
+            vmRoot: root.appendingPathComponent("vms"),
+            downloads: root.appendingPathComponent("Downloads"),
+            runners: root.appendingPathComponent("none.json")
+        )
+        let evil = """
+        <File><Architecture>ARM64</Architecture><FileName>Win11_ARM64.esd</FileName>
+        <Uri>https://mirror.example.com/Win11_ARM64.esd</Uri></File>
+        """
+        provisioner.loadESDCatalog = { evil }
+        let rejected = provisioner.provision(platform: "windows", execute: true)
+        #expect(rejected.exitCode == 3)
+        #expect(rejected.rejections.contains { $0.contains("mirror.example.com") })
+        #expect(executor.commands.isEmpty)
+
+        let good = """
+        <File><Architecture>ARM64</Architecture><FileName>Win11_ARM64.esd</FileName>
+        <Uri>https://dl.delivery.mp.microsoft.com/filestreamingservice/files/aa/Win11_ARM64.esd</Uri></File>
+        """
+        provisioner.loadESDCatalog = { good }
+        let accepted = provisioner.provision(platform: "windows", execute: true)
+        #expect(accepted.exitCode == 0 && accepted.source == "microsoft-esd" && accepted.status == "provisioned")
+        let curl = try #require(executor.commands.first { $0.executable == "/usr/bin/curl" })
+        #expect(curl.arguments.contains("-C"))
+        #expect(curl.arguments.contains("-"))
+        #expect(curl.arguments.contains("https://dl.delivery.mp.microsoft.com/filestreamingservice/files/aa/Win11_ARM64.esd"))
+        let staged = root.appendingPathComponent("vms/windows/faber-windows/unattend/Autounattend.xml")
+        #expect(FileManager.default.fileExists(atPath: staged.path))
+        let unattend = try String(contentsOf: staged, encoding: .utf8)
+        #expect(unattend.contains("BypassTPMCheck"))
+        #expect(unattend.contains(">faber<"))
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("vms/windows/faber-windows/unattend/faber-win-agent").path))
+    }
+
+    @Test("LAN golden cache is selected only for the requested host")
+    func lanGoldenCache() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = root.appendingPathComponent("cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let image = cache.appendingPathComponent(QualifiedDesktopDrivers.goldenImageName)
+        try Data("lan-golden".utf8).write(to: image)
+        let digest = try TargetProvisioner.sha256File(image)
+        let runners = root.appendingPathComponent("runners.json")
+        let document: [String: Any] = [
+            "schemaVersion": "1.0",
+            "runners": [
+                "windows": [
+                    "transport": "vm",
+                    "host": "mac-mini-002",
+                    "goldenCache": image.path,
+                    "goldenSHA256": digest,
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: document).write(to: runners)
+        let provisioner = makeProvisioner(vmRoot: root.appendingPathComponent("vms"), downloads: root.appendingPathComponent("Downloads"), runners: runners)
+        let matched = provisioner.provision(platform: "windows", fromLan: "mac-mini-002")
+        #expect(matched.source == "lan-golden" && matched.sha256 == digest)
+        let missed = provisioner.provision(platform: "windows", fromLan: "other-host")
+        #expect(missed.source != "lan-golden")
+        #expect(missed.rejections.contains { $0.contains("other-host") })
+    }
+
+    @Test("Windows import validates ARM64 images and refuses symlinks and x64 media")
+    func windowsImport() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provisioner = makeProvisioner(vmRoot: root.appendingPathComponent("vms"), downloads: root.appendingPathComponent("Downloads"), runners: root.appendingPathComponent("none.json"))
+
+        let intel = root.appendingPathComponent("Win11_X64.iso")
+        try Data("nope".utf8).write(to: intel)
+        let rejected = provisioner.importImage(platform: "windows", path: intel.path, execute: false)
+        #expect(rejected.exitCode == 5 && rejected.status == "incompatible")
+
+        let link = root.appendingPathComponent("Win11_ARM64.iso")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: intel)
+        let symlink = provisioner.importImage(platform: "windows", path: link.path)
+        #expect(symlink.exitCode == 5)
+        #expect(symlink.remediation?.contains("symlink") == true)
+
+        let qcow = root.appendingPathComponent("Win11_ARM64.qcow2")
+        try Data([0x51, 0x46, 0x49, 0xFB, 0x00, 0x01]).write(to: qcow)
+        let imported = provisioner.importImage(platform: "windows", path: qcow.path, name: "faber-windows", execute: true)
+        #expect(imported.exitCode == 0 && imported.status == "imported")
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("vms/windows/faber-windows/Win11_ARM64.qcow2").path))
+
+        let harmony = provisioner.importImage(platform: "harmony", path: "/tmp/deveco.dmg")
+        #expect(harmony.exitCode == 5)
+        #expect(harmony.remediation?.contains("Wave 3") == true)
+        #expect(harmony.remediation?.contains("portal") == true)
+    }
+}

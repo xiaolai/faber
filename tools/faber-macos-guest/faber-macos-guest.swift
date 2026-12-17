@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 // MARK: - Faber macOS Isolated Guest Runner
 // Compiles cleanly with `swiftc faber-macos-guest.swift -o faber-macos-guest` inside an isolated
@@ -140,6 +141,43 @@ func postUnicodeText(_ text: String) {
     }
 }
 
+func captureScreenCaptureKit(to url: URL) -> Bool {
+    let group = DispatchGroup()
+    let box = CaptureBox()
+    group.enter()
+    Task.detached {
+        defer { group.leave() }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first else {
+                fputs("ScreenCaptureKit found no display.\n", stderr)
+                return
+            }
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let config = SCStreamConfiguration()
+            config.width = display.width
+            config.height = display.height
+            config.showsCursor = false
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let rep = NSBitmapImageRep(cgImage: image)
+            guard let png = rep.representation(using: .png, properties: [:]) else {
+                fputs("ScreenCaptureKit PNG encode failed.\n", stderr)
+                return
+            }
+            try png.write(to: url, options: .atomic)
+            box.ok = true
+        } catch {
+            fputs("ScreenCaptureKit failed: \(error)\n", stderr)
+        }
+    }
+    group.wait()
+    return box.ok
+}
+
+final class CaptureBox: @unchecked Sendable {
+    var ok = false
+}
+
 func runShell(_ executable: String, _ args: [String]) -> Int32 {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: executable)
@@ -187,8 +225,9 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
             case "capture":
                 let name = "\(req.id).png"
                 let out = artDir.appendingPathComponent(name)
-                ok = runShell("/usr/sbin/screencapture", ["-x", "-t", "png", out.path]) == 0
+                ok = captureScreenCaptureKit(to: out)
                 if ok { relArt = "artifacts/\(name)" }
+                else { detail = "ScreenCaptureKit capture failed" }
             case "tap":
                 if let x = Double(req.payload?["x"] ?? ""), let y = Double(req.payload?["y"] ?? "") {
                     postClick(x: x, y: y)
@@ -225,6 +264,30 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
         }
         Thread.sleep(forTimeInterval: 0.1)
     }
+} else if args.first == "capture" {
+    var output = "/tmp/faber-frame.png"
+    var backend = "screencapturekit"
+    var i = 1
+    while i < args.count {
+        let flag = args[i]
+        if flag == "--output", i + 1 < args.count {
+            output = args[i + 1]
+            i += 2
+        } else if flag == "--backend", i + 1 < args.count {
+            backend = args[i + 1].lowercased()
+            i += 2
+        } else {
+            fputs("Unknown capture option \(flag)\n", stderr)
+            exit(2)
+        }
+    }
+    guard backend == "screencapturekit" else {
+        fputs("Qualified macOS capture accepts only --backend screencapturekit.\n", stderr)
+        exit(2)
+    }
+    let url = URL(fileURLWithPath: output)
+    if captureScreenCaptureKit(to: url) { exit(0) }
+    exit(1)
 } else if args.first == "ax-tree" {
     let bid = ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"]
     let depth = Int(ProcessInfo.processInfo.environment["FABER_AX_MAX_DEPTH"] ?? "8") ?? 8
