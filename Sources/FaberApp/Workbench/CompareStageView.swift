@@ -39,6 +39,13 @@ struct CompareStageView: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
 
+            if viewModel.selectedDeviceClass == .phone {
+                Text(viewModel.phoneClassCompareCaption)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
             Spacer(minLength: 0)
 
             Menu {
@@ -111,6 +118,12 @@ struct CompareStageView: View {
                 Text(viewModel.quietTileHeader(for: target.id))
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
+                if viewModel.disclosesPosture(for: target) {
+                    Text(postureTitle(viewModel.selectedPosture))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 0)
                 if viewModel.compareTargetIds.count > 1 {
                     Button {
@@ -210,6 +223,17 @@ struct CompareStageView: View {
         ) {
             PinConfirmPopover(viewModel: viewModel)
                 .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight)
+        }
+    }
+
+    private func postureTitle(_ posture: FaberPosture) -> String {
+        switch posture {
+        case .desktop: "Desktop"
+        case .phone: "Phone"
+        case .tablet: "Tablet"
+        case .folded: "Folded"
+        case .halfOpen: "Half-Open"
+        case .unfolded: "Unfolded"
         }
     }
 

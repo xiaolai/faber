@@ -417,10 +417,22 @@ struct HIGInspectorCard: View {
                         .foregroundStyle(.primary)
                     Spacer(minLength: 0)
                     if let verify = pin.verifyState {
-                        Text(verifyBadgeTitle(verify))
+                        Text(PinVerifyBadge.title(verify))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(verify == .cleared ? Color.green : Color.orange)
+                            .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                            .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                            .background(
+                                (verify == .cleared ? Color.green : Color.orange).opacity(WorkbenchMetrics.badgeFillOpacity),
+                                in: Capsule()
+                            )
+                            .accessibilityLabel("Re-verify \(PinVerifyBadge.title(verify))")
                     }
+                }
+
+                HStack(alignment: .top, spacing: WorkbenchMetrics.spaceSM) {
+                    pinCropColumn(title: "Before", path: pin.nodeCrop, sha: pin.beforeSha256)
+                    pinCropColumn(title: "After", path: nil, sha: pin.afterSha256)
                 }
 
                 if let note = pin.note {
@@ -434,6 +446,11 @@ struct HIGInspectorCard: View {
                         _ = viewModel.copyAgentBrief(for: pin)
                     } label: {
                         Label("Copy Brief", systemImage: "doc.on.clipboard")
+                    }
+                    .controlSize(.small)
+
+                    Button("Re-verify") {
+                        Task { await viewModel.reverifyPin(id: pin.pinId) }
                     }
                     .controlSize(.small)
 
@@ -528,12 +545,28 @@ struct HIGInspectorCard: View {
         }
     }
 
-    private func verifyBadgeTitle(_ state: PinRecord.Verification) -> String {
-        switch state {
-        case .stillFailing: "Still failing"
-        case .cleared: "Cleared"
-        case .needsALook: "Needs a look"
+    private func pinCropColumn(title: String, path: String?, sha: String?) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Group {
+                if let path, let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let image = NSImage(data: data) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    Text(sha.map { String($0.prefix(WorkbenchMetrics.shaPrefixLength)) } ?? "Pending")
+                        .font(.caption2)
+                        .monospaced()
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: WorkbenchMetrics.pinCropThumbHeight)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
         }
+        .frame(maxWidth: .infinity)
     }
 }
 #endif

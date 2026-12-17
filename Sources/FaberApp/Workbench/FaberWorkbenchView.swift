@@ -272,8 +272,8 @@ struct FaberWorkbenchView: View {
                                     .foregroundStyle(.primary)
                                 Spacer(minLength: 0)
                                 if let verify = pin.verifyState {
-                                    Text(verify == .cleared ? "Cleared" : "Check")
-                                        .font(.caption2)
+                                    Text(PinVerifyBadge.title(verify))
+                                        .font(.caption2.weight(.semibold))
                                         .foregroundStyle(verify == .cleared ? Color.green : Color.orange)
                                 }
                             }

@@ -384,5 +384,245 @@ struct WorkbenchTests {
         vm.loadProject(at: badDir)
         #expect(vm.projectLoadError != nil)
     }
+
+    @Test("Wave 4 atlas is a 7-OS native crosswalk with a confirm-gated era digest")
+    @MainActor
+    func sevenOSAtlasEraDigestAndConfirmGate() throws {
+        #expect(HIGAtlasViewModel.nativeOSColumns.count == WorkbenchMetrics.nativeOSCount)
+        #expect(HIGAtlasViewModel.nativeOSColumns.map(\.id) == ["macos", "ios", "android", "windows", "linux", "harmonyos", "web"])
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let registry = GuidelinesRegistry(guidelinesDirectory: repoRoot.appendingPathComponent("guidelines"))
+        let atlas = HIGAtlasViewModel(registry: registry)
+        #expect(atlas.eraCards.count == WorkbenchMetrics.nativeOSCount)
+        #expect(atlas.eraCards.allSatisfy { $0.lines.count == WorkbenchMetrics.digestLineCount })
+        #expect(atlas.eraCards.allSatisfy { $0.designChip.hasPrefix("Design") && $0.toolsChip.hasPrefix("Tools") })
+        #expect(atlas.atlasNeedsAttention == true)
+
+        let apple = CrosswalkPlatformEntry(
+            platform: "apple",
+            nativeConstructs: [
+                "NavigationSplitView (macOS / iPadOS)",
+                "TabView (iOS compact)",
+            ]
+        )
+        let macConstructs = atlas.nativeConstructs(for: HIGAtlasViewModel.nativeOSColumns[0], entry: apple)
+        let iosConstructs = atlas.nativeConstructs(for: HIGAtlasViewModel.nativeOSColumns[1], entry: apple)
+        #expect(macConstructs.contains { $0.contains("NavigationSplitView") })
+        #expect(!macConstructs.contains { $0.contains("TabView") })
+        #expect(iosConstructs.contains { $0.contains("TabView") })
+        #expect(!iosConstructs.contains { $0.contains("NavigationSplitView") })
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-era-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let yaml = """
+        version: 1
+        project:
+          id: era
+          name: Era Sample
+        platforms:
+          ios:
+            minOS: "26.0"
+            targetOS: "26.0"
+          windows:
+            minOS: "10.0.19041"
+            targetOS: "10.0.26100"
+            winAppSDK: "1.8"
+        targets:
+          iosMain:
+            platform: ios
+            posture: phone
+            viewport: [390, 844]
+        routes:
+          home:
+            title: Home
+            iosMain: { open: "sample://home" }
+        """
+        let yamlURL = tmpDir.appendingPathComponent("faber.yaml")
+        try Data(yaml.utf8).write(to: yamlURL)
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml))
+        vm.projectURL = tmpDir
+
+        let preview = vm.previewEraAdoption(platformKey: "ios", field: "targetOS", proposed: "27.0")
+        let staged = try #require(preview)
+        #expect(staged.platformKey == "ios")
+        #expect(staged.field == "targetOS")
+        #expect(staged.previous == "26.0")
+        #expect(try String(contentsOf: yamlURL, encoding: .utf8).contains("targetOS: \"26.0\""))
+
+        vm.reviewCells = [
+            ReviewScenarioCell(
+                id: "ios-fail",
+                targetId: "iosMain",
+                platform: .ios,
+                screenId: "home",
+                screenTitle: "Home",
+                scenarioName: "Typical",
+                appearance: .light,
+                passed: false,
+                ssim: 0.91
+            ),
+        ]
+        #expect(vm.commitEraAdoption(staged))
+        let written = try String(contentsOf: yamlURL, encoding: .utf8)
+        #expect(written.contains("targetOS: \"27.0\""))
+        #expect(written.contains("minOS: \"26.0\""))
+        #expect(written.contains("targetOS: \"10.0.26100\""))
+        #expect(!written.contains("regression"))
+        #expect(vm.eraShiftPlatformKeys.contains("ios"))
+        #expect(vm.reviewCells[0].findingTag == .eraShift)
+        #expect(vm.reviewCells[0].findingTag.rawValue == "era-shift")
+
+        let inline = """
+        platforms:
+          apple: {minOS: "26.0", targetOS: "26.0"}
+        """
+        let adopted = try #require(FaberEraTargetEditor.apply(yaml: inline, platformKey: "apple", field: "targetOS", proposed: "27.0"))
+        #expect(adopted.yaml.contains("minOS: \"26.0\""))
+        #expect(adopted.yaml.contains("targetOS: \"27.0\""))
+        #expect(!adopted.yaml.contains("targetOS: \"26.0\""))
+        #expect(FaberEraTargetEditor.resolvedKey(yaml: inline, requested: "ios") == "apple")
+    }
+
+    @Test("Review diff stays inline, phone compare is ordered, and foldables disclose six postures")
+    @MainActor
+    func reviewDiffPhoneCompareAndSixPostures() throws {
+        let yaml = """
+        version: 1
+        project:
+          id: mochie
+          name: Mochie
+        targets:
+          webDesktop:
+            platform: web
+            posture: desktop
+            viewport: [1440, 900]
+          macosMain:
+            platform: macos
+            posture: desktop
+            viewport: [1280, 800]
+          webPhone:
+            platform: web
+            posture: phone
+            viewport: [390, 844]
+          iosMain:
+            platform: ios
+            posture: phone
+            viewport: [393, 852]
+          androidFold:
+            platform: android
+            posture: unfolded
+            viewport: [841, 701]
+          harmonyFold:
+            platform: harmony
+            posture: folded
+            viewport: [390, 844]
+        routes:
+          inbox:
+            title: Inbox
+            iosMain: { open: "app://inbox" }
+            androidFold: { open: "app://inbox" }
+            webPhone: { open: "/inbox" }
+            harmonyFold: { open: "app://inbox" }
+        """
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml))
+        vm.selectDeviceClass(.phone)
+        #expect(vm.compareTargetIds.count == 3)
+        #expect(vm.orderedCompareCandidates(for: .phone).map(\.platform) == [.ios, .android, .harmony, .web])
+        #expect(vm.orderedCompareTargets.map(\.platform) == [.ios, .android, .harmony])
+        #expect(vm.phoneClassCompareCaption.contains("iOS"))
+        #expect(vm.phoneClassCompareCaption.contains("Web"))
+
+        vm.focusTarget("iosMain")
+        #expect(vm.shouldDisclosePostureControl == false)
+        vm.focusTarget("androidFold")
+        #expect(vm.shouldDisclosePostureControl == true)
+        #expect(vm.focusedTarget?.declaredFoldablePostures.count == WorkbenchMetrics.postureDisclosureCount)
+        #expect(Set(vm.focusedTarget?.declaredFoldablePostures ?? []) == Set(FaberPosture.allCases))
+        vm.selectedPosture = .desktop
+        #expect(vm.postureForBroadcast(to: try #require(vm.focusedTarget)) == .unfolded)
+        vm.focusTarget("harmonyFold")
+        #expect(vm.disclosesPosture(for: try #require(vm.focusedTarget)))
+
+        if let index = vm.targets.firstIndex(where: { $0.id == "macosMain" }) {
+            vm.targets[index].statusWord = .asleep
+            vm.targets[index].isAsleep = true
+        }
+        vm.reviewCells = [
+            ReviewScenarioCell(
+                id: "cell-1",
+                targetId: "macosMain",
+                platform: .macos,
+                screenId: "inbox",
+                screenTitle: "Inbox",
+                scenarioName: "Stress",
+                appearance: .dark,
+                passed: false
+            ),
+        ]
+        vm.previewReviewDiff("cell-1")
+        #expect(vm.activeLens == .review)
+        #expect(vm.reviewKeepsDiffInline == true)
+        #expect(vm.activeDiffState?.mode == .splitWipe)
+        #expect(vm.targets.first(where: { $0.id == "macosMain" })?.isAsleep == true)
+        vm.toggleReviewHeatmap()
+        vm.toggleReviewStructuralBounds()
+        vm.activeDiffState?.mode = .onionSkin
+        #expect(vm.activeDiffState?.showHeatmap == true)
+        #expect(vm.activeDiffState?.showStructuralBounds == true)
+        #expect(vm.activeDiffState?.mode == .onionSkin)
+        _ = ReviewDiffOverlay(viewModel: vm).body
+    }
+
+    @Test("Smart Pin re-verify writes the Before/After inline badge")
+    @MainActor
+    func smartPinReverifyInlineBadge() async throws {
+        #expect(PinVerifyBadge.title(.stillFailing) == "Still failing")
+        #expect(PinVerifyBadge.title(.cleared) == "Cleared")
+        #expect(PinVerifyBadge.title(.needsALook) == "Needs a look")
+
+        let vm = WorkbenchViewModel()
+        vm.focusTarget("iosMain")
+        let node = InspectNode(
+            ref: "@e4",
+            role: "button",
+            name: "Send",
+            nativeId: "composer_send",
+            bounds: try AgentRect(x: 8, y: 8, width: 48, height: 48),
+            interactive: true,
+            enabled: true
+        )
+        let image = try InspectImage(image: "/tmp/pin.png", px: [390, 844])
+        let frame = try InspectFrame(clean: image, unit: .pt, toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill)
+        let observation = try InspectObservation(
+            session: "s-pin", epoch: 1, snapshot: "snap", revision: 1,
+            platform: .ios, frame: frame, nodes: [node],
+            consistency: .instrumented, settle: .stable,
+            viewport: try AgentRect(x: 0, y: 0, width: 390, height: 844)
+        )
+        vm.updateObservation(observation, for: "iosMain")
+        let finding = try AuditFinding(
+            ruleId: "apple.hit.minimum",
+            tier: .runtime,
+            severity: .error,
+            confidence: .measured,
+            message: "Hit target is below the floor",
+            ref: "@e4"
+        )
+        vm.updateAuditReceipt(try AuditReceipt(platform: .ios, findings: [finding]), for: "iosMain")
+        _ = vm.beginSmartPin(targetId: "iosMain", normalizedX: 20.0 / 390.0, normalizedY: 20.0 / 844.0)
+        let pin = try #require(vm.confirmPendingPin())
+        #expect(pin.measuredRuleIds == ["apple.hit.minimum"])
+        await vm.reverifyPin(id: pin.pinId)
+        let verified = try #require(vm.pins.first(where: { $0.pinId == pin.pinId }))
+        #expect(verified.verifyState == .stillFailing)
+        #expect(PinVerifyBadge.title(.stillFailing) == "Still failing")
+        _ = HIGInspectorCard(viewModel: vm).body
+    }
     #endif
 }

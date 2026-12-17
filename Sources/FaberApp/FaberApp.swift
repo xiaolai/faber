@@ -142,8 +142,14 @@ struct FaberApp: App {
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
 
-                Button("HIG Pattern Atlas") {
+                Button {
                     openWindow(id: "hig-atlas")
+                } label: {
+                    if workbenchViewModel.higAtlasNeedsAttention {
+                        Label("HIG Pattern Atlas", systemImage: "circle.fill")
+                    } else {
+                        Text("HIG Pattern Atlas")
+                    }
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
 
@@ -185,7 +191,7 @@ struct FaberApp: App {
         )
 
         UtilityWindow("HIG Pattern Atlas", id: "hig-atlas") {
-            HIGAtlasWindowView()
+            HIGAtlasWindowView(workbench: workbenchViewModel)
         }
         .defaultSize(
             width: WorkbenchMetrics.atlasDefaultWidth,

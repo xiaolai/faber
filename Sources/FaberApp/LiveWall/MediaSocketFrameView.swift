@@ -303,21 +303,37 @@ struct MediaSocketFrameView: View {
     private func pinMarker(index: Int, pin: PinRecord, fittedRect: CGRect) -> some View {
         let px = fittedRect.minX + CGFloat(pin.nx) * fittedRect.width
         let py = fittedRect.minY + CGFloat(pin.ny) * fittedRect.height
-        return ZStack {
-            Circle()
-                .fill(pin.status == .resolved ? Color.green : Color.red)
-                .frame(width: LiveWallMetrics.pinMarkerSize, height: LiveWallMetrics.pinMarkerSize)
-                .overlay {
-                    Circle()
-                        .strokeBorder(Color(nsColor: .textBackgroundColor), lineWidth: LiveWallMetrics.pinBorderWidth)
-                }
-            Text("\(index + 1)")
-                .font(.caption2.weight(.bold))
-                .monospacedDigit()
-                .foregroundStyle(.white)
+        return VStack(spacing: LiveWallMetrics.spaceXXS) {
+            ZStack {
+                Circle()
+                    .fill(pin.status == .resolved ? Color.green : Color.red)
+                    .frame(width: LiveWallMetrics.pinMarkerSize, height: LiveWallMetrics.pinMarkerSize)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(Color(nsColor: .textBackgroundColor), lineWidth: LiveWallMetrics.pinBorderWidth)
+                    }
+                Text("\(index + 1)")
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+            }
+            if let verify = pin.verifyState {
+                Text(PinVerifyBadge.title(verify))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(verify == .cleared ? Color.green : Color.orange)
+                    .padding(.horizontal, LiveWallMetrics.badgePaddingH)
+                    .padding(.vertical, LiveWallMetrics.badgePaddingV)
+                    .background(.regularMaterial, in: Capsule())
+                    .accessibilityLabel("Before After \(PinVerifyBadge.title(verify))")
+            }
         }
         .position(x: px, y: py)
-        .help(pin.note ?? "Smart Pin \(index + 1)")
+        .help(pinHelp(pin, index: index))
+    }
+
+    private func pinHelp(_ pin: PinRecord, index: Int) -> String {
+        let parts = [pin.note, pin.verifyState.map { "Before / After · \(PinVerifyBadge.title($0))" }].compactMap { $0 }
+        return parts.isEmpty ? "Smart Pin \(index + 1)" : parts.joined(separator: " · ")
     }
 
     private var emptyFramePlaceholder: some View {

@@ -114,6 +114,9 @@ enum WorkbenchMetrics {
     static let pinCropThumbHeight: CGFloat = 72
     static let shaPrefixLength: Int = 12
     static let copyFeedbackTimeoutNs: UInt64 = 2_000_000_000
+    static let digestLineCount: Int = 3
+    static let nativeOSCount: Int = 7
+    static let postureDisclosureCount: Int = 6
 
     // MARK: - Typography Display Sizes
     static let microFontSize: CGFloat = 10

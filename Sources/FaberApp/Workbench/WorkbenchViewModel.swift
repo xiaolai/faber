@@ -190,6 +190,22 @@ enum DiffViewMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     var displayName: String { rawValue }
 }
 
+/// Visible review label for a new finding. Era adoption uses `era-shift` and never the word regression.
+enum ReviewFindingTag: String, Hashable, Sendable {
+    case none
+    case eraShift = "era-shift"
+}
+
+enum PinVerifyBadge {
+    static func title(_ state: PinRecord.Verification) -> String {
+        switch state {
+        case .stillFailing: "Still failing"
+        case .cleared: "Cleared"
+        case .needsALook: "Needs a look"
+        }
+    }
+}
+
 struct WorkbenchLocaleOption: Identifiable, Hashable, Sendable {
     let code: String
     let displayName: String
@@ -260,6 +276,7 @@ struct ReviewScenarioCell: Identifiable, Hashable, Sendable {
     let passed: Bool
     let ssim: Double?
     let observation: InspectObservation?
+    var findingTag: ReviewFindingTag
 
     init(
         id: String,
@@ -274,7 +291,8 @@ struct ReviewScenarioCell: Identifiable, Hashable, Sendable {
         heatmapImagePath: String? = nil,
         passed: Bool,
         ssim: Double? = nil,
-        observation: InspectObservation? = nil
+        observation: InspectObservation? = nil,
+        findingTag: ReviewFindingTag = .none
     ) {
         self.id = id
         self.targetId = targetId
@@ -289,11 +307,12 @@ struct ReviewScenarioCell: Identifiable, Hashable, Sendable {
         self.passed = passed
         self.ssim = ssim
         self.observation = observation
+        self.findingTag = findingTag
     }
 }
 
 struct DiffComparisonState: Equatable, Sendable {
-    let cell: ReviewScenarioCell
+    var cell: ReviewScenarioCell
     var mode: DiffViewMode = .splitWipe
     var splitRatio: Double = WorkbenchMetrics.diffDefaultSplit
     var onionOpacity: Double = WorkbenchMetrics.diffDefaultOnionOpacity
@@ -352,6 +371,11 @@ final class WorkbenchViewModel {
     // MARK: - Review & Diff
     var reviewCells: [ReviewScenarioCell] = []
     var activeDiffState: DiffComparisonState?
+    /// When true, Review keeps the diff overlay inline instead of jumping to Focus.
+    var reviewKeepsDiffInline: Bool = false
+    /// Platforms whose target era was adopted. New findings on these platforms read `era-shift`.
+    var eraShiftPlatformKeys: Set<String> = []
+    var higAtlasNeedsAttention: Bool = false
 
     // MARK: - Confirm-First Smart Pins
     var isPinModeEnabled: Bool = false
@@ -384,6 +408,29 @@ final class WorkbenchViewModel {
         if manifest == nil {
             restoreLastOpenedProjectIfAvailable()
         }
+        refreshEraAttention()
+    }
+
+    /// Phone compare order: iOS, Android, HarmonyOS, then Web phone. Desktop keeps manifest order.
+    func orderedCompareCandidates(for deviceClass: WorkbenchDeviceClass) -> [WorkbenchTargetState] {
+        let matching = targets.filter { $0.deviceClass == deviceClass }
+        guard deviceClass == .phone else { return matching }
+        return matching.sorted { phoneCompareRank($0) < phoneCompareRank($1) }
+    }
+
+    var phoneClassCompareCaption: String {
+        orderedCompareCandidates(for: .phone).map(\.platform.displayTitle).joined(separator: " · ")
+    }
+
+    func disclosesPosture(for target: WorkbenchTargetState) -> Bool {
+        (target.platform == .android || target.platform == .harmony) && target.declaredFoldablePostures.count == WorkbenchMetrics.postureDisclosureCount
+    }
+
+    /// Foldable Android and HarmonyOS disclose all six postures. Desktop is clamped on apply.
+    func postureForBroadcast(to target: WorkbenchTargetState) -> FaberPosture? {
+        guard disclosesPosture(for: target) else { return nil }
+        if selectedPosture == .desktop { return target.posture ?? .phone }
+        return selectedPosture
     }
 
     // MARK: - Computed Projections
@@ -502,7 +549,7 @@ final class WorkbenchViewModel {
 
     func selectDeviceClass(_ deviceClass: WorkbenchDeviceClass) {
         selectedDeviceClass = deviceClass
-        let matching = targets.filter { $0.deviceClass == deviceClass }
+        let matching = orderedCompareCandidates(for: deviceClass)
         if !matching.contains(where: { $0.id == focusedTargetId }), let first = matching.first {
             focusTarget(first.id)
         }
@@ -571,10 +618,19 @@ final class WorkbenchViewModel {
         if activeDiffState != nil {
             activeDiffState = nil
             isLiveFrameHeld = false
+            reviewKeepsDiffInline = false
         }
     }
 
     // MARK: - Review & Diff Actions
+
+    /// Stays on Review and opens Split Wipe, Onion-Skin, Heatmap, and Structural Bounds inline.
+    func previewReviewDiff(_ cellId: String) {
+        guard let cell = reviewCells.first(where: { $0.id == cellId }) else { return }
+        activeDiffState = DiffComparisonState(cell: cell)
+        reviewKeepsDiffInline = true
+        activeLens = .review
+    }
 
     func openReviewCellInDiff(_ cellId: String) {
         guard let cell = reviewCells.first(where: { $0.id == cellId }) else { return }
@@ -583,8 +639,89 @@ final class WorkbenchViewModel {
         selectedScenarioName = cell.scenarioName
         selectedAppearance = cell.appearance
         isLiveFrameHeld = true
+        reviewKeepsDiffInline = false
         activeLens = .focus
         activeDiffState = DiffComparisonState(cell: cell)
+    }
+
+    func toggleReviewHeatmap() {
+        activeDiffState?.showHeatmap.toggle()
+    }
+
+    func toggleReviewStructuralBounds() {
+        activeDiffState?.showStructuralBounds.toggle()
+    }
+
+    func noteEraShift(platformKey: String) {
+        eraShiftPlatformKeys.insert(platformKey)
+        if platformKey == "apple" {
+            eraShiftPlatformKeys.insert("macos")
+            eraShiftPlatformKeys.insert("ios")
+        }
+        retagReviewFindings()
+    }
+
+    func retagReviewFindings() {
+        for index in reviewCells.indices {
+            reviewCells[index].findingTag = findingTag(passed: reviewCells[index].passed, platform: reviewCells[index].platform)
+        }
+        if let cellID = activeDiffState?.cell.id, let cell = reviewCells.first(where: { $0.id == cellID }) {
+            activeDiffState?.cell = cell
+        }
+    }
+
+    func findingTag(passed: Bool, platform: FaberPlatform) -> ReviewFindingTag {
+        guard !passed, eraShiftApplies(to: platform) else { return .none }
+        return .eraShift
+    }
+
+    /// Reads the adoption. Does not write `faber.yaml`.
+    func previewEraAdoption(platformKey: String, field: String, proposed: String) -> FaberEraTargetEditor.Adoption? {
+        guard let yaml = projectYAMLText,
+              let resolved = FaberEraTargetEditor.resolvedKey(yaml: yaml, requested: platformKey),
+              let applied = FaberEraTargetEditor.apply(yaml: yaml, platformKey: resolved, field: field, proposed: proposed) else {
+            return nil
+        }
+        return applied.adoption
+    }
+
+    /// Confirmed write of one era field. Restores the file if the manifest no longer parses.
+    @discardableResult
+    func commitEraAdoption(_ adoption: FaberEraTargetEditor.Adoption) -> Bool {
+        guard let url = faberYAMLURL,
+              let yaml = try? String(contentsOf: url, encoding: .utf8),
+              let applied = FaberEraTargetEditor.apply(
+                yaml: yaml,
+                platformKey: adoption.platformKey,
+                field: adoption.field,
+                proposed: adoption.proposed
+              ),
+              applied.adoption.previous == adoption.previous else {
+            return false
+        }
+        do {
+            try applied.yaml.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            return false
+        }
+        guard (try? FaberManifest.parse(yaml: applied.yaml)) != nil else {
+            try? yaml.write(to: url, atomically: true, encoding: .utf8)
+            return false
+        }
+        if let parsed = try? FaberManifest.parse(yaml: applied.yaml) {
+            manifest = parsed
+        }
+        noteEraShift(platformKey: adoption.platformKey)
+        refreshEraAttention()
+        return true
+    }
+
+    func refreshEraAttention() {
+        let directory = try? GuidelinesRegistry().resolveGuidelinesDirectory()
+        higAtlasNeedsAttention = FaberEraDigest.needsAttention(
+            guidelinesDirectory: directory,
+            projectYAML: projectYAMLText
+        )
     }
 
     // MARK: - Project Loading
@@ -644,17 +781,13 @@ final class WorkbenchViewModel {
             let devClass = WorkbenchDeviceClass.classify(platform: spec.platform, posture: spec.posture)
             var foldablePostures: [FaberPosture] = []
             if spec.platform == .android || spec.platform == .harmony {
-                let candidatePostures: [FaberPosture] = [.phone, .folded, .halfOpen, .unfolded]
-                if let declared = spec.posture, [.folded, .halfOpen, .unfolded].contains(declared) {
-                    foldablePostures = candidatePostures
-                } else {
-                    for step in manifest.flows.values.flatMap({ $0 }) {
-                        if let flowPosture = step.action.posture,
-                           [.folded, .halfOpen, .unfolded].contains(flowPosture),
-                           !foldablePostures.contains(flowPosture) {
-                            foldablePostures.append(flowPosture)
-                        }
-                    }
+                let foldableMarkers: Set<FaberPosture> = [.folded, .halfOpen, .unfolded]
+                let declaredFoldable = spec.posture.map { foldableMarkers.contains($0) } ?? false
+                let flowDeclaresFoldable = manifest.flows.values.flatMap(\.self).contains { step in
+                    step.action.posture.map { foldableMarkers.contains($0) } ?? false
+                }
+                if declaredFoldable || flowDeclaresFoldable {
+                    foldablePostures = Self.sixPostureDisclosure
                 }
             }
             return WorkbenchTargetState(
@@ -692,8 +825,7 @@ final class WorkbenchViewModel {
             focusedTargetId = firstAny.id
         }
         compareTargetIds = Array(
-            targets
-                .filter { $0.deviceClass == selectedDeviceClass }
+            orderedCompareCandidates(for: selectedDeviceClass)
                 .prefix(WorkbenchMetrics.compareMaxInlineColumns)
                 .map(\.id)
         )
@@ -924,7 +1056,7 @@ final class WorkbenchViewModel {
                     contrast: selectedAppearance.contrastParam,
                     textScale: selectedTypeScale.scaleMultiplier,
                     locale: selectedLocale,
-                    posture: shouldDisclosePostureControl ? selectedPosture : nil,
+                    posture: postureForBroadcast(to: targets[idx]),
                     scope: applyScope.wireValue
                 )
                 targets[idx].isApplying = false
@@ -1019,7 +1151,8 @@ final class WorkbenchViewModel {
                     heatmapImagePath: cell.heatmapPath,
                     passed: cell.passed ?? true,
                     ssim: cell.ssim,
-                    observation: nil
+                    observation: nil,
+                    findingTag: findingTag(passed: cell.passed ?? true, platform: target?.platform ?? .web)
                 )
             }
             let passedCount = reviewCells.filter(\.passed).count
@@ -1287,6 +1420,20 @@ final class WorkbenchViewModel {
         pins[idx] = updated
     }
 
+    /// Re-runs pin verification. A connected daemon wins. Otherwise the latest observation decides the inline badge.
+    func reverifyPin(id: String) async {
+        guard pins.contains(where: { $0.pinId == id }) else { return }
+        if daemonConnected, let updated = try? await daemonClient.verifyPin(pinId: id) {
+            replacePin(updated)
+            lastPinFeedback = updated.verifyState.map(PinVerifyBadge.title) ?? "Re-verified"
+            return
+        }
+        let state = localPinVerification(id: id)
+        let after = pins.first(where: { $0.pinId == id })?.afterSha256
+        setPinVerification(id: id, verifyState: state, afterSha: after)
+        lastPinFeedback = PinVerifyBadge.title(state)
+    }
+
     /// Only human confirmation resolves a pin (`status = .resolved`).
     func resolvePin(id: String) {
         guard let idx = pins.firstIndex(where: { $0.pinId == id }) else { return }
@@ -1352,6 +1499,70 @@ final class WorkbenchViewModel {
     }
 
     // MARK: - Private Hit Testing & Helpers
+
+    private static let sixPostureDisclosure: [FaberPosture] = [
+        .phone, .tablet, .folded, .halfOpen, .unfolded, .desktop,
+    ]
+
+    private func phoneCompareRank(_ target: WorkbenchTargetState) -> Int {
+        switch target.platform {
+        case .ios: 0
+        case .android: 1
+        case .harmony: 2
+        case .web: 3
+        default: 4
+        }
+    }
+
+    private func eraShiftApplies(to platform: FaberPlatform) -> Bool {
+        if eraShiftPlatformKeys.contains(platform.rawValue) { return true }
+        if eraShiftPlatformKeys.contains("apple"), platform == .macos || platform == .ios { return true }
+        return false
+    }
+
+    private var faberYAMLURL: URL? {
+        guard let projectURL else { return nil }
+        let yaml = projectURL.appendingPathComponent(FaberManifest.defaultRelativePath)
+        return FileManager.default.fileExists(atPath: yaml.path) ? yaml : nil
+    }
+
+    var projectYAMLForAtlas: String? { projectYAMLText }
+
+    private var projectYAMLText: String? {
+        guard let faberYAMLURL else { return nil }
+        return try? String(contentsOf: faberYAMLURL, encoding: .utf8)
+    }
+
+    private func replacePin(_ record: PinRecord) {
+        if let index = pins.firstIndex(where: { $0.pinId == record.pinId }) {
+            pins[index] = record
+        } else {
+            pins.insert(record, at: 0)
+        }
+    }
+
+    private func localPinVerification(id: String) -> PinRecord.Verification {
+        guard let pin = pins.first(where: { $0.pinId == id }),
+              let target = targetState(id: pin.targetId),
+              let observation = target.latestObservation,
+              let node = pin.node,
+              let nativeID = node.nativeId,
+              !nativeID.isEmpty,
+              !pin.measuredRuleIds.isEmpty else {
+            return .needsALook
+        }
+        let matches = observation.nodes.filter { $0.nativeId == nativeID && $0.role == node.role }
+        guard matches.count == 1, let current = matches.first, let receipt = target.auditReceipt else {
+            return .needsALook
+        }
+        let stillFailing = receipt.findings.contains { finding in
+            finding.ref == current.ref
+                && pin.measuredRuleIds.contains(finding.ruleId)
+                && finding.confidence == .measured
+                && finding.mutedReason == nil
+        }
+        return stillFailing ? .stillFailing : .cleared
+    }
 
     private func hitTestNodes(in obs: InspectObservation, normalizedX: Double, normalizedY: Double) -> [InspectNode] {
         let width = obs.viewport?.width ?? Double(obs.frame.clean.px[0])
