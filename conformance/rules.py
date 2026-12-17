@@ -14,6 +14,9 @@ class RuleSpec:
     severity: str  # "error" | "warning"
     title: str
     description: str
+    canonical_id: Optional[str] = None
+    legacy_alias: Optional[str] = None
+    confidence: str = "measured"
 
 
 @dataclass(frozen=True)
@@ -25,9 +28,14 @@ class Finding:
     path: str = ""
     line: int = 0
     snippet: str = ""
+    confidence: str = "measured"
+    legacy_alias: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        if payload.get("legacy_alias") is None:
+            payload.pop("legacy_alias", None)
+        return payload
 
 
 # All 21 empirical scar rules (full taxonomy SDK/TOK/GEO/OPT/STA/XPL/VIS)
@@ -96,11 +104,12 @@ ALL_RULES: Dict[str, RuleSpec] = {
         "Icon-Button Consistency & Accessibility",
         "Icon-only buttons must carry accessibilityLabel / aria-label / contentDescription / AutomationProperties.Name and consistent sizing.",
     ),
-    # Category 3: Layout, Hairline, Clipping & Window Geometry (GEO-001..003)
+    # Category 3: Layout, Hairline, Clipping & Window Geometry (GEO-001..003 + CLIP/CJK canonicals)
     "GEO-001": RuleSpec(
         "GEO-001", "Geometry", "tier2", "error",
         "Runtime Vertical/Horizontal Alignment & Clipping Audit",
         "Horizontal bar siblings share midY <=1pt, zero clipping/overlap, min inter-card gap >= token.space.sm.",
+        canonical_id="layout.row-alignment",
     ),
     "GEO-002": RuleSpec(
         "GEO-002", "Geometry", "tier2", "error",
@@ -111,6 +120,158 @@ ALL_RULES: Dict[str, RuleSpec] = {
         "GEO-003", "Geometry", "tier2", "error",
         "Aspect-Ratio Optical Square Check",
         "Camera/video/mirror surfaces must keep rendered 1:1 target abs(w/h - 1.0) <= 0.03.",
+    ),
+    "CLIP-001": RuleSpec(
+        "CLIP-001", "Geometry", "tier2", "error",
+        "Viewport, Container, or Scroll Overflow Clipping",
+        "Visible elements must remain inside viewport/parent bounds without unintended scroll overflow.",
+        canonical_id="layout.clip",
+    ),
+    "CJK-001": RuleSpec(
+        "CJK-001", "Typography", "tier2", "error",
+        "Unintended CJK Text Truncation",
+        "CJK labels must not clip or truncate unexpectedly.",
+        canonical_id="layout.cjk-truncation",
+    ),
+    "CJK-002": RuleSpec(
+        "CJK-002", "Typography", "tier2", "error",
+        "CJK Line-Height Breathing Room Floor (1.35x)",
+        "CJK text must maintain at least 1.35x line-height ratio.",
+        canonical_id="layout.cjk-leading",
+    ),
+    "layout.clip": RuleSpec(
+        "layout.clip", "Geometry", "tier2", "error",
+        "Viewport, Container, or Scroll Overflow Clipping",
+        "Visible elements must remain inside viewport/parent bounds without unintended scroll overflow.",
+        canonical_id="layout.clip",
+        legacy_alias="CLIP-001",
+    ),
+    "layout.cjk-truncation": RuleSpec(
+        "layout.cjk-truncation", "Typography", "tier2", "error",
+        "Unintended CJK Text Truncation",
+        "CJK labels must not clip or truncate unexpectedly.",
+        canonical_id="layout.cjk-truncation",
+        legacy_alias="CJK-001",
+    ),
+    "layout.cjk-leading": RuleSpec(
+        "layout.cjk-leading", "Typography", "tier2", "error",
+        "CJK Line-Height Breathing Room Floor (1.35x)",
+        "CJK text must maintain at least 1.35x line-height ratio.",
+        canonical_id="layout.cjk-leading",
+        legacy_alias="CJK-002",
+    ),
+    "layout.row-alignment": RuleSpec(
+        "layout.row-alignment", "Geometry", "tier2", "error",
+        "Horizontal Sibling Row MidY Alignment (<= 1pt)",
+        "Controls sharing a declared horizontal rowGroup must align vertically within 1.0pt.",
+        canonical_id="layout.row-alignment",
+        legacy_alias="GEO-001",
+    ),
+    # Canonical Web & Cross-Platform Executable HIG Rules
+    "web.target.hit-area": RuleSpec(
+        "web.target.hit-area", "Accessibility", "tier2", "error",
+        "Interactive Hit Target Size Floor (24x24 CSS px)",
+        "Interactive enabled Web controls must provide at least 24x24 CSS px hit area.",
+        canonical_id="web.target.hit-area",
+    ),
+    "a11y.name.missing": RuleSpec(
+        "a11y.name.missing", "Accessibility", "tier2", "error",
+        "Accessible Name Missing on Interactive Control or Image",
+        "Visible interactive controls and non-decorative images require a non-empty accessible name.",
+        canonical_id="a11y.name.missing",
+    ),
+    "contrast.wcag-aa.text": RuleSpec(
+        "contrast.wcag-aa.text", "Visual", "tier2", "error",
+        "WCAG 2.2 AA Normal Text Contrast (>= 4.5:1)",
+        "Normal text foreground against resolved background must meet >= 4.5:1 contrast.",
+        canonical_id="contrast.wcag-aa.text",
+    ),
+    "contrast.wcag-aa.ui": RuleSpec(
+        "contrast.wcag-aa.ui", "Visual", "tier2", "error",
+        "WCAG 2.2 AA Large Text & UI Component Contrast (>= 3.0:1)",
+        "Large text and UI components must meet >= 3.0:1 contrast.",
+        canonical_id="contrast.wcag-aa.ui",
+    ),
+    "contrast.apca.text": RuleSpec(
+        "contrast.apca.text", "Visual", "tier2", "error",
+        "APCA Perceptual Body Text Contrast (|Lc| >= 60)",
+        "Normal body text must achieve perceptual lightness contrast |Lc| >= 60.",
+        canonical_id="contrast.apca.text",
+    ),
+    "contrast.apca.ui": RuleSpec(
+        "contrast.apca.ui", "Visual", "tier2", "error",
+        "APCA Perceptual UI & Large Text Contrast (|Lc| >= 45)",
+        "Large text and UI components must achieve perceptual lightness contrast |Lc| >= 45.",
+        canonical_id="contrast.apca.ui",
+    ),
+    "web.a11y.div-click": RuleSpec(
+        "web.a11y.div-click", "Accessibility", "tier1", "error",
+        "Semantic Action Control Over Clickable <div> / <span>",
+        "Interactive click handlers must live on native <button> or <a href>, never clickable <div> or <span>.",
+        canonical_id="web.a11y.div-click",
+        legacy_alias="WEB-CLICKABLE-NONSEMANTIC",
+    ),
+    "web.focus.outline-none": RuleSpec(
+        "web.focus.outline-none", "Accessibility", "tier1", "error",
+        "Visible Focus Indicator Required (No Bare outline: none)",
+        "Never strip focus outlines with outline: none/0 or outline-none without an explicit :focus-visible replacement.",
+        canonical_id="web.focus.outline-none",
+        legacy_alias="WEB-OUTLINE-NONE",
+    ),
+    "web.a11y.img-no-alt": RuleSpec(
+        "web.a11y.img-no-alt", "Accessibility", "tier1", "error",
+        "Image Missing alt Attribute",
+        "Every <img> element must specify an alt attribute.",
+        canonical_id="web.a11y.img-no-alt",
+        legacy_alias="WEB-IMG-NO-ALT",
+    ),
+    "web.a11y.block-paste": RuleSpec(
+        "web.a11y.block-paste", "Accessibility", "tier1", "error",
+        "Never Block Paste in Inputs",
+        "Blocking paste via onPaste preventDefault breaks password managers and accessibility.",
+        canonical_id="web.a11y.block-paste",
+        legacy_alias="WEB-BLOCK-PASTE",
+    ),
+    "web.layout.grid-overflow-375": RuleSpec(
+        "web.layout.grid-overflow-375", "Geometry", "tier1", "error",
+        "Mobile 375px Grid Overflow Guard",
+        "CSS Grid minmax(>200px, 1fr) overflows 375px viewports unless wrapped in min(..., 100%).",
+        canonical_id="web.layout.grid-overflow-375",
+        legacy_alias="WEB-GRID-OVERFLOW-375",
+    ),
+    "web.motion.transition-all": RuleSpec(
+        "web.motion.transition-all", "Motion", "tier1", "warning",
+        "Avoid transition: all (Compositor-Only Transitions)",
+        "Specify explicit compositor properties (transform, opacity) instead of transition: all.",
+        canonical_id="web.motion.transition-all",
+        legacy_alias="WEB-TRANSITION-ALL",
+    ),
+    "web.motion.reduced-motion": RuleSpec(
+        "web.motion.reduced-motion", "Motion", "tier1", "warning",
+        "Respect prefers-reduced-motion: reduce",
+        "Stylesheets defining animations or transitions must declare prefers-reduced-motion: reduce.",
+        canonical_id="web.motion.reduced-motion",
+        legacy_alias="WEB-REDUCED-MOTION",
+    ),
+    "web.layout.raw-vh": RuleSpec(
+        "web.layout.raw-vh", "Geometry", "tier1", "warning",
+        "Prefer Dynamic Viewport Units (dvh) Over vh",
+        "Full-height 100vh layouts clip under mobile browser toolbars; use 100dvh.",
+        canonical_id="web.layout.raw-vh",
+        legacy_alias="WEB-RAW-VH",
+    ),
+    "web.typography.user-select-none": RuleSpec(
+        "web.typography.user-select-none", "Typography", "tier1", "error",
+        "Keep Body and Prose Text Selectable",
+        "Never apply user-select: none to body, main, article, or paragraph elements.",
+        canonical_id="web.typography.user-select-none",
+        legacy_alias="WEB-USER-SELECT-NONE",
+    ),
+    "web.chrome.no-fake-traffic-lights": RuleSpec(
+        "web.chrome.no-fake-traffic-lights", "Platform", "tier1", "error",
+        "No Fake macOS Window Chrome in Web UI",
+        "Web interfaces must honor browser chrome and must not render fake macOS traffic-light dots.",
+        canonical_id="web.chrome.no-fake-traffic-lights",
     ),
     # Category 4: Optical Sizing, Icons, Tray/Menu Bar & Avatars (OPT-001..003)
     "OPT-001": RuleSpec(
@@ -196,6 +357,7 @@ def make_finding(
     line: int = 0,
     snippet: str = "",
     severity: Optional[str] = None,
+    confidence: Optional[str] = None,
 ) -> Finding:
     spec = ALL_RULES[rule_id]
     return Finding(
@@ -206,4 +368,6 @@ def make_finding(
         path=path,
         line=line,
         snippet=snippet.strip()[:160],
+        confidence=confidence or spec.confidence,
+        legacy_alias=spec.legacy_alias,
     )

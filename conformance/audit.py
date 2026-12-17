@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+"""Unified Executable HIG Audit Engine (`conformance/audit.py`).
+
+Unifies static AST/structural checks (`conformance/gate.py` + analyzers),
+live runtime `inspect` / `EvidenceBundle` grading (`conformance/grader.py` + `tier2.py`),
+and optional advisory rubric rows into one deterministic JSON receipt matching
+`Sources/FaberConformance/UnifiedAuditBridge.swift` 1:1.
+
+Exit codes (RFC Section 1.5.1 & 2.4):
+- 0: PASS (or advisory/inferred-only findings)
+- 1: FAIL (one or more measured error/strict findings)
+- 2: Usage / invalid arguments
+- 3: EXIT_INFRA (unsettled frame, missing file, or infra error)
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from conformance.analyzers import (  # type: ignore[import-not-found]
+        analyze_arkts,
+        analyze_css,
+        analyze_csharp,
+        analyze_kotlin,
+        analyze_rust,
+        analyze_swift,
+        analyze_ts_html,
+        analyze_xaml,
+    )
+    from conformance.gate import (  # type: ignore[import-not-found]
+        _check_repo_level_guards,
+        _collect_source_files,
+        _get_git_changed_files,
+        _is_allowlisted,
+        _load_allowlist,
+        _normalize_finding_path,
+    )
+    from conformance.grader import (  # type: ignore[import-not-found]
+        EXIT_FAIL,
+        EXIT_INFRA,
+        EXIT_PASS,
+        EXIT_USAGE,
+        Verdict,
+        grade_bundle,
+        grade_inspect_payload,
+    )
+    from conformance.guidelines import get_rule_metadata_map  # type: ignore[import-not-found]
+    from conformance.rules import ALL_RULES, Finding  # type: ignore[import-not-found]
+else:
+    from .analyzers import (
+        analyze_arkts,
+        analyze_css,
+        analyze_csharp,
+        analyze_kotlin,
+        analyze_rust,
+        analyze_swift,
+        analyze_ts_html,
+        analyze_xaml,
+    )
+    from .gate import (
+        _check_repo_level_guards,
+        _collect_source_files,
+        _get_git_changed_files,
+        _is_allowlisted,
+        _load_allowlist,
+        _normalize_finding_path,
+    )
+    from .grader import (
+        EXIT_FAIL,
+        EXIT_INFRA,
+        EXIT_PASS,
+        EXIT_USAGE,
+        Verdict,
+        grade_bundle,
+        grade_inspect_payload,
+    )
+    from .guidelines import get_rule_metadata_map
+    from .rules import ALL_RULES, Finding
+
+PLATFORM_EXTENSIONS: Dict[str, Set[str]] = {
+    "web": {".html", ".htm", ".css", ".ts", ".tsx", ".jsx"},
+    "macos": {".swift"},
+    "ios": {".swift"},
+    "android": {".kt"},
+    "windows": {".xaml", ".cs"},
+    "linux": {".rs", ".css"},
+    "harmonyos": {".ets"},
+}
+
+EXTENSION_ANALYZERS = {
+    ".swift": analyze_swift,
+    ".css": analyze_css,
+    ".ts": analyze_ts_html,
+    ".tsx": analyze_ts_html,
+    ".jsx": analyze_ts_html,
+    ".html": analyze_ts_html,
+    ".htm": analyze_ts_html,
+    ".kt": analyze_kotlin,
+    ".ets": analyze_arkts,
+    ".xaml": analyze_xaml,
+    ".cs": analyze_csharp,
+    ".rs": analyze_rust,
+}
+
+INLINE_ALLOW_COMMENT_RE = re.compile(
+    r"(?://|#|/\*|<!--)\s*faber-allow:\s*([A-Za-z0-9_.-]+)(?:\s+(.*?))?(?:\*/|-->|$)"
+)
+
+
+def _scan_inline_allows(file_path: Path, root: Path) -> List[Dict[str, Any]]:
+    records: List[Dict[str, Any]] = []
+    try:
+        lines = file_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return records
+    rel = _normalize_finding_path(str(file_path), root)
+    for idx, line in enumerate(lines, start=1):
+        m = INLINE_ALLOW_COMMENT_RE.search(line)
+        if m:
+            records.append(
+                {
+                    "ruleId": m.group(1).strip(),
+                    "reason": (m.group(2) or "explicit faber-allow").strip(),
+                    "source": "static",
+                    "path": rel,
+                    "line": idx,
+                }
+            )
+    return records
+
+
+def _enrich_static_finding(
+    finding: Finding,
+    root: Path,
+    rule_meta: Dict[str, Dict[str, Any]],
+) -> Dict[str, Any]:
+    meta = rule_meta.get(finding.rule_id, {})
+    spec = ALL_RULES.get(finding.rule_id)
+    legacy_alias = finding.legacy_alias or (spec.legacy_alias if spec else None)
+    if not legacy_alias and meta.get("legacy_aliases"):
+        legacy_alias = str(meta["legacy_aliases"][0])
+    return {
+        "ruleId": finding.rule_id,
+        "legacyAlias": legacy_alias,
+        "source": "static",
+        "tier": "static",
+        "severity": str(meta.get("severity") or finding.severity),
+        "confidence": str(meta.get("confidence") or finding.confidence or "measured"),
+        "message": finding.message,
+        "path": _normalize_finding_path(finding.path, root) if finding.path else "",
+        "line": int(finding.line or 0),
+        "snippet": finding.snippet,
+        "elementId": "",
+        "officialCitation": meta.get("official_citation"),
+        "nativeFix": meta.get("native_fix"),
+    }
+
+
+def _enrich_live_finding(
+    raw: Dict[str, Any],
+    rule_meta: Dict[str, Dict[str, Any]],
+) -> Dict[str, Any]:
+    code = str(raw.get("code") or raw.get("ruleId") or "UNKNOWN")
+    meta = rule_meta.get(code, {})
+    spec = ALL_RULES.get(code)
+    legacy_alias = raw.get("legacy_alias") or (spec.legacy_alias if spec else None)
+    if not legacy_alias and meta.get("legacy_aliases"):
+        legacy_alias = str(meta["legacy_aliases"][0])
+    raw_sev = str(raw.get("severity") or "error").lower()
+    severity = "error" if raw_sev in ("fail", "error") else ("warning" if raw_sev in ("warn", "warning", "review_required") else "info")
+    return {
+        "ruleId": code,
+        "legacyAlias": legacy_alias,
+        "source": "live",
+        "tier": "runtime",
+        "severity": severity,
+        "confidence": str(raw.get("confidence") or meta.get("confidence") or "measured"),
+        "message": str(raw.get("message") or ""),
+        "path": "",
+        "line": 0,
+        "snippet": str(raw.get("element_id") or raw.get("cell_id") or ""),
+        "elementId": str(raw.get("element_id") or ""),
+        "officialCitation": meta.get("official_citation"),
+        "nativeFix": meta.get("native_fix"),
+    }
+
+
+def _unified_fingerprint(item: Dict[str, Any]) -> Tuple[str, str, str, str]:
+    return (
+        str(item.get("ruleId") or ""),
+        str(item.get("source") or ""),
+        str(item.get("path") or item.get("elementId") or ""),
+        str(item.get("snippet") or item.get("message") or ""),
+    )
+
+
+def _load_unified_baseline(baseline_path: Path) -> Counter[Tuple[str, str, str, str]]:
+    data = json.loads(baseline_path.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        entries = data.get("findings") or data.get("entries") or []
+    elif isinstance(data, list):
+        entries = data
+    else:
+        raise ValueError(f"Invalid baseline JSON structure in {baseline_path}")
+    counts: Counter[Tuple[str, str, str, str]] = Counter()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        rid = str(entry.get("ruleId") or entry.get("rule_id") or entry.get("code") or "").strip()
+        if not rid:
+            continue
+        fp = (
+            rid,
+            str(entry.get("source") or ("live" if entry.get("element_id") or entry.get("elementId") else "static")),
+            str(entry.get("path") or entry.get("elementId") or entry.get("element_id") or ""),
+            str(entry.get("snippet") or entry.get("message") or ""),
+        )
+        counts[fp] += 1
+    return counts
+
+
+def run_unified_audit(
+    *,
+    target_path: Optional[Path] = None,
+    inspect_payload: Optional[Dict[str, Any]] = None,
+    bundle_dir: Optional[Path] = None,
+    image_path: Optional[Path] = None,
+    platform: str = "web",
+    static: bool = True,
+    live: bool = False,
+    rubric: bool = False,
+    strict: bool = True,
+    include_inferred: bool = False,
+    changed_only: bool = False,
+    git_ref: str = "HEAD",
+    baseline_path: Optional[Path] = None,
+    allowlist_path: Optional[Path] = None,
+    advisory_findings: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Run unified static + live + advisory HIG audit and return a structured receipt."""
+    rule_meta = get_rule_metadata_map(platform)
+    findings: List[Dict[str, Any]] = []
+    suppressed: List[Dict[str, Any]] = []
+    files_scanned = 0
+    elements_inspected = 0
+    contrast_report: Optional[Dict[str, Any]] = None
+    reason: Optional[str] = None
+
+    # 1. Static pass
+    if static and target_path is not None:
+        resolved = target_path.resolve()
+        if not resolved.exists():
+            return {
+                "schemaVersion": "1.0",
+                "verdict": Verdict.INFRA_ERROR.value,
+                "exitCode": EXIT_INFRA,
+                "platform": platform,
+                "strict": strict,
+                "modes": {"static": static, "live": live, "rubric": rubric},
+                "summary": {
+                    "totalFindings": 0,
+                    "measuredCount": 0,
+                    "inferredCount": 0,
+                    "advisoryCount": 0,
+                    "suppressedCount": 0,
+                    "filesScanned": 0,
+                    "elementsInspected": 0,
+                },
+                "contrast": None,
+                "findings": [],
+                "suppressed": [],
+                "baseline": None,
+                "reason": f"TARGET_NOT_FOUND:{resolved}",
+            }
+
+        root = resolved if resolved.is_dir() else resolved.parent
+        allowlist = _load_allowlist(root, allowlist_path)
+        changed_paths: Optional[Set[Path]] = None
+        if changed_only:
+            changed_paths = _get_git_changed_files(root, git_ref=git_ref)
+
+        allowed_exts = PLATFORM_EXTENSIONS.get(platform)
+        raw_static: List[Finding] = []
+        if platform != "web":
+            raw_static.extend(_check_repo_level_guards(resolved, changed_paths=changed_paths))
+
+        files = _collect_source_files(resolved, changed_paths=changed_paths)
+        if allowed_exts is not None:
+            files = [f for f in files if f.suffix.lower() in allowed_exts]
+        files_scanned = len(files)
+
+        for fpath in files:
+            suppressed.extend(_scan_inline_allows(fpath, root))
+            src = fpath.read_text(encoding="utf-8")
+            analyzer = EXTENSION_ANALYZERS[fpath.suffix.lower()]
+            raw_static.extend(analyzer(fpath, src))
+
+        for sf in raw_static:
+            if sf.tier != "tier0" and _is_allowlisted(sf, allowlist):
+                suppressed.append(
+                    {
+                        "ruleId": sf.rule_id,
+                        "reason": "faber.allowlist.json",
+                        "source": "static",
+                        "path": _normalize_finding_path(sf.path, root),
+                        "line": int(sf.line or 0),
+                    }
+                )
+                continue
+            findings.append(_enrich_static_finding(sf, root, rule_meta))
+
+    # 2. Live pass
+    if live:
+        live_report: Optional[Dict[str, Any]] = None
+        if inspect_payload is not None:
+            live_report = grade_inspect_payload(
+                inspect_payload,
+                image_path=image_path,
+                platform_override=platform,
+            )
+            # Optional inline faberAllow entries inside inspect payload
+            raw_allows = inspect_payload.get("faberAllow") or []
+            allow_map: Dict[str, str] = {}
+            for entry in raw_allows:
+                if isinstance(entry, dict) and entry.get("rule"):
+                    allow_map[str(entry["rule"])] = str(entry.get("reason") or "explicit faber-allow")
+        elif bundle_dir is not None:
+            live_report = grade_bundle(bundle_dir)
+            allow_map = {}
+        else:
+            live_report = {
+                "verdict": Verdict.SKIPPED.value,
+                "reason": "NO_LIVE_OBSERVATION",
+                "exitCodeHint": EXIT_INFRA,
+                "contrast": {
+                    "contrastStatus": "UNMEASURED",
+                    "checkedColorPairs": 0,
+                    "minTextRatio": None,
+                    "minUIRatio": None,
+                },
+                "summary": {"elementsInspected": 0},
+                "findings": [],
+            }
+            allow_map = {}
+
+        contrast_report = live_report.get("contrast")
+        elements_inspected = int((live_report.get("summary") or {}).get("elementsInspected") or 0)
+
+        if live_report.get("reason") == "UNSETTLED_FRAME" or live_report.get("verdict") == Verdict.INFRA_ERROR.value:
+            reason = str(live_report.get("reason") or "INFRA_ERROR")
+            return {
+                "schemaVersion": "1.0",
+                "verdict": live_report.get("verdict", Verdict.SKIPPED.value),
+                "exitCode": EXIT_INFRA,
+                "platform": platform,
+                "strict": strict,
+                "modes": {"static": static, "live": live, "rubric": rubric},
+                "summary": {
+                    "totalFindings": len(findings),
+                    "measuredCount": sum(1 for f in findings if f["confidence"] == "measured"),
+                    "inferredCount": 0,
+                    "advisoryCount": 0,
+                    "suppressedCount": len(suppressed),
+                    "filesScanned": files_scanned,
+                    "elementsInspected": elements_inspected,
+                },
+                "contrast": contrast_report,
+                "findings": findings,
+                "suppressed": suppressed,
+                "baseline": None,
+                "reason": reason,
+            }
+
+        for lf in live_report.get("findings", []):
+            enriched = _enrich_live_finding(lf, rule_meta)
+            rid = enriched["ruleId"]
+            alias = enriched.get("legacyAlias")
+            allow_reason = allow_map.get(rid) or (allow_map.get(alias) if alias else None)
+            if allow_reason:
+                suppressed.append(
+                    {
+                        "ruleId": rid,
+                        "reason": allow_reason,
+                        "source": "live",
+                        "path": enriched.get("elementId") or "",
+                        "line": 0,
+                    }
+                )
+                continue
+            findings.append(enriched)
+
+    # 3. Optional advisory rubric findings (never exit 1)
+    if rubric and advisory_findings:
+        for af in advisory_findings:
+            findings.append(
+                {
+                    "ruleId": str(af.get("ruleId") or "advisory.taste"),
+                    "legacyAlias": af.get("legacyAlias"),
+                    "source": "rubric",
+                    "tier": "rubric",
+                    "severity": "info",
+                    "confidence": "advisory",
+                    "message": str(af.get("message") or ""),
+                    "path": str(af.get("path") or ""),
+                    "line": int(af.get("line") or 0),
+                    "snippet": str(af.get("snippet") or ""),
+                    "elementId": str(af.get("elementId") or ""),
+                    "officialCitation": af.get("officialCitation"),
+                    "nativeFix": af.get("nativeFix"),
+                }
+            )
+
+    # 4. Hide `inferred` findings unless --include-inferred
+    if not include_inferred:
+        findings = [f for f in findings if f.get("confidence") != "inferred"]
+
+    # 5. Apply optional --baseline ratchet
+    baseline_meta: Optional[Dict[str, Any]] = None
+    if baseline_path is not None:
+        budget = _load_unified_baseline(baseline_path)
+        ratcheted: List[Dict[str, Any]] = []
+        suppressed_count = 0
+        for item in findings:
+            fp = _unified_fingerprint(item)
+            if budget[fp] > 0:
+                budget[fp] -= 1
+                suppressed_count += 1
+                continue
+            ratcheted.append(item)
+        findings = ratcheted
+        baseline_meta = {
+            "path": str(baseline_path),
+            "suppressedCount": suppressed_count,
+            "newFindingsCount": len(findings),
+            "resolvedCount": sum(budget.values()),
+        }
+
+    measured_count = sum(1 for f in findings if f["confidence"] == "measured")
+    inferred_count = sum(1 for f in findings if f["confidence"] == "inferred")
+    advisory_count = sum(1 for f in findings if f["confidence"] == "advisory")
+
+    blocking = [
+        f
+        for f in findings
+        if f["confidence"] == "measured" and (strict or f["severity"] == "error")
+    ]
+    verdict = Verdict.FAIL if blocking else Verdict.PASS
+    exit_code = EXIT_FAIL if blocking else EXIT_PASS
+
+    return {
+        "schemaVersion": "1.0",
+        "verdict": verdict.value,
+        "exitCode": exit_code,
+        "platform": platform,
+        "strict": strict,
+        "modes": {"static": static, "live": live, "rubric": rubric},
+        "summary": {
+            "totalFindings": len(findings),
+            "measuredCount": measured_count,
+            "inferredCount": inferred_count,
+            "advisoryCount": advisory_count,
+            "suppressedCount": len(suppressed),
+            "filesScanned": files_scanned,
+            "elementsInspected": elements_inspected,
+        },
+        "contrast": contrast_report,
+        "findings": findings,
+        "suppressed": suppressed,
+        "baseline": baseline_meta,
+        "reason": reason,
+    }
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="faber-audit",
+        description="Faber Unified Executable HIG Audit (static + live + rubric).",
+    )
+    parser.add_argument("--target", type=Path, default=None, help="Source directory or file for static audit")
+    parser.add_argument(
+        "--geometry-json",
+        "--inspect-json",
+        dest="geometry_json",
+        type=Path,
+        default=None,
+        help="Live `faber inspect` or geometry JSON file",
+    )
+    parser.add_argument("--bundle", type=Path, default=None, help="EvidenceBundle directory for live audit")
+    parser.add_argument("--image", type=Path, default=None, help="Captured frame PNG for --geometry-json")
+    parser.add_argument("--platform", type=str, default="web", help="Target platform (default: web)")
+    parser.add_argument("--static", action="store_true", help="Enable static AST/structural checks")
+    parser.add_argument("--live", action="store_true", help="Enable live geometry/contrast/tier2 checks")
+    parser.add_argument("--rubric", action="store_true", help="Enable Tier 3 advisory rubric checks (exit 0)")
+    parser.add_argument("--strict", action="store_true", help="Treat measured warnings as failures")
+    parser.add_argument("--include-inferred", action="store_true", help="Include inferred findings (exit 0)")
+    parser.add_argument("--changed-only", action="store_true", help="Scan only git-changed files")
+    parser.add_argument("--git-ref", type=str, default="HEAD", help="Git ref for --changed-only")
+    parser.add_argument("--baseline", type=Path, default=None, help="Baseline ratchet JSON file")
+    parser.add_argument("--allowlist", type=Path, default=None, help="Optional faber.allowlist.json")
+    parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    args = parser.parse_args(argv)
+
+    run_static = args.static or (not args.static and not args.live and args.target is not None)
+    run_live = args.live or (not args.static and not args.live and (args.geometry_json is not None or args.bundle is not None))
+
+    if not run_static and not run_live and not args.rubric:
+        parser.error("Provide --target and/or --geometry-json / --bundle")
+        return EXIT_USAGE
+
+    inspect_payload: Optional[Dict[str, Any]] = None
+    if args.geometry_json is not None:
+        if not args.geometry_json.is_file():
+            err = {
+                "schemaVersion": "1.0",
+                "verdict": Verdict.INFRA_ERROR.value,
+                "exitCode": EXIT_INFRA,
+                "platform": args.platform,
+                "strict": args.strict,
+                "modes": {"static": run_static, "live": run_live, "rubric": args.rubric},
+                "summary": {
+                    "totalFindings": 0,
+                    "measuredCount": 0,
+                    "inferredCount": 0,
+                    "advisoryCount": 0,
+                    "suppressedCount": 0,
+                    "filesScanned": 0,
+                    "elementsInspected": 0,
+                },
+                "contrast": None,
+                "findings": [],
+                "suppressed": [],
+                "baseline": None,
+                "reason": f"GEOMETRY_JSON_MISSING:{args.geometry_json}",
+            }
+            if args.json:
+                print(json.dumps(err, indent=2))
+            else:
+                print(f"Faber Audit: INFRA_ERROR (missing {args.geometry_json})", file=sys.stderr)
+            return EXIT_INFRA
+        inspect_payload = json.loads(args.geometry_json.read_text(encoding="utf-8"))
+
+    receipt = run_unified_audit(
+        target_path=args.target,
+        inspect_payload=inspect_payload,
+        bundle_dir=args.bundle,
+        image_path=args.image,
+        platform=args.platform,
+        static=run_static,
+        live=run_live,
+        rubric=args.rubric,
+        strict=args.strict,
+        include_inferred=args.include_inferred,
+        changed_only=args.changed_only,
+        git_ref=args.git_ref,
+        baseline_path=args.baseline,
+        allowlist_path=args.allowlist,
+    )
+
+    if args.json:
+        print(json.dumps(receipt, indent=2))
+    else:
+        print(
+            f"[{receipt['verdict']}] platform={receipt['platform']} "
+            f"findings={receipt['summary']['totalFindings']} "
+            f"suppressed={receipt['summary']['suppressedCount']}"
+        )
+        for f in receipt["findings"]:
+            loc = f"{f['path']}:{f['line']}" if f.get("line") else (f.get("elementId") or f.get("path") or "-")
+            print(f"  {f['ruleId']} ({f['confidence']}/{f['severity']}) {loc}: {f['message']}")
+
+    return int(receipt["exitCode"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,255 @@
+schema_version: "1.0"
+platform: web
+rules:
+  - id: web.target.hit-area
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "Interactive Hit Target Size Floor (24x24 CSS px)"
+    description: "Interactive enabled Web controls must provide a hit target of at least 24x24 CSS pixels."
+    applies_when: "Visible enabled interactive control (button, link, tab, checkbox, radio, switch, menuitem, input) on web"
+    skip_when: "Control is disabled, hidden, or an inline text link inside prose"
+    official_citation: wcag22-sc-2-5-8
+    native_fix: "Increase control min-width and min-height (or hit-target padding) to at least 24px CSS px."
+    legacy_aliases: []
+
+  - id: a11y.name.missing
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "Accessible Name Missing on Interactive Control or Image"
+    description: "Every visible interactive control and non-decorative image must expose a non-empty accessible name."
+    applies_when: "Visible enabled interactive element or img node in live inspect tree"
+    skip_when: "Element is hidden, aria-hidden='true', or decorative img with empty alt"
+    official_citation: wcag22-sc-4-1-2
+    native_fix: "Add descriptive text content, aria-label, aria-labelledby, or alt text."
+    legacy_aliases: []
+
+  - id: layout.clip
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "Viewport, Container, or Scroll Overflow Clipping"
+    description: "Elements must remain within viewport and parent bounds without unintended scrollWidth overflow."
+    applies_when: "Visible node with valid bounds or scrollWidth/clientWidth metrics"
+    skip_when: "Element is intentionally scrollable (overflow: auto/scroll) or collapsed child of an already-clipped parent"
+    official_citation: wcag22-sc-1-4-10
+    native_fix: "Use flex/grid wrapping, min-width: 0 on flex children, or min(..., 100%) in grid tracks."
+    legacy_aliases:
+      - CLIP-001
+
+  - id: layout.cjk-truncation
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "Unintended CJK Text Truncation"
+    description: "Chinese, Japanese, and Korean text labels must not clip or truncate unexpectedly."
+    applies_when: "Visible node containing CJK characters with truncation or overflow signals"
+    skip_when: "Node contains no CJK characters"
+    official_citation: w3c-cjk-typography
+    native_fix: "Allow text wrapping or widen container rather than truncating CJK labels with ellipsis."
+    legacy_aliases:
+      - CJK-001
+
+  - id: layout.cjk-leading
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "CJK Line-Height Breathing Room Floor (1.35x)"
+    description: "CJK text requires a line-height to font-size ratio of at least 1.35x."
+    applies_when: "Visible node containing CJK characters with measured fontSizePt and lineHeightPt"
+    skip_when: "Node contains no CJK characters or lineHeightPt is unavailable"
+    official_citation: w3c-cjk-typography
+    native_fix: "Set CSS line-height to >= 1.35 (for example 1.5) on CJK typography."
+    legacy_aliases:
+      - CJK-002
+
+  - id: layout.row-alignment
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "Horizontal Sibling Row MidY Alignment (<= 1pt)"
+    description: "Controls sharing a declared horizontal rowGroup must align vertically within 1.0pt."
+    applies_when: "Two or more visible nodes share an explicit rowGroup identifier"
+    skip_when: "Fewer than 2 visible nodes share the rowGroup"
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Use align-items: center and symmetric vertical padding on horizontal toolbar/row siblings."
+    legacy_aliases:
+      - GEO-001
+
+  - id: contrast.wcag-aa.text
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "WCAG 2.2 AA Normal Text Contrast (>= 4.5:1)"
+    description: "Normal text foreground against resolved background must meet at least 4.5:1 contrast."
+    applies_when: "Visible non-large text node with resolved opaque foreground and background colors"
+    skip_when: "Background is high-variance photo/texture (contrast.unverifiable) or no color pairs were measured"
+    official_citation: wcag22-sc-1-4-3
+    native_fix: "Darken text or lighten surface token in :root and [data-theme='dark'] until ratio >= 4.5:1."
+    legacy_aliases: []
+
+  - id: contrast.wcag-aa.ui
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "WCAG 2.2 AA Large Text & UI Component Contrast (>= 3.0:1)"
+    description: "Large text and active UI controls/borders require at least 3.0:1 contrast."
+    applies_when: "Visible large text or UI component node with resolved foreground and background colors"
+    skip_when: "Background variance is too high or no color pairs were measured"
+    official_citation: wcag22-sc-1-4-11
+    native_fix: "Adjust component foreground/border token contrast to >= 3.0:1 in both Light and Dark themes."
+    legacy_aliases: []
+
+  - id: contrast.apca.text
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "APCA Perceptual Body Text Contrast (|Lc| >= 60)"
+    description: "Normal body text must achieve perceptual lightness contrast |Lc| >= 60."
+    applies_when: "Visible non-large text node with resolved foreground and background colors"
+    skip_when: "Background is high-variance photo/texture or unmeasured"
+    official_citation: apca-w3
+    native_fix: "Increase luminance separation between foreground text token and background surface token."
+    legacy_aliases: []
+
+  - id: contrast.apca.ui
+    tier: runtime
+    severity: error
+    confidence: measured
+    title: "APCA Perceptual UI & Large Text Contrast (|Lc| >= 45)"
+    description: "Large text and UI components must achieve perceptual lightness contrast |Lc| >= 45."
+    applies_when: "Visible large text or UI component node with resolved foreground and background colors"
+    skip_when: "Background is high-variance photo/texture or unmeasured"
+    official_citation: apca-w3
+    native_fix: "Increase luminance separation on control fill/icon tokens."
+    legacy_aliases: []
+
+  - id: web.a11y.div-click
+    tier: static
+    severity: error
+    confidence: measured
+    title: "Semantic Action Control Over Clickable <div> / <span>"
+    description: "Interactive click handlers must live on native <button> or <a href>, never clickable <div> or <span>."
+    applies_when: "HTML, JSX, or TSX element <div> or <span> declares onClick, onclick, @click, or on:click"
+    skip_when: "Explicitly annotated with faber-allow: web.a11y.div-click <reason>"
+    official_citation: wcag22-sc-2-1-1
+    native_fix: "Replace <div onClick=...> with <button type='button' onClick=...> or <a href=...>."
+    legacy_aliases:
+      - WEB-CLICKABLE-NONSEMANTIC
+
+  - id: web.focus.outline-none
+    tier: static
+    severity: error
+    confidence: measured
+    title: "Visible Focus Indicator Required (No Bare outline: none)"
+    description: "Never strip focus outlines with outline: none/0 or outline-none without an explicit :focus-visible replacement."
+    applies_when: "CSS, HTML <style>, or TSX sets outline: none/0 or class outline-none without compensating :focus-visible"
+    skip_when: "Paired with explicit :focus-visible indicator or faber-allow: web.focus.outline-none <reason>"
+    official_citation: wcag22-sc-2-4-7
+    native_fix: "Keep :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } whenever resetting base outline."
+    legacy_aliases:
+      - WEB-OUTLINE-NONE
+
+  - id: web.a11y.img-no-alt
+    tier: static
+    severity: error
+    confidence: measured
+    title: "Image Missing alt Attribute"
+    description: "Every <img> element must specify an alt attribute (descriptive text or alt='' if decorative)."
+    applies_when: "HTML or JSX/TSX <img> tag lacks alt attribute"
+    skip_when: "Image tag uses spread props {...props} or faber-allow: web.a11y.img-no-alt <reason>"
+    official_citation: wcag22-sc-1-1-1
+    native_fix: "Add alt='...' describing the image or alt='' for purely decorative images."
+    legacy_aliases:
+      - WEB-IMG-NO-ALT
+
+  - id: web.a11y.block-paste
+    tier: static
+    severity: error
+    confidence: measured
+    title: "Never Block Paste in Inputs"
+    description: "Blocking paste via onPaste preventDefault breaks password managers and accessibility."
+    applies_when: "onPaste handler calls preventDefault()"
+    skip_when: "Explicit faber-allow: web.a11y.block-paste <reason>"
+    official_citation: wcag22-sc-3-3-8
+    native_fix: "Remove onPaste preventDefault() and normalize pasted values instead."
+    legacy_aliases:
+      - WEB-BLOCK-PASTE
+
+  - id: web.layout.grid-overflow-375
+    tier: static
+    severity: error
+    confidence: measured
+    title: "Mobile 375px Grid Overflow Guard"
+    description: "CSS Grid minmax(Npx, 1fr) with N > 200 overflows 375px viewports unless wrapped in min(Npx, 100%)."
+    applies_when: "CSS grid-template-columns uses bare minmax(>200px, 1fr)"
+    skip_when: "Uses minmax(min(Npx, 100%), 1fr) or explicit media query override"
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Write minmax(min(280px, 100%), 1fr) so tracks shrink cleanly on 375px mobile viewports."
+    legacy_aliases:
+      - WEB-GRID-OVERFLOW-375
+
+  - id: web.motion.transition-all
+    tier: static
+    severity: warning
+    confidence: measured
+    title: "Avoid transition: all (Compositor-Only Transitions)"
+    description: "Specify explicit compositor properties (transform, opacity) instead of transition: all."
+    applies_when: "CSS declares transition: all or utility class transition-all"
+    skip_when: "Explicit faber-allow: web.motion.transition-all <reason>"
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Replace transition: all with transition: transform 150ms ease-out, opacity 150ms ease-out."
+    legacy_aliases:
+      - WEB-TRANSITION-ALL
+
+  - id: web.motion.reduced-motion
+    tier: static
+    severity: warning
+    confidence: measured
+    title: "Respect prefers-reduced-motion: reduce"
+    description: "Stylesheets defining animations or transitions must declare a prefers-reduced-motion: reduce override."
+    applies_when: "Stylesheet contains @keyframes or animation/transition rules without prefers-reduced-motion"
+    skip_when: "Stylesheet defines no transitions or animations"
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Add @media (prefers-reduced-motion: reduce) { * { animation: none; transition: none; } }."
+    legacy_aliases:
+      - WEB-REDUCED-MOTION
+
+  - id: web.layout.raw-vh
+    tier: static
+    severity: warning
+    confidence: measured
+    title: "Prefer Dynamic Viewport Units (dvh) Over vh"
+    description: "Full-height 100vh layouts clip under mobile browser toolbars; use 100dvh."
+    applies_when: "CSS uses raw 100vh"
+    skip_when: "Uses dvh fallback or faber-allow: web.layout.raw-vh <reason>"
+    official_citation: mdn-css-grid-viewport
+    native_fix: "Replace 100vh with 100dvh (or min-height: 100dvh)."
+    legacy_aliases:
+      - WEB-RAW-VH
+
+  - id: web.typography.user-select-none
+    tier: static
+    severity: error
+    confidence: measured
+    title: "Keep Body and Prose Text Selectable"
+    description: "Never apply user-select: none to body, main, article, or paragraph elements."
+    applies_when: "CSS rule targeting body, main, article, or p sets user-select: none"
+    skip_when: "Applied strictly to non-prose drag handles or canvas controls"
+    official_citation: mdn-html-semantics
+    native_fix: "Remove user-select: none from prose/container rules."
+    legacy_aliases:
+      - WEB-USER-SELECT-NONE
+
+  - id: web.chrome.no-fake-traffic-lights
+    tier: static
+    severity: error
+    confidence: measured
+    title: "No Fake macOS Window Chrome in Web UI"
+    description: "Web interfaces must honor browser chrome and must not render fake macOS traffic-light dots."
+    applies_when: "Web source renders fake traffic-light dot palette (#ff5f56, #ffbd2e, #27c93f) or traffic-light chrome"
+    skip_when: "Explicit faber-allow: web.chrome.no-fake-traffic-lights <reason>"
+    official_citation: mdn-html-semantics
+    native_fix: "Use standard semantic Web <header> / <nav> chrome instead of simulated desktop window controls."
+    legacy_aliases: []

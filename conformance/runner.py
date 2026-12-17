@@ -713,7 +713,15 @@ class AuditRunner:
                     "bundleId": manifest.get("bundleId", f"com.faber.{target}.app"),
                     "windowTitle": manifest.get("windowTitle", "Faber Studio"),
                     "states": manifest.get("states", {}),
-                    "contrast": grader_report.get("contrast", {"minTextRatio": 21.0, "minUIRatio": 21.0}),
+                    "contrast": grader_report.get(
+                        "contrast",
+                        {
+                            "contrastStatus": "UNMEASURED",
+                            "checkedColorPairs": 0,
+                            "minTextRatio": None,
+                            "minUIRatio": None,
+                        },
+                    ),
                     "minFrameEntropy": grader_report.get("minFrameEntropy"),
                     "verdict": verdict.value,
                 }

@@ -141,8 +141,9 @@ def test_grader_layer1_clipping_and_overflow_fail() -> None:
         ),
     ]
     findings = grade_layer1_geometry(nodes, vp)
-    geo2 = [f for f in findings if f.code == "GEO-002"]
-    assert len(geo2) == 3
+    clips = [f for f in findings if f.code == "layout.clip"]
+    assert len(clips) == 3
+    assert all(f.legacy_alias == "CLIP-001" for f in clips)
 
 
 def test_grader_layer1_cjk_truncation_and_line_height() -> None:
@@ -165,8 +166,10 @@ def test_grader_layer1_cjk_truncation_and_line_height() -> None:
         ),
     ]
     findings = grade_layer1_geometry(bad_cjk, vp)
-    geo3 = [f for f in findings if f.code == "GEO-003"]
-    assert len(geo3) == 2
+    cjk = [f for f in findings if f.code in ("layout.cjk-truncation", "layout.cjk-leading")]
+    assert len(cjk) == 2
+    assert {f.code for f in cjk} == {"layout.cjk-truncation", "layout.cjk-leading"}
+    assert {f.legacy_alias for f in cjk} == {"CJK-001", "CJK-002"}
 
 
 # ---------------------------------------------------------------------------
@@ -196,8 +199,9 @@ def test_grader_layer2_wcag_and_apca_pass_and_fail(tmp_path: Path) -> None:
     ]
     findings, metrics = grade_layer2_contrast_and_entropy(bad_nodes, rich_img)
     assert len(findings) >= 2
-    assert all(f.code == "VIS-002" for f in findings)
+    assert {f.code for f in findings} == {"contrast.wcag-aa.text", "contrast.apca.text"}
     assert metrics["minTextRatio"] < 4.5
+    assert metrics["contrastStatus"] == "FAIL"
     assert metrics["entropy"] > 1.0
 
 

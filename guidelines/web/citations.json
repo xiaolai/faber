@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "1.0",
+  "platform": "web",
+  "citations": {
+    "wcag22-sc-1-4-3": {
+      "id": "wcag22-sc-1-4-3",
+      "title": "WCAG 2.2 SC 1.4.3 Contrast (Minimum)",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#contrast-minimum",
+      "summary": "Normal text requires >= 4.5:1 contrast ratio; large text (>= 18pt or 14pt bold) requires >= 3.0:1."
+    },
+    "wcag22-sc-1-4-11": {
+      "id": "wcag22-sc-1-4-11",
+      "title": "WCAG 2.2 SC 1.4.11 Non-text Contrast",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#non-text-contrast",
+      "summary": "User interface components and graphical objects require >= 3.0:1 contrast against adjacent colors."
+    },
+    "wcag22-sc-2-5-8": {
+      "id": "wcag22-sc-2-5-8",
+      "title": "WCAG 2.2 SC 2.5.8 Target Size (Minimum)",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#target-size-minimum",
+      "summary": "Pointer input targets must be at least 24x24 CSS pixels unless an inline prose or user-agent exception applies."
+    },
+    "wcag22-sc-4-1-2": {
+      "id": "wcag22-sc-4-1-2",
+      "title": "WCAG 2.2 SC 4.1.2 Name, Role, Value",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#name-role-value",
+      "summary": "Every interactive UI component must expose a programmatically determinable accessible name and role."
+    },
+    "wcag22-sc-2-4-7": {
+      "id": "wcag22-sc-2-4-7",
+      "title": "WCAG 2.2 SC 2.4.7 Focus Visible",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#focus-visible",
+      "summary": "Keyboard-operable interfaces must provide a visible focus indicator when focus moves to any control."
+    },
+    "wcag22-sc-1-4-10": {
+      "id": "wcag22-sc-1-4-10",
+      "title": "WCAG 2.2 SC 1.4.10 Reflow",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#reflow",
+      "summary": "Content must reflow without clipping or unintended two-dimensional horizontal overflow."
+    },
+    "wcag22-sc-2-1-1": {
+      "id": "wcag22-sc-2-1-1",
+      "title": "WCAG 2.2 SC 2.1.1 Keyboard",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#keyboard",
+      "summary": "All interactive actions must use native keyboard-accessible HTML elements (<button>, <a href>) rather than clickable <div>/<span>."
+    },
+    "wcag22-sc-1-1-1": {
+      "id": "wcag22-sc-1-1-1",
+      "title": "WCAG 2.2 SC 1.1.1 Non-text Content",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#non-text-content",
+      "summary": "Images must carry an alt attribute (descriptive text or empty alt=\"\" for decorative images)."
+    },
+    "wcag22-sc-3-3-8": {
+      "id": "wcag22-sc-3-3-8",
+      "title": "WCAG 2.2 SC 3.3.8 Accessible Authentication",
+      "source": "W3C WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/#accessible-authentication-minimum",
+      "summary": "Never block copy-paste on authentication, password, or OTP inputs."
+    },
+    "apca-w3": {
+      "id": "apca-w3",
+      "title": "APCA W3 Perceptual Lightness Contrast",
+      "source": "W3C Silver / APCA",
+      "url": "https://git.apcacontrast.com/",
+      "summary": "Body text requires |Lc| >= 60; large text and UI components require |Lc| >= 45."
+    },
+    "w3c-cjk-typography": {
+      "id": "w3c-cjk-typography",
+      "title": "Requirements for Chinese Text Layout (CLREQ)",
+      "source": "W3C Internationalization",
+      "url": "https://www.w3.org/TR/clreq/",
+      "summary": "CJK text must avoid unintended truncation and maintain sufficient line-height (>= 1.35x) to prevent glyph crowding."
+    },
+    "mdn-html-semantics": {
+      "id": "mdn-html-semantics",
+      "title": "MDN Semantic HTML & Platform Fidelity",
+      "source": "MDN Web Docs",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Element",
+      "summary": "Honor Web platform semantics (<header>, <nav>, <main>, <button>, <dialog>) and avoid foreign desktop window chrome."
+    },
+    "mdn-css-grid-viewport": {
+      "id": "mdn-css-grid-viewport",
+      "title": "MDN CSS Grid, Dynamic Viewport & Motion Preferences",
+      "source": "MDN Web Docs",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/CSS",
+      "summary": "Guard responsive grids with min(..., 100%), prefer 100dvh over 100vh, animate only compositor properties, and honor prefers-reduced-motion."
+    }
+  }
+}

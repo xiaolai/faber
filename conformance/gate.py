@@ -108,8 +108,17 @@ def _load_allowlist(root: Path, allowlist_path: Optional[Path] = None) -> List[D
 
 
 def _is_allowlisted(finding: Finding, allowlist: Sequence[Dict[str, str]]) -> bool:
+    candidates = {finding.rule_id}
+    if finding.legacy_alias:
+        candidates.add(finding.legacy_alias)
+    spec = ALL_RULES.get(finding.rule_id)
+    if spec:
+        if spec.legacy_alias:
+            candidates.add(spec.legacy_alias)
+        if spec.canonical_id:
+            candidates.add(spec.canonical_id)
     for entry in allowlist:
-        if entry.get("rule") != finding.rule_id:
+        if entry.get("rule") not in candidates:
             continue
         pat = entry.get("path", "")
         if not pat or pat in finding.path:
@@ -418,7 +427,11 @@ def run_gate(
 
     # --- Tier 2: Visual / A11y / Runtime Evidence Hook ---
     if target.is_dir():
-        tier2_status, tier2_findings, tier2_meta = evaluate_tier2(root, require_tier2=require_tier2)
+        tier2_status, tier2_findings, tier2_meta = evaluate_tier2(
+            root,
+            require_tier2=require_tier2,
+            baseline_path=baseline_path,
+        )
     else:
         tier2_status, tier2_findings, tier2_meta = "SKIPPED", [], {"evidence_found": False}
 

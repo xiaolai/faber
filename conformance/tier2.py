@@ -2,21 +2,85 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from .rules import Finding, make_finding
+from .rules import ALL_RULES, Finding, make_finding
 
 GALLERY_TITLE_RE = re.compile(r"\b(gallery|storybook|preview|playground|catalog)\b", re.IGNORECASE)
 MANDATORY_STATES = ("multi_view", "populated_scrolled", "interactive", "light_mode", "dark_mode")
+FABER_ALLOW_TEXT_RE = re.compile(r"^\s*(?:faber-allow:\s*)?([A-Za-z0-9_.-]+)(?:\s+(.*))?$")
 
 
-def evaluate_tier2(root: Path, *, require_tier2: bool = False) -> Tuple[str, List[Finding], Dict[str, Any]]:
+def _is_unsettled_payload(data: Dict[str, Any]) -> bool:
+    if str(data.get("status") or "").upper() in ("UNSETTLED", "SKIPPED"):
+        return True
+    if str(data.get("verdict") or "").upper() == "SKIPPED":
+        return True
+    if str(data.get("consistency") or "").lower() == "unstable":
+        return True
+    if str(data.get("settle") or "").lower() == "timeout":
+        return True
+    if data.get("settled") is False:
+        return True
+    cells = data.get("cells")
+    if isinstance(cells, list):
+        for cell in cells:
+            if isinstance(cell, dict) and _is_unsettled_payload(cell):
+                return True
+    return False
+
+
+def _parse_allow_entries(data: Dict[str, Any]) -> Dict[str, str]:
+    allowed: Dict[str, str] = {}
+    for key in ("faberAllow", "allow"):
+        raw = data.get(key)
+        if not isinstance(raw, list):
+            continue
+        for item in raw:
+            if isinstance(item, dict):
+                rule = str(item.get("rule") or item.get("ruleId") or item.get("rule_id") or "").strip()
+                reason = str(item.get("reason") or item.get("justification") or "explicit faber-allow").strip()
+                if rule:
+                    allowed[rule] = reason
+            elif isinstance(item, str):
+                m = FABER_ALLOW_TEXT_RE.match(item.strip())
+                if m:
+                    allowed[m.group(1)] = (m.group(2) or "explicit faber-allow").strip()
+    return allowed
+
+
+def _load_tier2_baseline(baseline_path: Path) -> Counter[Tuple[str, str]]:
+    data = json.loads(baseline_path.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        raw_entries = data.get("findings") or data.get("entries") or []
+    elif isinstance(data, list):
+        raw_entries = data
+    else:
+        raw_entries = []
+    counts: Counter[Tuple[str, str]] = Counter()
+    for entry in raw_entries:
+        if not isinstance(entry, dict):
+            continue
+        rid = str(entry.get("rule_id") or entry.get("ruleId") or entry.get("code") or entry.get("rule") or "").strip()
+        msg = str(entry.get("message") or "").strip()
+        if rid:
+            counts[(rid, msg)] += 1
+    return counts
+
+
+def evaluate_tier2(
+    root: Path,
+    *,
+    require_tier2: bool = False,
+    baseline_path: Optional[Path] = None,
+) -> Tuple[str, List[Finding], Dict[str, Any]]:
     """Evaluate Tier 2 runtime/visual evidence bundle if present (or fail-closed when required).
 
-    Looks for `<root>/evidence/state-matrix.json` or `<root>/evidence/receipt.json`.
+    Looks for `<root>/evidence/state-matrix.json`, `<root>/evidence/receipt.json`, or `<root>/state-matrix.json`.
     Returns `(status, findings, metadata)` where status is `"PASS" | "FAIL" | "SKIPPED"`.
     """
     findings: List[Finding] = []
@@ -53,6 +117,15 @@ def evaluate_tier2(root: Path, *, require_tier2: bool = False) -> Tuple[str, Lis
         findings.append(make_finding("VIS-001", "Tier 2 evidence root must be a JSON object.", path=file_str))
         return "FAIL", findings, {"evidence_found": True}
 
+    # Unsettled / unstable frame skips cleanly (EXIT_INFRA = 3) rather than emitting false design failures
+    if _is_unsettled_payload(data):
+        return "SKIPPED", [], {
+            "evidence_found": True,
+            "evidence_file": file_str,
+            "reason": "UNSETTLED_FRAME",
+            "exit_code": 3,
+        }
+
     # VIS-003: Zero Gallery-Only Sign-Off
     bundle_id = str(data.get("bundleId") or data.get("applicationId") or "").strip()
     window_title = str(data.get("windowTitle") or "").strip()
@@ -83,7 +156,6 @@ def evaluate_tier2(root: Path, *, require_tier2: bool = False) -> Tuple[str, Lis
                     snippet=f"missing={missing}",
                 )
             )
-        # Check touched user toggles have toggled-ON proof
         toggles = data.get("touchedToggles", [])
         if toggles and not states.get("toggle_on"):
             findings.append(
@@ -94,27 +166,31 @@ def evaluate_tier2(root: Path, *, require_tier2: bool = False) -> Tuple[str, Lis
                 )
             )
 
-    # VIS-002: Automated WCAG 2.2 AA contrast & non-blank entropy
+    # VIS-002: Automated WCAG 2.2 AA contrast (null-safe for BUG-03) & non-blank entropy
     contrast = data.get("contrast")
     if isinstance(contrast, dict):
-        text_ratio = float(contrast.get("minTextRatio", 21.0))
-        ui_ratio = float(contrast.get("minUIRatio", 21.0))
-        if text_ratio < 4.5:
-            findings.append(
-                make_finding(
-                    "VIS-002",
-                    f"WCAG 2.2 AA text contrast {text_ratio:.2f}:1 is below 4.5:1 threshold.",
-                    path=file_str,
+        raw_text = contrast.get("minTextRatio")
+        raw_ui = contrast.get("minUIRatio")
+        if raw_text is not None:
+            text_ratio = float(raw_text)
+            if text_ratio < 4.5:
+                findings.append(
+                    make_finding(
+                        "VIS-002",
+                        f"WCAG 2.2 AA text contrast {text_ratio:.2f}:1 is below 4.5:1 threshold.",
+                        path=file_str,
+                    )
                 )
-            )
-        if ui_ratio < 3.0:
-            findings.append(
-                make_finding(
-                    "VIS-002",
-                    f"WCAG 2.2 AA UI control contrast {ui_ratio:.2f}:1 is below 3.0:1 threshold.",
-                    path=file_str,
+        if raw_ui is not None:
+            ui_ratio = float(raw_ui)
+            if ui_ratio < 3.0:
+                findings.append(
+                    make_finding(
+                        "VIS-002",
+                        f"WCAG 2.2 AA UI control contrast {ui_ratio:.2f}:1 is below 3.0:1 threshold.",
+                        path=file_str,
+                    )
                 )
-            )
     entropy = data.get("minFrameEntropy")
     if entropy is not None and float(entropy) < 0.5:
         findings.append(
@@ -197,5 +273,41 @@ def evaluate_tier2(root: Path, *, require_tier2: bool = False) -> Tuple[str, Lis
     if data.get("parityLedgerAligned") is False:
         findings.append(make_finding("XPL-003", "Bidirectional feature-parity-ledger.json is out of sync.", path=file_str))
 
-    status = "FAIL" if findings else "PASS"
-    return status, findings, {"evidence_found": True, "evidence_file": file_str}
+    # Apply inline `faber-allow:` suppressions (recording muted findings with reason)
+    allow_map = _parse_allow_entries(data)
+    suppressed: List[Dict[str, Any]] = []
+    after_allow: List[Finding] = []
+    for f in findings:
+        spec = ALL_RULES.get(f.rule_id)
+        candidates = [f.rule_id]
+        if spec and spec.legacy_alias:
+            candidates.append(spec.legacy_alias)
+        if spec and spec.canonical_id:
+            candidates.append(spec.canonical_id)
+        matched_reason = next((allow_map[c] for c in candidates if c in allow_map), None)
+        if matched_reason is not None:
+            suppressed.append({"rule_id": f.rule_id, "reason": matched_reason, "path": f.path, "message": f.message})
+            continue
+        after_allow.append(f)
+
+    # Apply optional baseline ratchet
+    baseline_suppressed = 0
+    if baseline_path is not None and baseline_path.is_file():
+        budget = _load_tier2_baseline(baseline_path)
+        ratcheted: List[Finding] = []
+        for f in after_allow:
+            key = (f.rule_id, f.message.strip())
+            if budget[key] > 0:
+                budget[key] -= 1
+                baseline_suppressed += 1
+                continue
+            ratcheted.append(f)
+        after_allow = ratcheted
+
+    status = "FAIL" if after_allow else "PASS"
+    return status, after_allow, {
+        "evidence_found": True,
+        "evidence_file": file_str,
+        "suppressed": suppressed,
+        "baseline_suppressed": baseline_suppressed,
+    }

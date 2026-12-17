@@ -1,0 +1,276 @@
+schema_version: "1.0"
+platforms:
+  - apple
+  - web
+  - android
+  - windows
+  - linux
+  - harmonyos
+patterns:
+  - id: navigation-shell
+    title: "Primary App Shell & Navigation"
+    intent: "Provide predictable top-level navigation and content hierarchy matching platform windowing."
+    shared_invariants:
+      - "Honor native system chrome instead of re-implementing foreign titlebars."
+      - "Preserve clean hierarchy across narrow and wide breakpoints without clipping."
+    platforms:
+      web:
+        native_constructs:
+          - "<header>, <nav>, <main>, <aside> landmarks"
+          - "CSS Grid / Flexbox responsive shell with min-width: 0"
+        key_rules:
+          - web.chrome.no-fake-traffic-lights
+          - layout.clip
+        anti_patterns:
+          - "Fake macOS traffic-light dots in web headers"
+          - "Nested div containers without landmark roles"
+        notes: "Desktop web uses multi-column landmark layout; narrow viewports collapse nav cleanly."
+      apple:
+        native_constructs:
+          - "NavigationSplitView (macOS / iPadOS)"
+          - "TabView (iOS compact)"
+        key_rules:
+          - SDK-001
+          - SDK-003
+        anti_patterns:
+          - "hiddenTitleBar + NSVisualEffectView fake sidebar"
+          - "iOS insetGrouped list chrome on macOS"
+        notes: "Keep native macOS 26/27 Liquid Glass sidebar and unified toolbar."
+
+  - id: toolbar-and-command-bar
+    title: "Toolbar & Command Bar"
+    intent: "Present primary context actions without horizontal misalignment or overflow clutter."
+    shared_invariants:
+      - "Horizontal bar siblings share midY centerline within 1.0pt."
+      - "Every icon-only toolbar control exposes an accessible label."
+    platforms:
+      web:
+        native_constructs:
+          - "<header> / role='toolbar' with flex align-items: center"
+          - "Native <button type='button'> with :focus-visible ring"
+        key_rules:
+          - layout.row-alignment
+          - web.target.hit-area
+          - web.focus.outline-none
+        anti_patterns:
+          - "outline: none without :focus-visible"
+          - "Targets smaller than 24x24 CSS px"
+        notes: "Keep controls keyboard-navigable with visible focus rings."
+      apple:
+        native_constructs:
+          - ".toolbar { ToolbarItemGroup / ToolbarSpacer }"
+          - ".buttonStyle(.glass) / .buttonStyle(.glassProminent)"
+        key_rules:
+          - SDK-002
+          - TOK-004
+          - OPT-002
+        anti_patterns:
+          - "Custom .buttonStyle(.plain).background(Capsule()) toolbar pills"
+          - "Toolbar '>>' overflow at default window width"
+        notes: "Group Liquid Glass controls inside GlassEffectContainer without nested glass."
+
+  - id: inspector-and-detail-pane
+    title: "Contextual Inspector & Detail Pane"
+    intent: "Surface secondary properties, metadata, and diagnostics in a toggleable side pane."
+    shared_invariants:
+      - "Inspector fields align cleanly and avoid double-stacked secondary chrome."
+      - "Unmeasured metrics display honestly instead of synthetic defaults."
+    platforms:
+      web:
+        native_constructs:
+          - "<aside aria-label='Inspector'> with <dl> / fieldset groups"
+        key_rules:
+          - layout.clip
+          - contrast.wcag-aa.text
+        anti_patterns:
+          - "Second full-width control strip stacked under top header"
+        notes: "Use tabular-nums for numeric bounds and contrast ratios."
+      apple:
+        native_constructs:
+          - ".inspector(isPresented:) + Form.formStyle(.grouped)"
+          - ".monospacedDigit()"
+        key_rules:
+          - SDK-001
+          - TOK-001
+        anti_patterns:
+          - "Nested cards inside cards in macOS inspectors"
+        notes: "Prefer native SwiftUI .inspector over custom HStack splitters."
+
+  - id: modal-sheet-and-popover
+    title: "Modal Sheets, Dialogs & Popovers"
+    intent: "Focus transient user decisions with clear dismissal, bounds, and keyboard containment."
+    shared_invariants:
+      - "Escape key dismisses transient layers cleanly."
+      - "Background content becomes inert while modal dialog is open."
+    platforms:
+      web:
+        native_constructs:
+          - "<dialog> via showModal()"
+          - "Native popover='auto' attribute"
+        key_rules:
+          - web.a11y.div-click
+          - web.focus.outline-none
+        anti_patterns:
+          - "Unmanaged z-index: 9999 div backdrops without inert"
+        notes: "Set transform-origin from trigger anchor for popovers."
+      apple:
+        native_constructs:
+          - ".sheet with explicit .frame(minWidth:idealWidth:minHeight:idealHeight:)"
+          - ".popover with explicit .frame(width:height:)"
+        key_rules:
+          - SDK-001
+          - GEO-001
+        anti_patterns:
+          - "Unsized macOS List/ScrollView sheets collapsing to slivers"
+        notes: "Always supply explicit macOS popover and scroll-sheet dimensions."
+
+  - id: action-buttons-and-hit-targets
+    title: "Buttons & Minimum Hit Targets"
+    intent: "Make every interactive control clearly clickable, focusable, and large enough to hit reliably."
+    shared_invariants:
+      - "Icon-only buttons always carry an accessible name."
+      - "Interactive controls honor platform minimum hit-area floors."
+    platforms:
+      web:
+        native_constructs:
+          - "<button type='button|submit'> and <a href>"
+          - "min-width: 24px; min-height: 24px (prefer 32-44px)"
+        key_rules:
+          - web.target.hit-area
+          - web.a11y.div-click
+          - a11y.name.missing
+        anti_patterns:
+          - "<div onClick> or <span onClick> pseudo-buttons"
+          - "18x18 icon buttons missing aria-label"
+        notes: "WCAG 2.2 SC 2.5.8 enforces 24x24 CSS px minimum target size."
+      apple:
+        native_constructs:
+          - "SwiftUI Button with .accessibilityLabel(...) and .contentShape(Rectangle())"
+          - "44x44pt iOS / 28-32pt macOS hit area"
+        key_rules:
+          - TOK-004
+          - OPT-002
+        anti_patterns:
+          - "Icon-only Button missing accessibilityLabel"
+        notes: "Keep sibling icon weights consistent across button groups."
+
+  - id: forms-and-text-input
+    title: "Forms, Composers & CJK IME Input"
+    intent: "Deliver frictionless typing, validation, paste support, and CJK IME composition safety."
+    shared_invariants:
+      - "Never submit or clear input on Enter/Backspace while IME composition is active."
+      - "Keep full composer hit area focusable and controls vertically centered."
+    platforms:
+      web:
+        native_constructs:
+          - "<label for> + autocomplete + inputmode"
+          - "onKeyDown checking event.isComposing"
+        key_rules:
+          - web.a11y.block-paste
+          - STA-001
+          - a11y.name.missing
+        anti_patterns:
+          - "onPaste preventDefault on auth/code fields"
+          - "Enter key handler missing isComposing check"
+        notes: "Check e.isComposing and keyCode !== 229 before intercepting Enter."
+      apple:
+        native_constructs:
+          - "Form + TextField / TextEditor"
+          - "hasMarkedText() guard in keyDown / textDidChange"
+        key_rules:
+          - STA-001
+          - STA-003
+        anti_patterns:
+          - "Asymmetric padding(.bottom) vs padding(.vertical) in composer rows"
+        notes: "Verify center and bottom-right click focuses the full composer editor."
+
+  - id: lists-tables-and-collections
+    title: "Lists, Tables & Responsive Grids"
+    intent: "Display dense collections cleanly across desktop and narrow mobile viewports."
+    shared_invariants:
+      - "Rows avoid clipping, sibling overlap, and horizontal scroll overflow."
+    platforms:
+      web:
+        native_constructs:
+          - "<ul> / <table> and grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr))"
+        key_rules:
+          - web.layout.grid-overflow-375
+          - layout.clip
+        anti_patterns:
+          - "Bare minmax(280px, 1fr) causing 375px horizontal scroll"
+        notes: "Always put min-width: 0 on flex/grid children containing long labels."
+      apple:
+        native_constructs:
+          - "SwiftUI List / Table with selection"
+          - "LazyVGrid with adaptive columns"
+        key_rules:
+          - SDK-003
+          - GEO-001
+        anti_patterns:
+          - "Heavy custom cards wrapping every list row"
+        notes: "Use native platform list styles; avoid insetGrouped on macOS."
+
+  - id: typography-contrast-and-cjk
+    title: "Typography, Contrast & CJK Rhythm"
+    intent: "Guarantee legible typography, WCAG AA / APCA contrast, and proper CJK vertical breathing room."
+    shared_invariants:
+      - "Normal text >= 4.5:1 (APCA |Lc| >= 60); UI/large text >= 3.0:1 (|Lc| >= 45)."
+      - "CJK text maintains >= 1.35x line-height and zero unintended truncation."
+    platforms:
+      web:
+        native_constructs:
+          - ":root CSS custom properties with color-scheme: light dark"
+          - "line-height >= 1.35 on CJK copy"
+        key_rules:
+          - contrast.wcag-aa.text
+          - contrast.wcag-aa.ui
+          - layout.cjk-truncation
+          - layout.cjk-leading
+          - web.typography.user-select-none
+        anti_patterns:
+          - "Low-contrast #777 on #999 body text"
+          - "user-select: none on body/article/p"
+        notes: "Sample flattened pixels on transparent layers and skip high-variance photo regions."
+      apple:
+        native_constructs:
+          - "Dynamic Type (.body, .headline, .caption) + semantic colors (.primary, .secondary)"
+        key_rules:
+          - TOK-002
+          - VIS-002
+          - CJK-001
+          - CJK-002
+        anti_patterns:
+          - "Hardcoded #FFFFFF / #000000 breaking Dark Mode or Increase Contrast"
+        notes: "Respect Increase Contrast and Dynamic Type sizes across Light & Dark."
+
+  - id: feedback-empty-and-motion
+    title: "Async Feedback, Empty States & Motion"
+    intent: "Communicate loading/error/empty states clearly while respecting reduced-motion preferences."
+    shared_invariants:
+      - "Honor reduced-motion accessibility settings and avoid jarring transitions on frequent actions."
+      - "Provide actionable retry/recovery rather than silent spinners or placeholder strings."
+    platforms:
+      web:
+        native_constructs:
+          - "aria-live='polite' regions + explicit empty/error states"
+          - "Compositor-only transform/opacity + @media (prefers-reduced-motion: reduce)"
+        key_rules:
+          - web.motion.transition-all
+          - web.motion.reduced-motion
+          - web.layout.raw-vh
+          - web.a11y.img-no-alt
+        anti_patterns:
+          - "transition: all or 100vh mobile clipping"
+          - "Placeholder strings like 'Unassigned' / 'Lorem ipsum'"
+        notes: "Frequent 100+/day triggers should settle instantly (0ms)."
+      apple:
+        native_constructs:
+          - "ContentUnavailableView + ProgressView"
+          - "@Environment(\\.accessibilityReduceMotion)"
+        key_rules:
+          - OPT-003
+          - STA-002
+          - STA-004
+        anti_patterns:
+          - "MenuBarExtra opacity/image bound to high-frequency progress ticks"
+        notes: "Keep dock/menu-bar status icons static or debounced."

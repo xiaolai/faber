@@ -10,6 +10,8 @@ public struct GraderFinding: Codable, Equatable, Hashable, Sendable {
     public let message: String
     public let cellId: String?
     public let elementId: String?
+    public let confidence: String?
+    public let legacyAlias: String?
 
     enum CodingKeys: String, CodingKey {
         case layer
@@ -18,6 +20,8 @@ public struct GraderFinding: Codable, Equatable, Hashable, Sendable {
         case message
         case cellId = "cell_id"
         case elementId = "element_id"
+        case confidence
+        case legacyAlias = "legacy_alias"
     }
 
     public init(
@@ -26,7 +30,9 @@ public struct GraderFinding: Codable, Equatable, Hashable, Sendable {
         severity: String,
         message: String,
         cellId: String? = nil,
-        elementId: String? = nil
+        elementId: String? = nil,
+        confidence: String? = nil,
+        legacyAlias: String? = nil
     ) {
         self.layer = layer
         self.code = code
@@ -34,6 +40,8 @@ public struct GraderFinding: Codable, Equatable, Hashable, Sendable {
         self.message = message
         self.cellId = cellId
         self.elementId = elementId
+        self.confidence = confidence
+        self.legacyAlias = legacyAlias
     }
 }
 
@@ -44,12 +52,43 @@ public struct GraderSummary: Codable, Equatable, Hashable, Sendable {
     public let failedCells: Int
     public let reviewCells: Int
     public let findingCount: Int
+    public let elementsInspected: Int?
+
+    public init(
+        totalCells: Int,
+        passedCells: Int,
+        failedCells: Int,
+        reviewCells: Int,
+        findingCount: Int,
+        elementsInspected: Int? = nil
+    ) {
+        self.totalCells = totalCells
+        self.passedCells = passedCells
+        self.failedCells = failedCells
+        self.reviewCells = reviewCells
+        self.findingCount = findingCount
+        self.elementsInspected = elementsInspected
+    }
 }
 
-/// Contrast summary returned by `conformance/grader.py`.
+/// Contrast summary returned by `conformance/grader.py` (BUG-03: nil when unmeasured).
 public struct GraderContrastReport: Codable, Equatable, Hashable, Sendable {
-    public let minTextRatio: Double
-    public let minUIRatio: Double
+    public let minTextRatio: Double?
+    public let minUIRatio: Double?
+    public let contrastStatus: String?
+    public let checkedColorPairs: Int?
+
+    public init(
+        minTextRatio: Double? = nil,
+        minUIRatio: Double? = nil,
+        contrastStatus: String? = nil,
+        checkedColorPairs: Int? = nil
+    ) {
+        self.minTextRatio = minTextRatio
+        self.minUIRatio = minUIRatio
+        self.contrastStatus = contrastStatus
+        self.checkedColorPairs = checkedColorPairs
+    }
 }
 
 /// Structured Layer 1-3 grading receipt decoded from `conformance/grader.py --json`.
@@ -61,6 +100,10 @@ public struct GraderReceipt: Codable, Equatable, Hashable, Sendable {
     public let contrast: GraderContrastReport?
     public let minFrameEntropy: Double?
     public let findings: [GraderFinding]
+    public let consistency: String?
+    public let settle: String?
+    public let reason: String?
+    public let exitCodeHint: Int?
 
     public var passed: Bool {
         verdict.uppercased() == "PASS"
@@ -78,7 +121,11 @@ public struct GraderReceipt: Codable, Equatable, Hashable, Sendable {
         summary: GraderSummary? = nil,
         contrast: GraderContrastReport? = nil,
         minFrameEntropy: Double? = nil,
-        findings: [GraderFinding] = []
+        findings: [GraderFinding] = [],
+        consistency: String? = nil,
+        settle: String? = nil,
+        reason: String? = nil,
+        exitCodeHint: Int? = nil
     ) {
         self.verdict = verdict
         self.platform = platform
@@ -87,6 +134,10 @@ public struct GraderReceipt: Codable, Equatable, Hashable, Sendable {
         self.contrast = contrast
         self.minFrameEntropy = minFrameEntropy
         self.findings = findings
+        self.consistency = consistency
+        self.settle = settle
+        self.reason = reason
+        self.exitCodeHint = exitCodeHint
     }
 
     public init(from decoder: Decoder) throws {
@@ -98,10 +149,14 @@ public struct GraderReceipt: Codable, Equatable, Hashable, Sendable {
         self.contrast = try container.decodeIfPresent(GraderContrastReport.self, forKey: .contrast)
         self.minFrameEntropy = try container.decodeIfPresent(Double.self, forKey: .minFrameEntropy)
         self.findings = try container.decodeIfPresent([GraderFinding].self, forKey: .findings) ?? []
+        self.consistency = try container.decodeIfPresent(String.self, forKey: .consistency)
+        self.settle = try container.decodeIfPresent(String.self, forKey: .settle)
+        self.reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        self.exitCodeHint = try container.decodeIfPresent(Int.self, forKey: .exitCodeHint)
     }
 }
 
-/// Swift bridge wrapping `conformance/grader.py` for EvidenceBundles and single live captures.
+/// Swift bridge wrapping `conformance/grader.py` for EvidenceBundles, single live captures, and inspect observations.
 public struct GraderBridge: Sendable {
     private let runner: ConformanceProcessRunner
 
@@ -130,6 +185,51 @@ public struct GraderBridge: Sendable {
         ]
         if let baselineDirectory {
             args.append(contentsOf: ["--baseline", baselineDirectory.path])
+        }
+
+        let output = try runner.run(scriptName: "grader.py", arguments: args)
+        guard !output.stdout.isEmpty else {
+            throw ConformanceBridgeError.executionFailed(
+                script: "grader.py",
+                exitCode: output.exitCode,
+                stderr: output.stderrString,
+                stdout: output.stdoutString
+            )
+        }
+        do {
+            return try JSONDecoder().decode(GraderReceipt.self, from: output.stdout)
+        } catch {
+            throw ConformanceBridgeError.invalidJSONOutput(
+                script: "grader.py",
+                detail: error.localizedDescription,
+                rawOutput: output.stdoutString
+            )
+        }
+    }
+
+    /// Grades a `faber inspect` or raw geometry JSON payload directly via `--geometry-json`.
+    public func gradeInspectObservation(
+        inspectJSONURL: URL,
+        imageURL: URL? = nil,
+        platform: String? = nil,
+        baselineImageURL: URL? = nil,
+        midYTolerancePt: Double = 1.0,
+        minEntropy: Double = 0.5
+    ) throws -> GraderReceipt {
+        var args: [String] = [
+            "--geometry-json", inspectJSONURL.path,
+            "--midy-tolerance", String(midYTolerancePt),
+            "--min-entropy", String(minEntropy),
+            "--json",
+        ]
+        if let imageURL {
+            args.append(contentsOf: ["--image", imageURL.path])
+        }
+        if let platform, !platform.isEmpty {
+            args.append(contentsOf: ["--platform", platform])
+        }
+        if let baselineImageURL {
+            args.append(contentsOf: ["--baseline", baselineImageURL.path])
         }
 
         let output = try runner.run(scriptName: "grader.py", arguments: args)

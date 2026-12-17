@@ -1,0 +1,294 @@
+import FaberSpecRegistry
+import Foundation
+
+// MARK: - Unified HIG Audit Receipt Models (conformance/audit.py)
+
+public struct UnifiedAuditModes: Codable, Equatable, Hashable, Sendable {
+    public let staticEnabled: Bool
+    public let liveEnabled: Bool
+    public let rubricEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case staticEnabled = "static"
+        case liveEnabled = "live"
+        case rubricEnabled = "rubric"
+    }
+
+    public init(staticEnabled: Bool, liveEnabled: Bool, rubricEnabled: Bool) {
+        self.staticEnabled = staticEnabled
+        self.liveEnabled = liveEnabled
+        self.rubricEnabled = rubricEnabled
+    }
+}
+
+public struct UnifiedAuditSummary: Codable, Equatable, Hashable, Sendable {
+    public let totalFindings: Int
+    public let measuredCount: Int
+    public let inferredCount: Int
+    public let advisoryCount: Int
+    public let suppressedCount: Int
+    public let filesScanned: Int
+    public let elementsInspected: Int
+
+    public init(
+        totalFindings: Int,
+        measuredCount: Int,
+        inferredCount: Int,
+        advisoryCount: Int,
+        suppressedCount: Int,
+        filesScanned: Int,
+        elementsInspected: Int
+    ) {
+        self.totalFindings = totalFindings
+        self.measuredCount = measuredCount
+        self.inferredCount = inferredCount
+        self.advisoryCount = advisoryCount
+        self.suppressedCount = suppressedCount
+        self.filesScanned = filesScanned
+        self.elementsInspected = elementsInspected
+    }
+}
+
+public struct UnifiedAuditFinding: Codable, Equatable, Hashable, Sendable {
+    public let ruleId: String
+    public let legacyAlias: String?
+    public let source: String
+    public let tier: String
+    public let severity: String
+    public let confidence: String
+    public let message: String
+    public let path: String
+    public let line: Int
+    public let snippet: String
+    public let elementId: String
+    public let officialCitation: String?
+    public let nativeFix: String?
+
+    public init(
+        ruleId: String,
+        legacyAlias: String? = nil,
+        source: String,
+        tier: String,
+        severity: String,
+        confidence: String,
+        message: String,
+        path: String = "",
+        line: Int = 0,
+        snippet: String = "",
+        elementId: String = "",
+        officialCitation: String? = nil,
+        nativeFix: String? = nil
+    ) {
+        self.ruleId = ruleId
+        self.legacyAlias = legacyAlias
+        self.source = source
+        self.tier = tier
+        self.severity = severity
+        self.confidence = confidence
+        self.message = message
+        self.path = path
+        self.line = line
+        self.snippet = snippet
+        self.elementId = elementId
+        self.officialCitation = officialCitation
+        self.nativeFix = nativeFix
+    }
+}
+
+public struct UnifiedAuditSuppressedItem: Codable, Equatable, Hashable, Sendable {
+    public let ruleId: String
+    public let reason: String
+    public let source: String
+    public let path: String
+    public let line: Int
+
+    public init(ruleId: String, reason: String, source: String, path: String = "", line: Int = 0) {
+        self.ruleId = ruleId
+        self.reason = reason
+        self.source = source
+        self.path = path
+        self.line = line
+    }
+}
+
+public struct UnifiedAuditBaselineInfo: Codable, Equatable, Hashable, Sendable {
+    public let path: String
+    public let suppressedCount: Int
+    public let newFindingsCount: Int
+    public let resolvedCount: Int
+
+    public init(path: String, suppressedCount: Int, newFindingsCount: Int, resolvedCount: Int) {
+        self.path = path
+        self.suppressedCount = suppressedCount
+        self.newFindingsCount = newFindingsCount
+        self.resolvedCount = resolvedCount
+    }
+}
+
+public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
+    public let schemaVersion: String
+    public let verdict: AuditVerdict
+    public let exitCode: Int
+    public let platform: String
+    public let strict: Bool
+    public let modes: UnifiedAuditModes
+    public let summary: UnifiedAuditSummary
+    public let contrast: GraderContrastReport?
+    public let findings: [UnifiedAuditFinding]
+    public let suppressed: [UnifiedAuditSuppressedItem]
+    public let baseline: UnifiedAuditBaselineInfo?
+    public let reason: String?
+
+    public var passed: Bool {
+        verdict == .pass
+    }
+
+    public init(
+        schemaVersion: String = "1.0",
+        verdict: AuditVerdict,
+        exitCode: Int,
+        platform: String,
+        strict: Bool,
+        modes: UnifiedAuditModes,
+        summary: UnifiedAuditSummary,
+        contrast: GraderContrastReport? = nil,
+        findings: [UnifiedAuditFinding] = [],
+        suppressed: [UnifiedAuditSuppressedItem] = [],
+        baseline: UnifiedAuditBaselineInfo? = nil,
+        reason: String? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.verdict = verdict
+        self.exitCode = exitCode
+        self.platform = platform
+        self.strict = strict
+        self.modes = modes
+        self.summary = summary
+        self.contrast = contrast
+        self.findings = findings
+        self.suppressed = suppressed
+        self.baseline = baseline
+        self.reason = reason
+    }
+}
+
+/// Options passed to `conformance/audit.py`.
+public struct UnifiedAuditOptions: Hashable, Sendable {
+    public let targetPath: URL?
+    public let inspectJSONURL: URL?
+    public let bundleDirectory: URL?
+    public let imageURL: URL?
+    public let platform: PlatformID
+    public let staticAudit: Bool
+    public let liveAudit: Bool
+    public let rubricAudit: Bool
+    public let strict: Bool
+    public let includeInferred: Bool
+    public let changedOnly: Bool
+    public let gitRef: String
+    public let baselineURL: URL?
+    public let allowlistURL: URL?
+
+    public init(
+        targetPath: URL? = nil,
+        inspectJSONURL: URL? = nil,
+        bundleDirectory: URL? = nil,
+        imageURL: URL? = nil,
+        platform: PlatformID = .web,
+        staticAudit: Bool = true,
+        liveAudit: Bool = false,
+        rubricAudit: Bool = false,
+        strict: Bool = true,
+        includeInferred: Bool = false,
+        changedOnly: Bool = false,
+        gitRef: String = "HEAD",
+        baselineURL: URL? = nil,
+        allowlistURL: URL? = nil
+    ) {
+        self.targetPath = targetPath
+        self.inspectJSONURL = inspectJSONURL
+        self.bundleDirectory = bundleDirectory
+        self.imageURL = imageURL
+        self.platform = platform
+        self.staticAudit = staticAudit
+        self.liveAudit = liveAudit
+        self.rubricAudit = rubricAudit
+        self.strict = strict
+        self.includeInferred = includeInferred
+        self.changedOnly = changedOnly
+        self.gitRef = gitRef
+        self.baselineURL = baselineURL
+        self.allowlistURL = allowlistURL
+    }
+}
+
+/// Swift bridge wrapping `conformance/audit.py --json` with 1:1 schema parity.
+public struct UnifiedAuditBridge: Sendable {
+    private let runner: ConformanceProcessRunner
+
+    public init(
+        conformanceDirectory: URL? = nil,
+        pythonExecutable: String = "python3"
+    ) {
+        self.runner = ConformanceProcessRunner(
+            conformanceDirectory: conformanceDirectory,
+            pythonExecutable: pythonExecutable
+        )
+    }
+
+    public func run(options: UnifiedAuditOptions) throws -> UnifiedAuditReceipt {
+        var args: [String] = [
+            "--platform", options.platform.rawValue,
+            "--json",
+        ]
+        if options.staticAudit { args.append("--static") }
+        if options.liveAudit { args.append("--live") }
+        if options.rubricAudit { args.append("--rubric") }
+        if options.strict { args.append("--strict") }
+        if options.includeInferred { args.append("--include-inferred") }
+        if let targetPath = options.targetPath {
+            args.append(contentsOf: ["--target", targetPath.path])
+        }
+        if let inspectJSONURL = options.inspectJSONURL {
+            args.append(contentsOf: ["--geometry-json", inspectJSONURL.path])
+        }
+        if let bundleDirectory = options.bundleDirectory {
+            args.append(contentsOf: ["--bundle", bundleDirectory.path])
+        }
+        if let imageURL = options.imageURL {
+            args.append(contentsOf: ["--image", imageURL.path])
+        }
+        if options.changedOnly {
+            args.append("--changed-only")
+            if !options.gitRef.isEmpty {
+                args.append(contentsOf: ["--git-ref", options.gitRef])
+            }
+        }
+        if let baselineURL = options.baselineURL {
+            args.append(contentsOf: ["--baseline", baselineURL.path])
+        }
+        if let allowlistURL = options.allowlistURL {
+            args.append(contentsOf: ["--allowlist", allowlistURL.path])
+        }
+
+        let output = try runner.run(scriptName: "audit.py", arguments: args)
+        guard !output.stdout.isEmpty else {
+            throw ConformanceBridgeError.executionFailed(
+                script: "audit.py",
+                exitCode: output.exitCode,
+                stderr: output.stderrString,
+                stdout: output.stdoutString
+            )
+        }
+
+        do {
+            return try JSONDecoder().decode(UnifiedAuditReceipt.self, from: output.stdout)
+        } catch {
+            throw ConformanceBridgeError.invalidJSONOutput(
+                script: "audit.py",
+                detail: error.localizedDescription,
+                rawOutput: output.stdoutString
+            )
+        }
+    }
+}

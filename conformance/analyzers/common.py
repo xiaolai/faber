@@ -204,13 +204,34 @@ def strip_c_comments(source: str, *, nested_block: bool = False) -> str:
     return "".join(out)
 
 
-def has_allow_comment(raw_lines: Sequence[str], line_no: int, tag: str) -> bool:
-    """Check if `faber-allow: <tag>` appears on `line_no` or the immediately preceding line."""
+def extract_allow_reason(
+    raw_lines: Sequence[str],
+    line_no: int,
+    tag: str,
+    aliases: Sequence[str] = (),
+) -> Optional[str]:
+    """Return justification reason if `faber-allow: <tag>` (or alias) appears on `line_no` or the preceding line."""
+    candidates = [tag, *aliases]
     for idx in (line_no - 1, line_no - 2):
         if 0 <= idx < len(raw_lines):
-            if f"faber-allow: {tag}" in raw_lines[idx] or f"faber-allow:{tag}" in raw_lines[idx]:
-                return True
-    return False
+            line = raw_lines[idx]
+            for cand in candidates:
+                m = re.search(rf"faber-allow:\s*{re.escape(cand)}(?=$|[\s*/>\-])(.*)$", line)
+                if m:
+                    tail = m.group(1).strip()
+                    tail = re.sub(r"(?:\*/|-->)\s*$", "", tail).strip()
+                    return tail or "explicit faber-allow comment"
+    return None
+
+
+def has_allow_comment(
+    raw_lines: Sequence[str],
+    line_no: int,
+    tag: str,
+    aliases: Sequence[str] = (),
+) -> bool:
+    """Check if `faber-allow: <tag>` appears on `line_no` or the immediately preceding line."""
+    return extract_allow_reason(raw_lines, line_no, tag, aliases=aliases) is not None
 
 
 def line_at_offset(text: str, offset: int) -> int:

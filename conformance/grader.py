@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Faber Layer 3 Evidence Grader (`conformance/grader.py`).
 
-Three-layer deterministic grading for real-app visual & structural EvidenceBundles:
-- Layer 1: Structural & geometry checks (`midY <= 1pt` row alignment, zero clipping/overflow, zero CJK truncation)
-- Layer 2: WCAG 2.2 AA contrast, APCA `Lc` perceptual contrast, and non-blank image Shannon entropy
+Three-layer deterministic grading for real-app visual & structural EvidenceBundles
+and live `faber inspect` observation payloads:
+- Layer 1: Structural & geometry checks (`midY <= 1pt` row alignment, `layout.clip`,
+  `layout.cjk-truncation`, `layout.cjk-leading`, `web.target.hit-area`, `a11y.name.missing`)
+- Layer 2: WCAG 2.2 AA contrast (`contrast.wcag-aa.text|ui`), APCA `Lc` (`contrast.apca.text|ui`),
+  flattened pixel background sampling (`contrast.unverifiable` on noisy photos), and non-blank entropy
 - Layer 3: Same-OS perceptual dHash baseline diff
 
 Canonical verdict enum: `PASS | FAIL | SKIPPED | INFRA_ERROR | REVIEW_REQUIRED`.
@@ -15,6 +18,7 @@ import argparse
 import json
 import math
 import re
+import statistics
 import sys
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -26,12 +30,44 @@ try:
 except ImportError:  # pragma: no cover - Pillow is optional fallback
     Image = None  # type: ignore[assignment]
 
+EXIT_PASS = 0
+EXIT_FAIL = 1
+EXIT_USAGE = 2
+EXIT_INFRA = 3
+
 CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 HEX_COLOR_RE = re.compile(r"^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 RGB_FUNC_RE = re.compile(
-    r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[\d.]+)?\s*\)",
+    r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([\d.]+))?\s*\)",
     re.IGNORECASE,
 )
+
+INTERACTIVE_ROLES = frozenset({
+    "button",
+    "link",
+    "a",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "tab",
+    "checkbox",
+    "radio",
+    "switch",
+    "combobox",
+    "slider",
+    "spinbutton",
+    "textbox",
+    "searchbox",
+    "input",
+    "select",
+    "textarea",
+    "option",
+    "axbutton",
+    "axlink",
+    "axcheckbox",
+    "axradiobutton",
+    "axtextfield",
+})
 
 
 class Verdict(str, Enum):
@@ -51,9 +87,14 @@ class GraderFinding:
     cell_id: str = ""
     element_id: str = ""
     metrics: Dict[str, Any] = field(default_factory=dict)
+    confidence: str = "measured"
+    legacy_alias: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        if payload.get("legacy_alias") is None:
+            payload.pop("legacy_alias", None)
+        return payload
 
 
 @dataclass(frozen=True)
@@ -110,19 +151,64 @@ class GeometryNode:
     bg_color: Optional[str] = None
     is_large_text: bool = False
     is_ui_component: bool = False
+    name: Optional[str] = None
+    hit_rect: Optional[Rect] = None
+    enabled: bool = True
+    interactive: Optional[bool] = None
+    is_inline: bool = False
+    a11y_checked: bool = False
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "GeometryNode":
+    def from_dict(
+        cls,
+        data: Dict[str, Any],
+        *,
+        a11y_checked: bool = False,
+        inherited_container: Optional[Rect] = None,
+    ) -> "GeometryNode":
         rect_data = data.get("rect") or data.get("frame") or data.get("bounds") or data
+        hit_data = data.get("hit")
         container_data = data.get("container") or data.get("parentRect")
+        resolved_container = (
+            Rect.from_dict(container_data) if isinstance(container_data, dict) else inherited_container
+        )
+
+        raw_text = str(data.get("text") or data.get("title") or data.get("label") or "")
+        has_explicit_name = any(
+            k in data for k in ("name", "ariaLabel", "aria_label", "accessibilityLabel", "alt")
+        )
+        resolved_name: Optional[str] = None
+        if has_explicit_name or a11y_checked:
+            resolved_name = str(
+                data.get("name")
+                or data.get("ariaLabel")
+                or data.get("aria_label")
+                or data.get("accessibilityLabel")
+                or data.get("alt")
+                or data.get("title")
+                or data.get("label")
+                or data.get("text")
+                or ""
+            ).strip()
+
+        raw_interactive = data.get("interactive")
+        interactive_flag: Optional[bool] = bool(raw_interactive) if raw_interactive is not None else None
+
         return cls(
-            element_id=str(data.get("id") or data.get("element_id") or data.get("identifier") or "unknown"),
+            element_id=str(
+                data.get("ref")
+                or data.get("id")
+                or data.get("element_id")
+                or data.get("identifier")
+                or data.get("nativeId")
+                or "unknown"
+            ),
             role=str(data.get("role") or data.get("tag") or "element"),
             rect=Rect.from_dict(rect_data),
-            text=str(data.get("text") or data.get("title") or data.get("label") or ""),
+            text=raw_text,
             full_text=data.get("fullText") if data.get("fullText") is not None else data.get("full_text"),
             row_group=data.get("rowGroup") or data.get("row_group"),
-            container=Rect.from_dict(container_data) if isinstance(container_data, dict) else None,
+            container=resolved_container,
             scroll_width=_opt_float(data.get("scrollWidth", data.get("scroll_width"))),
             client_width=_opt_float(data.get("clientWidth", data.get("client_width"))),
             scroll_height=_opt_float(data.get("scrollHeight", data.get("scroll_height"))),
@@ -131,10 +217,16 @@ class GeometryNode:
             visible=bool(data.get("visible", True)),
             font_size_pt=_opt_float(data.get("fontSizePt", data.get("font_size_pt"))),
             line_height_pt=_opt_float(data.get("lineHeightPt", data.get("line_height_pt"))),
-            fg_color=data.get("fgColor") or data.get("fg_color") or data.get("color"),
-            bg_color=data.get("bgColor") or data.get("bg_color") or data.get("backgroundColor"),
+            fg_color=data.get("fgColor") or data.get("fg_color") or data.get("color") or data.get("foregroundColor"),
+            bg_color=data.get("bgColor") or data.get("bg_color") or data.get("backgroundColor") or data.get("background"),
             is_large_text=bool(data.get("isLargeText", data.get("is_large_text", False))),
             is_ui_component=bool(data.get("isUIComponent", data.get("is_ui_component", False))),
+            name=resolved_name,
+            hit_rect=Rect.from_dict(hit_data) if isinstance(hit_data, dict) else None,
+            enabled=bool(data.get("enabled", True)),
+            interactive=interactive_flag,
+            is_inline=bool(data.get("isInline", data.get("inline", False))),
+            a11y_checked=a11y_checked or has_explicit_name,
         )
 
 
@@ -147,9 +239,72 @@ def _opt_float(val: Any) -> Optional[float]:
         return None
 
 
+def extract_geometry_from_inspect(
+    payload: Dict[str, Any],
+) -> Tuple[List[GeometryNode], Optional[Rect], Dict[str, Any]]:
+    """Extract GeometryNodes, viewport, and metadata from a `faber inspect` or `domBounds` payload."""
+    platform = str(payload.get("platform") or payload.get("os") or "web")
+    frame_obj = payload.get("frame") if isinstance(payload.get("frame"), dict) else {}
+
+    viewport: Optional[Rect] = None
+    vp_data = payload.get("viewport") or frame_obj.get("viewport")
+    if isinstance(vp_data, dict):
+        viewport = Rect.from_dict(vp_data)
+    elif frame_obj.get("logicalWidth") and frame_obj.get("logicalHeight"):
+        viewport = Rect(0.0, 0.0, float(frame_obj["logicalWidth"]), float(frame_obj["logicalHeight"]))
+
+    to_px = payload.get("toPx") or frame_obj.get("toPx") or [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    raw_nodes = payload.get("nodes")
+    if raw_nodes is None:
+        raw_nodes = payload.get("elements") or []
+
+    nodes: List[GeometryNode] = []
+
+    def _walk(items: Sequence[Any], parent_rect: Optional[Rect]) -> None:
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            node = GeometryNode.from_dict(item, a11y_checked=True, inherited_container=parent_rect)
+            nodes.append(node)
+            children = item.get("children")
+            if isinstance(children, list) and children:
+                _walk(children, node.rect)
+
+    if isinstance(raw_nodes, list):
+        _walk(raw_nodes, None)
+
+    meta = {
+        "platform": platform,
+        "consistency": payload.get("consistency"),
+        "settle": payload.get("settle"),
+        "settled": payload.get("settled", frame_obj.get("settled")),
+        "status": payload.get("status"),
+        "toPx": to_px,
+    }
+    return nodes, viewport, meta
+
+
 # ---------------------------------------------------------------------------
-# Color parsing, WCAG 2.2 AA & APCA Lc
+# Color parsing, WCAG 2.2 AA, APCA Lc & Flattened Pixel Background Sampling
 # ---------------------------------------------------------------------------
+
+
+def is_transparent_color(color: Optional[str]) -> bool:
+    if not color:
+        return True
+    s = color.strip().lower()
+    if s in ("transparent", "none", ""):
+        return True
+    m_rgb = RGB_FUNC_RE.match(s)
+    if m_rgb and m_rgb.group(4) is not None:
+        try:
+            return float(m_rgb.group(4)) <= 0.01
+        except ValueError:
+            return False
+    m_hex = HEX_COLOR_RE.match(s)
+    if m_hex and len(m_hex.group(1)) == 8:
+        return int(m_hex.group(1)[6:8], 16) <= 2
+    return False
 
 
 def parse_color_rgb(color: str) -> Tuple[int, int, int]:
@@ -199,7 +354,6 @@ def apca_lc(fg: str | Tuple[int, int, int], bg: str | Tuple[int, int, int]) -> f
     def _y_apca(rgb: Tuple[int, int, int]) -> float:
         r, g, b = (max(0.0, min(1.0, c / 255.0)) for c in rgb)
         y = 0.2126729 * (r ** 2.4) + 0.7151522 * (g ** 2.4) + 0.0721750 * (b ** 2.4)
-        # Soft black clamp
         if y < 0.022:
             y += (0.022 - y) ** 1.414
         return y
@@ -211,17 +365,66 @@ def apca_lc(fg: str | Tuple[int, int, int], bg: str | Tuple[int, int, int]) -> f
         return 0.0
 
     if y_bg > y_txt:
-        # Dark text on light background (BoW)
         sapc = ((y_bg ** 0.56) - (y_txt ** 0.57)) * 1.14
         if sapc < 0.1:
             return 0.0
         return (sapc - 0.027) * 100.0
     else:
-        # Light text on dark background (WoB)
         sapc = ((y_bg ** 0.65) - (y_txt ** 0.62)) * 1.14
         if sapc > -0.1:
             return 0.0
         return (sapc + 0.027) * 100.0
+
+
+def _sample_flattened_bg_rgb(
+    image: Any,
+    rect: Rect,
+    to_px: Optional[Sequence[float]] = None,
+    *,
+    variance_threshold: float = 35.0,
+) -> Tuple[Optional[Tuple[int, int, int]], bool]:
+    """Sample flattened background pixels around/inside `rect` in `image`.
+
+    Returns `(rgb, unverifiable)` where `unverifiable=True` when background luminance variance
+    exceeds `variance_threshold` (e.g. hero photography / busy texture).
+    """
+    if image is None or rect.width <= 0 or rect.height <= 0:
+        return None, False
+    a, b, c, d, tx, ty = (
+        tuple(float(v) for v in to_px[:6])
+        if to_px and len(to_px) >= 6
+        else (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    )
+    corners = [
+        (a * rect.x + c * rect.y + tx, b * rect.x + d * rect.y + ty),
+        (a * rect.right + c * rect.y + tx, b * rect.right + d * rect.y + ty),
+        (a * rect.x + c * rect.bottom + tx, b * rect.x + d * rect.bottom + ty),
+        (a * rect.right + c * rect.bottom + tx, b * rect.right + d * rect.bottom + ty),
+    ]
+    img_w, img_h = image.size
+    x0 = max(0, min(img_w - 1, int(math.floor(min(p[0] for p in corners)))))
+    y0 = max(0, min(img_h - 1, int(math.floor(min(p[1] for p in corners)))))
+    x1 = max(x0 + 1, min(img_w, int(math.ceil(max(p[0] for p in corners)))))
+    y1 = max(y0 + 1, min(img_h, int(math.ceil(max(p[1] for p in corners)))))
+    if x1 <= x0 or y1 <= y0:
+        return None, False
+
+    rgb_img = image.convert("RGB") if image.mode != "RGB" else image
+    crop = rgb_img.crop((x0, y0, x1, y1))
+    get_data = getattr(crop, "get_flattened_data", None) or crop.getdata
+    pixels = list(get_data())
+    if not pixels:
+        return None, False
+
+    lums = [0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2] for p in pixels]
+    if len(lums) >= 2 and statistics.pstdev(lums) > variance_threshold:
+        return None, True
+
+    rs = sorted(p[0] for p in pixels)
+    gs = sorted(p[1] for p in pixels)
+    bs = sorted(p[2] for p in pixels)
+    mid = len(pixels) // 2
+    return (int(rs[mid]), int(gs[mid]), int(bs[mid])), False
 
 
 # ---------------------------------------------------------------------------
@@ -234,9 +437,11 @@ def grade_layer1_geometry(
     viewport: Optional[Rect] = None,
     *,
     cell_id: str = "",
+    platform: Optional[str] = None,
     midy_tolerance_pt: float = 1.0,
     clip_epsilon_pt: float = 0.5,
     min_cjk_line_height_ratio: float = 1.35,
+    min_web_target_px: float = 24.0,
 ) -> List[GraderFinding]:
     """Evaluate Layer 1 structural/geometry invariants."""
     findings: List[GraderFinding] = []
@@ -266,27 +471,49 @@ def grade_layer1_geometry(
                         f"{midy_tolerance_pt:.1f}pt tolerance."
                     ),
                     metrics={"row_group": group_name, "midy_spread_pt": round(spread, 3)},
+                    confidence="measured",
                 )
             )
 
-    # 1b. Clipping & overflow against container and viewport
+    # Track clipped ancestor rects to collapse duplicate child `layout.clip` findings
+    clipped_ancestor_rects: List[Rect] = []
+
+    def _rect_matches_clipped_ancestor(container: Optional[Rect]) -> bool:
+        if container is None:
+            return False
+        for anc in clipped_ancestor_rects:
+            if (
+                abs(container.x - anc.x) <= 0.5
+                and abs(container.y - anc.y) <= 0.5
+                and abs(container.width - anc.width) <= 0.5
+                and abs(container.height - anc.height) <= 0.5
+            ):
+                return True
+        return False
+
+    # 1b. Clipping & overflow (`layout.clip`, legacy alias CLIP-001) + interactive target + a11y name + CJK
     for node in visible_nodes:
         r = node.rect
         if r.width < 0 or r.height < 0:
-            findings.append(
-                GraderFinding(
-                    layer=1,
-                    code="GEO-002",
-                    severity="FAIL",
-                    cell_id=cell_id,
-                    element_id=node.element_id,
-                    message=f"Negative bounds for {node.element_id!r}: {r.width}x{r.height}.",
+            if not _rect_matches_clipped_ancestor(node.container):
+                findings.append(
+                    GraderFinding(
+                        layer=1,
+                        code="layout.clip",
+                        severity="FAIL",
+                        cell_id=cell_id,
+                        element_id=node.element_id,
+                        message=f"Negative bounds for {node.element_id!r}: {r.width}x{r.height}.",
+                        confidence="measured",
+                        legacy_alias="CLIP-001",
+                    )
                 )
-            )
+                clipped_ancestor_rects.append(r)
             continue
 
-        if viewport is not None:
-            if (
+        node_clipped = False
+        if not _rect_matches_clipped_ancestor(node.container):
+            if viewport is not None and (
                 r.x < viewport.x - clip_epsilon_pt
                 or r.y < viewport.y - clip_epsilon_pt
                 or r.right > viewport.right + clip_epsilon_pt
@@ -295,7 +522,7 @@ def grade_layer1_geometry(
                 findings.append(
                     GraderFinding(
                         layer=1,
-                        code="GEO-002",
+                        code="layout.clip",
                         severity="FAIL",
                         cell_id=cell_id,
                         element_id=node.element_id,
@@ -305,50 +532,100 @@ def grade_layer1_geometry(
                             f"{viewport.width:.1f}x{viewport.height:.1f})."
                         ),
                         metrics={"rect": asdict(r), "viewport": asdict(viewport)},
+                        confidence="measured",
+                        legacy_alias="CLIP-001",
                     )
                 )
-
-        if node.container is not None:
-            c = node.container
-            if (
-                r.x < c.x - clip_epsilon_pt
-                or r.y < c.y - clip_epsilon_pt
-                or r.right > c.right + clip_epsilon_pt
-                or r.bottom > c.bottom + clip_epsilon_pt
+                node_clipped = True
+            elif node.container is not None and (
+                r.x < node.container.x - clip_epsilon_pt
+                or r.y < node.container.y - clip_epsilon_pt
+                or r.right > node.container.right + clip_epsilon_pt
+                or r.bottom > node.container.bottom + clip_epsilon_pt
             ):
                 findings.append(
                     GraderFinding(
                         layer=1,
-                        code="GEO-002",
+                        code="layout.clip",
                         severity="FAIL",
                         cell_id=cell_id,
                         element_id=node.element_id,
                         message=f"Element {node.element_id!r} clips outside its parent container.",
-                        metrics={"rect": asdict(r), "container": asdict(c)},
+                        metrics={"rect": asdict(r), "container": asdict(node.container)},
+                        confidence="measured",
+                        legacy_alias="CLIP-001",
+                    )
+                )
+                node_clipped = True
+            elif (
+                node.scroll_width is not None
+                and node.client_width is not None
+                and node.scroll_width > node.client_width + clip_epsilon_pt
+            ):
+                findings.append(
+                    GraderFinding(
+                        layer=1,
+                        code="layout.clip",
+                        severity="FAIL",
+                        cell_id=cell_id,
+                        element_id=node.element_id,
+                        message=(
+                            f"Horizontal overflow in {node.element_id!r}: "
+                            f"scrollWidth={node.scroll_width:.1f} > clientWidth={node.client_width:.1f}."
+                        ),
+                        metrics={"scrollWidth": node.scroll_width, "clientWidth": node.client_width},
+                        confidence="measured",
+                        legacy_alias="CLIP-001",
+                    )
+                )
+                node_clipped = True
+
+        if node_clipped:
+            clipped_ancestor_rects.append(r)
+
+        # Interactive control hit-area & accessible name checks
+        role_low = node.role.lower()
+        is_interactive = node.interactive is True or (
+            node.interactive is None and role_low in INTERACTIVE_ROLES
+        )
+
+        if platform in (None, "web") and node.enabled and is_interactive and not node.is_inline:
+            hit = node.hit_rect or node.rect
+            if hit.width < min_web_target_px - 1e-6 or hit.height < min_web_target_px - 1e-6:
+                findings.append(
+                    GraderFinding(
+                        layer=1,
+                        code="web.target.hit-area",
+                        severity="FAIL",
+                        cell_id=cell_id,
+                        element_id=node.element_id,
+                        message=(
+                            f"Interactive target {node.element_id!r} hit area {hit.width:.1f}x{hit.height:.1f} "
+                            f"is below {min_web_target_px:.0f}x{min_web_target_px:.0f} CSS px floor."
+                        ),
+                        metrics={"width": hit.width, "height": hit.height, "minTargetPx": min_web_target_px},
+                        confidence="measured",
                     )
                 )
 
-        if (
-            node.scroll_width is not None
-            and node.client_width is not None
-            and node.scroll_width > node.client_width + clip_epsilon_pt
-        ):
-            findings.append(
-                GraderFinding(
-                    layer=1,
-                    code="GEO-002",
-                    severity="FAIL",
-                    cell_id=cell_id,
-                    element_id=node.element_id,
-                    message=(
-                        f"Horizontal overflow in {node.element_id!r}: "
-                        f"scrollWidth={node.scroll_width:.1f} > clientWidth={node.client_width:.1f}."
-                    ),
-                    metrics={"scrollWidth": node.scroll_width, "clientWidth": node.client_width},
-                )
-            )
+        if (platform is not None or node.a11y_checked or node.name is not None) and node.enabled:
+            if is_interactive or role_low == "img":
+                resolved_name = (node.name if node.name is not None else node.text).strip()
+                if not resolved_name:
+                    findings.append(
+                        GraderFinding(
+                            layer=1,
+                            code="a11y.name.missing",
+                            severity="FAIL",
+                            cell_id=cell_id,
+                            element_id=node.element_id,
+                            message=f"Interactive/media element {node.element_id!r} ({node.role}) is missing an accessible name.",
+                            metrics={"role": node.role},
+                            confidence="measured",
+                        )
+                    )
 
-        # 1c. Zero CJK truncation & CJK vertical breathing room
+        # 1c. Zero CJK truncation (`layout.cjk-truncation`) & CJK vertical breathing room (`layout.cjk-leading`)
         has_cjk = bool(CJK_RE.search(node.text) or (node.full_text and CJK_RE.search(node.full_text)))
         if has_cjk:
             is_clipped_text = (
@@ -370,12 +647,14 @@ def grade_layer1_geometry(
                 findings.append(
                     GraderFinding(
                         layer=1,
-                        code="GEO-003",
+                        code="layout.cjk-truncation",
                         severity="FAIL",
                         cell_id=cell_id,
                         element_id=node.element_id,
                         message=f"CJK text truncated or clipped in {node.element_id!r}: {node.text!r}.",
                         metrics={"text": node.text, "truncated": node.truncated},
+                        confidence="measured",
+                        legacy_alias="CJK-001",
                     )
                 )
             if node.font_size_pt and node.line_height_pt and node.font_size_pt > 0:
@@ -384,7 +663,7 @@ def grade_layer1_geometry(
                     findings.append(
                         GraderFinding(
                             layer=1,
-                            code="GEO-003",
+                            code="layout.cjk-leading",
                             severity="FAIL",
                             cell_id=cell_id,
                             element_id=node.element_id,
@@ -393,6 +672,8 @@ def grade_layer1_geometry(
                                 f"is below {min_cjk_line_height_ratio:.2f}x minimum."
                             ),
                             metrics={"line_height_ratio": round(ratio, 3)},
+                            confidence="measured",
+                            legacy_alias="CJK-002",
                         )
                     )
 
@@ -427,6 +708,7 @@ def grade_layer2_contrast_and_entropy(
     image_path: Optional[Path] = None,
     *,
     cell_id: str = "",
+    to_px: Optional[Sequence[float]] = None,
     min_entropy: float = 0.5,
     wcag_text_min: float = 4.5,
     wcag_large_or_ui_min: float = 3.0,
@@ -435,62 +717,103 @@ def grade_layer2_contrast_and_entropy(
 ) -> Tuple[List[GraderFinding], Dict[str, Any]]:
     """Evaluate Layer 2 WCAG 2.2 AA, APCA Lc contrast, and non-blank frame entropy."""
     findings: List[GraderFinding] = []
-    min_wcag_text = 21.0
-    min_wcag_ui = 21.0
-    min_apca = 108.0
+    min_wcag_text: Optional[float] = None
+    min_wcag_ui: Optional[float] = None
+    min_apca: Optional[float] = None
     checked_pairs = 0
+    checked_text_pairs = 0
+    checked_ui_pairs = 0
+    unverifiable_count = 0
+    any_contrast_fail = False
 
-    for node in nodes:
-        if not node.visible or not node.fg_color or not node.bg_color:
-            continue
-        try:
-            ratio = wcag_contrast_ratio(node.fg_color, node.bg_color)
-            lc = apca_lc(node.fg_color, node.bg_color)
-        except ValueError:
-            continue
-        checked_pairs += 1
-        abs_lc = abs(lc)
-        min_apca = min(min_apca, abs_lc)
+    opened_image = None
+    if image_path is not None and image_path.is_file() and Image is not None:
+        opened_image = Image.open(image_path)
 
-        is_large_or_ui = node.is_large_text or node.is_ui_component
-        wcag_req = wcag_large_or_ui_min if is_large_or_ui else wcag_text_min
-        apca_req = apca_large_or_ui_min if is_large_or_ui else apca_text_min
+    try:
+        for node in nodes:
+            if not node.visible or not node.fg_color:
+                continue
 
-        if is_large_or_ui:
-            min_wcag_ui = min(min_wcag_ui, ratio)
-        else:
-            min_wcag_text = min(min_wcag_text, ratio)
+            resolved_bg: str | Tuple[int, int, int] | None = None
+            if not is_transparent_color(node.bg_color):
+                resolved_bg = node.bg_color
+            elif opened_image is not None:
+                sampled_rgb, unverifiable = _sample_flattened_bg_rgb(opened_image, node.rect, to_px=to_px)
+                if unverifiable:
+                    unverifiable_count += 1
+                    continue
+                resolved_bg = sampled_rgb
 
-        if ratio < wcag_req:
-            findings.append(
-                GraderFinding(
-                    layer=2,
-                    code="VIS-002",
-                    severity="FAIL",
-                    cell_id=cell_id,
-                    element_id=node.element_id,
-                    message=(
-                        f"WCAG 2.2 AA contrast {ratio:.2f}:1 < {wcag_req:.1f}:1 "
-                        f"for {node.element_id!r} ({node.fg_color} on {node.bg_color})."
-                    ),
-                    metrics={"wcag_ratio": round(ratio, 3), "apca_lc": round(lc, 2)},
-                )
+            if resolved_bg is None:
+                continue
+
+            try:
+                ratio = wcag_contrast_ratio(node.fg_color, resolved_bg)
+                lc = apca_lc(node.fg_color, resolved_bg)
+            except ValueError:
+                continue
+
+            checked_pairs += 1
+            abs_lc = abs(lc)
+            min_apca = abs_lc if min_apca is None else min(min_apca, abs_lc)
+
+            is_large_or_ui = node.is_large_text or node.is_ui_component
+            wcag_req = wcag_large_or_ui_min if is_large_or_ui else wcag_text_min
+            apca_req = apca_large_or_ui_min if is_large_or_ui else apca_text_min
+
+            if is_large_or_ui:
+                checked_ui_pairs += 1
+                min_wcag_ui = ratio if min_wcag_ui is None else min(min_wcag_ui, ratio)
+            else:
+                checked_text_pairs += 1
+                min_wcag_text = ratio if min_wcag_text is None else min(min_wcag_text, ratio)
+
+            bg_label = (
+                f"rgb({resolved_bg[0]}, {resolved_bg[1]}, {resolved_bg[2]})"
+                if isinstance(resolved_bg, tuple)
+                else resolved_bg
             )
-        if abs_lc < apca_req:
-            findings.append(
-                GraderFinding(
-                    layer=2,
-                    code="VIS-002",
-                    severity="FAIL",
-                    cell_id=cell_id,
-                    element_id=node.element_id,
-                    message=(
-                        f"APCA |Lc|={abs_lc:.1f} < {apca_req:.1f} "
-                        f"for {node.element_id!r} ({node.fg_color} on {node.bg_color})."
-                    ),
-                    metrics={"wcag_ratio": round(ratio, 3), "apca_lc": round(lc, 2)},
+
+            if ratio < wcag_req:
+                any_contrast_fail = True
+                wcag_code = "contrast.wcag-aa.ui" if is_large_or_ui else "contrast.wcag-aa.text"
+                findings.append(
+                    GraderFinding(
+                        layer=2,
+                        code=wcag_code,
+                        severity="FAIL",
+                        cell_id=cell_id,
+                        element_id=node.element_id,
+                        message=(
+                            f"WCAG 2.2 AA contrast {ratio:.2f}:1 < {wcag_req:.1f}:1 "
+                            f"for {node.element_id!r} ({node.fg_color} on {bg_label})."
+                        ),
+                        metrics={"wcag_ratio": round(ratio, 3), "apca_lc": round(lc, 2)},
+                        confidence="measured",
+                    )
                 )
-            )
+            if abs_lc < apca_req:
+                any_contrast_fail = True
+                apca_code = "contrast.apca.ui" if is_large_or_ui else "contrast.apca.text"
+                findings.append(
+                    GraderFinding(
+                        layer=2,
+                        code=apca_code,
+                        severity="FAIL",
+                        cell_id=cell_id,
+                        element_id=node.element_id,
+                        message=(
+                            f"APCA |Lc|={abs_lc:.1f} < {apca_req:.1f} "
+                            f"for {node.element_id!r} ({node.fg_color} on {bg_label})."
+                        ),
+                        metrics={"wcag_ratio": round(ratio, 3), "apca_lc": round(lc, 2)},
+                        confidence="measured",
+                    )
+                )
+    finally:
+        if opened_image is not None:
+            opened_image.close()
 
     entropy_val: Optional[float] = None
     if image_path is not None:
@@ -502,6 +825,7 @@ def grade_layer2_contrast_and_entropy(
                     severity="FAIL",
                     cell_id=cell_id,
                     message=f"Captured image missing: {image_path}",
+                    confidence="measured",
                 )
             )
         else:
@@ -518,14 +842,20 @@ def grade_layer2_contrast_and_entropy(
                             f"< {min_entropy:.2f} bits."
                         ),
                         metrics={"entropy": round(entropy_val, 4)},
+                        confidence="measured",
                     )
                 )
 
+    contrast_status = "UNMEASURED" if checked_pairs == 0 else ("FAIL" if any_contrast_fail else "PASS")
     metrics = {
         "checkedColorPairs": checked_pairs,
-        "minTextRatio": round(min_wcag_text, 3),
-        "minUIRatio": round(min_wcag_ui, 3),
-        "minApcaAbsLc": round(min_apca, 2) if checked_pairs else None,
+        "checkedTextPairs": checked_text_pairs,
+        "checkedUIPairs": checked_ui_pairs,
+        "unverifiableCount": unverifiable_count,
+        "contrastStatus": contrast_status,
+        "minTextRatio": round(min_wcag_text, 3) if min_wcag_text is not None else None,
+        "minUIRatio": round(min_wcag_ui, 3) if min_wcag_ui is not None else None,
+        "minApcaAbsLc": round(min_apca, 2) if min_apca is not None else None,
         "entropy": round(entropy_val, 4) if entropy_val is not None else None,
     }
     return findings, metrics
@@ -584,6 +914,7 @@ def grade_layer3_dhash(
                 f"!= baseline_os={baseline_os!r}. Same-OS baseline required."
             ),
             metrics={"candidate_os": candidate_os, "baseline_os": baseline_os},
+            confidence="measured",
         )
         return Verdict.REVIEW_REQUIRED, [finding], {
             "reason": "CROSS_OS_MISMATCH",
@@ -615,6 +946,7 @@ def grade_layer3_dhash(
                 f"(within review band <= {max_review_distance})."
             ),
             metrics=meta,
+            confidence="measured",
         )
         return Verdict.REVIEW_REQUIRED, [finding], meta
 
@@ -627,8 +959,139 @@ def grade_layer3_dhash(
             f"Perceptual dHash regression {dist}/64 exceeds maximum threshold {max_review_distance}."
         ),
         metrics=meta,
+        confidence="measured",
     )
     return Verdict.FAIL, [finding], meta
+
+
+# ---------------------------------------------------------------------------
+# Direct `faber inspect` / `--geometry-json` Grader
+# ---------------------------------------------------------------------------
+
+
+def _is_unsettled_inspect(meta: Dict[str, Any]) -> bool:
+    consistency = str(meta.get("consistency") or "").lower()
+    settle = str(meta.get("settle") or "").lower()
+    status = str(meta.get("status") or "").upper()
+    settled = meta.get("settled")
+    return (
+        consistency == "unstable"
+        or settle == "timeout"
+        or settled is False
+        or status == "UNSETTLED"
+    )
+
+
+def grade_inspect_payload(
+    payload: Dict[str, Any],
+    *,
+    image_path: Optional[Path] = None,
+    baseline_image: Optional[Path] = None,
+    baseline_os: Optional[str] = None,
+    platform_override: Optional[str] = None,
+    midy_tolerance_pt: float = 1.0,
+    min_entropy: float = 0.5,
+) -> Dict[str, Any]:
+    """Grade a single `faber inspect` or raw geometry observation payload."""
+    nodes, viewport, meta = extract_geometry_from_inspect(payload)
+    platform = platform_override or str(meta.get("platform") or "web")
+
+    if _is_unsettled_inspect(meta):
+        return {
+            "verdict": Verdict.SKIPPED.value,
+            "reason": "UNSETTLED_FRAME",
+            "exitCodeHint": EXIT_INFRA,
+            "platform": platform,
+            "consistency": meta.get("consistency"),
+            "settle": meta.get("settle"),
+            "summary": {
+                "totalCells": 0,
+                "passedCells": 0,
+                "failedCells": 0,
+                "reviewCells": 0,
+                "findingCount": 0,
+                "elementsInspected": len(nodes),
+            },
+            "contrast": {
+                "contrastStatus": "UNMEASURED",
+                "checkedColorPairs": 0,
+                "minTextRatio": None,
+                "minUIRatio": None,
+            },
+            "minFrameEntropy": None,
+            "cells": [],
+            "findings": [],
+        }
+
+    cell_id = str(payload.get("snapshot") or payload.get("cellId") or "inspect-frame")
+    l1_findings = grade_layer1_geometry(
+        nodes,
+        viewport,
+        cell_id=cell_id,
+        platform=platform,
+        midy_tolerance_pt=midy_tolerance_pt,
+    )
+    l2_findings, l2_metrics = grade_layer2_contrast_and_entropy(
+        nodes,
+        image_path,
+        cell_id=cell_id,
+        to_px=meta.get("toPx"),
+        min_entropy=min_entropy,
+    )
+
+    l3_verdict = Verdict.SKIPPED
+    l3_findings: List[GraderFinding] = []
+    l3_meta: Dict[str, Any] = {"reason": "NO_BASELINE"}
+    if baseline_image is not None and image_path is not None and image_path.is_file():
+        l3_verdict, l3_findings, l3_meta = grade_layer3_dhash(
+            image_path,
+            baseline_image,
+            candidate_os=platform,
+            baseline_os=baseline_os or platform,
+            cell_id=cell_id,
+        )
+
+    findings = l1_findings + l2_findings + l3_findings
+    if any(f.severity == "FAIL" for f in findings):
+        verdict = Verdict.FAIL
+    elif l3_verdict == Verdict.REVIEW_REQUIRED or any(f.severity == "REVIEW_REQUIRED" for f in findings):
+        verdict = Verdict.REVIEW_REQUIRED
+    else:
+        verdict = Verdict.PASS
+
+    return {
+        "verdict": verdict.value,
+        "reason": None,
+        "exitCodeHint": EXIT_PASS if verdict == Verdict.PASS else EXIT_FAIL,
+        "platform": platform,
+        "consistency": meta.get("consistency"),
+        "settle": meta.get("settle"),
+        "summary": {
+            "totalCells": 1,
+            "passedCells": 1 if verdict == Verdict.PASS else 0,
+            "failedCells": 1 if verdict == Verdict.FAIL else 0,
+            "reviewCells": 1 if verdict == Verdict.REVIEW_REQUIRED else 0,
+            "findingCount": len(findings),
+            "elementsInspected": len(nodes),
+        },
+        "contrast": {
+            "contrastStatus": l2_metrics["contrastStatus"],
+            "checkedColorPairs": l2_metrics["checkedColorPairs"],
+            "minTextRatio": l2_metrics["minTextRatio"],
+            "minUIRatio": l2_metrics["minUIRatio"],
+        },
+        "minFrameEntropy": l2_metrics["entropy"],
+        "cells": [
+            {
+                "cellId": cell_id,
+                "verdict": verdict.value,
+                "layer1Issues": len(l1_findings),
+                "layer2Metrics": l2_metrics,
+                "layer3": {"verdict": l3_verdict.value, **l3_meta},
+            }
+        ],
+        "findings": [f.to_dict() for f in findings],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -668,7 +1131,14 @@ def grade_bundle(
     if not manifest_path.is_file():
         return {
             "verdict": Verdict.INFRA_ERROR.value,
+            "exitCodeHint": EXIT_INFRA,
             "bundleDir": str(bundle_dir),
+            "contrast": {
+                "contrastStatus": "UNMEASURED",
+                "checkedColorPairs": 0,
+                "minTextRatio": None,
+                "minUIRatio": None,
+            },
             "findings": [
                 GraderFinding(
                     layer=1,
@@ -686,6 +1156,12 @@ def grade_bundle(
             "verdict": Verdict.SKIPPED.value,
             "reason": manifest.get("reason", "UNSUPPORTED_ENV"),
             "bundleDir": str(bundle_dir),
+            "contrast": {
+                "contrastStatus": "UNMEASURED",
+                "checkedColorPairs": 0,
+                "minTextRatio": None,
+                "minUIRatio": None,
+            },
             "findings": [],
             "cells": [],
         }
@@ -707,8 +1183,10 @@ def grade_bundle(
     cell_reports: List[Dict[str, Any]] = []
     cell_verdicts: List[Verdict] = []
 
-    min_text_ratio = 21.0
-    min_ui_ratio = 21.0
+    min_text_ratio: Optional[float] = None
+    min_ui_ratio: Optional[float] = None
+    total_color_pairs = 0
+    any_contrast_fail = False
     min_frame_entropy: Optional[float] = None
 
     for cell in cells_data:
@@ -721,28 +1199,64 @@ def grade_bundle(
 
         nodes: List[GeometryNode] = []
         viewport: Optional[Rect] = None
+        to_px: Optional[Sequence[float]] = None
         if geom_path and geom_path.is_file():
             gdata = json.loads(geom_path.read_text(encoding="utf-8"))
-            if isinstance(gdata.get("viewport"), dict):
-                viewport = Rect.from_dict(gdata["viewport"])
-            raw_nodes = gdata.get("elements") or gdata.get("nodes") or []
-            nodes = [GeometryNode.from_dict(n) for n in raw_nodes if isinstance(n, dict)]
+            if _is_unsettled_inspect({**gdata, **cell}):
+                cell_verdicts.append(Verdict.SKIPPED)
+                cell_reports.append(
+                    {
+                        "cellId": cell_id,
+                        "verdict": Verdict.SKIPPED.value,
+                        "reason": "UNSETTLED_FRAME",
+                        "layer1Issues": 0,
+                        "layer2Metrics": {
+                            "checkedColorPairs": 0,
+                            "contrastStatus": "UNMEASURED",
+                            "minTextRatio": None,
+                            "minUIRatio": None,
+                            "minApcaAbsLc": None,
+                            "entropy": None,
+                        },
+                        "layer3": {"verdict": Verdict.SKIPPED.value, "reason": "UNSETTLED_FRAME"},
+                    }
+                )
+                continue
+            nodes, viewport, gmeta = extract_geometry_from_inspect(
+                {**gdata, "platform": gdata.get("platform") or candidate_os}
+            )
+            to_px = gmeta.get("toPx")
 
         l1_findings = grade_layer1_geometry(
             nodes,
             viewport,
             cell_id=cell_id,
+            platform=candidate_os if candidate_os != "unknown" else None,
             midy_tolerance_pt=midy_tolerance_pt,
         )
         l2_findings, l2_metrics = grade_layer2_contrast_and_entropy(
             nodes,
             image_path,
             cell_id=cell_id,
+            to_px=to_px,
             min_entropy=min_entropy,
         )
 
-        min_text_ratio = min(min_text_ratio, l2_metrics["minTextRatio"])
-        min_ui_ratio = min(min_ui_ratio, l2_metrics["minUIRatio"])
+        total_color_pairs += int(l2_metrics.get("checkedColorPairs") or 0)
+        if l2_metrics.get("contrastStatus") == "FAIL":
+            any_contrast_fail = True
+        if l2_metrics["minTextRatio"] is not None:
+            min_text_ratio = (
+                l2_metrics["minTextRatio"]
+                if min_text_ratio is None
+                else min(min_text_ratio, l2_metrics["minTextRatio"])
+            )
+        if l2_metrics["minUIRatio"] is not None:
+            min_ui_ratio = (
+                l2_metrics["minUIRatio"]
+                if min_ui_ratio is None
+                else min(min_ui_ratio, l2_metrics["minUIRatio"])
+            )
         if l2_metrics["entropy"] is not None:
             min_frame_entropy = (
                 l2_metrics["entropy"]
@@ -789,6 +1303,7 @@ def grade_bundle(
         )
 
     overall = combine_verdicts(cell_verdicts)
+    contrast_status = "UNMEASURED" if total_color_pairs == 0 else ("FAIL" if any_contrast_fail else "PASS")
     return {
         "verdict": overall.value,
         "platform": candidate_os,
@@ -801,8 +1316,10 @@ def grade_bundle(
             "findingCount": len(all_findings),
         },
         "contrast": {
-            "minTextRatio": round(min_text_ratio, 3),
-            "minUIRatio": round(min_ui_ratio, 3),
+            "contrastStatus": contrast_status,
+            "checkedColorPairs": total_color_pairs,
+            "minTextRatio": round(min_text_ratio, 3) if min_text_ratio is not None else None,
+            "minUIRatio": round(min_ui_ratio, 3) if min_ui_ratio is not None else None,
         },
         "minFrameEntropy": round(min_frame_entropy, 4) if min_frame_entropy is not None else None,
         "cells": cell_reports,
@@ -812,24 +1329,66 @@ def grade_bundle(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Faber Layer 3 Evidence Grader")
-    parser.add_argument("bundle_dir", type=Path, help="Path to EvidenceBundle directory")
-    parser.add_argument("--baseline", type=Path, default=None, help="Same-OS baseline PNG directory")
+    parser.add_argument("bundle_dir", nargs="?", type=Path, default=None, help="Path to EvidenceBundle directory")
+    parser.add_argument(
+        "--geometry-json",
+        "--inspect-json",
+        dest="geometry_json",
+        type=Path,
+        default=None,
+        help="Path to raw geometry or `faber inspect` observation JSON",
+    )
+    parser.add_argument("--image", type=Path, default=None, help="Captured frame PNG path for --geometry-json")
+    parser.add_argument("--platform", type=str, default=None, help="Platform override (e.g. web, macos)")
+    parser.add_argument("--baseline", type=Path, default=None, help="Same-OS baseline PNG or directory")
     parser.add_argument("--midy-tolerance", type=float, default=1.0, help="Row midY tolerance in pt")
     parser.add_argument("--min-entropy", type=float, default=0.5, help="Minimum Shannon entropy (bits)")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     args = parser.parse_args(argv)
 
-    report = grade_bundle(
-        args.bundle_dir,
-        baseline_dir=args.baseline,
-        midy_tolerance_pt=args.midy_tolerance,
-        min_entropy=args.min_entropy,
-    )
+    if args.geometry_json is not None:
+        if not args.geometry_json.is_file():
+            err_report = {
+                "verdict": Verdict.INFRA_ERROR.value,
+                "reason": "GEOMETRY_JSON_MISSING",
+                "exitCodeHint": EXIT_INFRA,
+                "findings": [],
+                "cells": [],
+            }
+            if args.json:
+                print(json.dumps(err_report, indent=2))
+            else:
+                print(f"Faber Grader: INFRA_ERROR (missing {args.geometry_json})", file=sys.stderr)
+            return EXIT_INFRA
+        payload = json.loads(args.geometry_json.read_text(encoding="utf-8"))
+        base_img = args.baseline if (args.baseline and args.baseline.is_file()) else None
+        report = grade_inspect_payload(
+            payload,
+            image_path=args.image,
+            baseline_image=base_img,
+            platform_override=args.platform,
+            midy_tolerance_pt=args.midy_tolerance,
+            min_entropy=args.min_entropy,
+        )
+    elif args.bundle_dir is not None:
+        report = grade_bundle(
+            args.bundle_dir,
+            baseline_dir=args.baseline,
+            midy_tolerance_pt=args.midy_tolerance,
+            min_entropy=args.min_entropy,
+        )
+    else:
+        parser.error("Provide bundle_dir or --geometry-json <path>")
+        return EXIT_USAGE
+
     if args.json:
         print(json.dumps(report, indent=2))
     else:
         print(f"Faber Grader: {report['verdict']} ({report.get('summary', {}).get('findingCount', 0)} findings)")
-    return 0 if report["verdict"] in (Verdict.PASS.value, Verdict.SKIPPED.value) else 1
+
+    if report.get("verdict") == Verdict.INFRA_ERROR.value or report.get("reason") == "UNSETTLED_FRAME":
+        return EXIT_INFRA
+    return EXIT_PASS if report["verdict"] in (Verdict.PASS.value, Verdict.SKIPPED.value) else EXIT_FAIL
 
 
 if __name__ == "__main__":

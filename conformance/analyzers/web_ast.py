@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional, Sequence
 
 from ..rules import Finding, make_finding
 from .common import (
@@ -63,6 +63,16 @@ TS_STYLE_NUMERIC_KEYS = frozenset({
 })
 
 DIVIDER_SELECTOR_RE = re.compile(r"(titlebar|sidebar|header|card|toolbar|nav|pane)", re.IGNORECASE)
+UNSAFE_MINMAX_RE = re.compile(r"minmax\(\s*(\d+)px\s*,\s*1fr\s*\)", re.IGNORECASE)
+USER_SELECT_PROSE_RE = re.compile(r"^(?:body|main|article|p)(?:[.#\[:].*)?$", re.IGNORECASE)
+DIV_SPAN_CLICK_RE = re.compile(r"<(?:div|span)\b[^>]*(?:onClick|onclick|@click|on:click)\s*=[^>]*>")
+IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE | re.DOTALL)
+ONPASTE_BLOCK_RE = re.compile(r"onPaste\s*=\s*\{[^}]*preventDefault\s*\(\s*\)", re.IGNORECASE | re.DOTALL)
+STYLE_BLOCK_RE = re.compile(r"<style\b[^>]*>(.*?)</style>", re.IGNORECASE | re.DOTALL)
+INLINE_HTML_OUTLINE_NONE_RE = re.compile(
+    r"""style\s*=\s*["'][^"']*\boutline\s*:\s*(?:none|0(?:px)?)\b[^"']*["']""",
+    re.IGNORECASE,
+)
 
 
 def _strip_css_comments(source: str) -> str:
@@ -73,7 +83,36 @@ def _strip_css_comments(source: str) -> str:
     return re.sub(r"/\*.*?\*/", _repl, source, flags=re.DOTALL)
 
 
-def analyze_css(path: Path, source: str) -> List[Finding]:
+def _strip_html_comments(source: str) -> str:
+    """Strip <!-- ... --> comments while preserving line numbers."""
+    def _repl(m: re.Match[str]) -> str:
+        return "\n" * m.group(0).count("\n")
+
+    return re.sub(r"<!--.*?-->", _repl, source, flags=re.DOTALL)
+
+
+def _has_focus_visible_indicator(code: str) -> bool:
+    """Return True if stylesheet defines a visible :focus-visible outline, box-shadow, or border."""
+    for m in re.finditer(r"([^{}]*:focus-visible[^{}]*)\{", code, re.IGNORECASE):
+        body, _ = extract_brace_block(code, m.end() - 1)
+        for decl in body.split(";"):
+            if ":" not in decl:
+                continue
+            prop, val = decl.split(":", 1)
+            p = prop.strip().lower()
+            v = val.strip().lower()
+            if p in {"outline", "outline-width", "box-shadow", "border", "border-color"} and v not in {"none", "0", "0px"}:
+                return True
+    return False
+
+
+def analyze_css(
+    path: Path,
+    source: str,
+    *,
+    line_offset: int = 0,
+    raw_lines_override: Optional[Sequence[str]] = None,
+) -> List[Finding]:
     """Structural CSS rule/declaration analyzer (handles multiline values, calc(), :focus, dividers)."""
     findings: List[Finding] = []
     file_str = str(path)
@@ -82,19 +121,22 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
         return findings
 
     exempt_tok002 = is_generated_token_file(path, source)
-    raw_lines = source.splitlines()
+    raw_lines = raw_lines_override if raw_lines_override is not None else source.splitlines()
     code = _strip_css_comments(source)
     is_gtk_css = bool(
         re.search(r"@define-color\b|@(?:window|view|card|accent|success|warning|error)_[a-z_]+|alpha\s*\(\s*@", code)
     )
+    has_focus_visible_fallback = _has_focus_visible_indicator(code)
+    has_motion_decl = "@keyframes" in code.lower()
+    first_motion_line = 0
 
     # GTK4 @define-color with raw hex outside generated token stylesheets
     if not exempt_tok002:
         for m in re.finditer(r"@define-color\s+([A-Za-z0-9_-]+)\s+([^;]+);", code):
             val = m.group(2).strip()
             if HEX_COLOR_RE.search(val):
-                line_no = line_at_offset(code, m.start())
-                if not has_allow_comment(raw_lines, line_no, "raw-color"):
+                line_no = line_offset + line_at_offset(code, m.start())
+                if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):
                     findings.append(
                         make_finding(
                             "TOK-002",
@@ -123,6 +165,7 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
 
         is_root_token_block = ":root" in selector
         is_focus_selector = ":focus" in selector
+        is_focus_visible_sel = ":focus-visible" in selector
 
         # Split declarations by ';'
         decl_offset = 0
@@ -135,34 +178,39 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
             prop = prop.strip().lower()
             val = val.strip()
             leading_ws = len(decl) - len(decl.lstrip())
-            line_no = line_at_offset(code, block_start_offset + decl_offset + leading_ws)
+            line_no = line_offset + line_at_offset(code, block_start_offset + decl_offset + leading_ws)
             decl_offset += len(decl) + 1
 
             # Skip custom property definitions inside :root
             if is_root_token_block and prop.startswith("--"):
                 continue
 
+            if prop in {"animation", "animation-name", "transition", "transition-property"}:
+                has_motion_decl = True
+                if first_motion_line == 0:
+                    first_motion_line = line_no
+
             # TOK-001: calc(...) token arithmetic (e.g., calc(var(--ds-space-md) + 4px))
             if "calc(" in val and "var(--" in val and re.search(r"[+\-*/]\s*\d", val):
-                findings.append(
-                    make_finding(
-                        "TOK-001",
-                        f"CSS token arithmetic '{prop}: {val}' is forbidden; define an explicit token.",
-                        path=file_str,
-                        line=line_no,
-                        snippet=f"{prop}: {val}",
+                if not has_allow_comment(raw_lines, line_no, "TOK-001"):
+                    findings.append(
+                        make_finding(
+                            "TOK-001",
+                            f"CSS token arithmetic '{prop}: {val}' is forbidden; define an explicit token.",
+                            path=file_str,
+                            line=line_no,
+                            snippet=f"{prop}: {val}",
+                        )
                     )
-                )
                 continue
 
             # TOK-001: Raw px/rem/em/pt in layout properties outside var(--*)
             if prop in CSS_LAYOUT_PROPS and not exempt_tok002:
-                # Remove var(...) calls before checking for raw units
                 without_vars = re.sub(r"var\s*\([^)]*\)", "", val)
                 if re.search(r"(?<![A-Za-z0-9_-])(?:[1-9]\d*(?:\.\d+)?|0?\.\d+)(?:px|rem|em|pt)\b", without_vars):
                     if not (
                         has_allow_comment(raw_lines, line_no, "gtk4-14-css")
-                        or has_allow_comment(raw_lines, line_no, "raw-unit")
+                        or has_allow_comment(raw_lines, line_no, "raw-unit", aliases=("TOK-001",))
                     ):
                         remediation = (
                             "use generated token classes, runtime var(--*) expansion (GTK 4.14), or native var(--*) (GTK 4.16+)."
@@ -181,15 +229,31 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
 
             # TOK-002: Raw hex colors
             if not exempt_tok002 and HEX_COLOR_RE.search(val):
-                findings.append(
-                    make_finding(
-                        "TOK-002",
-                        f"Raw hex color in '{prop}: {val}' is forbidden; use semantic CSS custom properties.",
-                        path=file_str,
-                        line=line_no,
-                        snippet=f"{prop}: {val}",
+                if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):
+                    findings.append(
+                        make_finding(
+                            "TOK-002",
+                            f"Raw hex color in '{prop}: {val}' is forbidden; use semantic CSS custom properties.",
+                            path=file_str,
+                            line=line_no,
+                            snippet=f"{prop}: {val}",
+                        )
                     )
-                )
+
+            # web.focus.outline-none: outline: none/0 without :focus-visible indicator
+            if prop in {"outline", "outline-width"} and val.lower() in {"none", "0", "0px"}:
+                if (is_focus_visible_sel or not has_focus_visible_fallback) and not has_allow_comment(
+                    raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)
+                ):
+                    findings.append(
+                        make_finding(
+                            "web.focus.outline-none",
+                            f"Focus indicator stripped via '{prop}: {val}' on '{selector}' without visible :focus-visible ring.",
+                            path=file_str,
+                            line=line_no,
+                            snippet=f"{selector} {{ {prop}: {val} }}",
+                        )
+                    )
 
             # TOK-002: Blue focus rings & all-around 3px halos & :focus border-color mutation
             if is_focus_selector:
@@ -226,7 +290,9 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
 
             # TOK-003: Stray hairline dividers on chrome containers
             if prop in {"border-bottom", "border-top"} and re.search(r"\b1px\s+solid\b", val):
-                if DIVIDER_SELECTOR_RE.search(selector) and not has_allow_comment(raw_lines, line_no, "semantic-separator"):
+                if DIVIDER_SELECTOR_RE.search(selector) and not has_allow_comment(
+                    raw_lines, line_no, "semantic-separator", aliases=("TOK-003",)
+                ):
                     findings.append(
                         make_finding(
                             "TOK-003",
@@ -236,6 +302,79 @@ def analyze_css(path: Path, source: str) -> List[Finding]:
                             snippet=f"{selector} {{ {prop}: {val} }}",
                         )
                     )
+
+            # web.layout.grid-overflow-375: bare minmax(>200px, 1fr)
+            if prop == "grid-template-columns" and "min(" not in val:
+                gm = UNSAFE_MINMAX_RE.search(val)
+                if gm and int(gm.group(1)) > 200 and not has_allow_comment(
+                    raw_lines, line_no, "web.layout.grid-overflow-375", aliases=("WEB-GRID-OVERFLOW-375",)
+                ):
+                    findings.append(
+                        make_finding(
+                            "web.layout.grid-overflow-375",
+                            f"Bare '{gm.group(0)}' overflows 375px viewports; wrap with min({gm.group(1)}px, 100%).",
+                            path=file_str,
+                            line=line_no,
+                            snippet=f"{prop}: {val}",
+                        )
+                    )
+
+            # web.motion.transition-all
+            if prop in {"transition", "transition-property"} and re.search(r"(?:^|[\s,])all(?:\s|$|,)", val, re.IGNORECASE):
+                if not has_allow_comment(
+                    raw_lines, line_no, "web.motion.transition-all", aliases=("WEB-TRANSITION-ALL",)
+                ):
+                    findings.append(
+                        make_finding(
+                            "web.motion.transition-all",
+                            "Avoid 'transition: all'; list explicit compositor properties (transform, opacity).",
+                            path=file_str,
+                            line=line_no,
+                            snippet=f"{prop}: {val}",
+                        )
+                    )
+
+            # web.layout.raw-vh
+            if re.search(r"(?<![A-Za-z0-9_])100vh\b", val, re.IGNORECASE) and "dvh" not in val.lower():
+                if not has_allow_comment(raw_lines, line_no, "web.layout.raw-vh", aliases=("WEB-RAW-VH",)):
+                    findings.append(
+                        make_finding(
+                            "web.layout.raw-vh",
+                            f"Raw '100vh' in '{prop}: {val}' clips under mobile browser chrome; use '100dvh'.",
+                            path=file_str,
+                            line=line_no,
+                            snippet=f"{prop}: {val}",
+                        )
+                    )
+
+            # web.typography.user-select-none on prose/body
+            if prop in {"user-select", "-webkit-user-select"} and val.lower() == "none":
+                selectors = [s.strip() for s in selector.split(",")]
+                if any(USER_SELECT_PROSE_RE.match(s) for s in selectors) and not has_allow_comment(
+                    raw_lines, line_no, "web.typography.user-select-none", aliases=("WEB-USER-SELECT-NONE",)
+                ):
+                    findings.append(
+                        make_finding(
+                            "web.typography.user-select-none",
+                            f"'{prop}: none' on prose/root selector '{selector}' prevents text selection.",
+                            path=file_str,
+                            line=line_no,
+                            snippet=f"{selector} {{ {prop}: {val} }}",
+                        )
+                    )
+
+    if has_motion_decl and not re.search(r"prefers-reduced-motion\s*:\s*reduce", code, re.IGNORECASE):
+        check_line = first_motion_line or (line_offset + 1)
+        if not has_allow_comment(raw_lines, check_line, "web.motion.reduced-motion", aliases=("WEB-REDUCED-MOTION",)):
+            findings.append(
+                make_finding(
+                    "web.motion.reduced-motion",
+                    "Stylesheet defines animations/transitions without '@media (prefers-reduced-motion: reduce)'.",
+                    path=file_str,
+                    line=check_line,
+                    snippet="prefers-reduced-motion: reduce",
+                )
+            )
 
     return findings
 
@@ -253,73 +392,200 @@ def _extract_ts_constants(code: str) -> Dict[str, float]:
 
 
 def analyze_ts_html(path: Path, source: str) -> List[Finding]:
-    """Analyze TypeScript / TSX / HTML files for Tier 1 scar rules."""
+    """Analyze TypeScript / TSX / HTML files for Tier 1 scar and Web HIG rules."""
     findings: List[Finding] = []
     file_str = str(path)
     raw_lines = source.splitlines()
-    code = strip_c_comments(source, nested_block=False)
+    is_html = path.suffix.lower() in {".html", ".htm"}
+
+    code = _strip_html_comments(source) if is_html else source
+    code = strip_c_comments(code, nested_block=False)
     local_consts = _extract_ts_constants(code)
 
+    # For HTML/HTM files, also analyze embedded <style>...</style> blocks cleanly
+    if is_html:
+        for sm in STYLE_BLOCK_RE.finditer(code):
+            style_inner = sm.group(1)
+            style_start_line = line_at_offset(code, sm.start(1))
+            findings.extend(
+                analyze_css(
+                    path,
+                    style_inner,
+                    line_offset=style_start_line - 1,
+                    raw_lines_override=raw_lines,
+                )
+            )
+        # Strip <style> bodies before scanning HTML markup for JS/JSX/hex tokens
+        code_markup = STYLE_BLOCK_RE.sub(lambda m: "\n" * m.group(0).count("\n"), code)
+    else:
+        code_markup = code
+
     # TOK-001: Local metrics laundering objects
-    for m in re.finditer(r"\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\{", code):
+    for m in re.finditer(r"\bconst\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\{", code_markup):
         name = m.group(1)
         if LAUNDERING_CONTAINER_RE.search(name):
-            body, _ = extract_brace_block(code, m.end() - 1)
-            if re.search(r":\s*\d+(?:\.\d+)?", body):
+            body, _ = extract_brace_block(code_markup, m.end() - 1)
+            line_no = line_at_offset(code_markup, m.start())
+            if re.search(r":\s*\d+(?:\.\d+)?", body) and not has_allow_comment(raw_lines, line_no, "TOK-001"):
                 findings.append(
                     make_finding(
                         "TOK-001",
                         f"Local metrics laundering object '{name}' defines raw numeric layout constants.",
                         path=file_str,
-                        line=line_at_offset(code, m.start()),
+                        line=line_no,
                         snippet=m.group(0),
                     )
                 )
 
-    # TOK-001: Inline React style={{ padding: 12 }} or style={{ gap: GAP }}
-    for m in re.finditer(r"style\s*=\s*\{\s*\{", code):
+    # TOK-001 + web.focus.outline-none: Inline React style={{ ... }}
+    for m in re.finditer(r"style\s*=\s*\{\s*\{", code_markup):
         inner_brace = m.end() - 1
-        body, _ = extract_brace_block(code, inner_brace)
-        line_no = line_at_offset(code, m.start())
+        body, _ = extract_brace_block(code_markup, inner_brace)
+        line_no = line_at_offset(code_markup, m.start())
         for entry in body.split(","):
             if ":" not in entry:
                 continue
             k, v = entry.split(":", 1)
             k = k.strip()
-            v = v.strip().strip("\"'")
+            v_clean = v.strip().strip("\"'")
+            if k == "outline" and v_clean.lower() in {"none", "0", "0px"}:
+                if not has_allow_comment(raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)):
+                    findings.append(
+                        make_finding(
+                            "web.focus.outline-none",
+                            "Inline JSX style strips outline without a visible :focus-visible replacement.",
+                            path=file_str,
+                            line=line_no,
+                            snippet=f"style={{{{ {k}: {v.strip()} }}}}",
+                        )
+                    )
+                continue
             if k not in TS_STYLE_NUMERIC_KEYS:
                 continue
-            if "var(--" in v:
+            if "var(--" in v_clean:
                 continue
-            folded = try_fold_numeric_expr(v, local_consts)
-            if folded is not None and folded != 0.0:
+            folded = try_fold_numeric_expr(v_clean, local_consts)
+            if folded is not None and folded != 0.0 and not has_allow_comment(raw_lines, line_no, "TOK-001"):
                 findings.append(
                     make_finding(
                         "TOK-001",
-                        f"Raw/folded numeric inline style '{k}: {v}' (={folded:g}) forbidden; use CSS var(--*).",
+                        f"Raw/folded numeric inline style '{k}: {v_clean}' (={folded:g}) forbidden; use CSS var(--*).",
                         path=file_str,
                         line=line_no,
-                        snippet=f"style={{{{ {k}: {v} }}}}",
+                        snippet=f"style={{{{ {k}: {v_clean} }}}}",
                     )
                 )
 
-    # TOK-002: Raw hex colors in TSX/HTML
-    for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']', code):
-        line_no = line_at_offset(code, m.start())
-        findings.append(
-            make_finding(
-                "TOK-002",
-                f"Raw hex color '{m.group(1)}' forbidden in TS/HTML; use semantic CSS custom properties.",
-                path=file_str,
-                line=line_no,
-                snippet=m.group(0),
+    # web.focus.outline-none in inline HTML style="..."
+    for m in INLINE_HTML_OUTLINE_NONE_RE.finditer(code_markup):
+        line_no = line_at_offset(code_markup, m.start())
+        if not has_allow_comment(raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)):
+            findings.append(
+                make_finding(
+                    "web.focus.outline-none",
+                    "Inline HTML style strips outline without a visible :focus-visible indicator.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0)[:120],
+                )
             )
-        )
+
+    # web.focus.outline-none: Tailwind/utility outline-none without focus-visible replacement
+    for m in re.finditer(r"\boutline-none\b", code_markup):
+        line_no = line_at_offset(code_markup, m.start())
+        line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
+        if re.search(r"\bfocus-visible:(?:outline|ring)\b", line_text):
+            continue
+        if not has_allow_comment(raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)):
+            findings.append(
+                make_finding(
+                    "web.focus.outline-none",
+                    "Utility class 'outline-none' lacks a visible 'focus-visible:outline' or 'focus-visible:ring' replacement.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=line_text.strip()[:120] or "outline-none",
+                )
+            )
+
+    # web.motion.transition-all: Tailwind/utility transition-all
+    for m in re.finditer(r"\btransition-all\b", code_markup):
+        line_no = line_at_offset(code_markup, m.start())
+        if not has_allow_comment(raw_lines, line_no, "web.motion.transition-all", aliases=("WEB-TRANSITION-ALL",)):
+            findings.append(
+                make_finding(
+                    "web.motion.transition-all",
+                    "Avoid utility class 'transition-all'; animate explicit compositor properties.",
+                    path=file_str,
+                    line=line_no,
+                    snippet="transition-all",
+                )
+            )
+
+    # web.a11y.div-click: clickable <div> or <span>
+    for m in DIV_SPAN_CLICK_RE.finditer(code_markup):
+        line_no = line_at_offset(code_markup, m.start())
+        if not has_allow_comment(
+            raw_lines, line_no, "web.a11y.div-click", aliases=("WEB-CLICKABLE-NONSEMANTIC",)
+        ):
+            findings.append(
+                make_finding(
+                    "web.a11y.div-click",
+                    "Non-semantic clickable <div> or <span> detected; use native <button type='button'> or <a href>.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0)[:120],
+                )
+            )
+
+    # web.a11y.img-no-alt: <img> without alt attribute
+    for m in IMG_TAG_RE.finditer(code_markup):
+        attrs = m.group(1)
+        if "{..." in attrs or re.search(r"\balt\s*=", attrs, re.IGNORECASE):
+            continue
+        line_no = line_at_offset(code_markup, m.start())
+        if not has_allow_comment(raw_lines, line_no, "web.a11y.img-no-alt", aliases=("WEB-IMG-NO-ALT",)):
+            findings.append(
+                make_finding(
+                    "web.a11y.img-no-alt",
+                    "<img> element is missing an alt attribute.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0)[:120],
+                )
+            )
+
+    # web.a11y.block-paste
+    for m in ONPASTE_BLOCK_RE.finditer(code_markup):
+        line_no = line_at_offset(code_markup, m.start())
+        if not has_allow_comment(raw_lines, line_no, "web.a11y.block-paste", aliases=("WEB-BLOCK-PASTE",)):
+            findings.append(
+                make_finding(
+                    "web.a11y.block-paste",
+                    "Blocking paste via onPaste preventDefault() harms accessibility and password managers.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0)[:120],
+                )
+            )
+
+    # TOK-002: Raw hex colors in TSX/HTML
+    for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']', code_markup):
+        line_no = line_at_offset(code_markup, m.start())
+        if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):
+            findings.append(
+                make_finding(
+                    "TOK-002",
+                    f"Raw hex color '{m.group(1)}' forbidden in TS/HTML; use semantic CSS custom properties.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
+            )
 
     # TOK-003: Stray <hr> dividers
-    for m in re.finditer(r"<hr\b[^>]*>", code, re.IGNORECASE):
-        line_no = line_at_offset(code, m.start())
-        if not has_allow_comment(raw_lines, line_no, "semantic-separator"):
+    for m in re.finditer(r"<hr\b[^>]*>", code_markup, re.IGNORECASE):
+        line_no = line_at_offset(code_markup, m.start())
+        if not has_allow_comment(raw_lines, line_no, "semantic-separator", aliases=("TOK-003",)):
             findings.append(
                 make_finding(
                     "TOK-003",
@@ -331,46 +597,65 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
             )
 
     # TOK-004: Icon-only <button> missing aria-label
-    for m in re.finditer(r"<button\b([^>]*)>(.*?)</button>", code, re.DOTALL | re.IGNORECASE):
+    for m in re.finditer(r"<button\b([^>]*)>(.*?)</button>", code_markup, re.DOTALL | re.IGNORECASE):
         attrs, inner = m.group(1), m.group(2)
         inner_clean = re.sub(r"<[^>]+>", "", inner).strip()
         has_icon = bool(re.search(r"<svg\b|<Icon\b|className=[\"'][^\"']*icon", inner, re.IGNORECASE))
         if has_icon and not inner_clean and "aria-label" not in attrs and "aria-labelledby" not in attrs:
-            findings.append(
-                make_finding(
-                    "TOK-004",
-                    "Icon-only <button> is missing aria-label.",
-                    path=file_str,
-                    line=line_at_offset(code, m.start()),
-                    snippet=m.group(0)[:120],
+            line_no = line_at_offset(code_markup, m.start())
+            if not has_allow_comment(raw_lines, line_no, "TOK-004"):
+                findings.append(
+                    make_finding(
+                        "TOK-004",
+                        "Icon-only <button> is missing aria-label.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=m.group(0)[:120],
+                    )
                 )
-            )
 
     # STA-001: onKeyDown handling Enter/Backspace without isComposing guard
-    for m in re.finditer(r"(?:onKeyDown|handleKeyDown)\s*[=:]\s*(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>\s*\{", code):
-        body, _ = extract_brace_block(code, m.end() - 1)
+    for m in re.finditer(r"(?:onKeyDown|handleKeyDown)\s*[=:]\s*(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>\s*\{", code_markup):
+        body, _ = extract_brace_block(code_markup, m.end() - 1)
         if re.search(r"['\"](?:Enter|Backspace)['\"]", body) and "isComposing" not in body:
+            line_no = line_at_offset(code_markup, m.start())
+            if not has_allow_comment(raw_lines, line_no, "STA-001"):
+                findings.append(
+                    make_finding(
+                        "STA-001",
+                        "Keyboard handler intercepts Enter/Backspace without checking isComposing (CJK IME guard).",
+                        path=file_str,
+                        line=line_no,
+                        snippet=m.group(0),
+                    )
+                )
+
+    # web.chrome.no-fake-traffic-lights
+    lower_src = code.lower()
+    if "#ff5f56" in lower_src and "#ffbd2e" in lower_src and "#27c93f" in lower_src:
+        if not has_allow_comment(raw_lines, 1, "web.chrome.no-fake-traffic-lights"):
             findings.append(
                 make_finding(
-                    "STA-001",
-                    "Keyboard handler intercepts Enter/Backspace without checking isComposing (CJK IME guard).",
+                    "web.chrome.no-fake-traffic-lights",
+                    "Fake macOS traffic-light palette detected inside Web UI.",
                     path=file_str,
-                    line=line_at_offset(code, m.start()),
-                    snippet=m.group(0),
+                    line=1,
+                    snippet="#ff5f56 #ffbd2e #27c93f",
                 )
             )
 
     # OPT-003: Placeholder strings (skip unit test files)
     if not is_test_file(path):
-        for line_no, lit in find_placeholders(code):
-            findings.append(
-                make_finding(
-                    "OPT-003",
-                    f"Forbidden placeholder string {lit} found in Web UI.",
-                    path=file_str,
-                    line=line_no,
-                    snippet=lit,
+        for line_no, lit in find_placeholders(code_markup):
+            if not has_allow_comment(raw_lines, line_no, "OPT-003"):
+                findings.append(
+                    make_finding(
+                        "OPT-003",
+                        f"Forbidden placeholder string {lit} found in Web UI.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=lit,
+                    )
                 )
-            )
 
     return findings

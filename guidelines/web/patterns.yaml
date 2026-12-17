@@ -1,0 +1,125 @@
+schema_version: "1.0"
+platform: web
+patterns:
+  - id: navigation-shell
+    title: "Semantic Landmark App Shell"
+    summary: "Structure desktop and mobile web workbenches using <header>, <nav>, <main>, and <aside> landmarks with overflow-safe CSS Grid."
+    recommended_elements:
+      - "<nav aria-label='Primary'>"
+      - "<main>"
+      - "<aside aria-label='Inspector'>"
+    anti_patterns:
+      - "Nested div soup with zero semantic landmarks"
+      - "Fake macOS traffic-light dots inside web header"
+    rule_ids:
+      - web.chrome.no-fake-traffic-lights
+      - layout.clip
+
+  - id: toolbar-and-command-bar
+    title: "Semantic Action Toolbar"
+    summary: "Align horizontal header controls on one baseline with >= 24x24 CSS px targets and clear :focus-visible indicators."
+    recommended_elements:
+      - "<header role='banner'>"
+      - "<button type='button'>"
+    anti_patterns:
+      - "Misaligned icon pills with asymmetric vertical padding"
+      - "outline: none without :focus-visible"
+    rule_ids:
+      - layout.row-alignment
+      - web.target.hit-area
+      - web.focus.outline-none
+
+  - id: inspector-and-detail-pane
+    title: "Contextual Inspector Side Panel"
+    summary: "Keep contextual property controls inside a collapsible <aside> inspector with tabular numeric readouts and clean empty states."
+    recommended_elements:
+      - "<aside>"
+      - "<dl>"
+    anti_patterns:
+      - "Secondary floating toolbars stacked above viewport"
+    rule_ids:
+      - layout.clip
+      - contrast.wcag-aa.text
+
+  - id: modal-sheet-and-popover
+    title: "Native Dialog and Popover Layer"
+    summary: "Use native <dialog> (showModal()) or popover='auto' with Escape dismissal, focus trapping, and background inertness."
+    recommended_elements:
+      - "<dialog>"
+      - "popover='auto'"
+    anti_patterns:
+      - "High z-index div overlays lacking keyboard focus management"
+    rule_ids:
+      - web.a11y.div-click
+      - web.focus.outline-none
+
+  - id: action-buttons-and-hit-targets
+    title: "Native Buttons and Hit Target Floor"
+    summary: "Use <button type='button|submit'> and <a href> with >= 24x24 CSS px hit areas and accessible labels."
+    recommended_elements:
+      - "<button type='button'>"
+      - "<a href='...'>"
+    anti_patterns:
+      - "<div onClick=...>"
+      - "18x18 icon-only buttons without aria-label"
+    rule_ids:
+      - web.a11y.div-click
+      - web.target.hit-area
+      - a11y.name.missing
+
+  - id: forms-and-text-input
+    title: "Accessible Forms and CJK IME Composers"
+    summary: "Pair <label for> with inputs, set autocomplete/inputmode, allow paste, and guard Enter/Backspace with event.isComposing."
+    recommended_elements:
+      - "<label for='...'>"
+      - "<input autocomplete='...'>"
+      - "<textarea>"
+    anti_patterns:
+      - "onPaste preventDefault"
+      - "Submitting on Enter during CJK IME composition"
+    rule_ids:
+      - web.a11y.block-paste
+      - a11y.name.missing
+
+  - id: lists-tables-and-collections
+    title: "Reflow-Safe Grids and Structured Lists"
+    summary: "Use semantic <ul>/<table> markup and guard responsive grid tracks with minmax(min(280px, 100%), 1fr)."
+    recommended_elements:
+      - "<ul> / <li>"
+      - "<table>"
+    anti_patterns:
+      - "Bare minmax(280px, 1fr) overflowing 375px viewports"
+    rule_ids:
+      - web.layout.grid-overflow-375
+      - layout.clip
+
+  - id: typography-contrast-and-cjk
+    title: "Tokenized Color Schemes, Contrast, and CJK Leading"
+    summary: "Define Light/Dark CSS custom properties with WCAG AA / APCA contrast and >= 1.35x CJK line-height."
+    recommended_elements:
+      - ":root { color-scheme: light dark; }"
+    anti_patterns:
+      - "Low-contrast body copy (#777 on #999)"
+      - "Cramped CJK line-height < 1.35x"
+      - "user-select: none on prose"
+    rule_ids:
+      - contrast.wcag-aa.text
+      - contrast.wcag-aa.ui
+      - layout.cjk-truncation
+      - layout.cjk-leading
+      - web.typography.user-select-none
+
+  - id: feedback-empty-and-motion
+    title: "Fail-Loud Feedback and Reduced-Motion Physics"
+    summary: "Surface async status via aria-live, animate only transform/opacity, and honor prefers-reduced-motion: reduce."
+    recommended_elements:
+      - "aria-live='polite'"
+      - "@media (prefers-reduced-motion: reduce)"
+    anti_patterns:
+      - "transition: all"
+      - "100vh viewport clipping"
+    rule_ids:
+      - web.motion.transition-all
+      - web.motion.reduced-motion
+      - web.layout.raw-vh
+      - web.a11y.img-no-alt
