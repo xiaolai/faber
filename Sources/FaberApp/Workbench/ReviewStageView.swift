@@ -166,8 +166,13 @@ struct ReviewDiffOverlay: View {
 
     private func diffStage(_ diffState: DiffComparisonState) -> some View {
         let cell = diffState.cell
-        let afterImg = loadImage(path: cell.afterImagePath) ?? viewModel.focusedTarget?.lastGoodFrame?.image
-        let beforeImg = loadImage(path: cell.beforeImagePath) ?? viewModel.focusedTarget?.lastGoodFrame?.image
+        let cellTarget = viewModel.targetState(id: cell.targetId)
+        let afterImg = loadImage(path: cell.afterImagePath)
+            ?? cellTarget?.lastGoodFrame?.image
+            ?? viewModel.focusedTarget?.lastGoodFrame?.image
+        let beforeImg = loadImage(path: cell.beforeImagePath)
+            ?? cellTarget?.lastGoodFrame?.image
+            ?? viewModel.focusedTarget?.lastGoodFrame?.image
         let heatmapImg = loadImage(path: cell.heatmapImagePath)
 
         return VStack(spacing: 0) {
@@ -302,50 +307,57 @@ struct ReviewDiffOverlay: View {
     ) -> some View {
         let baseSize = (afterImg ?? beforeImg)?.size ?? size
         let fitted = LiveSurfaceCoordinateMapper.aspectFitRect(containerSize: size, imageSize: baseSize)
+        let canvasW = max(size.width, 1)
+        let canvasH = max(size.height, 1)
+        let splitX = canvasW * CGFloat(diffState.splitRatio)
         return ZStack(alignment: .topLeading) {
             if let beforeImg {
+                let beforeRect = LiveSurfaceCoordinateMapper.aspectFitRect(containerSize: size, imageSize: beforeImg.size)
                 Image(nsImage: beforeImg)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: max(fitted.width, 1), height: max(fitted.height, 1))
-                    .offset(x: fitted.minX, y: fitted.minY)
+                    .frame(width: max(beforeRect.width, 1), height: max(beforeRect.height, 1))
+                    .offset(x: beforeRect.minX, y: beforeRect.minY)
+                    .frame(width: canvasW, height: canvasH, alignment: .topLeading)
+                    .mask(alignment: .leading) {
+                        Rectangle()
+                            .frame(
+                                width: diffState.mode == .splitWipe ? max(0, splitX) : canvasW,
+                                height: canvasH
+                            )
+                    }
             } else {
                 Text("Baseline image unavailable")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .frame(width: size.width, height: size.height)
+                    .frame(width: canvasW, height: canvasH)
             }
 
             if let afterImg {
+                let afterRect = LiveSurfaceCoordinateMapper.aspectFitRect(containerSize: size, imageSize: afterImg.size)
                 if diffState.mode == .splitWipe {
-                    let splitX = size.width * CGFloat(diffState.splitRatio)
                     Image(nsImage: afterImg)
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: max(fitted.width, 1), height: max(fitted.height, 1))
-                        .offset(x: fitted.minX, y: fitted.minY)
+                        .frame(width: max(afterRect.width, 1), height: max(afterRect.height, 1))
+                        .offset(x: afterRect.minX, y: afterRect.minY)
+                        .frame(width: canvasW, height: canvasH, alignment: .topLeading)
                         .mask(alignment: .trailing) {
                             Rectangle()
-                                .frame(width: max(0, size.width - splitX), height: max(size.height, 1))
+                                .frame(width: max(0, canvasW - splitX), height: canvasH)
                         }
                     Rectangle()
                         .fill(Color.accentColor)
-                        .frame(width: WorkbenchMetrics.diffDividerWidth, height: max(size.height, 1))
+                        .frame(width: WorkbenchMetrics.diffDividerWidth, height: canvasH)
                         .offset(x: splitX - WorkbenchMetrics.diffDividerWidth * 0.5, y: 0)
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { value in
-                                    let width = max(size.width, 1)
-                                    let next = min(max(value.location.x / width, 0), 1)
-                                    viewModel.activeDiffState?.splitRatio = next
-                                }
-                        )
+                        .allowsHitTesting(false)
                 } else {
                     Image(nsImage: afterImg)
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: max(fitted.width, 1), height: max(fitted.height, 1))
-                        .offset(x: fitted.minX, y: fitted.minY)
+                        .frame(width: max(afterRect.width, 1), height: max(afterRect.height, 1))
+                        .offset(x: afterRect.minX, y: afterRect.minY)
+                        .frame(width: canvasW, height: canvasH, alignment: .topLeading)
                         .opacity(diffState.onionOpacity)
                 }
             }
@@ -370,7 +382,9 @@ struct ReviewDiffOverlay: View {
             }
 
             if diffState.showStructuralBounds,
-               let observation = diffState.cell.observation ?? viewModel.focusedTarget?.latestObservation {
+               let observation = diffState.cell.observation
+                   ?? viewModel.targetState(id: diffState.cell.targetId)?.latestObservation
+                   ?? viewModel.focusedTarget?.latestObservation {
                 let boundRect = LiveSurfaceCoordinateMapper.aspectFitRect(
                     containerSize: size,
                     imageSize: CGSize(width: observation.frame.clean.px[0], height: observation.frame.clean.px[1])
@@ -388,7 +402,16 @@ struct ReviewDiffOverlay: View {
                 }
             }
         }
-        .frame(width: max(size.width, 1), height: max(size.height, 1), alignment: .topLeading)
+        .frame(width: canvasW, height: canvasH, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard diffState.mode == .splitWipe else { return }
+                    let next = min(max(value.location.x / canvasW, 0), 1)
+                    viewModel.activeDiffState?.splitRatio = next
+                }
+        )
     }
 
     private func loadImage(path: String?) -> NSImage? {

@@ -17,14 +17,8 @@ struct CenterStageView: View {
                 .contentShape(Rectangle())
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(spacing: StudioMetrics.spaceXS) {
-                        #if !FABER_APP_STORE
-                        ContextNavigatorBar(viewModel: viewModel)
-                            .padding(.horizontal, StudioMetrics.spaceLG)
-                        #endif
-                        StageEnvironmentBar(viewModel: viewModel)
-                    }
-                    .padding(.top, StudioMetrics.spaceSM)
+                    StageEnvironmentBar(viewModel: viewModel)
+                        .padding(.top, StudioMetrics.spaceSM)
                 }
 
             statusFooter

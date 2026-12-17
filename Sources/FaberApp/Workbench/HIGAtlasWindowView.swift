@@ -117,7 +117,7 @@ struct HIGAtlasWindowView: View {
                 .padding(.vertical, WorkbenchMetrics.spaceXS)
                 .tag(pattern.id)
             }
-            .searchable(text: $viewModel.searchQuery, prompt: "Search 9 HIG patterns…")
+            .searchable(text: $viewModel.searchQuery, placement: .sidebar, prompt: "Search 9 HIG patterns…")
             .navigationSplitViewColumnWidth(min: WorkbenchMetrics.atlasSidebarWidth, ideal: WorkbenchMetrics.atlasSidebarWidth)
         } detail: {
             if let error = viewModel.loadError {
@@ -255,12 +255,19 @@ struct HIGAtlasWindowView: View {
         }
     }
 
+    static func digestAttributedLine(_ line: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: line,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(line)
+    }
+
     private func eraCard(_ card: EraRuntimeCard) -> some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
             Text(card.title)
                 .font(.caption.weight(.semibold))
             ForEach(Array(card.lines.prefix(WorkbenchMetrics.digestLineCount).enumerated()), id: \.offset) { _, line in
-                Text(line)
+                Text(Self.digestAttributedLine(line))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

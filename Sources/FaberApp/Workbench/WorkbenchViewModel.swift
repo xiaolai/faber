@@ -550,8 +550,9 @@ final class WorkbenchViewModel {
     func selectDeviceClass(_ deviceClass: WorkbenchDeviceClass) {
         selectedDeviceClass = deviceClass
         let matching = orderedCompareCandidates(for: deviceClass)
-        if !matching.contains(where: { $0.id == focusedTargetId }), let first = matching.first {
-            focusTarget(first.id)
+        if !matching.contains(where: { $0.id == focusedTargetId }),
+           let preferred = matching.first(where: { $0.lastGoodFrame != nil || $0.sessionId != nil }) ?? matching.first {
+            focusTarget(preferred.id)
         }
         if !allowCrossClassCompare {
             compareTargetIds = Array(matching.prefix(WorkbenchMetrics.compareMaxInlineColumns).map(\.id))
@@ -1363,23 +1364,37 @@ final class WorkbenchViewModel {
                 let client = daemonClient
                 let snapshot = target.latestObservation?.snapshot
                 let epoch = target.epoch
-                Task {
-                    _ = try? await client.addPin(
-                        projectId: record.projectId,
-                        session: sid,
-                        targetId: record.targetId,
-                        platform: record.platform,
-                        deviceClass: record.deviceClass,
-                        screenId: record.screenId,
-                        scenario: record.scenario,
-                        nx: record.nx,
-                        ny: record.ny,
-                        node: record.node,
-                        snapshot: snapshot,
-                        epoch: epoch,
-                        measuredRuleIds: record.measuredRuleIds,
-                        note: record.note
-                    )
+                let localID = record.pinId
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do {
+                        let daemonPin = try await client.addPin(
+                            projectId: record.projectId,
+                            session: sid,
+                            targetId: record.targetId,
+                            platform: record.platform,
+                            deviceClass: record.deviceClass,
+                            screenId: record.screenId,
+                            scenario: record.scenario,
+                            nx: record.nx,
+                            ny: record.ny,
+                            node: record.node,
+                            snapshot: snapshot,
+                            epoch: epoch,
+                            measuredRuleIds: record.measuredRuleIds,
+                            note: record.note
+                        )
+                        if let idx = self.pins.firstIndex(where: { $0.pinId == localID }) {
+                            self.pins[idx] = daemonPin
+                        } else {
+                            self.replacePin(daemonPin)
+                        }
+                        if self.selectedPinId == localID {
+                            self.selectedPinId = daemonPin.pinId
+                        }
+                    } catch {
+                        self.lastPinFeedback = error.localizedDescription
+                    }
                 }
             }
             return record
@@ -1426,6 +1441,10 @@ final class WorkbenchViewModel {
         if daemonConnected, let updated = try? await daemonClient.verifyPin(pinId: id) {
             replacePin(updated)
             lastPinFeedback = updated.verifyState.map(PinVerifyBadge.title) ?? "Re-verified"
+            await refreshSessionsFromDaemon(preservingErrors: true)
+            if let refreshed = targetState(id: updated.targetId), let sid = refreshed.sessionId {
+                await refreshInspectionAndAudit(targetId: refreshed.id, sessionId: sid, epoch: refreshed.epoch)
+            }
             return
         }
         let state = localPinVerification(id: id)
@@ -1464,6 +1483,14 @@ final class WorkbenchViewModel {
             resolvedSha: old.afterSha256
         ) else { return }
         pins[idx] = updated
+        if daemonConnected {
+            let client = daemonClient
+            Task { @MainActor [weak self] in
+                if let synced = try? await client.resolvePin(pinId: id) {
+                    self?.replacePin(synced)
+                }
+            }
+        }
     }
 
     func formatAgentBrief(for pin: PinRecord) -> String {

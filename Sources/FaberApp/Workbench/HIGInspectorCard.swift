@@ -310,14 +310,18 @@ struct HIGInspectorCard: View {
             HStack {
                 sectionHeader("HIG Findings (\(findings.count))")
                 Spacer(minLength: 0)
-                if let target = viewModel.focusedTarget, let sid = target.sessionId {
+                if let target = viewModel.focusedTarget, target.sessionId != nil {
                     Button {
                         Task {
-                            await viewModel.refreshInspectionAndAudit(
-                                targetId: target.id,
-                                sessionId: sid,
-                                epoch: target.epoch
-                            )
+                            _ = await viewModel.refreshSessionsFromDaemon(preservingErrors: true)
+                            if let refreshed = viewModel.targetState(id: target.id),
+                               let sid = refreshed.sessionId {
+                                await viewModel.refreshInspectionAndAudit(
+                                    targetId: refreshed.id,
+                                    sessionId: sid,
+                                    epoch: refreshed.epoch
+                                )
+                            }
                         }
                     } label: {
                         Image(systemName: "arrow.clockwise")
@@ -432,7 +436,7 @@ struct HIGInspectorCard: View {
 
                 HStack(alignment: .top, spacing: WorkbenchMetrics.spaceSM) {
                     pinCropColumn(title: "Before", path: pin.nodeCrop, sha: pin.beforeSha256)
-                    pinCropColumn(title: "After", path: nil, sha: pin.afterSha256)
+                    pinCropColumn(title: "After", path: Self.resolvedAfterCropPath(for: pin), sha: pin.afterSha256)
                 }
 
                 if let note = pin.note {
@@ -543,6 +547,26 @@ struct HIGInspectorCard: View {
         case .halfOpen: "Half-Open"
         case .unfolded: "Unfolded"
         }
+    }
+
+    static func resolvedAfterCropPath(for pin: PinRecord) -> String? {
+        guard let sha = pin.afterSha256,
+              sha.count == WorkbenchMetrics.shaFullLength,
+              sha.allSatisfy(\.isHexDigit),
+              pin.nodeCrop.contains("/sha256/") else { return nil }
+        let beforeURL = URL(fileURLWithPath: pin.nodeCrop)
+        let components = beforeURL.pathComponents
+        guard components.count > WorkbenchMetrics.shaPathTrailCount else { return nil }
+        let storeRoot = components.dropLast(WorkbenchMetrics.shaPathTrailCount).reduce(URL(fileURLWithPath: "/")) { base, comp in
+            comp == "/" ? base : base.appendingPathComponent(comp, isDirectory: true)
+        }
+        let shard1 = String(sha.prefix(WorkbenchMetrics.shaShardLength))
+        let shard2 = String(sha.dropFirst(WorkbenchMetrics.shaShardLength).prefix(WorkbenchMetrics.shaShardLength))
+        return storeRoot
+            .appendingPathComponent(shard1, isDirectory: true)
+            .appendingPathComponent(shard2, isDirectory: true)
+            .appendingPathComponent(sha, isDirectory: false)
+            .path
     }
 
     private func pinCropColumn(title: String, path: String?, sha: String?) -> some View {

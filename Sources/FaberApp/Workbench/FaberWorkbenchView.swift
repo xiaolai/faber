@@ -39,6 +39,7 @@ struct FaberWorkbenchView: View {
                 )) {
                     ForEach(WorkbenchLens.allCases) { lens in
                         Label(lens.displayName, systemImage: lens.symbolName)
+                            .accessibilityLabel(lens.displayName)
                             .tag(lens)
                     }
                 }

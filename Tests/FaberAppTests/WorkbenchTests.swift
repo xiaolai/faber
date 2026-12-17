@@ -624,5 +624,67 @@ struct WorkbenchTests {
         #expect(PinVerifyBadge.title(.stillFailing) == "Still failing")
         _ = HIGInspectorCard(viewModel: vm).body
     }
+
+    @Test("HIGAtlasWindowView parses markdown digest links cleanly and selectDeviceClass prefers active targets")
+    @MainActor
+    func digestMarkdownFormattingAndActiveTargetFocusPreference() throws {
+        let rendered = HIGAtlasWindowView.digestAttributedLine(
+            "Use `TabView` and [Apple default control size](https://developer.apple.com/design/human-interface-guidelines/accessibility) of 44 pt."
+        )
+        let plain = String(rendered.characters)
+        #expect(plain.contains("TabView"))
+        #expect(plain.contains("Apple default control size"))
+        #expect(!plain.contains("https://developer.apple.com"))
+        #expect(!plain.contains("[Apple default control size]"))
+
+        let vm = WorkbenchViewModel()
+        vm.selectDeviceClass(.phone)
+        #expect(vm.focusedTargetId == "iosMain")
+
+        let obs = try InspectObservation(
+            session: "s-web", epoch: 1, snapshot: "snap", revision: 1,
+            platform: .web,
+            frame: try InspectFrame(
+                clean: try InspectImage(image: "/tmp/w.png", px: [1440, 900]),
+                unit: .csspx,
+                toPx: [1, 0, 0, 1, 0, 0],
+                captureKind: .continuousVideo
+            ),
+            nodes: [],
+            consistency: .instrumented,
+            settle: .stable,
+            viewport: try AgentRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        if let idx = vm.targets.firstIndex(where: { $0.id == "webDesktop" }) {
+            vm.targets[idx].sessionId = "s-web"
+            vm.targets[idx].latestObservation = obs
+        }
+        vm.selectDeviceClass(.desktop)
+        #expect(vm.focusedTargetId == "webDesktop")
+
+        let sampleBefore = "/tmp/artifacts/sha256/ab/cd/" + String(repeating: "a", count: 64)
+        let afterSha = String(repeating: "b", count: 64)
+        let pin = try PinRecord(
+            pinId: "pin-1",
+            projectId: "mochie",
+            session: "s1",
+            targetId: "webDesktop",
+            platform: .web,
+            deviceClass: .desktop,
+            screenId: "inbox",
+            scenario: PinRecord.Scenario(name: "Typical", appearance: "Light", type: "Default", locale: "en-US", viewport: [1440, 900]),
+            nx: 0.5,
+            ny: 0.5,
+            nodeCrop: sampleBefore,
+            contextCrop: "/tmp/ctx.png",
+            reproduce: "faber audit",
+            beforeSha256: String(repeating: "a", count: 64),
+            afterSha256: afterSha,
+            verifyState: .cleared,
+            status: .open,
+            createdAt: "2026-12-18T00:00:00Z"
+        )
+        #expect(HIGInspectorCard.resolvedAfterCropPath(for: pin) == "/tmp/artifacts/sha256/bb/bb/" + afterSha)
+    }
     #endif
 }

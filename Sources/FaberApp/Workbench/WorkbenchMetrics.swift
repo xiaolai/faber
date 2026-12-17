@@ -113,6 +113,9 @@ enum WorkbenchMetrics {
     static let pinMaxCandidates: Int = 3
     static let pinCropThumbHeight: CGFloat = 72
     static let shaPrefixLength: Int = 12
+    static let shaShardLength: Int = 2
+    static let shaFullLength: Int = 64
+    static let shaPathTrailCount: Int = 3
     static let copyFeedbackTimeoutNs: UInt64 = 2_000_000_000
     static let digestLineCount: Int = 3
     static let nativeOSCount: Int = 7
