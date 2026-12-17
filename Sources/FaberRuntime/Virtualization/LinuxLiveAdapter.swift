@@ -327,7 +327,22 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         }
 
         let spec = try buildInputCommand(instance: instance, action: action, host: host)
-        try executor.executeChecked(spec)
+        let out = try executor.execute(spec)
+        if out.exitCode != 0 {
+            let trimmedErr = out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedErr.localizedCaseInsensitiveContains(".ydotool_socket")
+                || trimmedErr.localizedCaseInsensitiveContains("ydotoold")
+                || trimmedErr.localizedCaseInsensitiveContains("uinput") {
+                throw LiveRuntimeError.invalidInput(
+                    "Linux ydotool daemon is unavailable inside VM '\(instance)' (exit \(out.exitCode)): \(trimmedErr). Fix guest /dev/uinput permissions and restart ydotoold: 'limactl shell \(instance) -- sh -lc \"sudo chmod 0666 /dev/uinput && systemctl --user reset-failed ydotool.service && systemctl --user restart ydotool.service\"'."
+                )
+            }
+            throw LiveRuntimeError.commandFailed(
+                command: spec.displayString,
+                exitCode: out.exitCode,
+                stderr: trimmedErr
+            )
+        }
 
         return LiveActionReceipt(
             ok: true,
@@ -513,6 +528,21 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         return try buildGuestWaylandShellCommand(instance: instance, body: body, host: host)
     }
 
+    private func buildYdotoolBootstrapPrefix() -> String {
+        """
+        if [ -z "${YDOTOOL_SOCKET:-}" ]; then \
+        if [ -S "$XDG_RUNTIME_DIR/.ydotool_socket" ]; then export YDOTOOL_SOCKET="$XDG_RUNTIME_DIR/.ydotool_socket"; \
+        elif [ -S /tmp/.ydotool_socket ]; then export YDOTOOL_SOCKET="/tmp/.ydotool_socket"; \
+        else export YDOTOOL_SOCKET="$XDG_RUNTIME_DIR/.ydotool_socket"; fi; fi; \
+        if [ ! -S "$YDOTOOL_SOCKET" ]; then \
+        if [ -e /dev/uinput ] && [ ! -w /dev/uinput ] && command -v sudo >/dev/null 2>&1; then sudo -n chmod 0666 /dev/uinput >/dev/null 2>&1 || true; fi; \
+        if command -v systemctl >/dev/null 2>&1; then systemctl --user reset-failed ydotool.service faber-ydotoold.service >/dev/null 2>&1 || true; systemctl --user start ydotool.service >/dev/null 2>&1 || systemctl --user start faber-ydotoold.service >/dev/null 2>&1 || true; fi; \
+        if [ ! -S "$YDOTOOL_SOCKET" ] && command -v ydotoold >/dev/null 2>&1; then nohup ydotoold --socket-path="$YDOTOOL_SOCKET" >/dev/null 2>&1 </dev/null & fi; \
+        i=0; while [ ! -S "$YDOTOOL_SOCKET" ] && [ "$i" -lt 20 ]; do sleep 0.05; i=$((i + 1)); done; \
+        fi;
+        """
+    }
+
     public func buildInputCommand(
         instance: String,
         action: LiveInputAction,
@@ -526,7 +556,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             }
             let ix = Int(x.rounded())
             let iy = Int(y.rounded())
-            body = "ydotool mousemove --absolute -x \(ix) -y \(iy) && ydotool click 0xC0"
+            body = "\(buildYdotoolBootstrapPrefix()) ydotool mousemove --absolute -x \(ix) -y \(iy) && ydotool click 0xC0"
         case .type(let text, _):
             let clean = try RuntimeInputSanitizer.validateTextInput(text)
             body = "wtype -- \(SSHCommandBuilder.shellQuote(clean))"
@@ -538,7 +568,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             let sy1 = Int(y1.rounded())
             let sx2 = Int(x2.rounded())
             let sy2 = Int(y2.rounded())
-            body = "ydotool mousemove --absolute -x \(sx1) -y \(sy1) && ydotool click 0x40 && ydotool mousemove --absolute -x \(sx2) -y \(sy2) && ydotool click 0x80"
+            body = "\(buildYdotoolBootstrapPrefix()) ydotool mousemove --absolute -x \(sx1) -y \(sy1) && ydotool click 0x40 && ydotool mousemove --absolute -x \(sx2) -y \(sy2) && ydotool click 0x80"
         case .posture, .wait:
             throw LiveRuntimeError.invalidInput("'\(action.actionName)' is handled directly by LinuxLiveAdapter.")
         }

@@ -31,10 +31,13 @@ provision:
         sway grim slurp ydotool ydotoold wtype xdg-utils \
         dbus-user-session libglib2.0-bin python3-gi gir1.2-atspi-2.0 at-spi2-core \
         fonts-noto-cjk fcitx5
+      rm -f /etc/udev/rules.d/80-faber-uinput.rules
+      printf 'KERNEL=="uinput", MODE="0666", OPTIONS+="static_node=uinput"\n' > /etc/udev/rules.d/99-faber-uinput.rules
+      udevadm control --reload-rules || true
+      udevadm trigger /dev/uinput || true
       if [ -e /dev/uinput ]; then
         chmod 0666 /dev/uinput || true
       fi
-      printf 'KERNEL=="uinput", MODE="0666"\n' > /etc/udev/rules.d/80-faber-uinput.rules
   - mode: user
     script: |
       #!/bin/bash
@@ -61,7 +64,12 @@ provision:
       [Install]
       WantedBy=default.target
       UNIT
-      cat > "$HOME/.config/systemd/user/faber-ydotoold.service" <<'UNIT'
+      if [ -f /usr/lib/systemd/user/ydotool.service ]; then
+        systemctl --user daemon-reload
+        systemctl --user reset-failed ydotool.service || true
+        systemctl --user enable --now faber-sway.service ydotool.service || true
+      else
+        cat > "$HOME/.config/systemd/user/faber-ydotoold.service" <<'UNIT'
       [Unit]
       Description=Faber ydotool Input Daemon
 
@@ -74,8 +82,9 @@ provision:
       [Install]
       WantedBy=default.target
       UNIT
-      systemctl --user daemon-reload
-      systemctl --user enable --now faber-sway.service faber-ydotoold.service || true
+        systemctl --user daemon-reload
+        systemctl --user enable --now faber-sway.service faber-ydotoold.service || true
+      fi
 
 probes:
   - script: |

@@ -794,6 +794,80 @@ struct VirtualizationAndMailboxTests {
         }
     }
 
+    @Test("LinuxLiveAdapter self-heals ydotoold socket/uinput on tap & swipe, keeps wtype for text/key, and surfaces actionable ydotoold errors")
+    func linuxAdapterYdotoolBootstrapAndErrors() throws {
+        let okMock = MockCommandExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let adapter = LinuxLiveAdapter(executor: okMock)
+
+        let tapCmd = try adapter.buildInputCommand(
+            instance: "faber-linux",
+            action: .tap(x: 320, y: 433, target: nil),
+            host: nil
+        )
+        let tapScript = tapCmd.arguments.last ?? ""
+        #expect(tapScript.contains("YDOTOOL_SOCKET"))
+        #expect(tapScript.contains("/dev/uinput"))
+        #expect(tapScript.contains("systemctl --user reset-failed ydotool.service"))
+        #expect(tapScript.contains("ydotoold --socket-path="))
+        #expect(tapScript.contains("ydotool mousemove --absolute -x 320 -y 433 && ydotool click 0xC0"))
+
+        let swipeCmd = try adapter.buildInputCommand(
+            instance: "faber-linux",
+            action: .swipe(x1: 12, y1: 34, x2: 560, y2: 780, durationMs: 250),
+            host: nil
+        )
+        let swipeScript = swipeCmd.arguments.last ?? ""
+        #expect(swipeScript.contains("YDOTOOL_SOCKET"))
+        #expect(swipeScript.contains("ydotool mousemove --absolute -x 12 -y 34 && ydotool click 0x40 && ydotool mousemove --absolute -x 560 -y 780 && ydotool click 0x80"))
+
+        let typeCmd = try adapter.buildInputCommand(
+            instance: "faber-linux",
+            action: .type(text: "hello", target: nil),
+            host: nil
+        )
+        let typeScript = typeCmd.arguments.last ?? ""
+        #expect(typeScript.contains("wtype -- 'hello'"))
+        #expect(!typeScript.contains("YDOTOOL_SOCKET"))
+
+        let keyCmd = try adapter.buildInputCommand(
+            instance: "faber-linux",
+            action: .key(name: "Return"),
+            host: nil
+        )
+        let keyScript = keyCmd.arguments.last ?? ""
+        #expect(keyScript.contains("wtype -k 'Return'"))
+        #expect(!keyScript.contains("YDOTOOL_SOCKET"))
+
+        // Actionable error when ydotoold socket is unavailable (exit code 2)
+        let missingDaemonMock = MockCommandExecutor { _ in
+            RuntimeCommandOutput(
+                exitCode: 2,
+                stdoutString: "",
+                stderrString: "failed to connect socket `/run/user/501/.ydotool_socket': No such file or directory\nPlease check if ydotoold is running.\n"
+            )
+        }
+        let failingAdapter = LinuxLiveAdapter(executor: missingDaemonMock)
+        do {
+            _ = try failingAdapter.input(action: .tap(x: 320, y: 433, target: nil), session: nil)
+            Issue.record("Expected invalidInput error when ydotoold socket is missing")
+        } catch let error as LiveRuntimeError {
+            #expect(error.localizedDescription.contains("ydotool daemon is unavailable"))
+            #expect(error.localizedDescription.contains("chmod 0666 /dev/uinput"))
+        }
+
+        // Repository Lima template must write 99-faber-uinput.rules so it sorts after Ubuntu's 80-uinput.rules
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // FaberRuntimeTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // repo root
+        let yamlURL = repoRoot.appendingPathComponent("stacks/linux/faber-linux.yaml")
+        let yamlText = try String(contentsOf: yamlURL, encoding: .utf8)
+        #expect(yamlText.contains("/etc/udev/rules.d/99-faber-uinput.rules"))
+        #expect(yamlText.contains("udevadm trigger /dev/uinput"))
+    }
+
     @Test("Decision #254: MacOSLiveAdapter refuses host-desktop hijack by default across start, navigate, input, and capture unless --allow-host-window is passed")
     func macOSRefusesHostHijackByDefault() throws {
         final class SpyState: @unchecked Sendable {
