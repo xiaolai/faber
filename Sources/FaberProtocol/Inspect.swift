@@ -1,0 +1,295 @@
+/// A protocol violation discovered while constructing or decoding an agent message.
+public enum AgentContractError: Error, Equatable, Sendable {
+    case invalid(String)
+}
+
+func isElementRef(_ value: String) -> Bool {
+    value.wholeMatch(of: /@e[1-9][0-9]*/) != nil
+}
+
+public struct InspectRequest: Codable, Hashable, Sendable {
+    public struct LogCursor: Codable, Hashable, Sendable {
+        public let after: UInt64?
+        public let limit: Int
+
+        public init(after: UInt64? = nil, limit: Int) {
+            self.after = after
+            self.limit = limit
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.strictFields(CodingKeys.self)
+            after = try c.decodeIfPresent(UInt64.self, forKey: .after)
+            limit = try c.decode(Int.self, forKey: .limit)
+        }
+    }
+
+    public let session: String
+    public let epoch: UInt64
+    public let interactive: Bool?
+    public let depth: UInt?
+    public let som: Bool?
+    public let logs: LogCursor?
+    public let timeoutMs: UInt
+
+    public init(session: String, epoch: UInt64, interactive: Bool? = nil, depth: UInt? = nil,
+                som: Bool? = nil, logs: LogCursor? = nil, timeoutMs: UInt) throws {
+        guard !session.isEmpty, timeoutMs > 0, (1...200).contains(logs?.limit ?? 1) else {
+            throw AgentContractError.invalid("inspect requires a session, positive timeout and a log limit of 1...200")
+        }
+        self.session = session
+        self.epoch = epoch
+        self.interactive = interactive
+        self.depth = depth
+        self.som = som
+        self.logs = logs
+        self.timeoutMs = timeoutMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        try self.init(session: c.decode(String.self, forKey: .session), epoch: c.decode(UInt64.self, forKey: .epoch),
+                      interactive: c.decodeIfPresent(Bool.self, forKey: .interactive), depth: c.decodeIfPresent(UInt.self, forKey: .depth),
+                      som: c.decodeIfPresent(Bool.self, forKey: .som), logs: c.decodeIfPresent(LogCursor.self, forKey: .logs),
+                      timeoutMs: c.decode(UInt.self, forKey: .timeoutMs))
+    }
+}
+
+public struct AgentRect: Codable, Hashable, Sendable {
+    public let x, y, width, height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) throws {
+        guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, width >= 0, height >= 0 else {
+            throw AgentContractError.invalid("non-finite rectangle or negative size")
+        }
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        try self.init(x: c.decode(Double.self, forKey: .x), y: c.decode(Double.self, forKey: .y),
+                      width: c.decode(Double.self, forKey: .width), height: c.decode(Double.self, forKey: .height))
+    }
+}
+
+public struct InspectImage: Codable, Hashable, Sendable {
+    public let image: String
+    public let px: [Int]
+
+    public init(image: String, px: [Int]) throws {
+        guard !image.isEmpty, px.count == 2, px.allSatisfy({ (1...65535).contains($0) }) else {
+            throw AgentContractError.invalid("expected an image path and pixel dimensions [width, height]")
+        }
+        self.image = image
+        self.px = px
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        try self.init(image: c.decode(String.self, forKey: .image), px: c.decode([Int].self, forKey: .px))
+    }
+}
+
+public struct InspectFrame: Codable, Hashable, Sendable {
+    public enum Unit: String, Codable, Sendable { case pt, dp, dip, vp, csspx }
+
+    public let clean: InspectImage
+    public let som: InspectImage?
+    public let unit: Unit
+    /// [a, b, c, d, tx, ty] maps both bounds and hit areas to the clean image.
+    public let toPx: [Double]
+    public let captureKind: CaptureKind
+
+    public init(clean: InspectImage, som: InspectImage? = nil, unit: Unit, toPx: [Double],
+                captureKind: CaptureKind) throws {
+        guard toPx.count == 6, toPx.allSatisfy(\.isFinite) else {
+            throw AgentContractError.invalid("toPx must have six finite components")
+        }
+        if let som, som.px != clean.px || som.image == clean.image {
+            throw AgentContractError.invalid("Set-of-Mark must be a separate image of the same dimensions")
+        }
+        self.clean = clean
+        self.som = som
+        self.unit = unit
+        self.toPx = toPx
+        self.captureKind = captureKind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        try self.init(clean: c.decode(InspectImage.self, forKey: .clean), som: c.decodeIfPresent(InspectImage.self, forKey: .som),
+                      unit: c.decode(Unit.self, forKey: .unit), toPx: c.decode([Double].self, forKey: .toPx),
+                      captureKind: c.decode(CaptureKind.self, forKey: .captureKind))
+    }
+}
+
+/// Optional measurements retain the geometry and style evidence used by the HIG grader.
+/// Missing evidence is distinct from a measured zero, false, or empty accessible name.
+public struct InspectNode: Codable, Hashable, Sendable {
+    public let ref: String?
+    public let role, name: String
+    public let nativeId: String?
+    public let bounds: AgentRect
+    public let hit: AgentRect?
+    public let interactive, enabled: Bool
+    public var parentRef: String?
+    public var text, fullText, rowGroup: String?
+    public var container: AgentRect?
+    public var scrollWidth, clientWidth, scrollHeight, clientHeight: Double?
+    public var truncated, visible: Bool?
+    public var fontSizePt, lineHeightPt: Double?
+    public var fgColor, bgColor: String?
+    public var isLargeText, isUIComponent: Bool?
+
+    public init(ref: String? = nil, role: String, name: String, nativeId: String? = nil, bounds: AgentRect,
+                hit: AgentRect? = nil, interactive: Bool, enabled: Bool) {
+        self.ref = ref
+        self.role = role
+        self.name = name
+        self.nativeId = nativeId
+        self.bounds = bounds
+        self.hit = hit
+        self.interactive = interactive
+        self.enabled = enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        try self.init(
+            ref: c.decodeIfPresent(String.self, forKey: .ref), role: c.decode(String.self, forKey: .role),
+            name: c.decode(String.self, forKey: .name), nativeId: c.decodeIfPresent(String.self, forKey: .nativeId),
+            bounds: c.decode(AgentRect.self, forKey: .bounds), hit: c.decodeIfPresent(AgentRect.self, forKey: .hit),
+            interactive: c.decode(Bool.self, forKey: .interactive), enabled: c.decode(Bool.self, forKey: .enabled)
+        )
+        parentRef = try c.decodeIfPresent(String.self, forKey: .parentRef)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        fullText = try c.decodeIfPresent(String.self, forKey: .fullText)
+        rowGroup = try c.decodeIfPresent(String.self, forKey: .rowGroup)
+        container = try c.decodeIfPresent(AgentRect.self, forKey: .container)
+        scrollWidth = try c.decodeIfPresent(Double.self, forKey: .scrollWidth)
+        clientWidth = try c.decodeIfPresent(Double.self, forKey: .clientWidth)
+        scrollHeight = try c.decodeIfPresent(Double.self, forKey: .scrollHeight)
+        clientHeight = try c.decodeIfPresent(Double.self, forKey: .clientHeight)
+        truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated)
+        visible = try c.decodeIfPresent(Bool.self, forKey: .visible)
+        fontSizePt = try c.decodeIfPresent(Double.self, forKey: .fontSizePt)
+        lineHeightPt = try c.decodeIfPresent(Double.self, forKey: .lineHeightPt)
+        fgColor = try c.decodeIfPresent(String.self, forKey: .fgColor)
+        bgColor = try c.decodeIfPresent(String.self, forKey: .bgColor)
+        isLargeText = try c.decodeIfPresent(Bool.self, forKey: .isLargeText)
+        isUIComponent = try c.decodeIfPresent(Bool.self, forKey: .isUIComponent)
+    }
+}
+
+public struct InspectLogs: Codable, Hashable, Sendable {
+    public struct Line: Codable, Hashable, Sendable {
+        public let seq: UInt64
+        public let level, message: String
+
+        public init(seq: UInt64, level: String, message: String) {
+            self.seq = seq
+            self.level = level
+            self.message = message
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.strictFields(CodingKeys.self)
+            seq = try c.decode(UInt64.self, forKey: .seq)
+            level = try c.decode(String.self, forKey: .level)
+            message = try c.decode(String.self, forKey: .message)
+        }
+    }
+
+    public let after, next, lost: UInt64
+    public let lines: [Line]
+
+    public init(after: UInt64, next: UInt64, lost: UInt64, lines: [Line]) throws {
+        guard lines.count <= 200, next >= after else {
+            throw AgentContractError.invalid("invalid log cursor or more than 200 log lines")
+        }
+        var previous = after
+        for line in lines {
+            guard line.seq > previous, line.seq <= next else {
+                throw AgentContractError.invalid("log sequence must increase within (after, next]")
+            }
+            previous = line.seq
+        }
+        self.after = after
+        self.next = next
+        self.lost = lost
+        self.lines = lines
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        try self.init(after: c.decode(UInt64.self, forKey: .after), next: c.decode(UInt64.self, forKey: .next),
+                      lost: c.decode(UInt64.self, forKey: .lost), lines: c.decode([Line].self, forKey: .lines))
+    }
+}
+
+public struct InspectObservation: Codable, Hashable, Sendable {
+    public enum Consistency: String, Codable, Sendable { case instrumented, bracketed, unstable }
+
+    public let session: String
+    public let epoch: UInt64
+    public let snapshot: String
+    public let revision: UInt64
+    public let expiresInMs: UInt
+    public let platform: FaberPlatform
+    public let routeObserved: String?
+    public let frame: InspectFrame
+    public let nodes: [InspectNode]
+    public let consistency: Consistency
+    public let settle: ActReceipt.Settle
+    public let viewport: AgentRect?
+    public let skewBoundMs: UInt?
+    public let logs: InspectLogs?
+
+    public var isGradable: Bool { settle == .stable && consistency != .unstable }
+
+    public init(session: String, epoch: UInt64, snapshot: String, revision: UInt64, expiresInMs: UInt = 30_000,
+                platform: FaberPlatform, routeObserved: String? = nil, frame: InspectFrame, nodes: [InspectNode],
+                consistency: Consistency, settle: ActReceipt.Settle, viewport: AgentRect? = nil,
+                skewBoundMs: UInt? = nil, logs: InspectLogs? = nil) throws {
+        guard !session.isEmpty, !snapshot.isEmpty, expiresInMs > 0, consistency != .bracketed || skewBoundMs != nil else {
+            throw AgentContractError.invalid("missing snapshot identity, expiration or bracketed skew")
+        }
+        var refs = Set<String>()
+        for node in nodes {
+            guard let ref = node.ref, isElementRef(ref), refs.insert(ref).inserted,
+                  node.parentRef.map(isElementRef) != false else {
+                throw AgentContractError.invalid("each observation node requires a unique @eN ref")
+            }
+        }
+        self.session = session
+        self.epoch = epoch
+        self.snapshot = snapshot
+        self.revision = revision
+        self.expiresInMs = expiresInMs
+        self.platform = platform
+        self.routeObserved = routeObserved
+        self.frame = frame
+        self.nodes = nodes
+        self.consistency = consistency
+        self.settle = settle
+        self.viewport = viewport
+        self.skewBoundMs = skewBoundMs
+        self.logs = logs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        try self.init(
+            session: c.decode(String.self, forKey: .session), epoch: c.decode(UInt64.self, forKey: .epoch),
+            snapshot: c.decode(String.self, forKey: .snapshot), revision: c.decode(UInt64.self, forKey: .revision),
+            expiresInMs: c.decode(UInt.self, forKey: .expiresInMs), platform: c.decode(FaberPlatform.self, forKey: .platform),
+            routeObserved: c.decodeIfPresent(String.self, forKey: .routeObserved), frame: c.decode(InspectFrame.self, forKey: .frame),
+            nodes: c.decode([InspectNode].self, forKey: .nodes), consistency: c.decode(Consistency.self, forKey: .consistency),
+            settle: c.decode(ActReceipt.Settle.self, forKey: .settle), viewport: c.decodeIfPresent(AgentRect.self, forKey: .viewport),
+            skewBoundMs: c.decodeIfPresent(UInt.self, forKey: .skewBoundMs), logs: c.decodeIfPresent(InspectLogs.self, forKey: .logs)
+        )
+    }
+}

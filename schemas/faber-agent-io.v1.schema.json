@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:faber:schemas:faber-agent-io.v1",
+  "title": "Faber agent requests, observations and receipts v1",
+  "oneOf": [
+    { "$ref": "#/$defs/InspectRequest" },
+    { "$ref": "#/$defs/InspectObservation" },
+    { "$ref": "#/$defs/ActRequest" },
+    { "$ref": "#/$defs/ActReceipt" },
+    { "$ref": "#/$defs/AgentFailure" },
+    { "$ref": "#/$defs/PinRecord" },
+    { "$ref": "#/$defs/AuditReceipt" }
+  ],
+  "$defs": {
+    "id": { "type": "string", "minLength": 1 },
+    "ref": { "type": "string", "pattern": "^@e[1-9][0-9]*$" },
+    "uint": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+    "positive": { "type": "integer", "minimum": 1, "maximum": 18446744073709551615 },
+    "normalized": { "type": "number", "minimum": 0, "maximum": 1 },
+    "pair": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+    "size": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": { "type": "integer", "minimum": 1, "maximum": 65535 }
+    },
+    "platform": { "enum": ["web", "ios", "android", "linux", "macos", "harmony", "windows"] },
+    "InspectRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["session", "epoch", "timeoutMs"],
+      "properties": {
+        "session": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/uint" },
+        "interactive": { "type": "boolean" }, "depth": { "$ref": "#/$defs/uint" },
+        "som": { "type": "boolean" }, "timeoutMs": { "$ref": "#/$defs/positive" },
+        "logs": {
+          "type": "object", "additionalProperties": false, "required": ["limit"],
+          "properties": {
+            "after": { "$ref": "#/$defs/uint" }, "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+          }
+        }
+      }
+    },
+    "AgentRect": {
+      "type": "object", "additionalProperties": false, "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number" }, "y": { "type": "number" },
+        "width": { "type": "number", "minimum": 0 }, "height": { "type": "number", "minimum": 0 }
+      }
+    },
+    "InspectImage": {
+      "type": "object", "additionalProperties": false, "required": ["image", "px"],
+      "properties": { "image": { "$ref": "#/$defs/id" }, "px": { "$ref": "#/$defs/size" } }
+    },
+    "InspectFrame": {
+      "type": "object", "additionalProperties": false,
+      "required": ["clean", "unit", "toPx", "captureKind"],
+      "properties": {
+        "clean": { "$ref": "#/$defs/InspectImage" }, "som": { "$ref": "#/$defs/InspectImage" },
+        "unit": { "enum": ["pt", "dp", "dip", "vp", "csspx"] },
+        "toPx": { "type": "array", "minItems": 6, "maxItems": 6, "items": { "type": "number" } },
+        "captureKind": { "enum": ["continuousVideo", "sampledPreview", "settledStill"] }
+      }
+    },
+    "InspectNode": {
+      "type": "object", "additionalProperties": false,
+      "required": ["role", "name", "bounds", "interactive", "enabled"],
+      "properties": {
+        "ref": { "$ref": "#/$defs/ref" }, "parentRef": { "$ref": "#/$defs/ref" },
+        "role": { "type": "string" }, "name": { "type": "string" }, "nativeId": { "type": "string" },
+        "bounds": { "$ref": "#/$defs/AgentRect" }, "hit": { "$ref": "#/$defs/AgentRect" },
+        "interactive": { "type": "boolean" }, "enabled": { "type": "boolean" },
+        "text": { "type": "string" }, "fullText": { "type": "string" }, "rowGroup": { "type": "string" },
+        "container": { "$ref": "#/$defs/AgentRect" },
+        "scrollWidth": { "type": "number" }, "scrollHeight": { "type": "number" },
+        "clientWidth": { "type": "number" }, "clientHeight": { "type": "number" },
+        "truncated": { "type": "boolean" }, "visible": { "type": "boolean" },
+        "fontSizePt": { "type": "number" }, "lineHeightPt": { "type": "number" },
+        "fgColor": { "type": "string" }, "bgColor": { "type": "string" },
+        "isLargeText": { "type": "boolean" }, "isUIComponent": { "type": "boolean" }
+      }
+    },
+    "InspectLogs": {
+      "type": "object", "additionalProperties": false, "required": ["after", "next", "lost", "lines"],
+      "properties": {
+        "after": { "$ref": "#/$defs/uint" }, "next": { "$ref": "#/$defs/uint" }, "lost": { "$ref": "#/$defs/uint" },
+        "lines": {
+          "type": "array", "maxItems": 200,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["seq", "level", "message"],
+            "properties": {
+              "seq": { "$ref": "#/$defs/uint" }, "level": { "type": "string" }, "message": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "InspectObservation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["session", "epoch", "snapshot", "revision", "expiresInMs", "platform", "frame", "nodes", "consistency", "settle"],
+      "properties": {
+        "session": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/uint" },
+        "snapshot": { "$ref": "#/$defs/id" }, "revision": { "$ref": "#/$defs/uint" },
+        "expiresInMs": { "$ref": "#/$defs/positive", "default": 30000 },
+        "platform": { "$ref": "#/$defs/platform" }, "routeObserved": { "type": "string" },
+        "frame": { "$ref": "#/$defs/InspectFrame" },
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/InspectNode", "required": ["ref"] } },
+        "consistency": { "enum": ["instrumented", "bracketed", "unstable"] },
+        "settle": { "enum": ["stable", "timeout"] }, "viewport": { "$ref": "#/$defs/AgentRect" },
+        "skewBoundMs": { "$ref": "#/$defs/uint" }, "logs": { "$ref": "#/$defs/InspectLogs" }
+      },
+      "if": { "properties": { "consistency": { "const": "bracketed" } } },
+      "then": { "required": ["skewBoundMs"] }
+    },
+    "Action": {
+      "type": "object", "additionalProperties": false, "required": ["op"],
+      "properties": {
+        "op": { "enum": ["tap", "type", "key", "swipe", "scroll", "back", "wait"] },
+        "ref": { "$ref": "#/$defs/ref" }, "target": { "$ref": "#/$defs/id" },
+        "norm": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/normalized" } },
+        "xy": { "$ref": "#/$defs/pair" }, "endXY": { "$ref": "#/$defs/pair" }, "delta": { "$ref": "#/$defs/pair" },
+        "text": { "type": "string" }, "key": { "$ref": "#/$defs/id" }, "durationMs": { "$ref": "#/$defs/uint" }
+      },
+      "oneOf": [
+        { "required": ["ref"] }, { "required": ["target"] }, { "required": ["norm"] }, { "required": ["xy"] },
+        { "not": { "anyOf": [
+          { "required": ["ref"] }, { "required": ["target"] }, { "required": ["norm"] }, { "required": ["xy"] },
+          { "properties": { "op": { "const": "tap" } } }
+        ] } }
+      ],
+      "allOf": [
+        { "if": { "properties": { "op": { "const": "tap" } } },
+          "then": { "propertyNames": { "enum": ["op", "ref", "target", "norm", "xy"] } } },
+        { "if": { "properties": { "op": { "const": "type" } } },
+          "then": { "required": ["text"], "propertyNames": { "enum": ["op", "ref", "target", "norm", "xy", "text"] } } },
+        { "if": { "properties": { "op": { "const": "key" } } },
+          "then": { "required": ["key"], "propertyNames": { "enum": ["op", "key"] } } },
+        { "if": { "properties": { "op": { "const": "swipe" } } },
+          "then": { "required": ["xy", "endXY"], "propertyNames": { "enum": ["op", "xy", "endXY", "durationMs"] } } },
+        { "if": { "properties": { "op": { "const": "scroll" } } },
+          "then": { "required": ["delta"], "propertyNames": { "enum": ["op", "ref", "target", "norm", "xy", "delta"] } } },
+        { "if": { "properties": { "op": { "const": "back" } } }, "then": { "maxProperties": 1 } },
+        { "if": { "properties": { "op": { "const": "wait" } } },
+          "then": { "required": ["durationMs"], "propertyNames": { "enum": ["op", "durationMs"] } } }
+      ]
+    },
+    "ActRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["session", "epoch", "snapshot", "actionId", "action", "timeoutMs"],
+      "properties": {
+        "session": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/uint" },
+        "snapshot": { "$ref": "#/$defs/id" }, "actionId": { "$ref": "#/$defs/id" },
+        "action": { "$ref": "#/$defs/Action" }, "timeoutMs": { "$ref": "#/$defs/positive" },
+        "expect": {
+          "type": "object", "additionalProperties": false, "required": ["route"],
+          "properties": { "route": { "type": "string" } }
+        },
+        "thenInspect": { "type": "boolean" }
+      }
+    },
+    "ActReceipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["session", "epoch", "snapshot", "actionId", "dispatch", "effect", "settle"],
+      "properties": {
+        "session": { "$ref": "#/$defs/id" }, "epoch": { "$ref": "#/$defs/uint" },
+        "snapshot": { "$ref": "#/$defs/id" }, "actionId": { "$ref": "#/$defs/id" },
+        "dispatch": { "enum": ["sent", "rejected"] }, "effect": { "enum": ["verified", "unverified", "failed"] },
+        "settle": { "enum": ["stable", "timeout"] }, "routeObserved": { "type": "string" },
+        "observation": { "$ref": "#/$defs/InspectObservation" }
+      },
+      "if": { "properties": { "dispatch": { "const": "rejected" } } },
+      "then": { "properties": { "effect": { "enum": ["unverified", "failed"] } } }
+    },
+    "AgentFailure": {
+      "type": "object", "additionalProperties": false,
+      "required": ["code", "message", "dispatch", "effect", "retry"],
+      "properties": {
+        "message": { "type": "string" }, "actionId": { "$ref": "#/$defs/id" },
+        "code": {}, "dispatch": {}, "effect": {}, "retry": {}
+      },
+      "oneOf": [
+        { "properties": {
+          "code": { "const": "STALE_REF" }, "dispatch": { "const": "notSent" },
+          "effect": { "const": "unverified" }, "retry": { "const": "inspect" }
+        } },
+        { "properties": {
+          "code": { "const": "OUTCOME_UNKNOWN" }, "dispatch": { "const": "unknown" },
+          "effect": { "const": "unknown" }, "retry": { "const": "never" }
+        } }
+      ]
+    },
+    "PinRecord": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "pinId", "projectId", "session", "targetId", "platform", "deviceClass", "screenId", "scenario",
+        "nx", "ny", "measuredRuleIds", "nodeCrop", "contextCrop", "reproduce", "scope", "status"
+      ],
+      "properties": {
+        "pinId": { "$ref": "#/$defs/id" }, "projectId": { "$ref": "#/$defs/id" },
+        "session": { "$ref": "#/$defs/id" }, "targetId": { "$ref": "#/$defs/id" },
+        "platform": { "$ref": "#/$defs/platform" }, "deviceClass": { "enum": ["desktop", "phone"] },
+        "screenId": { "$ref": "#/$defs/id" },
+        "scenario": {
+          "type": "object", "additionalProperties": false,
+          "required": ["name", "appearance", "type", "locale", "viewport"],
+          "properties": {
+            "name": { "type": "string" }, "appearance": { "type": "string" },
+            "type": { "type": "string" }, "locale": { "type": "string" }, "viewport": { "$ref": "#/$defs/size" },
+            "posture": { "enum": ["desktop", "phone", "tablet", "folded", "half-open", "unfolded"] }
+          }
+        },
+        "nx": { "$ref": "#/$defs/normalized" }, "ny": { "$ref": "#/$defs/normalized" },
+        "node": { "$ref": "#/$defs/InspectNode" },
+        "measuredRuleIds": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "note": { "type": "string", "pattern": "^[^\\r\\n]*$" },
+        "nodeCrop": { "$ref": "#/$defs/id" }, "contextCrop": { "$ref": "#/$defs/id" },
+        "reproduce": { "$ref": "#/$defs/id" }, "scope": { "const": "do not restyle unpinned elements" },
+        "beforeSha256": { "type": "string" }, "afterSha256": { "type": "string" },
+        "verifyState": { "enum": ["stillFailing", "cleared", "needsALook"] }, "status": { "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string" }, "resolvedAt": { "type": "string" }, "resolvedSha": { "type": "string" }
+      }
+    },
+    "AuditFinding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ruleId", "tier", "severity", "confidence", "message"],
+      "properties": {
+        "ruleId": { "$ref": "#/$defs/id" }, "message": { "type": "string" },
+        "tier": { "enum": ["static", "runtime", "rubric"] }, "severity": { "enum": ["error", "warning", "info"] },
+        "confidence": { "enum": ["measured", "inferred", "advisory"] },
+        "ref": { "$ref": "#/$defs/ref" }, "bounds": { "$ref": "#/$defs/AgentRect" },
+        "mutedReason": { "type": "string", "pattern": "\\S" }, "officialCitation": { "type": "string" }, "nativeFix": { "type": "string" }
+      },
+      "if": { "properties": { "tier": { "const": "rubric" } } },
+      "then": { "properties": { "confidence": { "const": "advisory" } } }
+    },
+    "AuditReceipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["platform", "findings", "status", "exitCode"],
+      "properties": {
+        "platform": { "$ref": "#/$defs/platform" }, "skipReason": { "type": "string", "pattern": "\\S" },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/AuditFinding" } },
+        "status": { "enum": ["PASS", "FAIL", "SKIPPED"] }, "exitCode": { "enum": [0, 1, 3] }
+      },
+      "if": { "required": ["skipReason"] },
+      "then": { "properties": { "status": { "const": "SKIPPED" }, "exitCode": { "const": 3 } } },
+      "else": {
+        "if": { "properties": {
+          "findings": { "contains": {
+            "properties": {
+              "confidence": { "const": "measured" }, "severity": { "const": "error" }, "tier": { "enum": ["static", "runtime"] }
+            },
+            "not": { "required": ["mutedReason"] }
+          } }
+        } },
+        "then": { "properties": { "status": { "const": "FAIL" }, "exitCode": { "const": 1 } } },
+        "else": { "properties": { "status": { "const": "PASS" }, "exitCode": { "const": 0 } } }
+      }
+    }
+  }
+}

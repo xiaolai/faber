@@ -1,0 +1,108 @@
+/// The confirmed selection and its reproducible agent brief. A nil node pins an area.
+/// A verification result never changes the human-controlled resolution status.
+public struct PinRecord: Codable, Hashable, Sendable {
+    public enum DeviceClass: String, Codable, Sendable { case desktop, phone }
+    public enum Status: String, Codable, Sendable { case open, resolved }
+    public enum Verification: String, Codable, Sendable { case stillFailing, cleared, needsALook }
+
+    public struct Scenario: Codable, Hashable, Sendable {
+        public let name, appearance, type, locale: String
+        public let viewport: [Int]
+        public let posture: FaberPosture?
+
+        public init(name: String, appearance: String, type: String, locale: String, viewport: [Int], posture: FaberPosture? = nil) {
+            self.name = name
+            self.appearance = appearance
+            self.type = type
+            self.locale = locale
+            self.viewport = viewport
+            self.posture = posture
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.strictFields(CodingKeys.self)
+            try self.init(
+                name: c.decode(String.self, forKey: .name), appearance: c.decode(String.self, forKey: .appearance),
+                type: c.decode(String.self, forKey: .type), locale: c.decode(String.self, forKey: .locale),
+                viewport: c.decode([Int].self, forKey: .viewport), posture: c.decodeIfPresent(FaberPosture.self, forKey: .posture)
+            )
+        }
+    }
+
+    public let pinId, projectId, session, targetId: String
+    public let platform: FaberPlatform
+    public let deviceClass: DeviceClass
+    public let screenId: String
+    public let scenario: Scenario
+    public let nx, ny: Double
+    public let node: InspectNode?
+    /// An empty list means human taste, never an inferred failure.
+    public let measuredRuleIds: [String]
+    public let note: String?
+    public let nodeCrop, contextCrop, reproduce, scope: String
+    public let beforeSha256, afterSha256: String?
+    public let verifyState: Verification?
+    public let status: Status
+    public let createdAt, resolvedAt, resolvedSha: String?
+
+    public init(pinId: String, projectId: String, session: String, targetId: String, platform: FaberPlatform,
+                deviceClass: DeviceClass, screenId: String, scenario: Scenario, nx: Double, ny: Double,
+                node: InspectNode? = nil, measuredRuleIds: [String] = [], note: String? = nil,
+                nodeCrop: String, contextCrop: String, reproduce: String,
+                beforeSha256: String? = nil, afterSha256: String? = nil, verifyState: Verification? = nil,
+                status: Status = .open, createdAt: String? = nil, resolvedAt: String? = nil, resolvedSha: String? = nil) throws {
+        guard (0...1).contains(nx), (0...1).contains(ny), scenario.viewport.count == 2,
+              scenario.viewport.allSatisfy({ (1...65535).contains($0) }), node?.ref.map(isElementRef) != false,
+              node?.parentRef.map(isElementRef) != false, !measuredRuleIds.contains(""),
+              ![pinId, projectId, session, targetId, screenId, nodeCrop, contextCrop, reproduce].contains(""),
+              note?.contains(where: \.isNewline) != true else {
+            throw AgentContractError.invalid("invalid pin identity, location, note or reproduction evidence")
+        }
+        self.pinId = pinId
+        self.projectId = projectId
+        self.session = session
+        self.targetId = targetId
+        self.platform = platform
+        self.deviceClass = deviceClass
+        self.screenId = screenId
+        self.scenario = scenario
+        self.nx = nx
+        self.ny = ny
+        self.node = node
+        self.measuredRuleIds = measuredRuleIds
+        self.note = note
+        self.nodeCrop = nodeCrop
+        self.contextCrop = contextCrop
+        self.reproduce = reproduce
+        self.scope = "do not restyle unpinned elements"
+        self.beforeSha256 = beforeSha256
+        self.afterSha256 = afterSha256
+        self.verifyState = verifyState
+        self.status = status
+        self.createdAt = createdAt
+        self.resolvedAt = resolvedAt
+        self.resolvedSha = resolvedSha
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        try self.init(
+            pinId: c.decode(String.self, forKey: .pinId), projectId: c.decode(String.self, forKey: .projectId),
+            session: c.decode(String.self, forKey: .session), targetId: c.decode(String.self, forKey: .targetId),
+            platform: c.decode(FaberPlatform.self, forKey: .platform), deviceClass: c.decode(DeviceClass.self, forKey: .deviceClass),
+            screenId: c.decode(String.self, forKey: .screenId), scenario: c.decode(Scenario.self, forKey: .scenario),
+            nx: c.decode(Double.self, forKey: .nx), ny: c.decode(Double.self, forKey: .ny),
+            node: c.decodeIfPresent(InspectNode.self, forKey: .node), measuredRuleIds: c.decode([String].self, forKey: .measuredRuleIds),
+            note: c.decodeIfPresent(String.self, forKey: .note), nodeCrop: c.decode(String.self, forKey: .nodeCrop),
+            contextCrop: c.decode(String.self, forKey: .contextCrop), reproduce: c.decode(String.self, forKey: .reproduce),
+            beforeSha256: c.decodeIfPresent(String.self, forKey: .beforeSha256),
+            afterSha256: c.decodeIfPresent(String.self, forKey: .afterSha256),
+            verifyState: c.decodeIfPresent(Verification.self, forKey: .verifyState), status: c.decode(Status.self, forKey: .status),
+            createdAt: c.decodeIfPresent(String.self, forKey: .createdAt), resolvedAt: c.decodeIfPresent(String.self, forKey: .resolvedAt),
+            resolvedSha: c.decodeIfPresent(String.self, forKey: .resolvedSha)
+        )
+        guard try c.decode(String.self, forKey: .scope) == scope else {
+            throw AgentContractError.invalid("invalid pin scope")
+        }
+    }
+}
