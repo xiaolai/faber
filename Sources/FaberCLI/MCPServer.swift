@@ -274,9 +274,11 @@ enum MCPServer {
                 "out": stringProp("Contact sheet PNG path."),
                 "ignore": arrayProp("Ignore regions as x,y,width,height."),
             ], required: ["op"]),
-            tool("faber_audit", "Run the executable HIG audit for one platform.", [
-                "platform": stringProp("Platform id. Defaults to web."),
+            tool("faber_audit", "Run the executable HIG audit, or the 7-OS icon asset gate when assets is true.", [
+                "platform": stringProp("Platform id. Defaults to web unless assets is true."),
                 "target": stringProp("Source path."),
+                "path": stringProp("Asset directory for the icon gate."),
+                "assets": boolProp("Measure Dock, tray, Windows, Android, HarmonyOS, Linux, and web icons."),
                 "static": boolProp("Run static rules."),
                 "live": boolProp("Grade a live observation."),
                 "rubric": boolProp("Include advisory rubric findings."),
@@ -284,12 +286,14 @@ enum MCPServer {
                 "changedOnly": boolProp("Limit to changed files."),
                 "baseline": stringProp("Ratchet baseline file."),
             ]),
-            tool("faber_hig", "List, fetch, crosswalk, or search guidelines.", [
-                "op": stringProp("list, rule, crosswalk, or search."),
-                "id": stringProp("Rule id or legacy alias."),
+            tool("faber_hig", "List, fetch, crosswalk, search, brief, learn, or promote guidelines.", [
+                "op": stringProp("list, rule, crosswalk, search, brief, learn, or promote."),
+                "id": stringProp("Rule id, legacy alias, or scar id."),
                 "pattern": stringProp("Crosswalk pattern id."),
                 "query": stringProp("Search text."),
-                "platform": stringProp("Platform filter."),
+                "platform": stringProp("Platform filter or brief platform."),
+                "surface": stringProp("Comma-separated surface ids for brief."),
+                "inbox": stringProp("Scar inbox directory for learn or promote."),
             ], required: ["op"]),
             tool("faber_pins", "List, add, verify, resolve, or export Smart Pins.", [
                 "op": stringProp("list, add, verify, resolve, or export."),
@@ -417,28 +421,42 @@ enum MCPServer {
                 for region in ignores { cliArgs.append(contentsOf: ["--ignore", region]) }
             }
         case "faber_audit":
-            cliArgs = ["audit", "--json"]
-            if (arguments["static"] as? Bool) == true { cliArgs.append("--static") }
-            if (arguments["live"] as? Bool) == true { cliArgs.append("--live") }
-            if (arguments["static"] as? Bool) == nil && (arguments["live"] as? Bool) == nil && (arguments["rubric"] as? Bool) != true {
-                cliArgs.append("--static")
+            if (arguments["assets"] as? Bool) == true {
+                cliArgs = ["audit", "--assets", "--json"]
+                append(&cliArgs, "--path", arguments["path"] ?? arguments["targetPath"] ?? arguments["target"])
+                append(&cliArgs, "--platform", arguments["platform"])
+            } else {
+                cliArgs = ["audit", "--json"]
+                if (arguments["static"] as? Bool) == true { cliArgs.append("--static") }
+                if (arguments["live"] as? Bool) == true { cliArgs.append("--live") }
+                if (arguments["static"] as? Bool) == nil && (arguments["live"] as? Bool) == nil && (arguments["rubric"] as? Bool) != true {
+                    cliArgs.append("--static")
+                }
+                if (arguments["rubric"] as? Bool) == true { cliArgs.append("--rubric") }
+                if (arguments["strict"] as? Bool) == true { cliArgs.append("--strict") }
+                if (arguments["changedOnly"] as? Bool) == true { cliArgs.append("--changed-only") }
+                append(&cliArgs, "--platform", arguments["platform"] ?? "web")
+                append(&cliArgs, "--path", arguments["path"] ?? arguments["targetPath"])
+                append(&cliArgs, "--manifest", arguments["manifest"])
+                append(&cliArgs, "--target", arguments["target"])
+                append(&cliArgs, "--geometry-json", arguments["geometryJson"] ?? arguments["inspectJson"])
+                append(&cliArgs, "--baseline", arguments["baseline"])
             }
-            if (arguments["rubric"] as? Bool) == true { cliArgs.append("--rubric") }
-            if (arguments["strict"] as? Bool) == true { cliArgs.append("--strict") }
-            if (arguments["changedOnly"] as? Bool) == true { cliArgs.append("--changed-only") }
-            append(&cliArgs, "--platform", arguments["platform"] ?? "web")
-            append(&cliArgs, "--path", arguments["path"] ?? arguments["targetPath"])
-            append(&cliArgs, "--manifest", arguments["manifest"])
-            append(&cliArgs, "--target", arguments["target"])
-            append(&cliArgs, "--geometry-json", arguments["geometryJson"] ?? arguments["inspectJson"])
-            append(&cliArgs, "--baseline", arguments["baseline"])
         case "faber_hig":
             guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing hig op.") }
-            cliArgs = ["hig", op, "--json"]
-            if let id = arguments["id"] as? String, op == "rule" { cliArgs.append(id) }
-            if let pattern = arguments["pattern"] as? String, op == "crosswalk" { cliArgs.append(pattern) }
-            if let query = arguments["query"] as? String, op == "search" { cliArgs.append(query) }
-            append(&cliArgs, "--platform", arguments["platform"])
+            if op == "brief" || op == "learn" || op == "promote" {
+                cliArgs = ["hig", op, "--json"]
+                append(&cliArgs, "--platform", arguments["platform"])
+                append(&cliArgs, "--surface", arguments["surface"])
+                append(&cliArgs, "--id", arguments["id"])
+                append(&cliArgs, "--inbox", arguments["inbox"])
+            } else {
+                cliArgs = ["hig", op, "--json"]
+                if let id = arguments["id"] as? String, op == "rule" { cliArgs.append(id) }
+                if let pattern = arguments["pattern"] as? String, op == "crosswalk" { cliArgs.append(pattern) }
+                if let query = arguments["query"] as? String, op == "search" { cliArgs.append(query) }
+                append(&cliArgs, "--platform", arguments["platform"])
+            }
         case "faber_pins":
             guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing pins op.") }
             cliArgs = ["pins", op, "--json"]

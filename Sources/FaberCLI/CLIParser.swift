@@ -152,6 +152,9 @@ enum CLICommand: Equatable, Sendable {
     case matrix(MatrixCommand)
     case higAudit(HIGAuditCommand)
     case hig(HIGVerb)
+    case assetAudit(AssetAuditCommand)
+    case higImmunity(HIGImmunityVerb)
+    case specRefresh(SpecRefreshCommand)
     case pins(PinsVerb)
     case daemon(DaemonVerb)
 }
@@ -182,7 +185,11 @@ enum CLIParser {
             return try parseBuild(Array(arguments.dropFirst()))
         // v2 commands
         case "spec":
-            return try parseSpec(Array(arguments.dropFirst()))
+            let specArgs = Array(arguments.dropFirst())
+            if specArgs.first == "refresh" {
+                return try HIGImmunityCommands.parseRefresh(Array(specArgs.dropFirst()))
+            }
+            return try parseSpec(specArgs)
         case "harvest":
             return try parseSpecHarvest(Array(arguments.dropFirst()))
         case "tokens":
@@ -192,7 +199,11 @@ enum CLIParser {
         case "gate":
             return try parseGate(Array(arguments.dropFirst()))
         case "audit":
-            return try parseAudit(Array(arguments.dropFirst()))
+            let auditArgs = Array(arguments.dropFirst())
+            if HIGImmunityCommands.isAssetAudit(auditArgs) {
+                return try HIGImmunityCommands.parseAssetAudit(auditArgs)
+            }
+            return try parseAudit(auditArgs)
         case "doctor":
             return try parseDoctor(Array(arguments.dropFirst()))
         case "target":
@@ -206,7 +217,11 @@ enum CLIParser {
         case "matrix":
             return try parseMatrix(Array(arguments.dropFirst()))
         case "hig":
-            return try parseHIG(Array(arguments.dropFirst()))
+            let higArgs = Array(arguments.dropFirst())
+            if let verb = higArgs.first, HIGImmunityCommands.ownsHIGVerb(verb) {
+                return try HIGImmunityCommands.parseHIG(higArgs)
+            }
+            return try parseHIG(higArgs)
         case "pins":
             return try parsePins(Array(arguments.dropFirst()))
         case "daemon":
@@ -574,7 +589,7 @@ enum CLIParser {
         case "harvest":
             return try parseSpecHarvest(rest)
         default:
-            throw CLIError.usage("Unknown 'spec' subcommand '\(sub)'. Valid subcommands: list, inspect, status, lock, check-freshness, harvest.")
+            throw CLIError.usage("Unknown 'spec' subcommand '\(sub)'. Valid subcommands: list, inspect, status, lock, check-freshness, harvest, refresh.")
         }
     }
 
@@ -601,7 +616,7 @@ enum CLIParser {
                     throw CLIError.usage("Unknown harvest platform.")
                 }
                 platform = raw == "harmonyos" ? "harmony" : raw
-            case "--stacks-dir", "--lockfile", "--out", "-o", "--swiftinterface", "--gir", "--maven", "--mdn-bcd":
+            case "--stacks-dir", "--lockfile", "--out", "-o", "--swiftinterface", "--gir", "--maven", "--mdn-bcd", "--winmd", "--harmony-sdk":
                 inputs[flag == "-o" ? "--out" : flag, default: []].append(URL(fileURLWithPath: raw).standardizedFileURL)
             default: throw CLIError.usage("Unknown option '\(flag)' for 'spec harvest'.")
             }
@@ -610,6 +625,7 @@ enum CLIParser {
             stacksDirectory: inputs["--stacks-dir"]?.last, lockfileURL: inputs["--lockfile"]?.last,
             swiftinterfaceURLs: inputs["--swiftinterface"] ?? [], girURLs: inputs["--gir"] ?? [],
             mavenURLs: inputs["--maven"] ?? [], mdnBCDURLs: inputs["--mdn-bcd"] ?? [],
+            winmdURLs: inputs["--winmd"] ?? [], harmonySDKURLs: inputs["--harmony-sdk"] ?? [],
             outputReportURL: inputs["--out"]?.last, check: check, platform: platform, source: source
         ), json: json))
     }
@@ -3478,7 +3494,9 @@ enum CLIParser {
               faber spec status|lock [--project <dir>] [--json]
               faber spec harvest [--source local|upstream|both] [--platform all|<p>] [--check] [--json]
                   [--swiftinterface <file>] [--gir <file>] [--maven <file>] [--mdn-bcd <file>]
+                  [--winmd <file>] [--harmony-sdk <file>]
                   [--stacks-dir <dir>] [--lockfile <file>] [--out <file>]
+              faber spec refresh [--due] [--force] [--auto-promote-safe] [--observe <citation=sha256>] [--guidelines <dir>] [--state <file>] [--json]
 
             Inspects the Faber Living Spec Registry (7 platforms), audits local Xcode/SDK
             freshness, or runs the read-only structured SDK Spec Harvester.
@@ -3523,6 +3541,7 @@ enum CLIParser {
               faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--allow-local-headless] [--cells <csv>] [--lima-instance <name>] [--app-cmd <cmd>] [--serial <id>] [--udid <id>] [--bundle-id <id>] [--url <url>] [--windows-transport ssh|winrm] [--json]
               faber audit [--static] [--live] [--rubric] [--platform web] [--baseline <file>] [--changed-only] [--strict] [--json]
               faber audit diff <runA> <runB> [--out <contact-sheet-or-dir>] [--threshold <float>] [--json]
+              faber audit --assets --path <dir> [--platform macos|ios|windows|android|harmonyos|linux|web] [--json]
 
             Executes the deterministic 10-phase visual & conformance audit runner for one
             or more targets and emits immutable evidence bundles with canonical verdicts
@@ -3617,6 +3636,17 @@ enum CLIParser {
             Starts a stdio JSON-RPC 2.0 Model Context Protocol (MCP) server exposing Faber's
             live runtime, perceptual SSIM diff, canonical baseline, and contact-sheet tools.
             """
+        case "hig-immunity":
+            return """
+            Usage:
+              faber hig brief --platform <os> --surface <id>[,<id>] [--guidelines <dir>] [--stacks <dir>] [--json]
+              faber hig learn --id <scar> --inbox <dir> [--platform <os>] [--tier assets|static] [--bad <path>] [--good <path>] [--clean <path>] [--json]
+              faber hig promote --id <scar> --inbox <dir> [--apply --rules <file>] [--json]
+
+            Renders a surface contract card of at most 40 lines, records a scar, and
+            promotes it only after the Stage B gate. --apply writes the caller-supplied
+            rules file. Pinned guideline packs stay unchanged.
+            """
         default:
             let targets = PlatformTarget.allCases.map(\.rawValue).joined(separator: ",")
             return """
@@ -3632,13 +3662,14 @@ enum CLIParser {
               faber targets [--json]
 
             Native UI Spike Compiler (v2) Commands:
-              faber spec list | inspect <platform> | check-freshness | harvest [--json]
+              faber spec list | inspect <platform> | check-freshness | harvest | refresh [--json]
               faber tokens validate <tokens.json> [--json]
               faber tokens compile <tokens.json> --targets <csv> --out <dir> [--json]
               faber spike init <archetype> [--targets <csv>] [--out <dir>] [--tokens <tokens.json>] [--json]
               faber spike build <faber.ui.json> [--tokens <tokens.json>] [--targets <csv>] [--out <dir>] [--strict] [--json]
               faber gate <spike-dir> [--strict] [--require-tier2] [--changed-only] [--baseline <file>] [--json]
               faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--allow-local-headless] [--json]
+              faber audit --assets --path <dir> [--platform <os>] [--json]
 
             Live OS & Route Engine (v3) Commands:
               faber routes init | list | validate --repo <path> [--json]
@@ -3670,7 +3701,7 @@ enum CLIParser {
               faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--json]
               faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
               faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
-              faber hig list|rule <id>|crosswalk <pattern>|search <q> [--json]
+              faber hig list|rule <id>|crosswalk <pattern>|search <q>|brief|learn|promote [--json]
               faber pins list|add|verify|resolve|export [--format agent-brief|json|markdown] [--json]
               faber daemon status|start|stop [--json]
 

@@ -187,6 +187,8 @@ public struct HarvestOptions: Hashable, Sendable {
     public let girURLs: [URL]
     public let mavenURLs: [URL]
     public let mdnBCDURLs: [URL]
+    public let winmdURLs: [URL]
+    public let harmonySDKURLs: [URL]
     public let outputReportURL: URL?
     public let check: Bool
     public let platform: String?
@@ -199,6 +201,8 @@ public struct HarvestOptions: Hashable, Sendable {
         girURLs: [URL] = [],
         mavenURLs: [URL] = [],
         mdnBCDURLs: [URL] = [],
+        winmdURLs: [URL] = [],
+        harmonySDKURLs: [URL] = [],
         outputReportURL: URL? = nil,
         check: Bool = false,
         platform: String? = nil,
@@ -210,6 +214,8 @@ public struct HarvestOptions: Hashable, Sendable {
         self.girURLs = girURLs
         self.mavenURLs = mavenURLs
         self.mdnBCDURLs = mdnBCDURLs
+        self.winmdURLs = winmdURLs
+        self.harmonySDKURLs = harmonySDKURLs
         self.outputReportURL = outputReportURL
         self.check = check
         self.platform = platform
@@ -254,6 +260,12 @@ public struct SpecHarvesterBridge: Sendable {
         }
         for url in options.mdnBCDURLs {
             args.append(contentsOf: ["--mdn-bcd", url.path])
+        }
+        for url in options.winmdURLs {
+            args.append(contentsOf: ["--winmd", url.path])
+        }
+        for url in options.harmonySDKURLs {
+            args.append(contentsOf: ["--harmony-sdk", url.path])
         }
         if let outputReportURL = options.outputReportURL {
             args.append(contentsOf: ["--out", outputReportURL.path])

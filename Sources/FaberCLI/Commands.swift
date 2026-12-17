@@ -251,6 +251,12 @@ enum CLIRunner {
                 return try OrthogonalCommands.higAudit(command)
             case .hig(let verb):
                 return try OrthogonalCommands.hig(verb)
+            case .assetAudit(let command):
+                return HIGImmunityCommands.runAsset(command)
+            case .higImmunity(let verb):
+                return HIGImmunityCommands.run(verb)
+            case .specRefresh(let command):
+                return HIGImmunityCommands.runRefresh(command)
             case .pins(let verb):
                 return try OrthogonalCommands.pins(verb)
             case .daemon(let verb):

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.lixiaolai.faber.radar</string>
+
+    <!--
+      Wave 3 radar LaunchAgent. Equivalent of:
+        faber spec refresh --due --auto-promote-safe --json
+      Replace __FABER_REPO_ROOT__, __FABER_HOME__, and __FABER_LOG_DIR__
+      before `launchctl bootstrap`.
+      Cadence: RunAtLoad, every 6h, daily 03:15, Sunday 04:00, and the 1st at 02:30.
+      The refresh is report-only. It never rewrites rules.yaml or pins.lock.json.
+      A second overlapping run takes the SQLite advisory lock and exits quietly.
+    -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>__FABER_REPO_ROOT__/conformance/radar.py</string>
+        <string>--due</string>
+        <string>--auto-promote-safe</string>
+        <string>--json</string>
+        <string>--guidelines</string>
+        <string>__FABER_REPO_ROOT__/guidelines</string>
+        <string>--state</string>
+        <string>__FABER_HOME__/radar/state.json</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__FABER_REPO_ROOT__</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StartInterval</key>
+    <integer>21600</integer>
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key>
+            <integer>3</integer>
+            <key>Minute</key>
+            <integer>15</integer>
+        </dict>
+        <dict>
+            <key>Weekday</key>
+            <integer>0</integer>
+            <key>Hour</key>
+            <integer>4</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Day</key>
+            <integer>1</integer>
+            <key>Hour</key>
+            <integer>2</integer>
+            <key>Minute</key>
+            <integer>30</integer>
+        </dict>
+    </array>
+
+    <key>StandardOutPath</key>
+    <string>__FABER_LOG_DIR__/faber-radar.log</string>
+    <key>StandardErrorPath</key>
+    <string>__FABER_LOG_DIR__/faber-radar.err.log</string>
+</dict>
+</plist>
