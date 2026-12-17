@@ -388,9 +388,10 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             let pullSpec = try buildPullSnapshotCommand(target: target, remotePath: remoteShot, host: host)
             commands.append(pullSpec.displayString)
             let pullOut = try executor.executeChecked(pullSpec)
+            let snapshotData = Self.sanitizePulledSnapshotData(pullOut.stdout)
             do {
-                try pullOut.stdout.write(to: outURL, options: .atomic)
-                byteCount = pullOut.stdout.count
+                try snapshotData.write(to: outURL, options: .atomic)
+                byteCount = snapshotData.count
             } catch {
                 throw LiveRuntimeError.ioFailed("Failed writing HarmonyOS NEXT screenshot to '\(outputPath)': \(error.localizedDescription)")
             }
@@ -779,15 +780,49 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         return probe
     }
 
+    /// Parses `hdc list targets` stdout, discarding `[Empty]`, `[W]`/`[E]`/`[I]`/`[D]`/`[F]`
+    /// diagnostic log lines (such as `[W][...] FreeChannelContinue handle->data is nullptr`),
+    /// `Fail`/`Error` status lines, and any line that is not a valid device identifier.
+    public static func parseHDCTargets(_ stdout: String) -> [String] {
+        var seen = Set<String>()
+        var targets: [String] = []
+        for rawLine in stdout.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            if line.hasPrefix("[") { continue }
+            let lower = line.lowercased()
+            if lower == "empty" || lower.hasPrefix("fail") || lower.hasPrefix("error") {
+                continue
+            }
+            guard let valid = try? RuntimeInputSanitizer.validateDeviceIdentifier(line) else {
+                continue
+            }
+            if seen.insert(valid).inserted {
+                targets.append(valid)
+            }
+        }
+        return targets
+    }
+
+    /// Strips any leading `hdc` stdout warning lines emitted before the PNG magic header
+    /// when pulling screenshots via `hdc shell cat`.
+    public static func sanitizePulledSnapshotData(_ data: Data) -> Data {
+        let pngMagic = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        if data.starts(with: pngMagic) {
+            return data
+        }
+        if let range = data.range(of: pngMagic) {
+            return Data(data[range.lowerBound...])
+        }
+        return data
+    }
+
     private func discoverHDCTargets(host: String?) -> [String] {
         do {
             let spec = try buildHDCCommand(target: nil, args: ["list", "targets"], host: host)
             let out = try executor.execute(spec)
             guard out.exitCode == 0 else { return [] }
-            return out.stdoutString
-                .split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty && $0 != "[Empty]" }
+            return Self.parseHDCTargets(out.stdoutString)
         } catch {
             return []
         }
@@ -801,10 +836,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             )
             let out = try executor.execute(spec)
             guard out.exitCode == 0 else { return [] }
-            return out.stdoutString
-                .split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
+            return Self.parseHDCTargets(out.stdoutString)
         } catch {
             return []
         }
