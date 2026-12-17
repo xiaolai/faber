@@ -21,15 +21,16 @@ import datetime as dt
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-SWIFT_AVAILABLE_RE = re.compile(
-    r"@available\(\s*(macOS|iOS|iPadOS)\s+(\d+(?:\.\d+)*)",
-    re.IGNORECASE,
-)
+SWIFT_AVAILABLE_RE = re.compile(r"@available\(([^)]*)\)", re.IGNORECASE)
+SWIFT_PLATFORM_RE = re.compile(r"\b(macOS|iOS|iPadOS)\s+(\d+(?:\.\d+)*)", re.IGNORECASE)
+PLATFORMS = ("macos", "ios", "android", "linux", "windows", "harmonyos", "web")
+EXIT_INFRA = 3
 SWIFT_SYMBOL_RE = re.compile(
     r"^\s*public\s+(?:final\s+)?(struct|class|protocol|enum|func|actor)\s+([A-Za-z_][A-Za-z0-9_]*)",
     re.MULTILINE,
@@ -51,12 +52,17 @@ def _sha256_file(path: Path) -> str:
 
 def parse_swiftinterface(path: Path) -> Dict[str, Any]:
     """Parse a `.swiftinterface` file for platform availability versions, symbols, and deprecations."""
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8")
     platform_versions: Dict[str, List[str]] = {}
-    for m in SWIFT_AVAILABLE_RE.finditer(text):
-        plat = m.group(1).lower()
-        ver = m.group(2)
-        platform_versions.setdefault(plat, []).append(ver)
+    for clause in SWIFT_AVAILABLE_RE.findall(text):
+        for name, version in SWIFT_PLATFORM_RE.findall(clause):
+            platform_versions.setdefault(name.lower(), []).append(version)
+
+    # A module's deployment target and its symbols' availability ceilings
+    # are independent of the SDK version that built the module.
+    flags = re.search(r"^// swift-module-flags: (.*)$", text, re.MULTILINE)
+    target = re.search(r"-target \S+-apple-(macosx?|ios)", flags[1]) if flags else None
+    sdk = re.search(r"-target-sdk-version (\d+(?:\.\d+)*)\b", flags[1]) if flags else None
 
     max_versions = {
         plat: max(vers, key=_version_tuple) for plat, vers in platform_versions.items() if vers
@@ -67,6 +73,8 @@ def parse_swiftinterface(path: Path) -> Dict[str, Any]:
         "source": str(path),
         "kind": "swiftinterface",
         "maxPlatformVersions": max_versions,
+        "sdkPlatform": ("macos" if target[1].startswith("macos") else "ios") if target else None,
+        "sdkVersion": sdk[1] if sdk else None,
         "symbolCount": len(symbols),
         "symbols": symbols[:200],
         "deprecatedSymbols": deprecated[:100],
@@ -77,6 +85,8 @@ def parse_gir(path: Path) -> Dict[str, Any]:
     """Parse a GObject Introspection `.gir` XML file (e.g. `Gtk-4.0.gir`, `Adw-1.gir`)."""
     tree = ET.parse(path)
     root = tree.getroot()
+    if root.tag.split("}")[-1] != "repository":
+        raise ValueError("Expected a GIR repository")
     ns_info: List[Dict[str, Any]] = []
     symbols: List[str] = []
     deprecated: List[str] = []
@@ -112,6 +122,9 @@ def parse_maven_metadata(path: Path) -> Dict[str, Any]:
     tree = ET.parse(path)
     root = tree.getroot()
 
+    if root.tag != "metadata":
+        raise ValueError("Expected Maven metadata")
+
     def _find_text(tag: str) -> str:
         el = root.find(tag)
         return (el.text or "").strip() if el is not None else ""
@@ -134,7 +147,7 @@ def parse_maven_metadata(path: Path) -> Dict[str, Any]:
     return {
         "source": str(path),
         "kind": "maven-metadata",
-        "coordinate": f"{group_id}:{artifact_id}" if group_id or artifact_id else path.stem,
+        "coordinate": f"{group_id}:{artifact_id}",
         "latest": latest or (versions[-1] if versions else ""),
         "release": release or latest or (versions[-1] if versions else ""),
         "versionCount": len(versions),
@@ -162,6 +175,8 @@ def parse_mdn_bcd(path: Path) -> Dict[str, Any]:
                     entry = entry[0]
                 if isinstance(entry, dict):
                     browsers[b] = entry.get("version_added")
+            if not prefix or not (status or support):
+                raise ValueError("Expected a named MDN feature with status or support data")
             features.append(
                 {
                     "feature": prefix,
@@ -195,13 +210,17 @@ def _read_pins_readonly(stacks_dir: Path) -> Dict[str, Dict[str, Any]]:
     for pin_file in sorted(stacks_dir.glob("*/pins.lock.json")):
         try:
             data = json.loads(pin_file.read_text(encoding="utf-8"))
-            plat = str(data.get("platform") or pin_file.parent.name)
+            plat = pin_file.parent.name
+            if (not isinstance(data, dict) or data.get("platform") != plat
+                    or not isinstance(data.get("runtimePins"), dict)
+                    or not isinstance(data.get("sdkVersion"), str) or not data["sdkVersion"]):
+                continue
             pins[plat] = {
                 "path": str(pin_file),
                 "sha256": _sha256_file(pin_file),
                 "data": data,
             }
-        except Exception:
+        except (OSError, ValueError):
             continue
     return pins
 
@@ -214,131 +233,164 @@ def harvest_specs(
     gir_paths: Sequence[Path] = (),
     maven_paths: Sequence[Path] = (),
     mdn_bcd_paths: Sequence[Path] = (),
+    platform: Optional[str] = None,
+    source: str = "local",
+    xcode_sdk: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Harvest structured SDK facts and emit a non-mutating proposed diff report."""
     repo_root = Path(__file__).resolve().parent.parent
     sdir = stacks_dir or (repo_root / "stacks")
     current_pins = _read_pins_readonly(sdir)
 
+    requested = "harmonyos" if platform == "harmony" else platform
+    required = set(PLATFORMS) if requested == "all" else ({requested} if requested else set())
+    findings: List[str] = []
+    coverage = set()
+    digests: Dict[str, str] = {}
     lock_snapshot: Optional[Dict[str, Any]] = None
-    if faber_lock_path and faber_lock_path.is_file():
-        lock_snapshot = {
-            "path": str(faber_lock_path),
-            "sha256": _sha256_file(faber_lock_path),
-            "readOnly": True,
-        }
+    if faber_lock_path is not None:
+        try:
+            if not isinstance(json.loads(faber_lock_path.read_text(encoding="utf-8")), dict):
+                raise ValueError("Expected a JSON object")
+            lock_snapshot = {
+                "path": str(faber_lock_path),
+                "sha256": _sha256_file(faber_lock_path),
+                "readOnly": True,
+            }
+        except (OSError, ValueError) as error:
+            findings.append(f"Invalid project lock {faber_lock_path}: {error}")
 
     harvested: Dict[str, List[Dict[str, Any]]] = {
-        "swiftinterface": [],
-        "gir": [],
-        "maven": [],
-        "mdnBcd": [],
+        "swiftinterface": [], "gir": [], "maven": [], "mdnBcd": [],
     }
     proposals: List[Dict[str, Any]] = []
 
-    for p in swiftinterface_paths:
-        if p.is_file():
-            parsed = parse_swiftinterface(p)
-            harvested["swiftinterface"].append(parsed)
-            for plat_key, target_plat in (("macos", "macos"), ("ios", "ios")):
-                detected = parsed["maxPlatformVersions"].get(plat_key)
-                if not detected:
-                    continue
-                pinned = str(current_pins.get(target_plat, {}).get("data", {}).get("sdkVersion", ""))
-                if pinned and _version_tuple(detected) != _version_tuple(pinned):
-                    proposals.append(
-                        {
-                            "platform": target_plat,
-                            "field": "sdkVersion",
-                            "current": pinned,
-                            "proposed": detected,
-                            "source": str(p),
-                            "kind": "sdk-version-delta",
-                        }
-                    )
+    def record(plat: str) -> Dict[str, Any]:
+        if required and plat not in required:
+            raise ValueError(f"Unexpected {plat} evidence for --platform {requested}")
+        if plat not in current_pins:
+            raise ValueError(f"Missing or invalid {plat} stack lock")
+        coverage.add(plat)
+        return current_pins[plat]["data"]
+
+    def propose(plat: str, field: str, current: Any, proposed: Any, kind: str, path: Path) -> None:
+        proposals.append({
+            "platform": plat, "field": field, "current": current,
+            "proposed": proposed, "source": str(path), "kind": kind,
+        })
+
+    xcode_interface = None
+    if xcode_sdk:
+        try:
+            sdk_root = subprocess.run(
+                ["/usr/bin/xcrun", "--sdk", xcode_sdk, "--show-sdk-path"],
+                capture_output=True, text=True, check=True, timeout=30,
+            ).stdout.strip()
+            if not Path(sdk_root).is_absolute():
+                raise ValueError("Missing Xcode SDK root")
+            settings = Path(sdk_root) / "SDKSettings.json"
+            metadata = json.loads(settings.read_text(encoding="utf-8"))
+            version = metadata.get("Version") if isinstance(metadata, dict) else None
+            if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+)*", version):
+                raise ValueError("Missing Xcode SDK version")
+            modules = Path(sdk_root) / "System/Library/Frameworks/SwiftUI.framework/Modules/SwiftUI.swiftmodule"
+            suffix = "macos" if xcode_sdk == "macosx" else "ios"
+            candidates = sorted(modules.glob(f"*-apple-{suffix}.swiftinterface"))
+            if not candidates:
+                raise ValueError("Missing SwiftUI module interface")
+            xcode_interface = candidates[0]
+            digests[str(settings)] = _sha256_file(settings)
+            swiftinterface_paths = (*swiftinterface_paths, xcode_interface)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            findings.append(f"Cannot discover {xcode_sdk} SDK: {error}")
+
+    def swift_facts(parsed: Dict[str, Any], path: Path) -> None:
+        if path == xcode_interface:
+            parsed["sdkPlatform"] = suffix
+            parsed["installedSDKVersion"] = version
+        target = parsed["sdkPlatform"]
+        detected = parsed.get("installedSDKVersion") or parsed["sdkVersion"]
+        platforms = {target} if target else {
+            "ios" if key == "ipados" else key for key in parsed["maxPlatformVersions"]
+        }
+        if required:
+            platforms &= required
+        if not platforms or not (parsed["symbolCount"] or parsed["maxPlatformVersions"]):
+            raise ValueError("No matching Apple SDK evidence")
+        for plat in sorted(platforms):
+            pinned = record(plat)["sdkVersion"]
+            if target == plat and detected and _version_tuple(detected) != _version_tuple(pinned):
+                propose(plat, "sdkVersion", pinned, detected, "sdk-version-delta", path)
             if parsed["deprecatedSymbols"]:
-                proposals.append(
-                    {
-                        "platform": "macos",
-                        "field": "deprecatedSymbols",
-                        "current": [],
-                        "proposed": parsed["deprecatedSymbols"],
-                        "source": str(p),
-                        "kind": "deprecation-notice",
-                    }
-                )
+                propose(plat, "deprecatedSymbols", [], parsed["deprecatedSymbols"], "deprecation-notice", path)
 
-    for p in gir_paths:
-        if p.is_file():
-            parsed = parse_gir(p)
-            harvested["gir"].append(parsed)
-            pinned_runtime = current_pins.get("linux", {}).get("data", {}).get("runtimePins", {})
-            for ns in parsed["namespaces"]:
-                ns_name = ns["name"].lower()
-                ns_ver = ns["version"]
-                current_val = str(pinned_runtime.get(ns_name, ""))
-                if ns_ver and current_val != ns_ver:
-                    proposals.append(
-                        {
-                            "platform": "linux",
-                            "field": f"runtimePins.{ns_name}",
-                            "current": current_val or None,
-                            "proposed": ns_ver,
-                            "source": str(p),
-                            "kind": "gir-namespace-delta",
-                        }
-                    )
+    def gir_facts(parsed: Dict[str, Any], path: Path) -> None:
+        # A GIR namespace is an ABI identifier, not a package or Rust crate version.
+        if not parsed["namespaces"] or any(
+            not ns["name"] or not re.fullmatch(r"\d+(?:\.\d+)*", ns["version"])
+            for ns in parsed["namespaces"]
+        ):
+            raise ValueError("Missing or invalid GIR namespace")
+        record("linux")
 
-    for p in maven_paths:
-        if p.is_file():
-            parsed = parse_maven_metadata(p)
-            harvested["maven"].append(parsed)
-            coord = parsed["coordinate"]
-            release_ver = parsed["release"]
-            pinned_runtime = current_pins.get("android", {}).get("data", {}).get("runtimePins", {})
-            current_val = str(pinned_runtime.get(coord, ""))
-            if release_ver and current_val != release_ver:
-                proposals.append(
-                    {
-                        "platform": "android",
-                        "field": f"runtimePins.{coord}",
-                        "current": current_val or None,
-                        "proposed": release_ver,
-                        "source": str(p),
-                        "kind": "maven-release-delta",
-                    }
-                )
+    def maven_facts(parsed: Dict[str, Any], path: Path) -> None:
+        coord, release = parsed["coordinate"], parsed["release"]
+        if not re.fullmatch(r"[\w.-]+:[\w.-]+", coord) or not re.fullmatch(r"\d[\w.+-]*", release):
+            raise ValueError("Missing or invalid Maven coordinate or release")
+        sources = sdir / "android" / "sources.json"
+        metadata = json.loads(sources.read_text(encoding="utf-8"))
+        mapping = metadata.get("pinKeyMap") if isinstance(metadata, dict) else None
+        key = mapping.get(coord) if isinstance(mapping, dict) else None
+        if not isinstance(key, str) or not key:
+            raise ValueError(f"No pinKeyMap entry for {coord}")
+        current = record("android")["runtimePins"].get(key)
+        if not isinstance(current, str) or not current:
+            raise ValueError(f"No pinned Android version for {key}")
+        parsed["pinKey"] = key
+        if current != release:
+            propose("android", f"runtimePins.{key}", current, release, "maven-release-delta", path)
 
-    for p in mdn_bcd_paths:
-        if p.is_file():
-            parsed = parse_mdn_bcd(p)
-            harvested["mdnBcd"].append(parsed)
-            if parsed["deprecatedFeatures"]:
-                proposals.append(
-                    {
-                        "platform": "web",
-                        "field": "deprecatedFeatures",
-                        "current": [],
-                        "proposed": parsed["deprecatedFeatures"],
-                        "source": str(p),
-                        "kind": "mdn-deprecation-notice",
-                    }
-                )
-            elif parsed["featureCount"] > 0:
-                proposals.append(
-                    {
-                        "platform": "web",
-                        "field": "mdnCompatSnapshot",
-                        "current": None,
-                        "proposed": f"{parsed['featureCount']} features verified",
-                        "source": str(p),
-                        "kind": "mdn-compat-snapshot",
-                    }
-                )
+    def mdn_facts(parsed: Dict[str, Any], path: Path) -> None:
+        if not parsed["featureCount"]:
+            raise ValueError("No MDN browser compatibility features")
+        record("web")
+        if parsed["deprecatedFeatures"]:
+            propose("web", "deprecatedFeatures", [], parsed["deprecatedFeatures"], "mdn-deprecation-notice", path)
 
+    inputs = (
+        ("swiftinterface", swiftinterface_paths, parse_swiftinterface, swift_facts),
+        ("gir", gir_paths, parse_gir, gir_facts),
+        ("maven", maven_paths, parse_maven_metadata, maven_facts),
+        ("mdnBcd", mdn_bcd_paths, parse_mdn_bcd, mdn_facts),
+    )
+    if source != "local":
+        findings.append("Upstream evidence unavailable in this local harvester")
+    if not any(paths for _, paths, _, _ in inputs):
+        findings.append("No SDK inputs supplied")
+    for kind, paths, parse, collect in inputs:
+        for path in paths:
+            try:
+                if not path.is_file():
+                    raise ValueError("Expected a regular SDK input file")
+                parsed = parse(path)
+                digests[str(path)] = _sha256_file(path)
+                collect(parsed, path)
+                harvested[kind].append(parsed)
+            except (OSError, ValueError, ET.ParseError, RecursionError) as error:
+                findings.append(f"{kind} input {path}: {error}")
+    for missing in sorted(required - coverage):
+        findings.append(f"No usable SDK evidence for {missing}")
+
+    checked_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
         "schemaVersion": "1.0",
-        "generatedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generatedAt": checked_at,
+        "checkedAt": checked_at,
+        "status": "UNKNOWN" if findings else ("DRIFT" if proposals else "CLEAN"),
+        "coverage": sorted(coverage),
+        "sourceDigests": digests,
+        "findings": findings,
+        "remediation": "Supply valid local SDK inputs and matching stack pins." if findings else "",
         "mode": "PROPOSED_DIFF_ONLY",
         "mutatedLockfiles": [],
         "stacksDir": str(sdir),
@@ -358,12 +410,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--gir", type=Path, action="append", default=[], help="Path to .gir XML file")
     parser.add_argument("--maven", type=Path, action="append", default=[], help="Path to maven-metadata.xml")
     parser.add_argument("--mdn-bcd", type=Path, action="append", default=[], help="Path to @mdn/browser-compat-data JSON")
+    parser.add_argument("--xcode-sdk", choices=("macosx", "iphoneos"), help="Discover a local Xcode SwiftUI interface and SDK version")
+    parser.add_argument("--platform", choices=(*PLATFORMS, "harmony", "all"))
+    parser.add_argument("--source", choices=("local", "upstream", "both"), default="local")
     parser.add_argument("--out", type=Path, default=None, help="Optional path to write proposed diff JSON report")
     parser.add_argument("--json", action="store_true", help="Print JSON report to stdout")
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Dry-run drift check: never writes files; exits 0 if 0 proposals, 2 if spec drift proposals exist.",
+        help="Dry run. Exit 0 for clean, 2 for drift, or 3 for missing or invalid evidence.",
     )
     args = parser.parse_args(argv)
 
@@ -374,6 +429,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         gir_paths=args.gir,
         maven_paths=args.maven,
         mdn_bcd_paths=args.mdn_bcd,
+        platform=args.platform,
+        source=args.source,
+        xcode_sdk=args.xcode_sdk,
     )
 
     if args.check:
@@ -381,23 +439,35 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2))
         else:
-            status = "DRIFT_DETECTED" if report["proposalCount"] > 0 else "CLEAN"
+            status = report["status"]
             print(
                 f"Faber Harvest Check [{status}]: "
                 f"{len(report['pinsChecked'])} stack pins checked, "
                 f"{report['proposalCount']} proposals (dry-run, 0 files written)"
             )
-        return 2 if report["proposalCount"] > 0 else 0
+            for finding in report["findings"]:
+                print(f"  {finding}")
+        return {"UNKNOWN": EXIT_INFRA, "DRIFT": 2, "CLEAN": 0}[report["status"]]
 
     if args.out is not None:
+        # Reject aliases even when the source is corrupt and produced no digest.
+        protected = [*args.swiftinterface, *args.gir, *args.maven, *args.mdn_bcd,
+                     *(Path(path) for path in report["sourceDigests"])]
+        if args.lockfile:
+            protected.append(args.lockfile)
+        output = args.out.resolve()
+        if (output.name.casefold() in {"pins.lock.json", "faber.lock.json", "sources.json"}
+                or any(output == path.resolve() for path in protected)
+                or (output.exists() and output.stat().st_nlink > 1)):
+            parser.error("--out must be a separate report file")
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     if args.json or args.out is None:
         print(json.dumps(report, indent=2))
     else:
-        print(f"Faber Harvest: {report['proposalCount']} proposals written to {args.out} (0 lockfiles mutated)")
-    return 0
+        print(f"Faber Harvest [{report['status']}]: {report['proposalCount']} proposals written to {args.out}")
+    return EXIT_INFRA if report["status"] == "UNKNOWN" else 0
 
 
 if __name__ == "__main__":

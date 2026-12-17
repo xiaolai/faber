@@ -596,12 +596,12 @@ def test_harvester_parses_all_4_sdk_formats_and_never_mutates_lockfiles(tmp_path
 
     assert report["mode"] == "PROPOSED_DIFF_ONLY"
     assert report["mutatedLockfiles"] == []
-    assert report["proposalCount"] >= 4
+    assert report["status"] == "DRIFT"
+    assert report["coverage"] == ["android", "ios", "linux", "macos", "web"]
+    # Availability ceilings, GIR namespaces and matching mapped Maven releases
+    # do not imply a change in the installed SDK or runtime pins.
     kinds = {p["kind"] for p in report["proposals"]}
-    assert "sdk-version-delta" in kinds
-    assert "gir-namespace-delta" in kinds
-    assert "maven-release-delta" in kinds
-    assert "mdn-deprecation-notice" in kinds
+    assert kinds == {"deprecation-notice", "mdn-deprecation-notice"}
 
     # CRITICAL: Verify ZERO byte mutations across faber.lock.json and all pins.lock.json
     after_hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in lock_files}

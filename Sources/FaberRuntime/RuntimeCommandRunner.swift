@@ -155,6 +155,28 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
         #endif
     }
 
+    #if !FABER_APP_STORE
+    package static func launchTart(_ spec: RuntimeCommandSpec) throws -> @Sendable () -> Bool {
+        // 'tart run' stays attached for the guest's lifetime. Do not block the
+        // daemon lane or retain unbounded stdout/stderr in a command runner.
+        guard spec.executable == "tart", spec.arguments.first == "run", spec.arguments.contains("--no-graphics") else {
+            throw LiveRuntimeError.invalidInput("Expected a headless Tart launch.")
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [spec.executable] + spec.arguments
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = augmentedPATH(existing: environment["PATH"])
+        environment.merge(spec.environment) { _, value in value }
+        process.environment = environment
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        return { process.isRunning }
+    }
+    #endif
+
     /// Ensures LaunchServices-launched macOS apps (`Faber.app`) discover Homebrew, mise, local user binaries,
     /// and Android platform-tools identically to interactive terminal shells.
     private static func augmentedPATH(existing: String?) -> String {

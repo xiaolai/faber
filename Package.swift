@@ -46,7 +46,10 @@ let package = Package(
     targets: [
         .target(
             name: "FaberSpecRegistry",
-            path: "Sources/FaberSpecRegistry"
+            path: "Sources/FaberSpecRegistry",
+            // Relative links name the authoritative inputs uniquely. Embed only
+            // immutable data, never stack scripts, into standalone tools and MAS.
+            resources: [.embedInCode("Bundled")]
         ),
         .target(
             name: "FaberProtocol",

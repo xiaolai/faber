@@ -9,7 +9,8 @@ import Synchronization
 /// One service owns both channels and the same ledger for the lifetime of faberd.
 public final class FaberDaemonService: Sendable {
     private let server: DaemonServer
-    private let ledger: SQLiteLedger
+    private let router: DaemonRouter
+    private let monitor = Mutex<MemoryPressureMonitor?>(nil)
 
     public convenience init(paths: DaemonPaths = .standard) throws {
         try self.init(paths: paths, runtime: RuntimeSessions(paths: paths))
@@ -17,13 +18,22 @@ public final class FaberDaemonService: Sendable {
 
     init(paths: DaemonPaths, runtime: any SessionRuntime) throws {
         let router = try DaemonRouter(paths: paths, runtime: runtime)
-        ledger = router.ledger
+        self.router = router
         server = DaemonServer(controlURL: paths.controlURL, mediaURL: paths.mediaURL,
                               mediaHub: router.media, handler: router.handle)
     }
 
-    public func start() throws { try server.start(onAcquire: ledger.beginBoot) }
-    public func stop() { server.stop() }
+    public func start() throws {
+        try server.start {
+            try router.ledger.beginBoot()
+            try router.recoverReservations()
+            monitor.withLock { $0 = MemoryPressureMonitor(router: router) }
+        }
+    }
+    public func stop() {
+        monitor.withLock { $0 = nil }
+        server.stop()
+    }
 }
 
 struct SessionStart: Decodable {
@@ -48,6 +58,8 @@ struct TargetUpdate {
 /// A driver returns the actual runtime identity. It must throw on unverified
 /// shutdown and must never re-dispatch input after a lost acknowledgement.
 protocol SessionRuntime: Sendable {
+    func reservation(for request: SessionStart) throws -> ResourceGovernor.Reservation
+    func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String) throws
     func start(_ request: SessionStart) throws -> LiveSession
     func discardStart(_ live: LiveSession) throws
     func stop(_ session: Session) throws -> StopOutcome
@@ -57,6 +69,14 @@ protocol SessionRuntime: Sendable {
 }
 
 extension SessionRuntime {
+    func reservation(for request: SessionStart) throws -> ResourceGovernor.Reservation {
+        .init(platform: request.platform)
+    }
+
+    func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String) throws {
+        throw JSONRPCError.offline("The driver does not support this checkpoint operation.")
+    }
+
     // Drivers with no separate runtime registry need no compensating write.
     func discardStart(_ live: LiveSession) throws {}
 }
@@ -73,12 +93,23 @@ final class DaemonRouter: Sendable {
     let artifacts: ArtifactStore
     let paths: DaemonPaths
     let media = MediaHub(allowsListeners: true)
-    private let runtime: any SessionRuntime
+    let runtime: any SessionRuntime
+    let governor: ResourceGovernor
+    let evictionError = Mutex<String?>(nil)
     private let boot = DispatchTime.now().uptimeNanoseconds
     // Serialize changes to one surface without holding a global lock during I/O.
     private let lanes = Mutex<[String: (lock: NSLock, users: Int)]>([:])
+    // Two session IDs can name the same VM. Keep the last-owner decision
+    // and its ledger update together, including a concurrent attach.
+    private let ownershipLocks = Dictionary(uniqueKeysWithValues:
+        FaberPlatform.allCases.filter { $0 != .web }.map { ($0, NSLock()) })
 
-    private func serialized<T>(_ id: String, _ body: () throws -> T) rethrows -> T {
+    func withOwnership<T>(_ platform: FaberPlatform, _ body: () throws -> T) rethrows -> T {
+        guard let lock = ownershipLocks[platform] else { return try body() }
+        return try lock.withLock(body)
+    }
+
+    func serialized<T>(_ id: String, _ body: () throws -> T) rethrows -> T {
         let lock = lanes.withLock { lanes in
             var entry = lanes[id] ?? (lock: NSLock(), users: 0)
             entry.users += 1
@@ -94,7 +125,9 @@ final class DaemonRouter: Sendable {
         return try lock.withLock(body)
     }
 
-    init(paths: DaemonPaths, runtime: any SessionRuntime) throws {
+    init(paths: DaemonPaths, runtime: any SessionRuntime, governor: ResourceGovernor? = nil) throws {
+        self.governor = governor ?? ResourceGovernor(volume: paths == .standard
+            ? LocalVMManager.defaultVMRootDirectory : paths.rootURL.appendingPathComponent("vms"))
         self.paths = paths
         self.runtime = runtime
         ledger = try SQLiteLedger(url: paths.databaseURL)
@@ -113,25 +146,21 @@ final class DaemonRouter: Sendable {
                 guard !request.targetId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       request.viewport.map({ $0.count == 2 && $0.allSatisfy { (1...65535).contains($0) } }) != false
                 else { throw JSONRPCError.invalid() }
-                let live = try runtime.start(request)
-                let record: Session
-                do {
-                    guard live.platform.rawValue == request.platform.rawValue else {
-                        throw JSONRPCError.offline("Unexpected runtime platform")
-                    }
-                    record = try ledger.startSession(targetId: request.targetId, platform: request.platform,
-                        device: live.device, posture: live.posture?.rawValue,
-                        captureKind: request.platform == .web ? .continuousVideo : .sampledPreview,
-                        sessionId: live.sessionId, manifestPath: request.manifestPath)
-                } catch {
-                    try runtime.discardStart(live)
-                    throw error
+                return try withOwnership(request.platform) { try startSession(request) }
+            case "doctor":
+                struct Options: Decodable { let platform: String?; let deep, fix: Bool? }
+                let options = try value.decode(Options.self)
+                let raw = options.platform ?? "all"
+                guard raw == "all" || FaberPlatform(rawValue: raw) != nil else {
+                    throw JSONRPCError.invalid("Unknown doctor platform")
                 }
-                return try JSONValue(encoding: record)
+                let doctor = try RuntimeDoctor(paths: paths, ledger: ledger, governor: governor)
+                return try JSONValue(encoding: doctor.run(platform: FaberPlatform(rawValue: raw),
+                    deep: options.deep ?? false, fix: options.fix ?? false))
             case "session.list":
                 struct Filter: Decodable { let targetId: String?; let platform: FaberPlatform? }
                 let filter = try value.decode(Filter.self)
-                let sessions = try ledger.sessions(targetId: filter.targetId, platform: filter.platform)
+                let sessions = try ledger.sessions(targetId: filter.targetId, platform: filter.platform, includeSuspended: true)
                 return .object(["sessions": try JSONValue(encoding: sessions)])
             case "app.run": return try app(value)
             case "matrix.run": return try matrix(value)
@@ -145,13 +174,18 @@ final class DaemonRouter: Sendable {
                 ]
                 if !unverified.isEmpty { result["unverifiedSettings"] = .array(unverified.map(JSONValue.string)) }
                 return .object(["resultsBySession": .object([id: .object(result)])])
-            case "act", "inspect", "session.stop", "media.subscribe":
+            case "act", "inspect", "session.stop", "media.subscribe", "target.activity",
+                 "target.snapshot", "target.restore", "target.suspend", "target.resume":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
                 return try withSession(id, method: method, value: value)
             case "diff.run", "baseline.op", "hig.query", "audit.run":
                 return try analysis(method, value: value)
             default: throw JSONRPCError(code: -32601, message: "Method not found")
             }
+        } catch let refusal as ResourceGovernor.Refusal {
+            throw JSONRPCError(code: -32003, message: refusal.localizedDescription, data: .object([
+                "exitCode": .integer(3), "capacity": try JSONValue(encoding: refusal)
+            ]))
         } catch is AgentContractError {
             throw JSONRPCError.invalid()
         } catch let error as LiveRuntimeError {
@@ -162,16 +196,14 @@ final class DaemonRouter: Sendable {
     }
 
     private func health() throws -> JSONValue {
-        let all = try ledger.sessions()
-        let heavy = all.filter { [.macos, .windows, .linux].contains($0.platform) }
-        let ram = ProcessInfo.processInfo.physicalMemory
-        let reserve: UInt64 = 10 << 30
-        let ceiling = min(ram / 5 * 3 + ram % 5 * 3 / 5, ram - min(ram, reserve))
+        let all = try ledger.sessions(includeSuspended: true)
+        let usage = governor.usage
         return .object([
             "pid": .integer(Int64(getpid())), "version": .string("0.3.0"),
             "uptimeMs": .integer(Int64((DispatchTime.now().uptimeNanoseconds - boot) / 1_000_000)),
-            "memoryCeilingBytes": .integer(Int64(ceiling)), "activeHeavyVMs": .integer(Int64(heavy.count)),
-            "sessionsCount": .integer(Int64(all.count))
+            "memoryCeilingBytes": .unsigned(usage.memoryCeilingBytes), "activeHeavyVMs": .integer(Int64(usage.activeHeavyVMs)),
+            "resources": try JSONValue(encoding: usage), "sessionsCount": .integer(Int64(all.count)),
+            "evictionError": evictionError.withLock { $0.map(JSONValue.string) ?? .null }
         ])
     }
 
@@ -185,9 +217,13 @@ final class DaemonRouter: Sendable {
         else { throw JSONRPCError.invalid("Unsupported target setting or scope") }
         let posture = try fields["posture"]?.decode(FaberPosture.self)
         return try serialized(id) {
+            defer { governor.touch(id) }
             guard let current = try ledger.sessions().first(where: { $0.session == id }) else {
                 throw JSONRPCError.invalid("Unknown session")
             }
+            try requireCapability(.act, for: current.platform)
+            try requireCapability(.inspect, for: current.platform)
+            if posture != nil { try requireCapability(.posture, for: current.platform) }
             let update = try runtime.prepareTarget(fields, session: current)
             // Invalidate references before applying a potentially destructive
             // navigation, including when its acknowledgement goes missing.
@@ -205,10 +241,18 @@ final class DaemonRouter: Sendable {
 
     private func withSession(_ id: String, method: String, value: JSONValue) throws -> JSONValue {
         try serialized(id) {
+            defer { governor.touch(id) }
             // Resolve durable outcomes even for stopped sessions. A new action
             // cannot be reserved without a live, current snapshot.
             if method == "act" {
                 let request = try value.decode(ActRequest.self)
+                // Cached acknowledgements stay retrievable after quarantine.
+                // A new action must pass before we journal a possible dispatch.
+                if try !ledger.hasRecordedAction(request.actionId),
+                   let current = try ledger.sessions().first(where: { $0.session == id }) {
+                    try requireCapability(.act, for: current.platform)
+                    if request.thenInspect == true { try requireCapability(.inspect, for: current.platform) }
+                }
                 let receipt = try ledger.performAction(request) {
                     guard let current = try ledger.sessions().first(where: { $0.session == id }),
                           let digest = try ledger.snapshotTreeSHA256(session: id, snapshot: request.snapshot) else {
@@ -233,20 +277,25 @@ final class DaemonRouter: Sendable {
                 }
                 return try JSONValue(encoding: receipt)
             }
-            guard let current = try ledger.sessions().first(where: { $0.session == id }) else {
+            let includeSuspended = ["target.resume", "session.stop"].contains(method)
+            guard let current = try ledger.sessions(includeSuspended: includeSuspended).first(where: { $0.session == id }) else {
                 if method == "inspect" { throw AgentFailure(code: .staleRef, message: "Session stopped.") }
                 throw JSONRPCError.invalid("Unknown session")
             }
             switch method {
-            case "session.stop":
-                let outcome = try runtime.stop(current)
-                try ledger.stopSession(id)
-                media.end(session: id)
-                if outcome == .detached {
-                    return .object(["ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)])
+            case "session.stop": return try stop(current)
+            case "target.activity":
+                struct Activity: Decodable { let background: Bool; let priority: Int? }
+                let activity = try value.decode(Activity.self)
+                governor.touch(id, background: activity.background, priority: activity.priority)
+                return .object(["ok": .bool(true), "session": .string(id), "background": .bool(activity.background)])
+            case "target.snapshot", "target.restore", "target.suspend", "target.resume":
+                guard let op = CheckpointOperation(rawValue: String(method.dropFirst("target.".count))) else {
+                    throw JSONRPCError.invalid()
                 }
-                return .object(["ok": .bool(true), "verifiedDead": .bool(true)])
+                return try checkpoint(op, current)
             case "media.subscribe":
+                try requireCapability(.capture, for: current.platform)
                 struct Preference: Decodable {
                     enum Codec: String, Decodable { case png, jpeg, h264 }
                     enum Binding: String, Decodable { case token }
@@ -269,6 +318,7 @@ final class DaemonRouter: Sendable {
             case "inspect":
                 let request = try value.decode(InspectRequest.self)
                 guard request.epoch == current.epoch else { throw AgentFailure(code: .staleRef, message: "Epoch changed.") }
+                try requireCapability(.inspect, for: current.platform)
                 let observation = try runtime.inspect(request, session: current)
                 try persist(observation, in: current)
                 return try JSONValue(encoding: observation)

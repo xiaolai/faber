@@ -1,0 +1,596 @@
+{
+  "icons": [
+    {
+      "alternateMasks": [],
+      "appearanceVariants": [
+        "light",
+        "dark",
+        "clear",
+        "tinted"
+      ],
+      "canvasSizePx": 1024,
+      "id": "spec.icon.macos.v26",
+      "opticalKeylineNotes": "Keep foreground glyph centered inside 78% optical keyline safe zone; never bake outer squircle alpha or drop shadows into full-bleed layers.",
+      "packagingFormats": [
+        ".icon",
+        "Assets.car",
+        ".appiconset",
+        ".icns"
+      ],
+      "platform": "macos",
+      "primaryMask": {
+        "bleedTrimFraction": 0,
+        "cornerRadiusRatio": 0.2237,
+        "displayName": "macOS Continuous Squircle",
+        "forbidsBakedShadows": true,
+        "id": "macos.continuous-squircle",
+        "notes": "macOS 26/27 .icon bundle requires full-bleed 1024×1024 layers; OS applies continuous-corner squircle (r=0.2237) and Liquid Glass specular treatment.",
+        "platform": "macos",
+        "requiresFullBleedCanvas": true,
+        "safeZone": {
+          "height": 0.78,
+          "width": 0.78,
+          "x": 0.10999999999999999,
+          "y": 0.10999999999999999
+        },
+        "shape": "continuous-squircle",
+        "superellipseExponent": 5
+      },
+      "requiredSizesPx": [
+        16,
+        32,
+        64,
+        128,
+        256,
+        512,
+        1024
+      ],
+      "safeZonePercentage": 78,
+      "specVersion": "macOS 26/27 HIG (.icon + Liquid Glass)",
+      "supportsLayeredIcon": true,
+      "supportsLiquidGlass": true
+    },
+    {
+      "alternateMasks": [],
+      "appearanceVariants": [
+        "light",
+        "dark",
+        "clear",
+        "tinted"
+      ],
+      "canvasSizePx": 1024,
+      "id": "spec.icon.ios.v26",
+      "opticalKeylineNotes": "Full-bleed 1024×1024 opaque background; foreground mark stays within 76% optical keyline safe zone.",
+      "packagingFormats": [
+        ".icon",
+        "Assets.car",
+        ".appiconset"
+      ],
+      "platform": "ios",
+      "primaryMask": {
+        "bleedTrimFraction": 0,
+        "cornerRadiusRatio": 0.2237,
+        "displayName": "iOS / iPadOS Continuous Squircle",
+        "forbidsBakedShadows": true,
+        "id": "ios.continuous-squircle",
+        "notes": "iOS/iPadOS 26/27 applies continuous-corner squircle (r=0.2237) across Home Screen, App Library, and Spotlight; layers must be full-bleed.",
+        "platform": "ios",
+        "requiresFullBleedCanvas": true,
+        "safeZone": {
+          "height": 0.76,
+          "width": 0.76,
+          "x": 0.12,
+          "y": 0.12
+        },
+        "shape": "continuous-squircle",
+        "superellipseExponent": 5
+      },
+      "requiredSizesPx": [
+        40,
+        60,
+        76,
+        80,
+        120,
+        152,
+        167,
+        180,
+        1024
+      ],
+      "safeZonePercentage": 76,
+      "specVersion": "iOS/iPadOS 26/27 HIG (.icon + Liquid Glass)",
+      "supportsLayeredIcon": true,
+      "supportsLiquidGlass": true
+    },
+    {
+      "alternateMasks": [
+        {
+          "bleedTrimFraction": 0.16666666666666666,
+          "cornerRadiusRatio": 0.28,
+          "displayName": "Android Squircle",
+          "forbidsBakedShadows": true,
+          "id": "android.adaptive-squircle",
+          "notes": "Android OEM squircle adaptive mask over 72×72dp visible viewport with 18dp parallax bleed.",
+          "platform": "android",
+          "requiresFullBleedCanvas": true,
+          "safeZone": {
+            "circularDiameterRatio": 0.6111111111111112,
+            "height": 0.6111111111111112,
+            "width": 0.6111111111111112,
+            "x": 0.19444444444444442,
+            "y": 0.19444444444444442
+          },
+          "shape": "adaptive-squircle",
+          "superellipseExponent": 4
+        },
+        {
+          "bleedTrimFraction": 0.16666666666666666,
+          "cornerRadiusRatio": 0.18,
+          "displayName": "Android Rounded Square",
+          "forbidsBakedShadows": true,
+          "id": "android.adaptive-rounded-square",
+          "notes": "Android rounded-square adaptive launcher mask over 72×72dp viewport.",
+          "platform": "android",
+          "requiresFullBleedCanvas": true,
+          "safeZone": {
+            "circularDiameterRatio": 0.6111111111111112,
+            "height": 0.6111111111111112,
+            "width": 0.6111111111111112,
+            "x": 0.19444444444444442,
+            "y": 0.19444444444444442
+          },
+          "shape": "adaptive-rounded-square",
+          "superellipseExponent": 6
+        },
+        {
+          "bleedTrimFraction": 0.16666666666666666,
+          "cornerRadiusRatio": 0.5,
+          "displayName": "Android Teardrop",
+          "forbidsBakedShadows": true,
+          "id": "android.adaptive-teardrop",
+          "notes": "Android teardrop adaptive mask (three circular quadrants + tightened bottom-right corner).",
+          "platform": "android",
+          "requiresFullBleedCanvas": true,
+          "safeZone": {
+            "circularDiameterRatio": 0.6111111111111112,
+            "height": 0.6111111111111112,
+            "width": 0.6111111111111112,
+            "x": 0.19444444444444442,
+            "y": 0.19444444444444442
+          },
+          "shape": "adaptive-teardrop"
+        },
+        {
+          "bleedTrimFraction": 0.16666666666666666,
+          "cornerRadiusRatio": 0.34,
+          "displayName": "Android Cylinder",
+          "forbidsBakedShadows": true,
+          "id": "android.adaptive-cylinder",
+          "notes": "Android cylinder adaptive launcher mask variant inside 72×72dp viewport.",
+          "platform": "android",
+          "requiresFullBleedCanvas": true,
+          "safeZone": {
+            "circularDiameterRatio": 0.6111111111111112,
+            "height": 0.6111111111111112,
+            "width": 0.6111111111111112,
+            "x": 0.19444444444444442,
+            "y": 0.19444444444444442
+          },
+          "shape": "adaptive-cylinder",
+          "superellipseExponent": 3.2
+        },
+        {
+          "bleedTrimFraction": 0.16666666666666666,
+          "cornerRadiusRatio": 0.36,
+          "displayName": "Android Pebble",
+          "forbidsBakedShadows": true,
+          "id": "android.adaptive-pebble",
+          "notes": "Android organic pebble adaptive launcher mask variant; safe zone remains 66dp centered circle.",
+          "platform": "android",
+          "requiresFullBleedCanvas": true,
+          "safeZone": {
+            "circularDiameterRatio": 0.6111111111111112,
+            "height": 0.6111111111111112,
+            "width": 0.6111111111111112,
+            "x": 0.19444444444444442,
+            "y": 0.19444444444444442
+          },
+          "shape": "adaptive-pebble"
+        }
+      ],
+      "appearanceVariants": [
+        "default",
+        "monochrome"
+      ],
+      "canvasSizePx": 432,
+      "id": "spec.icon.android.v16",
+      "opticalKeylineNotes": "108dp canvas with 18dp per-side bleed for launcher parallax; foreground subject must fit inside 66dp diameter safe circle.",
+      "packagingFormats": [
+        "mipmap-anydpi-v26",
+        "PNG",
+        "VectorDrawable",
+        "PlayStore-512"
+      ],
+      "platform": "android",
+      "primaryMask": {
+        "bleedTrimFraction": 0.16666666666666666,
+        "cornerRadiusRatio": 0.5,
+        "displayName": "Android Circle",
+        "forbidsBakedShadows": true,
+        "id": "android.adaptive-circle",
+        "notes": "108×108dp adaptive canvas masked to 72×72dp circle; keep critical foreground inside 66dp diameter safe zone.",
+        "platform": "android",
+        "requiresFullBleedCanvas": true,
+        "safeZone": {
+          "circularDiameterRatio": 0.6111111111111112,
+          "height": 0.6111111111111112,
+          "width": 0.6111111111111112,
+          "x": 0.19444444444444442,
+          "y": 0.19444444444444442
+        },
+        "shape": "adaptive-circle",
+        "superellipseExponent": 2
+      },
+      "requiredSizesPx": [
+        48,
+        72,
+        96,
+        108,
+        144,
+        192,
+        432,
+        512
+      ],
+      "safeZonePercentage": 61.11,
+      "specVersion": "Android 16/17 M3E Adaptive Icons",
+      "supportsLayeredIcon": true,
+      "supportsLiquidGlass": false
+    },
+    {
+      "alternateMasks": [
+        {
+          "bleedTrimFraction": 0,
+          "cornerRadiusRatio": 0.08,
+          "displayName": "Windows MSIX Plated Tile",
+          "forbidsBakedShadows": true,
+          "id": "windows.plated-square",
+          "notes": "Plated MSIX tile / Microsoft Store badge with subtle Fluent 2 corner radius and centered glyph safe zone.",
+          "platform": "windows",
+          "requiresFullBleedCanvas": true,
+          "safeZone": {
+            "height": 0.75,
+            "width": 0.75,
+            "x": 0.125,
+            "y": 0.125
+          },
+          "shape": "plated-square"
+        }
+      ],
+      "appearanceVariants": [
+        "unplated-light",
+        "unplated-dark",
+        "plated"
+      ],
+      "canvasSizePx": 512,
+      "id": "spec.icon.windows.v11",
+      "opticalKeylineNotes": "Default app.ico and MSIX unplated light/dark assets to a freeform transparent-background foreground subject (87.5% optical fill); reserve plated square backgrounds strictly for explicit overrides or legacy tiles.",
+      "packagingFormats": [
+        ".ico",
+        "MSIX-Square44x44Logo",
+        "MSIX-StoreLogo"
+      ],
+      "platform": "windows",
+      "primaryMask": {
+        "bleedTrimFraction": 0,
+        "cornerRadiusRatio": 0,
+        "displayName": "Windows 11 Unplated (Taskbar / Start)",
+        "forbidsBakedShadows": false,
+        "id": "windows.unplated-transparent",
+        "notes": "Windows 11 taskbar and Start menu prefer unplated transparent-background icons (targetsize-*_altform-unplated) with light/dark theme variants.",
+        "platform": "windows",
+        "requiresFullBleedCanvas": false,
+        "safeZone": {
+          "height": 0.875,
+          "width": 0.875,
+          "x": 0.0625,
+          "y": 0.0625
+        },
+        "shape": "unplated-transparent"
+      },
+      "requiredSizesPx": [
+        16,
+        24,
+        32,
+        44,
+        48,
+        64,
+        150,
+        256,
+        512
+      ],
+      "safeZonePercentage": 87.5,
+      "specVersion": "Windows 11 Fluent 2 / MSIX",
+      "supportsLayeredIcon": false,
+      "supportsLiquidGlass": false
+    },
+    {
+      "alternateMasks": [],
+      "appearanceVariants": [
+        "default",
+        "symbolic"
+      ],
+      "canvasSizePx": 512,
+      "id": "spec.icon.linux.freedesktop",
+      "opticalKeylineNotes": "Default hicolor PNGs (16–512px) to a freeform transparent-background foreground subject inside the GNOME 128px optical grid (8px margin); align crisp strokes at 16–48px and ship symbolic SVG.",
+      "packagingFormats": [
+        "hicolor-PNG",
+        "scalable-SVG",
+        "symbolic-SVG"
+      ],
+      "platform": "linux",
+      "primaryMask": {
+        "bleedTrimFraction": 0,
+        "cornerRadiusRatio": 0,
+        "displayName": "Linux Freedesktop Hicolor",
+        "forbidsBakedShadows": false,
+        "id": "linux.freeform-hicolor",
+        "notes": "Freedesktop hicolor theme and GNOME HIG allow freeform silhouettes inside a 128×128 optical grid (8px margin) plus scalable SVG.",
+        "platform": "linux",
+        "requiresFullBleedCanvas": false,
+        "safeZone": {
+          "height": 0.875,
+          "width": 0.875,
+          "x": 0.0625,
+          "y": 0.0625
+        },
+        "shape": "freeform-hicolor"
+      },
+      "requiredSizesPx": [
+        16,
+        24,
+        32,
+        48,
+        64,
+        128,
+        256,
+        512
+      ],
+      "safeZonePercentage": 87.5,
+      "specVersion": "Freedesktop Icon Theme 0.13 + GNOME HIG",
+      "supportsLayeredIcon": false,
+      "supportsLiquidGlass": false
+    },
+    {
+      "alternateMasks": [],
+      "appearanceVariants": [
+        "light",
+        "dark"
+      ],
+      "canvasSizePx": 1024,
+      "id": "spec.icon.harmonyos.api12",
+      "opticalKeylineNotes": "Provide separate 1024×1024 transparent foreground and full-bleed opaque background referenced by layered_image.json.",
+      "packagingFormats": [
+        "layered_image.json",
+        "foreground.png",
+        "background.png"
+      ],
+      "platform": "harmonyos",
+      "primaryMask": {
+        "bleedTrimFraction": 0,
+        "cornerRadiusRatio": 0.22,
+        "displayName": "HarmonyOS NEXT Rounded Square",
+        "forbidsBakedShadows": true,
+        "id": "harmonyos.rounded-square",
+        "notes": "HarmonyOS NEXT layered icons use full-bleed 1024×1024 foreground/background layers clipped by the OS rounded-square mask (r≈0.22).",
+        "platform": "harmonyos",
+        "requiresFullBleedCanvas": true,
+        "safeZone": {
+          "height": 0.76,
+          "width": 0.76,
+          "x": 0.12,
+          "y": 0.12
+        },
+        "shape": "harmony-rounded-square",
+        "superellipseExponent": 4.8
+      },
+      "requiredSizesPx": [
+        192,
+        256,
+        512,
+        1024
+      ],
+      "safeZonePercentage": 76,
+      "specVersion": "HarmonyOS NEXT API 12+ UX",
+      "supportsLayeredIcon": true,
+      "supportsLiquidGlass": false
+    },
+    {
+      "alternateMasks": [
+        {
+          "bleedTrimFraction": 0,
+          "cornerRadiusRatio": 0,
+          "displayName": "Web Standard Favicon / Apple Touch Icon",
+          "forbidsBakedShadows": false,
+          "id": "web.any-square",
+          "notes": "Standard purpose='any' PWA icon, favicon.ico (16/32/48), and 180×180 apple-touch-icon.",
+          "platform": "web",
+          "requiresFullBleedCanvas": false,
+          "safeZone": {
+            "height": 0.86,
+            "width": 0.86,
+            "x": 0.07,
+            "y": 0.07
+          },
+          "shape": "web-any-square"
+        }
+      ],
+      "appearanceVariants": [
+        "maskable",
+        "any",
+        "monochrome"
+      ],
+      "canvasSizePx": 512,
+      "id": "spec.icon.web.pwa",
+      "opticalKeylineNotes": "Maskable icons must keep subject within the 80% centered safe circle (10% inset on every side).",
+      "packagingFormats": [
+        "favicon.ico",
+        "favicon.svg",
+        "apple-touch-icon.png",
+        "manifest.webmanifest"
+      ],
+      "platform": "web",
+      "primaryMask": {
+        "bleedTrimFraction": 0.1,
+        "cornerRadiusRatio": 0.5,
+        "displayName": "Web PWA Maskable (80% Safe Circle)",
+        "forbidsBakedShadows": true,
+        "id": "web.maskable-circle",
+        "notes": "W3C Web App Manifest maskable icons guarantee visibility only inside a centered circle of diameter 80% (radius 40%); fill entire 512×512 square.",
+        "platform": "web",
+        "requiresFullBleedCanvas": true,
+        "safeZone": {
+          "circularDiameterRatio": 0.8,
+          "height": 0.8,
+          "width": 0.8,
+          "x": 0.09999999999999998,
+          "y": 0.09999999999999998
+        },
+        "shape": "web-maskable-circle",
+        "superellipseExponent": 2
+      },
+      "requiredSizesPx": [
+        16,
+        32,
+        48,
+        180,
+        192,
+        512
+      ],
+      "safeZonePercentage": 80,
+      "specVersion": "W3C Web App Manifest / PWA",
+      "supportsLayeredIcon": false,
+      "supportsLiquidGlass": false
+    }
+  ],
+  "ui": [
+    {
+      "defaultBodySizePt": 13,
+      "designSystemName": "macOS 26/27 Liquid Glass (SwiftUI)",
+      "id": "spec.ui.macos.v26",
+      "maxCJKLineHeight": 1.7,
+      "minCJKLineHeight": 1.5,
+      "minOSVersion": "26.0",
+      "minTouchTargetPt": 28,
+      "platform": "macos",
+      "supportedArchetypes": [
+        "studio.three-pane",
+        "list-detail",
+        "settings.grouped",
+        "utility.menu-bar"
+      ],
+      "tokenEcosystem": "swift",
+      "tokenFileName": "DS.swift"
+    },
+    {
+      "defaultBodySizePt": 17,
+      "designSystemName": "iOS / iPadOS 26/27 Liquid Glass (SwiftUI)",
+      "id": "spec.ui.ios.v26",
+      "maxCJKLineHeight": 1.7,
+      "minCJKLineHeight": 1.5,
+      "minOSVersion": "26.0",
+      "minTouchTargetPt": 44,
+      "platform": "ios",
+      "supportedArchetypes": [
+        "studio.three-pane",
+        "list-detail",
+        "settings.grouped"
+      ],
+      "tokenEcosystem": "swift",
+      "tokenFileName": "DS.swift"
+    },
+    {
+      "defaultBodySizePt": 16,
+      "designSystemName": "Android 16/17 Material 3 Expressive (Compose)",
+      "id": "spec.ui.android.v16",
+      "maxCJKLineHeight": 1.7,
+      "minCJKLineHeight": 1.5,
+      "minOSVersion": "16 (API 36)",
+      "minTouchTargetPt": 48,
+      "platform": "android",
+      "supportedArchetypes": [
+        "studio.three-pane",
+        "list-detail",
+        "settings.grouped"
+      ],
+      "tokenEcosystem": "kotlin",
+      "tokenFileName": "DSTokens.kt"
+    },
+    {
+      "defaultBodySizePt": 14,
+      "designSystemName": "Windows 11 Fluent Design 2 (WinUI 3)",
+      "id": "spec.ui.windows.v11",
+      "maxCJKLineHeight": 1.7,
+      "minCJKLineHeight": 1.5,
+      "minOSVersion": "10.0.22621",
+      "minTouchTargetPt": 40,
+      "platform": "windows",
+      "supportedArchetypes": [
+        "studio.three-pane",
+        "list-detail",
+        "settings.grouped"
+      ],
+      "tokenEcosystem": "xaml",
+      "tokenFileName": "DSResources.xaml"
+    },
+    {
+      "defaultBodySizePt": 15,
+      "designSystemName": "GTK4 / Libadwaita 1.6+ (Rust)",
+      "id": "spec.ui.linux.gtk4",
+      "maxCJKLineHeight": 1.7,
+      "minCJKLineHeight": 1.5,
+      "minOSVersion": "GTK 4.16 / Libadwaita 1.6",
+      "minTouchTargetPt": 36,
+      "platform": "linux",
+      "supportedArchetypes": [
+        "studio.three-pane",
+        "list-detail",
+        "settings.grouped"
+      ],
+      "tokenEcosystem": "rust",
+      "tokenFileName": "ds_tokens.rs"
+    },
+    {
+      "defaultBodySizePt": 16,
+      "designSystemName": "HarmonyOS NEXT ArkUI (API 12+)",
+      "id": "spec.ui.harmonyos.api12",
+      "maxCJKLineHeight": 1.7,
+      "minCJKLineHeight": 1.5,
+      "minOSVersion": "API 12",
+      "minTouchTargetPt": 48,
+      "platform": "harmonyos",
+      "supportedArchetypes": [
+        "studio.three-pane",
+        "list-detail",
+        "settings.grouped"
+      ],
+      "tokenEcosystem": "arkts",
+      "tokenFileName": "DSTokens.ets"
+    },
+    {
+      "defaultBodySizePt": 16,
+      "designSystemName": "Modern Web (HTML5 / CSS Grid / @container)",
+      "id": "spec.ui.web.modern",
+      "maxCJKLineHeight": 1.7,
+      "minCJKLineHeight": 1.5,
+      "minOSVersion": "Baseline 2025",
+      "minTouchTargetPt": 44,
+      "platform": "web",
+      "supportedArchetypes": [
+        "studio.three-pane",
+        "list-detail",
+        "settings.grouped"
+      ],
+      "tokenEcosystem": "css",
+      "tokenFileName": "tokens.css"
+    }
+  ]
+}

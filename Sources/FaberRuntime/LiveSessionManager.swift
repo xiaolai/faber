@@ -985,6 +985,23 @@ public final class LiveSessionManager: @unchecked Sendable {
         }
     }
 
+    /// Replace the exact driver registration we verified before checkpointing.
+    /// Never revive a session removed or rebound while the hypervisor was busy.
+    package func recordCheckpoint(_ live: LiveSession, suspended: Bool, pid: pid_t? = nil) throws {
+        try mutateSessions { current in
+            guard let index = current.firstIndex(of: live) else {
+                throw LiveRuntimeError.sessionNotFound(platform: live.platform)
+            }
+            var metadata = live.metadata
+            if let pid { metadata["vmPID"] = String(pid) }
+            var next = current
+            next[index] = LiveSession(sessionId: live.sessionId, platform: live.platform, device: live.device,
+                posture: live.posture, host: live.host, status: suspended ? "suspended" : "running",
+                startedAt: live.startedAt, metadata: metadata)
+            return next
+        }
+    }
+
     /// The daemon also calls this after the VM owner has verified shutdown.
     /// At that point the in-guest adapter is no longer reachable.
     package func forgetStoppedSession(platform: LivePlatform, sessionId: String) throws {

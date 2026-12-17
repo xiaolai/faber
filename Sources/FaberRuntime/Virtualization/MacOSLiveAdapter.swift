@@ -411,14 +411,24 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let isAlreadyRunning = isTartVMRunning(vmName: vmName, host: nil)
         if !isAlreadyRunning {
             let startSpec = try buildStartCommand(vmName: vmName, host: nil)
-            let out = try executor.execute(startSpec)
-            if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
-                throw LiveRuntimeError.commandFailed(
-                    command: startSpec.displayString,
-                    exitCode: out.exitCode,
-                    stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
+            #if !FABER_APP_STORE
+            if executor is ProcessCommandExecutor {
+                // Tart stays attached for the VM lifetime. Return only when
+                // the named headless guest is observed running.
+                let alive = try ProcessCommandExecutor.launchTart(startSpec)
+                let deadline = ContinuousClock.now + .seconds(60)
+                while alive() && !isTartVMRunning(vmName: vmName, host: nil) && ContinuousClock.now < deadline {
+                    Thread.sleep(forTimeInterval: 0.2)
+                }
+                guard alive(), isTartVMRunning(vmName: vmName, host: nil) else {
+                    throw LiveRuntimeError.ioFailed("Tart did not confirm the guest launch.")
+                }
+            } else {
+                try executor.executeChecked(startSpec)
             }
+            #else
+            try executor.executeChecked(startSpec)
+            #endif
         }
 
         var localMeta: [String: String] = [
@@ -860,7 +870,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let cleanName = try RuntimeInputSanitizer.validateDeviceIdentifier(vmName)
         let local = RuntimeCommandSpec(
             executable: "tart",
-            arguments: ["run", "--no-graphics", cleanName]
+            arguments: ["run", "--no-graphics", "--suspendable", cleanName]
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }

@@ -244,9 +244,24 @@ def run_unified_audit(
     baseline_path: Optional[Path] = None,
     allowlist_path: Optional[Path] = None,
     advisory_findings: Optional[Sequence[Dict[str, Any]]] = None,
+    project_rules: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run unified static + live + advisory HIG audit and return a structured receipt."""
-    rule_meta = get_rule_metadata_map(platform)
+    # The Swift resolver binds this policy to the project's exact release and
+    # target era. Filter before applying any allowlist or baseline budget.
+    rule_meta = project_rules["metadata"] if project_rules is not None else get_rule_metadata_map(platform)
+    excluded = set(project_rules["excluded"]) if project_rules is not None else set()
+    if project_rules is not None:
+        # A historical pack cannot explicitly exclude rules that did not yet
+        # exist. Canonical guideline IDs and their legacy aliases require pack
+        # membership. Core checks without a guideline ID (e.g. provenance,
+        # token and evidence guards) remain independent of the project era.
+        for spec in ALL_RULES.values():
+            canonical = spec.canonical_id
+            if canonical and (canonical not in rule_meta or canonical in excluded):
+                excluded.add(spec.rule_id)
+                if spec.legacy_alias:
+                    excluded.add(spec.legacy_alias)
     findings: List[Dict[str, Any]] = []
     suppressed: List[Dict[str, Any]] = []
     files_scanned = 0
@@ -298,12 +313,14 @@ def run_unified_audit(
         files_scanned = len(files)
 
         for fpath in files:
-            suppressed.extend(_scan_inline_allows(fpath, root))
+            suppressed.extend(item for item in _scan_inline_allows(fpath, root) if item["ruleId"] not in excluded)
             src = fpath.read_text(encoding="utf-8")
             analyzer = EXTENSION_ANALYZERS[fpath.suffix.lower()]
             raw_static.extend(analyzer(fpath, src))
 
         for sf in raw_static:
+            if sf.rule_id in excluded or sf.legacy_alias in excluded:
+                continue
             if sf.tier != "tier0" and _is_allowlisted(sf, allowlist):
                 suppressed.append(
                     {
@@ -383,6 +400,8 @@ def run_unified_audit(
             enriched = _enrich_live_finding(lf, rule_meta)
             rid = enriched["ruleId"]
             alias = enriched.get("legacyAlias")
+            if rid in excluded or alias in excluded:
+                continue
             allow_reason = allow_map.get(rid) or (allow_map.get(alias) if alias else None)
             if allow_reason:
                 suppressed.append(
@@ -505,6 +524,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--git-ref", type=str, default="HEAD", help="Git ref for --changed-only")
     parser.add_argument("--baseline", type=Path, default=None, help="Baseline ratchet JSON file")
     parser.add_argument("--allowlist", type=Path, default=None, help="Optional faber.allowlist.json")
+    parser.add_argument("--project-rules", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     args = parser.parse_args(argv)
 
@@ -562,6 +582,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         git_ref=args.git_ref,
         baseline_path=args.baseline,
         allowlist_path=args.allowlist,
+        project_rules=json.loads(args.project_rules.read_text(encoding="utf-8")) if args.project_rules else None,
     )
 
     if args.json:

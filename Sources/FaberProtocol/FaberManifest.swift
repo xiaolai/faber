@@ -9,6 +9,7 @@ public struct FaberManifest: Codable, Equatable, Sendable {
 
     public let version: Int
     public let project: Project
+    public let platforms: PlatformEras?
     public let targets: [String: Target]
     public let fixtures: [String: [String: Fixture]]
     public let routes: [String: Route]
@@ -152,6 +153,7 @@ extension FaberManifest {
         let fields = try decoder.strictFields(CodingKeys.self)
         version = try fields.decode(Int.self, forKey: .version)
         project = try fields.decode(Project.self, forKey: .project)
+        platforms = try fields.decodeIfPresent(PlatformEras.self, forKey: .platforms)
         targets = try fields.decode([String: Target].self, forKey: .targets)
         fixtures = try fields.decodeIfPresent([String: [String: Fixture]].self, forKey: .fixtures) ?? [:]
         routes = try fields.decodeIfPresent([String: Route].self, forKey: .routes) ?? [:]

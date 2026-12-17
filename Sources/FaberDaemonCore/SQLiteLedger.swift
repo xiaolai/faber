@@ -1,4 +1,5 @@
 import FaberProtocol
+import FaberRuntime
 import Foundation
 import SQLite3
 
@@ -14,6 +15,8 @@ public final class SQLiteLedger: @unchecked Sendable {
         public let epoch: UInt64
         public let status: String
         public let manifestPath: String?
+        public var ramReservedBytes: UInt64 = 0
+        public var diskReservedBytes: UInt64 = 0
     }
 
     public enum Failure: Error {
@@ -62,7 +65,9 @@ public final class SQLiteLedger: @unchecked Sendable {
     @discardableResult
     public func startSession(targetId: String, platform: FaberPlatform, device: String? = nil,
                              posture: String? = nil, captureKind: CaptureKind = .sampledPreview,
-                             sessionId: String? = nil, manifestPath: String? = nil) throws -> Session {
+                             sessionId: String? = nil, manifestPath: String? = nil,
+                             ramReservedBytes: UInt64 = 0, diskReservedBytes: UInt64 = 0,
+                             unverified: Bool = false) throws -> Session {
         guard !targetId.isEmpty, sessionId?.isEmpty != true else { throw Failure.invalidSession }
         return try transaction {
             let id: String
@@ -76,29 +81,37 @@ public final class SQLiteLedger: @unchecked Sendable {
                 id = "s\(sequence)"
             }
             let now = String(nowMs())
+            let status = unverified ? "unverified" : "running"
             try query("""
                 INSERT INTO sessions(session_id,target_id,platform,device,posture,status,capture_kind,epoch,
-                                     created_at,updated_at,manifest_path)
-                VALUES (?,?,?,?,?,'running',?,1,?,?,?)
-                """, [id, targetId, platform.rawValue, device, posture, captureKind.rawValue, now, now, manifestPath])
+                                     created_at,updated_at,manifest_path,ram_reserved_bytes,disk_reserved_bytes)
+                VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?)
+                """, [id, targetId, platform.rawValue, device, posture, status, captureKind.rawValue, now, now, manifestPath,
+                      String(ramReservedBytes), String(diskReservedBytes)])
             return Session(session: id, targetId: targetId, platform: platform, device: device, posture: posture,
-                           captureKind: captureKind, epoch: 1, status: "running", manifestPath: manifestPath)
+                           captureKind: captureKind, epoch: 1, status: status, manifestPath: manifestPath,
+                           ramReservedBytes: ramReservedBytes, diskReservedBytes: diskReservedBytes)
         }
     }
 
-    public func sessions(targetId: String? = nil, platform: FaberPlatform? = nil) throws -> [Session] {
+    public func sessions(targetId: String? = nil, platform: FaberPlatform? = nil,
+                         includeSuspended: Bool = false) throws -> [Session] {
         try lock.withLock {
             let rows = try query("""
-                SELECT session_id,target_id,platform,device,posture,capture_kind,epoch,status,manifest_path FROM sessions
-                WHERE status='running' AND (?1 IS NULL OR target_id=?1) AND (?2 IS NULL OR platform=?2)
+                SELECT session_id,target_id,platform,device,posture,capture_kind,epoch,status,manifest_path,
+                       ram_reserved_bytes,disk_reserved_bytes FROM sessions
+                WHERE (status='running' OR (?3='1' AND status IN ('suspended','paused','unverified')))
+                  AND (?1 IS NULL OR target_id=?1) AND (?2 IS NULL OR platform=?2)
                 ORDER BY rowid
-                """, [targetId, platform?.rawValue])
+                """, [targetId, platform?.rawValue, includeSuspended ? "1" : "0"])
             return try rows.map { row in
                 guard let id = row[0], let targetId = row[1], let platform = row[2].flatMap(FaberPlatform.init),
                       let kind = row[5].flatMap(CaptureKind.init), let epoch = row[6].flatMap(UInt64.init),
-                      let status = row[7] else { throw Failure.corruptRecord }
+                      let status = row[7], let ram = row[9].flatMap(UInt64.init),
+                      let disk = row[10].flatMap(UInt64.init) else { throw Failure.corruptRecord }
                 return Session(session: id, targetId: targetId, platform: platform, device: row[3], posture: row[4],
-                               captureKind: kind, epoch: epoch, status: status, manifestPath: row[8])
+                               captureKind: kind, epoch: epoch, status: status, manifestPath: row[8],
+                               ramReservedBytes: ram, diskReservedBytes: disk)
             }
         }
     }
@@ -112,13 +125,62 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
-    public func stopSession(_ session: String) throws {
+    /// Persist the original charge separately. A suspended guest consumes no
+    /// RAM, but must reacquire the same amount before the driver may resume.
+    func suspendedRAM(_ id: String) throws -> UInt64 {
+        try lock.withLock {
+            guard let row = try query("SELECT ram_bytes FROM suspended_guests WHERE session_id=?", [id]).first,
+                  let ram = row[0].flatMap(UInt64.init) else { throw Failure.corruptRecord }
+            return ram
+        }
+    }
+
+    func confirmSuspension(_ id: String) throws {
+        try transaction {
+            try query("""
+                INSERT INTO suspended_guests(session_id,ram_bytes)
+                SELECT session_id,ram_reserved_bytes FROM sessions WHERE session_id=? AND status='running'
+                """, [id])
+            try query("""
+                UPDATE sessions SET status='suspended',ram_reserved_bytes=0,updated_at=?
+                WHERE session_id=? AND status='running'
+                """, [String(nowMs()), id])
+            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
+        }
+    }
+
+    /// Journal a charged but non-interactive state *before* dispatch. If the
+    /// daemon crashes during launch, restart must not refund a live process.
+    func beginResume(_ id: String) throws {
         try lock.withLock {
             try query("""
+                UPDATE sessions SET status='unverified',epoch=epoch+1,updated_at=?,
+                    ram_reserved_bytes=(SELECT ram_bytes FROM suspended_guests WHERE session_id=?)
+                WHERE session_id=? AND status='suspended'
+                """, [String(nowMs()), id, id])
+            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
+        }
+    }
+
+    func finishResume(_ id: String, running: Bool) throws {
+        try transaction {
+            try query("""
+                UPDATE sessions SET status=?,updated_at=?,ram_reserved_bytes=CASE WHEN ?='1' THEN ram_reserved_bytes ELSE 0 END
+                WHERE session_id=? AND status='unverified'
+                """, [running ? "running" : "suspended", String(nowMs()), running ? "1" : "0", id])
+            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
+            if running { try query("DELETE FROM suspended_guests WHERE session_id=?", [id]) }
+        }
+    }
+
+    public func stopSession(_ session: String) throws {
+        try transaction {
+            try query("""
                 UPDATE sessions SET status='stopped',updated_at=?,ram_reserved_bytes=0,disk_reserved_bytes=0,pid=NULL
-                WHERE session_id=? AND status='running'
+                WHERE session_id=? AND status IN ('running','suspended','paused','unverified')
                 """, [String(nowMs()), session])
             guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
+            try query("DELETE FROM suspended_guests WHERE session_id=?", [session])
         }
     }
 
@@ -363,6 +425,37 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
+    func runtimeCapability(_ platform: FaberPlatform, includePending: Bool = false) throws -> RuntimeCapability? {
+        try lock.withLock {
+            guard let value = try query("SELECT receipt_json FROM runtime_capabilities WHERE platform=?",
+                                        [platform.rawValue]).first?[0] else { return nil }
+            if let proof = try? JSONDecoder().decode(RuntimeCapability.self, from: Data(value.utf8)),
+               proof.platform == platform { return proof }
+            guard includePending else { return nil }
+            return RuntimeCapability(platform: platform, fingerprint: nil, checkedAt: "", status: "UNKNOWN",
+                passed: [], quarantined: [], remediation: "No usable receipt. Run faber doctor --deep.")
+        }
+    }
+
+    func invalidateRuntimeCapability(_ platform: FaberPlatform) throws {
+        try lock.withLock {
+            // A suspended or interrupted check cannot restore legacy access.
+            _ = try query("INSERT OR REPLACE INTO runtime_capabilities(platform,receipt_json) VALUES (?, 'null')",
+                          [platform.rawValue])
+        }
+    }
+
+    func hasRecordedAction(_ id: String) throws -> Bool {
+        try lock.withLock { try !query("SELECT 1 FROM actions WHERE action_id=?", [id]).isEmpty }
+    }
+
+    func saveRuntimeCapability(_ proof: RuntimeCapability) throws {
+        try lock.withLock {
+            _ = try query("INSERT OR REPLACE INTO runtime_capabilities(platform, receipt_json) VALUES (?,?)",
+                          [proof.platform.rawValue, try Self.json(proof)])
+        }
+    }
+
     private static func json(_ value: some Encodable) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -429,6 +522,9 @@ public final class SQLiteLedger: @unchecked Sendable {
             epoch INTEGER NOT NULL, ram_reserved_bytes INTEGER NOT NULL DEFAULT 0,
             disk_reserved_bytes INTEGER NOT NULL DEFAULT 0, pid INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS suspended_guests (
+            session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id), ram_bytes INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS snapshots (
             snapshot_id INTEGER PRIMARY KEY, snapshot_ref TEXT NOT NULL,
             session_id TEXT NOT NULL REFERENCES sessions(session_id), epoch INTEGER NOT NULL, revision INTEGER NOT NULL,
@@ -453,6 +549,9 @@ public final class SQLiteLedger: @unchecked Sendable {
         CREATE TABLE IF NOT EXISTS pin_sources (
             pin_id TEXT PRIMARY KEY REFERENCES pins(pin_id),
             snapshot_id INTEGER NOT NULL REFERENCES snapshots(snapshot_id), reproduce TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS runtime_capabilities (
+            platform TEXT PRIMARY KEY NOT NULL, receipt_json TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS runs (
             run_id TEXT PRIMARY KEY NOT NULL, project_id TEXT, kind TEXT, verdict TEXT, platforms_json TEXT,

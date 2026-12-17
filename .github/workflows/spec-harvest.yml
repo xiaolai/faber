@@ -20,11 +20,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run read-only spec harvest dry-run (--check)
+      - name: Check the installed macOS SDK and SwiftUI interface
         id: harvest
         run: |
           set +e
-          python3 conformance/harvest.py --check --stacks-dir stacks --json > harvest-check-report.json
+          python3 conformance/harvest.py --check --platform macos --xcode-sdk macosx --stacks-dir stacks --json > harvest-check-report.json
           rc=$?
           echo "exit_code=${rc}" >> "$GITHUB_OUTPUT"
           cat harvest-check-report.json
@@ -33,6 +33,7 @@ jobs:
           fi
 
       - name: Upload proposed spec diff report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: faber-spec-harvest-report

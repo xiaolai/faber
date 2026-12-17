@@ -14,6 +14,9 @@ struct RuntimeSessions: SessionRuntime {
     // lifecycle operation takes this lock before any short registry access.
     // Never hold a registry file lock while asking the VM owner to stop.
     private static let windowsLifecycle = NSLock()
+    private static let macLifecycle = NSLock()
+    private static let linuxLifecycle = NSLock()
+    private static let mobileLifecycle = NSLock()
 
     init(
         paths: DaemonPaths,
@@ -31,8 +34,13 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     private func lifecycle<T>(_ platform: LivePlatform, _ body: () throws -> T) rethrows -> T {
-        if platform == .windows { return try Self.windowsLifecycle.withLock(body) }
-        return try body()
+        switch platform {
+        case .windows: return try Self.windowsLifecycle.withLock(body)
+        case .linux: return try Self.linuxLifecycle.withLock(body)
+        case .macos: return try Self.macLifecycle.withLock(body)
+        case .ios, .android, .harmony: return try Self.mobileLifecycle.withLock(body)
+        default: return try body()
+        }
     }
 
     private var sessionsURL: URL { paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json") }
@@ -44,6 +52,88 @@ struct RuntimeSessions: SessionRuntime {
             adapters = [.web: WebLiveAdapter(daemonDirectory: paths.directory.appendingPathComponent("web/\(key)"))]
         }
         return LiveSessionManager(sessionsFileURL: sessionsURL, customAdapters: adapters)
+    }
+
+    func reservation(for request: SessionStart) throws -> ResourceGovernor.Reservation {
+        guard let platform = LivePlatform(rawValue: request.platform.rawValue),
+              LocalVMManager.supportedPlatforms.contains(platform) else {
+            return .init(platform: request.platform)
+        }
+        let device = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: request.device)
+        return .init(platform: request.platform, guestRAMBytes: try windows.configuredRAM(platform: platform, name: device))
+    }
+
+    private var desktop: TartLimaCheckpoint {
+        TartLimaCheckpoint(executor: windows.executor, directory: paths.directory.appendingPathComponent("checkpoints"))
+    }
+
+    func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String) throws {
+        guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
+        let manager = manager(for: session)
+        try lifecycle(platform) {
+            let peers = try manager.loadSessions().filter { $0.platform == platform }
+            guard let live = peers.first(where: { $0.sessionId == session.session }),
+                  let raw = live.metadata["vmName"] ?? live.metadata["instance"],
+                  !peers.contains(where: { $0.sessionId != live.sessionId &&
+                      (($0.metadata["vmName"] ?? $0.metadata["instance"]) == raw || (platform == .windows && $0.host == live.host))
+                  }) else { throw JSONRPCError.offline("Checkpoint requires one exclusive managed guest.") }
+            let name = try RuntimeInputSanitizer.validateDeviceIdentifier(raw)
+            var newPID: pid_t?
+            if platform == .windows {
+                newPID = try windowsCheckpoint(operation, live: live, name: name, tag: tag)
+            } else {
+                guard live.host == "local", live.metadata["allowHostWindow"] != "1",
+                      session.device == name else { throw JSONRPCError.offline("Not an isolated local VM.") }
+                try desktop.perform(operation, platform: session.platform, name: name, tag: tag)
+            }
+            if operation == .resume || operation == .suspend {
+                do { try manager.recordCheckpoint(live, suspended: operation == .suspend, pid: newPID) }
+                catch {
+                    if operation == .resume { throw CheckpointFailure.resumeUnverified }
+                    throw error
+                }
+            }
+        }
+    }
+
+    private func windowsCheckpoint(_ op: CheckpointOperation, live: LiveSession, name: String, tag: String) throws -> pid_t? {
+        let pidFile = windows.vmRootDirectory.appendingPathComponent("windows/\(name).pid")
+        let endpoint = try windows.qmpSocket(for: pidFile)
+        if op == .resume {
+            guard !FileManager.default.fileExists(atPath: pidFile.path) else {
+                throw CheckpointFailure.resumeUnverified
+            }
+            do {
+                try windows.resumeWindowsQEMU(vmName: name, tag: tag)
+            } catch {
+                if FileManager.default.fileExists(atPath: pidFile.path) { throw CheckpointFailure.resumeUnverified }
+                throw error
+            }
+            do {
+                let owner = try windows.windowsGuest(forwardedHost: live.host)
+                guard owner.name == name else { throw CheckpointFailure.resumeUnverified }
+                do { try QMPCheckpoint(url: endpoint, expectedPID: owner.pid).requireRunning() }
+                catch {
+                    // Preserve the positively identified new process for a later
+                    // verified stop, even if it did not confirm the restored state.
+                    try manager().recordCheckpoint(live, suspended: false, pid: owner.pid)
+                    throw CheckpointFailure.resumeUnverified
+                }
+                return owner.pid
+            } catch { throw CheckpointFailure.resumeUnverified }
+        }
+        let owner = try windows.windowsGuest(forwardedHost: live.host)
+        guard owner.name == name, live.metadata["vmPID"] == String(owner.pid) else {
+            throw JSONRPCError.offline("Windows guest identity changed.")
+        }
+        do {
+            try QMPCheckpoint(url: endpoint, expectedPID: owner.pid).checkpoint(save: op != .restore, tag: tag)
+        } catch { throw JSONRPCError.offline("Could not verify the QEMU checkpoint.") }
+        if op == .suspend {
+            let receipt = try windows.stopWindowsQEMU(vmName: name, expectedPID: owner.pid)
+            guard receipt.ok, receipt.state == "stopped" else { throw JSONRPCError.offline("Guest still running.") }
+        }
+        return nil
     }
 
     func start(_ request: SessionStart) throws -> LiveSession {
@@ -64,21 +154,53 @@ struct RuntimeSessions: SessionRuntime {
             bundleId: platform == .web ? nil : request.bundleId ?? target?.app,
             allowHostWindow: false)
         return try lifecycle(platform) {
-            try manager().start(platform: platform, options: options, targetId: request.targetId,
-                                source: "studio", windowsOwner: windows)
+            let manager = manager()
+            if LocalVMManager.supportedPlatforms.contains(platform) {
+                let device = try manager.runnerRegistry.resolvedDevice(for: platform, explicitDevice: options.device)
+                    ?? LocalVMManager.defaultVMName(for: platform)
+                if try manager.loadSessions().contains(where: {
+                    $0.platform == platform && $0.status == "suspended" &&
+                    ($0.metadata["vmName"] ?? $0.metadata["instance"] ?? $0.device) == device
+                }) { throw JSONRPCError.offline("This guest is suspended. Use target resume.") }
+            }
+            return try manager.start(platform: platform, options: options, targetId: request.targetId,
+                                     source: "studio", windowsOwner: windows)
         }
     }
 
+    func registrations() throws -> [LiveSession] { try manager().loadSessions() }
+
     func discardStart(_ live: LiveSession) throws {
-        // Undo only this registration. A preexisting guest may still be shared.
-        try lifecycle(live.platform) {
-            try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
+        // A successful attach is not proof that this request started the VM.
+        // Preserve ambiguous registrations for reconciliation on restart.
+        guard live.platform == .web else {
+            throw JSONRPCError.offline("Could not commit the guest session. RAM remains reserved until verified shutdown.")
         }
+        try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
     }
 
     func stop(_ session: Session) throws -> StopOutcome {
         guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
+        if [.ios, .android, .harmony].contains(platform) {
+            return try lifecycle(platform) { try stopMobile(session, manager: manager, platform: platform) }
+        }
+        if session.status == "suspended", platform == .windows {
+            try lifecycle(platform) { try manager.forgetStoppedSession(platform: platform, sessionId: session.session) }
+            return .stopped
+        }
+        if platform == .macos || platform == .linux {
+            return try lifecycle(platform) {
+                let peers = try manager.loadSessions().filter { $0.platform == platform }
+                guard let live = peers.first(where: { $0.sessionId == session.session }), live.host == "local",
+                      live.metadata["allowHostWindow"] != "1", let name = live.metadata["vmName"] ?? live.metadata["instance"],
+                      name == session.device else { throw JSONRPCError.offline("No managed local guest identity.") }
+                let shared = peers.contains { $0.sessionId != live.sessionId && $0.device == name }
+                if !shared { try desktop.stop(platform: session.platform, name: name) }
+                try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
+                return shared ? .detached : .stopped
+            }
+        }
         if platform == .windows {
             return try lifecycle(platform) {
                 let registered = try manager.loadSessions()

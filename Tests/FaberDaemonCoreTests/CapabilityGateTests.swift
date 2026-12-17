@@ -1,0 +1,168 @@
+#if !FABER_APP_STORE
+import FaberProtocol
+import FaberRuntime
+import Foundation
+import Testing
+@testable import FaberDaemonCore
+
+@Suite("Per-operation runtime quarantine")
+struct CapabilityGateTests {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let operations: [CapabilityOperation] = [.start, .capture, .inspect, .act, .checkpoint, .posture, .audit]
+
+    /// No live adapter may run in these tests. Only recovery stop is expected.
+    private struct Guest: SessionRuntime {
+        func start(_ request: SessionStart) throws -> LiveSession { throw POSIXError(.EPROTO) }
+        func stop(_ session: Session) throws -> StopOutcome { .stopped }
+        func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation { throw POSIXError(.EPROTO) }
+        func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt {
+            throw POSIXError(.EPROTO)
+        }
+        func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate {
+            throw POSIXError(.EPROTO)
+        }
+    }
+
+    private func router() throws -> DaemonRouter {
+        try DaemonRouter(paths: DaemonPaths(rootURL: root), runtime: Guest(),
+                         governor: .init(physicalRAM: 64 << 30, capacity: { _ in .max }))
+    }
+
+    private func cleanup() { try? FileManager.default.removeItem(at: root) }
+
+    private func record(_ platform: FaberPlatform, failing: Set<String> = [], missing: Set<String> = [],
+                        fingerprint: String? = String(repeating: "a", count: 64)) -> RuntimeCapability {
+        let passed = CanaryRequirements(platform).all.subtracting(failing).subtracting(missing)
+        return RuntimeCapability(platform: platform, fingerprint: fingerprint, checkedAt: "2026-12-17",
+                                 status: failing.isEmpty ? "VERIFIED" : "INCOMPATIBLE",
+                                 passed: passed.sorted(), quarantined: failing.sorted(), remediation: nil)
+    }
+
+    private func denied(_ router: DaemonRouter, _ op: CapabilityOperation, _ platform: FaberPlatform,
+                        code: Int64, checks: [String]? = nil) throws {
+        do {
+            try router.requireCapability(op, for: platform)
+            Issue.record("Allowed \(platform.rawValue) \(op.rawValue) with missing or failed proof")
+        } catch let error as JSONRPCError {
+            guard case .object(let data) = error.data else { throw error }
+            #expect(data["exitCode"] == .integer(code))
+            #expect(data["status"] == .string(code == 5 ? "INCOMPATIBLE" : "UNKNOWN"))
+            #expect(data["operation"] == .string(op.rawValue))
+            #expect(data["platform"] == .string(platform.rawValue))
+            #expect(error.message.contains("faber doctor"))
+            if let checks { #expect(data["quarantined"] == .array(checks.map(JSONValue.string))) }
+        }
+    }
+
+    @Test func legacyPreviewRemainsAvailableUntilDoctorHasARecord() throws {
+        defer { cleanup() }
+        let router = try router()
+        for platform in FaberPlatform.allCases {
+            for op in operations { try router.requireCapability(op, for: platform) }
+            #expect(try router.ledger.runtimeCapability(platform, includePending: true) == nil)
+        }
+        try router.ledger.invalidateRuntimeCapability(.linux)
+        try denied(router, .start, .linux, code: 3)
+        try denied(router, .inspect, .linux, code: 3)
+        try router.requireCapability(.inspect, for: .windows)
+        try router.ledger.saveRuntimeCapability(record(.linux))
+        try router.requireCapability(.inspect, for: .linux)
+    }
+
+    @Test func matrixCoversEveryCanaryWithoutInventingProof() throws {
+        defer { cleanup() }
+        let router = try router()
+        for platform in FaberPlatform.allCases {
+            let all = Set(operations.flatMap { $0.requirements(for: platform) })
+            #expect(all == CanaryRequirements(platform).all)
+            try router.ledger.saveRuntimeCapability(record(platform))
+            for op in operations { try router.requireCapability(op, for: platform) }
+        }
+    }
+
+    @Test func isolateBrokenOperationsAndDifferentiateOmissionFromFailure() throws {
+        defer { cleanup() }
+        let router = try router()
+        try router.ledger.saveRuntimeCapability(record(.linux, failing: ["grimPNG"], missing: ["notoSansCJKSC"]))
+        try denied(router, .inspect, .linux, code: 5, checks: ["grimPNG"])
+        try denied(router, .capture, .linux, code: 5, checks: ["grimPNG"])
+        try denied(router, .audit, .linux, code: 3, checks: ["notoSansCJKSC"])
+        try router.requireCapability(.act, for: .linux)
+        try router.requireCapability(.start, for: .linux)
+        try router.requireCapability(.checkpoint, for: .linux)
+        try router.ledger.saveRuntimeCapability(record(.web, failing: ["axeCore"]))
+        try denied(router, .audit, .web, code: 5, checks: ["axeCore"])
+        try router.requireCapability(.inspect, for: .web)
+        try router.requireCapability(.act, for: .web)
+        try router.ledger.saveRuntimeCapability(record(.android, failing: ["posture"]))
+        try denied(router, .posture, .android, code: 5, checks: ["posture"])
+        try router.requireCapability(.inspect, for: .android)
+    }
+
+    @Test func blockIncompleteProofAndKeepMonitorFailureIndependentOfCapture() throws {
+        defer { cleanup() }
+        let router = try router()
+        try router.ledger.saveRuntimeCapability(record(.windows, failing: ["qmpQueryCommands"]))
+        try denied(router, .checkpoint, .windows, code: 5, checks: ["qmpQueryCommands"])
+        try router.requireCapability(.capture, for: .windows)
+        try router.ledger.saveRuntimeCapability(record(.macos, missing: ["axUIElement"]))
+        try denied(router, .inspect, .macos, code: 3, checks: ["axUIElement"])
+        try denied(router, .act, .macos, code: 3, checks: ["axUIElement"])
+        try router.requireCapability(.capture, for: .macos)
+        try router.ledger.saveRuntimeCapability(record(.ios, fingerprint: nil))
+        try denied(router, .start, .ios, code: 3)
+    }
+
+    @Test func newActionsAreRejectedBeforeJournalingButKnownResultsRemainReadable() throws {
+        defer { cleanup() }
+        let router = try router()
+        let session = try router.ledger.startSession(targetId: "web", platform: .web)
+        let observation = try InspectObservation(
+            session: session.session, epoch: session.epoch, snapshot: "p1", revision: 1,
+            expiresInMs: 30_000, platform: .web,
+            frame: InspectFrame(clean: InspectImage(image: "clean.png", px: [320, 400]),
+                                unit: .csspx, toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill),
+            nodes: [], consistency: .instrumented, settle: .stable)
+        try router.ledger.saveSnapshot(observation)
+        func action(_ id: String) throws -> ActRequest {
+            try ActRequest(session: session.session, epoch: session.epoch, snapshot: "p1", actionId: id,
+                           action: .init(op: .type, text: "sample"), timeoutMs: 500)
+        }
+        let acknowledged = try action("a1")
+        let receipt = try router.ledger.performAction(acknowledged) {
+            try ActReceipt(session: session.session, epoch: session.epoch, snapshot: "p1", actionId: "a1",
+                           dispatch: .sent, effect: .verified, settle: .stable)
+        }
+        try router.ledger.saveRuntimeCapability(record(.web, failing: ["ax"]))
+        let replay = try router.handle("act", JSONValue(encoding: acknowledged)).decode(ActReceipt.self)
+        #expect(replay == receipt)
+        do {
+            _ = try router.handle("act", JSONValue(encoding: action("a2")))
+            Issue.record("Dispatched a new action while the semantic driver was unavailable")
+        } catch let error as JSONRPCError {
+            guard case .object(let fields) = error.data else { throw error }
+            #expect(fields["exitCode"] == .integer(5))
+        }
+        #expect(try !router.ledger.hasRecordedAction("a2"))
+    }
+
+    @Test func blockUnsafeStartsBeforeDriverDispatchButAlwaysPermitRecoveryStop() throws {
+        defer { cleanup() }
+        let router = try router()
+        try router.ledger.saveRuntimeCapability(record(.linux, failing: ["verifiedStop"]))
+        do {
+            _ = try router.handle("session.start", .object(["targetId": .string("vm"), "platform": .string("linux")]))
+            Issue.record("Started a guest without a working stop operation")
+        } catch let error as JSONRPCError {
+            guard case .object(let fields) = error.data else { throw error }
+            #expect(fields["exitCode"] == .integer(5))
+            #expect(fields["operation"] == .string("start"))
+        }
+        #expect(router.governor.usage.activeHeavyVMs == 0)
+        let existing = try router.ledger.startSession(targetId: "vm", platform: .linux)
+        let result = try router.handle("session.stop", .object(["session": .string(existing.session)]))
+        guard case .object(let data) = result else { throw POSIXError(.EPROTO) }
+        #expect(data["verifiedDead"] == .bool(true))
+    }
+}
+#endif

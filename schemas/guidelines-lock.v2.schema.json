@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:faber:schemas:guidelines-lock.v2",
+  "title": "Faber aggregate guidelines lock v2",
+  "description": "Digests address the exact file bytes. Null evidence is unavailable and cannot qualify a promotion.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "release", "previousRelease", "registrySHA256", "platforms", "corpusSHA256", "verificationReceiptSHA256"],
+  "properties": {
+    "schemaVersion": { "const": 2 },
+    "release": { "type": "string", "minLength": 1 },
+    "previousRelease": { "type": ["string", "null"], "minLength": 1 },
+    "registrySHA256": { "$ref": "#/$defs/hash" },
+    "platforms": {
+      "type": "object",
+      "required": ["macos", "ios", "windows", "android", "harmony", "linux", "web"],
+      "maxProperties": 7,
+      "additionalProperties": { "$ref": "#/$defs/platform" }
+    },
+    "corpusSHA256": { "$ref": "#/$defs/evidence" },
+    "verificationReceiptSHA256": { "$ref": "#/$defs/evidence" }
+  },
+  "$defs": {
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "evidence": { "anyOf": [{ "$ref": "#/$defs/hash" }, { "type": "null" }] },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stackLockSHA256", "rulesSHA256", "toolchainSHA256", "runtimeImageSHA256"],
+      "properties": {
+        "stackLockSHA256": { "$ref": "#/$defs/hash" },
+        "rulesSHA256": { "$ref": "#/$defs/evidence" },
+        "toolchainSHA256": { "$ref": "#/$defs/evidence" },
+        "runtimeImageSHA256": { "$ref": "#/$defs/evidence" }
+      }
+    }
+  }
+}

@@ -133,14 +133,14 @@ struct WindowsISOAndHarmonyGuardTests {
     func localVMManagerWindowsISOFlowAndCLIParser() throws {
         // 1. CLIParser parses --resolve-only, --dry-run, --no-fetch, and --iso
         let resolveCmd = try CLIParser.parse(["vm", "setup", "windows", "--resolve-only", "--json"])
-        if case .vm(.setup(let p, _, let img, _, _, _, let resolveOnly, let noFetch, let json)) = resolveCmd {
+        if case .vm(.setup(let p, _, let img, _, _, _, let resolveOnly, let noFetch, _, let json)) = resolveCmd {
             #expect(p == .windows && img == nil && resolveOnly == true && noFetch == false && json == true)
         } else {
             Issue.record("Expected .vm(.setup) with resolveOnly=true")
         }
 
         let dryRunCmd = try CLIParser.parse(["vm", "setup", "windows", "--dry-run", "--iso", "/tmp/local.iso", "--no-fetch"])
-        if case .vm(.setup(let p, _, let img, _, _, _, let resolveOnly, let noFetch, let json)) = dryRunCmd {
+        if case .vm(.setup(let p, _, let img, _, _, _, let resolveOnly, let noFetch, _, let json)) = dryRunCmd {
             #expect(p == .windows && img == "/tmp/local.iso" && resolveOnly == true && noFetch == true && json == false)
         } else {
             Issue.record("Expected .vm(.setup) with dry-run + --iso + --no-fetch")

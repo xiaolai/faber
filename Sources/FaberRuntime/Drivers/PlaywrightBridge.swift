@@ -77,17 +77,17 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         _ = try? await rpc(["op": "close", "session": session])
     }
 
-    private static func resolveNodeExecutable() -> String? {
+    package static func resolveNodeExecutable(installedOnly: Bool = false) -> String? {
         let fm = FileManager.default
         if let explicit = ProcessInfo.processInfo.environment["FABER_NODE_BIN"],
-           !explicit.isEmpty,
+           !explicit.isEmpty, !installedOnly || explicit.hasPrefix("/"),
            fm.isExecutableFile(atPath: explicit) {
             return explicit
         }
         let home = fm.homeDirectoryForCurrentUser.path
         let miseBase = "\(home)/.local/share/mise/installs/node"
         var candidates: [String] = []
-        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+        if !installedOnly, let envPath = ProcessInfo.processInfo.environment["PATH"] {
             candidates.append(contentsOf: envPath.split(separator: ":").map { "\($0)/node" })
         }
         candidates.append(contentsOf: [
@@ -105,7 +105,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         return candidates.first { fm.isExecutableFile(atPath: $0) }
     }
 
-    private static func resolvePlaywrightNodeModules(nearNode nodePath: String) -> String? {
+    package static func resolvePlaywrightNodeModules(nearNode nodePath: String, installedOnly: Bool = false) -> String? {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser.path
         var roots: [String] = []
@@ -119,13 +119,13 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
             }
         }
         let npxBase = "\(home)/.npm/_npx"
-        if let hashes = try? fm.contentsOfDirectory(atPath: npxBase) {
+        if !installedOnly, let hashes = try? fm.contentsOfDirectory(atPath: npxBase) {
             for hash in hashes.sorted().reversed() {
                 roots.append("\(npxBase)/\(hash)/node_modules")
             }
         }
+        if !installedOnly { roots.append("\(fm.currentDirectoryPath)/node_modules") }
         roots.append(contentsOf: [
-            "\(fm.currentDirectoryPath)/node_modules",
             "/opt/homebrew/lib/node_modules",
             "/usr/local/lib/node_modules",
         ])

@@ -17,6 +17,47 @@
         "name": { "$ref": "#/$defs/nonBlank" }
       }
     },
+    "platforms": {
+      "description": "Required for guideline evaluation. A route-only v1 manifest can omit eras. Swift additionally validates ordering and target coverage.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "not": { "required": ["apple"], "anyOf": [{ "required": ["macos"] }, { "required": ["ios"] }] },
+      "properties": {
+        "apple": { "$ref": "#/$defs/appleEra" },
+        "macos": { "$ref": "#/$defs/appleEra" },
+        "ios": { "$ref": "#/$defs/appleEra" },
+        "windows": {
+          "type": "object", "additionalProperties": false, "required": ["minOS", "targetOS", "winAppSDK"],
+          "properties": {
+            "minOS": { "$ref": "#/$defs/version" }, "targetOS": { "$ref": "#/$defs/version" },
+            "winAppSDK": { "$ref": "#/$defs/version" }
+          }
+        },
+        "android": {
+          "type": "object", "additionalProperties": false, "required": ["minSdk", "targetSdk", "compileSdk", "material"],
+          "properties": {
+            "minSdk": { "type": "integer", "minimum": 1 }, "targetSdk": { "type": "integer", "minimum": 1 },
+            "compileSdk": { "type": "integer", "minimum": 1 }, "material": { "$ref": "#/$defs/version" }
+          }
+        },
+        "harmony": {
+          "type": "object", "additionalProperties": false, "required": ["compatible", "target", "compile"],
+          "properties": {
+            "compatible": { "$ref": "#/$defs/harmonyVersion" }, "target": { "$ref": "#/$defs/harmonyVersion" },
+            "compile": { "$ref": "#/$defs/harmonyVersion" }
+          }
+        },
+        "linux": {
+          "type": "object", "additionalProperties": false, "required": ["gtk", "libadwaita"],
+          "properties": { "gtk": { "$ref": "#/$defs/version" }, "libadwaita": { "$ref": "#/$defs/version" } }
+        },
+        "web": {
+          "type": "object", "additionalProperties": false, "required": ["baseline", "wcag"],
+          "properties": { "baseline": { "type": "string", "pattern": "^[0-9]{4}$" }, "wcag": { "$ref": "#/$defs/version" } }
+        }
+      }
+    },
     "targets": {
       "type": "object",
       "minProperties": 1,
@@ -72,6 +113,12 @@
     }
   },
   "$defs": {
+    "version": { "type": "string", "pattern": "^[0-9]+([.][0-9]+)*$" },
+    "harmonyVersion": { "type": "string", "pattern": "^[0-9]+([.][0-9]+)*([(][0-9]+[)])?$" },
+    "appleEra": {
+      "type": "object", "additionalProperties": false, "required": ["minOS", "targetOS"],
+      "properties": { "minOS": { "$ref": "#/$defs/version" }, "targetOS": { "$ref": "#/$defs/version" } }
+    },
     "nonBlank": { "type": "string", "pattern": "\\S" },
     "strings": { "type": "array", "items": { "type": "string" } },
     "theme": { "enum": ["light", "dark"] },

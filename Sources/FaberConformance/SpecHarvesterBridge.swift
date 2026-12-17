@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 /// Read-only snapshot of `faber.lock.json` recorded by `conformance/harvest.py`.
@@ -91,6 +92,27 @@ public struct HarvestProposal: Codable, Hashable, Sendable {
 
 /// Read-only structured SDK harvest report returned by `conformance/harvest.py --json`.
 public struct HarvestReport: Codable, Hashable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        case clean = "CLEAN"
+        case drift = "DRIFT"
+        case unknown = "UNKNOWN"
+    }
+
+    public let status: Status
+    public let checkedAt: String
+    public let coverage: [String]
+    public let sourceDigests: [String: String]
+    public let findings: [String]
+    public let remediation: String
+    public let harvested: [String: [JSONValue]]
+    public var exitCode: Int32 {
+        switch status {
+        case .unknown: 3
+        case .drift where mode == "CHECK_DRY_RUN": 2
+        default: 0
+        }
+    }
+
     public let schemaVersion: String
     public let generatedAt: String
     public let mode: String
@@ -110,8 +132,21 @@ public struct HarvestReport: Codable, Hashable, Sendable {
         faberLock: HarvestLockSnapshot? = nil,
         pinsChecked: [String: String] = [:],
         proposalCount: Int = 0,
-        proposals: [HarvestProposal] = []
+        proposals: [HarvestProposal] = [],
+        status: Status = .unknown,
+        coverage: [String] = [],
+        sourceDigests: [String: String] = [:],
+        findings: [String] = [],
+        remediation: String = "",
+        harvested: [String: [JSONValue]] = [:]
     ) {
+        self.status = status
+        self.checkedAt = generatedAt
+        self.coverage = coverage
+        self.sourceDigests = sourceDigests
+        self.findings = findings
+        self.remediation = remediation
+        self.harvested = harvested
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
         self.mode = mode
@@ -125,6 +160,13 @@ public struct HarvestReport: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.status = try container.decode(Status.self, forKey: .status)
+        self.checkedAt = try container.decode(String.self, forKey: .checkedAt)
+        self.coverage = try container.decode([String].self, forKey: .coverage)
+        self.sourceDigests = try container.decode([String: String].self, forKey: .sourceDigests)
+        self.findings = try container.decode([String].self, forKey: .findings)
+        self.remediation = try container.decode(String.self, forKey: .remediation)
+        self.harvested = try container.decode([String: [JSONValue]].self, forKey: .harvested)
         self.schemaVersion = try container.decodeIfPresent(String.self, forKey: .schemaVersion) ?? "1.0"
         self.generatedAt = try container.decode(String.self, forKey: .generatedAt)
         self.mode = try container.decode(String.self, forKey: .mode)
@@ -146,6 +188,9 @@ public struct HarvestOptions: Hashable, Sendable {
     public let mavenURLs: [URL]
     public let mdnBCDURLs: [URL]
     public let outputReportURL: URL?
+    public let check: Bool
+    public let platform: String?
+    public let source: String
 
     public init(
         stacksDirectory: URL? = nil,
@@ -154,7 +199,10 @@ public struct HarvestOptions: Hashable, Sendable {
         girURLs: [URL] = [],
         mavenURLs: [URL] = [],
         mdnBCDURLs: [URL] = [],
-        outputReportURL: URL? = nil
+        outputReportURL: URL? = nil,
+        check: Bool = false,
+        platform: String? = nil,
+        source: String = "local"
     ) {
         self.stacksDirectory = stacksDirectory
         self.lockfileURL = lockfileURL
@@ -163,6 +211,9 @@ public struct HarvestOptions: Hashable, Sendable {
         self.mavenURLs = mavenURLs
         self.mdnBCDURLs = mdnBCDURLs
         self.outputReportURL = outputReportURL
+        self.check = check
+        self.platform = platform
+        self.source = source
     }
 }
 
@@ -180,10 +231,11 @@ public struct SpecHarvesterBridge: Sendable {
         )
     }
 
-    /// Executes `conformance/harvest.py` in strictly non-mutating `PROPOSED_DIFF_ONLY` mode
-    /// and decodes the structured `HarvestReport`.
+    /// Drift and insufficient evidence are structured outcomes, including in dry-run mode.
     public func run(options: HarvestOptions = HarvestOptions()) throws -> HarvestReport {
-        var args: [String] = ["--json"]
+        var args = ["--json", "--source", options.source]
+        if options.check { args.append("--check") }
+        if let platform = options.platform { args += ["--platform", platform] }
 
         if let stacksDirectory = options.stacksDirectory {
             args.append(contentsOf: ["--stacks-dir", stacksDirectory.path])
@@ -208,7 +260,7 @@ public struct SpecHarvesterBridge: Sendable {
         }
 
         let output = try runner.run(scriptName: "harvest.py", arguments: args)
-        guard output.exitCode == 0, !output.stdout.isEmpty else {
+        guard [0, 2, 3].contains(output.exitCode), !output.stdout.isEmpty else {
             throw ConformanceBridgeError.executionFailed(
                 script: "harvest.py",
                 exitCode: output.exitCode,
@@ -218,7 +270,14 @@ public struct SpecHarvesterBridge: Sendable {
         }
 
         do {
-            return try JSONDecoder().decode(HarvestReport.self, from: output.stdout)
+            let report = try JSONDecoder().decode(HarvestReport.self, from: output.stdout)
+            guard report.exitCode == output.exitCode,
+                  (report.mode == "CHECK_DRY_RUN") == options.check,
+                  report.status == .unknown || (!report.coverage.isEmpty && !report.sourceDigests.isEmpty)
+            else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Inconsistent harvest receipt"))
+            }
+            return report
         } catch {
             throw ConformanceBridgeError.invalidJSONOutput(
                 script: "harvest.py",

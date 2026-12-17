@@ -1,0 +1,122 @@
+#if !FABER_APP_STORE
+import FaberProtocol
+import FaberRuntime
+import Foundation
+import Synchronization
+import Testing
+@testable import FaberDaemonCore
+
+@Suite("Bound mobile shutdown receipts")
+struct MobileGuestStopTests {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let udid = UUID().uuidString
+    private let serial = "emulator-5554"
+    private let header = "List of devices attached\n"
+    private func cleanup() { try? FileManager.default.removeItem(at: root) }
+
+    private final class Commands: RuntimeCommandExecutor {
+        let issued = Mutex<[[String]]>([])
+        let replies: [String]
+        init(_ replies: [String]) { self.replies = replies }
+        func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            let index = issued.withLock { requests in
+                requests.append([spec.executable] + spec.arguments)
+                return requests.count - 1
+            }
+            guard replies.indices.contains(index) else { throw POSIXError(.EPROTO) }
+            return .init(exitCode: 0, stdoutString: replies[index])
+        }
+    }
+
+    private func fixture(_ platform: LivePlatform, _ device: String, _ commands: Commands,
+                         shared: Bool = false, host: String = "local") throws -> (RuntimeSessions, Session, LiveSessionManager) {
+        let paths = DaemonPaths(rootURL: root)
+        let ledger = try SQLiteLedger(url: paths.databaseURL)
+        let session = try ledger.startSession(targetId: "phone", platform: #require(FaberPlatform(rawValue: platform.rawValue)),
+                                             device: device, sessionId: "mobile")
+        let registry = root.appendingPathComponent("state/live-sessions.json")
+        let records = (shared ? ["mobile", "peer"] : ["mobile"]).map {
+            LiveSession(sessionId: $0, platform: platform, device: device, posture: .phone, host: host,
+                        status: "running", startedAt: "", metadata: [platform == .ios ? "simulator" : "serial": device])
+        }
+        try JSONEncoder().encode(records).write(to: registry)
+        let runtime = RuntimeSessions(paths: paths, windows: LocalVMManager(executor: commands, vmRootDirectory: root))
+        return (runtime, session, LiveSessionManager(sessionsFileURL: registry))
+    }
+
+    private func inventory(_ state: String) -> String {
+        #"{"devices":{"iOS":[{"udid":"\#(udid)","state":"\#(state)"}]}}"#
+    }
+
+    @Test func verifiesExactSimulatorBeforeForgetting() throws {
+        defer { cleanup() }
+        let commands = Commands([inventory("Booted"), "", inventory("Shutdown")])
+        let (runtime, session, manager) = try fixture(.ios, udid, commands)
+        let outcome = try runtime.stopMobile(session, manager: manager, platform: .ios)
+        #expect(outcome == .stopped)
+        #expect(try manager.loadSessions().isEmpty)
+        #expect(commands.issued.withLock { $0[1] } == ["xcrun", "simctl", "shutdown", udid])
+    }
+
+    @Test func successfulConsoleAcknowledgementStillNeedsRemovalFromInventory() throws {
+        defer { cleanup() }
+        let commands = Commands([header + "other device usb:1\n\(serial) device\n", "OK: killing emulator, bye bye\nOK\n",
+                                 header + "\(serial) offline\n", header + "other device usb:1\n"])
+        let (runtime, session, manager) = try fixture(.android, serial, commands)
+        let outcome = try runtime.stopMobile(session, manager: manager, platform: .android)
+        #expect(outcome == .stopped)
+        #expect(try manager.loadSessions().isEmpty)
+        #expect(commands.issued.withLock { $0.count } == 4)
+        #expect(commands.issued.withLock { $0[1] } == ["adb", "-s", serial, "emu", "kill"])
+    }
+
+    @Test(arguments: ["booted", "usb-phone", "emulator-x", "harmony", "remote"])
+    func refusesUnsafeSelectorOrUnprovenRuntime(_ value: String) throws {
+        defer { cleanup() }
+        let platform: LivePlatform = value == "booted" ? .ios : value == "harmony" ? .harmony : .android
+        let commands = Commands([])
+        let (runtime, session, manager) = try fixture(platform, value == "remote" ? serial : value,
+                                                     commands, host: value == "remote" ? "remote" : "local")
+        #expect(throws: JSONRPCError.self) { try runtime.stopMobile(session, manager: manager, platform: platform) }
+        #expect(try manager.loadSessions().count == 1)
+        #expect(commands.issued.withLock { $0.isEmpty })
+    }
+
+    @Test func failedShutdownProofRetainsRegistration() throws {
+        defer { cleanup() }
+        let commands = Commands([header + "\(serial) device\n", "OK\n", ""])
+        let (runtime, session, manager) = try fixture(.android, serial, commands)
+        #expect(throws: JSONRPCError.self) { try runtime.stopMobile(session, manager: manager, platform: .android) }
+        #expect(try manager.loadSessions().count == 1)
+    }
+
+    @Test func daemonOnlyRefundsAfterTheBoundSimulatorReportsShutdown() throws {
+        defer { cleanup() }
+        let commands = Commands([inventory("Booted"), "", #"{"devices":{}}"#, inventory("Shutdown")])
+        let (runtime, session, manager) = try fixture(.ios, udid, commands)
+        let governor = ResourceGovernor(physicalRAM: 64 << 30, capacity: { _ in .max })
+        let router = try DaemonRouter(paths: .init(rootURL: root), runtime: runtime, governor: governor)
+        try router.recoverReservations()
+        let before = governor.usage
+        #expect(before.reservedBytes > ResourceGovernor.baselineBytes)
+        let params = JSONValue.object(["session": .string(session.session)])
+        #expect(throws: JSONRPCError.self) { try router.handle("session.stop", params) }
+        #expect(try manager.loadSessions().count == 1)
+        #expect(governor.usage == before)
+        _ = try router.handle("session.stop", params)
+        #expect(governor.usage.reservedBytes == ResourceGovernor.baselineBytes)
+        #expect(try manager.loadSessions().isEmpty)
+        #expect(try router.ledger.sessions().isEmpty)
+    }
+
+    @Test func sharedGuestOnlyDropsThisRegistration() throws {
+        defer { cleanup() }
+        let commands = Commands([])
+        let (runtime, session, manager) = try fixture(.ios, udid, commands, shared: true)
+        let outcome = try runtime.stopMobile(session, manager: manager, platform: .ios)
+        #expect(outcome == .detached)
+        #expect(try manager.loadSessions().map(\.sessionId) == ["peer"])
+        #expect(commands.issued.withLock { $0.isEmpty })
+    }
+}
+#endif

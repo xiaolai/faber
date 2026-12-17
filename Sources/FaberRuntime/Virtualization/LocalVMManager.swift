@@ -1,3 +1,4 @@
+import FaberProtocol
 import CryptoKit
 import Darwin
 import Foundation
@@ -284,12 +285,14 @@ private struct LocalQEMUProcessControl: QEMUProcessControl {
 /// `linux` (`limactl` / VZ), and `windows` (QEMU+HVF / UTM) per Decision #254.
 public struct LocalVMManager: Sendable {
     public static let supportedPlatforms: [LivePlatform] = [.macos, .linux, .windows]
+    package static let checkpointableLinuxName = "faber-linux-qemu"
     public static let defaultMacOSImage = "ghcr.io/cirruslabs/macos-sequoia-base:latest"
 
     public let executor: any RuntimeCommandExecutor
     public let vmRootDirectory: URL
     public let windowsISOResolver: WindowsISOResolver
     var qemu: any QEMUProcessControl
+    private let governor: ResourceGovernor
 
     public static var defaultVMRootDirectory: URL {
         if let env = ProcessInfo.processInfo.environment["FABER_VM_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -304,8 +307,10 @@ public struct LocalVMManager: Sendable {
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
         vmRootDirectory: URL? = nil,
-        windowsISOResolver: WindowsISOResolver = WindowsISOResolver()
+        windowsISOResolver: WindowsISOResolver = WindowsISOResolver(),
+        governor: ResourceGovernor? = nil
     ) {
+        self.governor = governor ?? vmRootDirectory.map { ResourceGovernor(volume: $0) } ?? .shared
         self.executor = executor
         self.vmRootDirectory = (vmRootDirectory ?? Self.defaultVMRootDirectory).standardizedFileURL
         self.windowsISOResolver = windowsISOResolver
@@ -397,44 +402,79 @@ public struct LocalVMManager: Sendable {
         memoryGiB: Int = 8,
         diskGiB: Int = 64,
         resolveOnly: Bool = false,
-        fetchISO: Bool = false
+        fetchISO: Bool = false,
+        checkpointable: Bool = false
     ) throws -> LocalVMSetupReceipt {
         let platform = try Self.validateVMPlatform(rawPlatform)
+        guard !checkpointable || platform == .linux else {
+            throw LiveRuntimeError.invalidInput("Checkpointable setup requires Linux.")
+        }
         let vmName = try name.map(RuntimeInputSanitizer.validateDeviceIdentifier)
-            ?? Self.defaultVMName(for: platform)
+            ?? (checkpointable ? Self.checkpointableLinuxName : Self.defaultVMName(for: platform))
+        if checkpointable {
+            guard try RuntimeInputSanitizer.validateBundleIdentifier(vmName) == vmName,
+                  !vmName.lowercased().hasSuffix(".yaml"), !vmName.lowercased().hasSuffix(".yml") else {
+                throw LiveRuntimeError.invalidInput("Use a local instance name for checkpointable setup.")
+            }
+        }
         let cleanCPUs = max(1, min(16, cpus))
         let cleanMemGiB = max(2, min(64, memoryGiB))
         let cleanDiskGiB = max(16, min(512, diskGiB))
 
-        switch platform {
-        case .macos:
-            return try setupMacOS(
-                vmName: vmName,
-                image: image,
-                cpus: cleanCPUs,
-                memoryGiB: cleanMemGiB
-            )
-        case .linux:
-            return try setupLinux(
-                vmName: vmName,
-                image: image,
-                cpus: cleanCPUs,
-                memoryGiB: cleanMemGiB,
-                diskGiB: cleanDiskGiB
-            )
-        case .windows:
-            return try setupWindows(
-                vmName: vmName,
-                isoPath: image,
-                cpus: cleanCPUs,
-                memoryGiB: cleanMemGiB,
-                diskGiB: cleanDiskGiB,
-                resolveOnly: resolveOnly,
-                fetchISO: fetchISO
-            )
-        default:
-            throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
+        if resolveOnly && platform == .windows && !fetchISO {
+            return try setupWindows(vmName: vmName, isoPath: image, cpus: cleanCPUs, memoryGiB: cleanMemGiB,
+                                    diskGiB: cleanDiskGiB, resolveOnly: true, fetchISO: false)
         }
+        guard let target = FaberPlatform(rawValue: platform.rawValue) else {
+            throw LiveRuntimeError.invalidInput("Unknown VM platform.")
+        }
+        // Refuse disk-starved hosts before probing any hypervisor. Existing
+        // guests are never resized by setup, so admit their actual allocation.
+        let growth = ResourceGovernor.Reservation(platform: target).growthBytes
+        try governor.checkDiskHeadroom(at: vmRootDirectory, additionalGrowth: growth)
+        let existing = try inventoryGuest(platform, vmName, requireBackend: checkpointable)
+        var memory = UInt64(cleanMemGiB) * ResourceGovernor.gib
+        if let existing {
+            if checkpointable && existing.vmType != "qemu" {
+                throw LiveRuntimeError.ioFailed("This Lima guest is not verified as QEMU. Use --checkpointable with a new --name.")
+            }
+            guard let effective = try existing.memoryBytes ?? storedRAM(platform: platform, name: vmName) else {
+                throw LiveRuntimeError.ioFailed("Cannot verify memory for the existing guest '\(vmName)'.")
+            }
+            memory = effective
+            guard existing.state != "paused" else {
+                throw LiveRuntimeError.ioFailed("Resume or stop the paused guest before setup.")
+            }
+        }
+        func provision() throws -> LocalVMSetupReceipt {
+            switch platform {
+            case .macos:
+                return try setupMacOS(vmName: vmName, image: image, cpus: cleanCPUs, memoryGiB: cleanMemGiB,
+                                      existing: existing, reservedRAM: memory)
+            case .linux:
+                return try setupLinux(vmName: vmName, image: image, cpus: cleanCPUs, memoryGiB: cleanMemGiB,
+                                      diskGiB: cleanDiskGiB, checkpointable: checkpointable,
+                                      existing: existing, reservedRAM: memory)
+            case .windows:
+                return try setupWindows(vmName: vmName, isoPath: image, cpus: cleanCPUs, memoryGiB: cleanMemGiB,
+                                        diskGiB: cleanDiskGiB, resolveOnly: resolveOnly, fetchISO: fetchISO)
+            default:
+                throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
+            }
+        }
+        if existing?.state == "running" {
+            // No boot or resize. Reuse the charge on repeated setup calls.
+            governor.recover(.init(platform: target, guestRAMBytes: memory),
+                             id: reservationID(platform.rawValue, vmName), state: .running)
+            return try provision()
+        }
+        // Lima setup boots the guest. Only offline image creation may
+        // relinquish its admission when setup returns.
+        if platform == .linux {
+            return try admittingVM(target, name: vmName, ram: memory, provision)
+        }
+        return try governor.withTemporaryReservation(platform: target, guestRAMBytes: memory,
+                                                      at: vmRootDirectory, provision)
     }
 
     public func start(platform rawPlatform: LivePlatform, name: String? = nil) throws -> LocalVMActionReceipt {
@@ -442,39 +482,179 @@ public struct LocalVMManager: Sendable {
         let vmName = try name.map(RuntimeInputSanitizer.validateDeviceIdentifier)
             ?? Self.defaultVMName(for: platform)
 
+        guard let target = FaberPlatform(rawValue: platform.rawValue) else {
+            throw LiveRuntimeError.invalidInput("Unknown VM platform.")
+        }
+        try governor.checkDiskHeadroom(at: vmRootDirectory,
+            additionalGrowth: ResourceGovernor.Reservation(platform: target).growthBytes)
+        let ram = try configuredRAM(platform: platform, name: vmName)
+        return try admittingVM(target, name: vmName, ram: ram) {
+            switch platform {
+            case .macos:
+                let macAdapter = MacOSLiveAdapter(executor: executor)
+                _ = try macAdapter.start(options: LiveStartOptions(device: vmName))
+                return LocalVMActionReceipt(
+                    ok: true,
+                    action: "start",
+                    platform: .macos,
+                    vmName: vmName,
+                    backend: "tart",
+                    state: "running",
+                    commands: ["tart run --no-graphics --suspendable \(vmName)"],
+                    detail: "Started isolated macOS VM '\(vmName)'."
+                )
+            case .linux:
+                let linuxAdapter = LinuxLiveAdapter(executor: executor)
+                let startSpec = try linuxAdapter.buildStartCommand(instance: vmName, host: nil)
+                _ = try linuxAdapter.start(options: LiveStartOptions(device: vmName))
+                return LocalVMActionReceipt(
+                    ok: true,
+                    action: "start",
+                    platform: .linux,
+                    vmName: vmName,
+                    backend: "lima",
+                    state: "running",
+                    commands: [startSpec.displayString],
+                    detail: "Started isolated Linux VM '\(vmName)' via Lima."
+                )
+            case .windows:
+                return try startWindowsVM(vmName: vmName)
+            default:
+                throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
+            }
+        }
+    }
+
+    private func reservationID(_ platform: String, _ name: String) -> String {
+        vmRootDirectory.appendingPathComponent(platform).appendingPathComponent(name).path
+    }
+
+    private func admittingVM<T>(_ platform: FaberPlatform, name: String, ram: UInt64?,
+                                _ operation: () throws -> T) throws -> T {
+        let id = reservationID(platform.rawValue, name)
+        try governor.admit(.init(platform: platform, guestRAMBytes: ram), id: id, at: vmRootDirectory)
+        do { return try operation() }
+        catch {
+            governor.release(id)
+            throw error
+        }
+    }
+
+    /// Standalone CLI invocations do not share the daemon's address space.
+    /// Rebuild the charges for other running managed guests before admission.
+    package func accountForRunningGuests(excluding platform: LivePlatform, name: String?) throws {
+        let targetName = name ?? Self.defaultVMName(for: platform)
+        for vm in list().vms where ["running", "paused"].contains(vm.state) {
+            if vm.platform == platform && vm.vmName == targetName { continue }
+            guard let target = FaberPlatform(rawValue: vm.platform.rawValue),
+                  vm.vmName == Self.defaultVMName(for: vm.platform) ||
+                    FileManager.default.fileExists(atPath: reservationID(vm.platform.rawValue, vm.vmName) + ".json")
+            else { continue }
+            let ram = try configuredRAM(platform: vm.platform, name: vm.vmName)
+            governor.recover(.init(platform: target, guestRAMBytes: ram),
+                             id: reservationID(target.rawValue, vm.vmName), state: vm.state == "paused" ? .paused : .running)
+        }
+    }
+
+    private struct InventoryGuest {
+        let state: String
+        let memoryBytes: UInt64?
+        let vmType: String?
+    }
+
+    /// Hypervisor inventories override old metadata after an external resize.
+    /// Older command versions can still identify a VM by name and status.
+    private func inventoryGuest(_ platform: LivePlatform, _ name: String,
+                                requireBackend: Bool = false) throws -> InventoryGuest? {
+        let unavailable = LiveRuntimeError.ioFailed("Cannot verify the VM inventory for '\(name)'.")
         switch platform {
         case .macos:
-            let macAdapter = MacOSLiveAdapter(executor: executor)
-            _ = try macAdapter.start(options: LiveStartOptions(device: vmName))
-            return LocalVMActionReceipt(
-                ok: true,
-                action: "start",
-                platform: .macos,
-                vmName: vmName,
-                backend: "tart",
-                state: "running",
-                commands: ["tart run --no-graphics \(vmName)"],
-                detail: "Started isolated macOS VM '\(vmName)'."
-            )
+            struct Tart: Decodable { let Memory: UInt64; let State: String? }
+            let spec = RuntimeCommandSpec(executable: "tart", arguments: ["get", name, "--format", "json"])
+            if let output = try? executor.execute(spec), output.exitCode == 0, !output.stdout.isEmpty {
+                guard let guest = try? JSONDecoder().decode(Tart.self, from: output.stdout),
+                      (1...1_048_576).contains(guest.Memory) else { throw unavailable }
+                return .init(state: guest.State?.lowercased() ?? "unknown", memoryBytes: guest.Memory << 20, vmType: "tart")
+            }
+            return discoverAllTartVMs().first { $0.vmName == name }.map {
+                .init(state: $0.state, memoryBytes: nil, vmType: "tart")
+            }
         case .linux:
-            let linuxAdapter = LinuxLiveAdapter(executor: executor)
-            let startSpec = try linuxAdapter.buildStartCommand(instance: vmName, host: nil)
-            _ = try linuxAdapter.start(options: LiveStartOptions(device: vmName))
-            return LocalVMActionReceipt(
-                ok: true,
-                action: "start",
-                platform: .linux,
-                vmName: vmName,
-                backend: "lima",
-                state: "running",
-                commands: [startSpec.displayString],
-                detail: "Started isolated Linux VM '\(vmName)' via Lima."
-            )
-        case .windows:
-            return try startWindowsVM(vmName: vmName)
+            struct Lima: Decodable { let name, status: String; let vmType: String?; let memory: UInt64? }
+            let spec = RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--json", name])
+            var output = try? executor.execute(spec)
+            let namedResult = output?.exitCode == 0
+            // Named lookups return 1 for an absent guest. Only a successful
+            // inventory can distinguish absence from a failed lookup.
+            if output?.exitCode != 0 {
+                output = try? executor.execute(.init(executable: "limactl", arguments: ["list", "--json"]))
+            }
+            if let output, output.exitCode == 0 {
+                let rows = output.stdout.split(separator: 10)
+                guard let guests = try? rows.map({ try JSONDecoder().decode(Lima.self, from: Data($0)) }) else {
+                    throw unavailable
+                }
+                let matches = guests.filter { $0.name == name }
+                if namedResult && !guests.isEmpty && matches.isEmpty { throw unavailable }
+                if let guest = matches.first {
+                    guard matches.count == 1, ["running", "stopped", "paused"].contains(guest.status.lowercased()),
+                          guest.memory.map({ (1...1024 * ResourceGovernor.gib).contains($0) }) ?? true
+                    else { throw unavailable }
+                    return .init(state: guest.status.lowercased(), memoryBytes: guest.memory, vmType: guest.vmType)
+                }
+            }
+            let fallback = discoverAllLimaVMs().first { $0.vmName == name }
+            if requireBackend && (output?.exitCode != 0 || fallback != nil) { throw unavailable }
+            return fallback.map { .init(state: $0.state, memoryBytes: nil, vmType: nil) }
         default:
-            throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
+            return nil
         }
+    }
+
+    package func configuredRAM(platform: LivePlatform, name: String?) throws -> UInt64? {
+        let vm = try name.map(RuntimeInputSanitizer.validateDeviceIdentifier) ?? Self.defaultVMName(for: platform)
+        let guest = try inventoryGuest(platform, vm)
+        let ram = try guest?.memoryBytes ?? storedRAM(platform: platform, name: vm)
+        if guest != nil, ram == nil {
+            throw LiveRuntimeError.ioFailed("Cannot determine RAM for existing guest '\(vm)'.")
+        }
+        return ram
+    }
+
+    private func storedRAM(platform: LivePlatform, name: String) throws -> UInt64? {
+        let url = vmRootDirectory.appendingPathComponent(platform.rawValue).appendingPathComponent(name + ".json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        struct Metadata: Decodable { let memoryGiB: String?; let memoryMiB: Int?; let memoryBytes: UInt64? }
+        guard let metadata = try? JSONDecoder().decode(Metadata.self, from: Data(contentsOf: url)) else {
+            throw LiveRuntimeError.ioFailed("Invalid VM memory configuration.")
+        }
+        if let bytes = metadata.memoryBytes, (1...1024 * ResourceGovernor.gib).contains(bytes) { return bytes }
+        if let mib = metadata.memoryMiB, (1...1_048_576).contains(mib) { return UInt64(mib) << 20 }
+        if let gib = metadata.memoryGiB.flatMap(UInt64.init), (1...1024).contains(gib) { return gib << 30 }
+        throw LiveRuntimeError.ioFailed("Missing or invalid VM memory configuration.")
+    }
+
+    private func writeMetadata(_ url: URL, vmName: String, platform: LivePlatform, backend: String,
+                               memory: UInt64, newSettings: [String: String]?) throws {
+        var fields: [String: Any] = [:]
+        if let newSettings {
+            fields = newSettings
+        } else if FileManager.default.fileExists(atPath: url.path) {
+            guard let existing = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
+                throw LiveRuntimeError.ioFailed("Invalid guest metadata.")
+            }
+            fields = existing
+        }
+        fields["platform"] = platform.rawValue
+        fields["vmName"] = vmName
+        fields["backend"] = backend
+        // Retain the legacy string-valued record for whole GiB sizes.
+        let wholeGiB = memory.isMultiple(of: ResourceGovernor.gib)
+        fields["memoryBytes"] = wholeGiB ? nil : memory
+        fields["memoryMiB"] = nil
+        fields["memoryGiB"] = wholeGiB ? String(memory / ResourceGovernor.gib) : nil
+        let encoded = try JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys])
+        try encoded.write(to: url, options: .atomic)
     }
 
     public func stop(platform rawPlatform: LivePlatform, name: String? = nil) throws -> LocalVMActionReceipt {
@@ -482,6 +662,12 @@ public struct LocalVMManager: Sendable {
         let vmName = try name.map(RuntimeInputSanitizer.validateDeviceIdentifier)
             ?? Self.defaultVMName(for: platform)
 
+        let result = try stopBackend(platform: platform, vmName: vmName)
+        if result.ok, result.state == "stopped" { governor.release(reservationID(platform.rawValue, vmName)) }
+        return result
+    }
+
+    private func stopBackend(platform: LivePlatform, vmName: String) throws -> LocalVMActionReceipt {
         switch platform {
         case .macos:
             let prober = ToolProber(executor: executor)
@@ -544,7 +730,9 @@ public struct LocalVMManager: Sendable {
         vmName: String,
         image: String?,
         cpus: Int,
-        memoryGiB: Int
+        memoryGiB: Int,
+        existing: InventoryGuest?,
+        reservedRAM: UInt64
     ) throws -> LocalVMSetupReceipt {
         let prober = ToolProber(executor: executor)
         guard prober.probeTool("tart", versionArgs: ["--version"], host: nil).available else {
@@ -560,11 +748,11 @@ public struct LocalVMManager: Sendable {
         let metaURL = dir.appendingPathComponent("\(vmName).json", isDirectory: false)
         var commands: [String] = []
 
-        let existing = discoverAllTartVMs()
-        if !existing.contains(where: { $0.vmName == vmName }) {
+        if existing == nil {
             let sourceImage = image?.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedImage = (sourceImage?.isEmpty == false) ? sourceImage! : Self.defaultMacOSImage
-            let cloneSpec = RuntimeCommandSpec(executable: "tart", arguments: ["clone", resolvedImage, vmName])
+            let cloneSpec = RuntimeCommandSpec(executable: "tart", arguments: ["clone", resolvedImage, vmName],
+                                               environment: ["TART_NO_AUTO_PRUNE": "1"])
             commands.append(cloneSpec.displayString)
             try executor.executeChecked(cloneSpec)
 
@@ -574,19 +762,14 @@ public struct LocalVMManager: Sendable {
                 arguments: ["set", vmName, "--cpu", "\(cpus)", "--memory", "\(memMB)"]
             )
             commands.append(setSpec.displayString)
-            _ = try? executor.execute(setSpec)
+            try executor.executeChecked(setSpec)
+            if let measured = try inventoryGuest(.macos, vmName)?.memoryBytes, measured != reservedRAM {
+                throw LiveRuntimeError.ioFailed("Tart did not apply the requested RAM allocation.")
+            }
         }
 
-        let metaPayload: [String: String] = [
-            "platform": "macos",
-            "vmName": vmName,
-            "backend": "tart",
-            "cpus": "\(cpus)",
-            "memoryGiB": "\(memoryGiB)",
-        ]
-        if let encoded = try? JSONSerialization.data(withJSONObject: metaPayload, options: [.prettyPrinted, .sortedKeys]) {
-            try? encoded.write(to: metaURL, options: .atomic)
-        }
+        try writeMetadata(metaURL, vmName: vmName, platform: .macos, backend: "tart",
+                          memory: reservedRAM, newSettings: existing == nil ? ["cpus": String(cpus)] : nil)
 
         return LocalVMSetupReceipt(
             ok: true,
@@ -597,7 +780,7 @@ public struct LocalVMManager: Sendable {
             artifactPath: metaURL.path,
             state: "provisioned",
             commands: commands,
-            nextSteps: ["faber vm start macos"],
+            nextSteps: ["faber vm start macos --name \(vmName)"],
             detail: "Provisioned isolated macOS VM '\(vmName)' via Tart."
         )
     }
@@ -607,7 +790,10 @@ public struct LocalVMManager: Sendable {
         image: String?,
         cpus: Int,
         memoryGiB: Int,
-        diskGiB: Int
+        diskGiB: Int,
+        checkpointable: Bool,
+        existing: InventoryGuest?,
+        reservedRAM: UInt64
     ) throws -> LocalVMSetupReceipt {
         let prober = ToolProber(executor: executor)
         guard prober.probeTool("limactl", versionArgs: ["--version"], host: nil).available else {
@@ -623,7 +809,6 @@ public struct LocalVMManager: Sendable {
         let metaURL = dir.appendingPathComponent("\(vmName).json", isDirectory: false)
         var commands: [String] = []
 
-        let existing = discoverAllLimaVMs().first(where: { $0.vmName == vmName })
         if existing == nil {
             let templateRef = image?.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedTemplate: String = {
@@ -640,34 +825,33 @@ public struct LocalVMManager: Sendable {
                 arguments: [
                     "create",
                     "--name=\(vmName)",
-                    "--vm-type=vz",
+                    checkpointable ? "--vm-type=qemu" : "--vm-type=vz",
                     "--cpus=\(cpus)",
                     "--memory=\(memoryGiB)",
                     "--disk=\(diskGiB)",
                     "--tty=false",
-                    resolvedTemplate,
-                ]
+                ] + (checkpointable ? ["--mount-type=reverse-sshfs"] : []) + [resolvedTemplate]
             )
             commands.append(createSpec.displayString)
             try executor.executeChecked(createSpec)
         }
 
+        if existing == nil {
+            let created = try inventoryGuest(.linux, vmName, requireBackend: checkpointable)
+            if checkpointable && (created?.vmType != "qemu" || created?.memoryBytes == nil) {
+                throw LiveRuntimeError.ioFailed("Lima did not confirm the requested QEMU guest and memory. Guest was not started.")
+            }
+            if let measured = created?.memoryBytes, measured != reservedRAM {
+                throw LiveRuntimeError.ioFailed("Lima did not apply the requested RAM allocation. Guest was not started.")
+            }
+        }
+        try writeMetadata(metaURL, vmName: vmName, platform: .linux, backend: "lima", memory: reservedRAM,
+                          newSettings: existing == nil ? ["cpus": String(cpus), "diskGiB": String(diskGiB)] : nil)
+
         let startSpec = try LinuxLiveAdapter(executor: executor).buildStartCommand(instance: vmName, host: nil)
         if existing?.state != "running" {
             commands.append(startSpec.displayString)
             try executor.executeChecked(startSpec)
-        }
-
-        let metaPayload: [String: String] = [
-            "platform": "linux",
-            "vmName": vmName,
-            "backend": "lima",
-            "cpus": "\(cpus)",
-            "memoryGiB": "\(memoryGiB)",
-            "diskGiB": "\(diskGiB)",
-        ]
-        if let encoded = try? JSONSerialization.data(withJSONObject: metaPayload, options: [.prettyPrinted, .sortedKeys]) {
-            try? encoded.write(to: metaURL, options: .atomic)
         }
 
         return LocalVMSetupReceipt(
@@ -679,8 +863,10 @@ public struct LocalVMManager: Sendable {
             artifactPath: metaURL.path,
             state: "running",
             commands: commands,
-            nextSteps: ["faber live snapshot --platform linux --out /tmp/linux.png"],
-            detail: "Provisioned and verified isolated Linux VM '\(vmName)' via Lima (VZ)."
+            nextSteps: ["faber target up --id \(vmName) --platform linux --device \(vmName) --json",
+                        "faber live snapshot --platform linux --device \(vmName) --out /tmp/linux.png"],
+            detail: checkpointable ? "Verified QEMU-backed Lima guest '\(vmName)' for checkpoints."
+                : "Provisioned isolated Linux VM '\(vmName)' via Lima."
         )
     }
 
@@ -844,10 +1030,14 @@ public struct LocalVMManager: Sendable {
         )
     }
 
-    private func startWindowsVM(vmName: String) throws -> LocalVMActionReceipt {
+    package func resumeWindowsQEMU(vmName: String, tag: String) throws {
+        _ = try startWindowsVM(vmName: RuntimeInputSanitizer.validateDeviceIdentifier(vmName), checkpoint: tag)
+    }
+
+    private func startWindowsVM(vmName: String, checkpoint: String? = nil) throws -> LocalVMActionReceipt {
         let prober = ToolProber(executor: executor)
         let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
-        if utm.available, discoverUTMVMs().contains(where: { $0.vmName == vmName }) {
+        if checkpoint == nil, utm.available, discoverUTMVMs().contains(where: { $0.vmName == vmName }) {
             let startSpec = RuntimeCommandSpec(executable: "utmctl", arguments: ["start", vmName])
             try executor.executeChecked(startSpec)
             return LocalVMActionReceipt(
@@ -910,6 +1100,7 @@ public struct LocalVMManager: Sendable {
         let pidURL = vmRootDirectory
             .appendingPathComponent("windows", isDirectory: true)
             .appendingPathComponent("\(vmName).pid", isDirectory: false)
+        if let checkpoint { args += ["-loadvm", checkpoint] }
         let monitor = try qmpSocket(for: pidURL)
         args.append(contentsOf: ["-pidfile", pidURL.path, "-qmp", "unix:\(monitor.path),server=on,wait=off"])
 
@@ -927,7 +1118,7 @@ public struct LocalVMManager: Sendable {
         )
     }
 
-    func qmpSocket(for pidFile: URL) throws -> URL {
+    package func qmpSocket(for pidFile: URL) throws -> URL {
         // The daemon and CLI can have different TMPDIR overrides. Use the same
         // private Darwin directory and a fixed-length name for long VM roots.
         var bytes = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
@@ -989,7 +1180,9 @@ public struct LocalVMManager: Sendable {
     /// A daemon session selected a specific QEMU process. Never rediscover
     /// its backend by name, which could select a different guest in UTM.
     package func stopWindowsQEMU(vmName: String, expectedPID: pid_t) throws -> LocalVMActionReceipt {
-        try stopQEMU(vmName: RuntimeInputSanitizer.validateDeviceIdentifier(vmName), expectedPID: expectedPID)
+        let result = try stopQEMU(vmName: RuntimeInputSanitizer.validateDeviceIdentifier(vmName), expectedPID: expectedPID)
+        if result.ok, result.state == "stopped" { governor.release(reservationID("windows", vmName)) }
+        return result
     }
 
     private func stopQEMU(vmName: String, expectedPID: pid_t?) throws -> LocalVMActionReceipt {
@@ -1140,9 +1333,10 @@ public struct LocalVMManager: Sendable {
             let cols = rawLine.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
             guard cols.count >= 2 else { continue }
             let name = (cols[0].lowercased() == "local" || cols[0].lowercased() == "oci") ? cols[1] : cols[0]
-            let lowerLine = rawLine.lowercased()
             if name.lowercased() == "name" || name.lowercased() == "source" { continue }
-            let state = lowerLine.contains("running") ? "running" : "stopped"
+            let state = cols.reversed().map { $0.lowercased() }.first {
+                ["running", "paused", "suspended", "stopped"].contains($0)
+            } ?? "unknown"
             items.append(LocalVMInfo(
                 platform: .macos,
                 vmName: name,
@@ -1170,8 +1364,7 @@ public struct LocalVMManager: Sendable {
             let cols = rawLine.split(separator: "\t").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             guard cols.count >= 2, !cols[0].isEmpty else { continue }
             let name = cols[0]
-            let statusLower = cols[1].lowercased()
-            let state = statusLower.contains("running") ? "running" : "stopped"
+            let state = cols[1].lowercased()
             let meta = cols.dropFirst(2).joined(separator: " · ")
             items.append(LocalVMInfo(
                 platform: .linux,

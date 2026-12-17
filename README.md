@@ -77,6 +77,9 @@ faber live runners --json
 
 ## Architecture & Packaging
 
+- [Guest capacity, checkpoints and memory pressure](docs/RESOURCE-GOVERNOR.md)
+- [Runtime doctor and verified fallbacks](docs/RUNTIME-DOCTOR.md)
+- [Project eras and reproducible guideline releases](docs/GUIDELINES-LOCK.md)
 - Architecture overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Entitlements & distribution templates: `packaging/FaberAppStore.entitlements`, `packaging/FaberDirect.entitlements`, `packaging/faber.rb`, `packaging/com.lixiaolai.faber.harvest.plist`
 - CI & monthly spec drift workflows: `.github/workflows/ci.yml`, `.github/workflows/spec-harvest.yml`

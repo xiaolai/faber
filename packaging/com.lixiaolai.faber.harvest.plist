@@ -6,7 +6,7 @@
     <string>com.lixiaolai.faber.harvest</string>
 
     <!--
-      Template LaunchAgent for monthly read-only SDK spec drift checks.
+      Template LaunchAgent for monthly read-only macOS SDK and SwiftUI drift checks.
       Scheduled on the 1st of every month at 02:30 local time (before the 04:00 AM cutoff).
       Replace __FABER_REPO_ROOT__ and __FABER_LOG_DIR__ before loading with `launchctl load`.
     -->
@@ -15,6 +15,10 @@
         <string>/usr/bin/python3</string>
         <string>__FABER_REPO_ROOT__/conformance/harvest.py</string>
         <string>--check</string>
+        <string>--platform</string>
+        <string>macos</string>
+        <string>--xcode-sdk</string>
+        <string>macosx</string>
         <string>--stacks-dir</string>
         <string>__FABER_REPO_ROOT__/stacks</string>
         <string>--json</string>

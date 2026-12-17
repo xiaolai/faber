@@ -235,8 +235,8 @@ enum CLIRunner {
                 MCPServer.runStdio()
                 return CLIOutput(stdout: "", stderr: "", exitCode: 0)
 
-            case .doctor(let fix, let json):
-                return try OrthogonalCommands.doctor(fix: fix, json: json)
+            case .doctor(let platform, let deep, let fix, let json):
+                return try OrthogonalCommands.doctor(platform: platform, deep: deep, fix: fix, json: json)
             case .target(let verb):
                 return try OrthogonalCommands.target(verb)
             case .app(let verb):
@@ -256,6 +256,8 @@ enum CLIRunner {
             case .daemon(let verb):
                 return try OrthogonalCommands.daemon(verb)
             }
+        } catch let error as ResourceGovernor.Refusal {
+            return formattedErrorOutput(message: error.localizedDescription, exitCode: 3, json: wantsJSON)
         } catch let error as CLIError {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: error.exitCode, json: wantsJSON)
         } catch let failure as AgentFailure {

@@ -1,3 +1,6 @@
+#if !FABER_APP_STORE
+import FaberDaemonCore
+#endif
 import FaberConformance
 import FaberProtocol
 import FaberRuntime
@@ -60,11 +63,12 @@ struct HIGAuditCommand: Equatable, Sendable {
 
 enum TargetVerb: Equatable, Sendable {
     case list(json: Bool)
-    case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil, json: Bool)
+    case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil, device: String? = nil, json: Bool)
     case down(id: String, json: Bool)
     case set(id: String, theme: String?, route: String? = nil, posture: String? = nil, json: Bool)
     case snapshot(id: String, json: Bool)
-    case deferred(op: String, id: String, json: Bool)
+    case lifecycle(op: String, id: String, json: Bool)
+    case activity(id: String, background: Bool, priority: Int, json: Bool)
     case provision(platform: String, name: String?, channel: String, fromLan: String?, dryRun: Bool, json: Bool)
     case importImage(platform: String, path: String, name: String?, json: Bool)
 }
@@ -114,16 +118,17 @@ enum OrthogonalHelp {
         switch subcommand?.lowercased() {
         case "doctor":
             return """
-            Usage: faber doctor [--fix] [--json]
+            Usage: faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
 
-            Reports guidelines, the control socket, and the selected web transport.
-            --fix creates the local artifact directory. Exit 3 when the web transport cannot start.
+            Verify runtime fingerprints and disposable canaries. --deep bypasses cached proof.
+            --fix also creates local artifact storage. Missing evidence exits 3, incompatibility exits 5.
             """
         case "target":
             return """
             Usage:
               faber target list [--json]
               faber target up --id <target> --url <url> [--width <px>] [--height <px>] [--platform web] [--json]
+              faber target up --id <target> --platform macos|linux|windows [--device <vm>] [--json]
               faber target down --id <target> [--json]
               faber target set --id <target> [--theme light|dark] [--json]
               faber target snapshot --id <target> [--json]
@@ -131,7 +136,11 @@ enum OrthogonalHelp {
               faber target provision <web|linux|macos|windows> [--name <id>] [--channel stable] [--from-lan <host>] [--dry-run] [--json]
               faber target import <windows|harmony> <path> [--name <id>] [--json]
 
-            Web targets share one browser and isolated contexts. VM snapshot verbs wait for the resource governor and exit 3.
+              faber target set --id <target> --background|--foreground [--priority <integer>] [--json]
+
+            Web targets share one browser and isolated contexts.
+            VM checkpoints require a daemon session. Only idle background guests can be evicted.
+            Lower priority numbers are evicted first under critical memory pressure.
             provision installs pinned Playwright, a Lima Sway guest, a Tart macOS guest, or a Windows 11 ARM64 image.
             Windows acquisition uses the local golden cache, Downloads, runners.json, then the official Microsoft catalog.
             """
@@ -186,7 +195,8 @@ enum OrthogonalHelp {
               faber daemon status [--json]
               faber daemon start|stop [--json]
 
-            status reports the control socket. start and stop do not spawn faberd from this command.
+            In daemon mode status reports resources, memory pressure, sessions and eviction errors.
+            In local mode it checks for the control socket. Use the LaunchAgent to start or stop faberd.
             Set FABER_CONTROL_MODE=daemon to forward operate verbs over control.sock.
             """
         default:
@@ -196,40 +206,24 @@ enum OrthogonalHelp {
 }
 
 enum OrthogonalCommands {
-    static func doctor(fix: Bool, json: Bool) throws -> CLIOutput {
-        if let forwarded = try forward(method: "daemon.health", params: [:]) { return forwarded }
-        let transport = ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"]?.lowercased() ?? "memory"
-        let guidelines: String
-        let guidelinesOK: Bool
+    static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, json: Bool) throws -> CLIOutput {
+        let params: [String: Any] = ["platform": platform?.rawValue ?? "all", "deep": deep, "fix": fix]
+        if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) { return result }
+        #if FABER_APP_STORE
+        let receipt = InfraReceipt(ok: false, error: "Runtime canaries require the direct build.", exitCode: 3)
+        return emit(receipt, exit: 3, json: json, plain: receipt.error)
+        #else
+        let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
+            $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
+        } ?? .standard
         do {
-            guidelines = try GuidelinesRegistry().resolveGuidelinesDirectory().path
-            guidelinesOK = true
-        } catch {
-            guidelines = error.localizedDescription
-            guidelinesOK = false
-        }
-        let socket = ControlRouter.socketPath()
-        let socketOK = FileManager.default.fileExists(atPath: socket)
-        let artifacts = WebControlPlane.artifactRoot()
-        if fix {
-            try FileManager.default.createDirectory(at: artifacts, withIntermediateDirectories: true)
-        }
-        let nodeOK = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"].contains {
-            FileManager.default.isExecutableFile(atPath: $0)
-        }
-        let receipt = DoctorReceipt(
-            ok: guidelinesOK && (transport != "playwright" || nodeOK),
-            transport: transport,
-            guidelines: guidelines,
-            guidelinesOK: guidelinesOK,
-            controlSocket: socket,
-            controlSocketOK: socketOK,
-            nodeOK: nodeOK,
-            artifacts: artifacts.path,
-            fixed: fix
-        )
-        let exit: Int32 = receipt.ok ? 0 : 3
-        return emit(receipt, exit: exit, json: json, plain: "doctor \(receipt.ok ? "ok" : "degraded") transport=\(transport)")
+            let receipt = try RuntimeDoctor(paths: paths).run(platform: platform, deep: deep, fix: fix)
+            let lines = receipt.platforms.map { report in
+                [report.platform.rawValue, report.status, report.remediation].compactMap { $0 }.joined(separator: " ")
+            }
+            return emit(receipt, exit: receipt.exitCode, json: json, plain: lines.joined(separator: "\n"))
+        } catch { throw CLIError.infra("Cannot verify runtime capabilities. \(error.localizedDescription)") }
+        #endif
     }
 
     static func target(_ verb: TargetVerb) throws -> CLIOutput {
@@ -248,7 +242,7 @@ enum OrthogonalCommands {
                 }
             )
             return emit(receipt, exit: 0, json: json, plain: "\(receipt.targets.count) target(s), launches=\(launches)")
-        case .up(let id, let url, let width, let height, let platform, let manifestPath, let json):
+        case .up(let id, let url, let width, let height, let platform, let manifestPath, let device, let json):
             if ControlRouter.mode() == "daemon" {
                 var params: [String: Any] = [
                     "targetId": id,
@@ -256,13 +250,15 @@ enum OrthogonalCommands {
                     "baseURL": url,
                     "viewport": [width, height],
                 ]
+                if let device { params["device"] = device }
                 if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
                     params["manifestPath"] = resolvedManifest
                 }
-                if let forwarded = try forward(method: "session.start", params: params) { return forwarded }
+                if let forwarded = try forward(method: "session.start", params: params, timeoutMs: 180_000) { return forwarded }
             }
-            let plane = try SharedWebControl.plane()
             let parsed = try faberPlatform(platform)
+            guard parsed == .web else { throw CLIError.infra("Native targets require FABER_CONTROL_MODE=daemon.") }
+            let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.up(targetId: id, url: url, width: width, height: height, platform: parsed) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "up \(id) epoch \(slot.latestEpoch ?? 0)")
         case .down(let id, let json):
@@ -288,6 +284,9 @@ enum OrthogonalCommands {
         case .snapshot(let id, let json):
             if ControlRouter.mode() == "daemon" {
                 let resolved = try resolveDaemonSession(targetOrSession: id)
+                if resolved.platform != "web", let result = try forward(
+                    method: "target.snapshot", params: ["session": resolved.session], timeoutMs: 180_000
+                ) { return result }
                 let params: [String: Any] = [
                     "session": resolved.session,
                     "epoch": resolved.epoch,
@@ -300,9 +299,21 @@ enum OrthogonalCommands {
             let observation = try SyncBridge.wait { try await plane.inspect(targetId: id, som: false, depth: nil, logs: nil, timeoutMs: 5_000) }
             let receipt = SnapshotReceipt(ok: true, target: id, snapshot: observation.snapshot, epoch: observation.epoch, image: observation.frame.clean.image, settle: observation.settle.rawValue, routeObserved: observation.routeObserved)
             return emit(receipt, exit: 0, json: json, plain: "\(observation.snapshot) \(observation.settle.rawValue)")
-        case .deferred(let op, let id, let json):
-            let receipt = InfraReceipt(ok: false, error: "\(op) for \(id) is a Wave 2 VM operation and is not executed by the web driver", exitCode: 3)
-            return emit(receipt, exit: 3, json: json, plain: receipt.error)
+        case .lifecycle(let op, let id, _):
+            guard ControlRouter.mode() == "daemon" else {
+                throw CLIError.infra("VM checkpoints require FABER_CONTROL_MODE=daemon and a managed VM session.")
+            }
+            let session = try resolveDaemonSession(targetOrSession: id)
+            let result = try ControlRouter.callResult(method: "target.\(op)", params: ["session": session.session], timeoutMs: 180_000)
+            return CLIOutput(stdout: String(decoding: result.data, as: UTF8.self) + "\n", stderr: "", exitCode: result.exitCode)
+        case .activity(let id, let background, let priority, _):
+            guard ControlRouter.mode() == "daemon" else {
+                throw CLIError.infra("Guest activity requires FABER_CONTROL_MODE=daemon.")
+            }
+            let session = try resolveDaemonSession(targetOrSession: id)
+            let result = try ControlRouter.callResult(method: "target.activity",
+                params: ["session": session.session, "background": background, "priority": priority])
+            return CLIOutput(stdout: String(decoding: result.data, as: UTF8.self) + "\n", stderr: "", exitCode: result.exitCode)
         case .provision(let platform, let name, let channel, let fromLan, let dryRun, let json):
             let receipt = TargetProvisioner().provision(
                 platform: platform, name: name, channel: channel, fromLan: fromLan, execute: !dryRun
@@ -678,6 +689,7 @@ enum OrthogonalCommands {
     static func daemon(_ verb: DaemonVerb) throws -> CLIOutput {
         switch verb {
         case .status(let json):
+            if let forwarded = try forward(method: "daemon.health", params: [:]) { return forwarded }
             let path = ControlRouter.socketPath()
             let exists = FileManager.default.fileExists(atPath: path)
             let receipt = DaemonReceipt(ok: exists, socket: path, mode: ControlRouter.mode(), detail: exists ? "control socket is present" : "control socket is absent")
@@ -694,6 +706,8 @@ enum OrthogonalCommands {
 
 extension CLIParser {
     static func parseDoctor(_ args: [String]) throws -> CLICommand {
+        var platform: FaberPlatform?
+        var deep = false
         var fix = false
         var json = false
         var i = 0
@@ -701,10 +715,15 @@ extension CLIParser {
             let arg = args[i]
             if arg == "--json" { json = true; i += 1 }
             else if arg == "--fix" { fix = true; i += 1 }
+            else if arg == "--deep" { deep = true; i += 1 }
+            else if let (flag, inline) = splitFlag(arg), flag == "--platform" {
+                let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                platform = raw == "all" ? nil : try faberPlatform(raw)
+            }
             else if arg == "-h" || arg == "--help" { return .help(subcommand: "doctor") }
             else { throw CLIError.usage("Unknown option '\(arg)' for 'doctor'.") }
         }
-        return .doctor(fix: fix, json: json)
+        return .doctor(platform: platform, deep: deep, fix: fix, json: json)
     }
 
     static func parseTarget(_ args: [String]) throws -> CLICommand {
@@ -714,6 +733,9 @@ extension CLIParser {
         if verb == "-h" || verb == "--help" { return .help(subcommand: "target") }
         if verb == "provision" { return try parseTargetProvision(Array(args.dropFirst())) }
         if verb == "import" { return try parseTargetImport(Array(args.dropFirst())) }
+        var background: Bool?
+        var priority: Int?
+        var device: String?
         var id: String?
         var url: String?
         var width: Int?
@@ -733,6 +755,19 @@ extension CLIParser {
                 throw CLIError.usage("Unexpected argument '\(arg)' for 'target'.")
             }
             switch flag {
+            case "--device" where verb == "up":
+                device = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--background", "--foreground":
+                guard background == nil, inline == nil else { throw CLIError.usage("Choose one activity state.") }
+                background = flag == "--background"
+                i += 1
+            case "--priority":
+                if inline == nil, i + 1 < args.count, let signed = Int(args[i + 1]) {
+                    priority = signed
+                    i += 2
+                } else {
+                    priority = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                }
             case "--id", "--target": id = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--url": url = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--width": width = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
@@ -744,6 +779,12 @@ extension CLIParser {
             case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             default: throw CLIError.usage("Unknown option '\(flag)' for 'target'.")
             }
+        }
+        if background != nil || priority != nil {
+            guard verb == "set", let id, let background, theme == nil, route == nil, posture == nil else {
+                throw CLIError.usage("Use target set --id <target> --background|--foreground [--priority <n>].")
+            }
+            return .target(.activity(id: id, background: background, priority: priority ?? 0, json: json))
         }
         switch verb {
         case "list": return .target(.list(json: json))
@@ -761,6 +802,7 @@ extension CLIParser {
                 if resolvedHeight == nil, target.viewport?.count == 2 { resolvedHeight = target.viewport?[1] }
                 resolvedPlatform = target.platform.rawValue
             }
+            if resolvedPlatform != "web" { _ = try faberPlatform(resolvedPlatform); resolvedURL = resolvedURL ?? "" }
             guard let finalURL = resolvedURL else { throw CLIError.usage("target up requires --id and --url") }
             return .target(.up(
                 id: id,
@@ -769,6 +811,7 @@ extension CLIParser {
                 height: resolvedHeight ?? 900,
                 platform: resolvedPlatform,
                 manifest: manifestPath,
+                device: device,
                 json: json
             ))
         case "down":
@@ -782,7 +825,7 @@ extension CLIParser {
             return .target(.snapshot(id: id, json: json))
         case "restore", "suspend", "resume":
             guard let id else { throw CLIError.usage("target \(verb) requires --id") }
-            return .target(.deferred(op: verb, id: id, json: json))
+            return .target(.lifecycle(op: verb, id: id, json: json))
         default:
             throw CLIError.usage("Unknown target verb '\(verb)'.")
         }
@@ -1232,9 +1275,9 @@ private func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessi
     if let exact = sessions.last(where: { $0.session == targetOrSession }) {
         return exact
     }
-    if let byTarget = sessions.last(where: { $0.targetId == targetOrSession }) {
-        return byTarget
-    }
+    let matches = sessions.filter { $0.targetId == targetOrSession }
+    if matches.count > 1 { throw CLIError.usage("Multiple sessions match this target. Pass the session id.") }
+    if let byTarget = matches.first { return byTarget }
     throw CLIError.infra("No active daemon session found for target '\(targetOrSession)'.")
 }
 
@@ -1448,18 +1491,6 @@ private enum PinStore {
         try save(pins)
         return updated
     }
-}
-
-private struct DoctorReceipt: Codable {
-    var ok: Bool
-    var transport: String
-    var guidelines: String
-    var guidelinesOK: Bool
-    var controlSocket: String
-    var controlSocketOK: Bool
-    var nodeOK: Bool
-    var artifacts: String
-    var fixed: Bool
 }
 
 private struct TargetListReceipt: Codable {

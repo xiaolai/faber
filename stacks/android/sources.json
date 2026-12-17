@@ -23,5 +23,10 @@
       "reference": "androidx.window:window:1.4.0",
       "harvestMethod": "maven-metadata"
     }
-  ]
+  ],
+  "pinKeyMap": {
+    "androidx.compose:compose-bom": "compose-bom",
+    "androidx.compose.material3:material3": "material3",
+    "androidx.window:window": "window"
+  }
 }

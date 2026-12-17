@@ -100,7 +100,8 @@ struct AnalysisRPCTests {
     @Test func auditUsesOnlyVerifiedCurrentSessionArtifacts() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let daemon = try router()
-        let session = try daemon.ledger.startSession(targetId: "webDesktop", platform: .web)
+        let manifest = root.appendingPathComponent("faber.yaml")
+        let session = try daemon.ledger.startSession(targetId: "webDesktop", platform: .web, manifestPath: manifest.path)
         let capture = try png("clean.png")
         let frame = try InspectFrame(clean: InspectImage(image: capture.path, px: [32, 32]), unit: .csspx,
                                      toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill)
@@ -121,6 +122,12 @@ struct AnalysisRPCTests {
         let audit = try daemon.handle("audit.run", .object(fields)).decode(AuditReceipt.self)
         #expect(audit.exitCode == 1)
         #expect(audit.findings.contains { $0.ruleId == "web.target.hit-area" && $0.ref == "@e1" })
+        // A live-only run still belongs to the session's project. Missing
+        // project era evidence must not fall back to the current Web rules.
+        try "version: 1\nproject: {id: demo, name: Demo}\ntargets:\n  webDesktop: {platform: web}\n"
+            .write(to: manifest, atomically: true, encoding: .utf8)
+        let missingEra = try daemon.handle("audit.run", .object(fields)).decode(AuditReceipt.self)
+        #expect(missingEra.exitCode == 3 && missingEra.findings.isEmpty)
         fields["platform"] = .string("ios")
         #expect(throws: JSONRPCError.self) { try daemon.handle("audit.run", .object(fields)) }
         fields["platform"] = nil

@@ -1,3 +1,5 @@
+import FaberConformance
+import FaberProtocol
 import Foundation
 import FaberCore
 import FaberRuntime
@@ -142,7 +144,7 @@ enum CLICommand: Equatable, Sendable {
         json: Bool
     )
     case mcp
-    case doctor(fix: Bool, json: Bool)
+    case doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, json: Bool)
     case target(TargetVerb)
     case app(AppVerb)
     case inspect(InspectCommand)
@@ -555,48 +557,61 @@ enum CLIParser {
                 }
             }
             return .spec(.checkFreshness(minMacOSSDK: minMacOSSDK, json: json))
+        case "status", "lock":
+            var project: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" { return .help(subcommand: "spec") }
+                if arg == "--json" { json = true; i += 1; continue }
+                guard let (flag, inline) = splitFlag(arg), flag == "--project", project == nil else {
+                    throw CLIError.usage("Unexpected option '\(arg)' for 'spec \(sub)'.")
+                }
+                project = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
+            }
+            return .spec(sub == "lock" ? .lock(project: project ?? ".", json: json) : .status(project: project, json: json))
         case "harvest":
             return try parseSpecHarvest(rest)
         default:
-            throw CLIError.usage("Unknown 'spec' subcommand '\(sub)'. Valid subcommands: list, inspect, check-freshness, harvest.")
+            throw CLIError.usage("Unknown 'spec' subcommand '\(sub)'. Valid subcommands: list, inspect, status, lock, check-freshness, harvest.")
         }
     }
 
     private static func parseSpecHarvest(_ args: [String]) throws -> CLICommand {
-        var stacksDir: String?
-        var lockfilePath: String?
-        var outPath: String?
-        var json = false
-
-        var i = 0
+        var inputs: [String: [URL]] = [:]
+        var platform: String?
+        var source = "local"
+        var json = false, check = false, i = 0
         while i < args.count {
             let arg = args[i]
-            if arg == "-h" || arg == "--help" {
-                return .help(subcommand: "spec")
-            } else if arg == "--json" {
-                json = true
-                i += 1
-            } else if let (flag, inlineValue) = splitFlag(arg) {
-                switch flag {
-                case "--stacks-dir":
-                    stacksDir = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
-                case "--lockfile":
-                    lockfilePath = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
-                case "--out", "-o":
-                    outPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
-                default:
-                    throw CLIError.usage("Unknown option '\(flag)' for 'spec harvest'.")
-                }
-            } else {
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "spec") }
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--check" { check = true; i += 1; continue }
+            guard let (flag, inline) = splitFlag(arg) else {
                 throw CLIError.usage("Unexpected positional argument '\(arg)' for 'spec harvest'.")
             }
+            let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            switch flag {
+            case "--source":
+                guard ["local", "upstream", "both"].contains(raw) else { throw CLIError.usage("Invalid harvest source.") }
+                source = raw
+            case "--platform":
+                guard raw == "all" || FaberPlatform(rawValue: raw) != nil || raw == "harmonyos" else {
+                    throw CLIError.usage("Unknown harvest platform.")
+                }
+                platform = raw == "harmonyos" ? "harmony" : raw
+            case "--stacks-dir", "--lockfile", "--out", "-o", "--swiftinterface", "--gir", "--maven", "--mdn-bcd":
+                inputs[flag == "-o" ? "--out" : flag, default: []].append(URL(fileURLWithPath: raw).standardizedFileURL)
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'spec harvest'.")
+            }
         }
-        return .spec(.harvest(
-            stacksDirectory: stacksDir,
-            lockfilePath: lockfilePath,
-            outputReportPath: outPath,
-            json: json
-        ))
+        return .spec(.harvest(options: HarvestOptions(
+            stacksDirectory: inputs["--stacks-dir"]?.last, lockfileURL: inputs["--lockfile"]?.last,
+            swiftinterfaceURLs: inputs["--swiftinterface"] ?? [], girURLs: inputs["--gir"] ?? [],
+            mavenURLs: inputs["--maven"] ?? [], mdnBCDURLs: inputs["--mdn-bcd"] ?? [],
+            outputReportURL: inputs["--out"]?.last, check: check, platform: platform, source: source
+        ), json: json))
     }
 
     private static func parseTokens(_ args: [String]) throws -> CLICommand {
@@ -2947,6 +2962,7 @@ enum CLIParser {
             var diskGiB: Int?
             var resolveOnly = false
             var noFetch = false
+            var checkpointable = false
             var json = false
             var i = 0
             while i < rest.count {
@@ -2958,6 +2974,9 @@ enum CLIParser {
                     i += 1
                 } else if arg == "--resolve-only" || arg == "--dry-run" {
                     resolveOnly = true
+                    i += 1
+                } else if arg == "--checkpointable" {
+                    checkpointable = true
                     i += 1
                 } else if arg == "--no-fetch" {
                     noFetch = true
@@ -3002,6 +3021,9 @@ enum CLIParser {
             guard let resolvedPlatform = platform else {
                 throw CLIError.usage("Missing required <macos|linux|windows> argument for 'vm setup'.")
             }
+            guard !checkpointable || resolvedPlatform == .linux else {
+                throw CLIError.usage("--checkpointable selects the QEMU backend for new Linux guests.")
+            }
             return .vm(.setup(
                 platform: resolvedPlatform,
                 name: name,
@@ -3011,6 +3033,7 @@ enum CLIParser {
                 diskGiB: diskGiB,
                 resolveOnly: resolveOnly,
                 noFetch: noFetch,
+                checkpointable: checkpointable,
                 json: json
             ))
 
@@ -3452,7 +3475,10 @@ enum CLIParser {
               faber spec list [--json]
               faber spec inspect <platform> [--json]
               faber spec check-freshness [--min-macos-sdk <ver>] [--json]
-              faber spec harvest [--stacks-dir <dir>] [--lockfile <file>] [--out <file>] [--json]
+              faber spec status|lock [--project <dir>] [--json]
+              faber spec harvest [--source local|upstream|both] [--platform all|<p>] [--check] [--json]
+                  [--swiftinterface <file>] [--gir <file>] [--maven <file>] [--mdn-bcd <file>]
+                  [--stacks-dir <dir>] [--lockfile <file>] [--out <file>]
 
             Inspects the Faber Living Spec Registry (7 platforms), audits local Xcode/SDK
             freshness, or runs the read-only structured SDK Spec Harvester.
@@ -3517,7 +3543,7 @@ enum CLIParser {
             Usage:
               faber vm status [--json]
               faber vm list [--json]
-              faber vm setup <macos|linux|windows> [--name <vm>] [--image|--iso <oci-or-iso>] [--cpus <n>] [--memory-gib <n>] [--disk-gib <n>] [--resolve-only|--dry-run] [--no-fetch] [--json]
+              faber vm setup <macos|linux|windows> [--name <vm>] [--image|--iso <oci-or-iso>] [--cpus <n>] [--memory-gib <n>] [--disk-gib <n>] [--resolve-only|--dry-run] [--no-fetch] [--checkpointable] [--json]
               faber vm start <macos|linux|windows> [--name <vm>] [--json]
               faber vm stop <macos|linux|windows> [--name <vm>] [--json]
 
@@ -3638,7 +3664,7 @@ enum CLIParser {
               faber mcp                 Start stdio JSON-RPC 2.0 MCP server (12 orthogonal tools)
 
             Operate Runtime (v1) Commands:
-              faber doctor [--fix] [--json]
+              faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
               faber target list|up|down|set|snapshot|restore|suspend|resume [--id <target>] [--url <url>] [--json]
               faber app build|install|launch|kill|seed|route [--target <id>] [--manifest <faber.yaml>] [--json]
               faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--json]

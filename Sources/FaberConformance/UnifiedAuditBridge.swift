@@ -225,11 +225,14 @@ public struct UnifiedAuditOptions: Hashable, Sendable {
 /// Swift bridge wrapping `conformance/audit.py --json` with 1:1 schema parity.
 public struct UnifiedAuditBridge: Sendable {
     private let runner: ConformanceProcessRunner
+    private let objects: URL
 
     public init(
         conformanceDirectory: URL? = nil,
-        pythonExecutable: String = "python3"
+        pythonExecutable: String = "python3",
+        objects: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".faber/radar/objects")
     ) {
+        self.objects = objects
         self.runner = ConformanceProcessRunner(
             conformanceDirectory: conformanceDirectory,
             pythonExecutable: pythonExecutable
@@ -241,6 +244,24 @@ public struct UnifiedAuditBridge: Sendable {
             "--platform", options.platform.rawValue,
             "--json",
         ]
+        var policyURL: URL?
+        defer { if let policyURL { try? FileManager.default.removeItem(at: policyURL) } }
+        do {
+            if let policy = try ProjectAuditPolicy.resolve(target: options.targetPath, platform: options.platform, objects: objects) {
+                let url = FileManager.default.temporaryDirectory.appending(path: "faber-rules-\(UUID().uuidString).json")
+                try JSONEncoder().encode(policy).write(to: url, options: .withoutOverwriting)
+                policyURL = url
+                args += ["--project-rules", url.path]
+            }
+        } catch {
+            return UnifiedAuditReceipt(
+                verdict: .infraError, exitCode: 3, platform: options.platform.rawValue, strict: options.strict,
+                modes: .init(staticEnabled: options.staticAudit, liveEnabled: options.liveAudit, rubricEnabled: options.rubricAudit),
+                summary: .init(totalFindings: 0, measuredCount: 0, inferredCount: 0, advisoryCount: 0,
+                               suppressedCount: 0, filesScanned: 0, elementsInspected: 0),
+                reason: error.localizedDescription
+            )
+        }
         if options.staticAudit { args.append("--static") }
         if options.liveAudit { args.append("--live") }
         if options.rubricAudit { args.append("--rubric") }

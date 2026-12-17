@@ -134,12 +134,17 @@ enum ControlRouter {
             return (raw, 1)
         }
         if let err = object["error"] as? [String: Any] {
+            if var failure = err["data"] as? [String: Any], let code = failure["exitCode"] as? Int32 {
+                failure["error"] = failure["error"] ?? err["message"]
+                failure["ok"] = false
+                return (try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]), code)
+            }
             if let failure = err["data"] {
                 let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
                 return (encoded, 1)
             }
             let encoded = try JSONSerialization.data(withJSONObject: err, options: [.sortedKeys])
-            return (encoded, 1)
+            return (encoded, (err["code"] as? Int) == -32602 ? 2 : 1)
         }
         guard let result = object["result"] else {
             return (raw, 1)
@@ -148,7 +153,7 @@ enum ControlRouter {
         var exitCode: Int32 = 0
         if let dict = result as? [String: Any] {
             if let explicit = dict["exitCode"] as? Int {
-                exitCode = explicit == 0 ? 0 : (explicit == 3 ? 3 : 1)
+                exitCode = (0...5).contains(explicit) ? Int32(explicit) : 1
             } else if let ok = dict["ok"] as? Bool, !ok {
                 exitCode = 1
             } else if let effect = dict["effect"] as? String, effect == "failed" {

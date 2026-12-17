@@ -195,15 +195,20 @@ enum MCPServer {
 
     static func toolDefinitions() -> [[String: Any]] {
         [
-            tool("faber_status", "Report daemon health, transport, and guidelines readiness.", [:]),
-            tool("faber_doctor", "Run faber doctor, optionally creating the local artifact directory.", [
+            tool("faber_status", "Report daemon health or local transport and active targets.", [:]),
+            tool("faber_doctor", "Verify isolated runtime capabilities and report failures by operation.", [
+                "platform": stringProp("all or one platform."),
+                "deep": boolProp("Bypass cached proof."),
                 "fix": boolProp("Create the local artifact directory."),
             ]),
-            tool("faber_target", "List, start, stop, configure, or snapshot a web target.", [
+            tool("faber_target", "Manage a target, including snapshot, restore, suspend and resume.", [
                 "op": stringProp("list, up, down, set, snapshot, restore, suspend, or resume."),
                 "id": stringProp("Target id."),
                 "url": stringProp("Page URL for up."),
-                "platform": stringProp("Platform. Wave 1 admits web."),
+                "platform": stringProp("Target platform."),
+                "device": stringProp("Managed VM name for up."),
+                "background": boolProp("Allow pressure eviction while idle."),
+                "priority": intProp("Lower numbers are evicted first."),
                 "width": intProp("Viewport width."),
                 "height": intProp("Viewport height."),
                 "theme": stringProp("light or dark."),
@@ -306,18 +311,25 @@ enum MCPServer {
     }
 
     private static func callTool(name: String, arguments: [String: Any]) -> [String: Any] {
-        if ControlRouter.mode() == "daemon", name == "faber_status" || name == "faber_doctor" {
+        if ControlRouter.mode() == "daemon", name == "faber_status" {
             return forwardHealthTool()
         }
         var cliArgs: [String] = []
         switch name {
-        case "faber_status", "faber_doctor":
+        case "faber_status":
+            cliArgs = ["target", "list", "--json"]
+        case "faber_doctor":
             cliArgs = ["doctor", "--json"]
+            append(&cliArgs, "--platform", arguments["platform"])
+            if (arguments["deep"] as? Bool) == true { cliArgs.append("--deep") }
             if (arguments["fix"] as? Bool) == true { cliArgs.append("--fix") }
         case "faber_target":
             guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing target op.") }
             cliArgs = ["target", op, "--json"]
+            if let background = arguments["background"] as? Bool { cliArgs.append(background ? "--background" : "--foreground") }
+            if let priority = intArg(arguments["priority"]) { cliArgs.append(contentsOf: ["--priority", String(priority)]) }
             append(&cliArgs, "--id", arguments["id"] ?? arguments["target"])
+            append(&cliArgs, "--device", arguments["device"])
             append(&cliArgs, "--url", arguments["url"])
             append(&cliArgs, "--platform", arguments["platform"])
             append(&cliArgs, "--theme", arguments["theme"])

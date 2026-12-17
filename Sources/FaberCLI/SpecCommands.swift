@@ -42,12 +42,9 @@ enum SpecSubcommand: Equatable, Sendable {
     case list(json: Bool)
     case inspect(platform: PlatformID, json: Bool)
     case checkFreshness(minMacOSSDK: Double, json: Bool)
-    case harvest(
-        stacksDirectory: String?,
-        lockfilePath: String?,
-        outputReportPath: String?,
-        json: Bool
-    )
+    case harvest(options: HarvestOptions, json: Bool)
+    case status(project: String?, json: Bool)
+    case lock(project: String, json: Bool)
 }
 
 // MARK: - Spec Command Handlers
@@ -61,13 +58,12 @@ enum SpecCommands {
             return try runInspect(platform: platform, json: json)
         case .checkFreshness(let minMacOSSDK, let json):
             return try runCheckFreshness(minMacOSSDK: minMacOSSDK, json: json)
-        case .harvest(let stacksDir, let lockfilePath, let outputReportPath, let json):
-            return try runHarvest(
-                stacksDirectory: stacksDir,
-                lockfilePath: lockfilePath,
-                outputReportPath: outputReportPath,
-                json: json
-            )
+        case .harvest(let options, let json):
+            return try runHarvest(options: options, json: json)
+        case .status(let project, let json):
+            return try EraCommands.status(project: project, json: json)
+        case .lock(let project, let json):
+            return try EraCommands.lock(project: project, json: json)
         }
     }
 
@@ -180,38 +176,34 @@ enum SpecCommands {
 
     // MARK: - spec harvest
 
-    private static func runHarvest(
-        stacksDirectory: String?,
-        lockfilePath: String?,
-        outputReportPath: String?,
-        json: Bool
-    ) throws -> CLIOutput {
-        let options = HarvestOptions(
-            stacksDirectory: stacksDirectory.map { URL(fileURLWithPath: $0).standardizedFileURL },
-            lockfileURL: lockfilePath.map { URL(fileURLWithPath: $0).standardizedFileURL },
-            outputReportURL: outputReportPath.map { URL(fileURLWithPath: $0).standardizedFileURL }
-        )
-
+    private static func runHarvest(options: HarvestOptions, json: Bool) throws -> CLIOutput {
         let bridge = SpecHarvesterBridge()
         let report = try bridge.run(options: options)
 
         if json {
-            return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+            return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.exitCode)
         }
 
         var lines: [String] = [
-            "Spec Harvest (\(report.mode)) — \(report.generatedAt)",
+            "Spec Harvest [\(report.status.rawValue)] (\(report.mode)) — \(report.generatedAt)",
             "  Stacks Dir:        \(report.stacksDir)",
             "  Mutated Lockfiles: \(report.mutatedLockfiles.count)",
             "  Pins Checked:      \(report.pinsChecked.count)",
             "  Proposals:         \(report.proposalCount)",
         ]
+        lines.append("  Coverage:          " + report.coverage.joined(separator: ", "))
+        for finding in report.findings {
+            lines.append("  " + finding)
+        }
+        if !report.remediation.isEmpty {
+            lines.append("  " + report.remediation)
+        }
         for proposal in report.proposals {
             lines.append(
                 "  [\(proposal.platform)] \(proposal.kind) \(proposal.field): "
                     + "\(proposal.current.displayString) -> \(proposal.proposed.displayString) (\(proposal.source))"
             )
         }
-        return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+        return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: report.exitCode)
     }
 }

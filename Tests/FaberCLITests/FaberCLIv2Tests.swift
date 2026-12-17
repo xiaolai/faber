@@ -21,7 +21,11 @@ struct FaberCLIv2Tests {
 
     private func cliExecutableURL() throws -> URL {
         let fm = FileManager.default
-        var candidates: [URL] = []
+        // Swift Testing may load this suite without registering its bundle
+        // in allBundles. Resolve the sibling executable in the same build.
+        final class BundleMarker: NSObject {}
+        let directory = Bundle(for: BundleMarker.self).bundleURL.deletingLastPathComponent()
+        var candidates: [URL] = [directory.appendingPathComponent("faber")]
 
         for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
             let dir = bundle.bundleURL.deletingLastPathComponent()
@@ -169,9 +173,11 @@ struct FaberCLIv2Tests {
             "--stacks-dir", Self.packageRootURL.appendingPathComponent("stacks").path,
             "--json",
         ])
-        #expect(harvestRes.exitCode == 0, "stderr: \(harvestRes.stderr)")
+        #expect(harvestRes.exitCode == 3, "stderr: \(harvestRes.stderr)")
         let harvestJSON = try parseJSONObject(harvestRes.stdout)
         #expect(harvestJSON["mode"] as? String == "PROPOSED_DIFF_ONLY")
+        #expect(harvestJSON["status"] as? String == "UNKNOWN")
+        #expect(!(harvestJSON["findings"] as? [String] ?? []).isEmpty)
         #expect((harvestJSON["mutatedLockfiles"] as? [String] ?? ["nonempty"]).isEmpty)
         #expect(!(harvestJSON["pinsChecked"] as? [String: String] ?? [:]).isEmpty)
 
@@ -180,9 +186,56 @@ struct FaberCLIv2Tests {
             "--stacks-dir", Self.packageRootURL.appendingPathComponent("stacks").path,
             "--json",
         ])
-        #expect(topHarvestRes.exitCode == 0, "stderr: \(topHarvestRes.stderr)")
+        #expect(topHarvestRes.exitCode == 3, "stderr: \(topHarvestRes.stderr)")
         let topHarvestJSON = try parseJSONObject(topHarvestRes.stdout)
         #expect(topHarvestJSON["mode"] as? String == "PROPOSED_DIFF_ONLY")
+        #expect(topHarvestJSON["status"] as? String == "UNKNOWN")
+    }
+
+    @Test("spec harvest preserves all local SDK facts and propagates clean, drift and unknown checks")
+    func specHarvestLocalEvidence() throws {
+        let directory = try makeTempDirectory(prefix: "faber-cli-harvest")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        func write(_ name: String, _ content: String) throws -> String {
+            let url = directory.appendingPathComponent(name)
+            try content.write(to: url, atomically: true, encoding: .utf8)
+            return url.path
+        }
+        let swift = try write("SwiftUI.swiftinterface", "@available(macOS 99.0, *)\npublic struct Glass {}")
+        let gir = try write("Gtk.gir", #"<repository><namespace name="Gtk" version="4.0"/></repository>"#)
+        let mdn = try write("bcd.json", #"{"css":{"__compat":{"status":{"deprecated":false}}}}"#)
+        let xml = """
+        <metadata><groupId>androidx.compose.material3</groupId><artifactId>material3</artifactId>
+        <versioning><release>1.4.0</release></versioning></metadata>
+        """
+        let maven = try write("maven-metadata.xml", xml)
+        let other = try write("other.xml", xml.replacingOccurrences(of: "1.4.0", with: "1.5.0"))
+        let out = directory.appendingPathComponent("ignored.json")
+        let args = ["spec", "harvest", "--source", "local", "--check", "--json",
+                    "--swiftinterface", swift, "--gir", gir, "--mdn-bcd", mdn, "--maven", maven,
+                    "--out", out.path]
+        let clean = try runCLI(args)
+        #expect(clean.exitCode == 0, "stderr: \(clean.stderr)")
+        let payload = try parseJSONObject(clean.stdout)
+        #expect(payload["status"] as? String == "CLEAN")
+        #expect(payload["coverage"] as? [String] == ["android", "linux", "macos", "web"])
+        #expect((payload["sourceDigests"] as? [String: String])?.count == 4)
+        let facts = try #require(payload["harvested"] as? [String: [[String: Any]]])
+        #expect(facts["maven"]?.first?["pinKey"] as? String == "material3")
+        #expect(facts["gir"]?.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+
+        let drift = try runCLI(args + ["--maven", other])
+        #expect(drift.exitCode == 2, "stderr: \(drift.stderr)")
+        let proposal = try parseJSONObject(drift.stdout)
+        #expect(proposal["status"] as? String == "DRIFT")
+        #expect(proposal["proposalCount"] as? Int == 1)
+        let missing = try runCLI(args + ["--platform", "all"])
+        #expect(missing.exitCode == 3, "stderr: \(missing.stderr)")
+        let failure = try parseJSONObject(missing.stdout)
+        #expect(failure["status"] as? String == "UNKNOWN")
+        #expect(!FileManager.default.fileExists(atPath: out.path))
     }
 
     // MARK: - faber tokens

@@ -15,6 +15,7 @@ enum VMSubcommand: Equatable, Sendable {
         diskGiB: Int?,
         resolveOnly: Bool,
         noFetch: Bool,
+        checkpointable: Bool = false,
         json: Bool
     )
     case start(platform: LivePlatform, name: String?, json: Bool)
@@ -24,9 +25,7 @@ enum VMSubcommand: Equatable, Sendable {
 // MARK: - VM Command Handlers
 
 enum VMCommands {
-    static func run(_ subcommand: VMSubcommand) throws -> CLIOutput {
-        let vmManager = LocalVMManager()
-
+    static func run(_ subcommand: VMSubcommand, vmManager: LocalVMManager = LocalVMManager()) throws -> CLIOutput {
         switch subcommand {
         case .status(let json):
             let report = vmManager.status()
@@ -58,16 +57,19 @@ enum VMCommands {
             }
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
-        case .setup(let platform, let name, let image, let cpus, let memoryGiB, let diskGiB, let resolveOnly, let noFetch, let json):
+        case .setup(let platform, let name, let image, let cpus, let memoryGiB, let diskGiB, let resolveOnly, let noFetch, let checkpointable, let json):
+            let guestName = name ?? (checkpointable ? LocalVMManager.checkpointableLinuxName : nil)
+            if !resolveOnly { try vmManager.accountForRunningGuests(excluding: platform, name: guestName) }
             let receipt = try vmManager.setup(
                 platform: platform,
-                name: name,
+                name: guestName,
                 image: image,
                 cpus: cpus ?? 4,
                 memoryGiB: memoryGiB ?? (platform == .linux ? 4 : 8),
                 diskGiB: diskGiB ?? 64,
                 resolveOnly: resolveOnly,
-                fetchISO: platform == .windows && image == nil && !noFetch && !resolveOnly
+                fetchISO: platform == .windows && image == nil && !noFetch && !resolveOnly,
+                checkpointable: checkpointable
             )
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
@@ -86,6 +88,7 @@ enum VMCommands {
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .start(let platform, let name, let json):
+            try vmManager.accountForRunningGuests(excluding: platform, name: name)
             let receipt = try vmManager.start(platform: platform, name: name)
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)

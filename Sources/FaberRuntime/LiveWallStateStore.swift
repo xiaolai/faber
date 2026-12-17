@@ -363,6 +363,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     public var lastBannerError: LiveBannerError?
     public var errorHistory: [LiveErrorHistoryEntry]?
     public var pinnedIssues: [LivePinnedIssue]?
+    public var runtimeCapabilities: [String: RuntimeCapability]?
 
     public init(
         schemaVersion: String = LiveWallState.currentSchemaVersion,

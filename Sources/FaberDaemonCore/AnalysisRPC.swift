@@ -128,6 +128,7 @@ extension DaemonRouter {
     private struct Evidence {
         let observation: InspectObservation
         let treeURL, cleanURL: URL
+        let projectRoot: URL?
     }
 
     /// Use the immutable image belonging to this tree. The driver's original
@@ -152,7 +153,8 @@ extension DaemonRouter {
               [Int(size.width), Int(size.height)] == observed.frame.clean.px else {
             throw JSONRPCError.offline("Missing, corrupt or mismatched observation artifacts.")
         }
-        return try Evidence(observation: observed, treeURL: artifacts.url(for: tree), cleanURL: artifacts.url(for: clean))
+        return try Evidence(observation: observed, treeURL: artifacts.url(for: tree), cleanURL: artifacts.url(for: clean),
+                            projectRoot: session.manifestPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent() })
     }
 
     private func audit(_ request: AuditOptions) throws -> JSONValue {
@@ -162,13 +164,14 @@ extension DaemonRouter {
         guard useStatic || useLive || useRubric else { throw JSONRPCError.invalid("Missing audit input.") }
         let capture = useLive ? try evidence(request) : nil
         let platform = capture?.observation.platform ?? request.platform ?? .web
+        if useLive { try requireCapability(.audit, for: platform) }
         if let capture, !capture.observation.isGradable {
             return try JSONValue(encoding: FaberProtocol.AuditReceipt(
                 platform: platform, findings: [], skipReason: "UNSETTLED_FRAME"
             ))
         }
         let options = try UnifiedAuditOptions(
-            targetPath: useStatic ? file(request.targetPath) : nil,
+            targetPath: useStatic ? file(request.targetPath) : capture?.projectRoot,
             inspectJSONURL: capture?.treeURL, imageURL: capture?.cleanURL, platform: platform.specPlatformID,
             staticAudit: useStatic, liveAudit: useLive, rubricAudit: useRubric,
             strict: request.strict ?? false, includeInferred: request.includeInferred ?? false,
