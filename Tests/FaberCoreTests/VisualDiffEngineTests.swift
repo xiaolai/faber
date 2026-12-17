@@ -44,6 +44,47 @@ struct VisualDiffEngineTests {
         return dir
     }
 
+    @Test("Overlapping masks cannot yield a passing diff without measurable pixels")
+    func fullyMaskedImage() throws {
+        let dir = try makeTempDir("masked")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let image = dir.appendingPathComponent("sample.png")
+        let heatmap = dir.appendingPathComponent("heat.png")
+        try makeSolidPNG(width: 20, height: 10, background: (1, 0, 0)).write(to: image)
+        let masks = [IgnoreRegion(x: 0, y: 0, width: 14, height: 10),
+                     IgnoreRegion(x: 12, y: 0, width: 8, height: 10)]
+        #expect(throws: VisualDiffError.fullyMaskedImage) {
+            try VisualDiffEngine.diffImages(beforeURL: image, afterURL: image, heatmapOutputURL: heatmap,
+                                            threshold: 1, ssimThreshold: 0, ignoreRegions: masks)
+        }
+        #expect(!FileManager.default.fileExists(atPath: heatmap.path))
+        let rgba = [UInt8](repeating: 255, count: 20 * 10 * 4)
+        #expect(VisualDiffEngine.computeSSIM(beforeRGBA: rgba, afterRGBA: rgba, width: 20, height: 10,
+                                             ignoreRegions: masks) == 0)
+    }
+
+    @Test("Coverage uses the union of masks and admits exactly ten percent")
+    func minimumCoverage() throws {
+        let dir = try makeTempDir("coverage")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let image = dir.appendingPathComponent("sample.png")
+        try makeSolidPNG(width: 20, height: 10, background: (0, 0, 0)).write(to: image)
+        let mask = IgnoreRegion(x: 0, y: 0, width: 18, height: 10)
+        let receipt = try VisualDiffEngine.diffImages(beforeURL: image, afterURL: image, ignoreRegions: [mask, mask])
+        #expect(receipt.passed)
+        let sparse = [mask, IgnoreRegion(x: 18, y: 0, width: 1, height: 1)]
+        #expect(throws: VisualDiffError.insufficientCoverage) {
+            try VisualDiffEngine.diffAuditRuns(runAURL: image, runBURL: image, ignoreRegions: sparse)
+        }
+        let explicit = try VisualDiffEngine.diffImages(beforeURL: image, afterURL: image,
+                                                       ignoreRegions: sparse, allowSparseCoverage: true)
+        #expect(explicit.passed)
+        #expect(throws: VisualDiffError.fullyMaskedImage) {
+            try VisualDiffEngine.diffImages(beforeURL: image, afterURL: image,
+                ignoreRegions: [.init(x: 0, y: 0, width: 20, height: 10)], allowSparseCoverage: true)
+        }
+    }
+
     @Test("Identical PNGs produce 0.0 pixelDiffRatio, 0 dhashDistance, and passed=true")
     func identicalPNGsZeroDiff() throws {
         let dir = try makeTempDir("identical")

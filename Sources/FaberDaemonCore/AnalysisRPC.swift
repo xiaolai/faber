@@ -1,0 +1,211 @@
+#if !FABER_APP_STORE
+import FaberConformance
+import FaberCore
+import FaberProtocol
+import Foundation
+
+extension DaemonRouter {
+    func analysis(_ method: String, value: JSONValue) throws -> JSONValue {
+        do {
+            switch method {
+            case "diff.run", "baseline.op":
+                return try visual(method, value.decode(VisualOptions.self))
+            case "hig.query":
+                return try guidelines(value.decode(GuidelineQuery.self))
+            case "audit.run":
+                return try audit(value.decode(AuditOptions.self))
+            default:
+                throw JSONRPCError(code: -32601, message: "Method not found")
+            }
+        } catch let error as VisualBaselineError {
+            throw JSONRPCError.invalid(error.localizedDescription)
+        } catch is GuidelinesRegistryError {
+            throw JSONRPCError.offline("Could not load the Faber guidelines.")
+        } catch is ConformanceBridgeError {
+            // Avoid exposing subprocess output, which can include raw page data.
+            throw JSONRPCError.offline("Could not run the Faber conformance audit.")
+        }
+    }
+
+    private func file(_ path: String?) throws -> URL {
+        guard let path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !path.utf8.contains(0) else { throw JSONRPCError.invalid("Expected a local file path.") }
+        return URL(fileURLWithPath: path)
+    }
+
+    private struct VisualOptions: Decodable {
+        let beforePath, afterPath, sheetOut, heatmapOut: String?
+        let threshold, minSsim: Double?
+        let ignoreRegions: [IgnoreRegion]?
+        let op, baselinesDir, imagePath, candidatePath: String?
+        let name, platform, theme, posture, osVersion: String?
+        let scale: Double?
+    }
+
+    private func visual(_ method: String, _ options: VisualOptions) throws -> JSONValue {
+        let masks = options.ignoreRegions ?? []
+        guard masks.allSatisfy({ $0.x >= 0 && $0.y >= 0 && $0.width > 0 && $0.height > 0 }) else {
+            throw JSONRPCError.invalid("Invalid ignore region.")
+        }
+        let threshold = options.threshold ?? VisualDiffEngine.defaultThreshold
+        let sheet = try options.sheetOut.map(file)
+        let heatmap = try options.heatmapOut.map(file)
+        if method == "diff.run" {
+            return try JSONValue(encoding: VisualDiffEngine.diffImages(
+                beforeURL: file(options.beforePath), afterURL: file(options.afterPath),
+                outputContactSheetURL: sheet, heatmapOutputURL: heatmap,
+                threshold: threshold, ssimThreshold: options.minSsim, ignoreRegions: masks
+            ))
+        }
+
+        let root = try options.baselinesDir.map(file) ?? paths.rootURL.appendingPathComponent("baselines")
+        let store = VisualBaselineStore(rootURL: root)
+        if options.op == "list" { return try JSONValue(encoding: store.list(platform: options.platform)) }
+        guard let platform = options.platform, let name = options.name else {
+            throw JSONRPCError.invalid("A baseline requires platform and name.")
+        }
+        let theme = options.theme ?? "light"
+        let posture = options.posture ?? "default"
+        switch options.op {
+        case "save":
+            let scale = options.scale ?? 1
+            guard scale.isFinite, scale > 0 else { throw JSONRPCError.invalid("Invalid scale.") }
+            return try JSONValue(encoding: store.save(
+                imageURL: file(options.imagePath), platform: platform, name: name, theme: theme,
+                posture: posture, scale: scale, osVersion: options.osVersion, ignoreRegions: masks
+            ))
+        case "check":
+            return try JSONValue(encoding: store.check(
+                imageURL: file(options.candidatePath ?? options.imagePath), platform: platform, name: name,
+                theme: theme, posture: posture, threshold: threshold,
+                minSSIM: options.minSsim ?? VisualDiffEngine.defaultSSIMThreshold,
+                heatmapOutputURL: heatmap, contactSheetOutputURL: sheet, extraIgnoreRegions: masks
+            ))
+        default: throw JSONRPCError.invalid("Unknown baseline operation.")
+        }
+    }
+
+    private struct GuidelineQuery: Decodable {
+        let op: String
+        let platform: FaberPlatform?
+        let id, pattern, query: String?
+    }
+
+    private func guidelines(_ request: GuidelineQuery) throws -> JSONValue {
+        let registry = GuidelinesRegistry()
+        let platform = request.platform?.specPlatformID
+        switch request.op {
+        case "list":
+            return .object(["rules": try JSONValue(encoding: registry.loadRules(platform: platform))])
+        case "search":
+            guard let query = request.query else { throw JSONRPCError.invalid("Missing query.") }
+            return .object(["rules": try JSONValue(encoding: registry.searchRules(query: query, platform: platform))])
+        case "rule":
+            guard let id = request.id, let rule = try registry.rule(idOrAlias: id, platform: platform) else {
+                throw JSONRPCError.invalid("Unknown guideline.")
+            }
+            return try JSONValue(encoding: rule)
+        case "crosswalk":
+            guard let id = request.pattern else {
+                return .object(["patterns": try JSONValue(encoding: registry.loadCrosswalk())])
+            }
+            guard let row = try registry.crosswalk(patternID: id) else {
+                throw JSONRPCError.invalid("Unknown crosswalk pattern.")
+            }
+            return try JSONValue(encoding: row)
+        default: throw JSONRPCError.invalid("Unknown guidelines operation.")
+        }
+    }
+
+    private struct AuditOptions: Decodable {
+        let targetPath, session, snapshot, baseline: String?
+        let platform: FaberPlatform?
+        let `static`, live, rubric, strict, includeInferred, changedOnly: Bool?
+    }
+
+    private struct Evidence {
+        let observation: InspectObservation
+        let treeURL, cleanURL: URL
+    }
+
+    /// Use the immutable image belonging to this tree. The driver's original
+    /// capture path may already contain a later frame, or have been removed.
+    private func evidence(_ request: AuditOptions) throws -> Evidence {
+        guard let id = request.session else { throw JSONRPCError.invalid("Live audit requires a session.") }
+        guard let session = try ledger.sessions().first(where: { $0.session == id }),
+              let ref = try request.snapshot ?? ledger.latestSnapshot(session: id),
+              let hashes = try ledger.snapshotHashes(session: id, snapshot: ref),
+              let tree = hashes.tree, let clean = hashes.clean else {
+            throw JSONRPCError.offline("No matching observation in the current session epoch.")
+        }
+        guard request.platform == nil || session.platform == request.platform else {
+            throw JSONRPCError.invalid("Audit platform differs from the session.")
+        }
+        guard let bytes = try? artifacts.read(tree),
+              let observed = try? JSONDecoder().decode(InspectObservation.self, from: bytes),
+              observed.session == id, observed.epoch == session.epoch, observed.snapshot == ref,
+              observed.platform == session.platform,
+              let frame = try? artifacts.read(clean),
+              let size = LayerNormalizer.rasterDimensions(from: frame),
+              [Int(size.width), Int(size.height)] == observed.frame.clean.px else {
+            throw JSONRPCError.offline("Missing, corrupt or mismatched observation artifacts.")
+        }
+        return try Evidence(observation: observed, treeURL: artifacts.url(for: tree), cleanURL: artifacts.url(for: clean))
+    }
+
+    private func audit(_ request: AuditOptions) throws -> JSONValue {
+        let useStatic = request.static ?? (request.targetPath != nil)
+        let useLive = request.live ?? (request.session != nil || request.snapshot != nil)
+        let useRubric = request.rubric ?? false
+        guard useStatic || useLive || useRubric else { throw JSONRPCError.invalid("Missing audit input.") }
+        let capture = useLive ? try evidence(request) : nil
+        let platform = capture?.observation.platform ?? request.platform ?? .web
+        if let capture, !capture.observation.isGradable {
+            return try JSONValue(encoding: FaberProtocol.AuditReceipt(
+                platform: platform, findings: [], skipReason: "UNSETTLED_FRAME"
+            ))
+        }
+        let options = try UnifiedAuditOptions(
+            targetPath: useStatic ? file(request.targetPath) : nil,
+            inspectJSONURL: capture?.treeURL, imageURL: capture?.cleanURL, platform: platform.specPlatformID,
+            staticAudit: useStatic, liveAudit: useLive, rubricAudit: useRubric,
+            strict: request.strict ?? false, includeInferred: request.includeInferred ?? false,
+            changedOnly: request.changedOnly ?? false, baselineURL: request.baseline.map(file)
+        )
+        let report = try UnifiedAuditBridge().run(options: options)
+        // Only attach references that the matching observation actually owns.
+        var bounds = [String: AgentRect]()
+        for node in capture?.observation.nodes ?? [] {
+            if let ref = node.ref { bounds[ref] = node.bounds }
+        }
+        var findings = try report.findings.map { item in
+            guard let tier = AuditFinding.Tier(rawValue: item.tier),
+                  let confidence = AuditFinding.Confidence(rawValue: item.confidence),
+                  let severity = AuditFinding.Severity(rawValue: item.severity) else {
+                throw JSONRPCError.offline("Invalid finding in conformance response.")
+            }
+            let rect = bounds[item.elementId]
+            return try AuditFinding(
+                ruleId: item.ruleId, tier: tier,
+                severity: report.strict && confidence == .measured ? .error : severity,
+                confidence: confidence, message: item.message, ref: rect == nil ? nil : item.elementId,
+                bounds: rect, officialCitation: item.officialCitation, nativeFix: item.nativeFix
+            )
+        }
+        for muted in report.suppressed {
+            findings.append(try AuditFinding(
+                ruleId: muted.ruleId, tier: muted.source == "live" ? .runtime : .static,
+                severity: .info, confidence: .advisory, message: muted.reason, mutedReason: muted.reason
+            ))
+        }
+        let receipt = try FaberProtocol.AuditReceipt(
+            platform: platform, findings: findings,
+            skipReason: report.exitCode == 3 ? (report.reason ?? "INFRA_ERROR") : nil
+        )
+        guard receipt.exitCode == report.exitCode else {
+            throw JSONRPCError.offline("Inconsistent audit verdict.")
+        }
+        return try JSONValue(encoding: receipt)
+    }
+}
+#endif

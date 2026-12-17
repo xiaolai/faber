@@ -163,8 +163,10 @@ public struct LiveFlowAssertionResult: Codable, Equatable, Hashable, Sendable {
     public let expression: String
     public let passed: Bool
     public let detail: String
+    public let effect: String?
 
-    public init(expression: String, passed: Bool, detail: String) {
+    public init(expression: String, passed: Bool, detail: String, effect: String? = nil) {
+        self.effect = effect
         self.expression = expression
         self.passed = passed
         self.detail = detail
@@ -182,6 +184,8 @@ public struct LiveFlowStepReceipt: Codable, Equatable, Hashable, Sendable {
     public let screenshotPath: String?
     public let commands: [String]
     public let assertionResults: [LiveFlowAssertionResult]?
+    public let observedRoute: String?
+    public let effect: String?
     public let visualGrade: GraderReceipt?
 
     public init(
@@ -195,6 +199,7 @@ public struct LiveFlowStepReceipt: Codable, Equatable, Hashable, Sendable {
         screenshotPath: String?,
         commands: [String],
         assertionResults: [LiveFlowAssertionResult]? = nil,
+        observedRoute: String? = nil,
         visualGrade: GraderReceipt? = nil
     ) {
         self.stepIndex = stepIndex
@@ -207,6 +212,8 @@ public struct LiveFlowStepReceipt: Codable, Equatable, Hashable, Sendable {
         self.screenshotPath = screenshotPath
         self.commands = commands
         self.assertionResults = assertionResults
+        self.observedRoute = observedRoute
+        self.effect = assertionResults?.compactMap(\.effect).first
         self.visualGrade = visualGrade
     }
 }
@@ -411,7 +418,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             capabilities = results.orderedValues(for: orderedPlatforms)
         }
 
-        let sessions = loadSessions()
+        let sessions = try loadSessions()
         let liveErrors = (try? liveWallStateStore.errorsReport()) ?? LiveWallErrorsReport.empty(stateFilePath: liveWallStateStore.fileURL.path)
         return LiveStatusReport(
             host: normalizedHost ?? "local",
@@ -496,12 +503,15 @@ public final class LiveSessionManager: @unchecked Sendable {
         device: String? = nil,
         host: String? = nil,
         port: Int? = nil,
-        proxyJump: String? = nil
+        proxyJump: String? = nil,
+        sessionId: String? = nil
     ) throws -> LiveActionReceipt {
         let cleanAppPath = try RuntimeInputSanitizer.validateArtifactPath(appPath)
         let explicitHost = try normalizedExplicitHost(host)
-        let effectiveHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: explicitHost)
-        let currentActive = activeSession(for: platform)
+        let currentActive = try selectedSession(
+            in: loadSessions(), platform: platform, sessionId: sessionId, host: host, device: device
+        )
+        let effectiveHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: explicitHost ?? currentActive?.host)
         let resolvedDevice = try device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
             ?? currentActive?.device
             ?? runnerRegistry.profile(for: platform).device
@@ -824,6 +834,7 @@ public final class LiveSessionManager: @unchecked Sendable {
     public func start(
         platform: LivePlatform,
         options: LiveStartOptions = LiveStartOptions(),
+        targetId: String? = nil,
         source: String = "cli"
     ) throws -> LiveSession {
         let adapter = try adapter(for: platform)
@@ -847,9 +858,30 @@ public final class LiveSessionManager: @unchecked Sendable {
             allowHostWindow: options.allowHostWindow
         )
         do {
-            let session = try adapter.start(options: effectiveOptions)
+            // Detect a damaged registry before asking an adapter to launch a guest.
+            // Re-read under the exclusive lock when inserting, since peers may start meanwhile.
+            _ = try loadSessions()
+            let started = try adapter.start(options: effectiveOptions)
+            guard started.platform == platform, normalizedOptional(started.sessionId) != nil else {
+                throw LiveRuntimeError.invalidInput("Adapter returned an invalid session identity.")
+            }
+            var metadata = started.metadata
+            if platform == .windows, resolvedHost == nil, started.host != "local" {
+                // The Windows adapter uses its forwarded SSH endpoint as the default device label.
+                metadata["vmName"] = resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)
+            }
+            metadata["targetId"] = normalizedOptional(targetId) ?? metadata["targetId"]
+                ?? [platform.rawValue, started.posture?.rawValue].compactMap { $0 }.joined(separator: "-")
+            let session = LiveSession(
+                sessionId: started.sessionId, platform: platform, device: started.device,
+                posture: started.posture, host: started.host, status: started.status,
+                startedAt: started.startedAt, metadata: metadata
+            )
             try mutateSessions { current in
-                current.filter { $0.platform != platform } + [session]
+                guard !current.contains(where: { $0.sessionId == session.sessionId }) else {
+                    throw LiveRuntimeError.invalidInput("Adapter returned an already active session id.")
+                }
+                return current + [session]
             }
             if source != "studio" {
                 _ = try? liveWallStateStore.update { state in
@@ -889,23 +921,34 @@ public final class LiveSessionManager: @unchecked Sendable {
         platform: LivePlatform,
         sessionId: String? = nil,
         host: String? = nil,
+        adapterOwnsSession: Bool = false,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         let adapter = try adapter(for: platform)
-        let existing = loadSessions().first { sess in
-            if let sessionId { return sess.sessionId == sessionId }
-            return sess.platform == platform
+        let sessions = try loadSessions()
+        guard let existing = try selectedSession(in: sessions, platform: platform, sessionId: sessionId, host: host) else {
+            throw LiveRuntimeError.sessionNotFound(platform: platform)
         }
-        let resolvedSessionId = sessionId ?? existing?.sessionId ?? "\(platform.rawValue)-active"
-        let explicitHost = normalizedOptional(host)
-        let existingHost = normalizedOptional(existing?.host)
-        let fallbackHost = explicitHost ?? (existingHost == "local" ? nil : existingHost)
-        let resolvedHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: fallbackHost)
+        let resolvedSessionId = existing.sessionId
+        let resolvedHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: existing.host)
         do {
-            let receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
-            try? mutateSessions { current in
-                current.filter { $0.sessionId != resolvedSessionId }
+            guard !adapterOwnsSession || sessionId != nil else {
+                throw LiveRuntimeError.invalidInput("An isolated adapter requires an explicit session id.")
             }
+            let receipt: LiveActionReceipt
+            if !adapterOwnsSession {
+                let peers = sessions.filter {
+                    $0.platform == platform && $0.host == existing.host && $0.sessionId != existing.sessionId
+                }
+                receipt = try stopSession(existing, adapter: adapter, host: resolvedHost, peers: peers)
+            } else {
+                receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
+            }
+            guard receipt.ok else { return receipt }
+            guard receipt.platform == platform, receipt.sessionId == nil || receipt.sessionId == resolvedSessionId else {
+                throw LiveRuntimeError.invalidInput("Adapter acknowledged a different session.")
+            }
+            try forgetStoppedSession(platform: platform, sessionId: resolvedSessionId)
             if source != "studio" {
                 _ = try? liveWallStateStore.update { state in
                     state.clearPlatformError(platform, actionMessage: receipt.detail)
@@ -927,12 +970,69 @@ public final class LiveSessionManager: @unchecked Sendable {
         }
     }
 
-    public func activeSession(for platform: LivePlatform) -> LiveSession? {
-        loadSessions().first { $0.platform == platform }
+    /// The daemon also calls this after the VM owner has verified shutdown.
+    /// At that point the in-guest adapter is no longer reachable.
+    package func forgetStoppedSession(platform: LivePlatform, sessionId: String) throws {
+        try mutateSessions { current in
+            current.filter { $0.platform != platform || $0.sessionId != sessionId }
+        }
+    }
+
+    /// Legacy adapters often act on the first booted device or a default VM.
+    /// Use the persisted device, and leave a shared guest running for its peers.
+    private func stopSession(
+        _ session: LiveSession, adapter: any LiveSurfaceAdapter, host: String?, peers: [LiveSession]
+    ) throws -> LiveActionReceipt {
+        func detach() -> LiveActionReceipt {
+            LiveActionReceipt(ok: true, platform: session.platform, sessionId: session.sessionId,
+                              action: "detach", detail: "Detached session '\(session.sessionId)' without stopping the guest.")
+        }
+        let shared = peers.contains { $0.device == session.device || $0.device == nil || session.device == nil }
+        let spec: RuntimeCommandSpec
+        let stopExecutor: any RuntimeCommandExecutor
+        switch adapter {
+        case is WebLiveAdapter where !peers.isEmpty:
+            return detach()
+        case let android as AndroidLiveAdapter where session.device != nil:
+            guard !shared, let device = session.device, AndroidLiveAdapter.isEmulatorSerial(device) else { return detach() }
+            stopExecutor = android.executor
+            spec = try android.buildADBCommand(device: device, args: ["emu", "kill"], host: host)
+        case let ios as IOSLiveAdapter:
+            guard !shared, let device = session.device, device != "booted" || peers.isEmpty else { return detach() }
+            stopExecutor = ios.executor
+            spec = try ios.buildShutdownCommand(device: device, host: host)
+        case let linux as LinuxLiveAdapter:
+            guard !shared, let device = session.device else { return detach() }
+            stopExecutor = linux.executor
+            spec = try linux.buildStopCommand(instance: device, host: host)
+        case let mac as MacOSLiveAdapter:
+            guard !shared, session.metadata["mode"] == "vz-vm", let device = session.device else { return detach() }
+            stopExecutor = mac.executor
+            spec = try mac.buildStopCommand(vmName: device, host: host)
+        case let harmony as HarmonyOSLiveAdapter:
+            guard !shared, let emulator = session.metadata["emulatorName"] else { return detach() }
+            stopExecutor = harmony.executor
+            spec = try harmony.buildStopEmulatorCommand(emulatorName: emulator, host: host)
+        case let windows as WindowsLiveAdapter:
+            stopExecutor = windows.executor
+            spec = try windows.buildAgentStopCommand(sessionId: session.sessionId, host: host,
+                port: session.metadata["port"].flatMap(Int.init), proxyJump: session.metadata["proxyJump"])
+        case is AndroidLiveAdapter where shared:
+            return detach()
+        default:
+            return try adapter.stop(sessionId: session.sessionId, host: host)
+        }
+        try stopExecutor.executeChecked(spec)
+        return LiveActionReceipt(ok: true, platform: session.platform, sessionId: session.sessionId,
+                                 action: "stop", detail: "Stopped session '\(session.sessionId)'.", commands: [spec.displayString])
+    }
+
+    public func activeSession(for platform: LivePlatform, sessionId: String? = nil) -> LiveSession? {
+        try? selectedSession(in: loadSessions(), platform: platform, sessionId: sessionId, host: nil)
     }
 
     public func loadActiveSessions() -> [LiveSession] {
-        loadSessions()
+        (try? loadSessions()) ?? []
     }
 
     public func sessionsModificationToken() -> String? {
@@ -959,6 +1059,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         baseURL explicitBaseURL: String? = nil,
         repoPath: String? = nil,
         allowHostWindow: Bool = false,
+        sessionId: String? = nil,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         guard let route = manifest.route(id: routeId) else {
@@ -971,6 +1072,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         let adapter = try adapter(for: platform)
         let (session, isNewlySynthesized) = try effectiveSession(
             for: platform,
+            sessionId: sessionId,
             host: host,
             device: device,
             port: port,
@@ -1001,21 +1103,25 @@ public final class LiveSessionManager: @unchecked Sendable {
         }
 
         do {
-            let receipt = try adapter.navigate(
+            let rawReceipt = try adapter.navigate(
                 route: route,
                 deepLink: deepLink,
                 fixture: fixture,
                 theme: theme,
                 session: effectiveSessionForNav
             )
+            let receipt = try checkedReceipt(rawReceipt, for: session)
+            guard receipt.ok else { return receipt }
 
-            updateExistingSession(
+            try updateExistingSession(
                 sessionId: session.sessionId,
                 platform: session.platform,
                 synthesizedFallback: session,
                 allowInsert: isNewlySynthesized
             ) { current in
                 var mergedMeta = current.metadata
+                // The prior page's observation cannot verify the next action.
+                mergedMeta.removeValue(forKey: "observedRoute")
                 mergedMeta["routeId"] = route.id
                 mergedMeta["currentURL"] = deepLink
                 if let baseURL { mergedMeta["baseURL"] = baseURL }
@@ -1074,12 +1180,14 @@ public final class LiveSessionManager: @unchecked Sendable {
         port: Int? = nil,
         proxyJump: String? = nil,
         allowHostWindow: Bool = false,
+        sessionId: String? = nil,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         do {
             let adapter = try adapter(for: platform)
             let (session, isNewlySynthesized) = try effectiveSession(
                 for: platform,
+                sessionId: sessionId,
                 host: host,
                 device: device,
                 port: port,
@@ -1101,7 +1209,8 @@ public final class LiveSessionManager: @unchecked Sendable {
                         device: device,
                         port: port,
                         proxyJump: proxyJump,
-                        allowHostWindow: allowHostWindow
+                        allowHostWindow: allowHostWindow,
+                        sessionId: isNewlySynthesized ? nil : session.sessionId
                     )
                     prefixCommands.append(contentsOf: treeReceipt.commands)
                     guard let matched = treeReceipt.tree.findTarget(cleanTarget) else {
@@ -1124,7 +1233,8 @@ public final class LiveSessionManager: @unchecked Sendable {
                         device: device,
                         port: port,
                         proxyJump: proxyJump,
-                        allowHostWindow: allowHostWindow
+                        allowHostWindow: allowHostWindow,
+                        sessionId: isNewlySynthesized ? nil : session.sessionId
                     )
                     prefixCommands.append(contentsOf: treeReceipt.commands)
                     guard let matched = treeReceipt.tree.findTarget(cleanTarget) else {
@@ -1133,10 +1243,10 @@ public final class LiveSessionManager: @unchecked Sendable {
                         )
                     }
                     let center = matched.bounds.centerPoint
-                    let focusReceipt = try adapter.input(
-                        action: .tap(x: center.x, y: center.y, target: nil),
-                        session: session
-                    )
+                    let focusReceipt = try checkedReceipt(
+                        adapter.input(action: .tap(x: center.x, y: center.y, target: nil), session: session),
+                        for: session)
+                    guard focusReceipt.ok else { return focusReceipt }
                     prefixCommands.append(contentsOf: focusReceipt.commands)
                     effectiveAction = .type(text: text, target: nil)
                 }
@@ -1144,22 +1254,13 @@ public final class LiveSessionManager: @unchecked Sendable {
                 effectiveAction = action
             }
 
-            let rawReceipt = try adapter.input(action: effectiveAction, session: session)
-            let receipt = prefixCommands.isEmpty
-                ? rawReceipt
-                : LiveActionReceipt(
-                    ok: rawReceipt.ok,
-                    platform: rawReceipt.platform,
-                    sessionId: rawReceipt.sessionId,
-                    action: rawReceipt.action,
-                    detail: rawReceipt.detail,
-                    commands: prefixCommands + rawReceipt.commands,
-                    artifactPath: rawReceipt.artifactPath
-                )
+            let receipt = try checkedReceipt(
+                adapter.input(action: effectiveAction, session: session), for: session, prefixCommands: prefixCommands)
+            guard receipt.ok else { return receipt }
 
             if case .posture(let newPosture) = action {
                 let vp = newPosture.defaultViewport
-                updateExistingSession(
+                try updateExistingSession(
                     sessionId: session.sessionId,
                     platform: session.platform,
                     synthesizedFallback: session,
@@ -1218,6 +1319,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         port: Int? = nil,
         proxyJump: String? = nil,
         allowHostWindow: Bool = false,
+        sessionId: String? = nil,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         try input(
@@ -1228,6 +1330,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             port: port,
             proxyJump: proxyJump,
             allowHostWindow: allowHostWindow,
+            sessionId: sessionId,
             source: source
         )
     }
@@ -1242,6 +1345,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         port: Int? = nil,
         proxyJump: String? = nil,
         allowHostWindow: Bool = false,
+        sessionId: String? = nil,
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         try input(
@@ -1252,6 +1356,7 @@ public final class LiveSessionManager: @unchecked Sendable {
             port: port,
             proxyJump: proxyJump,
             allowHostWindow: allowHostWindow,
+            sessionId: sessionId,
             source: source
         )
     }
@@ -1274,6 +1379,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         repoPath: String? = nil,
         allowHostWindow: Bool = false,
         verifyVisual: Bool = false,
+        sessionIds: [LivePlatform: String] = [:],
         source: String = "cli"
     ) throws -> LiveCaptureMatrixReport {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -1322,7 +1428,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                     let outFile = outputDirectory.appendingPathComponent(fileName, isDirectory: false)
 
                     do {
-                        _ = try navigate(
+                        let navigation = try navigate(
                             manifest: manifest,
                             routeId: route.id,
                             platform: platform,
@@ -1334,13 +1440,16 @@ public final class LiveSessionManager: @unchecked Sendable {
                             proxyJump: proxyJump,
                             repoPath: repoPath,
                             allowHostWindow: allowHostWindow,
+                            sessionId: sessionIds[platform],
                             source: source
                         )
+                        guard navigation.ok else { throw LiveRuntimeError.ioFailed(navigation.detail) }
                         if resolvedSettleMs > 0 {
                             Thread.sleep(forTimeInterval: Double(resolvedSettleMs) / 1000.0)
                         }
                         let (baseSession, _) = try effectiveSession(
                             for: platform,
+                            sessionId: navigation.sessionId ?? sessionIds[platform],
                             host: host,
                             device: device,
                             port: port,
@@ -1483,6 +1592,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         repoPath: String? = nil,
         allowHostWindow: Bool = false,
         verifyVisual: Bool = false,
+        sessionId: String? = nil,
         source: String = "cli"
     ) throws -> LiveCaptureReceipt {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -1496,6 +1606,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         let adapter = try self.adapter(for: platform)
         let (baseSession, isNewlySynthesized) = try effectiveSession(
             for: platform,
+            sessionId: sessionId,
             host: host,
             device: device,
             port: port,
@@ -1573,11 +1684,11 @@ public final class LiveSessionManager: @unchecked Sendable {
             )
             if source != "studio" {
                 if !isNewlySynthesized || cleanURL != nil {
-                    updateExistingSession(
+                    try updateExistingSession(
                         sessionId: baseSession.sessionId,
                         platform: platform,
                         synthesizedFallback: captureSession,
-                        allowInsert: cleanURL != nil
+                        allowInsert: isNewlySynthesized && cleanURL != nil
                     ) { current in
                         var nextMeta = current.metadata
                         if let cleanURL { nextMeta["currentURL"] = cleanURL }
@@ -1656,10 +1767,12 @@ public final class LiveSessionManager: @unchecked Sendable {
         device: String? = nil,
         port: Int? = nil,
         proxyJump: String? = nil,
-        allowHostWindow: Bool = false
+        allowHostWindow: Bool = false,
+        sessionId: String? = nil
     ) throws -> LiveAXTreeReceipt {
         let (session, _) = try effectiveSession(
             for: platform,
+            sessionId: sessionId,
             host: host,
             device: device,
             port: port,
@@ -1737,6 +1850,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         allowHostWindow: Bool = false,
         verifyVisual: Bool = false,
         assertionFacts: [String: String] = [:],
+        sessionId: String? = nil,
         source: String = "cli"
     ) throws -> LiveFlowReport {
         let cleanBundleId = try normalizedBundleId(bundleId)
@@ -1748,6 +1862,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         let adapter = try self.adapter(for: platform)
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
+        var flowSessionId = sessionId
         var stepReceipts: [LiveFlowStepReceipt] = []
         var errors: [String] = []
 
@@ -1767,9 +1882,12 @@ public final class LiveSessionManager: @unchecked Sendable {
                         proxyJump: proxyJump,
                         repoPath: repoPath,
                         allowHostWindow: allowHostWindow,
+                        sessionId: flowSessionId,
                         source: source
                     )
                     commands.append(contentsOf: nav.commands)
+                    guard nav.ok else { throw LiveRuntimeError.ioFailed(nav.detail) }
+                    flowSessionId = nav.sessionId
                 }
 
                 let liveAction = try step.action.toLiveInputAction()
@@ -1781,9 +1899,11 @@ public final class LiveSessionManager: @unchecked Sendable {
                     port: port,
                     proxyJump: proxyJump,
                     allowHostWindow: allowHostWindow,
+                    sessionId: flowSessionId,
                     source: source
                 )
                 commands.append(contentsOf: actReceipt.commands)
+                guard actReceipt.ok else { throw LiveRuntimeError.ioFailed(actReceipt.detail) }
 
                 if resolvedSettleMs > 0 {
                     Thread.sleep(forTimeInterval: Double(resolvedSettleMs) / 1000.0)
@@ -1800,6 +1920,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                 let shotURL = outputDirectory.appendingPathComponent(shotName, isDirectory: false)
                 let (baseSession, _) = try effectiveSession(
                     for: platform,
+                    sessionId: flowSessionId,
                     host: host,
                     device: device,
                     port: port,
@@ -1827,7 +1948,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                 }
 
                 let builtinAssertionKeys: Set<String> = [
-                    "route", "currentroute", "fromroute", "toroute", "platform",
+                    "route", "currentroute", "observedroute", "fromroute", "toroute", "platform",
                     "action", "posture", "layout", "theme", "appearance",
                     "bytes", "capture.bytes", "screenshot.bytes",
                     "screenshot.exists", "capture.exists",
@@ -1854,7 +1975,8 @@ public final class LiveSessionManager: @unchecked Sendable {
                         device: device,
                         port: port,
                         proxyJump: proxyJump,
-                        allowHostWindow: allowHostWindow
+                        allowHostWindow: allowHostWindow,
+                        sessionId: session.sessionId
                     ))
                     : nil
 
@@ -1906,6 +2028,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                     screenshotPath: cap.outputPath,
                     commands: commands,
                     assertionResults: assertionResults,
+                    observedRoute: context.observedRoute,
                     visualGrade: visualGrade
                 ))
                 if !stepOK {
@@ -1950,7 +2073,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                         source: source,
                         action: "flow",
                         message: err,
-                        routeId: stepReceipts.last?.toRoute ?? state.selectedRouteId,
+                        routeId: stepReceipts.last?.observedRoute,
                         theme: theme ?? state.appearance,
                         fixture: state.fixture
                     )
@@ -1959,7 +2082,7 @@ public final class LiveSessionManager: @unchecked Sendable {
                         LiveWallCapturedFrame(
                             platform: platform,
                             path: lastShot,
-                            routeId: stepReceipts.last?.toRoute ?? state.selectedRouteId,
+                            routeId: stepReceipts.last?.observedRoute,
                             theme: theme ?? state.appearance,
                             fixture: state.fixture,
                             bytes: (try? FileManager.default.attributesOfItem(atPath: lastShot)[.size] as? NSNumber)?.intValue ?? 0,
@@ -2042,20 +2165,56 @@ public final class LiveSessionManager: @unchecked Sendable {
 
     // MARK: - Session Persistence Helpers
 
+    /// Older adapters can omit the id. Always pin subsequent flow actions to the
+    /// selected session and reject a receipt that explicitly identifies a peer.
+    private func checkedReceipt(
+        _ receipt: LiveActionReceipt, for session: LiveSession, prefixCommands: [String] = []
+    ) throws -> LiveActionReceipt {
+        guard receipt.platform == session.platform, receipt.sessionId == nil || receipt.sessionId == session.sessionId else {
+            throw LiveRuntimeError.invalidInput("Adapter acknowledged a different session.")
+        }
+        return LiveActionReceipt(ok: receipt.ok, platform: receipt.platform, sessionId: session.sessionId,
+                                 action: receipt.action, detail: receipt.detail,
+                                 commands: prefixCommands + receipt.commands, artifactPath: receipt.artifactPath)
+    }
+
+    /// An explicit id is never a hint. In particular, a stale id must never target a peer.
+    private func selectedSession(
+        in sessions: [LiveSession], platform: LivePlatform, sessionId: String?, host: String?, device: String? = nil
+    ) throws -> LiveSession? {
+        let requestedHost = try normalizedExplicitHost(host)
+        let requestedDevice = try normalizedOptional(device).map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let matches = sessions.filter { session in
+            session.platform == platform && (sessionId == nil || session.sessionId == sessionId)
+                && (requestedHost == nil || session.host == requestedHost)
+                && (requestedDevice == nil || session.device == requestedDevice)
+        }
+        guard matches.count <= 1 else {
+            throw LiveRuntimeError.invalidInput("Multiple active \(platform.rawValue) sessions. Specify a session id.")
+        }
+        if matches.isEmpty, sessionId != nil || sessions.contains(where: { $0.platform == platform }) {
+            throw LiveRuntimeError.sessionNotFound(platform: platform)
+        }
+        return matches.first
+    }
+
     private func effectiveSession(
         for platform: LivePlatform,
+        sessionId: String? = nil,
         host: String?,
         device: String?,
         port: Int? = nil,
         proxyJump: String? = nil,
         allowHostWindow: Bool = false
     ) throws -> (session: LiveSession, isNewlySynthesized: Bool) {
-        let existing = activeSession(for: platform)
+        let existing = try selectedSession(
+            in: loadSessions(), platform: platform, sessionId: sessionId, host: host, device: device
+        )
         let resolvedHost: String = try {
             if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return try runnerRegistry.resolvedHost(for: platform, explicitHost: host) ?? "local"
             }
-            if let existingHost = existing?.host, !existingHost.isEmpty, existingHost != "local" {
+            if let existingHost = existing?.host, !existingHost.isEmpty {
                 return existingHost
             }
             return try runnerRegistry.resolvedHost(for: platform, explicitHost: nil) ?? "local"
@@ -2097,18 +2256,20 @@ public final class LiveSessionManager: @unchecked Sendable {
         return (session, existing == nil)
     }
 
-    private func loadSessions() -> [LiveSession] {
+    private func loadSessions() throws -> [LiveSession] {
         sessionsLock.lock()
         defer { sessionsLock.unlock() }
-        return (try? withFileLock(exclusive: false) { loadSessionsUnlocked() }) ?? loadSessionsUnlocked()
+        return try withFileLock(exclusive: false) { try loadSessionsUnlocked() }
     }
 
-    private func loadSessionsUnlocked() -> [LiveSession] {
-        guard let data = try? Data(contentsOf: sessionsFileURL),
-              let decoded = try? JSONDecoder().decode([LiveSession].self, from: data) else {
+    private func loadSessionsUnlocked() throws -> [LiveSession] {
+        do {
+            return try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: sessionsFileURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return []
+        } catch {
+            throw LiveRuntimeError.ioFailed("Could not read the live session registry. Existing sessions were left intact.")
         }
-        return decoded
     }
 
     private func saveSessionsUnlocked(_ sessions: [LiveSession]) throws {
@@ -2125,30 +2286,30 @@ public final class LiveSessionManager: @unchecked Sendable {
         let dir = sessionsFileURL.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let lockPath = sessionsFileURL.path + ".lock"
-        let fd = open(lockPath, O_CREAT | O_RDWR, mode_t(0o600))
+        let fd = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
         guard fd >= 0 else {
-            return try body()
+            throw LiveRuntimeError.ioFailed("Could not open the live session registry lock.")
         }
         defer { _ = close(fd) }
         let lockOp = exclusive ? LOCK_EX : LOCK_SH
         while flock(fd, lockOp) != 0 {
-            if errno != EINTR { break }
+            if errno != EINTR { throw LiveRuntimeError.ioFailed("Could not lock the live session registry.") }
         }
         defer { _ = flock(fd, LOCK_UN) }
         return try body()
     }
 
-    private func mutateSessions(_ transform: ([LiveSession]) -> [LiveSession]) throws {
+    private func mutateSessions(_ transform: ([LiveSession]) throws -> [LiveSession]) throws {
         sessionsLock.lock()
         defer { sessionsLock.unlock() }
         try withFileLock(exclusive: true) {
-            let updated = transform(loadSessionsUnlocked())
+            let updated = try transform(loadSessionsUnlocked())
             try saveSessionsUnlocked(updated)
         }
     }
 
     /// Merges field-level updates into a persisted session strictly by `sessionId` so concurrent
-    /// `start()` replacements, `posture` / `navigate` updates, and `stop()` calls never clobber
+    /// `start()` calls, `posture` / `navigate` updates, and `stop()` calls never clobber
     /// or resurrect each other. Insertion is permitted only for newly synthesized sessions.
     private func updateExistingSession(
         sessionId: String,
@@ -2156,14 +2317,14 @@ public final class LiveSessionManager: @unchecked Sendable {
         synthesizedFallback: LiveSession,
         allowInsert: Bool = false,
         merge: (LiveSession) -> LiveSession
-    ) {
-        try? mutateSessions { current in
-            if let idx = current.firstIndex(where: { $0.sessionId == sessionId }) {
+    ) throws {
+        try mutateSessions { current in
+            if let idx = current.firstIndex(where: { $0.sessionId == sessionId && $0.platform == platform }) {
                 var next = current
                 next[idx] = merge(current[idx])
                 return next
             }
-            if allowInsert, !current.contains(where: { $0.platform == platform }) {
+            if allowInsert, !current.contains(where: { $0.sessionId == sessionId }) {
                 return current + [merge(synthesizedFallback)]
             }
             return current
@@ -2184,6 +2345,12 @@ public final class LiveSessionManager: @unchecked Sendable {
         public let visualGrade: GraderReceipt?
         public let windowsAXTree: WindowsAXTreeReceipt?
         public let facts: [String: String]
+
+        var observedRoute: String? {
+            let value = facts["observedRoute"] ?? session.metadata["observedRoute"]
+            guard let route = value?.trimmingCharacters(in: .whitespacesAndNewlines), !route.isEmpty else { return nil }
+            return route
+        }
 
         public init(
             platform: LivePlatform,
@@ -2248,7 +2415,8 @@ public final class LiveSessionManager: @unchecked Sendable {
             return LiveFlowAssertionResult(
                 expression: expr,
                 passed: false,
-                detail: "Assertion '\(expr)' failed: unable to verify '\(lhs)' from live runtime or AX state on \(context.platform.rawValue)."
+                detail: "Assertion '\(expr)' unverified: unable to verify '\(lhs)' from live runtime or AX state on \(context.platform.rawValue).",
+                effect: "unverified"
             )
         }
 
@@ -2297,16 +2465,12 @@ public final class LiveSessionManager: @unchecked Sendable {
     }
 
     private static func resolveAssertionValue(for key: String, context: FlowAssertionContext) -> String? {
-        if let explicit = context.facts[key] {
-            return explicit
-        }
-
         let lowerKey = key.lowercased()
+        if lowerKey == "route" || lowerKey == "currentroute" || lowerKey == "observedroute" {
+            return context.observedRoute
+        }
+        if let explicit = context.facts[key] { return explicit }
         switch lowerKey {
-        case "route", "currentroute":
-            return context.facts["observedRoute"]
-                ?? context.session.metadata["observedRoute"]
-                ?? (context.actionKind == .posture && context.fromRoute == context.toRoute ? context.fromRoute : context.toRoute)
         case "fromroute":
             return context.fromRoute
         case "toroute":

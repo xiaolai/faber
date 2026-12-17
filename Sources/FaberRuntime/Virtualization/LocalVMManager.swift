@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import Foundation
 
 // MARK: - Local VM Inventory & Lifecycle Models (Decision #254)
@@ -184,6 +186,98 @@ public struct LocalVMActionReceipt: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+// Re-check the file's identity as well as its contents before escalation or
+// cleanup. A new guest may replace the old file while shutdown is in progress.
+private enum QEMUPIDFile: Equatable {
+    case missing, invalid
+    case guest(pid_t, dev_t, ino_t)
+
+    static func read(_ url: URL) -> Self {
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return errno == ENOENT ? .missing : .invalid }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == geteuid(), (1...32).contains(info.st_size) else { return .invalid }
+        var bytes = [UInt8](repeating: 0, count: Int(info.st_size))
+        let count = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard count == bytes.count, let pid = pid_t(text), pid > 1, pid != getpid() else { return .invalid }
+        return .guest(pid, info.st_dev, info.st_ino)
+    }
+}
+
+// Only ESRCH from signal 0 proves the PID no longer exists. The seam keeps
+// escalation and PID-reuse tests deterministic without signalling real processes.
+protocol QEMUProcessControl: Sendable {
+    func signal(_ pid: pid_t, _ value: Int32) -> Int32
+    func owns(_ pid: pid_t, pidFile: URL) -> Bool
+    func quit(_ pid: pid_t, socketURL: URL) -> Bool
+    func pause()
+}
+
+private struct LocalQEMUProcessControl: QEMUProcessControl {
+    let executor: any RuntimeCommandExecutor
+
+    func signal(_ pid: pid_t, _ value: Int32) -> Int32 {
+        #if FABER_APP_STORE
+        return EPERM
+        #else
+        return kill(pid, value) == 0 ? 0 : errno
+        #endif
+    }
+
+    func pause() { Thread.sleep(forTimeInterval: 0.1) }
+
+    func owns(_ pid: pid_t, pidFile: URL) -> Bool {
+        #if FABER_APP_STORE
+        return false
+        #else
+        var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let length = proc_pidpath(pid, &path, UInt32(path.count))
+        guard length > 0,
+              String(decoding: path.prefix(Int(length)), as: UTF8.self).hasSuffix("/qemu-system-aarch64")
+        else { return false }
+        // A stale pid file may point at a different guest using the same QEMU binary.
+        let spec = RuntimeCommandSpec(executable: "/bin/ps", arguments: ["-ww", "-p", String(pid), "-o", "command="])
+        guard let out = try? executor.execute(spec), out.exitCode == 0 else { return false }
+        let command = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (command + " ").contains(" -pidfile " + pidFile.path + " ")
+        #endif
+    }
+
+    func quit(_ pid: pid_t, socketURL: URL) -> Bool {
+        #if FABER_APP_STORE
+        return false
+        #else
+        // A legacy QEMU may have no monitor. Never let a stalled monitor block
+        // the bounded signal path, or send a quit request to a different peer.
+        var address = sockaddr_un()
+        let bytes = Array(socketURL.path.utf8) + [0]
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { return false }
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0, fcntl(fd, F_SETNOSIGPIPE, 1) == 0 else { return false }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        var peer = pid_t()
+        var length = socklen_t(MemoryLayout.size(ofValue: peer))
+        guard connected == 0, getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &length) == 0, peer == pid else {
+            return false
+        }
+        let request = Data("{\"execute\":\"qmp_capabilities\"}\r\n{\"execute\":\"quit\"}\r\n".utf8)
+        return request.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) == $0.count }
+        #endif
+    }
+}
+
 // MARK: - LocalVMManager
 
 /// Orchestrates local-first isolated VMs on the current Mac across `macos` (`tart` / VZ),
@@ -195,6 +289,7 @@ public struct LocalVMManager: Sendable {
     public let executor: any RuntimeCommandExecutor
     public let vmRootDirectory: URL
     public let windowsISOResolver: WindowsISOResolver
+    var qemu: any QEMUProcessControl
 
     public static var defaultVMRootDirectory: URL {
         if let env = ProcessInfo.processInfo.environment["FABER_VM_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -214,6 +309,7 @@ public struct LocalVMManager: Sendable {
         self.executor = executor
         self.vmRootDirectory = (vmRootDirectory ?? Self.defaultVMRootDirectory).standardizedFileURL
         self.windowsISOResolver = windowsISOResolver
+        self.qemu = LocalQEMUProcessControl(executor: executor)
     }
 
     public static func defaultVMName(for platform: LivePlatform) -> String {
@@ -814,7 +910,8 @@ public struct LocalVMManager: Sendable {
         let pidURL = vmRootDirectory
             .appendingPathComponent("windows", isDirectory: true)
             .appendingPathComponent("\(vmName).pid", isDirectory: false)
-        args.append(contentsOf: ["-pidfile", pidURL.path])
+        let monitor = try qmpSocket(for: pidURL)
+        args.append(contentsOf: ["-pidfile", pidURL.path, "-qmp", "unix:\(monitor.path),server=on,wait=off"])
 
         let spec = RuntimeCommandSpec(executable: "qemu-system-aarch64", arguments: args)
         try executor.executeChecked(spec)
@@ -830,54 +927,90 @@ public struct LocalVMManager: Sendable {
         )
     }
 
+    func qmpSocket(for pidFile: URL) throws -> URL {
+        // The daemon and CLI can have different TMPDIR overrides. Use the same
+        // private Darwin directory and a fixed-length name for long VM roots.
+        var bytes = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+        let count = confstr(_CS_DARWIN_USER_TEMP_DIR, &bytes, bytes.count)
+        guard count > 1, count <= bytes.count else {
+            throw LiveRuntimeError.ioFailed("Cannot resolve the QEMU monitor directory.")
+        }
+        let path = String(decoding: bytes.prefix(count - 1), as: UTF8.self)
+        let digest = SHA256.hash(data: Data(pidFile.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        let url = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("faber-\(digest).qmp")
+        guard url.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else {
+            throw LiveRuntimeError.ioFailed("QEMU monitor path exceeds the system socket limit.")
+        }
+        return url
+    }
+
     private func stopWindowsVM(vmName: String) throws -> LocalVMActionReceipt {
         let prober = ToolProber(executor: executor)
         let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
         if utm.available, discoverUTMVMs().contains(where: { $0.vmName == vmName }) {
             let stopSpec = RuntimeCommandSpec(executable: "utmctl", arguments: ["stop", vmName])
-            _ = try executor.execute(stopSpec)
+            try executor.executeChecked(stopSpec)
+            let statusSpec = RuntimeCommandSpec(executable: "utmctl", arguments: ["status", vmName])
+            let status = try executor.executeChecked(statusSpec)
+            let stopped = status.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "stopped"
             return LocalVMActionReceipt(
-                ok: true,
-                action: "stop",
-                platform: .windows,
-                vmName: vmName,
-                backend: "utm",
-                state: "stopped",
-                commands: [stopSpec.displayString],
-                detail: "Stopped local UTM Windows 11 ARM64 VM '\(vmName)'."
+                ok: stopped, action: "stop", platform: .windows, vmName: vmName, backend: "utm",
+                state: stopped ? "stopped" : "unknown", commands: [stopSpec.displayString, statusSpec.displayString],
+                detail: stopped ? "Stopped local UTM Windows VM '\(vmName)'." : "UTM did not confirm shutdown of '\(vmName)'."
             )
         }
 
-        let pidURL = vmRootDirectory
-            .appendingPathComponent("windows", isDirectory: true)
-            .appendingPathComponent("\(vmName).pid", isDirectory: false)
-        if let rawPID = try? String(contentsOf: pidURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-           let pid = Int32(rawPID), pid > 0 {
-            let killSpec = RuntimeCommandSpec(executable: "/bin/kill", arguments: ["\(pid)"])
-            _ = try? executor.execute(killSpec)
-            try? FileManager.default.removeItem(at: pidURL)
-            return LocalVMActionReceipt(
-                ok: true,
-                action: "stop",
-                platform: .windows,
-                vmName: vmName,
-                backend: "qemu-hvf",
-                state: "stopped",
-                commands: [killSpec.displayString],
-                detail: "Stopped local QEMU Windows VM '\(vmName)' (pid \(pid))."
-            )
+        let pidURL = vmRootDirectory.appendingPathComponent("windows/\(vmName).pid")
+        var commands: [String] = []
+        func receipt(_ ok: Bool, _ detail: String) -> LocalVMActionReceipt {
+            LocalVMActionReceipt(ok: ok, action: "stop", platform: .windows, vmName: vmName, backend: "qemu-hvf",
+                                 state: ok ? "stopped" : "unknown", commands: commands, detail: detail)
+        }
+        let original = QEMUPIDFile.read(pidURL)
+        guard case let .guest(pid, _, _) = original else {
+            return receipt(false, "Missing or invalid PID for '\(vmName)'. Cannot verify shutdown.")
+        }
+        func verifiedExit() -> LocalVMActionReceipt {
+            // QEMU may unlink its own file. Never remove a new guest's PID.
+            let current = QEMUPIDFile.read(pidURL)
+            if current != .missing {
+                guard current == original else {
+                    return receipt(false, "PID changed during shutdown of '\(vmName)'.")
+                }
+                guard unlink(pidURL.path) == 0 || errno == ENOENT else {
+                    return receipt(false, "Verified exit of PID \(pid), but could not remove its PID file.")
+                }
+            }
+            return receipt(true, "Verified exit of local QEMU Windows VM '\(vmName)' (pid \(pid)).")
         }
 
-        return LocalVMActionReceipt(
-            ok: true,
-            action: "stop",
-            platform: .windows,
-            vmName: vmName,
-            backend: "qemu-hvf",
-            state: "stopped",
-            commands: [],
-            detail: "Local Windows VM '\(vmName)' is not running."
-        )
+        for signal in [SIGTERM, SIGKILL] {
+            let probe = qemu.signal(pid, 0)
+            if probe == ESRCH { return verifiedExit() }
+            guard probe == 0, qemu.owns(pid, pidFile: pidURL), QEMUPIDFile.read(pidURL) == original else {
+                if qemu.signal(pid, 0) == ESRCH { return verifiedExit() }
+                return receipt(false, "Cannot verify that PID \(pid) belongs to '\(vmName)'. No further signals sent.")
+            }
+            commands.append("kill -\(signal == SIGTERM ? "TERM" : "KILL") \(pid)")
+            let error = qemu.signal(pid, signal)
+            if error != 0 {
+                if qemu.signal(pid, 0) == ESRCH { return verifiedExit() }
+                return receipt(false, "Failed to signal PID \(pid) (errno \(error)). Shutdown unverified.")
+            }
+            if signal == SIGTERM, let monitor = try? qmpSocket(for: pidURL), qemu.quit(pid, socketURL: monitor) {
+                commands.append("QMP quit")
+            }
+            // Up to five seconds of grace, then one second for a forced exit.
+            for _ in 0..<(signal == SIGTERM ? 50 : 10) {
+                qemu.pause()
+                let state = qemu.signal(pid, 0)
+                if state == ESRCH { return verifiedExit() }
+                guard state == 0 else {
+                    return receipt(false, "Cannot verify exit of PID \(pid) (errno \(state)).")
+                }
+            }
+        }
+        return receipt(false, "QEMU PID \(pid) is still alive after SIGKILL. Retained the PID file.")
     }
 
     // MARK: - Discovery & Probe Helpers
@@ -1057,13 +1190,19 @@ public struct LocalVMManager: Sendable {
                 }
                 let diskExists = FileManager.default.fileExists(atPath: cfg.diskImagePath)
                 let pidURL = winDir.appendingPathComponent("\(cfg.vmName).pid", isDirectory: false)
-                let running: Bool = {
-                    guard let raw = try? String(contentsOf: pidURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-                          let pid = Int32(raw), pid > 0 else { return false }
-                    return kill(pid, 0) == 0
-                }()
                 let provisioned = diskExists && (cfg.isoPath != nil || diskHasGuestData(at: cfg.diskImagePath))
-                let state = running ? "running" : (provisioned ? "stopped" : "not-provisioned")
+                let offline = provisioned ? "stopped" : "not-provisioned"
+                let state: String
+                switch QEMUPIDFile.read(pidURL) {
+                case .missing: state = offline
+                case .invalid: state = "unknown"
+                case let .guest(pid, _, _):
+                    switch qemu.signal(pid, 0) {
+                    case ESRCH: state = offline
+                    case 0: state = qemu.owns(pid, pidFile: pidURL) ? "running" : "unknown"
+                    default: state = "unknown"
+                    }
+                }
                 let isoSummary = cfg.isoPath.map { ", iso=\(URL(fileURLWithPath: $0).lastPathComponent)" } ?? ""
                 items.append(LocalVMInfo(
                     platform: .windows,
@@ -1073,7 +1212,7 @@ public struct LocalVMManager: Sendable {
                     provisioned: provisioned,
                     state: state,
                     details: "QEMU disk=\(cfg.diskImagePath), sshPort=\(cfg.sshPort)\(isoSummary)",
-                    nextStep: running ? nil : (provisioned
+                    nextStep: state != offline ? nil : (provisioned
                         ? "faber vm start windows --name \(cfg.vmName)"
                         : "faber vm setup windows")
                 ))

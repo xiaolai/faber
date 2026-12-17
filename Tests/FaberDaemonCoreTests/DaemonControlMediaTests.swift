@@ -1,0 +1,255 @@
+#if !FABER_APP_STORE
+import Darwin
+import FaberProtocol
+import Foundation
+import Testing
+@testable import FaberDaemonCore
+
+@Suite("faberd Unix sockets")
+struct DaemonControlMediaTests {
+    @Test("Private sockets, checked credentials, fragmented requests and notification-safe batches")
+    func control() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        for url in [fixture.control, fixture.media] {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        }
+        let client = try UnixSocket.connect(to: fixture.control)
+        try client.verifyPeer(uid: geteuid())
+        #expect(throws: POSIXError(.EACCES)) { try client.verifyPeer(uid: geteuid() &+ 1) }
+
+        let params: JSONValue = .object(["target": .string("窗口")])
+        let request = try JSONRPCCodec.encode(.batch([
+            .request(method: "echo"), .request(id: .integer(42), method: "echo", params: params),
+            .request(id: .null, method: "unknown")
+        ]))
+        try client.write(request.prefix(2))
+        try client.write(request.dropFirst(2))
+        let length = try client.readExactly(4)
+        let count = length.reduce(0) { $0 << 8 | Int($1) }
+        #expect(count > 0 && count < 1_000)
+        let response = try JSONRPCCodec.decode(length + client.readExactly(count))
+        #expect(response == .batch([
+            .result(id: .integer(42), value: params),
+            .error(id: .null, error: .init(code: -32601, message: "Method not found"))
+        ]))
+        try client.write(JSONRPCCodec.encode(.request(method: "echo")))
+        try fixture.ping(client)
+        fixture.server.stop()
+        #expect(!FileManager.default.fileExists(atPath: fixture.control.path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.media.path))
+        #expect(throws: (any Error).self) { try client.readExactly(1) }
+    }
+
+    @Test("Parse errors, oversize declarations and an extra server cannot disrupt the first owner")
+    func malformed() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        let second = DaemonServer(controlURL: fixture.control, mediaURL: fixture.media) { _, _ in .null }
+        #expect(throws: (any Error).self) { try second.start() }
+        second.stop()
+
+        let client = try UnixSocket.connect(to: fixture.control)
+        try client.write(Data([0, 0, 0, 1, 123]))
+        guard case .error(.null, let error) = try client.readRPC() else {
+            Issue.record("invalid JSON was accepted")
+            return
+        }
+        #expect(error.code == -32700)
+        try fixture.ping(client)
+        try client.write(Data([1, 0, 0, 1]))
+        #expect(throws: (any Error).self) { try client.readExactly(1) }
+        try fixture.ping(UnixSocket.connect(to: fixture.control))
+    }
+
+    @Test("A partial control header cannot stall other clients in the accept backlog")
+    func simultaneousClients() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        let peers = try (0..<8).map { _ in try UnixSocket.connect(to: fixture.control, timeout: 2) }
+        let request = try JSONRPCCodec.encode(.request(id: .integer(1), method: "echo"))
+        try peers[0].write(request.prefix(1))
+        for peer in peers.dropFirst() { try peer.write(request) }
+        for peer in peers.dropFirst() {
+            #expect(try peer.readRPC() == .result(id: .integer(1), value: .null))
+        }
+        try peers[0].write(request.dropFirst())
+        #expect(try peers[0].readRPC() == .result(id: .integer(1), value: .null))
+    }
+
+    @Test("Never unlink an unrelated filesystem entry, even on a partial startup")
+    func startupRollback() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        fixture.server.stop()
+        let sentinel = Data("not a socket".utf8)
+        try sentinel.write(to: fixture.media)
+        #expect(throws: (any Error).self) { try fixture.server.start() }
+        #expect(try Data(contentsOf: fixture.media) == sentinel)
+        #expect(!FileManager.default.fileExists(atPath: fixture.control.path))
+        try FileManager.default.removeItem(at: fixture.media)
+        try fixture.server.start()
+        try fixture.ping(UnixSocket.connect(to: fixture.control))
+    }
+
+    @Test("Restart reclaims an orphaned socket and refuses an insecure socket directory")
+    func staleSocket() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        fixture.server.stop()
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        do {
+            defer { Darwin.close(fd) }
+            try UnixSocket.withAddress(fixture.control) { address, size in
+                try #require(Darwin.bind(fd, address, size) == 0)
+            }
+        }
+        try fixture.server.start()
+        try fixture.ping(UnixSocket.connect(to: fixture.control))
+        fixture.server.stop()
+        try #require(chmod(fixture.directory.path, 0o755) == 0)
+        #expect(throws: POSIXError(.EACCES)) { try fixture.server.start() }
+    }
+
+    @Test("Closing a stream interrupts a blocked read and idle peers surrender their slots")
+    func idleMedia() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        try fixture.hub.publish(frame(1))
+        let stream = try fixture.attach(fixture.subscribe())
+        #expect(try stream.readFrame() == frame(1))
+        let started = DispatchSemaphore(value: 0)
+        let stopped = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            started.signal()
+            _ = try? stream.readFrame()
+            stopped.signal()
+        }
+        try #require(started.wait(timeout: .now() + 1) == .success)
+        stream.close()
+        #expect(stopped.wait(timeout: .now() + 1) == .success)
+        // Cycle through more than the total subscription budget without
+        // publishing another frame. EOF alone must release each old slot.
+        for _ in 0..<40 {
+            let next = try fixture.attach(fixture.subscribe())
+            #expect(try next.readFrame() == frame(1))
+            next.close()
+        }
+    }
+
+    @Test("Control subscription, 48-byte FBM1, one-use stream tokens and independent depth-two rings")
+    func media() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        let slow = try fixture.subscribe()
+        let other = try fixture.subscribe(session: "s2")
+        for seq: UInt64 in 1...4 { try fixture.hub.publish(frame(seq)) }
+        try fixture.hub.publish(frame(7, session: "s2"))
+        let reader = try fixture.attach(slow)
+        let header = try reader.readExactly(48)
+        #expect(header.prefix(4) == Data("FBM1".utf8))
+        #expect(header[24] == 3 && header[25] == 0)
+        #expect(try MediaFrameHeader.decode(header) == frame(3).header)
+        #expect(try reader.readExactly(3) == frame(3).payload)
+        #expect(try reader.readFrame() == frame(4))
+        #expect(try fixture.attach(other).readFrame() == frame(7, session: "s2"))
+        #expect(throws: (any Error).self) { try fixture.attach(slow).readFrame() }
+        #expect(throws: (any Error).self) { try fixture.attach(UUID().uuidString).readFrame() }
+
+        let late = try fixture.attach(fixture.subscribe())
+        #expect(try late.readFrame() == frame(4))
+        try fixture.hub.publish(frame(2)) // stale sequence
+        try fixture.hub.publish(frame(1, generation: 2))
+        try fixture.hub.publish(frame(5)) // stale generation
+        #expect(try late.readFrame() == frame(1, generation: 2))
+        fixture.hub.end(session: "s1")
+        #expect(throws: (any Error).self) { try late.readFrame() }
+    }
+
+    @Test("An unread media socket never blocks publication, control RPC or shutdown")
+    func backpressure() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        let blocked = try fixture.attach(fixture.subscribe())
+        try fixture.hub.publish(frame(1))
+        #expect(try blocked.readFrame() == frame(1))
+        let start = ContinuousClock.now
+        for seq: UInt64 in 2...40 { try fixture.hub.publish(frame(seq, size: 512 * 1_024)) }
+        try fixture.ping(UnixSocket.connect(to: fixture.control, timeout: 2))
+        var received: [UInt64] = []
+        while received.last != 40 {
+            let seq = try blocked.readFrame().header.seq
+            try #require(seq > (received.last ?? 1) && seq <= 40)
+            received.append(seq)
+        }
+        #expect(received.count < 39)
+        #expect(received.suffix(2) == [39, 40])
+        fixture.server.stop()
+        #expect(start.duration(to: .now) < .seconds(3))
+        blocked.close()
+    }
+
+    private func frame(_ seq: UInt64, session: String = "s1", generation: UInt64 = 1,
+                       size: Int = 3) throws -> MediaFrame {
+        let header = try MediaFrameHeader(
+            codec: .png, captureKind: .settledStill, flags: [.keyframe, .settled],
+            sessionHash: MediaFrameHeader.sessionHash(session), generation: generation,
+            seq: seq, ptsNs: seq * 1_000_000, width: 300, height: 600, payloadLen: UInt32(size)
+        )
+        return MediaFrame(header: header, payload: Data(repeating: UInt8(seq), count: size))
+    }
+}
+
+private struct Fixture {
+    let directory = URL(fileURLWithPath: "/tmp/faber-\(UUID().uuidString)")
+    let control: URL
+    let media: URL
+    let hub = MediaHub()
+    let server: DaemonServer
+
+    init() throws {
+        control = directory.appendingPathComponent("control.sock")
+        media = directory.appendingPathComponent("media.sock")
+        server = DaemonServer(controlURL: control, mediaURL: media, mediaHub: hub) { [hub] method, params in
+            switch method {
+            case "echo": return params ?? .null
+            case "media.subscribe":
+                guard case .object(let fields) = params, case .string(let session) = fields["session"]
+                else { throw JSONRPCError(code: -32602, message: "Invalid params") }
+                return try hub.subscribe(session: session, generation: 1)
+            default: throw JSONRPCError(code: -32601, message: "Method not found")
+            }
+        }
+        try server.start()
+    }
+
+    func ping(_ client: UnixSocket) throws {
+        try client.write(JSONRPCCodec.encode(.request(id: .integer(5), method: "echo")))
+        #expect(try client.readRPC() == .result(id: .integer(5), value: .null))
+    }
+
+    func subscribe(session: String = "s1") throws -> String {
+        let client = try UnixSocket.connect(to: control, timeout: 2)
+        try client.write(JSONRPCCodec.encode(.request(
+            id: .integer(1), method: "media.subscribe", params: .object(["session": .string(session)])
+        )))
+        guard case .result(.integer(1), .object(let fields)) = try client.readRPC(),
+              case .string(let token) = fields["streamToken"], fields["generation"] == .integer(1)
+        else { throw POSIXError(.EPROTO) }
+        return token
+    }
+
+    func attach(_ token: String) throws -> UnixSocket {
+        let socket = try UnixSocket.connect(to: media, timeout: 2)
+        try socket.sendToken(token)
+        return socket
+    }
+
+    func stop() {
+        server.stop()
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+#endif

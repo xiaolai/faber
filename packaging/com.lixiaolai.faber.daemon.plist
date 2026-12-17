@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Replace __FABERD_PATH__ with an absolute path before bootstrapping.
+         FaberDaemonClient generates this job on demand for the current login. -->
+    <key>Label</key>
+    <string>com.lixiaolai.faber.daemon</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__FABERD_PATH__</string>
+    </array>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>Umask</key>
+    <integer>63</integer>
+    <key>ThrottleInterval</key>
+    <integer>1</integer>
+</dict>
+</plist>

@@ -14,6 +14,8 @@ public enum VisualDiffError: Error, LocalizedError, Equatable, Sendable {
     case imageCreationFailed
     case noComparableImages(String, String)
     case invalidIgnoreRegion(String)
+    case fullyMaskedImage
+    case insufficientCoverage
     case noContactSheetInputs
 
     public var errorDescription: String? {
@@ -32,6 +34,10 @@ public enum VisualDiffError: Error, LocalizedError, Equatable, Sendable {
             return "No comparable PNG screenshots found between '\(runA)' and '\(runB)'."
         case .invalidIgnoreRegion(let raw):
             return "Invalid ignore region '\(raw)': expected 'x,y,width,height' with non-negative integers and positive width/height."
+        case .fullyMaskedImage:
+            return "Cannot compare images without any unmasked pixels or SSIM windows."
+        case .insufficientCoverage:
+            return "Visual comparison requires at least 10% unmasked pixel coverage."
         case .noContactSheetInputs:
             return "Contact sheet requires at least one PNG input."
         }
@@ -54,7 +60,7 @@ public struct IgnoreRegion: Codable, Equatable, Hashable, Sendable {
     }
 
     public func contains(px: Int, py: Int) -> Bool {
-        px >= x && px < (x + width) && py >= y && py < (y + height)
+        x >= 0 && y >= 0 && px >= x && px - x < width && py >= y && py - y < height
     }
 
     public static func parse(_ raw: String) throws -> IgnoreRegion {
@@ -343,7 +349,8 @@ public enum VisualDiffEngine {
         threshold: Double = defaultThreshold,
         ssimThreshold: Double? = nil,
         channelTolerance: UInt8 = defaultChannelTolerance,
-        ignoreRegions: [IgnoreRegion] = []
+        ignoreRegions: [IgnoreRegion] = [],
+        allowSparseCoverage: Bool = false
     ) throws -> VisualDiffReceipt {
         guard threshold.isFinite, threshold >= 0.0, threshold <= 1.0 else {
             throw VisualDiffError.invalidThreshold(threshold)
@@ -442,17 +449,21 @@ public enum VisualDiffEngine {
             }
         }
 
-        let pixelDiffRatio = evaluatedPixels > 0 ? Double(diffPixels) / Double(evaluatedPixels) : 0.0
+        guard evaluatedPixels > 0 else { throw VisualDiffError.fullyMaskedImage }
+        guard allowSparseCoverage || Double(evaluatedPixels) / Double(totalPixels) >= 0.10 else {
+            throw VisualDiffError.insufficientCoverage
+        }
+        let pixelDiffRatio = Double(diffPixels) / Double(evaluatedPixels)
         let roundedRatio = (pixelDiffRatio * 1_000_000.0).rounded() / 1_000_000.0
         let roundedPercent = (pixelDiffRatio * 10_000.0).rounded() / 100.0
 
-        let rawSSIM = computeSSIM(
+        guard let rawSSIM = measuredSSIM(
             beforeRGBA: beforeRGBA,
             afterRGBA: afterRGBA,
             width: canvasWidth,
             height: canvasHeight,
             ignoreRegions: ignoreRegions
-        )
+        ) else { throw VisualDiffError.fullyMaskedImage }
         let roundedSSIM = (rawSSIM * 1_000_000.0).rounded() / 1_000_000.0
 
         let hashBefore = try computeDHash64(image: beforeImage)
@@ -527,13 +538,18 @@ public enum VisualDiffEngine {
         height: Int,
         ignoreRegions: [IgnoreRegion] = []
     ) -> Double {
+        // Preserve the nonthrowing scalar API. Receipts distinguish absent data
+        // from a measured zero, even when thresholds would permit that score.
+        measuredSSIM(beforeRGBA: beforeRGBA, afterRGBA: afterRGBA, width: width,
+                     height: height, ignoreRegions: ignoreRegions) ?? 0
+    }
+
+    private static func measuredSSIM(
+        beforeRGBA: [UInt8], afterRGBA: [UInt8], width: Int, height: Int, ignoreRegions: [IgnoreRegion]
+    ) -> Double? {
+        guard width > 0, height > 0, width <= min(beforeRGBA.count, afterRGBA.count) / 4 / height
+        else { return nil }
         let totalPixels = width * height
-        guard totalPixels > 0,
-              beforeRGBA.count >= totalPixels * 4,
-              afterRGBA.count >= totalPixels * 4
-        else {
-            return 0.0
-        }
 
         let c1 = 6.5025   // (0.01 * 255)^2
         let c2 = 58.5225  // (0.03 * 255)^2
@@ -621,9 +637,7 @@ public enum VisualDiffEngine {
             y += stride
         }
 
-        guard windowCount > 0 else {
-            return 1.0
-        }
+        guard windowCount > 0 else { return nil }
         return max(0.0, min(1.0, ssimSum / Double(windowCount)))
     }
 

@@ -1057,7 +1057,8 @@ struct LiveAdaptersAndManagerTests {
             flowId: "valid-posture-flow",
             platform: .android,
             outputDirectory: tmp.appendingPathComponent("out-pass"),
-            verifyVisual: true
+            verifyVisual: true,
+            assertionFacts: ["observedRoute": "home"]
         )
         #expect(passReport.ok == true)
         #expect(passReport.steps.first?.assertionResults?.allSatisfy(\.passed) == true)
@@ -1093,7 +1094,8 @@ struct LiveAdaptersAndManagerTests {
             flowId: "valid-posture-flow",
             platform: .android,
             outputDirectory: tmp.appendingPathComponent("out-blank"),
-            verifyVisual: true
+            verifyVisual: true,
+            assertionFacts: ["observedRoute": "home"]
         )
         #expect(blankReport.ok == false)
         #expect(blankReport.steps.first?.visualGrade?.verdict == "FAIL")
