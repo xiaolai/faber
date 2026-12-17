@@ -188,351 +188,313 @@ enum MCPServer {
 
     // MARK: - Tool Registry
 
+    static let orthogonalToolNames = [
+        "faber_status", "faber_doctor", "faber_target", "faber_app", "faber_inspect", "faber_act",
+        "faber_matrix", "faber_diff", "faber_baseline", "faber_audit", "faber_hig", "faber_pins",
+    ]
+
     static func toolDefinitions() -> [[String: Any]] {
         [
-            [
-                "name": "faber_live_status",
-                "description": "Probe local/remote live runtime availability across Faber's 7 platforms (web, ios, android, macos, windows, linux, harmony).",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "fast": ["type": "boolean", "description": "Skip slow runtime probes for instant cached status."],
-                        "platforms": ["type": "array", "items": ["type": "string"], "description": "Optional subset of platforms to probe."],
-                        "host": ["type": "string", "description": "Optional remote SSH host override."],
-                    ],
-                ],
-            ],
-            [
-                "name": "faber_live_state",
-                "description": "Read the persisted live-wall-state.json snapshot (sessions, last captured frames, active errors, pinned issues).",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [:],
-                ],
-            ],
-            [
-                "name": "faber_live_navigate",
-                "description": "Navigate a live platform session to a route ID defined in a route manifest.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "platform": ["type": "string", "description": "Target platform (web, ios, android, macos, windows, linux, harmony)."],
-                        "routeId": ["type": "string", "description": "Route ID to navigate to."],
-                        "repo": ["type": "string", "description": "Repository path containing faber.routes.json."],
-                        "theme": ["type": "string", "description": "Optional theme (light or dark)."],
-                        "fixture": ["type": "string", "description": "Optional fixture name."],
-                    ],
-                    "required": ["platform", "routeId"],
-                ],
-            ],
-            [
-                "name": "faber_live_snapshot",
-                "description": "Capture a live PNG screenshot on a target platform.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "platform": ["type": "string", "description": "Target platform (web, ios, android, macos, windows, linux, harmony)."],
-                        "out": ["type": "string", "description": "Optional output PNG path."],
-                        "device": ["type": "string", "description": "Optional device/simulator/emulator identifier."],
-                        "host": ["type": "string", "description": "Optional remote SSH host."],
-                    ],
-                    "required": ["platform"],
-                ],
-            ],
-            [
-                "name": "faber_live_ax_tree",
-                "description": "Dump the semantic accessibility / DOM tree on a live platform session.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "platform": ["type": "string", "description": "Target platform (web, ios, android, macos, windows, linux, harmony)."],
-                        "device": ["type": "string", "description": "Optional device identifier."],
-                        "host": ["type": "string", "description": "Optional remote SSH host."],
-                    ],
-                    "required": ["platform"],
-                ],
-            ],
-            [
-                "name": "faber_diff",
-                "description": "Compare two PNG screenshots (or audit directories) using perceptual SSIM, pixel diff ratio, dHash distance, and optional diff heatmap / 3-panel contact sheet.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "before": ["type": "string", "description": "Path to baseline/before PNG or directory."],
-                        "after": ["type": "string", "description": "Path to candidate/after PNG or directory."],
-                        "threshold": ["type": "number", "description": "Maximum allowed pixel diff ratio in 0.0...1.0 (default 0.01)."],
-                        "minSsim": ["type": "number", "description": "Minimum required perceptual SSIM score in 0.0...1.0 (default 0.95)."],
-                        "heatmap": ["type": "string", "description": "Optional output path for standalone diff heatmap PNG."],
-                        "out": ["type": "string", "description": "Optional output path for 3-panel Before|After|Heatmap contact sheet PNG."],
-                        "ignore": ["type": "array", "items": ["type": "string"], "description": "Optional ignore regions as 'x,y,width,height'."],
-                    ],
-                    "required": ["before", "after"],
-                ],
-            ],
-            [
-                "name": "faber_baseline_save",
-                "description": "Save or promote a canonical visual baseline PNG with SHA-256, dHash, and metadata.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "image": ["type": "string", "description": "Path to PNG image to save as canonical baseline."],
-                        "platform": ["type": "string", "description": "Platform name (macos, ios, android, web, linux, windows, harmony)."],
-                        "name": ["type": "string", "description": "Screen/route baseline name."],
-                        "theme": ["type": "string", "description": "Theme variant (default: light)."],
-                        "posture": ["type": "string", "description": "Device posture (default: default)."],
-                        "dir": ["type": "string", "description": "Optional baselines store root directory."],
-                        "ignore": ["type": "array", "items": ["type": "string"], "description": "Optional ignore regions as 'x,y,width,height'."],
-                    ],
-                    "required": ["image", "platform", "name"],
-                ],
-            ],
-            [
-                "name": "faber_baseline_check",
-                "description": "Verify a candidate PNG against its canonical baseline using SSIM and pixel diff thresholds.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "image": ["type": "string", "description": "Path to candidate PNG image."],
-                        "platform": ["type": "string", "description": "Platform name."],
-                        "name": ["type": "string", "description": "Screen/route baseline name."],
-                        "theme": ["type": "string", "description": "Theme variant (default: light)."],
-                        "posture": ["type": "string", "description": "Device posture (default: default)."],
-                        "dir": ["type": "string", "description": "Optional baselines store root directory."],
-                        "threshold": ["type": "number", "description": "Maximum pixel diff ratio (default: 0.01)."],
-                        "minSsim": ["type": "number", "description": "Minimum perceptual SSIM score (default: 0.95)."],
-                        "heatmap": ["type": "string", "description": "Optional output path for diff heatmap PNG."],
-                        "out": ["type": "string", "description": "Optional output path for 3-panel contact sheet PNG."],
-                    ],
-                    "required": ["image", "platform", "name"],
-                ],
-            ],
-            [
-                "name": "faber_baseline_list",
-                "description": "List canonical baselines stored in the baseline registry.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "platform": ["type": "string", "description": "Optional platform filter."],
-                        "dir": ["type": "string", "description": "Optional baselines store root directory."],
-                    ],
-                ],
-            ],
-            [
-                "name": "faber_contact_sheet",
-                "description": "Render a labeled multi-platform grid contact sheet PNG from screenshot paths or a directory.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "inputs": ["type": "array", "items": ["type": "string"], "description": "List of 'label=path.png' or 'path.png' entries."],
-                        "dir": ["type": "string", "description": "Optional directory to scan for PNG screenshots."],
-                        "fromLiveState": ["type": "boolean", "description": "Collect latest frames from live-wall-state.json."],
-                        "out": ["type": "string", "description": "Output PNG file path."],
-                        "columns": ["type": "integer", "description": "Optional grid column count."],
-                        "title": ["type": "string", "description": "Optional contact sheet title banner."],
-                    ],
-                    "required": ["out"],
-                ],
-            ],
+            tool("faber_status", "Report daemon health, transport, and guidelines readiness.", [:]),
+            tool("faber_doctor", "Run faber doctor, optionally creating the local artifact directory.", [
+                "fix": boolProp("Create the local artifact directory."),
+            ]),
+            tool("faber_target", "List, start, stop, configure, or snapshot a web target.", [
+                "op": stringProp("list, up, down, set, snapshot, restore, suspend, or resume."),
+                "id": stringProp("Target id."),
+                "url": stringProp("Page URL for up."),
+                "platform": stringProp("Platform. Wave 1 admits web."),
+                "width": intProp("Viewport width."),
+                "height": intProp("Viewport height."),
+                "theme": stringProp("light or dark."),
+            ], required: ["op"]),
+            tool("faber_app", "Build, install, launch, kill, seed, or route a target through the web driver.", [
+                "op": stringProp("build, install, launch, kill, seed, or route."),
+                "target": stringProp("Target id."),
+                "manifest": stringProp("Path to faber.yaml."),
+                "url": stringProp("Explicit URL."),
+                "route": stringProp("Route path such as /inbox."),
+            ], required: ["op"]),
+            tool("faber_inspect", "Bind @e refs, frames, and a redacted log cursor for a target.", [
+                "target": stringProp("Target id."),
+                "som": boolProp("Render the Set-of-Mark frame."),
+                "logs": boolProp("Include the redacted log cursor."),
+                "after": intProp("Return log lines after this sequence."),
+                "depth": intProp("Accessibility tree depth."),
+                "interactive": boolProp("Request an interactive inspection."),
+            ], required: ["target"]),
+            tool("faber_act", "Dispatch one action against the latest or explicit snapshot. Never replays a lost reply.", [
+                "target": stringProp("Target id."),
+                "op": stringProp("tap, type, key, swipe, scroll, back, or wait."),
+                "ref": stringProp("@eN ref from the bound snapshot."),
+                "element": stringProp("Semantic element name."),
+                "text": stringProp("Text for type."),
+                "key": stringProp("Key name."),
+                "xy": stringProp("x,y logical point."),
+                "end": stringProp("Swipe end x,y."),
+                "delta": stringProp("Scroll delta x,y."),
+                "norm": stringProp("Normalized x,y in 0...1."),
+                "durationMs": intProp("Wait or swipe duration."),
+                "snapshot": stringProp("Explicit snapshot id."),
+                "epoch": intProp("Explicit epoch."),
+                "actionId": stringProp("Idempotency key."),
+                "expectRoute": stringProp("Route that must be observed."),
+                "thenInspect": boolProp("Inspect again after a settled action."),
+            ], required: ["target", "op"]),
+            tool("faber_matrix", "Run declared faber.yaml matrix cells on isolated web contexts.", [
+                "manifest": stringProp("Path to faber.yaml."),
+                "scenarios": arrayProp("Scenario ids."),
+                "targets": arrayProp("Target ids."),
+            ]),
+            tool("faber_diff", "Compare two PNGs with perceptual SSIM and fail closed on a fully masked frame.", [
+                "before": stringProp("Baseline PNG or directory."),
+                "after": stringProp("Candidate PNG or directory."),
+                "threshold": numberProp("Maximum pixel diff ratio."),
+                "minSsim": numberProp("Minimum SSIM."),
+                "heatmap": stringProp("Heatmap PNG path."),
+                "out": stringProp("Contact sheet PNG path."),
+                "ignore": arrayProp("Ignore regions as x,y,width,height."),
+            ], required: ["before", "after"]),
+            tool("faber_baseline", "Save, check, or list a canonical visual baseline.", [
+                "op": stringProp("save, check, or list."),
+                "image": stringProp("PNG path for save or check."),
+                "platform": stringProp("Platform name."),
+                "name": stringProp("Screen name."),
+                "theme": stringProp("Theme variant."),
+                "posture": stringProp("Device posture."),
+                "dir": stringProp("Baseline store."),
+                "threshold": numberProp("Maximum pixel diff ratio."),
+                "minSsim": numberProp("Minimum SSIM."),
+                "heatmap": stringProp("Heatmap PNG path."),
+                "out": stringProp("Contact sheet PNG path."),
+                "ignore": arrayProp("Ignore regions as x,y,width,height."),
+            ], required: ["op"]),
+            tool("faber_audit", "Run the executable HIG audit for one platform.", [
+                "platform": stringProp("Platform id. Defaults to web."),
+                "target": stringProp("Source path."),
+                "static": boolProp("Run static rules."),
+                "live": boolProp("Grade a live observation."),
+                "rubric": boolProp("Include advisory rubric findings."),
+                "strict": boolProp("Fail on measured violations."),
+                "changedOnly": boolProp("Limit to changed files."),
+                "baseline": stringProp("Ratchet baseline file."),
+            ]),
+            tool("faber_hig", "List, fetch, crosswalk, or search guidelines.", [
+                "op": stringProp("list, rule, crosswalk, or search."),
+                "id": stringProp("Rule id or legacy alias."),
+                "pattern": stringProp("Crosswalk pattern id."),
+                "query": stringProp("Search text."),
+                "platform": stringProp("Platform filter."),
+            ], required: ["op"]),
+            tool("faber_pins", "List, add, verify, resolve, or export Smart Pins.", [
+                "op": stringProp("list, add, verify, resolve, or export."),
+                "project": stringProp("Project id."),
+                "session": stringProp("Session id."),
+                "target": stringProp("Target id."),
+                "platform": stringProp("Platform."),
+                "device": stringProp("desktop or phone."),
+                "screen": stringProp("Screen id."),
+                "nx": numberProp("Normalized x."),
+                "ny": numberProp("Normalized y."),
+                "note": stringProp("One-line note."),
+                "id": stringProp("Pin id."),
+                "state": stringProp("still-failing, cleared, or needs-a-look."),
+                "sha": stringProp("Resolution git sha."),
+                "format": stringProp("agent-brief, json, or markdown."),
+            ], required: ["op"]),
         ]
     }
 
-    // MARK: - Tool Execution
-
     private static func callTool(name: String, arguments: [String: Any]) -> [String: Any] {
+        if ControlRouter.mode() == "daemon" {
+            return forwardTool(name: name, arguments: arguments)
+        }
         var cliArgs: [String] = []
-
         switch name {
-        case "faber_live_status":
-            cliArgs = ["live", "status", "--json"]
-            if (arguments["fast"] as? Bool) == true {
-                cliArgs.append("--fast")
+        case "faber_status", "faber_doctor":
+            cliArgs = ["doctor", "--json"]
+            if (arguments["fix"] as? Bool) == true { cliArgs.append("--fix") }
+        case "faber_target":
+            guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing target op.") }
+            cliArgs = ["target", op, "--json"]
+            append(&cliArgs, "--id", arguments["id"])
+            append(&cliArgs, "--url", arguments["url"])
+            append(&cliArgs, "--platform", arguments["platform"])
+            append(&cliArgs, "--theme", arguments["theme"])
+            if let width = intArg(arguments["width"]) { cliArgs.append(contentsOf: ["--width", String(width)]) }
+            if let height = intArg(arguments["height"]) { cliArgs.append(contentsOf: ["--height", String(height)]) }
+        case "faber_app":
+            guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing app op.") }
+            cliArgs = ["app", op, "--json"]
+            append(&cliArgs, "--target", arguments["target"])
+            append(&cliArgs, "--manifest", arguments["manifest"])
+            append(&cliArgs, "--url", arguments["url"])
+            append(&cliArgs, "--route", arguments["route"])
+        case "faber_inspect":
+            guard let target = arguments["target"] as? String, !target.isEmpty else { return mcpToolError("Missing target.") }
+            cliArgs = ["inspect", "--target", target, "--json"]
+            if (arguments["som"] as? Bool) == true { cliArgs.append("--som") }
+            if (arguments["logs"] as? Bool) == true { cliArgs.append("--logs") }
+            if (arguments["interactive"] as? Bool) == true { cliArgs.append("--interactive") }
+            if let after = intArg(arguments["after"]) { cliArgs.append(contentsOf: ["--after", String(after)]) }
+            if let depth = intArg(arguments["depth"]) { cliArgs.append(contentsOf: ["--depth", String(depth)]) }
+        case "faber_act":
+            guard let target = arguments["target"] as? String, let op = arguments["op"] as? String else {
+                return mcpToolError("Missing target or op.")
             }
-            if let platforms = arguments["platforms"] as? [String], !platforms.isEmpty {
-                cliArgs.append(contentsOf: ["--platforms", platforms.joined(separator: ",")])
+            cliArgs = ["act", "--target", target, op, "--json"]
+            append(&cliArgs, "--ref", arguments["ref"])
+            append(&cliArgs, "--element", arguments["element"])
+            append(&cliArgs, "--text", arguments["text"])
+            append(&cliArgs, "--key", arguments["key"])
+            append(&cliArgs, "--xy", arguments["xy"])
+            append(&cliArgs, "--end", arguments["end"])
+            append(&cliArgs, "--delta", arguments["delta"])
+            append(&cliArgs, "--norm", arguments["norm"])
+            append(&cliArgs, "--snapshot", arguments["snapshot"])
+            append(&cliArgs, "--action-id", arguments["actionId"])
+            append(&cliArgs, "--expect-route", arguments["expectRoute"])
+            if let duration = intArg(arguments["durationMs"]) { cliArgs.append(contentsOf: ["--duration-ms", String(duration)]) }
+            if let epoch = intArg(arguments["epoch"]) { cliArgs.append(contentsOf: ["--epoch", String(epoch)]) }
+            if (arguments["thenInspect"] as? Bool) == true { cliArgs.append("--then-inspect") }
+        case "faber_matrix":
+            cliArgs = ["matrix", "--json"]
+            append(&cliArgs, "--manifest", arguments["manifest"])
+            if let scenarios = arguments["scenarios"] as? [String], !scenarios.isEmpty {
+                cliArgs.append(contentsOf: ["--scenarios", scenarios.joined(separator: ",")])
             }
-            if let host = arguments["host"] as? String, !host.isEmpty {
-                cliArgs.append(contentsOf: ["--host", host])
+            if let targets = arguments["targets"] as? [String], !targets.isEmpty {
+                cliArgs.append(contentsOf: ["--targets", targets.joined(separator: ",")])
             }
-
-        case "faber_live_state":
-            cliArgs = ["live", "state", "--json"]
-
-        case "faber_live_navigate":
-            guard let platform = arguments["platform"] as? String,
-                  let routeId = arguments["routeId"] as? String
-            else {
-                return mcpToolError("Missing required arguments 'platform' and 'routeId'.")
-            }
-            cliArgs = ["live", "route", routeId, "--platform", platform, "--json"]
-            if let repo = arguments["repo"] as? String, !repo.isEmpty {
-                cliArgs.append(contentsOf: ["--repo", repo])
-            }
-            if let theme = arguments["theme"] as? String, !theme.isEmpty {
-                cliArgs.append(contentsOf: ["--theme", theme])
-            }
-            if let fixture = arguments["fixture"] as? String, !fixture.isEmpty {
-                cliArgs.append(contentsOf: ["--fixture", fixture])
-            }
-
-        case "faber_live_snapshot":
-            guard let platform = arguments["platform"] as? String else {
-                return mcpToolError("Missing required argument 'platform'.")
-            }
-            let outPath = (arguments["out"] as? String)?.isEmpty == false
-                ? (arguments["out"] as! String)
-                : FileManager.default.temporaryDirectory
-                    .appendingPathComponent("faber-mcp-snapshot-\(platform)-\(UUID().uuidString).png").path
-            cliArgs = ["live", "snapshot", "--platform", platform, "--out", outPath, "--json"]
-            if let url = arguments["url"] as? String, !url.isEmpty {
-                cliArgs.append(contentsOf: ["--url", url])
-            }
-            if let repo = arguments["repo"] as? String, !repo.isEmpty {
-                cliArgs.append(contentsOf: ["--repo", repo])
-            }
-            if let device = arguments["device"] as? String, !device.isEmpty {
-                cliArgs.append(contentsOf: ["--device", device])
-            }
-            if let host = arguments["host"] as? String, !host.isEmpty {
-                cliArgs.append(contentsOf: ["--host", host])
-            }
-
-        case "faber_live_ax_tree":
-            guard let platform = arguments["platform"] as? String else {
-                return mcpToolError("Missing required argument 'platform'.")
-            }
-            cliArgs = ["live", "ax-tree", "--platform", platform, "--json"]
-            if let device = arguments["device"] as? String, !device.isEmpty {
-                cliArgs.append(contentsOf: ["--device", device])
-            }
-            if let host = arguments["host"] as? String, !host.isEmpty {
-                cliArgs.append(contentsOf: ["--host", host])
-            }
-
         case "faber_diff":
-            guard let before = arguments["before"] as? String,
-                  let after = arguments["after"] as? String
-            else {
-                return mcpToolError("Missing required arguments 'before' and 'after'.")
+            guard let before = arguments["before"] as? String, let after = arguments["after"] as? String else {
+                return mcpToolError("Missing before and after.")
             }
             cliArgs = ["diff", before, after, "--json"]
-            if let threshold = numberArg(arguments["threshold"]) {
-                cliArgs.append(contentsOf: ["--threshold", String(threshold)])
-            }
-            if let minSsim = numberArg(arguments["minSsim"]) {
-                cliArgs.append(contentsOf: ["--min-ssim", String(minSsim)])
-            }
-            if let heatmap = arguments["heatmap"] as? String, !heatmap.isEmpty {
-                cliArgs.append(contentsOf: ["--heatmap", heatmap])
-            }
-            if let out = arguments["out"] as? String, !out.isEmpty {
-                cliArgs.append(contentsOf: ["--out", out])
-            }
+            if let threshold = numberArg(arguments["threshold"]) { cliArgs.append(contentsOf: ["--threshold", String(threshold)]) }
+            if let minSsim = numberArg(arguments["minSsim"]) { cliArgs.append(contentsOf: ["--min-ssim", String(minSsim)]) }
+            append(&cliArgs, "--heatmap", arguments["heatmap"])
+            append(&cliArgs, "--out", arguments["out"])
             if let ignores = arguments["ignore"] as? [String] {
-                for region in ignores {
-                    cliArgs.append(contentsOf: ["--ignore", region])
+                for region in ignores { cliArgs.append(contentsOf: ["--ignore", region]) }
+            }
+        case "faber_baseline":
+            guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing baseline op.") }
+            switch op {
+            case "save", "check":
+                guard let image = arguments["image"] as? String, let platform = arguments["platform"] as? String, let bName = arguments["name"] as? String else {
+                    return mcpToolError("Baseline \(op) needs image, platform, and name.")
                 }
+                cliArgs = ["baseline", op, image, "--platform", platform, "--name", bName, "--json"]
+            case "list":
+                cliArgs = ["baseline", "list", "--json"]
+            default:
+                return mcpToolError("Unknown baseline op '\(op)'.")
             }
-
-        case "faber_baseline_save":
-            guard let image = arguments["image"] as? String,
-                  let platform = arguments["platform"] as? String,
-                  let bName = arguments["name"] as? String
-            else {
-                return mcpToolError("Missing required arguments 'image', 'platform', and 'name'.")
-            }
-            cliArgs = ["baseline", "save", image, "--platform", platform, "--name", bName, "--json"]
-            if let theme = arguments["theme"] as? String, !theme.isEmpty {
-                cliArgs.append(contentsOf: ["--theme", theme])
-            }
-            if let posture = arguments["posture"] as? String, !posture.isEmpty {
-                cliArgs.append(contentsOf: ["--posture", posture])
-            }
-            if let dir = arguments["dir"] as? String, !dir.isEmpty {
-                cliArgs.append(contentsOf: ["--dir", dir])
-            }
+            append(&cliArgs, "--theme", arguments["theme"])
+            append(&cliArgs, "--posture", arguments["posture"])
+            append(&cliArgs, "--dir", arguments["dir"])
+            append(&cliArgs, "--heatmap", arguments["heatmap"])
+            append(&cliArgs, "--out", arguments["out"])
+            if let threshold = numberArg(arguments["threshold"]) { cliArgs.append(contentsOf: ["--threshold", String(threshold)]) }
+            if let minSsim = numberArg(arguments["minSsim"]) { cliArgs.append(contentsOf: ["--min-ssim", String(minSsim)]) }
             if let ignores = arguments["ignore"] as? [String] {
-                for region in ignores {
-                    cliArgs.append(contentsOf: ["--ignore", region])
-                }
+                for region in ignores { cliArgs.append(contentsOf: ["--ignore", region]) }
             }
-
-        case "faber_baseline_check":
-            guard let image = arguments["image"] as? String,
-                  let platform = arguments["platform"] as? String,
-                  let bName = arguments["name"] as? String
-            else {
-                return mcpToolError("Missing required arguments 'image', 'platform', and 'name'.")
-            }
-            cliArgs = ["baseline", "check", image, "--platform", platform, "--name", bName, "--json"]
-            if let theme = arguments["theme"] as? String, !theme.isEmpty {
-                cliArgs.append(contentsOf: ["--theme", theme])
-            }
-            if let posture = arguments["posture"] as? String, !posture.isEmpty {
-                cliArgs.append(contentsOf: ["--posture", posture])
-            }
-            if let dir = arguments["dir"] as? String, !dir.isEmpty {
-                cliArgs.append(contentsOf: ["--dir", dir])
-            }
-            if let threshold = numberArg(arguments["threshold"]) {
-                cliArgs.append(contentsOf: ["--threshold", String(threshold)])
-            }
-            if let minSsim = numberArg(arguments["minSsim"]) {
-                cliArgs.append(contentsOf: ["--min-ssim", String(minSsim)])
-            }
-            if let heatmap = arguments["heatmap"] as? String, !heatmap.isEmpty {
-                cliArgs.append(contentsOf: ["--heatmap", heatmap])
-            }
-            if let out = arguments["out"] as? String, !out.isEmpty {
-                cliArgs.append(contentsOf: ["--out", out])
-            }
-
-        case "faber_baseline_list":
-            cliArgs = ["baseline", "list", "--json"]
-            if let platform = arguments["platform"] as? String, !platform.isEmpty {
-                cliArgs.append(contentsOf: ["--platform", platform])
-            }
-            if let dir = arguments["dir"] as? String, !dir.isEmpty {
-                cliArgs.append(contentsOf: ["--dir", dir])
-            }
-
-        case "faber_contact_sheet":
-            guard let out = arguments["out"] as? String, !out.isEmpty else {
-                return mcpToolError("Missing required argument 'out'.")
-            }
-            cliArgs = ["contact-sheet", "--out", out, "--json"]
-            if let inputs = arguments["inputs"] as? [String] {
-                cliArgs.append(contentsOf: inputs)
-            }
-            if let dir = arguments["dir"] as? String, !dir.isEmpty {
-                cliArgs.append(contentsOf: ["--dir", dir])
-            }
-            if (arguments["fromLiveState"] as? Bool) == true {
-                cliArgs.append("--from-live-state")
-            }
-            if let cols = intArg(arguments["columns"]) {
-                cliArgs.append(contentsOf: ["--columns", String(cols)])
-            }
-            if let title = arguments["title"] as? String, !title.isEmpty {
-                cliArgs.append(contentsOf: ["--title", title])
-            }
-
+        case "faber_audit":
+            cliArgs = ["audit", "--json"]
+            if (arguments["static"] as? Bool) != false { cliArgs.append("--static") }
+            if (arguments["live"] as? Bool) == true { cliArgs.append("--live") }
+            if (arguments["rubric"] as? Bool) == true { cliArgs.append("--rubric") }
+            if (arguments["strict"] as? Bool) == true { cliArgs.append("--strict") }
+            if (arguments["changedOnly"] as? Bool) == true { cliArgs.append("--changed-only") }
+            append(&cliArgs, "--platform", arguments["platform"] ?? "web")
+            append(&cliArgs, "--target", arguments["target"])
+            append(&cliArgs, "--baseline", arguments["baseline"])
+        case "faber_hig":
+            guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing hig op.") }
+            cliArgs = ["hig", op, "--json"]
+            if let id = arguments["id"] as? String, op == "rule" { cliArgs.append(id) }
+            if let pattern = arguments["pattern"] as? String, op == "crosswalk" { cliArgs.append(pattern) }
+            if let query = arguments["query"] as? String, op == "search" { cliArgs.append(query) }
+            append(&cliArgs, "--platform", arguments["platform"])
+        case "faber_pins":
+            guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing pins op.") }
+            cliArgs = ["pins", op, "--json"]
+            append(&cliArgs, "--project", arguments["project"])
+            append(&cliArgs, "--session", arguments["session"])
+            append(&cliArgs, "--target", arguments["target"])
+            append(&cliArgs, "--platform", arguments["platform"])
+            append(&cliArgs, "--device", arguments["device"])
+            append(&cliArgs, "--screen", arguments["screen"])
+            append(&cliArgs, "--note", arguments["note"])
+            append(&cliArgs, "--role", arguments["role"])
+            append(&cliArgs, "--name", arguments["name"])
+            append(&cliArgs, "--id", arguments["id"])
+            append(&cliArgs, "--state", arguments["state"])
+            append(&cliArgs, "--sha", arguments["sha"])
+            append(&cliArgs, "--format", arguments["format"])
+            if let nx = numberArg(arguments["nx"]) { cliArgs.append(contentsOf: ["--nx", String(nx)]) }
+            if let ny = numberArg(arguments["ny"]) { cliArgs.append(contentsOf: ["--ny", String(ny)]) }
         default:
             return mcpToolError("Unknown tool '\(name)'.")
         }
+        return toolResult(CLIRunner.run(arguments: cliArgs))
+    }
 
-        let output = CLIRunner.run(arguments: cliArgs)
-        let text = !output.stdout.isEmpty ? output.stdout.trimmingCharacters(in: .newlines)
-            : output.stderr.trimmingCharacters(in: .newlines)
+    private static func forwardTool(name: String, arguments: [String: Any]) -> [String: Any] {
+        let method: String
+        switch name {
+        case "faber_status", "faber_doctor": method = "daemon.health"
+        case "faber_target": method = "session.list"
+        case "faber_app": method = "app.run"
+        case "faber_inspect": method = "inspect"
+        case "faber_act": method = "act"
+        case "faber_matrix": method = "matrix.run"
+        case "faber_diff": method = "diff.run"
+        case "faber_baseline": method = "baseline.op"
+        case "faber_audit": method = "audit.run"
+        case "faber_hig": method = "hig.query"
+        case "faber_pins": method = "pins.op"
+        default: return mcpToolError("Unknown tool '\(name)'.")
+        }
+        do {
+            let data = try ControlRouter.roundTrip(method: method, params: ["tool": name, "arguments": arguments])
+            let text = String(decoding: data, as: UTF8.self)
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            return [
+                "content": [["type": "text", "text": text]],
+                "isError": object?["error"] != nil,
+            ]
+        } catch {
+            return mcpToolError(error.localizedDescription)
+        }
+    }
+
+    private static func toolResult(_ output: CLIOutput) -> [String: Any] {
+        let text = !output.stdout.isEmpty ? output.stdout.trimmingCharacters(in: .newlines) : output.stderr.trimmingCharacters(in: .newlines)
         return [
-            "content": [
-                [
-                    "type": "text",
-                    "text": text,
-                ],
-            ],
+            "content": [["type": "text", "text": text]],
             "isError": output.exitCode != 0,
         ]
     }
+
+    private static func append(_ args: inout [String], _ flag: String, _ value: Any?) {
+        guard let text = value as? String, !text.isEmpty else { return }
+        args.append(contentsOf: [flag, text])
+    }
+
+    private static func tool(_ name: String, _ description: String, _ properties: [String: Any], required: [String] = []) -> [String: Any] {
+        var schema: [String: Any] = ["type": "object", "properties": properties]
+        if !required.isEmpty { schema["required"] = required }
+        return ["name": name, "description": description, "inputSchema": schema]
+    }
+
+    private static func stringProp(_ description: String) -> [String: Any] { ["type": "string", "description": description] }
+    private static func boolProp(_ description: String) -> [String: Any] { ["type": "boolean", "description": description] }
+    private static func intProp(_ description: String) -> [String: Any] { ["type": "integer", "description": description] }
+    private static func numberProp(_ description: String) -> [String: Any] { ["type": "number", "description": description] }
+    private static func arrayProp(_ description: String) -> [String: Any] { ["type": "array", "items": ["type": "string"], "description": description] }
 
     private static func mcpToolError(_ message: String) -> [String: Any] {
         [

@@ -13,11 +13,13 @@ enum CLIError: Error, LocalizedError, Equatable {
     case usage(String)
     case runtime(String)
     case validationFailed([String])
+    case infra(String)
 
     var exitCode: Int32 {
         switch self {
         case .usage: return 2
         case .runtime, .validationFailed: return 1
+        case .infra: return 3
         }
     }
 
@@ -29,6 +31,8 @@ enum CLIError: Error, LocalizedError, Equatable {
             return message
         case .validationFailed(let issues):
             return issues.joined(separator: "\n")
+        case .infra(let message):
+            return message
         }
     }
 }
@@ -138,6 +142,16 @@ enum CLICommand: Equatable, Sendable {
         json: Bool
     )
     case mcp
+    case doctor(fix: Bool, json: Bool)
+    case target(TargetVerb)
+    case app(AppVerb)
+    case inspect(InspectCommand)
+    case act(ActCommand)
+    case matrix(MatrixCommand)
+    case higAudit(HIGAuditCommand)
+    case hig(HIGVerb)
+    case pins(PinsVerb)
+    case daemon(DaemonVerb)
 }
 
 enum CLIParser {
@@ -177,6 +191,24 @@ enum CLIParser {
             return try parseGate(Array(arguments.dropFirst()))
         case "audit":
             return try parseAudit(Array(arguments.dropFirst()))
+        case "doctor":
+            return try parseDoctor(Array(arguments.dropFirst()))
+        case "target":
+            return try parseTarget(Array(arguments.dropFirst()))
+        case "app":
+            return try parseApp(Array(arguments.dropFirst()))
+        case "inspect":
+            return try parseInspect(Array(arguments.dropFirst()))
+        case "act":
+            return try parseAct(Array(arguments.dropFirst()))
+        case "matrix":
+            return try parseMatrix(Array(arguments.dropFirst()))
+        case "hig":
+            return try parseHIG(Array(arguments.dropFirst()))
+        case "pins":
+            return try parsePins(Array(arguments.dropFirst()))
+        case "daemon":
+            return try parseDaemon(Array(arguments.dropFirst()))
         // v3 commands
         case "routes":
             return try parseRoutes(Array(arguments.dropFirst()))
@@ -842,6 +874,9 @@ enum CLIParser {
     private static func parseAudit(_ args: [String]) throws -> CLICommand {
         if args.first == "diff" {
             return try parseAuditDiff(Array(args.dropFirst()))
+        }
+        if isOrthogonalAudit(args) {
+            return try parseHIGAudit(args)
         }
 
         var spikeDirPath: String?
@@ -3167,7 +3202,12 @@ enum CLIParser {
 
     // MARK: - Helpers
 
-    private static func splitFlag(_ arg: String) -> (flag: String, inlineValue: String?)? {
+    static func isOrthogonalAudit(_ args: [String]) -> Bool {
+        args.contains("--static") || args.contains("--live") || args.contains("--rubric")
+            || args.contains("--platform") || args.contains(where: { $0.hasPrefix("--platform=") })
+    }
+
+    static func splitFlag(_ arg: String) -> (flag: String, inlineValue: String?)? {
         guard arg.hasPrefix("-"), arg != "-" else { return nil }
         if let eqIndex = arg.firstIndex(of: "=") {
             let flag = String(arg[..<eqIndex])
@@ -3177,7 +3217,7 @@ enum CLIParser {
         return (arg, nil)
     }
 
-    private static func consumeValue(
+    static func consumeValue(
         flag: String,
         inlineValue: String?,
         args: [String],
@@ -3327,6 +3367,9 @@ enum CLIParser {
     }
 
     static func helpText(for subcommand: String?) -> String {
+        if let orthogonal = OrthogonalHelp.text(for: subcommand) {
+            return orthogonal
+        }
         switch subcommand?.lowercased() {
         case "init":
             return """
@@ -3452,6 +3495,7 @@ enum CLIParser {
             return """
             Usage:
               faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--allow-local-headless] [--cells <csv>] [--lima-instance <name>] [--app-cmd <cmd>] [--serial <id>] [--udid <id>] [--bundle-id <id>] [--url <url>] [--windows-transport ssh|winrm] [--json]
+              faber audit [--static] [--live] [--rubric] [--platform web] [--baseline <file>] [--changed-only] [--strict] [--json]
               faber audit diff <runA> <runB> [--out <contact-sheet-or-dir>] [--threshold <float>] [--json]
 
             Executes the deterministic 10-phase visual & conformance audit runner for one
@@ -3591,7 +3635,18 @@ enum CLIParser {
               faber diff <before> <after> [--out <sheet.png>] [--heatmap <heatmap.png>] [--threshold <0.01>] [--min-ssim <0.95>] [--ignore <x,y,w,h>] [--json]
               faber baseline save | check | list [--platform <p>] [--name <n>] [--dir <root>] [--json]
               faber contact-sheet [<label=path.png>...] [--dir <dir>] [--from-live-state] --out <sheet.png> [--columns <n>] [--title <text>] [--json]
-              faber mcp                 Start stdio JSON-RPC 2.0 MCP server for AI agents
+              faber mcp                 Start stdio JSON-RPC 2.0 MCP server (12 orthogonal tools)
+
+            Operate Runtime (v1) Commands:
+              faber doctor [--fix] [--json]
+              faber target list|up|down|set|snapshot|restore|suspend|resume [--id <target>] [--url <url>] [--json]
+              faber app build|install|launch|kill|seed|route [--target <id>] [--manifest <faber.yaml>] [--json]
+              faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--json]
+              faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
+              faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
+              faber hig list|rule <id>|crosswalk <pattern>|search <q> [--json]
+              faber pins list|add|verify|resolve|export [--format agent-brief|json|markdown] [--json]
+              faber daemon status|start|stop [--json]
 
             Global Options:
               -h, --help                Show help for faber or a subcommand

@@ -1,0 +1,113 @@
+import Darwin
+import Foundation
+
+/// 4-byte big-endian length prefix plus one JSON-RPC 2.0 body, matching `faberd` `control.sock`.
+enum DaemonControlClient {
+    static func exchange(socketPath: String, request: Data, timeoutMs: Int = 2_000) throws -> Data {
+        guard request.count > 0, request.count <= 16 * 1024 * 1024 else {
+            throw CLIError.infra("control request exceeds the 16 MiB frame limit")
+        }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw CLIError.infra("unable to open a control socket") }
+        defer { _ = Darwin.close(fd) }
+        var addr = sockaddr_un()
+        memset(&addr, 0, MemoryLayout<sockaddr_un>.size)
+        addr.sun_family = sa_family_t(AF_UNIX)
+        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        guard socketPath.utf8.count < 104 else {
+            throw CLIError.infra("control socket path is too long")
+        }
+        withUnsafeMutablePointer(to: &addr.sun_path.0) { dest in
+            socketPath.withCString { src in _ = strncpy(dest, src, 103) }
+        }
+        let connected = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                connect(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else {
+            throw CLIError.infra("control socket is not accepting connections")
+        }
+        var frame = Data()
+        var length = UInt32(request.count).bigEndian
+        withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
+        frame.append(request)
+        try writeAll(fd, frame, timeoutMs: timeoutMs)
+        let prefix = try readExact(fd, 4, timeoutMs: timeoutMs)
+        let size = prefix.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+        guard size > 0, size <= 16 * 1024 * 1024 else {
+            throw CLIError.infra("control response length is invalid")
+        }
+        return try readExact(fd, Int(size), timeoutMs: timeoutMs)
+    }
+
+    private static func writeAll(_ fd: Int32, _ data: Data, timeoutMs: Int) throws {
+        var offset = 0
+        try data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            while offset < data.count {
+                try wait(fd, events: Int16(POLLOUT), timeoutMs: timeoutMs)
+                let wrote = Darwin.write(fd, base.advanced(by: offset), data.count - offset)
+                if wrote > 0 {
+                    offset += wrote
+                } else if wrote < 0 && errno != EINTR {
+                    throw CLIError.infra("control socket write failed")
+                }
+            }
+        }
+    }
+
+    private static func readExact(_ fd: Int32, _ count: Int, timeoutMs: Int) throws -> Data {
+        var data = Data()
+        data.reserveCapacity(count)
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while data.count < count {
+            try wait(fd, events: Int16(POLLIN), timeoutMs: timeoutMs)
+            let chunk = min(buffer.count, count - data.count)
+            let readCount = buffer.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return Darwin.read(fd, base, chunk)
+            }
+            if readCount > 0 {
+                data.append(buffer, count: readCount)
+            } else if readCount == 0 {
+                throw CLIError.infra("control socket closed before a full frame")
+            } else if errno != EINTR {
+                throw CLIError.infra("control socket read failed")
+            }
+        }
+        return data
+    }
+
+    private static func wait(_ fd: Int32, events: Int16, timeoutMs: Int) throws {
+        var pollfd = pollfd(fd: fd, events: events, revents: 0)
+        let ready = Darwin.poll(&pollfd, 1, Int32(timeoutMs))
+        if ready == 0 { throw CLIError.infra("control socket timed out") }
+        if ready < 0 && errno != EINTR { throw CLIError.infra("control socket poll failed") }
+    }
+}
+
+enum ControlRouter {
+    static func mode(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        environment["FABER_CONTROL_MODE"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "local"
+    }
+
+    static func socketPath(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        if let raw = environment["FABER_CONTROL_SOCK"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return raw
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".faber/daemon/control.sock").path
+    }
+
+    static func roundTrip(method: String, params: [String: Any], environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Data {
+        let body: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": params,
+        ]
+        let request = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        return try DaemonControlClient.exchange(socketPath: socketPath(environment: environment), request: request)
+    }
+}

@@ -1,6 +1,8 @@
 import CoreGraphics
 import Foundation
 import FaberCore
+import FaberProtocol
+import FaberRuntime
 
 // MARK: - JSON Receipts
 
@@ -76,6 +78,23 @@ enum CLIRunner {
             command = try CLIParser.parse(arguments)
         } catch let error as CLIError {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: error.exitCode, json: wantsJSON)
+        } catch let failure as AgentFailure {
+            if wantsJSON, let encoded = try? encodeJSON(failure) {
+                return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: 1)
+            }
+            return CLIOutput(stdout: "", stderr: "\(CLIConstants.toolName): \(failure.code.rawValue) \(failure.message)\n", exitCode: 1)
+        } catch let error as ControlPlaneError {
+            let message: String
+            let exit: Int32
+            switch error {
+            case .usage(let text):
+                message = text
+                exit = 2
+            case .unavailable(let text):
+                message = text
+                exit = 3
+            }
+            return formattedErrorOutput(message: message, exitCode: exit, json: wantsJSON)
         } catch {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: 1, json: wantsJSON)
         }
@@ -215,9 +234,47 @@ enum CLIRunner {
             case .mcp:
                 MCPServer.runStdio()
                 return CLIOutput(stdout: "", stderr: "", exitCode: 0)
+
+            case .doctor(let fix, let json):
+                return try OrthogonalCommands.doctor(fix: fix, json: json)
+            case .target(let verb):
+                return try OrthogonalCommands.target(verb)
+            case .app(let verb):
+                return try OrthogonalCommands.app(verb)
+            case .inspect(let command):
+                return try OrthogonalCommands.inspect(command)
+            case .act(let command):
+                return try OrthogonalCommands.act(command)
+            case .matrix(let command):
+                return try OrthogonalCommands.matrix(command)
+            case .higAudit(let command):
+                return try OrthogonalCommands.higAudit(command)
+            case .hig(let verb):
+                return try OrthogonalCommands.hig(verb)
+            case .pins(let verb):
+                return try OrthogonalCommands.pins(verb)
+            case .daemon(let verb):
+                return try OrthogonalCommands.daemon(verb)
             }
         } catch let error as CLIError {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: error.exitCode, json: wantsJSON)
+        } catch let failure as AgentFailure {
+            if wantsJSON, let encoded = try? encodeJSON(failure) {
+                return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: 1)
+            }
+            return CLIOutput(stdout: "", stderr: "\(CLIConstants.toolName): \(failure.code.rawValue) \(failure.message)\n", exitCode: 1)
+        } catch let error as ControlPlaneError {
+            let message: String
+            let exit: Int32
+            switch error {
+            case .usage(let text):
+                message = text
+                exit = 2
+            case .unavailable(let text):
+                message = text
+                exit = 3
+            }
+            return formattedErrorOutput(message: message, exitCode: exit, json: wantsJSON)
         } catch {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: 1, json: wantsJSON)
         }
