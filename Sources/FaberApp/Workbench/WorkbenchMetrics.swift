@@ -19,11 +19,18 @@ enum WorkbenchMetrics {
     static let inspectorMaxWidth: CGFloat = 360
     static let compareOverflowWidth: CGFloat = 760
     static let compareOverflowHeight: CGFloat = 680
-    static let atlasDefaultWidth: CGFloat = 1040
-    static let atlasDefaultHeight: CGFloat = 720
-    static let atlasMinWidth: CGFloat = 760
-    static let atlasMinHeight: CGFloat = 520
+    static let atlasDefaultWidth: CGFloat = 1180
+    static let atlasDefaultHeight: CGFloat = 780
+    static let atlasMinWidth: CGFloat = 860
+    static let atlasMinHeight: CGFloat = 580
     static let atlasSidebarWidth: CGFloat = 264
+    static let atlasPlatformIconSize: CGFloat = 24
+    static let atlasPlatformIconFillOpacity: Double = 0.14
+    static let atlasBadgeCornerRadius: CGFloat = 6
+    static let atlasRuleBadgeHorizontalPadding: CGFloat = 7
+    static let atlasRuleBadgeVerticalPadding: CGFloat = 3
+    static let atlasRuleBadgeSpacing: CGFloat = 6
+    static let atlasCardRowSpacing: CGFloat = 6
 
     // MARK: - Spacing & Padding (4pt micro-grid)
     static let spaceXXS: CGFloat = 2
@@ -124,7 +131,7 @@ enum WorkbenchMetrics {
     // MARK: - Typography Display Sizes
     static let microFontSize: CGFloat = 10
     static let badgeFontSize: CGFloat = 11
-    static let atlasCardMinWidth: CGFloat = 220
+    static let atlasCardMinWidth: CGFloat = 340
 
     // MARK: - Type Scale Multipliers
     static let typeScaleDefault: Double = 1.0

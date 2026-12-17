@@ -19,7 +19,7 @@ final class HIGAtlasViewModel {
         NativeOSColumn(id: "android", title: "Android", symbol: "iphone.gen3", sourceKey: "android"),
         NativeOSColumn(id: "windows", title: "Windows 11", symbol: "rectangle.grid.2x2", sourceKey: "windows"),
         NativeOSColumn(id: "linux", title: "Linux", symbol: "terminal", sourceKey: "linux"),
-        NativeOSColumn(id: "harmonyos", title: "HarmonyOS NEXT", symbol: "apps.iphone", sourceKey: "harmonyos"),
+        NativeOSColumn(id: "harmonyos", title: "HarmonyOS NEXT", symbol: "apps.iphone", sourceKey: "harmony"),
         NativeOSColumn(id: "web", title: "Web", symbol: "globe", sourceKey: "web"),
     ]
 
@@ -40,9 +40,17 @@ final class HIGAtlasViewModel {
         eraCards.contains(where: \.needsAttention)
     }
 
+    func entry(for column: NativeOSColumn, in pattern: CrosswalkPattern) -> CrosswalkPlatformEntry? {
+        pattern.platforms[column.id] ?? pattern.platforms[column.sourceKey]
+    }
+
+    func eraCard(for column: NativeOSColumn) -> EraRuntimeCard? {
+        eraCards.first { $0.platformKey == column.id || $0.platformKey == column.sourceKey }
+    }
+
     func nativeConstructs(for column: NativeOSColumn, entry: CrosswalkPlatformEntry?) -> [String] {
         guard let entry else { return [] }
-        guard column.sourceKey == "apple" else { return entry.nativeConstructs }
+        guard entry.platform == "apple" else { return entry.nativeConstructs }
         let iosHints = ["ios", "iphone", "tabview", "44pt", "44x44"]
         let macHints = ["macos", "mac ", "navigationsplitview", "inspector", "toolbar", "glass", "hiddentitlebar"]
         let filtered = entry.nativeConstructs.filter { construct in
@@ -91,16 +99,25 @@ final class HIGAtlasViewModel {
     }
 }
 
-/// `⌘⇧H` Utility Window presenting the curated 9-pattern × 7-OS HIG crosswalk (including Linux GNOME/Adwaita).
+/// `⇧⌘H` Window presenting the curated 9-pattern × 7-OS HIG crosswalk (including Linux GNOME/Adwaita & HarmonyOS NEXT).
 struct HIGAtlasWindowView: View {
     var workbench: WorkbenchViewModel?
+    @Environment(\.openWindow) private var openWindow
     @State private var viewModel: HIGAtlasViewModel
     @State private var eraDigestExpanded = false
+    @State private var selectedPlatformFilter: String?
     @State private var pendingAdoption: FaberEraTargetEditor.Adoption?
 
     init(workbench: WorkbenchViewModel? = nil) {
         self.workbench = workbench
         _viewModel = State(initialValue: HIGAtlasViewModel())
+    }
+
+    private var visibleColumns: [NativeOSColumn] {
+        guard let selectedPlatformFilter else {
+            return HIGAtlasViewModel.nativeOSColumns
+        }
+        return HIGAtlasViewModel.nativeOSColumns.filter { $0.id == selectedPlatformFilter }
     }
 
     var body: some View {
@@ -117,7 +134,7 @@ struct HIGAtlasWindowView: View {
                 .padding(.vertical, WorkbenchMetrics.spaceXS)
                 .tag(pattern.id)
             }
-            .searchable(text: $viewModel.searchQuery, placement: .sidebar, prompt: "Search 9 HIG patterns…")
+            .searchable(text: $viewModel.searchQuery, placement: .sidebar, prompt: "Search HIG patterns")
             .navigationSplitViewColumnWidth(min: WorkbenchMetrics.atlasSidebarWidth, ideal: WorkbenchMetrics.atlasSidebarWidth)
         } detail: {
             if let error = viewModel.loadError {
@@ -130,6 +147,40 @@ struct HIGAtlasWindowView: View {
                 patternDetailView(pattern)
             } else {
                 ContentUnavailableView("Select a Pattern", systemImage: "book")
+            }
+        }
+        .navigationTitle("HIG Pattern Atlas")
+        .toolbar {
+            ToolbarItemGroup(placement: .automatic) {
+                Button {
+                    openWindow(id: "workbench")
+                } label: {
+                    Label("Workbench", systemImage: "macwindow.on.rectangle")
+                }
+                .help("Return to Faber Workbench (⌘0)")
+
+                Button {
+                    openWindow(id: "icon-studio")
+                } label: {
+                    Label("Icon Studio", systemImage: "app.dashed")
+                }
+                .help("Open Icon Studio (⇧⌘I)")
+
+                Button {
+                    eraDigestExpanded.toggle()
+                } label: {
+                    HStack(spacing: WorkbenchMetrics.spaceXS) {
+                        Image(systemName: "clock")
+                        Text("Era & Runtime")
+                        if viewModel.atlasNeedsAttention {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                        }
+                    }
+                }
+                .help("Toggle Era & Runtime Digest")
+                .accessibilityLabel(viewModel.atlasNeedsAttention ? "Era & Runtime, needs attention" : "Era & Runtime")
             }
         }
         .frame(minWidth: WorkbenchMetrics.atlasMinWidth, minHeight: WorkbenchMetrics.atlasMinHeight)
@@ -171,26 +222,23 @@ struct HIGAtlasWindowView: View {
     private func patternDetailView(_ pattern: CrosswalkPattern) -> some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
-                eraDigestSection
-
                 VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-                    HStack(spacing: WorkbenchMetrics.spaceSM) {
-                        Text(pattern.title)
-                            .font(.title2.weight(.bold))
-                        if viewModel.atlasNeedsAttention {
-                            Circle()
-                                .fill(Color.accentColor)
-                                .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                                .accessibilityLabel("Era or runtime needs attention")
-                        }
-                        Spacer(minLength: 0)
-                    }
+                    Text(pattern.title)
+                        .font(.title2.weight(.bold))
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(pattern.intent)
                         .font(.body)
                         .foregroundStyle(.secondary)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("Native component crosswalk · \(WorkbenchMetrics.nativeOSCount) platforms")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
+                }
+
+                if eraDigestExpanded {
+                    eraDigestPanel
                 }
 
                 if !pattern.sharedInvariants.isEmpty {
@@ -201,8 +249,15 @@ struct HIGAtlasWindowView: View {
                                 .foregroundStyle(.secondary)
                                 .textCase(.uppercase)
                             ForEach(pattern.sharedInvariants, id: \.self) { invariant in
-                                Label(invariant, systemImage: "checkmark.shield")
-                                    .font(.callout)
+                                HStack(alignment: .firstTextBaseline, spacing: WorkbenchMetrics.spaceSM) {
+                                    Image(systemName: "checkmark.shield")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.accentColor)
+                                    Text(invariant)
+                                        .font(.callout)
+                                        .lineLimit(nil)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                         }
                         Spacer(minLength: 0)
@@ -214,15 +269,22 @@ struct HIGAtlasWindowView: View {
                     )
                 }
 
+                platformFilterStrip
+
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: WorkbenchMetrics.atlasCardMinWidth), spacing: WorkbenchMetrics.spaceMD)],
-                    spacing: WorkbenchMetrics.spaceMD
+                    columns: [
+                        GridItem(
+                            .adaptive(minimum: WorkbenchMetrics.atlasCardMinWidth),
+                            spacing: WorkbenchMetrics.spaceLG,
+                            alignment: .top
+                        ),
+                    ],
+                    spacing: WorkbenchMetrics.spaceLG
                 ) {
-                    ForEach(HIGAtlasViewModel.nativeOSColumns) { column in
-                        platformCrosswalkCard(
-                            column: column,
-                            entry: pattern.platforms[column.sourceKey] ?? pattern.platforms[column.id]
-                        )
+                    ForEach(visibleColumns) { column in
+                        if let entry = viewModel.entry(for: column, in: pattern) {
+                            platformCrosswalkCard(column: column, entry: entry)
+                        }
                     }
                 }
             }
@@ -230,28 +292,77 @@ struct HIGAtlasWindowView: View {
         }
     }
 
-    private var eraDigestSection: some View {
-        DisclosureGroup(isExpanded: $eraDigestExpanded) {
-            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-                ForEach(viewModel.eraCards) { card in
-                    eraCard(card)
+    private var platformFilterStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                filterButton(title: "All (\(WorkbenchMetrics.nativeOSCount))", isSelected: selectedPlatformFilter == nil) {
+                    selectedPlatformFilter = nil
+                }
+
+                ForEach(HIGAtlasViewModel.nativeOSColumns) { column in
+                    filterButton(title: column.title, isSelected: selectedPlatformFilter == column.id) {
+                        selectedPlatformFilter = (selectedPlatformFilter == column.id) ? nil : column.id
+                    }
                 }
             }
-            .padding(.top, WorkbenchMetrics.spaceSM)
-        } label: {
+        }
+    }
+
+    @ViewBuilder
+    private func filterButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        if isSelected {
+            Button(title, action: action)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        } else {
+            Button(title, action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+    }
+
+    private var eraDigestPanel: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
             HStack(spacing: WorkbenchMetrics.spaceSM) {
                 Text("Era & Runtime")
-                    .font(.callout.weight(.semibold))
+                    .font(.headline)
                 if viewModel.atlasNeedsAttention {
                     Circle()
                         .fill(Color.accentColor)
                         .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                        .accessibilityLabel("Era or runtime needs attention")
                 }
                 Spacer(minLength: 0)
-                Text("Quiet digest")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                Button("Hide") {
+                    eraDigestExpanded = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
+
+            LazyVGrid(
+                columns: [
+                    GridItem(
+                        .adaptive(minimum: WorkbenchMetrics.atlasCardMinWidth),
+                        spacing: WorkbenchMetrics.spaceMD,
+                        alignment: .top
+                    ),
+                ],
+                spacing: WorkbenchMetrics.spaceMD
+            ) {
+                ForEach(viewModel.eraCards) { card in
+                    eraCard(card)
+                }
+            }
+        }
+        .padding(WorkbenchMetrics.spaceMD)
+        .background(
+            Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
         }
     }
 
@@ -270,6 +381,7 @@ struct HIGAtlasWindowView: View {
                 Text(Self.digestAttributedLine(line))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: WorkbenchMetrics.spaceXS) {
@@ -285,7 +397,12 @@ struct HIGAtlasWindowView: View {
             }
         }
         .padding(WorkbenchMetrics.spaceMD)
-        .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+        .overlay {
+            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func digestChip(_ title: String, tint: Color) -> some View {
@@ -310,65 +427,104 @@ struct HIGAtlasWindowView: View {
 
     private func platformCrosswalkCard(
         column: NativeOSColumn,
-        entry: CrosswalkPlatformEntry?
+        entry: CrosswalkPlatformEntry
     ) -> some View {
         let constructs = viewModel.nativeConstructs(for: column, entry: entry)
-        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            HStack(spacing: WorkbenchMetrics.spaceXS) {
+        let era = viewModel.eraCard(for: column)
+
+        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
                 Image(systemName: column.symbol)
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
+                    .frame(width: WorkbenchMetrics.atlasPlatformIconSize, height: WorkbenchMetrics.atlasPlatformIconSize)
+                    .background(
+                        Color.accentColor.opacity(WorkbenchMetrics.atlasPlatformIconFillOpacity),
+                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.atlasBadgeCornerRadius)
+                    )
                 Text(column.title)
-                    .font(.callout.weight(.semibold))
+                    .font(.headline)
                 Spacer(minLength: 0)
+                if let era {
+                    digestChip(era.designChip, tint: era.needsAttention ? Color.accentColor : Color.secondary)
+                }
             }
 
-            if let entry {
-                if let primary = constructs.first {
-                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                        Text("Native component")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text(primary)
-                            .font(.caption.weight(.semibold))
-                        ForEach(Array(constructs.dropFirst()), id: \.self) { construct in
-                            Text("• \(construct)")
-                                .font(.caption2)
-                                .monospaced()
-                        }
-                    }
-                }
-
-                if !entry.keyRules.isEmpty {
-                    Text("Rules: \(entry.keyRules.joined(separator: ", "))")
-                        .font(.caption2)
+            if !constructs.isEmpty {
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.atlasCardRowSpacing) {
+                    Text("Native Components")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
-                }
-
-                if !entry.antiPatterns.isEmpty {
-                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                        Text("Avoid")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.red)
-                        ForEach(entry.antiPatterns, id: \.self) { anti in
-                            Text("× \(anti)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                    ForEach(constructs, id: \.self) { construct in
+                        HStack(alignment: .firstTextBaseline, spacing: WorkbenchMetrics.spaceSM) {
+                            Image(systemName: "cube")
+                                .font(.caption)
+                                .foregroundStyle(Color.accentColor)
+                            Text(construct)
+                                .font(.callout.monospaced())
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
+            }
 
-                if !entry.notes.isEmpty {
-                    Text(entry.notes)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+            if !entry.antiPatterns.isEmpty {
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.atlasCardRowSpacing) {
+                    Text("Avoid")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .textCase(.uppercase)
+                    ForEach(entry.antiPatterns, id: \.self) { anti in
+                        HStack(alignment: .firstTextBaseline, spacing: WorkbenchMetrics.spaceSM) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                            Text(anti)
+                                .font(.callout)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
-            } else {
-                Text("Crosswalk specification scheduled for upcoming rule pack.")
-                    .font(.caption2)
+            }
+
+            if !entry.notes.isEmpty {
+                Text(entry.notes)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !entry.keyRules.isEmpty {
+                RuleBadgeFlowLayout(
+                    horizontalSpacing: WorkbenchMetrics.atlasRuleBadgeSpacing,
+                    verticalSpacing: WorkbenchMetrics.atlasRuleBadgeSpacing
+                ) {
+                    ForEach(entry.keyRules, id: \.self) { rule in
+                        Text(rule)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, WorkbenchMetrics.atlasRuleBadgeHorizontalPadding)
+                            .padding(.vertical, WorkbenchMetrics.atlasRuleBadgeVerticalPadding)
+                            .background(
+                                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                                in: Capsule()
+                            )
+                            .overlay {
+                                Capsule()
+                                    .strokeBorder(
+                                        Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
+                                        lineWidth: WorkbenchMetrics.hairlineWidth
+                                    )
+                            }
+                    }
+                }
             }
         }
-        .padding(WorkbenchMetrics.spaceMD)
+        .padding(WorkbenchMetrics.spaceLG)
         .background(
             Color(nsColor: .textBackgroundColor),
             in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
@@ -378,6 +534,55 @@ struct HIGAtlasWindowView: View {
                 .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct RuleBadgeFlowLayout: Layout {
+    var horizontalSpacing: CGFloat
+    var verticalSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            maxRowWidth = max(maxRowWidth, currentX + size.width)
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
+
+        return CGSize(width: proposal.width ?? maxRowWidth, height: currentY + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: currentX, y: currentY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(size)
+            )
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
     }
 }
 #endif

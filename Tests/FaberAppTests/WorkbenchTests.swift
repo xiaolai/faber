@@ -292,6 +292,42 @@ struct WorkbenchTests {
         _ = HIGAtlasWindowView().body
     }
 
+    @Test("All 9 HIG Atlas patterns resolve all 7 platforms with complete crosswalk content (including HarmonyOS NEXT and full iOS constructs)")
+    @MainActor
+    func higAtlasAllNinePatternsResolveAllSevenPlatforms() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let registry = GuidelinesRegistry(guidelinesDirectory: repoRoot.appendingPathComponent("guidelines"))
+        let vm = HIGAtlasViewModel(registry: registry)
+        #expect(vm.patterns.count == 9)
+        #expect(HIGAtlasViewModel.nativeOSColumns.count == 7)
+
+        let harmonyColumn = try #require(HIGAtlasViewModel.nativeOSColumns.first { $0.id == "harmonyos" })
+        #expect(harmonyColumn.sourceKey == "harmony")
+
+        let iosColumn = try #require(HIGAtlasViewModel.nativeOSColumns.first { $0.id == "ios" })
+
+        for pattern in vm.patterns {
+            for column in HIGAtlasViewModel.nativeOSColumns {
+                let entry = try #require(
+                    vm.entry(for: column, in: pattern),
+                    "Missing crosswalk entry for pattern '\(pattern.id)' platform '\(column.id)' (sourceKey '\(column.sourceKey)')"
+                )
+                let constructs = vm.nativeConstructs(for: column, entry: entry)
+                #expect(!constructs.isEmpty, "Empty nativeConstructs for \(pattern.id)/\(column.id)")
+                #expect(!entry.keyRules.isEmpty, "Empty keyRules for \(pattern.id)/\(column.id)")
+                #expect(!entry.antiPatterns.isEmpty, "Empty antiPatterns for \(pattern.id)/\(column.id)")
+                #expect(!entry.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty notes for \(pattern.id)/\(column.id)")
+            }
+
+            // Real iOS entries (entry.platform == "ios") must preserve all constructs without Apple-split filtering
+            let iosEntry = try #require(vm.entry(for: iosColumn, in: pattern))
+            #expect(vm.nativeConstructs(for: iosColumn, entry: iosEntry) == iosEntry.nativeConstructs)
+        }
+    }
+
     @Test("WorkbenchViewModel loads faber.yaml & legacy contracts, computes apply scopes, and measures hover sibling gaps")
     @MainActor
     func projectLoadingScopesAndHoverMeasure() throws {

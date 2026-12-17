@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// Pure declarative SwiftUI macOS 26+ Faber application shell.
 /// Under `-DFABER_APP_STORE`: compiles strictly Icon Studio (`"Faber - an icon smith"`) with zero daemon/runtime coupling.
-/// Direct build: opens Faber Operate Workbench (`WindowGroup("Faber")`), Icon Studio (`⌘⇧I`), and HIG Pattern Atlas (`⌘⇧H`).
+/// Direct build: opens Faber Operate Workbench (`Window("Faber")`, `⌘0`), Icon Studio (`⇧⌘I`), and HIG Pattern Atlas (`⇧⌘H`).
 @main
 struct FaberApp: App {
     @State private var viewModel = StudioViewModel()
@@ -78,7 +78,7 @@ struct FaberApp: App {
             }
         }
         #else
-        WindowGroup(WorkbenchMode.applicationDisplayTitle, id: "workbench") {
+        Window(WorkbenchMode.applicationDisplayTitle, id: "workbench") {
             FaberWorkbenchView(
                 viewModel: workbenchViewModel,
                 leftSidebarVisible: $leftSidebarVisible,
@@ -137,6 +137,11 @@ struct FaberApp: App {
 
                 Divider()
 
+                Button("Faber Workbench") {
+                    openWindow(id: "workbench")
+                }
+                .keyboardShortcut("0", modifiers: .command)
+
                 Button("Icon Studio") {
                     openWindow(id: "icon-studio")
                 }
@@ -160,7 +165,7 @@ struct FaberApp: App {
             }
         }
 
-        WindowGroup("Icon Studio", id: "icon-studio") {
+        Window("Icon Studio", id: "icon-studio") {
             StudioWorkspaceView(
                 viewModel: viewModel,
                 leftSidebarVisible: $leftSidebarVisible,
@@ -190,9 +195,10 @@ struct FaberApp: App {
             height: WorkbenchMetrics.compareOverflowHeight
         )
 
-        UtilityWindow("HIG Pattern Atlas", id: "hig-atlas") {
+        Window("HIG Pattern Atlas", id: "hig-atlas") {
             HIGAtlasWindowView(workbench: workbenchViewModel)
         }
+        .windowToolbarStyle(.unified(showsTitle: true))
         .defaultSize(
             width: WorkbenchMetrics.atlasDefaultWidth,
             height: WorkbenchMetrics.atlasDefaultHeight
@@ -269,6 +275,9 @@ struct StudioWorkspaceView: View {
     @Bindable var viewModel: StudioViewModel
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
+    #if !FABER_APP_STORE
+    @Environment(\.openWindow) private var openWindow
+    #endif
 
     var body: some View {
         FaberSplitWorkspaceShell(
@@ -292,6 +301,24 @@ struct StudioWorkspaceView: View {
                 .labelsHidden()
                 .controlSize(.regular)
             }
+
+            #if !FABER_APP_STORE
+            ToolbarItemGroup(placement: .automatic) {
+                Button {
+                    openWindow(id: "workbench")
+                } label: {
+                    Label("Workbench", systemImage: "macwindow.on.rectangle")
+                }
+                .help("Return to Faber Workbench (⌘0)")
+
+                Button {
+                    openWindow(id: "hig-atlas")
+                } label: {
+                    Label("HIG Atlas", systemImage: "book.closed")
+                }
+                .help("Open HIG Pattern Atlas (⇧⌘H)")
+            }
+            #endif
         }
         .modifier(StudioDialogsModifier(viewModel: viewModel))
     }
