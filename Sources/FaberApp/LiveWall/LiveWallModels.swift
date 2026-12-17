@@ -3,8 +3,15 @@
 import AppKit
 #endif
 import CoreGraphics
+import FaberProtocol
 import FaberRuntime
 import Foundation
+
+enum FaberSplitPane: Sendable {
+    case sidebar
+    case stage
+    case inspector
+}
 
 // MARK: - Live Wall Control Enums
 
@@ -70,6 +77,18 @@ typealias PinnedIssueExporter = LivePinnedIssueExporter
 // MARK: - LivePlatform UI Helpers
 
 extension LivePlatform {
+    var faberPlatform: FaberPlatform {
+        switch self {
+        case .web: .web
+        case .ios: .ios
+        case .android: .android
+        case .linux: .linux
+        case .macos: .macos
+        case .harmony: .harmony
+        case .windows: .windows
+        }
+    }
+
     var shortTitle: String {
         switch self {
         case .web: "Web"

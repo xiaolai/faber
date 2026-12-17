@@ -2,20 +2,33 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 
-/// Centralized layout, sizing, corner-radius, opacity, and typography metrics for Faber Studio Workbench views.
+/// Centralized layout, sizing, corner-radius, opacity, and typography metrics for Faber Operate Workbench views.
 /// Keeping all numeric literals inside `*Metrics.swift` enforces zero hand-rolled magic numbers
-/// (`audit_apple.py --strict-tokens` / `TOK-001`).
+/// (`audit_apple.py --strict-tokens` / `APPLE-MAGIC-NUMBER`).
 enum WorkbenchMetrics {
-    // MARK: - Pane & Column Sizing
+    // MARK: - Window & Pane Sizing
+    static let windowDefaultWidth: CGFloat = 1380
+    static let windowDefaultHeight: CGFloat = 940
+    static let windowMinWidth: CGFloat = 1080
+    static let windowMinHeight: CGFloat = 720
     static let sidebarWidth: CGFloat = 304
+    static let sidebarMinWidth: CGFloat = 260
+    static let sidebarMaxWidth: CGFloat = 360
     static let inspectorWidth: CGFloat = 296
-    static let columnSeparatorOpacity: Double = 0.08
-    static let topClearance: CGFloat = 52
-    static let inspectorTopPadding: CGFloat = 52
+    static let inspectorMinWidth: CGFloat = 260
+    static let inspectorMaxWidth: CGFloat = 360
+    static let compareOverflowWidth: CGFloat = 760
+    static let compareOverflowHeight: CGFloat = 680
+    static let atlasDefaultWidth: CGFloat = 1040
+    static let atlasDefaultHeight: CGFloat = 720
+    static let atlasMinWidth: CGFloat = 760
+    static let atlasMinHeight: CGFloat = 520
+    static let atlasSidebarWidth: CGFloat = 264
 
     // MARK: - Spacing & Padding (4pt micro-grid)
     static let spaceXXS: CGFloat = 2
     static let spaceXS: CGFloat = 4
+    static let spaceSMTight: CGFloat = 6
     static let spaceSM: CGFloat = 8
     static let spaceMD: CGFloat = 12
     static let spaceLG: CGFloat = 16
@@ -34,48 +47,72 @@ enum WorkbenchMetrics {
     static let cardFillOpacity: Double = 0.04
     static let cardBorderOpacity: Double = 0.10
     static let selectionFillOpacity: Double = 0.12
+    static let selectionBorderOpacity: Double = 0.34
     static let badgeFillOpacity: Double = 0.14
     static let warningFillOpacity: Double = 0.12
-    static let codeBlockFillOpacity: Double = 0.05
+    static let errorFillOpacity: Double = 0.10
+    static let errorBorderOpacity: Double = 0.35
+    static let applyingScrimOpacity: Double = 0.24
+    static let asleepScrimOpacity: Double = 0.42
+    static let glassContainerSpacing: CGFloat = 10
+    static let statusDotSize: CGFloat = 8
     static let hairlineWidth: CGFloat = 0.5
     static let borderWidth: CGFloat = 1
+    static let highlightStrokeWidth: CGFloat = 2
 
-    // MARK: - Swatches, Icons & Badges
-    static let swatchSize: CGFloat = 20
-    static let specimenSwatchHeight: CGFloat = 44
-    static let statusDotSize: CGFloat = 8
+    // MARK: - Focus, Filmstrip, Compare & Review Sizing
+    static let filmstripHeight: CGFloat = 112
+    static let filmstripTileWidth: CGFloat = 152
+    static let filmstripTileHeight: CGFloat = 84
+    static let focusStageMinHeight: CGFloat = 360
+    static let compareColumnMinWidth: CGFloat = 280
+    static let compareMaxInlineColumns: Int = 3
+    static let reviewCellMinWidth: CGFloat = 216
+    static let reviewCellPreviewHeight: CGFloat = 132
     static let badgeHorizontalPadding: CGFloat = 8
     static let badgeVerticalPadding: CGFloat = 3
-    static let iconColumnWidth: CGFloat = 18
-
-    // MARK: - Token Specimen & Preview Dimensions
-    static let specimenMaxWidth: CGFloat = 680
-    static let codeEditorMinHeight: CGFloat = 180
-    static let codeViewerMinHeight: CGFloat = 260
-    static let previewFrameMinHeight: CGFloat = 260
-    static let previewSidebarWidth: CGFloat = 148
-    static let previewInspectorWidth: CGFloat = 164
-    static let contactCellMinWidth: CGFloat = 160
-    static let contactCellPreviewHeight: CGFloat = 76
-    static let gridColumnsMinimum: CGFloat = 176
-    static let shaPrefixLength: Int = 16
+    static let headerHeight: CGFloat = 32
+    static let stageHUDHeight: CGFloat = 36
+    static let iconButtonSize: CGFloat = 28
+    static let wakeIconSize: CGFloat = 24
     static let compactLineLimit: Int = 2
-    static let codeLineLimit: Int = 40
-    static let previewBannerOpacity: Double = 0.16
+    static let detailLineLimit: Int = 4
 
-    // MARK: - Contrast & Typography Display
-    static let sampleDisplaySize: CGFloat = 22
-    static let sampleBodySize: CGFloat = 14
-    static let sampleCaptionSize: CGFloat = 11
-    static let sampleConcentricOuterRadius: CGFloat = 16
-    static let sampleConcentricInset: CGFloat = 6
-    static let sampleConcentricInnerRadius: CGFloat = 10
+    // MARK: - Diff & Overlays
+    static let diffDividerWidth: CGFloat = 2
+    static let diffHandleSize: CGFloat = 28
+    static let diffDefaultSplit: Double = 0.5
+    static let diffDefaultOnionOpacity: Double = 0.5
+    static let diffHeatmapOpacity: Double = 0.48
+    static let insetGuidePaddingRatio: CGFloat = 0.04
+    static let insetDashLength: CGFloat = 5
+    static let insetDashGap: CGFloat = 4
+    static let overlayHitOpacity: Double = 0.22
+    static let overlayTypeOpacity: Double = 0.20
+    static let cjkMinLineHeightRatio: Double = 1.35
 
-    // MARK: - Explicit Light/Dark Contact Sheet Cell Preview Surfaces
-    static let cellLightSurface = Color(red: 0.969, green: 0.976, blue: 0.988)
-    static let cellLightPrimaryText = Color(red: 0.090, green: 0.106, blue: 0.145)
-    static let cellLightSecondaryText = Color(red: 0.345, green: 0.388, blue: 0.463)
-    static let cellDarkSurface = Color(red: 0.118, green: 0.125, blue: 0.145)
-    static let cellDarkPrimaryText = Color(red: 0.945, green: 0.957, blue: 0.976)
-    static let cellDarkSecondaryText = Color(red: 0.620, green: 0.655, blue: 0.722)
+    // MARK: - Platform Hit-Target Minimum Floors (Logical Units)
+    static let minHitTargetWeb: Double = 24
+    static let minHitTargetAppleMobile: Double = 44
+    static let minHitTargetAndroidHarmony: Double = 48
+    static let minHitTargetDesktop: Double = 28
+
+    // MARK: - Smart Pin & Popover Sizing
+    static let pinPopoverWidth: CGFloat = 360
+    static let pinPopoverHeight: CGFloat = 376
+    static let pinMarkerSize: CGFloat = 22
+    static let pinMaxCandidates: Int = 3
+    static let pinCropThumbHeight: CGFloat = 72
+    static let shaPrefixLength: Int = 12
+    static let copyFeedbackTimeoutNs: UInt64 = 2_000_000_000
+
+    // MARK: - Typography Display Sizes
+    static let microFontSize: CGFloat = 10
+    static let badgeFontSize: CGFloat = 11
+    static let atlasCardMinWidth: CGFloat = 220
+
+    // MARK: - Type Scale Multipliers
+    static let typeScaleDefault: Double = 1.0
+    static let typeScaleLarge: Double = 1.2
+    static let typeScaleLarger: Double = 1.45
 }

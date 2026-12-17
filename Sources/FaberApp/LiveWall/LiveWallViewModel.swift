@@ -1,5 +1,6 @@
 #if !FABER_APP_STORE
 import AppKit
+import FaberProtocol
 import FaberRuntime
 import Foundation
 import Observation
@@ -55,12 +56,10 @@ final class LiveWallViewModel {
     var allowHostWindow: Bool = false
     var settleMs: Int = 500
 
-    // MARK: - Web Live Rendering State
+    // MARK: - Daemon Streamed Frame State (Single-Path Media Stream / Zero JSON Polling)
 
-    var webIsLoading: Bool = false
+    var decodedDaemonFrames: [LivePlatform: DecodedMediaFrame] = [:]
     var webNavigationError: String?
-    var webShowCapturedPNG: Bool = false
-    var webReloadNonce: Int = 0
 
     #if canImport(Virtualization)
     /// Optional attached live `VZVirtualMachine` instances (keyed by `.macos` or `.linux`).
@@ -269,7 +268,6 @@ final class LiveWallViewModel {
                 if let defaultWeb = loaded.effectiveDefaultWebBaseURL {
                     self.webBaseURL = defaultWeb
                     self.webNavigationError = nil
-                    self.webReloadNonce += 1
                 }
                 if let defaultBundle = loaded.effectiveDefaultMacOSBundleID {
                     self.targetBundleId = defaultBundle
@@ -335,7 +333,6 @@ final class LiveWallViewModel {
         guard manifest.route(id: routeId) != nil else { return }
         selectedRouteId = routeId
         webNavigationError = nil
-        webShowCapturedPNG = false
         persistStudioWallState()
     }
 
@@ -425,7 +422,6 @@ final class LiveWallViewModel {
 
     func updateWebNavigationState(isLoading: Bool, error: String?) {
         let previousNavError = webNavigationError
-        webIsLoading = isLoading
         webNavigationError = error
         if let error, !error.isEmpty {
             let isDuplicate = (platformErrors[.web] == error)
@@ -518,16 +514,17 @@ final class LiveWallViewModel {
         return "Tier \(cap.tier) Stub"
     }
 
-    // MARK: - Live CLI-to-Studio State Sync
+    // MARK: - Daemon FBM1 Media Stream Sync (Replaces JSON Polling)
 
-    /// Lightweight mtime-gated watch loop that mirrors `faber live ...` CLI actions into the Live Wall
-    /// whenever Live Wall is visible, without spawning subprocesses or polling SSH hosts.
-    func runLiveSyncLoop() async {
-        syncFromSharedStateIfAvailable(force: false)
-        while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: LiveWallMetrics.syncPollIntervalNanoseconds)
+    /// Subscribes to `faberd` binary `FBM1` frame stream via `FaberDaemonClient` without JSON file polling.
+    func consumeDaemonFrames(from client: FaberDaemonClientProtocol, sessionPlatformMap: [String: LivePlatform]) async {
+        client.startMediaStreamListener()
+        for await frame in client.mediaFrames {
             if Task.isCancelled { break }
-            syncFromSharedStateIfAvailable(force: false)
+            if let matched = sessionPlatformMap.first(where: { MediaFrameHeader.sessionHash($0.key) == frame.header.sessionHash }),
+               let decoded = DecodedMediaFrame.decode(from: frame, sessionId: matched.key) {
+                decodedDaemonFrames[matched.value] = decoded
+            }
         }
     }
 
@@ -587,7 +584,6 @@ final class LiveWallViewModel {
             if webBaseURL != incomingBase {
                 webBaseURL = incomingBase
                 webNavigationError = nil
-                webReloadNonce += 1
             }
         }
         if let incomingBundle = state.targetBundleId?.trimmingCharacters(in: .whitespacesAndNewlines), !incomingBundle.isEmpty {
@@ -653,7 +649,6 @@ final class LiveWallViewModel {
                effectiveWebBaseURL == nil,
                let sessionBase = RouteManifest.normalizedWebBaseURL(session.metadata["baseURL"]) {
                 webBaseURL = sessionBase
-                webReloadNonce += 1
             }
             if session.platform == .macos,
                effectiveBundleId == nil,
@@ -800,9 +795,7 @@ final class LiveWallViewModel {
                 attachedVMMetadata[platform] = session
             }
             if platform == .web {
-                webShowCapturedPNG = false
                 webNavigationError = nil
-                webReloadNonce += 1
             }
             persistStudioWallState(actionMessage: "Started \(platform.shortTitle) session (\(session.sessionId))")
 
@@ -906,9 +899,7 @@ final class LiveWallViewModel {
         case .success(let receipt):
             selectedRouteId = targetRouteId
             if platform == .web {
-                webShowCapturedPNG = false
                 webNavigationError = nil
-                webReloadNonce += 1
             }
             lastSessionFeedback = receipt.detail
             applyActiveSessions(manager.loadActiveSessions())

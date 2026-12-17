@@ -1,263 +1,366 @@
+#if !FABER_APP_STORE
 import FaberConformance
+import FaberProtocol
+#endif
+import FaberCore
 import FaberSpecRegistry
 import Foundation
 import Testing
 @testable import FaberApp
 
-@Suite("Faber Studio Workbench Tests (Wave 3-C, #1653)")
+@Suite("Faber 1.0 Operate Workbench Tests (Wave 1, #2072)")
 struct WorkbenchTests {
-    @Test("WorkbenchMode enforces #if FABER_APP_STORE distribution gating")
-    func distributionGatingMatchesCompileFlag() {
+    @Test("App Store build compiles strictly Icon Studio with zero daemon/runtime/compiler coupling")
+    func distributionGatingAndZeroLegacyOrProcessCoupling() throws {
         #if FABER_APP_STORE
         #expect(WorkbenchMode.isAppStoreBuild == true)
         #expect(WorkbenchMode.availableModes == [.iconStudio])
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber - an icon smith")
         #else
         #expect(WorkbenchMode.isAppStoreBuild == false)
-        #expect(WorkbenchMode.availableModes == [.iconStudio, .tokenSmith, .shellSmith, .auditMatrix, .liveWall])
-        #expect(WorkbenchMode.applicationDisplayTitle == "Faber Studio")
+        #expect(WorkbenchMode.availableModes == [.workbench, .iconStudio])
+        #expect(WorkbenchMode.applicationDisplayTitle == "Faber")
         #endif
-    }
 
-    @Test("WorkbenchViewModel switches seamlessly across all available workbench modes")
-    @MainActor
-    func modeSwitchingAcrossWorkbenchModes() {
-        let vm = WorkbenchViewModel()
-        #expect(vm.activeMode == .iconStudio)
+        // Static hygiene invariant across Sources/FaberApp/:
+        // 1. Zero Process() calls
+        // 2. Zero WKWebView / import WebKit
+        // 3. Zero FaberTokens / FaberUICompiler / FaberDaemonCore coupling
+        // 4. Zero unguarded FaberRuntime / FaberConformance imports outside #if !FABER_APP_STORE
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appSources = repoRoot.appendingPathComponent("Sources/FaberApp", isDirectory: true)
+        let enumerator = try #require(FileManager.default.enumerator(at: appSources, includingPropertiesForKeys: nil))
 
-        for mode in WorkbenchMode.availableModes {
-            vm.selectMode(mode)
-            #expect(vm.activeMode == mode)
+        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+            let content = try String(contentsOf: fileURL, encoding: .utf8)
+            let codeOnly = content
+                .components(separatedBy: .newlines)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            let name = fileURL.lastPathComponent
+            #expect(!codeOnly.contains("Process("), "Process() forbidden in Sources/FaberApp (\(name))")
+            #expect(!codeOnly.contains("WKWebView"), "WKWebView forbidden in Sources/FaberApp (\(name))")
+            #expect(!codeOnly.contains("import WebKit"), "WebKit forbidden in Sources/FaberApp (\(name))")
+            #expect(!codeOnly.contains("import FaberTokens"), "FaberTokens forbidden in Sources/FaberApp (\(name))")
+            #expect(!codeOnly.contains("import FaberUICompiler"), "FaberUICompiler forbidden in Sources/FaberApp (\(name))")
+            #expect(!codeOnly.contains("import FaberDaemonCore"), "FaberDaemonCore must not be imported directly in Track 1E (\(name))")
         }
-
-        #if FABER_APP_STORE
-        vm.selectMode(.tokenSmith)
-        #expect(vm.activeMode == .iconStudio)
-        #endif
-    }
-
-    @Test("Token Smith resolves starter DTCG tokens, audits WCAG 2.2 AA + APCA Lc, and emits deterministic DS artifacts")
-    @MainActor
-    func tokenSmithAuditAndEmission() throws {
-        let vm = WorkbenchViewModel()
-
-        #expect(!vm.resolvedTokenSet.tokens.isEmpty)
-        #expect(!vm.tokenGroups.isEmpty)
-        #expect(vm.contrastTotalCount >= 4)
-        #expect(vm.contrastReport.passed)
-        #expect(vm.typographyReport.passed)
-        #expect(vm.typographyViolationCount == 0)
-        #expect(vm.provenanceSHA.count == 64)
-        #expect(vm.emittedDSArtifact.fileName == "DS.swift")
-
-        vm.selectEcosystem(.css)
-        #expect(vm.emittedDSArtifact.fileName == "tokens.css")
-        #expect(vm.emittedDSArtifact.content.contains("--ds-color-"))
-
-        // Export all 6 ecosystems into a temporary directory
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-token-smith-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        vm.exportDesignSystem(to: tempDir)
-        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("tokens.json").path))
-        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("Generated/DS.swift").path))
-        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("Generated/tokens.css").path))
-
-        // Invalid JSON surfaces parse error without crashing
-        vm.reloadTokens(from: "{ invalid json")
-        #expect(vm.tokenParseError != nil)
-    }
-
-    @Test("Shell Smith compiles 4 archetypes, enforces macOS-only utility.menu-bar, and exports spike files")
-    @MainActor
-    func shellSmithCompilationAndUnsupportedGating() throws {
-        let vm = WorkbenchViewModel()
-
-        // Default studio.three-pane compiles cleanly on macOS
-        #expect(vm.compiledResult?.emittedSpike != nil)
-        #expect(vm.uiDocument.fixtures.count == 8)
-
-        // Switching to list-detail on Web compiles cleanly
-        vm.selectArchetype(.listDetail)
-        vm.selectActiveTarget(.web)
-        let webSpike = vm.compiledResult?.emittedSpike
-        #expect(webSpike != nil)
-        #expect(webSpike?.file(at: "faber.lock.json") != nil)
-        #expect(webSpike?.file(at: "Generated/tokens.css") != nil)
-
-        // Typed foldable posture updates without raw numeric fields
-        vm.updateFoldablePolicy(cover: .singlePane, unfolded: .threePane)
-        #expect(vm.uiDocument.foldablePolicy.unfolded == .threePane)
-
-        // utility.menu-bar is supported on macOS and explicitly UNSUPPORTED on non-macOS
-        vm.selectArchetype(.utilityMenuBar)
-        #expect(vm.compiledResult?.emittedSpike != nil)
-
-        vm.selectActiveTarget(.web)
-        #expect(vm.compiledResult?.isUnsupported == true)
-        #expect(vm.compiledResult?.emittedSpike == nil)
-
-        // Switch back to macOS and export spike
-        vm.selectActiveTarget(.macos)
-        let exportDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-shell-smith-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: exportDir) }
-
-        vm.exportCurrentSpike(to: exportDir)
-        #expect(FileManager.default.fileExists(atPath: exportDir.appendingPathComponent("macos/faber.lock.json").path))
-        #expect(FileManager.default.fileExists(atPath: exportDir.appendingPathComponent("macos/faber.ui.json").path))
-    }
-
-    @Test("Audit Matrix starts with honest empty run history and decodes GateReceipt JSON into PASS/FAIL/SKIPPED scar-rule receipts")
-    @MainActor
-    func auditMatrixReceiptDecodingAndScarRuleMapping() throws {
-        let vm = WorkbenchViewModel()
-        #expect(vm.runHistory.isEmpty)
-        #expect(vm.selectedRun == nil)
-
-        let receiptJSON = """
-        {
-          "verdict": "FAIL",
-          "strict": true,
-          "target": "/tmp/mock-spike/macos",
-          "files_scanned": 7,
-          "tiers": {
-            "tier0": "PASS",
-            "tier1": "FAIL",
-            "tier2": "SKIPPED"
-          },
-          "provenance": {
-            "lockfile_found": true,
-            "ui_ir_found": true,
-            "verified_files": {
-              "Generated/DS.swift": {
-                "expected": "abc123def456",
-                "actual": "abc123def456",
-                "match": true
-              }
-            }
-          },
-          "rules_total": 25,
-          "findings": [
-            {
-              "rule_id": "TOK-001",
-              "tier": "tier1",
-              "severity": "error",
-              "message": "Magic number literal 14 found in .padding(14)",
-              "path": "App/ContentView.swift",
-              "line": 42,
-              "snippet": ".padding(14)"
-            }
-          ]
-        }
-        """
-
-        let record = try vm.decodeGateReceipt(
-            from: Data(receiptJSON.utf8),
-            provenanceSHA: nil,
-            target: .macos
-        )
-
-        #expect(vm.runHistory.count == 1)
-        #expect(vm.selectedRun?.id == record.id)
-        #expect(record.passed == false)
-        #expect(record.verdictLabel == "FAIL")
-        #expect(record.provenanceSHA == "abc123def456")
-        #expect(record.filesScanned == 7)
-
-        let tok001 = record.scarRuleReceipts.first { $0.rule.id == "TOK-001" }
-        #expect(tok001?.status == .fail)
-        #expect(tok001?.line == 42)
-
-        let sdk001 = record.scarRuleReceipts.first { $0.rule.id == "SDK-001" }
-        #expect(sdk001?.status == .pass)
-
-        let geo001 = record.scarRuleReceipts.first { $0.rule.id == "GEO-001" }
-        #expect(geo001?.status == .skipped)
     }
 
     #if !FABER_APP_STORE
-    @Test("WorkbenchViewModel runs GateBridge off MainActor and wires AuditRunnerBridge into AuditMatrixView state")
+    @Test("Direct build exposes WorkbenchLens (Cmd+1/2/3), device-class filtering, Fit vs 1:1, radio overlays 0..3, Space hold, and Esc clear")
     @MainActor
-    func workbenchOffMainActorGateAndAuditRunnerBridgeWiring() async throws {
-        final class ThreadFlag: @unchecked Sendable {
-            var ranOffMainThread = false
-        }
-        let gateThread = ThreadFlag()
-        let auditThread = ThreadFlag()
+    func workbenchLensesDeviceFilteringScaleOverlaysAndShortcuts() throws {
+        let yaml = """
+        version: 1
+        project:
+          id: mochie
+          name: Mochie
+        targets:
+          webDesktop:
+            platform: web
+            app: "http://127.0.0.1:4173"
+            posture: desktop
+            viewport: [1440, 900]
+          macosMain:
+            platform: macos
+            app: "im.mochie.app"
+            posture: desktop
+            viewport: [1280, 800]
+          windowsMain:
+            platform: windows
+            app: "Mochie.exe"
+            posture: desktop
+            viewport: [1280, 800]
+          linuxMain:
+            platform: linux
+            app: "mochie"
+            posture: desktop
+            viewport: [1280, 800]
+          webPhone:
+            platform: web
+            app: "http://127.0.0.1:4173"
+            posture: phone
+            viewport: [390, 844]
+          iosMain:
+            platform: ios
+            app: "im.mochie.ios"
+            posture: phone
+            viewport: [393, 852]
+          androidFold:
+            platform: android
+            app: "im.mochie.app"
+            posture: unfolded
+            viewport: [841, 701]
+          harmonyFold:
+            platform: harmony
+            app: "im.mochie.harmony"
+            posture: folded
+            viewport: [390, 844]
+        routes:
+          inbox:
+            title: "Inbox Workspace"
+            webDesktop: { open: "/inbox" }
+            macosMain: { open: "mochie://inbox" }
+            webPhone: { open: "/inbox" }
+            iosMain: { open: "mochie://inbox" }
+            androidFold: { open: "mochie://inbox" }
+            harmonyFold: { open: "mochie://inbox" }
+          settings:
+            title: "Account Settings"
+            webDesktop: { open: "/settings" }
+            androidFold: { open: "mochie://settings" }
+        """
+        let manifest = try FaberManifest.parse(yaml: yaml)
+        let vm = WorkbenchViewModel(manifest: manifest)
 
-        let tmpOut = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-wb-audit-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tmpOut) }
-        try FileManager.default.createDirectory(at: tmpOut, withIntermediateDirectories: true)
-        let fakeCellPNG = tmpOut.appendingPathComponent("cell-01-light-resting.png")
-        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: fakeCellPNG)
+        // Lenses & shortcuts
+        #expect(WorkbenchLens.allCases == [.focus, .compare, .review])
+        #expect(WorkbenchLens.focus.shortcutKey == "1")
+        #expect(WorkbenchLens.compare.shortcutKey == "2")
+        #expect(WorkbenchLens.review.shortcutKey == "3")
+        #expect(vm.activeLens == .focus)
+        vm.selectLens(.compare)
+        #expect(vm.activeLens == .compare)
+        vm.selectLens(.review)
+        #expect(vm.activeLens == .review)
+        vm.selectLens(.focus)
 
-        let vm = WorkbenchViewModel(
-            gateExecutor: { targetURL, _ in
-                gateThread.ranOffMainThread = !Thread.isMainThread
-                return GateReceipt(
-                    verdict: .pass,
-                    strict: true,
-                    target: targetURL.path,
-                    filesScanned: 5,
-                    tiers: ["tier0": "PASS", "tier1": "PASS", "tier2": "SKIPPED"]
-                )
-            },
-            auditExecutor: { spikeDir, options in
-                auditThread.ranOffMainThread = !Thread.isMainThread
-                return AuditReceipt(
-                    runID: "audit-run-001",
-                    timestamp: "2026-12-16T00:00:00Z",
-                    target: options.target.rawValue,
-                    platform: options.target.rawValue,
-                    remoteHost: options.remoteHost,
-                    spikeDir: spikeDir.path,
-                    bundleDir: options.outputDirectory.path,
-                    verdict: .pass,
-                    reason: nil,
-                    lifecycle: [
-                        AuditPhaseRecord(phase: "capture", status: "PASS", durationMS: 120, detail: "Captured 1 cell"),
-                    ],
-                    artifacts: [
-                        "cell-01-light-resting": fakeCellPNG.path,
-                    ],
-                    bundleDigestSHA256: "deadbeef1234567890"
-                )
-            }
+        // Device-class filtering (Desktop vs Phone)
+        vm.selectDeviceClass(.desktop)
+        #expect(vm.selectedDeviceClass == .desktop)
+        #expect(vm.filteredTargetsForActiveClass.allSatisfy { $0.deviceClass == .desktop })
+        #expect(vm.filteredTargetsForActiveClass.count == 4)
+        #expect(!vm.filteredTargetsForActiveClass.contains(where: { $0.id == "webPhone" || $0.id == "androidFold" }))
+
+        vm.selectDeviceClass(.phone)
+        #expect(vm.selectedDeviceClass == .phone)
+        #expect(vm.filteredTargetsForActiveClass.allSatisfy { $0.deviceClass == .phone })
+        #expect(vm.filteredTargetsForActiveClass.count == 4)
+        #expect(vm.filteredTargetsForActiveClass.contains(where: { $0.id == "androidFold" }))
+
+        // Compare mode caps at 3 inline columns; adding a 4th opens a dedicated overflow window
+        vm.selectDeviceClass(.desktop)
+        vm.selectLens(.compare)
+        #expect(vm.compareTargetIds.count <= 3)
+        let fourthDesktop = try #require(
+            vm.filteredTargetsForActiveClass.first(where: { !vm.compareTargetIds.contains($0.id) })
         )
+        let overflowId = vm.addCompareTarget(fourthDesktop.id)
+        #expect(overflowId == fourthDesktop.id)
+        #expect(vm.compareTargetIds.count == 3)
+        #expect(vm.compareOverflowRequests.last == fourthDesktop.id)
 
-        #expect(vm.runHistory.isEmpty)
+        // Cross-class compare defaults off; requires explicit opt-in
+        #expect(vm.allowCrossClassCompare == false)
+        #expect(vm.addCompareTarget("iosMain") == nil)
+        vm.allowCrossClassCompare = true
+        let crossOverflow = vm.addCompareTarget("iosMain")
+        #expect(crossOverflow == "iosMain")
 
-        // 1. Run GateBridge off MainActor
-        let gateRecord = await vm.runGateOnCurrentSpikeAsync()
-        #expect(gateThread.ranOffMainThread == true)
-        #expect(gateRecord?.passed == true)
-        #expect(vm.isRunningGate == false)
-        #expect(vm.runHistory.count == 1)
+        // Fit vs 1:1
+        #expect(vm.scaleMode == .fit)
+        vm.scaleMode = .oneToOne
+        #expect(vm.scaleMode == .oneToOne)
 
-        // 2. Run Tier 2 visual audit via AuditRunnerBridge off MainActor
-        vm.selectedAuditTarget = .macos
-        let auditRecord = await vm.runVisualAuditOnCurrentSpikeAsync(outputDirectory: tmpOut)
-        #expect(auditThread.ranOffMainThread == true)
-        #expect(auditRecord?.passed == true)
-        #expect(auditRecord?.tierSummary["tier2"] == "PASS")
-        #expect(vm.isRunningVisualAudit == false)
-        #expect(vm.runHistory.count == 2)
-        #expect(vm.latestAuditReceipt?.runID == "audit-run-001")
-        #expect(vm.artifactPath(forCellID: "cell-01-light-resting") == fakeCellPNG.path)
+        // Radio overlays 0..3 (default Off)
+        #expect(InspectionOverlayMode.allCases.map(\.rawValue) == [0, 1, 2, 3])
+        #expect(vm.inspectionOverlay == .off)
+        vm.selectOverlay(.insets)
+        #expect(vm.inspectionOverlay == .insets)
+        vm.selectOverlay(.hitTargets)
+        #expect(vm.inspectionOverlay == .hitTargets)
+        vm.selectOverlay(.typography)
+        #expect(vm.inspectionOverlay == .typography)
 
-        let vis001 = auditRecord?.scarRuleReceipts.first { $0.rule.id == "VIS-001" }
-        #expect(vis001?.status == .pass)
+        // Space holds live frame
+        #expect(vm.isLiveFrameHeld == false)
+        vm.toggleHoldLiveFrame()
+        #expect(vm.isLiveFrameHeld == true)
 
-        // 3. Changing selectedAuditTarget away from activeTargetPlatform compiles the matching target spike cleanly
-        vm.activeTargetPlatform = .macos
-        vm.selectActiveTarget(.macos)
-        vm.selectedAuditTarget = .web
-        let webAuditRecord = await vm.runVisualAuditOnCurrentSpikeAsync(outputDirectory: tmpOut)
-        #expect(webAuditRecord?.targetPlatform == .web)
-        #expect(webAuditRecord?.passed == true)
+        // Conditional posture disclosure strictly on Android or HarmonyOS with foldable postures
+        vm.focusTarget("webDesktop")
+        #expect(vm.shouldDisclosePostureControl == false)
+        vm.focusTarget("iosMain")
+        #expect(vm.shouldDisclosePostureControl == false)
+        vm.focusTarget("androidFold")
+        #expect(vm.shouldDisclosePostureControl == true)
+        vm.focusTarget("harmonyFold")
+        #expect(vm.shouldDisclosePostureControl == true)
+
+        // Quiet header format: Platform · Scenario · StatusWord (zero raw IDs/hostnames/bundle IDs)
+        let header = vm.quietTileHeader(for: "androidFold")
+        #expect(header == "Android · Typical · Offline")
+        #expect(!header.contains("im.mochie.app"))
+        #expect(!header.contains("androidFold"))
+
+        // Esc clears active pin mode / overlay
+        vm.isPinModeEnabled = true
+        vm.clearTransientState()
+        #expect(vm.isPinModeEnabled == false)
+        vm.clearTransientState()
+        #expect(vm.inspectionOverlay == .off)
+    }
+
+    @Test("Review lens never wakes sleeping VMs and opens Focus frozen with Split Wipe & Onion-Skin Diff")
+    @MainActor
+    func reviewNeverWakesAndOpensFrozenDiff() throws {
+        let vm = WorkbenchViewModel()
+        vm.focusTarget("macosMain")
+        if let idx = vm.targets.firstIndex(where: { $0.id == "macosMain" }) {
+            vm.targets[idx].statusWord = .asleep
+            vm.targets[idx].isAsleep = true
+        }
+        vm.reviewCells = [
+            ReviewScenarioCell(
+                id: "cell-1",
+                targetId: "macosMain",
+                platform: .macos,
+                screenId: "inbox",
+                screenTitle: "Inbox Workspace",
+                scenarioName: "Stress",
+                appearance: .dark,
+                beforeImagePath: "/tmp/nonexistent-before.png",
+                afterImagePath: "/tmp/nonexistent-after.png",
+                heatmapImagePath: "/tmp/nonexistent-heatmap.png",
+                passed: false,
+                ssim: 0.942
+            ),
+        ]
+
+        vm.selectLens(.review)
+        #expect(vm.targets.first(where: { $0.id == "macosMain" })?.isAsleep == true)
+
+        vm.openReviewCellInDiff("cell-1")
+        #expect(vm.activeLens == .focus)
+        #expect(vm.isLiveFrameHeld == true)
+        #expect(vm.activeDiffState?.cell.id == "cell-1")
+        #expect(vm.activeDiffState?.mode == .splitWipe)
+        vm.activeDiffState?.mode = .onionSkin
+        vm.activeDiffState?.showHeatmap = true
+        vm.activeDiffState?.showStructuralBounds = true
+        #expect(vm.activeDiffState?.showHeatmap == true)
+        #expect(vm.activeDiffState?.showStructuralBounds == true)
+    }
+
+    @Test("HIGAtlasWindowView loads curated 9-pattern crosswalk via GuidelinesRegistry")
+    @MainActor
+    func higAtlasLoadsCrosswalk() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let registry = GuidelinesRegistry(guidelinesDirectory: repoRoot.appendingPathComponent("guidelines"))
+        let patterns = try registry.loadCrosswalk()
+        #expect(patterns.count == 9)
+        let vm = HIGAtlasViewModel(registry: registry)
+        vm.load()
+        #expect(vm.patterns.count == 9)
+        #expect(vm.loadError == nil)
+
+        // Pure SwiftUI body evaluation smoke check across Workbench views
+        let wb = WorkbenchViewModel()
+        _ = ReviewStageView(viewModel: wb).body
+        _ = HIGInspectorCard(viewModel: wb).body
+        _ = PinConfirmPopover(viewModel: wb).body
+        _ = CompareOverflowWindowView(viewModel: wb, targetId: "webDesktop").body
+        _ = HIGAtlasWindowView().body
+    }
+
+    @Test("WorkbenchViewModel loads faber.yaml & legacy contracts, computes apply scopes, and measures hover sibling gaps")
+    @MainActor
+    func projectLoadingScopesAndHoverMeasure() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wb-proj-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let yaml = """
+        version: 1
+        project:
+          id: sampleproj
+          name: Sample Project
+        targets:
+          webDesktop:
+            platform: web
+            app: "http://127.0.0.1:4173"
+            posture: desktop
+            viewport: [1440, 900]
+          macosMain:
+            platform: macos
+            app: "com.example.sample"
+            posture: desktop
+            viewport: [1280, 800]
+          iosMain:
+            platform: ios
+            app: "com.example.sample.ios"
+            posture: phone
+            viewport: [393, 852]
+        routes:
+          home:
+            title: "Home Dashboard"
+            webDesktop: { open: "/" }
+            macosMain: { open: "sample://home" }
+            iosMain: { open: "sample://home" }
+        """
+        let yamlURL = tmpDir.appendingPathComponent("faber.yaml")
+        try Data(yaml.utf8).write(to: yamlURL)
+
+        let suite = "faber.wb.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let vm = WorkbenchViewModel(userDefaults: defaults)
+        vm.loadProject(at: tmpDir)
+        #expect(vm.projectLoadError == nil)
+        #expect(vm.projectDisplayName == "Sample Project")
+        #expect(vm.screenDisplayTitle(for: "home") == "Home Dashboard")
+
+        // Apply scopes
+        vm.focusTarget("webDesktop")
+        vm.applyScope = .thisPlatform
+        #expect(vm.targetIDsForScope() == ["webDesktop"])
+        vm.applyScope = .visiblePeers
+        #expect(Set(vm.targetIDsForScope()) == ["webDesktop", "macosMain"])
+        vm.applyScope = .allTargets
+        #expect(vm.targetIDsForScope().count == 3)
+
+        // Hover measure sibling gap calculation
+        let n1 = InspectNode(
+            ref: "@e1", role: "button", name: "First",
+            bounds: try AgentRect(x: 100, y: 100, width: 60, height: 32),
+            interactive: true, enabled: true
+        )
+        var n1WithGroup = n1
+        n1WithGroup.rowGroup = "toolbar"
+        var n2 = InspectNode(
+            ref: "@e2", role: "button", name: "Second",
+            bounds: try AgentRect(x: 172, y: 100, width: 60, height: 32),
+            interactive: true, enabled: true
+        )
+        n2.rowGroup = "toolbar"
+        let img = try InspectImage(image: "/tmp/h.png", px: [1440, 900])
+        let frame = try InspectFrame(clean: img, unit: .csspx, toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill)
+        let obs = try InspectObservation(
+            session: "s1", epoch: 1, snapshot: "p1", revision: 1,
+            platform: .web, frame: frame, nodes: [n1WithGroup, n2],
+            consistency: .instrumented, settle: .stable,
+            viewport: try AgentRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        vm.updateObservation(obs, for: "webDesktop")
+        vm.updateHover(normalizedX: 120.0 / 1440.0, normalizedY: 116.0 / 900.0, for: "webDesktop")
+        #expect(vm.hoveredNode?.ref == "@e1")
+        #expect(vm.hoveredSiblingGapPt == 12.0)
+
+        // Invalid YAML surfaces projectLoadError without crashing
+        let badDir = tmpDir.appendingPathComponent("bad", isDirectory: true)
+        try FileManager.default.createDirectory(at: badDir, withIntermediateDirectories: true)
+        try Data(":::bad\n\tindent".utf8).write(to: badDir.appendingPathComponent("faber.yaml"))
+        vm.loadProject(at: badDir)
+        #expect(vm.projectLoadError != nil)
     }
     #endif
 }

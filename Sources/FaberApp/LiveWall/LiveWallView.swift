@@ -24,7 +24,7 @@ struct LiveWallInspectorView: View {
 
 /// Faber Studio Live Wall 3-column workspace (`#if !FABER_APP_STORE`):
 /// - Left column: Repo & Route Flow Map (Open Repo, Appearance, Fixture, Posture, Grouped Routes, Flows stepper)
-/// - Center stage: Cross-Platform Live Wall Matrix (`WKWebView`, `VZVirtualMachineView`, capture frames + Click-to-Pin Issue)
+/// - Center stage: Cross-Platform Live Wall Matrix (`MediaSocketFrameView`, `VZVirtualMachineView`, capture frames + Click-to-Pin Issue)
 /// - Right inspector: Live `faber live status` capability badges, active Route/Fixture JSON preview, and Export Pinned Issues.
 struct LiveWallView: View {
     @Bindable var viewModel: LiveWallViewModel
@@ -756,17 +756,6 @@ struct LiveWallView: View {
                     }
                 }
 
-                if platform == .web && viewModel.hasHTTPWebURL && viewModel.capturedFramePaths[.web] != nil {
-                    Picker("Web Surface Source", selection: $viewModel.webShowCapturedPNG) {
-                        Text("Live").tag(false)
-                        Text("PNG").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.mini)
-                    .fixedSize()
-                }
-
                 Spacer(minLength: 0)
 
                 if isBusy {
@@ -892,32 +881,16 @@ struct LiveWallView: View {
         let frameKey = "\(viewModel.capturedFramePaths[platform] ?? "")-\(viewModel.capturedFrameTimestamps[platform]?.timeIntervalSince1970 ?? 0)"
 
         if platform == .web {
-            if viewModel.hasHTTPWebURL {
-                if viewModel.webShowCapturedPNG, let image = frameImage {
-                    frameSurfaceImage(platform: platform, image: image, frameKey: frameKey, error: platformError)
-                } else {
-                    ZStack(alignment: .topTrailing) {
-                        LiveWebSurfaceView(
-                            urlString: deepLink,
-                            routeTitle: viewModel.selectedRoute?.title ?? "Route",
-                            fixtureName: viewModel.fixture.rawValue,
-                            theme: viewModel.appearance,
-                            reloadNonce: viewModel.webReloadNonce,
-                            onNavigationStateChange: { isLoading, navError in
-                                viewModel.updateWebNavigationState(isLoading: isLoading, error: navError)
-                            }
-                        )
-
-                        if viewModel.webIsLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                                .padding(LiveWallMetrics.spaceSM)
-                        }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if let err = platformError ?? viewModel.webNavigationError {
-                            platformErrorBanner(err)
-                        }
+            if let daemonFrame = viewModel.decodedDaemonFrames[.web] {
+                MediaSocketFrameView(
+                    platform: .web,
+                    frame: daemonFrame,
+                    statusWord: daemonFrame.header.captureKind == .sampledPreview ? .sampled : .live,
+                    emptyMessage: "Waiting for faberd Web CDP frame"
+                )
+                .overlay(alignment: .bottom) {
+                    if let err = platformError ?? viewModel.webNavigationError {
+                        platformErrorBanner(err)
                     }
                 }
             } else if let image = frameImage {
@@ -925,15 +898,11 @@ struct LiveWallView: View {
             } else if let platformError {
                 platformErrorCard(platform: platform, message: platformError)
             } else {
-                LiveWebSurfaceView(
-                    urlString: deepLink,
-                    routeTitle: viewModel.selectedRoute?.title ?? "Route",
-                    fixtureName: viewModel.fixture.rawValue,
-                    theme: viewModel.appearance,
-                    reloadNonce: viewModel.webReloadNonce,
-                    onNavigationStateChange: { isLoading, navError in
-                        viewModel.updateWebNavigationState(isLoading: isLoading, error: navError)
-                    }
+                MediaSocketFrameView(
+                    platform: .web,
+                    frame: nil,
+                    statusWord: .settled,
+                    emptyMessage: "Connect faberd or capture a Web snapshot"
                 )
             }
         } else if (platform == .macos || platform == .linux),

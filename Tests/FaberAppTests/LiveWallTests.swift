@@ -1,6 +1,7 @@
 #if !FABER_APP_STORE
 import AppKit
 import CoreGraphics
+import FaberProtocol
 import FaberRuntime
 import Foundation
 import Testing
@@ -1267,6 +1268,94 @@ struct LiveWallTests {
         #expect(captured == nil)
         #expect(vm.platformErrors[.harmony] == nil)
         #expect(vm.lastSessionError == nil)
+    }
+
+    @Test("LiveWall removes WKWebView and 500ms JSON polling and renders FBM1 frames through MediaSocketFrameView")
+    @MainActor
+    func mediaSocketFrameViewReplacesWKWebViewAndPolling() throws {
+        let rep = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: 8,
+                pixelsHigh: 8,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        let header = try MediaFrameHeader(
+            codec: .png,
+            captureKind: .sampledPreview,
+            flags: [.keyframe],
+            sessionHash: MediaFrameHeader.sessionHash("s-harm-1"),
+            generation: 2,
+            seq: 7,
+            ptsNs: 700,
+            width: 8,
+            height: 8,
+            payloadLen: UInt32(png.count)
+        )
+        let frame = MediaFrame(header: header, payload: png)
+        let decoded = try #require(DecodedMediaFrame.decode(from: frame, sessionId: "s-harm-1"))
+        #expect(decoded.header.captureKind == .sampledPreview)
+        #expect(decoded.header.generation == 2)
+        #expect(decoded.header.seq == 7)
+
+        // Ensure MediaSocketFrameView renders cleanly in all visual states (Live/Sampled, Applying, Asleep)
+        let liveView = MediaSocketFrameView(
+            platform: .web,
+            frame: decoded,
+            statusWord: .sampled,
+            scaleMode: .fit,
+            overlayMode: .off,
+            isApplying: false,
+            isAsleep: false,
+            isHeld: false,
+            isPinModeEnabled: false,
+            observation: nil,
+            hoveredNode: nil,
+            pins: []
+        )
+        _ = liveView.body
+
+        let asleepView = MediaSocketFrameView(
+            platform: .macos,
+            frame: decoded,
+            statusWord: .asleep,
+            scaleMode: .oneToOne,
+            overlayMode: .hitTargets,
+            isApplying: true,
+            isAsleep: true,
+            isHeld: true,
+            isPinModeEnabled: true,
+            observation: nil,
+            hoveredNode: nil,
+            pins: []
+        )
+        _ = asleepView.body
+
+        // Confirm LiveWallSources have zero WKWebView or LiveWebSurfaceView symbols
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let liveWallDir = repoRoot.appendingPathComponent("Sources/FaberApp/LiveWall", isDirectory: true)
+        let enumerator = try #require(FileManager.default.enumerator(at: liveWallDir, includingPropertiesForKeys: nil))
+        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+            let text = try String(contentsOf: fileURL, encoding: .utf8)
+            let codeOnly = text
+                .components(separatedBy: .newlines)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            #expect(!codeOnly.contains("WKWebView"))
+            #expect(!codeOnly.contains("LiveWebSurfaceView"))
+            #expect(!codeOnly.contains("runLiveSyncLoop"))
+        }
     }
 }
 #endif

@@ -1,0 +1,524 @@
+#if !FABER_APP_STORE
+import AppKit
+import FaberConformance
+import FaberProtocol
+import SwiftUI
+
+/// Right Inspector for the Faber Operate Workbench:
+/// Hosts all Scenario & Broadcast controls (zero second toolbar row), Hover Measure readout,
+/// Inspector-only Contrast row (`Unmeasured` when nil), Measured HIG Findings, Pin loop actions, and Run Ledger.
+struct HIGInspectorCard: View {
+    @Bindable var viewModel: WorkbenchViewModel
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
+                scenarioControlsSection
+                hoverMeasureSection
+                contrastSection
+                measuredFindingsSection
+                if let activePin = selectedOrLatestPin {
+                    activePinSection(pin: activePin)
+                }
+                runLedgerSection
+            }
+            .padding(.top, WorkbenchMetrics.spaceMD)
+            .padding(.horizontal, WorkbenchMetrics.spaceLG)
+            .padding(.bottom, WorkbenchMetrics.spaceXL)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.none, for: .bottom)
+    }
+
+    // MARK: - Broadcast & Scenario Controls
+
+    private var scenarioControlsSection: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            sectionHeader("Scenario & Broadcast")
+
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
+                labeledRow("Screen") {
+                    Picker("Screen", selection: $viewModel.selectedScreenId) {
+                        ForEach(viewModel.orderedRouteIDs, id: \.self) { routeId in
+                            Text(viewModel.screenDisplayTitle(for: routeId)).tag(routeId)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
+
+                labeledRow("Scenario") {
+                    Picker("Scenario", selection: $viewModel.selectedScenarioName) {
+                        ForEach(viewModel.orderedScenarioOptions, id: \.self) { scenario in
+                            Text(scenario).tag(scenario)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
+
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                    Text("Appearance")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Picker("Appearance", selection: $viewModel.selectedAppearance) {
+                        ForEach(ScenarioAppearance.allCases) { appearance in
+                            Text(appearance.displayName).tag(appearance)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
+
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                    Text("Type Scale")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Picker("Type Scale", selection: $viewModel.selectedTypeScale) {
+                        ForEach(ScenarioTypeScale.allCases) { scale in
+                            Text(scale.displayName).tag(scale)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
+
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                    HStack {
+                        Text("Locale")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        ForEach(viewModel.availableLocales.filter(\.isPinned)) { pinned in
+                            Button(pinned.displayName) {
+                                viewModel.selectedLocale = pinned.code
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .tint(viewModel.selectedLocale == pinned.code ? Color.accentColor : .secondary)
+                        }
+                    }
+                    Picker("Locale", selection: $viewModel.selectedLocale) {
+                        ForEach(viewModel.availableLocales) { locale in
+                            Text(locale.displayName).tag(locale.code)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
+
+                if viewModel.shouldDisclosePostureControl,
+                   let postures = viewModel.focusedTarget?.declaredFoldablePostures,
+                   postures.count >= 2 {
+                    labeledRow("Posture") {
+                        Picker("Posture", selection: $viewModel.selectedPosture) {
+                            ForEach(postures, id: \.self) { posture in
+                                Text(postureDisplayName(posture)).tag(posture)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+                    Picker("Apply Scope", selection: $viewModel.applyScope) {
+                        Text(ApplyScope.thisPlatform.displayName).tag(ApplyScope.thisPlatform)
+                        Text(ApplyScope.visiblePeers.displayName).tag(ApplyScope.visiblePeers)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+
+                    HStack(spacing: WorkbenchMetrics.spaceSM) {
+                        Button {
+                            Task { await viewModel.applyScenarioToScope() }
+                        } label: {
+                            Label(
+                                viewModel.isApplyingScenario ? "Applying…" : "Apply Scenario",
+                                systemImage: "play.fill"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(viewModel.isApplyingScenario)
+
+                        Menu {
+                            Button("Apply to All Targets (\(viewModel.allTargetsApplyEstimateCount))") {
+                                viewModel.applyScope = .allTargets
+                                Task { await viewModel.applyScenarioToScope() }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .accessibilityLabel("More Apply Scope Options")
+                    }
+                }
+            }
+            .padding(WorkbenchMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+    }
+
+    // MARK: - Hover Measure
+
+    private var hoverMeasureSection: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            sectionHeader("Hover Measure")
+
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                    if let node = viewModel.hoveredNode {
+                        HStack {
+                            Text(node.role)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            if !node.name.isEmpty {
+                                Text("· \(node.name)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            if let ref = node.ref {
+                                Text(ref)
+                                    .font(.caption2)
+                                    .monospaced()
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        Text(String(
+                            format: "x %.0f  y %.0f  w %.0f  h %.0f",
+                            node.bounds.x, node.bounds.y, node.bounds.width, node.bounds.height
+                        ))
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+
+                        if let gap = viewModel.hoveredSiblingGapPt {
+                            Text(String(format: "Sibling gap: %.1f pt", gap))
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("Hover any settled frame element to measure bounds and sibling gaps.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(WorkbenchMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+    }
+
+    // MARK: - Contrast Row (Inspector Only — Never Fake 21:1)
+
+    private var contrastSection: some View {
+        let report = viewModel.focusedTarget?.contrastReport
+        let textLabel = viewModel.formattedContrastRatio(report?.minTextRatio, status: report?.contrastStatus)
+        let uiLabel = viewModel.formattedContrastRatio(report?.minUIRatio, status: report?.contrastStatus)
+
+        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            sectionHeader("Contrast")
+
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                HStack {
+                    Text("Body Text")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Text(textLabel)
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(report?.minTextRatio == nil ? Color.secondary : Color.primary)
+                }
+                HStack {
+                    Text("UI Controls")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Text(uiLabel)
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(report?.minUIRatio == nil ? Color.secondary : Color.primary)
+                }
+                if let checked = report?.checkedColorPairs {
+                    Text("\(checked) flattened pair(s) sampled")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(WorkbenchMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+    }
+
+    // MARK: - Measured HIG Findings
+
+    private var measuredFindingsSection: some View {
+        let findings = viewModel.focusedTarget?.auditReceipt?.findings ?? []
+        let skipReason = viewModel.focusedTarget?.auditReceipt?.skipReason
+
+        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            HStack {
+                sectionHeader("HIG Findings (\(findings.count))")
+                Spacer(minLength: 0)
+                if let target = viewModel.focusedTarget, let sid = target.sessionId {
+                    Button {
+                        Task {
+                            await viewModel.refreshInspectionAndAudit(
+                                targetId: target.id,
+                                sessionId: sid,
+                                epoch: target.epoch
+                            )
+                        }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Re-run HIG Audit")
+                }
+            }
+
+            if let skipReason {
+                HStack {
+                    Text("Skipped: \(skipReason)")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Spacer(minLength: 0)
+                }
+                .padding(WorkbenchMetrics.spaceSM)
+                .background(Color.orange.opacity(WorkbenchMetrics.warningFillOpacity), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
+            } else if findings.isEmpty {
+                Text("No measured HIG findings on the focused frame.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(findings.enumerated()), id: \.offset) { _, finding in
+                    findingCard(finding)
+                }
+            }
+        }
+    }
+
+    private func findingCard(_ finding: AuditFinding) -> some View {
+        let isMuted = finding.mutedReason != nil
+        let badgeColor: Color = isMuted ? .secondary : (finding.isBlocking ? .red : .orange)
+
+        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                Circle()
+                    .fill(badgeColor)
+                    .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                Text(finding.ruleId)
+                    .font(.caption.weight(.semibold))
+                    .monospaced()
+                    .foregroundStyle(isMuted ? Color.secondary : Color.primary)
+                Spacer(minLength: 0)
+                Text(finding.confidence.rawValue.capitalized)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Text(finding.message)
+                .font(.caption)
+                .foregroundStyle(isMuted ? Color.secondary : Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let muted = finding.mutedReason {
+                Text("Suppressed: \(muted)")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            } else if let fix = finding.nativeFix, !fix.isEmpty {
+                Text("Fix: \(fix)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(WorkbenchMetrics.spaceSM)
+        .background(
+            badgeColor.opacity(WorkbenchMetrics.cardFillOpacity),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                .strokeBorder(badgeColor.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+        }
+    }
+
+    // MARK: - Active Smart Pin & Before/After Loop
+
+    private var selectedOrLatestPin: PinRecord? {
+        if let id = viewModel.selectedPinId, let matched = viewModel.pins.first(where: { $0.pinId == id }) {
+            return matched
+        }
+        return viewModel.pins.first
+    }
+
+    private func activePinSection(pin: PinRecord) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            sectionHeader("Smart Pin")
+
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+                HStack {
+                    Text(pin.node?.ref ?? "Area / Human Taste")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    if let verify = pin.verifyState {
+                        Text(verifyBadgeTitle(verify))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(verify == .cleared ? Color.green : Color.orange)
+                    }
+                }
+
+                if let note = pin.note {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                    Button {
+                        _ = viewModel.copyAgentBrief(for: pin)
+                    } label: {
+                        Label("Copy Brief", systemImage: "doc.on.clipboard")
+                    }
+                    .controlSize(.small)
+
+                    Spacer(minLength: 0)
+
+                    if pin.status == .open {
+                        Button("Resolve") {
+                            viewModel.resolvePin(id: pin.pinId)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    } else {
+                        Text("Resolved")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.green)
+                    }
+                }
+
+                if let feedback = viewModel.lastPinFeedback {
+                    Text(feedback)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(WorkbenchMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+    }
+
+    // MARK: - Run Ledger
+
+    private var runLedgerSection: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            sectionHeader("Run Ledger (\(viewModel.runLedger.count))")
+
+            if viewModel.runLedger.isEmpty {
+                Text("Matrix and HIG audit runs appear here.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(viewModel.runLedger.prefix(5)) { entry in
+                    HStack(spacing: WorkbenchMetrics.spaceSM) {
+                        Text(entry.verdict)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(entry.verdict == "PASS" ? Color.green : Color.orange)
+                        Text(entry.detail)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, WorkbenchMetrics.spaceXXS)
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(.uppercase)
+    }
+
+    private func labeledRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: WorkbenchMetrics.spaceSM) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            content()
+        }
+    }
+
+    private func postureDisplayName(_ posture: FaberPosture) -> String {
+        switch posture {
+        case .desktop: "Desktop"
+        case .phone: "Phone"
+        case .tablet: "Tablet"
+        case .folded: "Folded"
+        case .halfOpen: "Half-Open"
+        case .unfolded: "Unfolded"
+        }
+    }
+
+    private func verifyBadgeTitle(_ state: PinRecord.Verification) -> String {
+        switch state {
+        case .stillFailing: "Still failing"
+        case .cleared: "Cleared"
+        case .needsALook: "Needs a look"
+        }
+    }
+}
+#endif

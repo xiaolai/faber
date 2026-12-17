@@ -1,58 +1,29 @@
-import FaberConformance
-#if !FABER_APP_STORE
-import FaberRuntime
-#endif
-import FaberSpecRegistry
-import FaberTokens
-import FaberUICompiler
 import Foundation
-import Observation
 import SwiftUI
+#if !FABER_APP_STORE
+import AppKit
+import FaberConformance
+import FaberProtocol
+import Observation
+#endif
 
-// MARK: - Top-Level Workbench Mode & Distribution Split
+// MARK: - Top-Level Application Distribution Mode
 
-/// Top-level studio mode switcher for Faber Studio.
-/// Under `-DFABER_APP_STORE`, only `.iconStudio` is available (sandboxed Mac App Store distribution).
+/// Distribution split between the sandboxed Mac App Store Icon Studio build (`-DFABER_APP_STORE`)
+/// and the Direct Faber Operate Workbench + Icon Studio build.
 enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case workbench
     case iconStudio
-    case tokenSmith
-    case shellSmith
-    case auditMatrix
-    case liveWall
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .workbench: "Faber Workbench"
         case .iconStudio: "Icon Studio"
-        case .tokenSmith: "Token Smith"
-        case .shellSmith: "Shell Smith"
-        case .auditMatrix: "Audit Matrix"
-        case .liveWall: "Live"
         }
     }
 
-    var symbolName: String {
-        switch self {
-        case .iconStudio: "app.dashed"
-        case .tokenSmith: "paintpalette"
-        case .shellSmith: "macwindow"
-        case .auditMatrix: "checkmark.shield"
-        case .liveWall: "play.rectangle.on.rectangle"
-        }
-    }
-
-    var shortcutKey: KeyEquivalent {
-        switch self {
-        case .iconStudio: "1"
-        case .tokenSmith: "2"
-        case .shellSmith: "3"
-        case .auditMatrix: "4"
-        case .liveWall: "5"
-        }
-    }
-
-    /// True when compiled with `-DFABER_APP_STORE` (sandboxed Mac App Store distribution).
     static var isAppStoreBuild: Bool {
         #if FABER_APP_STORE
         true
@@ -61,927 +32,1386 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
         #endif
     }
 
-    /// Modes exposed in the current build distribution.
     static var availableModes: [WorkbenchMode] {
         #if FABER_APP_STORE
         [.iconStudio]
         #else
-        WorkbenchMode.allCases
+        [.workbench, .iconStudio]
         #endif
     }
 
-    /// Human-readable application title for the active distribution.
     static var applicationDisplayTitle: String {
         #if FABER_APP_STORE
         "Faber - an icon smith"
         #else
-        "Faber Studio"
+        "Faber"
         #endif
     }
 }
 
-// MARK: - Scar-Rule Receipt Models (Audit Matrix)
+#if !FABER_APP_STORE
 
-enum ScarRuleStatus: String, Hashable, Sendable {
-    case pass = "PASS"
-    case fail = "FAIL"
-    case skipped = "SKIPPED"
-}
+// MARK: - Operate Workbench Enums & Models
 
-struct ScarRuleDefinition: Identifiable, Hashable, Sendable {
-    let id: String
-    let category: String
-    let tier: String
-    let title: String
-    let summary: String
-}
+/// Three calm Stage Lenses in Faber Workbench (`⌘1`, `⌘2`, `⌘3`).
+enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case focus
+    case compare
+    case review
 
-struct ScarRuleReceiptItem: Identifiable, Hashable, Sendable {
-    let rule: ScarRuleDefinition
-    let status: ScarRuleStatus
-    let findingMessage: String?
-    let filePath: String?
-    let line: Int
+    var id: String { rawValue }
 
-    var id: String { rule.id }
-}
+    var displayName: String {
+        switch self {
+        case .focus: "Focus"
+        case .compare: "Compare"
+        case .review: "Review"
+        }
+    }
 
-/// Canonical empirical scar-rule catalog aligned with `conformance/rules.py`.
-enum ScarRuleCatalog {
-    static let allRules: [ScarRuleDefinition] = [
-        // SDK (4)
-        ScarRuleDefinition(id: "SDK-001", category: "SDK", tier: "tier1", title: "Zero Hand-Rolled Window Chrome", summary: "Forbids NSWindow, NSHostingView, NSApplicationDelegate, and fake traffic lights."),
-        ScarRuleDefinition(id: "SDK-002", category: "SDK", tier: "tier2", title: "Native Titlebar & Traffic-Light Alignment", summary: "Traffic lights align within 1pt of toolbar row center with zero overflow."),
-        ScarRuleDefinition(id: "SDK-003", category: "SDK", tier: "tier1", title: "No iOS Grouped Chrome on macOS", summary: "Preserves native macOS Liquid Glass without iOS grouped styles."),
-        ScarRuleDefinition(id: "SDK-004", category: "SDK", tier: "tier1", title: "Pure Native Desktop Stack Guard", summary: "Rejects Tauri and Electron manifests in native desktop spikes."),
-        // Tokens (4)
-        ScarRuleDefinition(id: "TOK-001", category: "Tokens", tier: "tier1", title: "Zero Magic Numbers in UI Layout", summary: "Forbids raw numeric literals and metric laundering in layout modifiers."),
-        ScarRuleDefinition(id: "TOK-002", category: "Tokens", tier: "tier1", title: "Zero Raw Hex / Hardcoded Focus Rings", summary: "All colors and focus accents resolve through generated DS tokens."),
-        ScarRuleDefinition(id: "TOK-003", category: "Tokens", tier: "tier1", title: "Ban Stray Hairline Dividers", summary: "Forbids stray Divider() / <hr> / 1px hairline chrome lines."),
-        ScarRuleDefinition(id: "TOK-004", category: "Tokens", tier: "tier1", title: "Icon-Button Consistency & Accessibility", summary: "Icon-only buttons carry explicit accessibility labels and uniform sizing."),
-        // Geometry (3)
-        ScarRuleDefinition(id: "GEO-001", category: "Geometry", tier: "tier2", title: "Runtime Alignment & Clipping Audit", summary: "Horizontal bar siblings share midY within 1pt with zero clipping."),
-        ScarRuleDefinition(id: "GEO-002", category: "Geometry", tier: "tier2", title: "Window Relaunch & Resize Invariant", summary: "Relaunch frame matches saved frame within 1pt across displays."),
-        ScarRuleDefinition(id: "GEO-003", category: "Geometry", tier: "tier2", title: "Aspect-Ratio Optical Square Check", summary: "Square media surfaces preserve 1:1 ratio within 3% tolerance."),
-        // Optical (3)
-        ScarRuleDefinition(id: "OPT-001", category: "Optical", tier: "tier2", title: "Icon Ink-Area & Keyline Analyzer", summary: "AppIcon full-bleed plate with 62%–76% foreground subject keyline."),
-        ScarRuleDefinition(id: "OPT-002", category: "Optical", tier: "tier1", title: "Sibling Icon Weight & Size Parity", summary: "Sibling toolbar icons share identical weight and optical size."),
-        ScarRuleDefinition(id: "OPT-003", category: "Optical", tier: "tier1", title: "Zero Placeholder Identity Strings", summary: "Forbids Placeholder, Lorem ipsum, Unassigned, and broken assets."),
-        // State (5)
-        ScarRuleDefinition(id: "STA-001", category: "State", tier: "tier1", title: "CJK IME Composition Guard", summary: "Composer handlers guard isComposing / hasMarkedText()."),
-        ScarRuleDefinition(id: "STA-002", category: "State", tier: "tier1", title: "Hysteresis & Static Tray Rule", summary: "Menu-bar icons never bind directly to high-frequency progress ticks."),
-        ScarRuleDefinition(id: "STA-003", category: "State", tier: "tier2", title: "Full-Area Composer Hit-Test", summary: "Clicking anywhere inside an empty composer focuses text entry."),
-        ScarRuleDefinition(id: "STA-004", category: "State", tier: "tier2", title: "Toggle Persistence Stability", summary: "Mode and preference toggles persist without snapping back."),
-        ScarRuleDefinition(id: "STA-005", category: "State", tier: "tier2", title: "Cursor-Hit & Menu-Bar Cmd+Q Contract", summary: "Menu-bar utilities hide on Cmd+Q; non-text canvas preserves arrow cursor."),
-        // Cross-Platform (3)
-        ScarRuleDefinition(id: "XPL-001", category: "Cross-Platform", tier: "tier2", title: "Shared Adaptive Layout Fixture Matrix", summary: "Covers Cover, Phone, Duo, Unfolded, Tabletop, and Desktop postures."),
-        ScarRuleDefinition(id: "XPL-002", category: "Cross-Platform", tier: "tier1", title: "Safe-Area & Inset Enforcement", summary: "Root docks and IMEs honor safeAreaInset / imePadding."),
-        ScarRuleDefinition(id: "XPL-003", category: "Cross-Platform", tier: "tier2", title: "Bidirectional Feature Parity Ledger", summary: "Multi-platform updates keep feature-parity-ledger.json synchronized."),
-        // Visual (3)
-        ScarRuleDefinition(id: "VIS-001", category: "Visual", tier: "tier2", title: "Mandatory Real-App State-Matrix Receipt", summary: "SHA-bound screenshots covering populated, active, and Light/Dark states."),
-        ScarRuleDefinition(id: "VIS-002", category: "Visual", tier: "tier2", title: "Automated Contrast & Blank-Frame Pre-Screen", summary: "Verifies WCAG 2.2 AA contrast and non-blank rendered entropy."),
-        ScarRuleDefinition(id: "VIS-003", category: "Visual", tier: "tier2", title: "Zero Gallery-Only Sign-Off", summary: "Rejects preview-only receipts without a real app bundle identifier."),
-    ]
-}
+    var symbolName: String {
+        switch self {
+        case .focus: "rectangle.inset.filled"
+        case .compare: "rectangle.split.2x1"
+        case .review: "square.grid.3x2"
+        }
+    }
 
-// MARK: - Immutable Audit Run Record
-
-struct AuditRunRecord: Identifiable, Hashable, Sendable {
-    let id: String
-    let timestampLabel: String
-    let targetPlatform: PlatformID
-    let targetPath: String
-    let provenanceSHA: String
-    let filesScanned: Int
-    let verdictLabel: String
-    let passed: Bool
-    let tierSummary: [String: String]
-    let gateReceipt: GateReceipt?
-    let auditReceipt: AuditReceipt?
-    let capturedArtifacts: [String: String]
-    let scarRuleReceipts: [ScarRuleReceiptItem]
-
-    init(
-        id: String,
-        timestampLabel: String,
-        targetPlatform: PlatformID,
-        targetPath: String,
-        provenanceSHA: String,
-        filesScanned: Int,
-        verdictLabel: String,
-        passed: Bool,
-        tierSummary: [String: String],
-        gateReceipt: GateReceipt? = nil,
-        auditReceipt: AuditReceipt? = nil,
-        capturedArtifacts: [String: String] = [:],
-        scarRuleReceipts: [ScarRuleReceiptItem]
-    ) {
-        self.id = id
-        self.timestampLabel = timestampLabel
-        self.targetPlatform = targetPlatform
-        self.targetPath = targetPath
-        self.provenanceSHA = provenanceSHA
-        self.filesScanned = filesScanned
-        self.verdictLabel = verdictLabel
-        self.passed = passed
-        self.tierSummary = tierSummary
-        self.gateReceipt = gateReceipt
-        self.auditReceipt = auditReceipt
-        self.capturedArtifacts = capturedArtifacts
-        self.scarRuleReceipts = scarRuleReceipts
+    var shortcutKey: KeyEquivalent {
+        switch self {
+        case .focus: "1"
+        case .compare: "2"
+        case .review: "3"
+        }
     }
 }
 
-// MARK: - Token Group Model
+/// Device class boundary enforcing same-class comparisons (`Desktop` vs `Phone`).
+enum WorkbenchDeviceClass: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case desktop
+    case phone
 
-struct TokenGroupSection: Identifiable, Hashable, Sendable {
-    let id: String
-    let title: String
-    let tokens: [ResolvedToken]
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .desktop: "Desktop"
+        case .phone: "Phone"
+        }
+    }
+
+    var pinDeviceClass: PinRecord.DeviceClass {
+        switch self {
+        case .desktop: .desktop
+        case .phone: .phone
+        }
+    }
+
+    static func classify(platform: FaberPlatform, posture: FaberPosture?) -> WorkbenchDeviceClass {
+        switch platform {
+        case .macos, .windows, .linux:
+            return .desktop
+        case .ios, .android, .harmony:
+            return .phone
+        case .web:
+            switch posture {
+            case .phone, .tablet, .folded, .halfOpen, .unfolded:
+                return .phone
+            case .desktop, .none:
+                return .desktop
+            }
+        }
+    }
 }
 
-// MARK: - Unified Faber Studio Workbench ViewModel
+enum ScenarioAppearance: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case light = "Light"
+    case dark = "Dark"
+    case increaseContrast = "Increase Contrast"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+
+    var themeParam: String {
+        switch self {
+        case .light: "light"
+        case .dark: "dark"
+        case .increaseContrast: "dark"
+        }
+    }
+
+    var contrastParam: String {
+        switch self {
+        case .increaseContrast: "increased"
+        case .light, .dark: "normal"
+        }
+    }
+}
+
+enum ScenarioTypeScale: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case `default` = "Default"
+    case large = "Large"
+    case larger = "Larger"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+
+    var scaleMultiplier: Double {
+        switch self {
+        case .default: WorkbenchMetrics.typeScaleDefault
+        case .large: WorkbenchMetrics.typeScaleLarge
+        case .larger: WorkbenchMetrics.typeScaleLarger
+        }
+    }
+}
+
+enum ApplyScope: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case thisPlatform = "This platform"
+    case visiblePeers = "Visible peers"
+    case allTargets = "All targets"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+
+    var wireValue: String {
+        switch self {
+        case .thisPlatform: "single"
+        case .visiblePeers: "visible"
+        case .allTargets: "all"
+        }
+    }
+}
+
+enum DiffViewMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case splitWipe = "Split Wipe"
+    case onionSkin = "Onion-Skin"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+}
+
+struct WorkbenchLocaleOption: Identifiable, Hashable, Sendable {
+    let code: String
+    let displayName: String
+    let isPinned: Bool
+
+    var id: String { code }
+
+    static let defaultLocales: [WorkbenchLocaleOption] = [
+        WorkbenchLocaleOption(code: "en-US", displayName: "English (US)", isPinned: false),
+        WorkbenchLocaleOption(code: "zh-Hans", displayName: "中文", isPinned: true),
+        WorkbenchLocaleOption(code: "ar", displayName: "العربية", isPinned: true),
+        WorkbenchLocaleOption(code: "ja-JP", displayName: "日本語", isPinned: false),
+    ]
+}
+
+struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
+    let id: String
+    let platform: FaberPlatform
+    let deviceClass: WorkbenchDeviceClass
+    var posture: FaberPosture?
+    var declaredFoldablePostures: [FaberPosture]
+    var viewport: [Int]
+    var sessionId: String?
+    var epoch: UInt64
+    var captureKind: CaptureKind
+    var statusWord: TargetTileStatusWord
+    var isApplying: Bool
+    var isAsleep: Bool
+    var lastGoodFrame: DecodedMediaFrame?
+    var fallbackImagePath: String?
+    var frameGeneration: UInt64
+    var frameSeq: UInt64
+    var latestObservation: InspectObservation?
+    var contrastReport: GraderContrastReport?
+    var auditReceipt: FaberProtocol.AuditReceipt?
+    var lastError: String?
+}
+
+struct PendingPinDraft: Equatable, Sendable {
+    let targetId: String
+    let nx: Double
+    let ny: Double
+    let candidateNodes: [InspectNode]
+    /// `nil` selects `"Area / Human Taste"` instead of a specific DOM/AX node.
+    var selectedNodeIndex: Int?
+    var note: String
+
+    var selectedNode: InspectNode? {
+        guard let idx = selectedNodeIndex, candidateNodes.indices.contains(idx) else {
+            return nil
+        }
+        return candidateNodes[idx]
+    }
+}
+
+struct ReviewScenarioCell: Identifiable, Hashable, Sendable {
+    let id: String
+    let targetId: String
+    let platform: FaberPlatform
+    let screenId: String
+    let screenTitle: String
+    let scenarioName: String
+    let appearance: ScenarioAppearance
+    let beforeImagePath: String?
+    let afterImagePath: String?
+    let heatmapImagePath: String?
+    let passed: Bool
+    let ssim: Double?
+    let observation: InspectObservation?
+
+    init(
+        id: String,
+        targetId: String,
+        platform: FaberPlatform,
+        screenId: String,
+        screenTitle: String,
+        scenarioName: String,
+        appearance: ScenarioAppearance,
+        beforeImagePath: String? = nil,
+        afterImagePath: String? = nil,
+        heatmapImagePath: String? = nil,
+        passed: Bool,
+        ssim: Double? = nil,
+        observation: InspectObservation? = nil
+    ) {
+        self.id = id
+        self.targetId = targetId
+        self.platform = platform
+        self.screenId = screenId
+        self.screenTitle = screenTitle
+        self.scenarioName = scenarioName
+        self.appearance = appearance
+        self.beforeImagePath = beforeImagePath
+        self.afterImagePath = afterImagePath
+        self.heatmapImagePath = heatmapImagePath
+        self.passed = passed
+        self.ssim = ssim
+        self.observation = observation
+    }
+}
+
+struct DiffComparisonState: Equatable, Sendable {
+    let cell: ReviewScenarioCell
+    var mode: DiffViewMode = .splitWipe
+    var splitRatio: Double = WorkbenchMetrics.diffDefaultSplit
+    var onionOpacity: Double = WorkbenchMetrics.diffDefaultOnionOpacity
+    var showHeatmap: Bool = false
+    var showStructuralBounds: Bool = false
+}
+
+struct RunLedgerEntry: Identifiable, Hashable, Sendable {
+    let id: String
+    let timestamp: String
+    let kind: String
+    let verdict: String
+    let detail: String
+}
+
+// MARK: - Faber Operate Workbench ViewModel
 
 @Observable
 @MainActor
 final class WorkbenchViewModel {
-    // MARK: - Mode Switching
+    static let lastOpenedManifestKey = "faber.workbench.lastOpenedRepoPath"
+    static let standardScenarios: [String] = ["Empty", "Typical", "Stress", "Error"]
 
-    var activeMode: WorkbenchMode = .iconStudio
+    // MARK: - Project & Targets
+    var projectURL: URL?
+    var manifest: FaberManifest
+    var projectLoadError: String?
+    var isShowingProjectImporter: Bool = false
+    var targets: [WorkbenchTargetState] = []
 
-    func selectMode(_ mode: WorkbenchMode) {
-        guard WorkbenchMode.availableModes.contains(mode) else { return }
-        activeMode = mode
-    }
+    // MARK: - Stage Lenses & Selection
+    var activeLens: WorkbenchLens = .focus
+    var selectedDeviceClass: WorkbenchDeviceClass = .desktop
+    var focusedTargetId: String = ""
+    var compareTargetIds: [String] = []
+    var allowCrossClassCompare: Bool = false
+    var compareOverflowRequests: [String] = []
+    var scaleMode: StageScaleMode = .fit
+    var inspectionOverlay: InspectionOverlayMode = .off
+    var isLiveFrameHeld: Bool = false
 
-    // MARK: - Token Smith State
+    // MARK: - Inspector Broadcast & Scenario Controls
+    var selectedScreenId: String = ""
+    var selectedScenarioName: String = "Typical"
+    var selectedAppearance: ScenarioAppearance = .light
+    var selectedTypeScale: ScenarioTypeScale = .default
+    var selectedLocale: String = "en-US"
+    var selectedPosture: FaberPosture = .phone
+    var applyScope: ApplyScope = .thisPlatform
+    var isApplyingScenario: Bool = false
 
-    var tokensJSON: String
-    var resolvedTokenSet: ResolvedTokenSet
-    var selectedTokenPath: String?
-    var selectedEcosystem: TokenEcosystem = .swift
-    var contrastReport: ContrastAuditReport
-    var typographyReport: CraftValidationReport
-    var emittedDSArtifact: EmittedTokenArtifact
-    var tokenParseError: String?
-    var lastTokenExportMessage: String?
+    // MARK: - Hover Measure
+    var hoveredNode: InspectNode?
+    var hoveredSiblingGapPt: Double?
 
-    // MARK: - Shell Smith State
+    // MARK: - Review & Diff
+    var reviewCells: [ReviewScenarioCell] = []
+    var activeDiffState: DiffComparisonState?
 
-    var selectedArchetype: UIArchetype = .studioThreePane
-    var appName: String = "Atelier"
-    var bundleId: String = "com.faber.spike.atelier"
-    var selectedTargets: Set<PlatformID> = [.macos, .web]
-    var activeTargetPlatform: PlatformID = .macos
-    var selectedFixtureID: String = "cell-01-light-resting"
-    var showMacOSPreview: Bool = false
-    var coverPosture: FoldablePaneStrategy = .singlePane
-    var unfoldedPosture: FoldablePaneStrategy = .listDetailSplit
-    var tabletopPosture: FoldablePaneStrategy = .tabletopControlsBottom
-    var dualScreenPosture: FoldablePaneStrategy = .hingeAvoidanceSplit
-    var uiDocument: FaberUIDocument
-    var compiledResult: SpikeCompilationResult?
-    var selectedCompiledFilePath: String?
-    var shellError: String?
-    var lastSpikeExportMessage: String?
+    // MARK: - Confirm-First Smart Pins
+    var isPinModeEnabled: Bool = false
+    var pendingPinDraft: PendingPinDraft?
+    var pins: [PinRecord] = []
+    var selectedPinId: String?
+    var lastPinFeedback: String?
 
-    // MARK: - Audit Matrix State
+    // MARK: - Daemon Sync & Run Ledger
+    var daemonConnected: Bool = false
+    var daemonError: String?
+    var runLedger: [RunLedgerEntry] = []
 
-    typealias GateExecutor = @Sendable (URL, GateOptions) throws -> GateReceipt
-    typealias VisualAuditExecutor = @Sendable (URL, AuditOptions) throws -> AuditReceipt
-
-    var runHistory: [AuditRunRecord] = []
-    var selectedRunID: String?
-    var selectedAuditTarget: PlatformID = .macos
-    var selectedCellID: String = "cell-01-light-resting"
-    var isRunningGate: Bool = false
-    var gateError: String?
-    var isRunningVisualAudit: Bool = false
-    var visualAuditError: String?
-    var auditRemoteHost: String = ""
-    var auditBrowser: String = "chromium"
-    var latestAuditReceipt: AuditReceipt?
-    var capturedAuditArtifacts: [String: String] = [:]
-
-    private let gateExecutor: GateExecutor
-    private let auditExecutor: VisualAuditExecutor
-
-    // MARK: - Initialization
+    private let daemonClient: any FaberDaemonClientProtocol
+    private let userDefaults: UserDefaults
+    private var mediaConsumerTask: Task<Void, Never>?
 
     init(
-        gateExecutor: @escaping GateExecutor = { targetURL, options in
-            try GateBridge().run(targetURL: targetURL, options: options)
-        },
-        auditExecutor: @escaping VisualAuditExecutor = { spikeDirectory, options in
-            try AuditRunnerBridge().run(spikeDirectory: spikeDirectory, options: options)
-        }
+        manifest: FaberManifest? = nil,
+        daemonClient: (any FaberDaemonClientProtocol)? = nil,
+        userDefaults: UserDefaults = .standard
     ) {
-        self.gateExecutor = gateExecutor
-        self.auditExecutor = auditExecutor
+        let initialManifest = manifest ?? Self.makeStarterManifest()
+        self.manifest = initialManifest
+        self.daemonClient = daemonClient ?? FaberDaemonClient()
+        self.userDefaults = userDefaults
 
-        let starterJSON = FaberStarterTokens.defaultJSON
-        self.tokensJSON = starterJSON
+        rebuildFromManifest(initialManifest)
 
-        let resolved: ResolvedTokenSet
-        if let parsed = try? DTCGDocument(jsonString: starterJSON).resolve() {
-            resolved = parsed
+        if manifest == nil {
+            restoreLastOpenedProjectIfAvailable()
+        }
+    }
+
+    // MARK: - Computed Projections
+
+    var projectDisplayName: String {
+        manifest.project.name
+    }
+
+    var focusedTarget: WorkbenchTargetState? {
+        targets.first(where: { $0.id == focusedTargetId }) ?? targets.first
+    }
+
+    var filteredTargetsForActiveClass: [WorkbenchTargetState] {
+        targets.filter { $0.deviceClass == selectedDeviceClass }
+    }
+
+    var focusPeerTargets: [WorkbenchTargetState] {
+        let classToMatch = focusedTarget?.deviceClass ?? selectedDeviceClass
+        return targets.filter { $0.deviceClass == classToMatch && $0.id != focusedTarget?.id }
+    }
+
+    var orderedCompareTargets: [WorkbenchTargetState] {
+        compareTargetIds.compactMap { targetState(id: $0) }
+    }
+
+    var orderedRouteIDs: [String] {
+        manifest.routes.keys.sorted()
+    }
+
+    var orderedScenarioOptions: [String] {
+        var list = Self.standardScenarios
+        for key in manifest.fixtures.keys.sorted() {
+            let cap = key.prefix(1).uppercased() + key.dropFirst()
+            if !list.contains(where: { $0.caseInsensitiveCompare(cap) == .orderedSame }) {
+                list.append(cap)
+            }
+        }
+        return list
+    }
+
+    var declaredMatrixScenarios: [(id: String, scenario: FaberManifest.Scenario)] {
+        manifest.matrix.keys.sorted().compactMap { key in
+            manifest.matrix[key].map { (key, $0) }
+        }
+    }
+
+    var availableLocales: [WorkbenchLocaleOption] {
+        var options = WorkbenchLocaleOption.defaultLocales
+        for cell in manifest.matrix.values {
+            if let loc = cell.locale, !loc.isEmpty, !options.contains(where: { $0.code == loc }) {
+                options.append(WorkbenchLocaleOption(code: loc, displayName: loc, isPinned: false))
+            }
+        }
+        return options
+    }
+
+    /// Posture is disclosed strictly when focused target is Android or HarmonyOS and declares foldable postures.
+    var shouldDisclosePostureControl: Bool {
+        guard let target = focusedTarget else { return false }
+        guard target.platform == .android || target.platform == .harmony else { return false }
+        return !target.declaredFoldablePostures.isEmpty
+    }
+
+    var openPins: [PinRecord] {
+        pins.filter { $0.status == .open }
+    }
+
+    var resolvedPins: [PinRecord] {
+        pins.filter { $0.status == .resolved }
+    }
+
+    var allTargetsApplyEstimateCount: Int {
+        targets.count
+    }
+
+    func screenDisplayTitle(for routeId: String) -> String {
+        manifest.routes[routeId]?.title ?? routeId
+    }
+
+    func targetState(id: String) -> WorkbenchTargetState? {
+        targets.first(where: { $0.id == id })
+    }
+
+    /// Quiet stage tile header strictly matching `Platform · Scenario · StatusWord`.
+    /// Never exposes raw session IDs, hostnames, or bundle IDs.
+    func quietTileHeader(for targetId: String) -> String {
+        guard let target = targetState(id: targetId) else {
+            return "Target · \(selectedScenarioName) · Offline"
+        }
+        return "\(target.platform.displayTitle) · \(selectedScenarioName) · \(target.statusWord.rawValue)"
+    }
+
+    /// Formats contrast ratio honestly: `nil` renders as `"Unmeasured"` (never `"21:1"`).
+    func formattedContrastRatio(_ ratio: Double?, status: String?) -> String {
+        if let status, status.uppercased() == "UNVERIFIABLE" {
+            return "Skipped (High Variance)"
+        }
+        guard let ratio else {
+            return "Unmeasured"
+        }
+        return String(format: "%.1f : 1", ratio)
+    }
+
+    // MARK: - Lens, Device Class, Focus & Compare Actions
+
+    func selectLens(_ lens: WorkbenchLens) {
+        activeLens = lens
+        if lens == .review {
+            // Review lens never wakes sleeping guests.
+            populateReviewCellsFromManifestIfEmpty()
+        }
+    }
+
+    func selectDeviceClass(_ deviceClass: WorkbenchDeviceClass) {
+        selectedDeviceClass = deviceClass
+        let matching = targets.filter { $0.deviceClass == deviceClass }
+        if !matching.contains(where: { $0.id == focusedTargetId }), let first = matching.first {
+            focusTarget(first.id)
+        }
+        if !allowCrossClassCompare {
+            compareTargetIds = Array(matching.prefix(WorkbenchMetrics.compareMaxInlineColumns).map(\.id))
+        }
+    }
+
+    func focusTarget(_ targetId: String) {
+        guard let target = targetState(id: targetId) else { return }
+        focusedTargetId = target.id
+        selectedDeviceClass = target.deviceClass
+        if let posture = target.posture {
+            selectedPosture = posture
+        }
+        hoveredNode = nil
+        hoveredSiblingGapPt = nil
+    }
+
+    /// Adds a column in Compare view. Enforces same-device-class unless `allowCrossClassCompare` is opted-in,
+    /// and returns an overflow target ID when already at 3 columns so UI opens it in a separate window.
+    @discardableResult
+    func addCompareTarget(_ targetId: String) -> String? {
+        guard let target = targetState(id: targetId) else { return nil }
+        if !allowCrossClassCompare && target.deviceClass != selectedDeviceClass {
+            return nil
+        }
+        if compareTargetIds.contains(targetId) {
+            return nil
+        }
+        if compareTargetIds.count >= WorkbenchMetrics.compareMaxInlineColumns {
+            compareOverflowRequests.append(targetId)
+            return targetId
+        }
+        compareTargetIds.append(targetId)
+        return nil
+    }
+
+    func removeCompareTarget(_ targetId: String) {
+        guard compareTargetIds.count > 1 else { return }
+        compareTargetIds.removeAll { $0 == targetId }
+    }
+
+    func selectOverlay(_ mode: InspectionOverlayMode) {
+        inspectionOverlay = mode
+    }
+
+    func toggleHoldLiveFrame() {
+        isLiveFrameHeld.toggle()
+    }
+
+    /// `Esc` clears active transient controls in priority order: popover -> pin mode -> overlay -> diff.
+    func clearTransientState() {
+        if pendingPinDraft != nil {
+            pendingPinDraft = nil
+            return
+        }
+        if isPinModeEnabled {
+            isPinModeEnabled = false
+            return
+        }
+        if inspectionOverlay != .off {
+            inspectionOverlay = .off
+            return
+        }
+        if activeDiffState != nil {
+            activeDiffState = nil
+            isLiveFrameHeld = false
+        }
+    }
+
+    // MARK: - Review & Diff Actions
+
+    func openReviewCellInDiff(_ cellId: String) {
+        guard let cell = reviewCells.first(where: { $0.id == cellId }) else { return }
+        focusTarget(cell.targetId)
+        selectedScreenId = cell.screenId
+        selectedScenarioName = cell.scenarioName
+        selectedAppearance = cell.appearance
+        isLiveFrameHeld = true
+        activeLens = .focus
+        activeDiffState = DiffComparisonState(cell: cell)
+    }
+
+    // MARK: - Project Loading
+
+    func loadProject(at url: URL) {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        let repoURL: URL
+        let loadTarget: URL
+        if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            repoURL = url.standardizedFileURL
+            loadTarget = repoURL
         } else {
-            resolved = ResolvedTokenSet(tokens: [])
-        }
-        self.resolvedTokenSet = resolved
-        self.selectedTokenPath = resolved.tokens.first?.path
-        self.contrastReport = Self.evaluateContrast(for: resolved)
-        self.typographyReport = Self.evaluateTypography(for: resolved)
-        self.emittedDSArtifact = TokenEmitter().emit(tokens: resolved, ecosystem: .swift)
-
-        let starterDoc: FaberUIDocument
-        if let doc = try? FaberUIDocument.starter(
-            archetype: .studioThreePane,
-            targets: [.macos, .web],
-            appName: "Atelier",
-            bundleId: "com.faber.spike.atelier"
-        ) {
-            starterDoc = doc
-        } else {
-            // Unreachable with valid starter constants, kept non-fatal for UI safety.
-            starterDoc = try! FaberUIDocument.starter(archetype: .studioThreePane)
-        }
-        self.uiDocument = starterDoc
-        self.selectedFixtureID = starterDoc.fixtures.first?.id ?? "cell-01-light-resting"
-        self.selectedCellID = starterDoc.fixtures.first?.id ?? "cell-01-light-resting"
-
-        compileCurrentSpike()
-
-        if let launchMode = ProcessInfo.processInfo.environment["FABER_LAUNCH_MODE"]?.lowercased() {
-            switch launchMode {
-            case "live", "livewall": selectMode(.liveWall)
-            case "tokens", "tokensmith": selectMode(.tokenSmith)
-            case "shell", "shellsmith": selectMode(.shellSmith)
-            case "audit", "auditmatrix": selectMode(.auditMatrix)
-            case "icon", "iconstudio": selectMode(.iconStudio)
-            default: break
-            }
-        }
-    }
-
-    // MARK: - Token Smith Computed Helpers
-
-    var tokenGroups: [TokenGroupSection] {
-        let grouped = Dictionary(grouping: resolvedTokenSet.tokens) { token -> String in
-            token.path.split(separator: ".").first.map(String.init) ?? "other"
-        }
-        return grouped.keys.sorted().map { key in
-            TokenGroupSection(
-                id: key,
-                title: Self.humanizeGroupKey(key),
-                tokens: grouped[key] ?? []
-            )
-        }
-    }
-
-    var selectedToken: ResolvedToken? {
-        guard let path = selectedTokenPath else { return resolvedTokenSet.tokens.first }
-        return resolvedTokenSet.token(at: path) ?? resolvedTokenSet.tokens.first
-    }
-
-    var provenanceSHA: String {
-        emittedDSArtifact.sourceTokensSHA256
-    }
-
-    var contrastPassingCount: Int {
-        contrastReport.findings.filter(\.passed).count
-    }
-
-    var contrastTotalCount: Int {
-        contrastReport.findings.count
-    }
-
-    var typographyViolationCount: Int {
-        typographyReport.violations.count
-    }
-
-    func reloadTokens(from jsonString: String) {
-        tokensJSON = jsonString
-        do {
-            let doc = try DTCGDocument(jsonString: jsonString)
-            let resolved = try doc.resolve()
-            resolvedTokenSet = resolved
-            if selectedTokenPath == nil || resolved.token(at: selectedTokenPath ?? "") == nil {
-                selectedTokenPath = resolved.tokens.first?.path
-            }
-            contrastReport = Self.evaluateContrast(for: resolved)
-            typographyReport = Self.evaluateTypography(for: resolved)
-            emittedDSArtifact = TokenEmitter().emit(tokens: resolved, ecosystem: selectedEcosystem)
-            tokenParseError = nil
-            compileCurrentSpike()
-        } catch {
-            tokenParseError = error.localizedDescription
-        }
-    }
-
-    func selectEcosystem(_ ecosystem: TokenEcosystem) {
-        selectedEcosystem = ecosystem
-        emittedDSArtifact = TokenEmitter().emit(tokens: resolvedTokenSet, ecosystem: ecosystem)
-    }
-
-    func exportDesignSystem(to directory: URL) {
-        do {
-            let fm = FileManager.default
-            let generatedDir = directory.appendingPathComponent("Generated", isDirectory: true)
-            try fm.createDirectory(at: generatedDir, withIntermediateDirectories: true)
-
-            let tokensDest = directory.appendingPathComponent("tokens.json")
-            try Data(tokensJSON.utf8).write(to: tokensDest, options: .atomic)
-
-            let artifacts = TokenEmitter().emitAll(tokens: resolvedTokenSet)
-            for ecosystem in TokenEcosystem.allCases {
-                if let artifact = artifacts[ecosystem] {
-                    let fileDest = generatedDir.appendingPathComponent(artifact.fileName)
-                    try Data(artifact.content.utf8).write(to: fileDest, options: .atomic)
-                }
-            }
-            lastTokenExportMessage = "Exported 6 DS artifacts to \(directory.lastPathComponent)"
-        } catch {
-            lastTokenExportMessage = "Export failed: \(error.localizedDescription)"
-        }
-    }
-
-    // MARK: - Shell Smith Actions
-
-    func selectArchetype(_ archetype: UIArchetype) {
-        selectedArchetype = archetype
-        if archetype == .utilityMenuBar {
-            selectedTargets = [.macos]
-            activeTargetPlatform = .macos
-        } else if selectedTargets.isEmpty {
-            selectedTargets = [.macos, .web]
-        }
-        rebuildUIDocumentAndCompile()
-    }
-
-    func toggleTarget(_ platform: PlatformID) {
-        if selectedTargets.contains(platform) {
-            if selectedTargets.count > 1 {
-                selectedTargets.remove(platform)
-            }
-        } else {
-            selectedTargets.insert(platform)
-        }
-        rebuildUIDocumentAndCompile()
-    }
-
-    func selectActiveTarget(_ platform: PlatformID) {
-        activeTargetPlatform = platform
-        if platform != .macos {
-            showMacOSPreview = false
-        }
-        compileCurrentSpike()
-    }
-
-    func updateAppMetadata(name: String? = nil, bundleId: String? = nil) {
-        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            self.appName = name
-        }
-        if let bundleId, !bundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            self.bundleId = bundleId
-        }
-        rebuildUIDocumentAndCompile()
-    }
-
-    func updateFoldablePolicy(
-        cover: FoldablePaneStrategy? = nil,
-        unfolded: FoldablePaneStrategy? = nil,
-        tabletop: FoldablePaneStrategy? = nil,
-        dualScreen: FoldablePaneStrategy? = nil
-    ) {
-        if let cover { coverPosture = cover }
-        if let unfolded { unfoldedPosture = unfolded }
-        if let tabletop { tabletopPosture = tabletop }
-        if let dualScreen { dualScreenPosture = dualScreen }
-        rebuildUIDocumentAndCompile()
-    }
-
-    func rebuildUIDocumentAndCompile() {
-        let orderedTargets = PlatformID.allCases.filter { selectedTargets.contains($0) }
-        let safeTargets = orderedTargets.isEmpty ? [.macos] : orderedTargets
-
-        do {
-            let base = try FaberUIDocument.starter(
-                archetype: selectedArchetype,
-                targets: safeTargets,
-                appName: appName.isEmpty ? "Atelier" : appName,
-                bundleId: bundleId.isEmpty ? "com.faber.spike.atelier" : bundleId
-            )
-            let updated = try FaberUIDocument(
-                schemaVersion: base.schemaVersion,
-                app: base.app,
-                archetype: base.archetype,
-                targets: base.targets,
-                symbols: base.symbols,
-                regions: base.regions,
-                panes: base.panes,
-                sections: base.sections,
-                actions: base.actions,
-                states: base.states,
-                fixtures: base.fixtures,
-                foldablePolicy: FoldablePosturePolicy(
-                    coverScreen: coverPosture,
-                    unfolded: unfoldedPosture,
-                    tabletop: tabletopPosture,
-                    dualScreen: dualScreenPosture
-                ),
-                tokensRef: base.tokensRef
-            )
-            uiDocument = updated
-            if !updated.fixtures.contains(where: { $0.id == selectedFixtureID }) {
-                selectedFixtureID = updated.fixtures.first?.id ?? "cell-01-light-resting"
-            }
-            shellError = nil
-            compileCurrentSpike()
-        } catch {
-            shellError = error.localizedDescription
-        }
-    }
-
-    func compileCurrentSpike() {
-        do {
-            let result = try SpikeCompilerRegistry.default.compile(
-                document: uiDocument,
-                tokens: resolvedTokenSet,
-                rawTokensJSON: tokensJSON,
-                target: activeTargetPlatform
-            )
-            compiledResult = result
-            if let spike = result.emittedSpike {
-                if selectedCompiledFilePath == nil || spike.file(at: selectedCompiledFilePath ?? "") == nil {
-                    selectedCompiledFilePath = spike.files.first(where: { $0.relativePath.hasPrefix("App/") })?.relativePath
-                        ?? spike.files.first?.relativePath
-                }
+            loadTarget = url.standardizedFileURL
+            if url.lastPathComponent == "faber.routes.json" {
+                repoURL = url.deletingLastPathComponent().deletingLastPathComponent()
             } else {
-                selectedCompiledFilePath = nil
+                repoURL = url.deletingLastPathComponent()
             }
-            shellError = nil
+        }
+
+        do {
+            let loaded: FaberManifest
+            if loadTarget.pathExtension.lowercased() == "yaml" || loadTarget.pathExtension.lowercased() == "yml" || loadTarget.pathExtension.lowercased() == "json" {
+                loaded = try FaberManifest.load(from: loadTarget)
+            } else {
+                loaded = try FaberManifest.load(fromRepo: repoURL)
+            }
+            manifest = loaded
+            projectURL = repoURL
+            projectLoadError = nil
+            userDefaults.set(repoURL.path, forKey: Self.lastOpenedManifestKey)
+            rebuildFromManifest(loaded)
         } catch {
-            compiledResult = nil
-            shellError = error.localizedDescription
+            projectLoadError = error.localizedDescription
         }
     }
 
-    var selectedCompiledFile: SpikeFile? {
-        guard let spike = compiledResult?.emittedSpike else { return nil }
-        if let path = selectedCompiledFilePath, let file = spike.file(at: path) {
-            return file
+    private func restoreLastOpenedProjectIfAvailable() {
+        guard let saved = userDefaults.string(forKey: Self.lastOpenedManifestKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !saved.isEmpty else {
+            return
         }
-        return spike.files.first
+        let url = URL(fileURLWithPath: saved)
+        let yaml = url.appendingPathComponent(FaberManifest.defaultRelativePath)
+        let legacy = url.appendingPathComponent(FaberManifest.legacyRelativePath)
+        if FileManager.default.fileExists(atPath: yaml.path) || FileManager.default.fileExists(atPath: legacy.path) {
+            loadProject(at: url)
+        }
     }
 
-    var selectedFixtureCell: SparseFixtureCell? {
-        uiDocument.fixtures.first(where: { $0.id == selectedFixtureID }) ?? uiDocument.fixtures.first
+    private func rebuildFromManifest(_ manifest: FaberManifest) {
+        let sortedIDs = manifest.targets.keys.sorted()
+        targets = sortedIDs.compactMap { id in
+            guard let spec = manifest.targets[id] else { return nil }
+            let devClass = WorkbenchDeviceClass.classify(platform: spec.platform, posture: spec.posture)
+            var foldablePostures: [FaberPosture] = []
+            if spec.platform == .android || spec.platform == .harmony {
+                let candidatePostures: [FaberPosture] = [.phone, .folded, .halfOpen, .unfolded]
+                if let declared = spec.posture, [.folded, .halfOpen, .unfolded].contains(declared) {
+                    foldablePostures = candidatePostures
+                } else {
+                    for step in manifest.flows.values.flatMap({ $0 }) {
+                        if let flowPosture = step.action.posture,
+                           [.folded, .halfOpen, .unfolded].contains(flowPosture),
+                           !foldablePostures.contains(flowPosture) {
+                            foldablePostures.append(flowPosture)
+                        }
+                    }
+                }
+            }
+            return WorkbenchTargetState(
+                id: id,
+                platform: spec.platform,
+                deviceClass: devClass,
+                posture: spec.posture,
+                declaredFoldablePostures: foldablePostures,
+                viewport: spec.viewport ?? Self.defaultViewport(for: spec.platform, deviceClass: devClass),
+                sessionId: nil,
+                epoch: 0,
+                captureKind: spec.platform == .harmony ? .sampledPreview : .continuousVideo,
+                statusWord: .offline,
+                isApplying: false,
+                isAsleep: false,
+                lastGoodFrame: nil,
+                fallbackImagePath: nil,
+                frameGeneration: 0,
+                frameSeq: 0,
+                latestObservation: nil,
+                contrastReport: nil,
+                auditReceipt: nil,
+                lastError: nil
+            )
+        }
+
+        if let firstDesktop = targets.first(where: { $0.deviceClass == .desktop }) {
+            selectedDeviceClass = .desktop
+            focusedTargetId = firstDesktop.id
+        } else if let firstAny = targets.first {
+            selectedDeviceClass = firstAny.deviceClass
+            focusedTargetId = firstAny.id
+        }
+        compareTargetIds = Array(
+            targets
+                .filter { $0.deviceClass == selectedDeviceClass }
+                .prefix(WorkbenchMetrics.compareMaxInlineColumns)
+                .map(\.id)
+        )
+        selectedScreenId = manifest.routes.keys.sorted().first ?? ""
+        if let posture = focusedTarget?.posture {
+            selectedPosture = posture
+        }
+        populateReviewCellsFromManifestIfEmpty()
     }
 
-    func exportCurrentSpike(to directory: URL) {
-        guard let spike = compiledResult?.emittedSpike else {
-            lastSpikeExportMessage = "No compiled spike available for \(activeTargetPlatform.displayName)."
+    // MARK: - Daemon Synchronization (`control.sock` + `media.sock`)
+
+    func connectAndSyncWithDaemon() async {
+        startMediaConsumerIfNeeded()
+        do {
+            let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
+            daemonConnected = true
+            daemonError = nil
+
+            for session in sessions {
+                if let idx = targets.firstIndex(where: { $0.id == session.targetId }) {
+                    targets[idx].sessionId = session.session
+                    targets[idx].epoch = session.epoch
+                    targets[idx].captureKind = session.captureKind
+                    targets[idx].isAsleep = (session.status.lowercased() == "asleep" || session.status.lowercased() == "paused")
+                    if targets[idx].isAsleep {
+                        targets[idx].statusWord = .asleep
+                    } else if session.captureKind == .sampledPreview {
+                        targets[idx].statusWord = .sampled
+                    } else {
+                        targets[idx].statusWord = .live
+                    }
+                    _ = try? await daemonClient.subscribeMedia(session: session.session, codecPref: "jpeg", maxFps: 30)
+                }
+            }
+
+            if let focused = focusedTarget, let sid = focused.sessionId {
+                await refreshInspectionAndAudit(targetId: focused.id, sessionId: sid, epoch: focused.epoch)
+            }
+            if let remotePins = try? await daemonClient.listPins(projectId: manifest.project.id), !remotePins.isEmpty {
+                pins = remotePins
+            }
+        } catch {
+            daemonConnected = false
+            daemonError = error.localizedDescription
+        }
+    }
+
+    func stopDaemonStreams() {
+        mediaConsumerTask?.cancel()
+        mediaConsumerTask = nil
+        daemonClient.stopMediaStreamListener()
+    }
+
+    private func startMediaConsumerIfNeeded() {
+        guard mediaConsumerTask == nil else { return }
+        daemonClient.startMediaStreamListener()
+        let client = daemonClient
+        mediaConsumerTask = Task { @MainActor [weak self] in
+            for await frame in client.mediaFrames {
+                if Task.isCancelled { break }
+                self?.ingestMediaFrame(frame)
+            }
+        }
+    }
+
+    func ingestMediaFrame(_ frame: MediaFrame) {
+        guard let idx = targets.firstIndex(where: { target in
+            guard let sid = target.sessionId else { return false }
+            return MediaFrameHeader.sessionHash(sid) == frame.header.sessionHash
+        }) else {
+            return
+        }
+        let targetId = targets[idx].id
+        // Holding live frame (`Space`) freezes the focused tile at its current frame.
+        if isLiveFrameHeld && targetId == focusedTargetId {
+            return
+        }
+        // Drop stale out-of-order frames within the same generation.
+        if frame.header.generation == targets[idx].frameGeneration && frame.header.seq <= targets[idx].frameSeq {
+            return
+        }
+        guard let decoded = DecodedMediaFrame.decode(from: frame, sessionId: targets[idx].sessionId) else {
+            return
+        }
+        targets[idx].lastGoodFrame = decoded
+        targets[idx].frameGeneration = frame.header.generation
+        targets[idx].frameSeq = frame.header.seq
+        targets[idx].captureKind = frame.header.captureKind
+        targets[idx].isAsleep = false
+        if !targets[idx].isApplying {
+            targets[idx].statusWord = (frame.header.captureKind == .sampledPreview) ? .sampled : .live
+        }
+    }
+
+    func refreshInspectionAndAudit(targetId: String, sessionId: String, epoch: UInt64) async {
+        do {
+            let req = try InspectRequest(session: sessionId, epoch: epoch, interactive: false, som: false, timeoutMs: 5000)
+            let obs = try await daemonClient.inspect(request: req)
+            updateObservation(obs, for: targetId)
+            let receipt = try await daemonClient.runAudit(
+                targetPath: nil,
+                session: sessionId,
+                snapshot: obs.snapshot,
+                platform: obs.platform
+            )
+            updateAuditReceipt(receipt, for: targetId)
+        } catch {
+            if let idx = targets.firstIndex(where: { $0.id == targetId }) {
+                targets[idx].lastError = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Scenario Broadcast & Applying State
+
+    func targetIDsForScope() -> [String] {
+        switch applyScope {
+        case .thisPlatform:
+            return focusedTarget.map { [$0.id] } ?? []
+        case .visiblePeers:
+            if activeLens == .compare {
+                return compareTargetIds
+            }
+            return filteredTargetsForActiveClass.map(\.id)
+        case .allTargets:
+            return targets.map(\.id)
+        }
+    }
+
+    /// Transitions target tiles into `.applying` while strictly preserving `lastGoodFrame`.
+    func beginApplyingState(targetIds: [String]) {
+        isApplyingScenario = true
+        for id in targetIds {
+            if let idx = targets.firstIndex(where: { $0.id == id }) {
+                targets[idx].isApplying = true
+                targets[idx].statusWord = .applying
+                targets[idx].lastError = nil
+            }
+        }
+    }
+
+    func applyScenarioToScope() async {
+        let scopeIds = targetIDsForScope()
+        beginApplyingState(targetIds: scopeIds)
+
+        defer { isApplyingScenario = false }
+
+        for id in scopeIds {
+            guard let idx = targets.firstIndex(where: { $0.id == id }) else { continue }
+            guard let sid = targets[idx].sessionId else {
+                targets[idx].isApplying = false
+                targets[idx].statusWord = targets[idx].isAsleep ? .asleep : (targets[idx].lastGoodFrame != nil ? .settled : .offline)
+                continue
+            }
+
+            do {
+                let results = try await daemonClient.setTargetState(
+                    session: sid,
+                    routeId: selectedScreenId.isEmpty ? nil : selectedScreenId,
+                    fixture: selectedScenarioName.lowercased(),
+                    theme: selectedAppearance.themeParam,
+                    contrast: selectedAppearance.contrastParam,
+                    textScale: selectedTypeScale.scaleMultiplier,
+                    locale: selectedLocale,
+                    posture: shouldDisclosePostureControl ? selectedPosture : nil,
+                    scope: applyScope.wireValue
+                )
+                targets[idx].isApplying = false
+                if let res = results[sid], let err = res.error, !err.isEmpty {
+                    targets[idx].lastError = err
+                    targets[idx].statusWord = .issues
+                } else {
+                    targets[idx].statusWord = (targets[idx].captureKind == .sampledPreview) ? .sampled : .live
+                    await refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: targets[idx].epoch)
+                }
+            } catch {
+                targets[idx].isApplying = false
+                targets[idx].lastError = error.localizedDescription
+                targets[idx].statusWord = .issues
+            }
+        }
+    }
+
+    func wakeTarget(_ targetId: String) async {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+        let target = targets[idx]
+        targets[idx].isApplying = true
+        targets[idx].statusWord = .applying
+        targets[idx].lastError = nil
+
+        do {
+            let summary = try await daemonClient.startSession(
+                targetId: target.id,
+                platform: target.platform,
+                manifestPath: projectURL?.appendingPathComponent(FaberManifest.defaultRelativePath).path,
+                posture: target.posture,
+                viewport: target.viewport,
+                baseURL: target.platform == .web ? manifest.targets[target.id]?.app : nil,
+                bundleId: target.platform != .web ? manifest.targets[target.id]?.app : nil
+            )
+            targets[idx].sessionId = summary.session
+            targets[idx].epoch = summary.epoch
+            targets[idx].captureKind = summary.captureKind
+            targets[idx].isAsleep = false
+            targets[idx].isApplying = false
+            targets[idx].statusWord = summary.captureKind == .sampledPreview ? .sampled : .live
+            _ = try? await daemonClient.subscribeMedia(session: summary.session, codecPref: "jpeg", maxFps: 30)
+            await refreshInspectionAndAudit(targetId: target.id, sessionId: summary.session, epoch: summary.epoch)
+        } catch {
+            targets[idx].isApplying = false
+            targets[idx].lastError = error.localizedDescription
+            targets[idx].statusWord = .offline
+        }
+    }
+
+    func runMatrixFromDaemon() async {
+        guard let manifestPath = projectURL?.appendingPathComponent(FaberManifest.defaultRelativePath).path else {
             return
         }
         do {
-            let targetDir = directory.appendingPathComponent(activeTargetPlatform.rawValue, isDirectory: true)
-            try spike.write(to: targetDir)
-            lastSpikeExportMessage = "Exported \(spike.files.count) files to \(targetDir.lastPathComponent)/"
+            let result = try await daemonClient.runMatrix(manifestPath: manifestPath, targets: nil, scenarios: nil, routes: nil)
+            reviewCells = result.cells.enumerated().map { idx, cell in
+                let target = targetState(id: cell.target)
+                return ReviewScenarioCell(
+                    id: cell.id ?? "matrix-\(idx)",
+                    targetId: cell.target,
+                    platform: target?.platform ?? .web,
+                    screenId: cell.route,
+                    screenTitle: screenDisplayTitle(for: cell.route),
+                    scenarioName: cell.scenario ?? "Typical",
+                    appearance: (cell.theme?.lowercased() == "dark") ? .dark : .light,
+                    beforeImagePath: cell.beforePath,
+                    afterImagePath: cell.afterPath,
+                    heatmapImagePath: cell.heatmapPath,
+                    passed: cell.passed ?? true,
+                    ssim: cell.ssim,
+                    observation: nil
+                )
+            }
+            let passedCount = reviewCells.filter(\.passed).count
+            recordLedgerEntry(
+                kind: "matrix.run",
+                verdict: passedCount == reviewCells.count ? "PASS" : "FAIL",
+                detail: "\(passedCount)/\(reviewCells.count) cells passed"
+            )
         } catch {
-            lastSpikeExportMessage = "Export failed: \(error.localizedDescription)"
+            daemonError = error.localizedDescription
         }
     }
 
-    // MARK: - Audit Matrix Actions
-
-    var selectedRun: AuditRunRecord? {
-        if let id = selectedRunID, let found = runHistory.first(where: { $0.id == id }) {
-            return found
+    func forwardInteractiveTap(targetId: String, normalizedX: Double, normalizedY: Double) async {
+        guard let target = targetState(id: targetId),
+              let sessionId = target.sessionId,
+              let snapshot = target.latestObservation?.snapshot else {
+            return
         }
-        return runHistory.first
-    }
-
-    var selectedAuditCell: SparseFixtureCell? {
-        uiDocument.fixtures.first(where: { $0.id == selectedCellID }) ?? uiDocument.fixtures.first
-    }
-
-    /// Decodes a JSON receipt emitted by `conformance/gate.py --json` and appends an immutable `AuditRunRecord`.
-    @discardableResult
-    func decodeGateReceipt(
-        from jsonData: Data,
-        provenanceSHA: String? = nil,
-        target: PlatformID = .macos
-    ) throws -> AuditRunRecord {
-        let receipt = try JSONDecoder().decode(GateReceipt.self, from: jsonData)
-        let sha = provenanceSHA
-            ?? receipt.provenance.verifiedFiles.values.first?.actual
-            ?? self.provenanceSHA
-        return recordGateReceipt(receipt, provenanceSHA: sha, target: target)
-    }
-
-    @discardableResult
-    func recordGateReceipt(
-        _ receipt: GateReceipt,
-        provenanceSHA: String,
-        target: PlatformID
-    ) -> AuditRunRecord {
-        let items = Self.buildScarRuleReceipts(from: receipt)
-        let runID = "run-\(runHistory.count + 1)"
-        let formatter = ISO8601DateFormatter()
-        let record = AuditRunRecord(
-            id: runID,
-            timestampLabel: formatter.string(from: Date()),
-            targetPlatform: target,
-            targetPath: receipt.target,
-            provenanceSHA: provenanceSHA,
-            filesScanned: receipt.filesScanned,
-            verdictLabel: receipt.verdict.rawValue,
-            passed: receipt.passed,
-            tierSummary: receipt.tiers,
-            gateReceipt: receipt,
-            scarRuleReceipts: items
-        )
-        runHistory.insert(record, at: 0)
-        selectedRunID = record.id
-        gateError = nil
-        return record
-    }
-
-    /// Resolves a captured PNG artifact path for `cellID` from the currently selected audit run.
-    func artifactPath(forCellID cellID: String) -> String? {
-        let artifacts = selectedRun?.capturedArtifacts ?? capturedAuditArtifacts
-        if let direct = artifacts[cellID], !direct.isEmpty {
-            return direct
-        }
-        let lowerCell = cellID.lowercased()
-        for (key, value) in artifacts where !value.isEmpty {
-            if key.lowercased().contains(lowerCell) || value.lowercased().contains(lowerCell) {
-                return value
-            }
-        }
-        return nil
-    }
-
-    @discardableResult
-    func recordAuditReceipt(
-        _ receipt: AuditReceipt,
-        provenanceSHA: String,
-        target: PlatformID
-    ) -> AuditRunRecord {
-        let items = Self.buildScarRuleReceipts(from: receipt)
-        let runID = "audit-\(runHistory.count + 1)"
-        let formatter = ISO8601DateFormatter()
-        let record = AuditRunRecord(
-            id: runID,
-            timestampLabel: receipt.timestamp.isEmpty ? formatter.string(from: Date()) : receipt.timestamp,
-            targetPlatform: target,
-            targetPath: receipt.bundleDir.isEmpty ? receipt.spikeDir : receipt.bundleDir,
-            provenanceSHA: provenanceSHA,
-            filesScanned: receipt.artifacts.count,
-            verdictLabel: receipt.verdict.rawValue,
-            passed: receipt.verdict == .pass,
-            tierSummary: [
-                "tier0": "SKIPPED",
-                "tier1": "SKIPPED",
-                "tier2": receipt.verdict.rawValue,
-            ],
-            gateReceipt: nil,
-            auditReceipt: receipt,
-            capturedArtifacts: receipt.artifacts,
-            scarRuleReceipts: items
-        )
-        runHistory.insert(record, at: 0)
-        selectedRunID = record.id
-        latestAuditReceipt = receipt
-        capturedAuditArtifacts = receipt.artifacts
-        visualAuditError = nil
-        return record
-    }
-
-    /// Triggers `conformance/gate.py --strict --json` off `@MainActor` so the UI never freezes.
-    func runGateOnCurrentSpike() {
-        Task {
-            await runGateOnCurrentSpikeAsync()
-        }
-    }
-
-    /// Compiles the active spike into a temporary directory and runs `GateBridge` off `@MainActor`.
-    @discardableResult
-    func runGateOnCurrentSpikeAsync() async -> AuditRunRecord? {
-        #if FABER_APP_STORE
-        gateError = "Conformance subprocess execution is unavailable in the Mac App Store distribution."
-        return nil
-        #else
-        guard let spike = compiledResult?.emittedSpike else {
-            gateError = "Compile a supported platform spike before running the conformance gate."
-            return nil
-        }
-        isRunningGate = true
-        gateError = nil
-        defer { isRunningGate = false }
-
-        let executor = self.gateExecutor
-        let result: Result<GateReceipt, Error> = await Task.detached(priority: .userInitiated) {
-            let tempDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("faber-workbench-gate-\(UUID().uuidString)", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: tempDir) }
-            return Result {
-                try spike.write(to: tempDir)
-                return try executor(tempDir, GateOptions(strict: true))
-            }
-        }.value
-
-        switch result {
-        case .success(let receipt):
-            return recordGateReceipt(
-                receipt,
-                provenanceSHA: spike.lockfile.tokensSHA256,
-                target: spike.platform
+        do {
+            let action = try ActRequest.Action(op: .tap, norm: [normalizedX, normalizedY])
+            let req = try ActRequest(
+                session: sessionId,
+                epoch: target.epoch,
+                snapshot: snapshot,
+                actionId: UUID().uuidString,
+                action: action,
+                timeoutMs: 5000,
+                thenInspect: true
             )
-        case .failure(let error):
-            gateError = error.localizedDescription
-            return nil
-        }
-        #endif
-    }
-
-    /// Triggers Tier 2 visual audit via `AuditRunnerBridge` (`conformance/runner.py`) off `@MainActor`.
-    func runVisualAuditOnCurrentSpike() {
-        Task {
-            await runVisualAuditOnCurrentSpikeAsync()
+            let receipt = try await daemonClient.act(request: req)
+            if let obs = receipt.observation {
+                updateObservation(obs, for: targetId)
+            }
+        } catch {
+            if let idx = targets.firstIndex(where: { $0.id == targetId }) {
+                targets[idx].lastError = error.localizedDescription
+            }
         }
     }
 
-    /// Compiles the active spike and runs `AuditRunnerBridge` (`conformance/runner.py`) off `@MainActor`.
+    // MARK: - Observation, Contrast & Audit Updates
+
+    func updateObservation(_ observation: InspectObservation, for targetId: String) {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+        targets[idx].latestObservation = observation
+        if let route = observation.routeObserved, manifest.routes[route] != nil {
+            selectedScreenId = route
+        }
+    }
+
+    func updateAuditReceipt(_ receipt: FaberProtocol.AuditReceipt, for targetId: String) {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+        targets[idx].auditReceipt = receipt
+        if receipt.status == .fail {
+            targets[idx].statusWord = .issues
+        }
+        recordLedgerEntry(
+            kind: "audit.run",
+            verdict: receipt.status.rawValue,
+            detail: "\(targets[idx].platform.displayTitle): \(receipt.findings.count) finding(s)"
+        )
+    }
+
+    func updateContrastReport(_ report: GraderContrastReport, for targetId: String) {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+        targets[idx].contrastReport = report
+    }
+
+    // MARK: - Hover Measure
+
+    func updateHover(normalizedX: Double?, normalizedY: Double?, for targetId: String) {
+        guard let nx = normalizedX, let ny = normalizedY,
+              let target = targetState(id: targetId),
+              let obs = target.latestObservation else {
+            hoveredNode = nil
+            hoveredSiblingGapPt = nil
+            return
+        }
+        let candidates = hitTestNodes(in: obs, normalizedX: nx, normalizedY: ny)
+        guard let primary = candidates.first else {
+            hoveredNode = nil
+            hoveredSiblingGapPt = nil
+            return
+        }
+        hoveredNode = primary
+        hoveredSiblingGapPt = Self.computeNearestSiblingGap(for: primary, in: obs.nodes)
+    }
+
+    // MARK: - Confirm-First Smart Pin Loop
+
     @discardableResult
-    func runVisualAuditOnCurrentSpikeAsync(outputDirectory: URL? = nil) async -> AuditRunRecord? {
-        #if FABER_APP_STORE
-        visualAuditError = "Tier 2 visual audit subprocess execution is unavailable in the Mac App Store distribution."
-        return nil
-        #else
-        let target = self.selectedAuditTarget
-        let targetSpike: EmittedSpike
-        if let existing = compiledResult?.emittedSpike, existing.platform == target {
-            targetSpike = existing
+    func beginSmartPin(targetId: String, normalizedX: Double, normalizedY: Double) -> PendingPinDraft? {
+        guard let target = targetState(id: targetId) else { return nil }
+        let candidates: [InspectNode]
+        if let obs = target.latestObservation {
+            candidates = Array(hitTestNodes(in: obs, normalizedX: normalizedX, normalizedY: normalizedY).prefix(WorkbenchMetrics.pinMaxCandidates))
         } else {
-            do {
-                let compiled = try SpikeCompilerRegistry.default.compile(
-                    document: uiDocument,
-                    tokens: resolvedTokenSet,
-                    rawTokensJSON: tokensJSON,
-                    target: target
-                )
-                guard let emitted = compiled.emittedSpike else {
-                    visualAuditError = "Target '\(target.displayName)' is unsupported for the current UI archetype."
-                    return nil
-                }
-                targetSpike = emitted
-            } catch {
-                visualAuditError = "Unable to compile '\(target.displayName)' spike for Tier 2 audit: \(error.localizedDescription)"
-                return nil
-            }
+            candidates = []
         }
-        isRunningVisualAudit = true
-        visualAuditError = nil
-        defer { isRunningVisualAudit = false }
-
-        let executor = self.auditExecutor
-        let trimmedHost = self.auditRemoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let remoteHost: String?
-        if !trimmedHost.isEmpty {
-            remoteHost = trimmedHost
-        } else if let livePlatform = LivePlatform.parse(target.rawValue) {
-            remoteHost = try? RunnerProfileRegistry.loadOrDefault().resolvedHost(for: livePlatform, explicitHost: nil)
-        } else {
-            remoteHost = nil
-        }
-        let browser = self.auditBrowser
-        let outDir = outputDirectory ?? FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-visual-audit-\(UUID().uuidString)", isDirectory: true)
-
-        let result: Result<AuditReceipt, Error> = await Task.detached(priority: .userInitiated) {
-            let spikeDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("faber-visual-spike-\(UUID().uuidString)", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: spikeDir) }
-            return Result {
-                try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-                try targetSpike.write(to: spikeDir)
-                let options = AuditOptions(
-                    target: target,
-                    outputDirectory: outDir,
-                    remoteHost: remoteHost,
-                    baselineDirectory: nil,
-                    browser: browser
-                )
-                return try executor(spikeDir, options)
-            }
-        }.value
-
-        switch result {
-        case .success(let receipt):
-            let sha = receipt.bundleDigestSHA256.isEmpty
-                ? targetSpike.lockfile.tokensSHA256
-                : receipt.bundleDigestSHA256
-            return recordAuditReceipt(receipt, provenanceSHA: sha, target: target)
-        case .failure(let error):
-            visualAuditError = error.localizedDescription
-            return nil
-        }
-        #endif
+        let draft = PendingPinDraft(
+            targetId: targetId,
+            nx: min(max(normalizedX, 0), 1),
+            ny: min(max(normalizedY, 0), 1),
+            candidateNodes: candidates,
+            selectedNodeIndex: candidates.isEmpty ? nil : 0,
+            note: ""
+        )
+        pendingPinDraft = draft
+        return draft
     }
 
-    // MARK: - Internal Helpers
+    @discardableResult
+    func confirmPendingPin() -> PinRecord? {
+        guard let draft = pendingPinDraft,
+              let target = targetState(id: draft.targetId) else {
+            return nil
+        }
+        let chosenNode = draft.selectedNode
+        let cleanedNote = draft.note
+            .components(separatedBy: .newlines)
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalNote = (cleanedNote?.isEmpty == false) ? cleanedNote : nil
 
-    private static func buildScarRuleReceipts(from receipt: AuditReceipt) -> [ScarRuleReceiptItem] {
-        return ScarRuleCatalog.allRules.map { rule in
-            if rule.tier == "tier2" {
-                switch receipt.verdict {
-                case .pass:
-                    return ScarRuleReceiptItem(
-                        rule: rule,
-                        status: .pass,
-                        findingMessage: nil,
-                        filePath: receipt.bundleDir.isEmpty ? nil : receipt.bundleDir,
-                        line: 0
-                    )
-                case .fail, .infraError:
-                    return ScarRuleReceiptItem(
-                        rule: rule,
-                        status: .fail,
-                        findingMessage: receipt.reason ?? "Tier 2 visual audit returned \(receipt.verdict.rawValue).",
-                        filePath: receipt.bundleDir.isEmpty ? nil : receipt.bundleDir,
-                        line: 0
-                    )
-                case .skipped, .reviewRequired:
-                    return ScarRuleReceiptItem(
-                        rule: rule,
-                        status: .skipped,
-                        findingMessage: receipt.reason ?? "Tier 2 visual audit verdict: \(receipt.verdict.rawValue).",
-                        filePath: receipt.bundleDir.isEmpty ? nil : receipt.bundleDir,
-                        line: 0
+        let measuredRules: [String]
+        if let chosenNode, let ref = chosenNode.ref, let findings = target.auditReceipt?.findings {
+            measuredRules = findings
+                .filter { $0.confidence == .measured && $0.ref == ref && $0.mutedReason == nil }
+                .map(\.ruleId)
+        } else {
+            measuredRules = []
+        }
+
+        let scenario = PinRecord.Scenario(
+            name: selectedScenarioName,
+            appearance: selectedAppearance.displayName,
+            type: selectedTypeScale.displayName,
+            locale: selectedLocale,
+            viewport: target.viewport,
+            posture: shouldDisclosePostureControl ? selectedPosture : target.posture
+        )
+
+        let pinID = "pin-\(UUID().uuidString.prefix(8).lowercased())"
+        let screen = selectedScreenId.isEmpty ? (orderedRouteIDs.first ?? "default") : selectedScreenId
+        let reproduce = "faber act --target \(target.id) --route \(screen) && faber audit --live --platform \(target.platform.rawValue)"
+
+        do {
+            let record = try PinRecord(
+                pinId: pinID,
+                projectId: manifest.project.id,
+                session: target.sessionId ?? "offline-\(target.id)",
+                targetId: target.id,
+                platform: target.platform,
+                deviceClass: target.deviceClass.pinDeviceClass,
+                screenId: screen,
+                scenario: scenario,
+                nx: draft.nx,
+                ny: draft.ny,
+                node: chosenNode,
+                measuredRuleIds: measuredRules,
+                note: finalNote,
+                nodeCrop: "~/.faber/pins/\(pinID)/node.png",
+                contextCrop: "~/.faber/pins/\(pinID)/context-256.png",
+                reproduce: reproduce,
+                status: .open,
+                createdAt: ISO8601DateFormatter().string(from: Date())
+            )
+            pins.insert(record, at: 0)
+            selectedPinId = record.pinId
+            pendingPinDraft = nil
+            isPinModeEnabled = false
+            lastPinFeedback = "Confirmed pin on \(chosenNode?.ref ?? "Area / Human Taste")"
+
+            if daemonConnected, let sid = target.sessionId {
+                let client = daemonClient
+                Task {
+                    _ = try? await client.addPin(
+                        projectId: record.projectId,
+                        session: sid,
+                        targetId: record.targetId,
+                        platform: record.platform,
+                        deviceClass: record.deviceClass,
+                        screenId: record.screenId,
+                        scenario: record.scenario,
+                        nx: record.nx,
+                        ny: record.ny,
+                        node: record.node,
+                        measuredRuleIds: record.measuredRuleIds,
+                        note: record.note
                     )
                 }
             }
-            return ScarRuleReceiptItem(
-                rule: rule,
-                status: .skipped,
-                findingMessage: "Tier 1 static AST gate was not attached to this visual audit run.",
-                filePath: nil,
-                line: 0
-            )
+            return record
+        } catch {
+            lastPinFeedback = error.localizedDescription
+            return nil
         }
     }
 
-    private static func buildScarRuleReceipts(from receipt: GateReceipt) -> [ScarRuleReceiptItem] {
-        let findingsByRule = Dictionary(grouping: receipt.findings, by: \.ruleID)
-        let tier2Status = receipt.tiers["tier2"]?.uppercased() ?? "SKIPPED"
-        let tier2Ran = tier2Status == "PASS" || tier2Status == "FAIL"
+    func setPinVerification(id: String, verifyState: PinRecord.Verification, afterSha: String?) {
+        guard let idx = pins.firstIndex(where: { $0.pinId == id }) else { return }
+        let old = pins[idx]
+        guard let updated = try? PinRecord(
+            pinId: old.pinId,
+            projectId: old.projectId,
+            session: old.session,
+            targetId: old.targetId,
+            platform: old.platform,
+            deviceClass: old.deviceClass,
+            screenId: old.screenId,
+            scenario: old.scenario,
+            nx: old.nx,
+            ny: old.ny,
+            node: old.node,
+            measuredRuleIds: old.measuredRuleIds,
+            note: old.note,
+            nodeCrop: old.nodeCrop,
+            contextCrop: old.contextCrop,
+            reproduce: old.reproduce,
+            beforeSha256: old.beforeSha256,
+            afterSha256: afterSha,
+            verifyState: verifyState,
+            status: old.status,
+            createdAt: old.createdAt,
+            resolvedAt: old.resolvedAt,
+            resolvedSha: old.resolvedSha
+        ) else { return }
+        pins[idx] = updated
+    }
 
-        return ScarRuleCatalog.allRules.map { rule in
-            if let finding = findingsByRule[rule.id]?.first {
-                return ScarRuleReceiptItem(
-                    rule: rule,
-                    status: .fail,
-                    findingMessage: finding.message,
-                    filePath: finding.path.isEmpty ? nil : finding.path,
-                    line: finding.line
+    /// Only human confirmation resolves a pin (`status = .resolved`).
+    func resolvePin(id: String) {
+        guard let idx = pins.firstIndex(where: { $0.pinId == id }) else { return }
+        let old = pins[idx]
+        guard let updated = try? PinRecord(
+            pinId: old.pinId,
+            projectId: old.projectId,
+            session: old.session,
+            targetId: old.targetId,
+            platform: old.platform,
+            deviceClass: old.deviceClass,
+            screenId: old.screenId,
+            scenario: old.scenario,
+            nx: old.nx,
+            ny: old.ny,
+            node: old.node,
+            measuredRuleIds: old.measuredRuleIds,
+            note: old.note,
+            nodeCrop: old.nodeCrop,
+            contextCrop: old.contextCrop,
+            reproduce: old.reproduce,
+            beforeSha256: old.beforeSha256,
+            afterSha256: old.afterSha256,
+            verifyState: old.verifyState,
+            status: .resolved,
+            createdAt: old.createdAt,
+            resolvedAt: ISO8601DateFormatter().string(from: Date()),
+            resolvedSha: old.afterSha256
+        ) else { return }
+        pins[idx] = updated
+    }
+
+    func formatAgentBrief(for pin: PinRecord) -> String {
+        let rulesLine = pin.measuredRuleIds.isEmpty ? "human taste" : pin.measuredRuleIds.joined(separator: ", ")
+        let nodeDesc: String
+        if let n = pin.node {
+            nodeDesc = "\(n.ref ?? "@unindexed") \(n.role) \"\(n.name)\" nativeId=\(n.nativeId ?? "none") bounds=(\(Int(n.bounds.x)),\(Int(n.bounds.y)),\(Int(n.bounds.width)),\(Int(n.bounds.height)))"
+        } else {
+            nodeDesc = "Area / Human Taste at (\(String(format: "%.2f", pin.nx)), \(String(format: "%.2f", pin.ny)))"
+        }
+        return """
+        # Faber Smart Pin Brief (\(pin.pinId))
+        - Project: \(pin.projectId) · Target: \(pin.targetId) (\(pin.platform.rawValue) / \(pin.deviceClass.rawValue))
+        - Screen: \(pin.screenId) · Scenario: \(pin.scenario.name) · \(pin.scenario.appearance) · \(pin.scenario.type) · \(pin.scenario.locale)
+        - Viewport: \(pin.scenario.viewport[0])x\(pin.scenario.viewport[1])\(pin.scenario.posture.map { " · Posture: \($0.rawValue)" } ?? "")
+        - Confirmed Target: \(nodeDesc)
+        - Measured Findings: \(rulesLine)
+        - Note: \(pin.note ?? "(none)")
+        - Crops: node=\(pin.nodeCrop) | context=\(pin.contextCrop)
+        - Scope Fence: \(pin.scope)
+        - Reproduce: \(pin.reproduce)
+        """
+    }
+
+    @discardableResult
+    func copyAgentBrief(for pin: PinRecord) -> String {
+        let brief = formatAgentBrief(for: pin)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(brief, forType: .string)
+        lastPinFeedback = "Copied Agent Brief (\(pin.pinId))"
+        return brief
+    }
+
+    // MARK: - Private Hit Testing & Helpers
+
+    private func hitTestNodes(in obs: InspectObservation, normalizedX: Double, normalizedY: Double) -> [InspectNode] {
+        let width = obs.viewport?.width ?? Double(obs.frame.clean.px[0])
+        let height = obs.viewport?.height ?? Double(obs.frame.clean.px[1])
+        let px = normalizedX * width
+        let py = normalizedY * height
+
+        return obs.nodes
+            .filter { node in
+                let b = node.hit ?? node.bounds
+                return px >= b.x && px <= (b.x + b.width) && py >= b.y && py <= (b.y + b.height)
+            }
+            .sorted { lhs, rhs in
+                let lArea = lhs.bounds.width * lhs.bounds.height
+                let rArea = rhs.bounds.width * rhs.bounds.height
+                if abs(lArea - rArea) > 0.5 {
+                    return lArea < rArea
+                }
+                return lhs.interactive && !rhs.interactive
+            }
+    }
+
+    private static func computeNearestSiblingGap(for node: InspectNode, in nodes: [InspectNode]) -> Double? {
+        let siblings = nodes.filter { other in
+            other.ref != node.ref && ((node.parentRef != nil && other.parentRef == node.parentRef) || (node.rowGroup != nil && other.rowGroup == node.rowGroup))
+        }
+        guard !siblings.isEmpty else { return nil }
+        var bestGap: Double?
+        for sib in siblings {
+            let dx = max(0, max(sib.bounds.x - (node.bounds.x + node.bounds.width), node.bounds.x - (sib.bounds.x + sib.bounds.width)))
+            let dy = max(0, max(sib.bounds.y - (node.bounds.y + node.bounds.height), node.bounds.y - (sib.bounds.y + sib.bounds.height)))
+            let dist = (dx > 0 && dy > 0) ? hypot(dx, dy) : max(dx, dy)
+            if bestGap == nil || dist < bestGap! {
+                bestGap = dist
+            }
+        }
+        return bestGap
+    }
+
+    private func populateReviewCellsFromManifestIfEmpty() {
+        guard reviewCells.isEmpty else { return }
+        if !declaredMatrixScenarios.isEmpty {
+            reviewCells = declaredMatrixScenarios.map { id, cell in
+                let target = targetState(id: cell.target)
+                return ReviewScenarioCell(
+                    id: id,
+                    targetId: cell.target,
+                    platform: target?.platform ?? .web,
+                    screenId: cell.route,
+                    screenTitle: screenDisplayTitle(for: cell.route),
+                    scenarioName: (cell.fixture ?? "Typical").capitalized,
+                    appearance: cell.theme == .dark ? .dark : .light,
+                    beforeImagePath: nil,
+                    afterImagePath: nil,
+                    heatmapImagePath: nil,
+                    passed: true,
+                    ssim: nil,
+                    observation: nil
                 )
             }
-            if rule.tier == "tier2" && !tier2Ran {
-                return ScarRuleReceiptItem(
-                    rule: rule,
-                    status: .skipped,
-                    findingMessage: "Tier 2 visual capture not attached to this static gate run.",
-                    filePath: nil,
-                    line: 0
+        } else {
+            reviewCells = targets.prefix(4).map { target in
+                let routeId = orderedRouteIDs.first ?? "inbox"
+                return ReviewScenarioCell(
+                    id: "\(target.id)-\(routeId)",
+                    targetId: target.id,
+                    platform: target.platform,
+                    screenId: routeId,
+                    screenTitle: screenDisplayTitle(for: routeId),
+                    scenarioName: selectedScenarioName,
+                    appearance: selectedAppearance,
+                    beforeImagePath: nil,
+                    afterImagePath: nil,
+                    heatmapImagePath: nil,
+                    passed: true,
+                    ssim: nil,
+                    observation: nil
                 )
             }
-            return ScarRuleReceiptItem(
-                rule: rule,
-                status: .pass,
-                findingMessage: nil,
-                filePath: nil,
-                line: 0
-            )
         }
     }
 
-    private static func evaluateContrast(for tokens: ResolvedTokenSet) -> ContrastAuditReport {
-        let canonicalPairs: [ContrastPairSpec] = [
-            ContrastPairSpec(
-                name: "Primary Text on Primary Surface",
-                foregroundToken: "color.text.primary",
-                backgroundToken: "color.surface.primary",
-                role: .bodyText
-            ),
-            ContrastPairSpec(
-                name: "Secondary Text on Primary Surface",
-                foregroundToken: "color.text.secondary",
-                backgroundToken: "color.surface.primary",
-                role: .bodyText
-            ),
-            ContrastPairSpec(
-                name: "Primary Text on Sidebar Surface",
-                foregroundToken: "color.text.primary",
-                backgroundToken: "color.surface.sidebar",
-                role: .bodyText
-            ),
-            ContrastPairSpec(
-                name: "Primary Accent on Elevated Surface",
-                foregroundToken: "color.accent.primary",
-                backgroundToken: "color.surface.elevated",
-                role: .uiComponent
-            ),
-            ContrastPairSpec(
-                name: "Ready Status on Elevated Surface",
-                foregroundToken: "color.status.ready",
-                backgroundToken: "color.surface.elevated",
-                role: .uiComponent
-            ),
-            ContrastPairSpec(
-                name: "Error Status on Elevated Surface",
-                foregroundToken: "color.status.error",
-                backgroundToken: "color.surface.elevated",
-                role: .uiComponent
-            ),
-        ].filter { pair in
-            tokens.color(at: pair.foregroundToken) != nil && tokens.color(at: pair.backgroundToken) != nil
-        }
-
-        return ContrastAuditor().audit(tokens: tokens, pairs: canonicalPairs)
+    private func recordLedgerEntry(kind: String, verdict: String, detail: String) {
+        let entry = RunLedgerEntry(
+            id: UUID().uuidString,
+            timestamp: ISO8601DateFormatter().string(from: Date()),
+            kind: kind,
+            verdict: verdict,
+            detail: detail
+        )
+        runLedger.insert(entry, at: 0)
     }
 
-    private static func evaluateTypography(for tokens: ResolvedTokenSet) -> CraftValidationReport {
-        var rules: [ConcentricRadiusRule] = []
-        if tokens.dimension(at: "radius.container") != nil,
-           tokens.dimension(at: "radius.card") != nil,
-           tokens.dimension(at: "space.sm") != nil {
-            rules.append(
-                ConcentricRadiusRule(
-                    outerRadiusToken: "radius.container",
-                    innerRadiusToken: "radius.card",
-                    insetToken: "space.sm"
-                )
-            )
+    private static func defaultViewport(for platform: FaberPlatform, deviceClass: WorkbenchDeviceClass) -> [Int] {
+        switch (platform, deviceClass) {
+        case (.web, .desktop), (.macos, _), (.windows, _), (.linux, _):
+            return [1440, 900]
+        case (.web, .phone), (.ios, _), (.android, _), (.harmony, _):
+            return [390, 844]
         }
-        return TypographyCraftValidator().validate(tokens: tokens, concentricRules: rules)
     }
 
-    private static func humanizeGroupKey(_ key: String) -> String {
-        switch key.lowercased() {
-        case "color": "Colors"
-        case "space": "Spacing"
-        case "radius": "Corner Radii"
-        case "border": "Borders"
-        case "layout": "Layout Dimensions"
-        case "typography": "Typography"
-        default: key.capitalized
-        }
+    private static func makeStarterManifest() -> FaberManifest {
+        let starterYAML = """
+        version: 1
+        project:
+          id: starter
+          name: Faber Starter
+        targets:
+          webDesktop:
+            platform: web
+            app: "http://127.0.0.1:4173"
+            posture: desktop
+            viewport: [1440, 900]
+          macosMain:
+            platform: macos
+            app: "com.example.starter"
+            posture: desktop
+            viewport: [1280, 800]
+          windowsMain:
+            platform: windows
+            app: "Starter.exe"
+            posture: desktop
+            viewport: [1280, 800]
+          linuxMain:
+            platform: linux
+            app: "starter"
+            posture: desktop
+            viewport: [1280, 800]
+          webPhone:
+            platform: web
+            app: "http://127.0.0.1:4173"
+            posture: phone
+            viewport: [390, 844]
+          iosMain:
+            platform: ios
+            app: "com.example.starter.ios"
+            posture: phone
+            viewport: [393, 852]
+          androidFold:
+            platform: android
+            app: "com.example.starter.android"
+            posture: unfolded
+            viewport: [841, 701]
+          harmonyPhone:
+            platform: harmony
+            app: "com.example.starter.harmony"
+            posture: phone
+            viewport: [390, 844]
+        fixtures:
+          typical:
+            webDesktop: { ready: "inbox-list" }
+            macosMain: { ready: "inbox-list" }
+            androidFold: { ready: "inbox-list" }
+        routes:
+          inbox:
+            title: "Inbox Workspace"
+            webDesktop: { open: "/inbox", ready: "inbox-list" }
+            macosMain: { open: "starter://inbox" }
+            windowsMain: { open: "starter://inbox" }
+            linuxMain: { open: "starter://inbox" }
+            webPhone: { open: "/inbox" }
+            iosMain: { open: "starter://inbox" }
+            androidFold: { open: "starter://inbox" }
+            harmonyPhone: { open: "starter://inbox" }
+          settings:
+            title: "Preferences"
+            webDesktop: { open: "/settings" }
+            macosMain: { open: "starter://settings" }
+            iosMain: { open: "starter://settings" }
+            androidFold: { open: "starter://settings" }
+        matrix:
+          webDesktopTypicalLight:
+            target: webDesktop
+            route: inbox
+            fixture: typical
+            theme: light
+            contrast: normal
+            locale: en-US
+            textScale: 1.0
+          webDesktopTypicalDark:
+            target: webDesktop
+            route: inbox
+            fixture: typical
+            theme: dark
+            contrast: normal
+            locale: en-US
+            textScale: 1.0
+        """
+        return try! FaberManifest.parse(yaml: starterYAML)
     }
 }
 
-// MARK: - Test & View Formatting Helpers
-
-extension WorkbenchViewModel {
-    /// Human-readable display label for a `FoldablePaneStrategy` (zero raw kebab-case slugs in UI).
-    static func displayName(for strategy: FoldablePaneStrategy) -> String {
-        switch strategy {
-        case .singlePane: "Single Pane"
-        case .listDetailSplit: "List-Detail Split"
-        case .threePane: "Three-Pane Studio"
-        case .hingeAvoidanceSplit: "Hinge-Avoidance Split"
-        case .tabletopControlsBottom: "Tabletop Controls Bottom"
-        }
-    }
-
-    /// Human-readable display label for a `FixtureViewportClass`.
-    static func displayName(for viewport: FixtureViewportClass) -> String {
-        switch viewport {
-        case .desktopDefault: "Desktop Default"
-        case .desktopWide: "Desktop Wide"
-        case .compact: "Compact"
-        case .coverScreen: "Foldable Cover"
-        case .unfolded: "Foldable Unfolded"
-        case .tabletop: "Foldable Tabletop"
-        }
-    }
-
-    /// Human-readable display label for a `UIRegionRole`.
-    static func displayName(for role: UIRegionRole) -> String {
-        switch role {
-        case .sidebar: "Sidebar"
-        case .content: "Content"
-        case .inspector: "Inspector"
-        case .toolbar: "Toolbar"
-        case .detail: "Detail"
-        case .settingsGroup: "Settings Group"
-        case .menuPopover: "Menu Popover"
-        }
-    }
-
-    /// Converts an `SRGBColor` into a SwiftUI `Color` for live specimen rendering.
-    static func swiftUIColor(from color: SRGBColor) -> Color {
-        Color(.sRGB, red: color.r, green: color.g, blue: color.b, opacity: color.a)
-    }
-}
+#endif

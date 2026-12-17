@@ -54,6 +54,8 @@ enum LiveWallMetrics {
     static let flowBadgePaddingH: CGFloat = 6
     static let flowBadgePaddingV: CGFloat = 2
     static let controlMinHeight: CGFloat = 28
+    static let badgePaddingH: CGFloat = 8
+    static let badgePaddingV: CGFloat = 3
 
     // MARK: - Opacities & Timings
     static let columnSeparatorOpacity: Double = 0.08
@@ -70,7 +72,11 @@ enum LiveWallMetrics {
     static let errorFillOpacity: Double = 0.10
     static let errorBorderOpacity: Double = 0.35
     static let errorBannerBackdropOpacity: Double = 0.88
+    static let applyingScrimOpacity: Double = 0.22
+    static let asleepScrimOpacity: Double = 0.42
+    static let overlayTintOpacity: Double = 0.22
     static let errorIconSize: CGFloat = 24
     static let tapSettleNanoseconds: UInt64 = 350_000_000
-    static let syncPollIntervalNanoseconds: UInt64 = 1_000_000_000
+    static let mediaFrameMaxBufferDepth: Int = 2
+    static let mediaRetryDelayNanoseconds: UInt64 = 250_000_000
 }
