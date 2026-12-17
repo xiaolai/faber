@@ -10,17 +10,27 @@ import Observation
 // MARK: - Top-Level Application Distribution Mode
 
 /// Distribution split between the sandboxed Mac App Store Icon Studio build (`-DFABER_APP_STORE`)
-/// and the Direct Faber Operate Workbench + Icon Studio build.
+/// and the Direct single-window Faber shell (Workbench + Icon Studio + Design Atlas).
 enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case workbench
     case iconStudio
+    case designAtlas
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .workbench: "Faber Workbench"
+        case .workbench: "Workbench"
         case .iconStudio: "Icon Studio"
+        case .designAtlas: "Design Atlas"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .workbench: "macwindow.on.rectangle"
+        case .iconStudio: "app.dashed"
+        case .designAtlas: "book.closed"
         }
     }
 
@@ -36,7 +46,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
         #if FABER_APP_STORE
         [.iconStudio]
         #else
-        [.workbench, .iconStudio]
+        [.workbench, .iconStudio, .designAtlas]
         #endif
     }
 

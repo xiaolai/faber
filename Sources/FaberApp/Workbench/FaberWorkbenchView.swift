@@ -3,100 +3,11 @@ import FaberProtocol
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Primary Operate Workbench Window (`WindowGroup("Faber")`):
-/// Pure declarative SwiftUI `NavigationSplitView` + unified `.toolbar` + `.inspector(isPresented:)`
-/// with floating Liquid Glass stage controls, zero second toolbar row, and single-path daemon media stream.
-struct FaberWorkbenchView: View {
+/// Left sidebar for the Operate Workbench mode inside the unified single-window shell.
+struct FaberWorkbenchSidebarView: View {
     @Bindable var viewModel: WorkbenchViewModel
-    @Binding var leftSidebarVisible: Bool
-    @Binding var isInspectorPresented: Bool
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        FaberSplitWorkspaceShell(
-            leftSidebarVisible: $leftSidebarVisible,
-            isInspectorPresented: $isInspectorPresented,
-            sidebarMinWidth: WorkbenchMetrics.sidebarMinWidth,
-            sidebarIdealWidth: WorkbenchMetrics.sidebarWidth,
-            sidebarMaxWidth: WorkbenchMetrics.sidebarMaxWidth,
-            inspectorMinWidth: WorkbenchMetrics.inspectorMinWidth,
-            inspectorIdealWidth: WorkbenchMetrics.inspectorWidth,
-            inspectorMaxWidth: WorkbenchMetrics.inspectorMaxWidth
-        ) {
-            workbenchSidebar
-        } detail: {
-            workbenchCenterStage
-        } inspector: {
-            HIGInspectorCard(viewModel: viewModel)
-        }
-        .transaction { $0.animation = nil }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Stage Lens", selection: Binding(
-                    get: { viewModel.activeLens },
-                    set: { viewModel.selectLens($0) }
-                )) {
-                    ForEach(WorkbenchLens.allCases) { lens in
-                        Label(lens.displayName, systemImage: lens.symbolName)
-                            .accessibilityLabel(lens.displayName)
-                            .tag(lens)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.regular)
-            }
-
-            ToolbarItemGroup(placement: .automatic) {
-                Picker("Scale Mode", selection: $viewModel.scaleMode) {
-                    ForEach(StageScaleMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-
-                Button {
-                    openWindow(id: "icon-studio")
-                } label: {
-                    Label("Icon Studio", systemImage: "app.dashed")
-                }
-                .help("Open Icon Studio (⇧⌘I)")
-
-                Button {
-                    openWindow(id: "hig-atlas")
-                } label: {
-                    Label("HIG Atlas", systemImage: "book.closed")
-                }
-                .help("Open HIG Pattern Atlas (⇧⌘H)")
-            }
-        }
-        .fileImporter(
-            isPresented: $viewModel.isShowingProjectImporter,
-            allowedContentTypes: [.folder, .yaml, .json],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed { url.stopAccessingSecurityScopedResource() }
-                }
-                viewModel.loadProject(at: url)
-            }
-        }
-        .task {
-            await viewModel.connectAndSyncWithDaemon()
-        }
-        .onKeyPress { press in
-            handleStageKeyPress(press)
-        }
-    }
-
-    // MARK: - Left Sidebar (Project, Device Class, Human Route Titles, Declared Scenarios, Open Pins)
-
-    private var workbenchSidebar: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
                 projectHeaderSection
@@ -300,9 +211,20 @@ struct FaberWorkbenchView: View {
         }
     }
 
-    // MARK: - Center Stage & Floating Liquid Glass HUD
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(.uppercase)
+    }
+}
 
-    private var workbenchCenterStage: some View {
+/// Center stage for the Operate Workbench mode with floating Liquid Glass HUD.
+struct FaberWorkbenchStageView: View {
+    @Bindable var viewModel: WorkbenchViewModel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
         ZStack(alignment: .bottom) {
             Group {
                 switch viewModel.activeLens {
@@ -425,9 +347,7 @@ struct FaberWorkbenchView: View {
         }
     }
 
-    // MARK: - Key Handling (Space / Esc / P / 0..3)
-
-    private func handleStageKeyPress(_ press: KeyPress) -> KeyPress.Result {
+    static func handleStageKeyPress(_ press: KeyPress, viewModel: WorkbenchViewModel) -> KeyPress.Result {
         guard press.modifiers.isEmpty else { return .ignored }
         if press.key == .space {
             viewModel.toggleHoldLiveFrame()
@@ -457,12 +377,78 @@ struct FaberWorkbenchView: View {
             return .ignored
         }
     }
+}
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .textCase(.uppercase)
+/// Standalone Workbench view wrapper kept for compatibility with tests and previews.
+struct FaberWorkbenchView: View {
+    @Bindable var viewModel: WorkbenchViewModel
+    @Binding var leftSidebarVisible: Bool
+    @Binding var isInspectorPresented: Bool
+
+    var body: some View {
+        FaberSplitWorkspaceShell(
+            leftSidebarVisible: $leftSidebarVisible,
+            isInspectorPresented: $isInspectorPresented,
+            sidebarMinWidth: WorkbenchMetrics.sidebarMinWidth,
+            sidebarIdealWidth: WorkbenchMetrics.sidebarWidth,
+            sidebarMaxWidth: WorkbenchMetrics.sidebarMaxWidth,
+            inspectorMinWidth: WorkbenchMetrics.inspectorMinWidth,
+            inspectorIdealWidth: WorkbenchMetrics.inspectorWidth,
+            inspectorMaxWidth: WorkbenchMetrics.inspectorMaxWidth
+        ) {
+            FaberWorkbenchSidebarView(viewModel: viewModel)
+        } detail: {
+            FaberWorkbenchStageView(viewModel: viewModel)
+        } inspector: {
+            HIGInspectorCard(viewModel: viewModel)
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("Stage Lens", selection: Binding(
+                    get: { viewModel.activeLens },
+                    set: { viewModel.selectLens($0) }
+                )) {
+                    ForEach(WorkbenchLens.allCases) { lens in
+                        Label(lens.displayName, systemImage: lens.symbolName)
+                            .accessibilityLabel(lens.displayName)
+                            .tag(lens)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.regular)
+            }
+
+            ToolbarItemGroup(placement: .automatic) {
+                Picker("Scale Mode", selection: $viewModel.scaleMode) {
+                    ForEach(StageScaleMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+            }
+        }
+        .fileImporter(
+            isPresented: $viewModel.isShowingProjectImporter,
+            allowedContentTypes: [.folder, .yaml, .json],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer {
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                }
+                viewModel.loadProject(at: url)
+            }
+        }
+        .task {
+            await viewModel.connectAndSyncWithDaemon()
+        }
+        .onKeyPress { press in
+            FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: viewModel)
+        }
     }
 }
 #endif

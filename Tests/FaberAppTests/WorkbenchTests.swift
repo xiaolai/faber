@@ -5,6 +5,7 @@ import FaberProtocol
 import FaberCore
 import FaberSpecRegistry
 import Foundation
+import SwiftUI
 import Testing
 @testable import FaberApp
 
@@ -18,7 +19,10 @@ struct WorkbenchTests {
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber - an icon smith")
         #else
         #expect(WorkbenchMode.isAppStoreBuild == false)
-        #expect(WorkbenchMode.availableModes == [.workbench, .iconStudio])
+        #expect(WorkbenchMode.availableModes == [.workbench, .iconStudio, .designAtlas])
+        #expect(WorkbenchMode.workbench.displayName == "Workbench")
+        #expect(WorkbenchMode.iconStudio.displayName == "Icon Studio")
+        #expect(WorkbenchMode.designAtlas.displayName == "Design Atlas")
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber")
         #endif
 
@@ -721,6 +725,44 @@ struct WorkbenchTests {
             createdAt: "2026-12-18T00:00:00Z"
         )
         #expect(HIGInspectorCard.resolvedAfterCropPath(for: pin) == "/tmp/artifacts/sha256/bb/bb/" + afterSha)
+    }
+
+    @Test("Design Atlas carries authentic OS design system names and single-window shell switches all 3 modes in-place")
+    @MainActor
+    func designAtlasAuthenticSystemNamesAndSingleWindowSwitching() {
+        let expected: [String: String] = [
+            "macos": "Apple HIG",
+            "ios": "Apple HIG",
+            "android": "Material 3",
+            "windows": "Fluent 2",
+            "linux": "GNOME HIG / Libadwaita",
+            "harmonyos": "HarmonyOS Design",
+            "web": "Web Standards / WCAG",
+        ]
+        #expect(HIGAtlasViewModel.nativeOSColumns.count == expected.count)
+        for column in HIGAtlasViewModel.nativeOSColumns {
+            #expect(!column.designSystemName.isEmpty)
+            #expect(column.designSystemName == expected[column.id])
+        }
+
+        let workbenchVM = WorkbenchViewModel()
+        let studioVM = StudioViewModel()
+        let atlasVM = HIGAtlasViewModel()
+        var leftVisible = true
+        var inspectorVisible = true
+
+        for mode in WorkbenchMode.availableModes {
+            var activeMode = mode
+            let mainView = FaberMainWindowView(
+                activeWorkspace: Binding(get: { activeMode }, set: { activeMode = $0 }),
+                workbenchViewModel: workbenchVM,
+                studioViewModel: studioVM,
+                atlasViewModel: atlasVM,
+                leftSidebarVisible: Binding(get: { leftVisible }, set: { leftVisible = $0 }),
+                isInspectorPresented: Binding(get: { inspectorVisible }, set: { inspectorVisible = $0 })
+            )
+            _ = mainView.body
+        }
     }
     #endif
 }

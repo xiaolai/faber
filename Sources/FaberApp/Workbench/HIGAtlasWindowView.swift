@@ -8,19 +8,20 @@ struct NativeOSColumn: Identifiable, Equatable, Sendable {
     let title: String
     let symbol: String
     let sourceKey: String
+    let designSystemName: String
 }
 
 @Observable
 @MainActor
 final class HIGAtlasViewModel {
     static let nativeOSColumns: [NativeOSColumn] = [
-        NativeOSColumn(id: "macos", title: "macOS", symbol: "desktopcomputer", sourceKey: "apple"),
-        NativeOSColumn(id: "ios", title: "iOS", symbol: "iphone", sourceKey: "apple"),
-        NativeOSColumn(id: "android", title: "Android", symbol: "iphone.gen3", sourceKey: "android"),
-        NativeOSColumn(id: "windows", title: "Windows 11", symbol: "rectangle.grid.2x2", sourceKey: "windows"),
-        NativeOSColumn(id: "linux", title: "Linux", symbol: "terminal", sourceKey: "linux"),
-        NativeOSColumn(id: "harmonyos", title: "HarmonyOS NEXT", symbol: "apps.iphone", sourceKey: "harmony"),
-        NativeOSColumn(id: "web", title: "Web", symbol: "globe", sourceKey: "web"),
+        NativeOSColumn(id: "macos", title: "macOS", symbol: "desktopcomputer", sourceKey: "apple", designSystemName: "Apple HIG"),
+        NativeOSColumn(id: "ios", title: "iOS", symbol: "iphone", sourceKey: "apple", designSystemName: "Apple HIG"),
+        NativeOSColumn(id: "android", title: "Android", symbol: "iphone.gen3", sourceKey: "android", designSystemName: "Material 3"),
+        NativeOSColumn(id: "windows", title: "Windows 11", symbol: "rectangle.grid.2x2", sourceKey: "windows", designSystemName: "Fluent 2"),
+        NativeOSColumn(id: "linux", title: "Linux", symbol: "terminal", sourceKey: "linux", designSystemName: "GNOME HIG / Libadwaita"),
+        NativeOSColumn(id: "harmonyos", title: "HarmonyOS NEXT", symbol: "apps.iphone", sourceKey: "harmony", designSystemName: "HarmonyOS Design"),
+        NativeOSColumn(id: "web", title: "Web", symbol: "globe", sourceKey: "web", designSystemName: "Web Standards / WCAG"),
     ]
 
     var patterns: [CrosswalkPattern] = []
@@ -99,19 +100,31 @@ final class HIGAtlasViewModel {
     }
 }
 
-/// `⇧⌘H` Window presenting the curated 9-pattern × 7-OS HIG crosswalk (including Linux GNOME/Adwaita & HarmonyOS NEXT).
-struct HIGAtlasWindowView: View {
-    var workbench: WorkbenchViewModel?
-    @Environment(\.openWindow) private var openWindow
-    @State private var viewModel: HIGAtlasViewModel
-    @State private var eraDigestExpanded = false
-    @State private var selectedPlatformFilter: String?
-    @State private var pendingAdoption: FaberEraTargetEditor.Adoption?
+/// Left sidebar for the Design Atlas mode inside the unified single-window shell.
+struct DesignAtlasSidebarView: View {
+    @Bindable var viewModel: HIGAtlasViewModel
 
-    init(workbench: WorkbenchViewModel? = nil) {
-        self.workbench = workbench
-        _viewModel = State(initialValue: HIGAtlasViewModel())
+    var body: some View {
+        List(viewModel.filteredPatterns, selection: $viewModel.selectedPatternId) { pattern in
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                Text(pattern.title)
+                    .font(.callout.weight(.semibold))
+                Text(pattern.intent)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(WorkbenchMetrics.compactLineLimit)
+            }
+            .padding(.vertical, WorkbenchMetrics.spaceXS)
+            .tag(pattern.id)
+        }
+        .searchable(text: $viewModel.searchQuery, placement: .sidebar, prompt: "Search design patterns")
     }
+}
+
+/// Center stage for the Design Atlas mode: curated 9-pattern × 7-OS crosswalk with authentic OS design system labels.
+struct DesignAtlasDetailView: View {
+    @Bindable var viewModel: HIGAtlasViewModel
+    @Binding var selectedPlatformFilter: String?
 
     private var visibleColumns: [NativeOSColumn] {
         guard let selectedPlatformFilter else {
@@ -121,25 +134,10 @@ struct HIGAtlasWindowView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(viewModel.filteredPatterns, selection: $viewModel.selectedPatternId) { pattern in
-                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                    Text(pattern.title)
-                        .font(.callout.weight(.semibold))
-                    Text(pattern.intent)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(WorkbenchMetrics.compactLineLimit)
-                }
-                .padding(.vertical, WorkbenchMetrics.spaceXS)
-                .tag(pattern.id)
-            }
-            .searchable(text: $viewModel.searchQuery, placement: .sidebar, prompt: "Search HIG patterns")
-            .navigationSplitViewColumnWidth(min: WorkbenchMetrics.atlasSidebarWidth, ideal: WorkbenchMetrics.atlasSidebarWidth)
-        } detail: {
+        Group {
             if let error = viewModel.loadError {
                 ContentUnavailableView(
-                    "Unable to Load HIG Atlas",
+                    "Unable to Load Design Atlas",
                     systemImage: "book.closed",
                     description: Text(error)
                 )
@@ -149,74 +147,8 @@ struct HIGAtlasWindowView: View {
                 ContentUnavailableView("Select a Pattern", systemImage: "book")
             }
         }
-        .navigationTitle("HIG Pattern Atlas")
-        .toolbar {
-            ToolbarItemGroup(placement: .automatic) {
-                Button {
-                    openWindow(id: "workbench")
-                } label: {
-                    Label("Workbench", systemImage: "macwindow.on.rectangle")
-                }
-                .help("Return to Faber Workbench (⌘0)")
-
-                Button {
-                    openWindow(id: "icon-studio")
-                } label: {
-                    Label("Icon Studio", systemImage: "app.dashed")
-                }
-                .help("Open Icon Studio (⇧⌘I)")
-
-                Button {
-                    eraDigestExpanded.toggle()
-                } label: {
-                    HStack(spacing: WorkbenchMetrics.spaceXS) {
-                        Image(systemName: "clock")
-                        Text("Era & Runtime")
-                        if viewModel.atlasNeedsAttention {
-                            Circle()
-                                .fill(Color.accentColor)
-                                .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                        }
-                    }
-                }
-                .help("Toggle Era & Runtime Digest")
-                .accessibilityLabel(viewModel.atlasNeedsAttention ? "Era & Runtime, needs attention" : "Era & Runtime")
-            }
-        }
-        .frame(minWidth: WorkbenchMetrics.atlasMinWidth, minHeight: WorkbenchMetrics.atlasMinHeight)
-        .onAppear { reloadDigest() }
-        .confirmationDialog(
-            "Use these rules?",
-            isPresented: Binding(
-                get: { pendingAdoption != nil },
-                set: { if !$0 { pendingAdoption = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Update \(pendingAdoption?.field ?? "targetOS")") {
-                if let pendingAdoption {
-                    _ = workbench?.commitEraAdoption(pendingAdoption)
-                }
-                self.pendingAdoption = nil
-                reloadDigest()
-            }
-            Button("Cancel", role: .cancel) {
-                pendingAdoption = nil
-            }
-        } message: {
-            Text(confirmMessage)
-        }
-    }
-
-    private var confirmMessage: String {
-        let key = pendingAdoption?.platformKey ?? "platform"
-        let field = pendingAdoption?.field ?? "targetOS"
-        return "Writes platforms.\(key).\(field) in faber.yaml. minOS, source, and virtual machines stay unchanged. The next Review tags new findings era-shift."
-    }
-
-    private func reloadDigest() {
-        viewModel.reloadDigest(projectYAML: workbench?.projectYAMLForAtlas)
-        workbench?.higAtlasNeedsAttention = viewModel.atlasNeedsAttention
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func patternDetailView(_ pattern: CrosswalkPattern) -> some View {
@@ -235,38 +167,6 @@ struct HIGAtlasWindowView: View {
                     Text("Native component crosswalk · \(WorkbenchMetrics.nativeOSCount) platforms")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
-                }
-
-                if eraDigestExpanded {
-                    eraDigestPanel
-                }
-
-                if !pattern.sharedInvariants.isEmpty {
-                    HStack(spacing: 0) {
-                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-                            Text("Shared Invariants")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .textCase(.uppercase)
-                            ForEach(pattern.sharedInvariants, id: \.self) { invariant in
-                                HStack(alignment: .firstTextBaseline, spacing: WorkbenchMetrics.spaceSM) {
-                                    Image(systemName: "checkmark.shield")
-                                        .font(.caption)
-                                        .foregroundStyle(Color.accentColor)
-                                    Text(invariant)
-                                        .font(.callout)
-                                        .lineLimit(nil)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(WorkbenchMetrics.spaceMD)
-                    .background(
-                        Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
-                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
-                    )
                 }
 
                 platformFilterStrip
@@ -321,110 +221,6 @@ struct HIGAtlasWindowView: View {
         }
     }
 
-    private var eraDigestPanel: some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            HStack(spacing: WorkbenchMetrics.spaceSM) {
-                Text("Era & Runtime")
-                    .font(.headline)
-                if viewModel.atlasNeedsAttention {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                        .accessibilityLabel("Era or runtime needs attention")
-                }
-                Spacer(minLength: 0)
-                Button("Hide") {
-                    eraDigestExpanded = false
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            LazyVGrid(
-                columns: [
-                    GridItem(
-                        .adaptive(minimum: WorkbenchMetrics.atlasCardMinWidth),
-                        spacing: WorkbenchMetrics.spaceMD,
-                        alignment: .top
-                    ),
-                ],
-                spacing: WorkbenchMetrics.spaceMD
-            ) {
-                ForEach(viewModel.eraCards) { card in
-                    eraCard(card)
-                }
-            }
-        }
-        .padding(WorkbenchMetrics.spaceMD)
-        .background(
-            Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
-            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
-                .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
-        }
-    }
-
-    static func digestAttributedLine(_ line: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: line,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(line)
-    }
-
-    private func eraCard(_ card: EraRuntimeCard) -> some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-            Text(card.title)
-                .font(.caption.weight(.semibold))
-            ForEach(Array(card.lines.prefix(WorkbenchMetrics.digestLineCount).enumerated()), id: \.offset) { _, line in
-                Text(Self.digestAttributedLine(line))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: WorkbenchMetrics.spaceXS) {
-                digestChip(card.designChip, tint: Color.accentColor)
-                digestChip(card.toolsChip, tint: card.toolsChip.contains("missing") ? Color.orange : Color.green)
-                Spacer(minLength: 0)
-                if card.canAdopt {
-                    Button("Use these rules") {
-                        stageAdoption(card)
-                    }
-                    .controlSize(.small)
-                }
-            }
-        }
-        .padding(WorkbenchMetrics.spaceMD)
-        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
-        .overlay {
-            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
-                .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func digestChip(_ title: String, tint: Color) -> some View {
-        Text(title)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
-            .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
-            .background(tint.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
-    }
-
-    /// Stages the write. The confirmation dialog is the only path that calls `commitEraAdoption`.
-    private func stageAdoption(_ card: EraRuntimeCard) {
-        guard let workbench,
-              let adoption = workbench.previewEraAdoption(
-                platformKey: card.platformKey,
-                field: card.field,
-                proposed: card.proposed
-              ) else { return }
-        pendingAdoption = adoption
-    }
-
     private func platformCrosswalkCard(
         column: NativeOSColumn,
         entry: CrosswalkPlatformEntry
@@ -433,7 +229,7 @@ struct HIGAtlasWindowView: View {
         let era = viewModel.eraCard(for: column)
 
         return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
-            HStack(spacing: WorkbenchMetrics.spaceSM) {
+            HStack(alignment: .top, spacing: WorkbenchMetrics.spaceSM) {
                 Image(systemName: column.symbol)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
@@ -442,11 +238,16 @@ struct HIGAtlasWindowView: View {
                         Color.accentColor.opacity(WorkbenchMetrics.atlasPlatformIconFillOpacity),
                         in: RoundedRectangle(cornerRadius: WorkbenchMetrics.atlasBadgeCornerRadius)
                     )
-                Text(column.title)
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                    Text(column.title)
+                        .font(.headline)
+                    Text(column.designSystemName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 0)
                 if let era {
-                    digestChip(era.designChip, tint: era.needsAttention ? Color.accentColor : Color.secondary)
+                    DesignAtlasDigestChip(title: era.designChip, tint: era.needsAttention ? Color.accentColor : Color.secondary)
                 }
             }
 
@@ -534,6 +335,227 @@ struct HIGAtlasWindowView: View {
                 .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// Right inspector for the Design Atlas mode: hosts Shared Invariants + Era & Runtime Digest.
+struct DesignAtlasInspectorView: View {
+    @Bindable var viewModel: HIGAtlasViewModel
+    var workbench: WorkbenchViewModel?
+    @Binding var pendingAdoption: FaberEraTargetEditor.Adoption?
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
+                if let pattern = viewModel.selectedPattern, !pattern.sharedInvariants.isEmpty {
+                    sharedInvariantsSection(pattern.sharedInvariants)
+                }
+                eraRuntimeDigestSection
+            }
+            .padding(.top, WorkbenchMetrics.spaceMD)
+            .padding(.horizontal, WorkbenchMetrics.spaceLG)
+            .padding(.bottom, WorkbenchMetrics.spaceXL)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.none, for: .bottom)
+    }
+
+    private func sharedInvariantsSection(_ invariants: [String]) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            Text("Shared Invariants")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+                    ForEach(invariants, id: \.self) { invariant in
+                        HStack(alignment: .firstTextBaseline, spacing: WorkbenchMetrics.spaceSM) {
+                            Image(systemName: "checkmark.shield")
+                                .font(.caption)
+                                .foregroundStyle(Color.accentColor)
+                            Text(invariant)
+                                .font(.callout)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(WorkbenchMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+    }
+
+    private var eraRuntimeDigestSection: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                Text("Era & Runtime")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                if viewModel.atlasNeedsAttention {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                        .accessibilityLabel("Era or runtime needs attention")
+                }
+                Spacer(minLength: 0)
+            }
+
+            ForEach(viewModel.eraCards) { card in
+                eraCard(card)
+            }
+        }
+    }
+
+    private func eraCard(_ card: EraRuntimeCard) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+            Text(card.title)
+                .font(.caption.weight(.semibold))
+            ForEach(Array(card.lines.prefix(WorkbenchMetrics.digestLineCount).enumerated()), id: \.offset) { _, line in
+                Text(HIGAtlasWindowView.digestAttributedLine(line))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                DesignAtlasDigestChip(title: card.designChip, tint: Color.accentColor)
+                DesignAtlasDigestChip(title: card.toolsChip, tint: card.toolsChip.contains("missing") ? Color.orange : Color.green)
+                Spacer(minLength: 0)
+                if card.canAdopt {
+                    Button("Use these rules") {
+                        stageAdoption(card)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(WorkbenchMetrics.spaceMD)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+        .overlay {
+            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    /// Stages the write. The confirmation dialog is the only path that calls `commitEraAdoption`.
+    private func stageAdoption(_ card: EraRuntimeCard) {
+        guard let workbench,
+              let adoption = workbench.previewEraAdoption(
+                platformKey: card.platformKey,
+                field: card.field,
+                proposed: card.proposed
+              ) else { return }
+        pendingAdoption = adoption
+    }
+}
+
+private struct DesignAtlasDigestChip: View {
+    let title: String
+    let tint: Color
+
+    var body: some View {
+        Text(title)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+            .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+            .background(tint.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
+    }
+}
+
+/// Backward-compatible wrapper around the 3-column Design Atlas views (used in tests and previews).
+struct HIGAtlasWindowView: View {
+    var workbench: WorkbenchViewModel?
+    @State private var viewModel: HIGAtlasViewModel
+    @State private var selectedPlatformFilter: String?
+    @State private var pendingAdoption: FaberEraTargetEditor.Adoption?
+    @State private var leftSidebarVisible = true
+    @State private var isInspectorPresented = true
+
+    init(workbench: WorkbenchViewModel? = nil) {
+        self.workbench = workbench
+        _viewModel = State(initialValue: HIGAtlasViewModel())
+    }
+
+    var body: some View {
+        FaberSplitWorkspaceShell(
+            leftSidebarVisible: $leftSidebarVisible,
+            isInspectorPresented: $isInspectorPresented,
+            sidebarMinWidth: WorkbenchMetrics.atlasSidebarWidth,
+            sidebarIdealWidth: WorkbenchMetrics.atlasSidebarWidth,
+            sidebarMaxWidth: WorkbenchMetrics.sidebarMaxWidth,
+            inspectorMinWidth: WorkbenchMetrics.inspectorMinWidth,
+            inspectorIdealWidth: WorkbenchMetrics.inspectorWidth,
+            inspectorMaxWidth: WorkbenchMetrics.inspectorMaxWidth
+        ) {
+            DesignAtlasSidebarView(viewModel: viewModel)
+        } detail: {
+            DesignAtlasDetailView(
+                viewModel: viewModel,
+                selectedPlatformFilter: $selectedPlatformFilter
+            )
+        } inspector: {
+            DesignAtlasInspectorView(
+                viewModel: viewModel,
+                workbench: workbench,
+                pendingAdoption: $pendingAdoption
+            )
+        }
+        .navigationTitle("Design Atlas")
+        .frame(minWidth: WorkbenchMetrics.atlasMinWidth, minHeight: WorkbenchMetrics.atlasMinHeight)
+        .onAppear { reloadDigest() }
+        .confirmationDialog(
+            "Use these rules?",
+            isPresented: Binding(
+                get: { pendingAdoption != nil },
+                set: { if !$0 { pendingAdoption = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Update \(pendingAdoption?.field ?? "targetOS")") {
+                if let pendingAdoption {
+                    _ = workbench?.commitEraAdoption(pendingAdoption)
+                }
+                self.pendingAdoption = nil
+                reloadDigest()
+            }
+            Button("Cancel", role: .cancel) {
+                pendingAdoption = nil
+            }
+        } message: {
+            Text(Self.eraAdoptionConfirmMessage(for: pendingAdoption))
+        }
+    }
+
+    static func eraAdoptionConfirmMessage(for adoption: FaberEraTargetEditor.Adoption?) -> String {
+        let key = adoption?.platformKey ?? "platform"
+        let field = adoption?.field ?? "targetOS"
+        return "Writes platforms.\(key).\(field) in faber.yaml. minOS, source, and virtual machines stay unchanged. The next Review tags new findings era-shift."
+    }
+
+    static func digestAttributedLine(_ line: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: line,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(line)
+    }
+
+    private func reloadDigest() {
+        viewModel.reloadDigest(projectYAML: workbench?.projectYAMLForAtlas)
+        workbench?.higAtlasNeedsAttention = viewModel.atlasNeedsAttention
     }
 }
 

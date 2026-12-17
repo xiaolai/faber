@@ -11,27 +11,25 @@ struct HIGInspectorCard: View {
     @Bindable var viewModel: WorkbenchViewModel
 
     var body: some View {
-        GeometryReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
-                    scenarioControlsSection
-                    hoverMeasureSection
-                    contrastSection
-                    measuredFindingsSection
-                    if let activePin = selectedOrLatestPin {
-                        activePinSection(pin: activePin)
-                    }
-                    runLedgerSection
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
+                scenarioControlsSection
+                hoverMeasureSection
+                contrastSection
+                measuredFindingsSection
+                if let activePin = selectedOrLatestPin {
+                    activePinSection(pin: activePin)
                 }
-                .padding(.top, WorkbenchMetrics.spaceMD)
-                .padding(.horizontal, WorkbenchMetrics.spaceLG)
-                .padding(.bottom, WorkbenchMetrics.spaceXL)
-                .frame(width: max(proxy.size.width, 1), alignment: .topLeading)
+                runLedgerSection
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .scrollEdgeEffectStyle(.none, for: .bottom)
-            .transaction { $0.animation = nil }
+            .padding(.top, WorkbenchMetrics.spaceMD)
+            .padding(.horizontal, WorkbenchMetrics.spaceLG)
+            .padding(.bottom, WorkbenchMetrics.spaceXL)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.none, for: .bottom)
+        .transaction { $0.animation = nil }
     }
 
     // MARK: - Broadcast & Scenario Controls
@@ -300,7 +298,7 @@ struct HIGInspectorCard: View {
         }
     }
 
-    // MARK: - Measured HIG Findings
+    // MARK: - Measured Design Findings
 
     private var measuredFindingsSection: some View {
         let findings = viewModel.focusedTarget?.auditReceipt?.findings ?? []
@@ -308,7 +306,7 @@ struct HIGInspectorCard: View {
 
         return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
             HStack {
-                sectionHeader("HIG Findings (\(findings.count))")
+                sectionHeader("Design Findings (\(findings.count))")
                 Spacer(minLength: 0)
                 if let target = viewModel.focusedTarget, target.sessionId != nil {
                     Button {
@@ -329,7 +327,7 @@ struct HIGInspectorCard: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Re-run HIG Audit")
+                    .accessibilityLabel("Re-run Design Audit")
                 }
             }
 
@@ -343,7 +341,7 @@ struct HIGInspectorCard: View {
                 .padding(WorkbenchMetrics.spaceSM)
                 .background(Color.orange.opacity(WorkbenchMetrics.warningFillOpacity), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
             } else if findings.isEmpty {
-                Text("No measured HIG findings on the focused frame.")
+                Text("No measured design findings on the focused frame.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -498,7 +496,7 @@ struct HIGInspectorCard: View {
             sectionHeader("Run Ledger (\(viewModel.runLedger.count))")
 
             if viewModel.runLedger.isEmpty {
-                Text("Matrix and HIG audit runs appear here.")
+                Text("Matrix and design audit runs appear here.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
