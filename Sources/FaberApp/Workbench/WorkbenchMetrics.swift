@@ -14,8 +14,8 @@ enum WorkbenchMetrics {
     static let sidebarWidth: CGFloat = 304
     static let sidebarMinWidth: CGFloat = 260
     static let sidebarMaxWidth: CGFloat = 360
-    static let inspectorWidth: CGFloat = 296
-    static let inspectorMinWidth: CGFloat = 260
+    static let inspectorWidth: CGFloat = 312
+    static let inspectorMinWidth: CGFloat = 296
     static let inspectorMaxWidth: CGFloat = 360
     static let compareOverflowWidth: CGFloat = 760
     static let compareOverflowHeight: CGFloat = 680
@@ -65,7 +65,7 @@ enum WorkbenchMetrics {
     static let filmstripTileWidth: CGFloat = 152
     static let filmstripTileHeight: CGFloat = 84
     static let focusStageMinHeight: CGFloat = 360
-    static let compareColumnMinWidth: CGFloat = 280
+    static let compareColumnMinWidth: CGFloat = 240
     static let compareMaxInlineColumns: Int = 3
     static let reviewCellMinWidth: CGFloat = 216
     static let reviewCellPreviewHeight: CGFloat = 132
@@ -73,6 +73,7 @@ enum WorkbenchMetrics {
     static let badgeVerticalPadding: CGFloat = 3
     static let headerHeight: CGFloat = 32
     static let stageHUDHeight: CGFloat = 36
+    static let stageHUDReservedHeight: CGFloat = 52
     static let iconButtonSize: CGFloat = 28
     static let wakeIconSize: CGFloat = 24
     static let compactLineLimit: Int = 2
@@ -81,6 +82,8 @@ enum WorkbenchMetrics {
     // MARK: - Diff & Overlays
     static let diffDividerWidth: CGFloat = 2
     static let diffHandleSize: CGFloat = 28
+    static let diffSliderWidth: CGFloat = 104
+    static let hoverMeasureMinHeight: CGFloat = 52
     static let diffDefaultSplit: Double = 0.5
     static let diffDefaultOnionOpacity: Double = 0.5
     static let diffHeatmapOpacity: Double = 0.48
@@ -100,6 +103,12 @@ enum WorkbenchMetrics {
     // MARK: - Smart Pin & Popover Sizing
     static let pinPopoverWidth: CGFloat = 360
     static let pinPopoverHeight: CGFloat = 376
+    static let pinPopoverAnchorMinX: Double = 0.2
+    static let pinPopoverAnchorMaxX: Double = 0.8
+    static let pinPopoverAnchorMinY: Double = 0.2
+    static let pinPopoverAnchorMaxY: Double = 0.45
+    static let pinPopoverAnchorDefaultX: Double = 0.5
+    static let pinPopoverAnchorDefaultY: Double = 0.35
     static let pinMarkerSize: CGFloat = 22
     static let pinMaxCandidates: Int = 3
     static let pinCropThumbHeight: CGFloat = 72

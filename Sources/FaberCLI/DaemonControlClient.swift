@@ -3,7 +3,7 @@ import Foundation
 
 /// 4-byte big-endian length prefix plus one JSON-RPC 2.0 body, matching `faberd` `control.sock`.
 enum DaemonControlClient {
-    static func exchange(socketPath: String, request: Data, timeoutMs: Int = 2_000) throws -> Data {
+    static func exchange(socketPath: String, request: Data, timeoutMs: Int = 30_000) throws -> Data {
         guard request.count > 0, request.count <= 16 * 1024 * 1024 else {
             throw CLIError.infra("control request exceeds the 16 MiB frame limit")
         }
@@ -96,11 +96,19 @@ enum ControlRouter {
         if let raw = environment["FABER_CONTROL_SOCK"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             return raw
         }
+        if let dir = environment["FABER_DAEMON_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty {
+            return URL(fileURLWithPath: dir).appendingPathComponent("control.sock").path
+        }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".faber/daemon/control.sock").path
     }
 
-    static func roundTrip(method: String, params: [String: Any], environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Data {
+    static func roundTrip(
+        method: String,
+        params: [String: Any],
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        timeoutMs: Int = 30_000
+    ) throws -> Data {
         let body: [String: Any] = [
             "jsonrpc": "2.0",
             "id": 1,
@@ -108,6 +116,45 @@ enum ControlRouter {
             "params": params,
         ]
         let request = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
-        return try DaemonControlClient.exchange(socketPath: socketPath(environment: environment), request: request)
+        return try DaemonControlClient.exchange(
+            socketPath: socketPath(environment: environment),
+            request: request,
+            timeoutMs: timeoutMs
+        )
+    }
+
+    static func callResult(
+        method: String,
+        params: [String: Any],
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        timeoutMs: Int = 30_000
+    ) throws -> (data: Data, exitCode: Int32) {
+        let raw = try roundTrip(method: method, params: params, environment: environment, timeoutMs: timeoutMs)
+        guard let object = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+            return (raw, 1)
+        }
+        if let err = object["error"] as? [String: Any] {
+            if let failure = err["data"] {
+                let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
+                return (encoded, 1)
+            }
+            let encoded = try JSONSerialization.data(withJSONObject: err, options: [.sortedKeys])
+            return (encoded, 1)
+        }
+        guard let result = object["result"] else {
+            return (raw, 1)
+        }
+        let encoded = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+        var exitCode: Int32 = 0
+        if let dict = result as? [String: Any] {
+            if let explicit = dict["exitCode"] as? Int {
+                exitCode = explicit == 0 ? 0 : (explicit == 3 ? 3 : 1)
+            } else if let ok = dict["ok"] as? Bool, !ok {
+                exitCode = 1
+            } else if let effect = dict["effect"] as? String, effect == "failed" {
+                exitCode = 1
+            }
+        }
+        return (encoded, exitCode)
     }
 }

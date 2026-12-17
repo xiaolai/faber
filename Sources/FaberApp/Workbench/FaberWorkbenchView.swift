@@ -30,6 +30,7 @@ struct FaberWorkbenchView: View {
         } inspector: {
             HIGInspectorCard(viewModel: viewModel)
         }
+        .transaction { $0.animation = nil }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Stage Lens", selection: Binding(
@@ -145,7 +146,7 @@ struct FaberWorkbenchView: View {
                 Text(err)
                     .font(.caption2)
                     .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(WorkbenchMetrics.spaceMD)
@@ -226,8 +227,8 @@ struct FaberWorkbenchView: View {
                         viewModel.selectedAppearance = item.scenario.theme == .dark ? .dark : .light
                         Task { await viewModel.applyScenarioToScope() }
                     } label: {
-                        HStack {
-                            Text(viewModel.screenDisplayTitle(for: item.scenario.route))
+                        HStack(spacing: WorkbenchMetrics.spaceXS) {
+                            Text("\(viewModel.screenDisplayTitle(for: item.scenario.route)) · \(item.scenario.target)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)

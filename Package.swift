@@ -148,7 +148,8 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberAppTests",
-            dependencies: ["FaberApp", "FaberCore", "FaberRuntime"],
+            dependencies: ["FaberApp", "FaberCore", .target(name: "FaberRuntime", condition: directStudio)]
+                + (hasDaemon ? [.target(name: "FaberDaemonCore", condition: directStudio)] : []),
             path: "Tests/FaberAppTests"
         ),
     ] + (hasDaemon ? [

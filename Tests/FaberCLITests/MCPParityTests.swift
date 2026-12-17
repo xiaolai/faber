@@ -107,6 +107,201 @@ struct MCPParityTests {
         #expect(!text.contains("OUTCOME_UNKNOWN"))
     }
 
+    @Test("Daemon mode CLI and MCP align with DaemonRouter schemas for target, inspect, act, and audit")
+    func daemonForwardingParity() throws {
+        let dir = URL(fileURLWithPath: "/tmp/fb-cli-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sock = dir.appendingPathComponent("c.sock").path
+        let server = try MockDaemonControlServer(socketPath: sock)
+        defer { server.stop() }
+
+        let faberBinary = try Self.locateFaberBinary()
+        var env = ProcessInfo.processInfo.environment
+        env["FABER_CONTROL_MODE"] = "daemon"
+        env["FABER_CONTROL_SOCK"] = sock
+
+        func runFaber(_ args: [String]) throws -> (exitCode: Int32, stdout: String) {
+            let proc = Process()
+            proc.executableURL = faberBinary
+            proc.arguments = args
+            proc.environment = env
+            let out = Pipe()
+            proc.standardOutput = out
+            proc.standardError = Pipe()
+            try proc.run()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            return (proc.terminationStatus, String(decoding: data, as: UTF8.self))
+        }
+
+        let inspectOut = try runFaber(["inspect", "--target", "webDesktop", "--json"])
+        #expect(inspectOut.exitCode == 0)
+        #expect(inspectOut.stdout.contains("\"snapshot\":\"p7\""))
+
+        let actOut = try runFaber(["act", "--target", "webDesktop", "tap", "--ref", "@e1", "--snapshot", "p7", "--epoch", "2", "--json"])
+        #expect(actOut.exitCode == 0)
+        #expect(actOut.stdout.contains("\"effect\":\"verified\""))
+
+        let auditDir = dir.appendingPathComponent("web", isDirectory: true)
+        try FileManager.default.createDirectory(at: auditDir, withIntermediateDirectories: true)
+        let cliAudit = try runFaber(["audit", auditDir.path, "--static", "--live", "--target", "webDesktop", "--platform", "web", "--json"])
+        #expect(cliAudit.exitCode == 1)
+        #expect(cliAudit.stdout.contains("web.target.hit-area"))
+
+        let mcpProc = Process()
+        mcpProc.executableURL = faberBinary
+        mcpProc.arguments = ["mcp"]
+        mcpProc.environment = env
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        mcpProc.standardInput = inPipe
+        mcpProc.standardOutput = outPipe
+        mcpProc.standardError = Pipe()
+        try mcpProc.run()
+
+        let mcpReq: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": [
+                "name": "faber_audit",
+                "arguments": [
+                    "path": auditDir.path,
+                    "target": "webDesktop",
+                    "platform": "web",
+                    "static": true,
+                    "live": true,
+                ],
+            ],
+        ]
+        var reqData = try JSONSerialization.data(withJSONObject: mcpReq)
+        reqData.append(0x0A)
+        inPipe.fileHandleForWriting.write(reqData)
+        inPipe.fileHandleForWriting.closeFile()
+        let mcpOut = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        mcpProc.waitUntilExit()
+        #expect(mcpOut.contains("web.target.hit-area"))
+
+        let snapshot = server.snapshot()
+        #expect(snapshot.methods.contains("inspect"))
+        #expect(snapshot.methods.contains("act"))
+        #expect(snapshot.methods.contains("audit.run"))
+        #expect(snapshot.auditSession == "s-web-1")
+        #expect(snapshot.auditTargetPath == auditDir.path)
+    }
+
+    private static func locateFaberBinary() throws -> URL {
+        let productsDir = Bundle(for: BundleToken.self).bundleURL.deletingLastPathComponent()
+        let candidates = [
+            productsDir.appendingPathComponent("faber"),
+            productsDir.deletingLastPathComponent().appendingPathComponent("faber"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/debug/faber"),
+        ]
+        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
+            return candidate
+        }
+        throw TestError(message: "Unable to locate faber executable for CLI daemon parity test.")
+    }
+
+    private final class BundleToken {}
+
+    private final class MockDaemonControlServer: @unchecked Sendable {
+        private let fd: Int32
+        private let lock = NSLock()
+        private var stopped = false
+        private var methods: [String] = []
+        private var auditSession: String?
+        private var auditTargetPath: String?
+
+        init(socketPath: String) throws {
+            let sfd = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard sfd >= 0 else { throw TestError(message: "socket") }
+            unlink(socketPath)
+            var addr = sockaddr_un()
+            memset(&addr, 0, MemoryLayout<sockaddr_un>.size)
+            addr.sun_family = sa_family_t(AF_UNIX)
+            addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+            withUnsafeMutablePointer(to: &addr.sun_path.0) { dest in
+                socketPath.withCString { _ = strncpy(dest, $0, 103) }
+            }
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(sfd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            guard bound == 0, Darwin.listen(sfd, 16) == 0 else {
+                _ = Darwin.close(sfd)
+                throw TestError(message: "bind/listen")
+            }
+            self.fd = sfd
+            let ready = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                ready.signal()
+                while let self, !self.lock.withLock({ self.stopped }) {
+                    let client = accept(self.fd, nil, nil)
+                    if client < 0 { break }
+                    self.handle(client: client)
+                }
+            }
+            ready.wait()
+        }
+
+        func stop() {
+            lock.withLock { stopped = true }
+            _ = Darwin.close(fd)
+        }
+
+        func snapshot() -> (methods: [String], auditSession: String?, auditTargetPath: String?) {
+            lock.withLock { (methods, auditSession, auditTargetPath) }
+        }
+
+        private func handle(client: Int32) {
+            defer { _ = Darwin.close(client) }
+            var prefix = [UInt8](repeating: 0, count: 4)
+            guard prefix.withUnsafeMutableBytes({ Darwin.read(client, $0.baseAddress, 4) }) == 4 else { return }
+            let size = prefix.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+            var body = [UInt8](repeating: 0, count: Int(size))
+            var offset = 0
+            while offset < Int(size) {
+                let n = body.withUnsafeMutableBytes { Darwin.read(client, $0.baseAddress!.advanced(by: offset), Int(size) - offset) }
+                if n <= 0 { return }
+                offset += n
+            }
+            guard let req = try? JSONSerialization.jsonObject(with: Data(body)) as? [String: Any],
+                  let method = req["method"] as? String else { return }
+            let params = req["params"] as? [String: Any] ?? [:]
+            lock.withLock {
+                methods.append(method)
+                if method == "audit.run" {
+                    auditSession = params["session"] as? String
+                    auditTargetPath = params["targetPath"] as? String
+                }
+            }
+            let result: [String: Any]
+            switch method {
+            case "session.list":
+                result = ["sessions": [["session": "s-web-1", "targetId": "webDesktop", "platform": "web", "epoch": 2, "captureKind": "continuousVideo", "status": "running"]]]
+            case "inspect":
+                result = [
+                    "session": "s-web-1", "epoch": 2, "snapshot": "p7", "revision": 1, "platform": "web",
+                    "frame": ["clean": ["image": "/tmp/clean.png", "px": [1280, 800]], "unit": "csspx", "toPx": [1, 0, 0, 1, 0, 0], "captureKind": "continuousVideo"],
+                    "nodes": [], "consistency": "instrumented", "settle": "stable",
+                ]
+            case "act":
+                result = ["session": "s-web-1", "epoch": 2, "snapshot": "p7", "actionId": params["actionId"] ?? "a1", "dispatch": "sent", "effect": "verified", "settle": "stable"]
+            case "audit.run":
+                result = ["platform": "web", "status": "fail", "verdict": "FAIL", "exitCode": 1, "findings": [["ruleId": "web.target.hit-area", "tier": "runtime", "severity": "error", "confidence": "measured", "message": "small"]]]
+            default:
+                result = ["ok": true]
+            }
+            let reply = (try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": req["id"] ?? 1, "result": result])) ?? Data()
+            var frame = Data()
+            var len = UInt32(reply.count).bigEndian
+            withUnsafeBytes(of: &len) { frame.append(contentsOf: $0) }
+            frame.append(reply)
+            frame.withUnsafeBytes { _ = Darwin.write(client, $0.baseAddress, frame.count) }
+        }
+    }
+
     private func call(_ name: String, _ arguments: [String: Any]) throws -> String {
         let params: [String: Any] = ["name": name, "arguments": arguments]
         let request: [String: Any] = ["jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params]

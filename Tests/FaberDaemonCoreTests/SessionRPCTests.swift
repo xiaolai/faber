@@ -140,6 +140,90 @@ struct SessionRPCTests {
         #expect(runtime.actions.withLock { $0 } == ["lostCapture"])
     }
 
+    @Test("RuntimeSessions drives isolated .web contexts via WebDriver with target.set, STALE_REF, and OUTCOME_UNKNOWN")
+    func runtimeSessionsWebDriverBridge() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let transport = InMemoryWebTransport()
+        let runtime = RuntimeSessions(paths: paths, webTransportFactory: { transport })
+        let service = try FaberDaemonService(paths: paths, runtime: runtime)
+        try service.start()
+        defer { service.stop() }
+        let client = FaberDaemonClient(paths: paths, timeout: 5)
+
+        let desktop = try client.call("session.start", params: .object([
+            "targetId": .string("webDesktop"), "platform": .string("web"),
+            "baseURL": .string("http://fixture.test/desktop"), "viewport": .array([.integer(320), .integer(240)])
+        ])).decode(Session.self)
+        let phone = try client.call("session.start", params: .object([
+            "targetId": .string("webPhone"), "platform": .string("web"),
+            "baseURL": .string("http://fixture.test/phone"), "viewport": .array([.integer(180), .integer(320)])
+        ])).decode(Session.self)
+        #expect(desktop.captureKind == .continuousVideo)
+        #expect(phone.captureKind == .continuousVideo)
+
+        let dObs = try inspect(client, desktop)
+        let pObs = try inspect(client, phone)
+        #expect(dObs.consistency == .instrumented && dObs.settle == .stable)
+        #expect(dObs.nodes.first?.role == "button")
+        #expect(pObs.nodes.first?.name == "PhoneGo")
+        #expect(await transport.launches() == 1)
+
+        // target.set advances epoch and captures fresh observation
+        let setReply = try client.call("target.set", params: .object([
+            "session": .string(desktop.session), "theme": .string("dark")
+        ]))
+        guard case .object(let fields) = setReply,
+              case .object(let results)? = fields["resultsBySession"],
+              case .object(let desktopRes)? = results[desktop.session],
+              let epochValue = desktopRes["epoch"] else {
+            Issue.record("Missing resultsBySession epoch in target.set")
+            return
+        }
+        let newEpoch: UInt64
+        switch epochValue {
+        case .unsigned(let value): newEpoch = value
+        case .integer(let value): newEpoch = UInt64(value)
+        default:
+            Issue.record("Unexpected epoch type in target.set: \(epochValue)")
+            return
+        }
+        #expect(newEpoch == desktop.epoch + 1)
+
+        // Refresh observation at new epoch, then mutate DOM before act -> STALE_REF (no dispatch)
+        let freshReq = try InspectRequest(session: desktop.session, epoch: newEpoch, timeoutMs: 2_000)
+        let fresh = try client.call("inspect", params: JSONValue(encoding: freshReq)).decode(InspectObservation.self)
+        try await transport.mutatePrimaryButton(session: desktop.session)
+        let staleAct = try ActRequest(
+            session: desktop.session, epoch: newEpoch, snapshot: fresh.snapshot,
+            actionId: "web-stale-1", action: .init(op: .tap, ref: "@e1"), timeoutMs: 2_000
+        )
+        do {
+            _ = try client.call("act", params: JSONValue(encoding: staleAct))
+            Issue.record("Mutated DOM ref should fail with STALE_REF")
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .staleRef && failure.retry == .inspect)
+        }
+        #expect(await transport.dispatches() == 0)
+
+        // Dropped reply after dispatch -> OUTCOME_UNKNOWN with zero replay across retry
+        let reinspected = try client.call("inspect", params: JSONValue(encoding: freshReq)).decode(InspectObservation.self)
+        await transport.armDroppedReply(session: desktop.session)
+        let dropAct = try ActRequest(
+            session: desktop.session, epoch: newEpoch, snapshot: reinspected.snapshot,
+            actionId: "web-drop-1", action: .init(op: .tap, ref: "@e1"), timeoutMs: 2_000
+        )
+        for _ in 0..<2 {
+            do {
+                _ = try client.call("act", params: JSONValue(encoding: dropAct))
+                Issue.record("Dropped reply should fail with OUTCOME_UNKNOWN")
+            } catch let failure as AgentFailure {
+                #expect(failure.code == .outcomeUnknown && failure.retry == .never)
+            }
+        }
+        #expect(await transport.dispatches() == 1)
+    }
+
     private func open(_ client: FaberDaemonClient) throws -> Session {
         try client.call("session.start", params: .object(["targetId": .string("webPhone"), "platform": .string("web")]))
             .decode(Session.self)

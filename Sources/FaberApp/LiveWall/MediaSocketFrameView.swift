@@ -128,72 +128,77 @@ struct MediaSocketFrameView: View {
     }
 
     private func frameImageContent(image: NSImage, fitToContainer: Bool) -> some View {
-        GeometryReader { proxy in
-            let imagePixelSize = frame?.pixelSize ?? LiveSurfaceCoordinateMapper.nativePixelSize(of: image) ?? image.size
-            let displaySize = frame?.declaredHeaderSize ?? image.size
-            let fittedRect = fitToContainer
-                ? LiveSurfaceCoordinateMapper.aspectFitRect(containerSize: proxy.size, imageSize: displaySize)
-                : CGRect(origin: .zero, size: proxy.size)
+        Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                GeometryReader { proxy in
+                    let imagePixelSize = frame?.pixelSize ?? LiveSurfaceCoordinateMapper.nativePixelSize(of: image) ?? image.size
+                    let displaySize = frame?.declaredHeaderSize ?? image.size
+                    let fittedRect = fitToContainer
+                        ? LiveSurfaceCoordinateMapper.aspectFitRect(containerSize: proxy.size, imageSize: displaySize)
+                        : CGRect(origin: .zero, size: proxy.size)
 
-            ZStack(alignment: .topLeading) {
-                if fitToContainer {
-                    Image(nsImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                } else {
-                    Image(nsImage: image)
-                        .resizable()
-                        .interpolation(.none)
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                }
-
-                if overlayMode != .off {
-                    inspectionOverlayLayer(in: fittedRect)
-                        .allowsHitTesting(false)
-                }
-
-                if let hoveredNode, let obs = observation {
-                    nodeHighlightRect(node: hoveredNode, observation: obs, fittedRect: fittedRect, color: .accentColor, dashed: false)
-                        .allowsHitTesting(false)
-                }
-
-                ForEach(Array(pins.enumerated()), id: \.element.pinId) { index, pin in
-                    pinMarker(index: index, pin: pin, fittedRect: fittedRect)
-                }
-
-                if isPinModeEnabled {
-                    Color.accentColor.opacity(LiveWallMetrics.pinOverlayTintOpacity)
-                }
-            }
-            .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let pt):
-                    guard let norm = normalizedPoint(at: pt, fittedRect: fittedRect, imagePixelSize: imagePixelSize) else {
-                        onHoverNormalized(nil)
-                        return
-                    }
-                    onHoverNormalized((norm.x, norm.y))
-                case .ended:
-                    onHoverNormalized(nil)
-                }
-            }
-            .gesture(
-                SpatialTapGesture()
-                    .onEnded { value in
-                        guard let norm = normalizedPoint(at: value.location, fittedRect: fittedRect, imagePixelSize: imagePixelSize) else {
-                            return
+                    ZStack(alignment: .topLeading) {
+                        if fitToContainer {
+                            Image(nsImage: image)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: max(fittedRect.width, 1), height: max(fittedRect.height, 1))
+                                .offset(x: fittedRect.minX, y: fittedRect.minY)
+                        } else {
+                            Image(nsImage: image)
+                                .resizable()
+                                .interpolation(.none)
+                                .frame(width: max(proxy.size.width, 1), height: max(proxy.size.height, 1))
                         }
+
+                        if overlayMode != .off {
+                            inspectionOverlayLayer(in: fittedRect)
+                                .allowsHitTesting(false)
+                        }
+
+                        if let hoveredNode, let obs = observation {
+                            nodeHighlightRect(node: hoveredNode, observation: obs, fittedRect: fittedRect, color: .accentColor, dashed: false)
+                                .allowsHitTesting(false)
+                        }
+
+                        ForEach(Array(pins.enumerated()), id: \.element.pinId) { index, pin in
+                            pinMarker(index: index, pin: pin, fittedRect: fittedRect)
+                        }
+
                         if isPinModeEnabled {
-                            onPinTap?(norm.x, norm.y)
-                        } else if !isAsleep {
-                            onInteractiveTap?(norm.x, norm.y)
+                            Color.accentColor.opacity(LiveWallMetrics.pinOverlayTintOpacity)
                         }
                     }
-            )
-        }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let pt):
+                            guard let norm = normalizedPoint(at: pt, fittedRect: fittedRect, imagePixelSize: imagePixelSize) else {
+                                onHoverNormalized(nil)
+                                return
+                            }
+                            onHoverNormalized((norm.x, norm.y))
+                        case .ended:
+                            onHoverNormalized(nil)
+                        }
+                    }
+                    .gesture(
+                        SpatialTapGesture()
+                            .onEnded { value in
+                                guard let norm = normalizedPoint(at: value.location, fittedRect: fittedRect, imagePixelSize: imagePixelSize) else {
+                                    return
+                                }
+                                if isPinModeEnabled {
+                                    onPinTap?(norm.x, norm.y)
+                                } else if !isAsleep {
+                                    onInteractiveTap?(norm.x, norm.y)
+                                }
+                            }
+                    )
+                }
+            }
     }
 
     private func normalizedPoint(

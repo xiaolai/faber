@@ -225,6 +225,7 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var latestObservation: InspectObservation?
     var contrastReport: GraderContrastReport?
     var auditReceipt: FaberProtocol.AuditReceipt?
+    var unverifiedSettings: [String] = []
     var lastError: String?
 }
 
@@ -419,6 +420,9 @@ final class WorkbenchViewModel {
             if !list.contains(where: { $0.caseInsensitiveCompare(cap) == .orderedSame }) {
                 list.append(cap)
             }
+        }
+        if !selectedScenarioName.isEmpty && !list.contains(selectedScenarioName) {
+            list.append(selectedScenarioName)
         }
         return list
     }
@@ -673,13 +677,16 @@ final class WorkbenchViewModel {
                 latestObservation: nil,
                 contrastReport: nil,
                 auditReceipt: nil,
+                unverifiedSettings: [],
                 lastError: nil
             )
         }
 
-        if let firstDesktop = targets.first(where: { $0.deviceClass == .desktop }) {
+        if let primaryDesktop = targets
+            .filter({ $0.deviceClass == .desktop })
+            .max(by: { ($0.viewport.first ?? 0) < ($1.viewport.first ?? 0) }) {
             selectedDeviceClass = .desktop
-            focusedTargetId = firstDesktop.id
+            focusedTargetId = primaryDesktop.id
         } else if let firstAny = targets.first {
             selectedDeviceClass = firstAny.deviceClass
             focusedTargetId = firstAny.id
@@ -703,24 +710,10 @@ final class WorkbenchViewModel {
         startMediaConsumerIfNeeded()
         do {
             let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
-            daemonConnected = true
-            daemonError = nil
+            applyDaemonSessions(sessions, preservingErrors: false)
 
-            for session in sessions {
-                if let idx = targets.firstIndex(where: { $0.id == session.targetId }) {
-                    targets[idx].sessionId = session.session
-                    targets[idx].epoch = session.epoch
-                    targets[idx].captureKind = session.captureKind
-                    targets[idx].isAsleep = (session.status.lowercased() == "asleep" || session.status.lowercased() == "paused")
-                    if targets[idx].isAsleep {
-                        targets[idx].statusWord = .asleep
-                    } else if session.captureKind == .sampledPreview {
-                        targets[idx].statusWord = .sampled
-                    } else {
-                        targets[idx].statusWord = .live
-                    }
-                    _ = try? await daemonClient.subscribeMedia(session: session.session, codecPref: "jpeg", maxFps: 30)
-                }
+            for session in sessions where targets.contains(where: { $0.id == session.targetId }) {
+                _ = try? await daemonClient.subscribeMedia(session: session.session, codecPref: "jpeg", maxFps: 30)
             }
 
             if let focused = focusedTarget, let sid = focused.sessionId {
@@ -732,6 +725,56 @@ final class WorkbenchViewModel {
         } catch {
             daemonConnected = false
             daemonError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func refreshSessionsFromDaemon(preservingErrors: Bool = true) async -> Bool {
+        do {
+            let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
+            applyDaemonSessions(sessions, preservingErrors: preservingErrors)
+            return true
+        } catch {
+            if !preservingErrors {
+                daemonConnected = false
+                daemonError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
+    private func applyDaemonSessions(_ sessions: [DaemonSessionSummary], preservingErrors: Bool) {
+        daemonConnected = true
+        daemonError = nil
+
+        var matchedTargetIds = Set<String>()
+        for session in sessions {
+            if let idx = targets.firstIndex(where: { $0.id == session.targetId }) {
+                matchedTargetIds.insert(targets[idx].id)
+                targets[idx].sessionId = session.session
+                targets[idx].epoch = session.epoch
+                targets[idx].captureKind = session.captureKind
+                targets[idx].isAsleep = (session.status.lowercased() == "asleep" || session.status.lowercased() == "paused")
+                if preservingErrors && targets[idx].lastError != nil {
+                    continue
+                }
+                if targets[idx].isAsleep {
+                    targets[idx].statusWord = .asleep
+                } else if session.captureKind == .sampledPreview {
+                    targets[idx].statusWord = .sampled
+                } else {
+                    targets[idx].statusWord = .live
+                }
+            }
+        }
+
+        for idx in targets.indices where !matchedTargetIds.contains(targets[idx].id) {
+            targets[idx].sessionId = nil
+            targets[idx].isAsleep = false
+            if preservingErrors && targets[idx].lastError != nil {
+                continue
+            }
+            targets[idx].statusWord = .offline
         }
     }
 
@@ -777,8 +820,9 @@ final class WorkbenchViewModel {
         targets[idx].frameSeq = frame.header.seq
         targets[idx].captureKind = frame.header.captureKind
         targets[idx].isAsleep = false
-        if !targets[idx].isApplying {
-            targets[idx].statusWord = (frame.header.captureKind == .sampledPreview) ? .sampled : .live
+        if !targets[idx].isApplying && targets[idx].lastError == nil {
+            let isSampled = frame.header.captureKind == .sampledPreview || !targets[idx].unverifiedSettings.isEmpty
+            targets[idx].statusWord = isSampled ? .sampled : .live
         }
     }
 
@@ -787,6 +831,8 @@ final class WorkbenchViewModel {
             let req = try InspectRequest(session: sessionId, epoch: epoch, interactive: false, som: false, timeoutMs: 5000)
             let obs = try await daemonClient.inspect(request: req)
             updateObservation(obs, for: targetId)
+            let contrast = await Self.computeContrastReport(for: obs)
+            updateContrastReport(contrast, for: targetId)
             let receipt = try await daemonClient.runAudit(
                 targetPath: nil,
                 session: sessionId,
@@ -795,8 +841,34 @@ final class WorkbenchViewModel {
             )
             updateAuditReceipt(receipt, for: targetId)
         } catch {
-            if let idx = targets.firstIndex(where: { $0.id == targetId }) {
-                targets[idx].lastError = error.localizedDescription
+            await handlePostDispatchFailure(error, targetId: targetId, actionKind: "inspect")
+        }
+    }
+
+    private nonisolated static func computeContrastReport(for observation: InspectObservation) async -> GraderContrastReport {
+        guard observation.isGradable else {
+            return GraderContrastReport(minTextRatio: nil, minUIRatio: nil, contrastStatus: "UNMEASURED", checkedColorPairs: 0)
+        }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let unmeasured = GraderContrastReport(minTextRatio: nil, minUIRatio: nil, contrastStatus: "UNMEASURED", checkedColorPairs: 0)
+                do {
+                    let tempURL = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("faber-inspect-\(UUID().uuidString).json")
+                    defer { try? FileManager.default.removeItem(at: tempURL) }
+                    let encoded = try JSONEncoder().encode(observation)
+                    try encoded.write(to: tempURL)
+                    let imgPath = observation.frame.clean.image
+                    let imgURL = FileManager.default.fileExists(atPath: imgPath) ? URL(fileURLWithPath: imgPath) : nil
+                    let receipt = try GraderBridge().gradeInspectObservation(
+                        inspectJSONURL: tempURL,
+                        imageURL: imgURL,
+                        platform: observation.platform.specPlatformID.rawValue
+                    )
+                    continuation.resume(returning: receipt.contrast ?? unmeasured)
+                } catch {
+                    continuation.resume(returning: unmeasured)
+                }
             }
         }
     }
@@ -856,17 +928,39 @@ final class WorkbenchViewModel {
                     scope: applyScope.wireValue
                 )
                 targets[idx].isApplying = false
-                if let res = results[sid], let err = res.error, !err.isEmpty {
+                guard let res = results[sid] else {
+                    targets[idx].lastError = "Missing target.set result for session \(sid)"
+                    targets[idx].statusWord = .issues
+                    await refreshSessionsFromDaemon(preservingErrors: true)
+                    continue
+                }
+                if let newEpoch = res.epoch {
+                    targets[idx].epoch = newEpoch
+                }
+                let unverified = res.unverifiedSettings ?? []
+                targets[idx].unverifiedSettings = unverified
+
+                if let err = res.error, !err.isEmpty {
                     targets[idx].lastError = err
                     targets[idx].statusWord = .issues
                 } else {
-                    targets[idx].statusWord = (targets[idx].captureKind == .sampledPreview) ? .sampled : .live
+                    targets[idx].lastError = nil
+                    let isSampled = targets[idx].captureKind == .sampledPreview
+                        || res.status.lowercased() == "sampled"
+                        || !unverified.isEmpty
+                    targets[idx].statusWord = isSampled ? .sampled : .live
+                    if !unverified.isEmpty {
+                        recordLedgerEntry(
+                            kind: "target.set",
+                            verdict: "SAMPLED",
+                            detail: "\(targets[idx].platform.displayTitle): unverified \(unverified.joined(separator: ", "))"
+                        )
+                    }
                     await refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: targets[idx].epoch)
                 }
             } catch {
                 targets[idx].isApplying = false
-                targets[idx].lastError = error.localizedDescription
-                targets[idx].statusWord = .issues
+                await handlePostDispatchFailure(error, targetId: id, actionKind: "target.set")
             }
         }
     }
@@ -893,6 +987,7 @@ final class WorkbenchViewModel {
             targets[idx].captureKind = summary.captureKind
             targets[idx].isAsleep = false
             targets[idx].isApplying = false
+            targets[idx].unverifiedSettings = []
             targets[idx].statusWord = summary.captureKind == .sampledPreview ? .sampled : .live
             _ = try? await daemonClient.subscribeMedia(session: summary.session, codecPref: "jpeg", maxFps: 30)
             await refreshInspectionAndAudit(targetId: target.id, sessionId: summary.session, epoch: summary.epoch)
@@ -956,13 +1051,45 @@ final class WorkbenchViewModel {
                 thenInspect: true
             )
             let receipt = try await daemonClient.act(request: req)
+            if let idx = targets.firstIndex(where: { $0.id == targetId }) {
+                targets[idx].lastError = nil
+            }
             if let obs = receipt.observation {
                 updateObservation(obs, for: targetId)
             }
         } catch {
-            if let idx = targets.firstIndex(where: { $0.id == targetId }) {
-                targets[idx].lastError = error.localizedDescription
+            await handlePostDispatchFailure(error, targetId: targetId, actionKind: "act")
+        }
+    }
+
+    private func handlePostDispatchFailure(_ error: Error, targetId: String, actionKind: String) async {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+
+        let agentFailure = (error as? AgentFailure) ?? (error as? DaemonClientError)?.agentFailureValue
+        if let failure = agentFailure {
+            targets[idx].lastError = "\(failure.code.rawValue): \(failure.message)"
+            if failure.code == .outcomeUnknown {
+                targets[idx].statusWord = .issues
             }
+            recordLedgerEntry(
+                kind: actionKind,
+                verdict: failure.code.rawValue,
+                detail: "\(targets[idx].platform.displayTitle): \(failure.message)"
+            )
+            await refreshSessionsFromDaemon(preservingErrors: true)
+            return
+        }
+
+        let isAmbiguous = (error as? DaemonClientError)?.isAmbiguousPostDispatchFailure == true || (error is POSIXError)
+        targets[idx].lastError = error.localizedDescription
+        targets[idx].statusWord = .issues
+        recordLedgerEntry(
+            kind: actionKind,
+            verdict: isAmbiguous ? "OUTCOME_UNKNOWN" : "ERROR",
+            detail: "\(targets[idx].platform.displayTitle): \(error.localizedDescription)"
+        )
+        if isAmbiguous {
+            await refreshSessionsFromDaemon(preservingErrors: true)
         }
     }
 
@@ -1101,6 +1228,8 @@ final class WorkbenchViewModel {
 
             if daemonConnected, let sid = target.sessionId {
                 let client = daemonClient
+                let snapshot = target.latestObservation?.snapshot
+                let epoch = target.epoch
                 Task {
                     _ = try? await client.addPin(
                         projectId: record.projectId,
@@ -1113,6 +1242,8 @@ final class WorkbenchViewModel {
                         nx: record.nx,
                         ny: record.ny,
                         node: record.node,
+                        snapshot: snapshot,
+                        epoch: epoch,
                         measuredRuleIds: record.measuredRuleIds,
                         note: record.note
                     )

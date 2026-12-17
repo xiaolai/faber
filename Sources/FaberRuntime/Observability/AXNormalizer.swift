@@ -12,6 +12,13 @@ public struct RawAccessibilityNode: Sendable, Equatable {
     public var enabled: Bool
     public var children: [RawAccessibilityNode]
     public var text: String?
+    public var fullText, rowGroup: String?
+    public var container: AgentRect?
+    public var scrollWidth, clientWidth, scrollHeight, clientHeight: Double?
+    public var truncated, visible: Bool?
+    public var fontSizePt, lineHeightPt: Double?
+    public var fgColor, bgColor: String?
+    public var isLargeText, isUIComponent: Bool?
 
     public init(
         role: String,
@@ -28,7 +35,22 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         interactive: Bool,
         enabled: Bool,
         children: [RawAccessibilityNode] = [],
-        text: String? = nil
+        text: String? = nil,
+        fullText: String? = nil,
+        rowGroup: String? = nil,
+        container: AgentRect? = nil,
+        scrollWidth: Double? = nil,
+        clientWidth: Double? = nil,
+        scrollHeight: Double? = nil,
+        clientHeight: Double? = nil,
+        truncated: Bool? = nil,
+        visible: Bool? = nil,
+        fontSizePt: Double? = nil,
+        lineHeightPt: Double? = nil,
+        fgColor: String? = nil,
+        bgColor: String? = nil,
+        isLargeText: Bool? = nil,
+        isUIComponent: Bool? = nil
     ) {
         self.role = role
         self.name = name
@@ -45,6 +67,21 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         self.enabled = enabled
         self.children = children
         self.text = text
+        self.fullText = fullText
+        self.rowGroup = rowGroup
+        self.container = container
+        self.scrollWidth = scrollWidth
+        self.clientWidth = clientWidth
+        self.scrollHeight = scrollHeight
+        self.clientHeight = clientHeight
+        self.truncated = truncated
+        self.visible = visible
+        self.fontSizePt = fontSizePt
+        self.lineHeightPt = lineHeightPt
+        self.fgColor = fgColor
+        self.bgColor = bgColor
+        self.isLargeText = isLargeText
+        self.isUIComponent = isUIComponent
     }
 }
 
@@ -76,6 +113,21 @@ public enum AXNormalizer {
             )
             inspect.parentRef = parent
             inspect.text = node.text
+            inspect.fullText = node.fullText
+            inspect.rowGroup = node.rowGroup
+            inspect.container = node.container
+            inspect.scrollWidth = node.scrollWidth
+            inspect.clientWidth = node.clientWidth
+            inspect.scrollHeight = node.scrollHeight
+            inspect.clientHeight = node.clientHeight
+            inspect.truncated = node.truncated
+            inspect.visible = node.visible
+            inspect.fontSizePt = node.fontSizePt
+            inspect.lineHeightPt = node.lineHeightPt
+            inspect.fgColor = node.fgColor
+            inspect.bgColor = node.bgColor
+            inspect.isLargeText = node.isLargeText
+            inspect.isUIComponent = node.isUIComponent
             nodes.append(inspect)
             for child in node.children {
                 try visit(child, parent: ref, level: level + 1)

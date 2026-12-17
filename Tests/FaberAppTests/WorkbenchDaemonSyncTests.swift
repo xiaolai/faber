@@ -2,26 +2,50 @@
 import AppKit
 import Darwin
 import FaberConformance
+@testable import FaberDaemonCore
 import FaberProtocol
+import FaberRuntime
 import Foundation
+import Synchronization
 import Testing
 @testable import FaberApp
 
-/// Minimal real AF_UNIX server speaking the locked `faberd` JSON-RPC 2.0 (4B-BE) + `FBM1` (48B-LE) wire protocol.
+/// Minimal real AF_UNIX server speaking the locked `faberd` JSON-RPC 2.0 (4B-BE) + token-bound `FBM1` (48B-LE) wire protocol.
 private final class TestDaemonUnixServer: @unchecked Sendable {
+    enum ActBehavior: Sendable {
+        case success
+        case dropSocketAfterDispatch
+        case staleRef
+        case outcomeUnknown
+    }
+
+    enum TargetSetBehavior: Sendable {
+        case normal(unverifiedSettings: [String])
+        case dropSocketAfterDispatch
+    }
+
     let directoryURL: URL
     let controlSocketURL: URL
     let mediaSocketURL: URL
 
     private let controlFD: Int32
     private let mediaFD: Int32
-    private var acceptedMediaFD: Int32 = -1
     private let lock = NSLock()
     private var isStopped = false
     private var receivedMethods: [String] = []
+    private var receivedInspectEpochs: [UInt64] = []
+    private var receivedActCount = 0
+    private var receivedTargetSetCount = 0
+    private var pendingMediaTokens: [String: String] = [:]
+    private var sessionMediaFDs: [String: Int32] = [:]
+    private var webEpoch: UInt64 = 1
     private let samplePNG: Data
     private let inspectPayload: InspectObservation
     private let auditPayload: FaberProtocol.AuditReceipt
+
+    var actBehavior: ActBehavior = .success
+    var targetSetBehavior: TargetSetBehavior = .normal(unverifiedSettings: [])
+    var enforceInspectEpochMatch: Bool = false
 
     init(samplePNG: Data, inspectPayload: InspectObservation, auditPayload: FaberProtocol.AuditReceipt) throws {
         self.samplePNG = samplePNG
@@ -53,18 +77,37 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
             return
         }
         isStopped = true
-        let mediaClient = acceptedMediaFD
-        acceptedMediaFD = -1
+        let mediaClients = Array(sessionMediaFDs.values)
+        sessionMediaFDs.removeAll()
+        pendingMediaTokens.removeAll()
         lock.unlock()
 
         Darwin.close(controlFD)
         Darwin.close(mediaFD)
-        if mediaClient >= 0 { Darwin.close(mediaClient) }
+        for fd in mediaClients {
+            Darwin.close(fd)
+        }
         try? FileManager.default.removeItem(at: directoryURL)
     }
 
     var methodsCalled: [String] {
         lock.withLock { receivedMethods }
+    }
+
+    var inspectEpochsCalled: [UInt64] {
+        lock.withLock { receivedInspectEpochs }
+    }
+
+    var actCount: Int {
+        lock.withLock { receivedActCount }
+    }
+
+    var targetSetCount: Int {
+        lock.withLock { receivedTargetSetCount }
+    }
+
+    var currentWebEpoch: UInt64 {
+        lock.withLock { webEpoch }
     }
 
     func pushMediaFrame(
@@ -75,9 +118,9 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
         width: UInt16 = 2,
         height: UInt16 = 2
     ) throws {
-        let fd = lock.withLock { acceptedMediaFD }
+        let fd = lock.withLock { sessionMediaFDs[sessionId] ?? -1 }
         guard fd >= 0 else {
-            throw NSError(domain: "TestDaemonUnixServer", code: 1, userInfo: [NSLocalizedDescriptionKey: "No media client connected"])
+            throw NSError(domain: "TestDaemonUnixServer", code: 1, userInfo: [NSLocalizedDescriptionKey: "No media client connected for \(sessionId)"])
         }
         let header = try MediaFrameHeader(
             codec: .png,
@@ -122,8 +165,39 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
                     }
                 }
                 if client < 0 { break }
-                self.lock.withLock { self.acceptedMediaFD = client }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    self.handleMediaClient(client)
+                }
             }
+        }
+    }
+
+    private func handleMediaClient(_ fd: Int32) {
+        var tokenBytes = [UInt8](repeating: 0, count: 36)
+        var readTotal = 0
+        while readTotal < 36 {
+            let n = tokenBytes.withUnsafeMutableBytes { buf in
+                Darwin.read(fd, buf.baseAddress!.advanced(by: readTotal), 36 - readTotal)
+            }
+            if n <= 0 {
+                Darwin.close(fd)
+                return
+            }
+            readTotal += n
+        }
+        let token = String(decoding: tokenBytes, as: UTF8.self)
+        let session = lock.withLock { pendingMediaTokens.removeValue(forKey: token) }
+        guard let session else {
+            Darwin.close(fd)
+            return
+        }
+        let previousFD = lock.withLock { () -> Int32? in
+            let prev = sessionMediaFDs[session]
+            sessionMediaFDs[session] = fd
+            return prev
+        }
+        if let previousFD, previousFD >= 0 {
+            Darwin.close(previousFD)
         }
     }
 
@@ -136,17 +210,21 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
             if n <= 0 { break }
             buffer.append(contentsOf: chunk[0..<n])
             while let msg = try? JSONRPCCodec.decodeNext(from: &buffer) {
-                guard case .request(let id, let method, _) = msg, let reqID = id else { continue }
+                guard case .request(let id, let method, let params) = msg, let reqID = id else { continue }
                 lock.withLock { receivedMethods.append(method) }
-                let response = buildResponse(id: reqID, method: method)
-                if let encoded = try? JSONRPCCodec.encode(response) {
-                    try? Self.writeAll(fd: fd, data: encoded)
+                if let response = buildResponse(id: reqID, method: method, params: params) {
+                    if let encoded = try? JSONRPCCodec.encode(response) {
+                        try? Self.writeAll(fd: fd, data: encoded)
+                    }
+                } else {
+                    // Simulate ambiguous post-dispatch transport drop by closing socket before replying.
+                    return
                 }
             }
         }
     }
 
-    private func buildResponse(id: JSONValue, method: String) -> JSONRPCMessage {
+    private func buildResponse(id: JSONValue, method: String, params: JSONValue?) -> JSONRPCMessage? {
         switch method {
         case "daemon.health":
             return .result(id: id, value: .object([
@@ -158,6 +236,7 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
                 "sessionsCount": .integer(2),
             ]))
         case "session.list":
+            let epoch = lock.withLock { webEpoch }
             return .result(id: id, value: .object([
                 "sessions": .array([
                     .object([
@@ -167,7 +246,7 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
                         "posture": .string("desktop"),
                         "status": .string("live"),
                         "captureKind": .string("continuousVideo"),
-                        "epoch": .integer(1),
+                        "epoch": .unsigned(epoch),
                     ]),
                     .object([
                         "session": .string("s-harm-1"),
@@ -181,22 +260,100 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
                 ]),
             ]))
         case "media.subscribe":
+            let session: String
+            if case .object(let fields) = params, case .string(let s) = fields["session"] {
+                session = s
+            } else {
+                session = "s-web-1"
+            }
+            let token = UUID().uuidString
+            lock.withLock { pendingMediaTokens[token] = session }
             return .result(id: id, value: .object([
-                "streamToken": .string("tok-1"),
+                "streamToken": .string(token),
                 "generation": .integer(1),
             ]))
         case "target.set":
-            return .result(id: id, value: .object([
-                "resultsBySession": .object([
-                    "s-web-1": .object([
-                        "status": .string("settled"),
-                        "frameSha256": .string("deadbeef"),
+            let (behavior, nextEpoch) = lock.withLock { () -> (TargetSetBehavior, UInt64) in
+                receivedTargetSetCount += 1
+                webEpoch += 1
+                return (targetSetBehavior, webEpoch)
+            }
+            switch behavior {
+            case .dropSocketAfterDispatch:
+                return nil
+            case .normal(let unverified):
+                var sessionResult: [String: JSONValue] = [
+                    "status": .string(unverified.isEmpty ? "settled" : "sampled"),
+                    "frameSha256": .string("deadbeef"),
+                    "epoch": .unsigned(nextEpoch),
+                ]
+                if !unverified.isEmpty {
+                    sessionResult["unverifiedSettings"] = .array(unverified.map(JSONValue.string))
+                }
+                return .result(id: id, value: .object([
+                    "resultsBySession": .object([
+                        "s-web-1": .object(sessionResult),
                     ]),
-                ]),
-            ]))
+                ]))
+            }
         case "inspect":
-            let encoded = (try? JSONValue(encoding: inspectPayload)) ?? .object([:])
+            var reqEpoch: UInt64 = 1
+            if case .object(let fields) = params, let e = fields["epoch"] {
+                if case .integer(let v) = e { reqEpoch = UInt64(max(0, v)) }
+                else if case .unsigned(let v) = e { reqEpoch = v }
+            }
+            let (expectedEpoch, enforce) = lock.withLock { () -> (UInt64, Bool) in
+                receivedInspectEpochs.append(reqEpoch)
+                return (webEpoch, enforceInspectEpochMatch)
+            }
+            if enforce && reqEpoch != expectedEpoch {
+                let failure = AgentFailure(code: .staleRef, message: "Epoch changed (\(reqEpoch) != \(expectedEpoch)).")
+                return .error(id: id, error: .init(code: -32000, message: failure.message, data: try? JSONValue(encoding: failure)))
+            }
+            let adjustedObs = (try? InspectObservation(
+                session: inspectPayload.session,
+                epoch: expectedEpoch,
+                snapshot: inspectPayload.snapshot,
+                revision: inspectPayload.revision,
+                platform: inspectPayload.platform,
+                routeObserved: inspectPayload.routeObserved,
+                frame: inspectPayload.frame,
+                nodes: inspectPayload.nodes,
+                consistency: inspectPayload.consistency,
+                settle: inspectPayload.settle,
+                viewport: inspectPayload.viewport
+            )) ?? inspectPayload
+            let encoded = (try? JSONValue(encoding: adjustedObs)) ?? .object([:])
             return .result(id: id, value: encoded)
+        case "act":
+            let behavior = lock.withLock { () -> ActBehavior in
+                receivedActCount += 1
+                return actBehavior
+            }
+            switch behavior {
+            case .dropSocketAfterDispatch:
+                return nil
+            case .staleRef:
+                let failure = AgentFailure(code: .staleRef, message: "Element moved after inspect.", actionId: "act-stale")
+                return .error(id: id, error: .init(code: -32000, message: failure.message, data: try? JSONValue(encoding: failure)))
+            case .outcomeUnknown:
+                let failure = AgentFailure(code: .outcomeUnknown, message: "CDP reply dropped after dispatch.", actionId: "act-unknown")
+                return .error(id: id, error: .init(code: -32000, message: failure.message, data: try? JSONValue(encoding: failure)))
+            case .success:
+                let epoch = lock.withLock { webEpoch }
+                let receipt = try? ActReceipt(
+                    session: "s-web-1",
+                    epoch: epoch,
+                    snapshot: inspectPayload.snapshot,
+                    actionId: "act-ok",
+                    dispatch: .sent,
+                    effect: .verified,
+                    settle: .stable,
+                    observation: inspectPayload
+                )
+                let encoded = (try? receipt.map { try JSONValue(encoding: $0) }) ?? .object([:])
+                return .result(id: id, value: encoded)
+            }
         case "audit.run":
             let encoded = (try? JSONValue(encoding: auditPayload)) ?? .object([:])
             return .result(id: id, value: encoded)
@@ -248,7 +405,7 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
     }
 }
 
-@Suite("Faber Workbench Daemon Sync, Binary FBM1 Stream, Contrast & Smart Pin Tests (#2072)")
+@Suite("Faber Workbench Daemon Sync, Binary FBM1 Stream, Contrast & Smart Pin Tests (#2072 & #2075)")
 struct WorkbenchDaemonSyncTests {
     private static func make1x1RedPNGData() throws -> Data {
         let rep = NSBitmapImageRep(
@@ -271,7 +428,7 @@ struct WorkbenchDaemonSyncTests {
         return rep.representation(using: .png, properties: [:])!
     }
 
-    private static func makeInspectObservation() throws -> InspectObservation {
+    private static func makeInspectObservation(session: String = "s-web-1", epoch: UInt64 = 1, imagePath: String = "/tmp/clean.png") throws -> InspectObservation {
         let containerBounds = try AgentRect(x: 0, y: 0, width: 1440, height: 900)
         let cardBounds = try AgentRect(x: 100, y: 120, width: 400, height: 220)
         let rowBounds = try AgentRect(x: 120, y: 160, width: 320, height: 44)
@@ -291,12 +448,12 @@ struct WorkbenchDaemonSyncTests {
         )
         btnNode.parentRef = "@e2"
 
-        let image = try InspectImage(image: "/tmp/clean.png", px: [1440, 900])
+        let image = try InspectImage(image: imagePath, px: [1440, 900])
         let frame = try InspectFrame(clean: image, som: nil, unit: .csspx, toPx: [1, 0, 0, 1, 0, 0], captureKind: .continuousVideo)
 
         return try InspectObservation(
-            session: "s-web-1",
-            epoch: 1,
+            session: session,
+            epoch: epoch,
             snapshot: "p1",
             revision: 1,
             platform: .web,
@@ -307,6 +464,19 @@ struct WorkbenchDaemonSyncTests {
             settle: .stable,
             viewport: containerBounds
         )
+    }
+
+    @Test("Default socket resolves DaemonPaths.standard for on-demand faberd startup while custom socket overrides stay isolated")
+    func defaultSocketUsesStandardPathsAndCustomOverridesStayIsolated() {
+        let defaultResolved = FaberDaemonClient.resolvePaths()
+        #expect(defaultResolved == DaemonPaths.standard)
+
+        let customControl = URL(fileURLWithPath: "/tmp/custom-faber/c.sock")
+        let customMedia = URL(fileURLWithPath: "/tmp/custom-faber/m.sock")
+        let customResolved = FaberDaemonClient.resolvePaths(controlSocketURL: customControl, mediaSocketURL: customMedia)
+        #expect(customResolved != DaemonPaths.standard)
+        #expect(customResolved.controlURL == customControl.standardizedFileURL)
+        #expect(customResolved.mediaURL == customMedia.standardizedFileURL)
     }
 
     @Test("WorkbenchViewModel syncs live daemon state & binary FBM1 frames over Unix sockets, shows Sampled badge, and holds frame during Applying")
@@ -362,10 +532,13 @@ struct WorkbenchDaemonSyncTests {
         #expect(server.methodsCalled.contains("session.list"))
         #expect(server.methodsCalled.contains("media.subscribe"))
 
-        // Wait briefly for media socket accept before pushing binary FBM1 frames
-        try await Task.sleep(nanoseconds: 100_000_000)
-
-        try server.pushMediaFrame(sessionId: "s-web-1", captureKind: .continuousVideo, generation: 1, seq: 1, width: 1440, height: 900)
+        // Wait briefly for token-bound media sockets to attach before pushing binary FBM1 frames
+        for _ in 0..<20 {
+            if (try? server.pushMediaFrame(sessionId: "s-web-1", captureKind: .continuousVideo, generation: 1, seq: 1, width: 1440, height: 900)) != nil {
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
         try server.pushMediaFrame(sessionId: "s-harm-1", captureKind: .sampledPreview, generation: 1, seq: 1, width: 390, height: 844)
 
         // Wait for async media stream processing on MainActor
@@ -405,6 +578,204 @@ struct WorkbenchDaemonSyncTests {
         #expect(server.methodsCalled.contains("target.set"))
         #expect(vm.targetState(id: "webDesktop")?.isApplying == false)
         #expect(vm.targetState(id: "webDesktop")?.lastGoodFrame != nil)
+        #expect(vm.targetState(id: "webDesktop")?.epoch == 2)
+    }
+
+    @Test("target.set consumes resultsBySession epoch and unverifiedSettings before inspecting matching session (#2075)")
+    @MainActor
+    func targetSetConsumesEpochAndUnverifiedSettingsBeforeInspect() async throws {
+        let png = try Self.make1x1RedPNGData()
+        let inspectObs = try Self.makeInspectObservation()
+        let audit = try FaberProtocol.AuditReceipt(platform: .web, findings: [])
+        let server = try TestDaemonUnixServer(samplePNG: png, inspectPayload: inspectObs, auditPayload: audit)
+        defer { server.stop() }
+        server.enforceInspectEpochMatch = true
+        server.targetSetBehavior = .normal(unverifiedSettings: ["contrast", "textScale", "locale"])
+
+        let yaml = """
+        version: 1
+        project:
+          id: demo
+          name: Demo
+        targets:
+          webDesktop:
+            platform: web
+            app: "http://127.0.0.1:4173"
+            posture: desktop
+            viewport: [1440, 900]
+        routes:
+          inbox:
+            title: "Inbox"
+            webDesktop: { open: "/inbox" }
+        """
+        let client = FaberDaemonClient(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: client)
+
+        await vm.connectAndSyncWithDaemon()
+        #expect(server.inspectEpochsCalled == [1])
+        #expect(vm.targetState(id: "webDesktop")?.epoch == 1)
+
+        await vm.applyScenarioToScope()
+
+        let web = try #require(vm.targetState(id: "webDesktop"))
+        #expect(web.epoch == 2)
+        #expect(web.unverifiedSettings == ["contrast", "textScale", "locale"])
+        #expect(web.statusWord == .sampled)
+        #expect(web.lastError == nil)
+        #expect(server.inspectEpochsCalled == [1, 2])
+    }
+
+    @Test("Ambiguous post-dispatch failure refreshes session.list without replay and preserves STALE_REF and OUTCOME_UNKNOWN (#2075)")
+    @MainActor
+    func ambiguousPostDispatchFailureRefreshesSessionsWithoutReplay() async throws {
+        let png = try Self.make1x1RedPNGData()
+        let inspectObs = try Self.makeInspectObservation()
+        let audit = try FaberProtocol.AuditReceipt(platform: .web, findings: [])
+        let server = try TestDaemonUnixServer(samplePNG: png, inspectPayload: inspectObs, auditPayload: audit)
+        defer { server.stop() }
+
+        let yaml = """
+        version: 1
+        project:
+          id: demo
+          name: Demo
+        targets:
+          webDesktop:
+            platform: web
+            app: "http://127.0.0.1:4173"
+            posture: desktop
+            viewport: [1440, 900]
+        routes:
+          inbox:
+            title: "Inbox"
+            webDesktop: { open: "/inbox" }
+        """
+        let client = FaberDaemonClient(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: client)
+
+        await vm.connectAndSyncWithDaemon()
+        let baselineListCount = server.methodsCalled.filter { $0 == "session.list" }.count
+
+        // 1. Ambiguous socket drop after act dispatch -> strict OUTCOME_UNKNOWN, session.list refreshed, ZERO act replay
+        server.actBehavior = .dropSocketAfterDispatch
+        await vm.forwardInteractiveTap(targetId: "webDesktop", normalizedX: 0.25, normalizedY: 0.25)
+        #expect(server.actCount == 1)
+        #expect(server.methodsCalled.filter { $0 == "session.list" }.count == baselineListCount + 1)
+        #expect(vm.targetState(id: "webDesktop")?.lastError?.contains("OUTCOME_UNKNOWN") == true)
+        #expect(vm.targetState(id: "webDesktop")?.statusWord == .issues)
+
+        // 2. Stale ref returned by daemon -> strict STALE_REF, session.list refreshed, ZERO act replay
+        server.actBehavior = .staleRef
+        await vm.forwardInteractiveTap(targetId: "webDesktop", normalizedX: 0.25, normalizedY: 0.25)
+        #expect(server.actCount == 2)
+        #expect(server.methodsCalled.filter { $0 == "session.list" }.count == baselineListCount + 2)
+        #expect(vm.targetState(id: "webDesktop")?.lastError?.contains("STALE_REF") == true)
+
+        // 3. Ambiguous socket drop after target.set dispatch -> session.list picks up bumped epoch without replaying target.set
+        server.targetSetBehavior = .dropSocketAfterDispatch
+        await vm.applyScenarioToScope()
+        #expect(server.targetSetCount == 1)
+        #expect(server.methodsCalled.filter { $0 == "session.list" }.count == baselineListCount + 3)
+        #expect(vm.targetState(id: "webDesktop")?.epoch == 2)
+        #expect(vm.targetState(id: "webDesktop")?.statusWord == .issues)
+        #expect(vm.targetState(id: "webDesktop")?.lastError != nil)
+    }
+
+    @Test("Real FaberDaemonService end-to-end integration over Unix sockets with resultsBySession, FBM1 stream, and audit (#2075)")
+    @MainActor
+    func realFaberDaemonServiceIntegration() async throws {
+        let shortID = String(UUID().uuidString.prefix(8)).lowercased()
+        let root = URL(fileURLWithPath: "/tmp/faber-int-\(shortID)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let png = try Self.make1x1RedPNGData()
+        let imgPath = root.appendingPathComponent("live-frame.png")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try png.write(to: imgPath)
+
+        final class IntegrationRuntime: SessionRuntime, @unchecked Sendable {
+            let png: Data
+            let imgPath: URL
+            let inspectCount = Mutex(0)
+            init(png: Data, imgPath: URL) { self.png = png; self.imgPath = imgPath }
+            func start(_ request: SessionStart) throws -> LiveSession {
+                LiveSession(sessionId: "s-real-web", platform: .web, device: "chromium", posture: .desktop,
+                            host: "local", status: "running", startedAt: "now")
+            }
+            func stop(_ session: SQLiteLedger.Session) throws -> StopOutcome { .detached }
+            func prepareTarget(_ values: [String: JSONValue], session: SQLiteLedger.Session) throws -> TargetUpdate {
+                TargetUpdate(unverifiedSettings: ["contrast", "textScale", "locale"]) {}
+            }
+            func inspect(_ request: InspectRequest, session: SQLiteLedger.Session) throws -> InspectObservation {
+                let n = inspectCount.withLock { $0 += 1; return $0 }
+                try png.write(to: imgPath)
+                let frame = try InspectFrame(clean: .init(image: imgPath.path, px: [4, 4]), unit: .csspx,
+                                             toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill)
+                let btn = InspectNode(ref: "@e1", role: "button", name: "", nativeId: "bad-btn",
+                                      bounds: try AgentRect(x: 0, y: 0, width: 18, height: 18),
+                                      hit: try AgentRect(x: 0, y: 0, width: 18, height: 18),
+                                      interactive: true, enabled: true)
+                return try InspectObservation(
+                    session: session.session, epoch: request.epoch, snapshot: "p\(n)", revision: UInt64(n),
+                    platform: .web, routeObserved: "inbox", frame: frame, nodes: [btn],
+                    consistency: .instrumented, settle: .stable,
+                    viewport: try AgentRect(x: 0, y: 0, width: 1440, height: 900)
+                )
+            }
+            func act(_ request: ActRequest, session: SQLiteLedger.Session, previous: InspectObservation) throws -> ActReceipt {
+                throw AgentFailure(code: .outcomeUnknown, message: "simulated disconnect", actionId: request.actionId)
+            }
+        }
+
+        let paths = DaemonPaths(rootURL: root)
+        let service = try FaberDaemonService(paths: paths, runtime: IntegrationRuntime(png: png, imgPath: imgPath))
+        try service.start()
+        defer { service.stop() }
+
+        let coreClient = FaberDaemonCore.FaberDaemonClient(paths: paths, timeout: 5)
+        _ = try coreClient.call("session.start", params: .object([
+            "targetId": .string("webDesktop"), "platform": .string("web"), "posture": .string("desktop")
+        ]))
+
+        let yaml = """
+        version: 1
+        project:
+          id: realdemo
+          name: Real Demo
+        targets:
+          webDesktop:
+            platform: web
+            app: "http://127.0.0.1:4173"
+            posture: desktop
+            viewport: [1440, 900]
+        routes:
+          inbox:
+            title: "Inbox"
+            webDesktop: { open: "/inbox" }
+        """
+        let appClient = FaberDaemonClient(controlSocketURL: paths.controlURL, mediaSocketURL: paths.mediaURL)
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: appClient)
+
+        await vm.connectAndSyncWithDaemon()
+        for _ in 0..<40 {
+            if vm.targetState(id: "webDesktop")?.lastGoodFrame != nil { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        let initial = try #require(vm.targetState(id: "webDesktop"))
+        #expect(initial.epoch == 1)
+        #expect(initial.lastGoodFrame != nil)
+        #expect(initial.auditReceipt?.findings.contains(where: { $0.ruleId == "web.target.hit-area" }) == true)
+
+        await vm.applyScenarioToScope()
+        let afterSet = try #require(vm.targetState(id: "webDesktop"))
+        #expect(afterSet.epoch == 2)
+        #expect(afterSet.unverifiedSettings == ["contrast", "textScale", "locale"])
+        #expect(afterSet.latestObservation?.epoch == 2)
+        #expect(afterSet.auditReceipt?.findings.contains(where: { $0.ruleId == "web.target.hit-area" }) == true)
+
+        await vm.forwardInteractiveTap(targetId: "webDesktop", normalizedX: 0.1, normalizedY: 0.1)
+        #expect(vm.targetState(id: "webDesktop")?.lastError?.contains("OUTCOME_UNKNOWN") == true)
     }
 
     @Test("Inspector renders nil contrast as Unmeasured (never 21:1) and high-variance skip cleanly")

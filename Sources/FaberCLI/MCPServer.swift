@@ -306,8 +306,8 @@ enum MCPServer {
     }
 
     private static func callTool(name: String, arguments: [String: Any]) -> [String: Any] {
-        if ControlRouter.mode() == "daemon" {
-            return forwardTool(name: name, arguments: arguments)
+        if ControlRouter.mode() == "daemon", name == "faber_status" || name == "faber_doctor" {
+            return forwardHealthTool()
         }
         var cliArgs: [String] = []
         switch name {
@@ -317,10 +317,13 @@ enum MCPServer {
         case "faber_target":
             guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing target op.") }
             cliArgs = ["target", op, "--json"]
-            append(&cliArgs, "--id", arguments["id"])
+            append(&cliArgs, "--id", arguments["id"] ?? arguments["target"])
             append(&cliArgs, "--url", arguments["url"])
             append(&cliArgs, "--platform", arguments["platform"])
             append(&cliArgs, "--theme", arguments["theme"])
+            append(&cliArgs, "--route", arguments["route"] ?? arguments["routeId"])
+            append(&cliArgs, "--posture", arguments["posture"])
+            append(&cliArgs, "--manifest", arguments["manifest"])
             if let width = intArg(arguments["width"]) { cliArgs.append(contentsOf: ["--width", String(width)]) }
             if let height = intArg(arguments["height"]) { cliArgs.append(contentsOf: ["--height", String(height)]) }
         case "faber_app":
@@ -403,13 +406,19 @@ enum MCPServer {
             }
         case "faber_audit":
             cliArgs = ["audit", "--json"]
-            if (arguments["static"] as? Bool) != false { cliArgs.append("--static") }
+            if (arguments["static"] as? Bool) == true { cliArgs.append("--static") }
             if (arguments["live"] as? Bool) == true { cliArgs.append("--live") }
+            if (arguments["static"] as? Bool) == nil && (arguments["live"] as? Bool) == nil && (arguments["rubric"] as? Bool) != true {
+                cliArgs.append("--static")
+            }
             if (arguments["rubric"] as? Bool) == true { cliArgs.append("--rubric") }
             if (arguments["strict"] as? Bool) == true { cliArgs.append("--strict") }
             if (arguments["changedOnly"] as? Bool) == true { cliArgs.append("--changed-only") }
             append(&cliArgs, "--platform", arguments["platform"] ?? "web")
+            append(&cliArgs, "--path", arguments["path"] ?? arguments["targetPath"])
+            append(&cliArgs, "--manifest", arguments["manifest"])
             append(&cliArgs, "--target", arguments["target"])
+            append(&cliArgs, "--geometry-json", arguments["geometryJson"] ?? arguments["inspectJson"])
             append(&cliArgs, "--baseline", arguments["baseline"])
         case "faber_hig":
             guard let op = arguments["op"] as? String, !op.isEmpty else { return mcpToolError("Missing hig op.") }
@@ -442,29 +451,13 @@ enum MCPServer {
         return toolResult(CLIRunner.run(arguments: cliArgs))
     }
 
-    private static func forwardTool(name: String, arguments: [String: Any]) -> [String: Any] {
-        let method: String
-        switch name {
-        case "faber_status", "faber_doctor": method = "daemon.health"
-        case "faber_target": method = "session.list"
-        case "faber_app": method = "app.run"
-        case "faber_inspect": method = "inspect"
-        case "faber_act": method = "act"
-        case "faber_matrix": method = "matrix.run"
-        case "faber_diff": method = "diff.run"
-        case "faber_baseline": method = "baseline.op"
-        case "faber_audit": method = "audit.run"
-        case "faber_hig": method = "hig.query"
-        case "faber_pins": method = "pins.op"
-        default: return mcpToolError("Unknown tool '\(name)'.")
-        }
+    private static func forwardHealthTool() -> [String: Any] {
         do {
-            let data = try ControlRouter.roundTrip(method: method, params: ["tool": name, "arguments": arguments])
+            let (data, exit) = try ControlRouter.callResult(method: "daemon.health", params: [:])
             let text = String(decoding: data, as: UTF8.self)
-            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             return [
                 "content": [["type": "text", "text": text]],
-                "isError": object?["error"] != nil,
+                "isError": exit != 0,
             ]
         } catch {
             return mcpToolError(error.localizedDescription)

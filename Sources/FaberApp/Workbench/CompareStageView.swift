@@ -21,12 +21,15 @@ struct CompareStageView: View {
             HStack(spacing: WorkbenchMetrics.spaceMD) {
                 ForEach(viewModel.orderedCompareTargets) { target in
                     compareColumnCard(target: target)
-                        .frame(minWidth: WorkbenchMetrics.compareColumnMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 0, idealWidth: WorkbenchMetrics.compareColumnMinWidth, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(WorkbenchMetrics.spaceLG)
+        .padding(.horizontal, WorkbenchMetrics.spaceLG)
+        .padding(.top, WorkbenchMetrics.spaceLG)
+        .padding(.bottom, WorkbenchMetrics.spaceLG + WorkbenchMetrics.stageHUDReservedHeight)
+        .transaction { $0.animation = nil }
     }
 
     private var compareHeaderBar: some View {
@@ -160,7 +163,10 @@ struct CompareStageView: View {
                 },
                 onPinTap: { nx, ny in
                     viewModel.focusTarget(target.id)
-                    _ = viewModel.beginSmartPin(targetId: target.id, normalizedX: nx, normalizedY: ny)
+                    Task { @MainActor in
+                        await Task.yield()
+                        _ = viewModel.beginSmartPin(targetId: target.id, normalizedX: nx, normalizedY: ny)
+                    }
                 },
                 onInteractiveTap: { nx, ny in
                     viewModel.focusTarget(target.id)
@@ -173,10 +179,6 @@ struct CompareStageView: View {
                     }
                 }
             )
-            .popover(isPresented: pinPopoverBinding, arrowEdge: .trailing) {
-                PinConfirmPopover(viewModel: viewModel)
-                    .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight)
-            }
         }
         .background(
             Color(nsColor: .textBackgroundColor),
@@ -190,6 +192,25 @@ struct CompareStageView: View {
                 )
         }
         .clipShape(RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+        .popover(
+            isPresented: pinPopoverBinding,
+            attachmentAnchor: .point(
+                UnitPoint(
+                    x: min(
+                        max(viewModel.pendingPinDraft?.nx ?? WorkbenchMetrics.pinPopoverAnchorDefaultX, WorkbenchMetrics.pinPopoverAnchorMinX),
+                        WorkbenchMetrics.pinPopoverAnchorMaxX
+                    ),
+                    y: min(
+                        max(viewModel.pendingPinDraft?.ny ?? WorkbenchMetrics.pinPopoverAnchorDefaultY, WorkbenchMetrics.pinPopoverAnchorMinY),
+                        WorkbenchMetrics.pinPopoverAnchorMaxY
+                    )
+                )
+            ),
+            arrowEdge: .bottom
+        ) {
+            PinConfirmPopover(viewModel: viewModel)
+                .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight)
+        }
     }
 
     private func loadFallbackImage(path: String?) -> NSImage? {

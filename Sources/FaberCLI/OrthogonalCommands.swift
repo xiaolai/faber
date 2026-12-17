@@ -45,6 +45,9 @@ struct MatrixCommand: Equatable, Sendable {
 
 struct HIGAuditCommand: Equatable, Sendable {
     var targetPath: String?
+    var targetId: String? = nil
+    var manifestPath: String? = nil
+    var geometryJSON: String? = nil
     var platform: String
     var staticAudit: Bool
     var liveAudit: Bool
@@ -57,9 +60,9 @@ struct HIGAuditCommand: Equatable, Sendable {
 
 enum TargetVerb: Equatable, Sendable {
     case list(json: Bool)
-    case up(id: String, url: String, width: Int, height: Int, platform: String, json: Bool)
+    case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil, json: Bool)
     case down(id: String, json: Bool)
-    case set(id: String, theme: String?, json: Bool)
+    case set(id: String, theme: String?, route: String? = nil, posture: String? = nil, json: Bool)
     case snapshot(id: String, json: Bool)
     case deferred(op: String, id: String, json: Bool)
 }
@@ -188,7 +191,7 @@ enum OrthogonalHelp {
 
 enum OrthogonalCommands {
     static func doctor(fix: Bool, json: Bool) throws -> CLIOutput {
-        if let forwarded = try forward(method: "daemon.health", params: ["fix": fix], json: json) { return forwarded }
+        if let forwarded = try forward(method: "daemon.health", params: [:]) { return forwarded }
         let transport = ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"]?.lowercased() ?? "memory"
         let guidelines: String
         let guidelinesOK: Bool
@@ -226,7 +229,7 @@ enum OrthogonalCommands {
     static func target(_ verb: TargetVerb) throws -> CLIOutput {
         switch verb {
         case .list(let json):
-            if let forwarded = try forward(method: "session.list", params: [:], json: json) { return forwarded }
+            if let forwarded = try forward(method: "session.list", params: [:]) { return forwarded }
             let plane = try SharedWebControl.plane()
             let slots = try SyncBridge.wait { await plane.list() }
             let launches = try SyncBridge.wait { await plane.launches() }
@@ -239,30 +242,59 @@ enum OrthogonalCommands {
                 }
             )
             return emit(receipt, exit: 0, json: json, plain: "\(receipt.targets.count) target(s), launches=\(launches)")
-        case .up(let id, let url, let width, let height, let platform, let json):
-            if let forwarded = try forward(method: "session.start", params: ["targetId": id, "url": url, "width": width, "height": height, "platform": platform], json: json) { return forwarded }
+        case .up(let id, let url, let width, let height, let platform, let manifestPath, let json):
+            if ControlRouter.mode() == "daemon" {
+                var params: [String: Any] = [
+                    "targetId": id,
+                    "platform": platform,
+                    "baseURL": url,
+                    "viewport": [width, height],
+                ]
+                if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
+                    params["manifestPath"] = resolvedManifest
+                }
+                if let forwarded = try forward(method: "session.start", params: params) { return forwarded }
+            }
             let plane = try SharedWebControl.plane()
             let parsed = try faberPlatform(platform)
             let slot = try SyncBridge.wait { try await plane.up(targetId: id, url: url, width: width, height: height, platform: parsed) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "up \(id) epoch \(slot.latestEpoch ?? 0)")
         case .down(let id, let json):
-            if let forwarded = try forward(method: "session.stop", params: ["targetId": id], json: json) { return forwarded }
+            if ControlRouter.mode() == "daemon" {
+                let resolved = try resolveDaemonSession(targetOrSession: id)
+                if let forwarded = try forward(method: "session.stop", params: ["session": resolved.session]) { return forwarded }
+            }
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.down(targetId: id) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "down \(id)")
-        case .set(let id, let theme, let json):
-            if let forwarded = try forward(method: "target.set", params: ["targetId": id, "theme": theme ?? ""], json: json) { return forwarded }
+        case .set(let id, let theme, let route, let posture, let json):
+            if ControlRouter.mode() == "daemon" {
+                let resolved = try resolveDaemonSession(targetOrSession: id)
+                var params: [String: Any] = ["session": resolved.session]
+                if let theme, !theme.isEmpty { params["theme"] = theme }
+                if let route, !route.isEmpty { params["routeId"] = route }
+                if let posture, !posture.isEmpty { params["posture"] = posture }
+                if let forwarded = try forward(method: "target.set", params: params) { return forwarded }
+            }
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.set(targetId: id, theme: theme) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "set \(id) theme=\(slot.theme)")
         case .snapshot(let id, let json):
-            if let forwarded = try forward(method: "inspect", params: ["targetId": id, "snapshot": true], json: json) { return forwarded }
+            if ControlRouter.mode() == "daemon" {
+                let resolved = try resolveDaemonSession(targetOrSession: id)
+                let params: [String: Any] = [
+                    "session": resolved.session,
+                    "epoch": resolved.epoch,
+                    "som": false,
+                    "timeoutMs": 10_000,
+                ]
+                if let forwarded = try forward(method: "inspect", params: params) { return forwarded }
+            }
             let plane = try SharedWebControl.plane()
             let observation = try SyncBridge.wait { try await plane.inspect(targetId: id, som: false, depth: nil, logs: nil, timeoutMs: 5_000) }
             let receipt = SnapshotReceipt(ok: true, target: id, snapshot: observation.snapshot, epoch: observation.epoch, image: observation.frame.clean.image, settle: observation.settle.rawValue, routeObserved: observation.routeObserved)
             return emit(receipt, exit: 0, json: json, plain: "\(observation.snapshot) \(observation.settle.rawValue)")
         case .deferred(let op, let id, let json):
-            if let forwarded = try forward(method: "target.\(op)", params: ["targetId": id], json: json) { return forwarded }
             let receipt = InfraReceipt(ok: false, error: "\(op) for \(id) is a Wave 2 VM operation and is not executed by the web driver", exitCode: 3)
             return emit(receipt, exit: 3, json: json, plain: receipt.error)
         }
@@ -272,7 +304,34 @@ enum OrthogonalCommands {
         guard case .run(let op, let target, let manifestPath, let route, let url, let json) = verb else {
             throw CLIError.usage("incomplete app command")
         }
-        if let forwarded = try forward(method: "app.run", params: ["op": op, "targetId": target ?? "", "manifest": manifestPath ?? "", "route": route ?? "", "url": url ?? ""], json: json) { return forwarded }
+        if ControlRouter.mode() == "daemon" {
+            switch op {
+            case "launch":
+                guard let target else { throw CLIError.usage("app launch requires --target") }
+                let resolved = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
+                let size = try viewport(manifestPath: manifestPath, target: target) ?? (1440, 900)
+                var params: [String: Any] = [
+                    "targetId": target,
+                    "platform": "web",
+                    "baseURL": resolved,
+                    "viewport": [size.0, size.1],
+                ]
+                if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
+                    params["manifestPath"] = resolvedManifest
+                }
+                if let forwarded = try forward(method: "session.start", params: params) { return forwarded }
+            case "route":
+                guard let target, let route else { throw CLIError.usage("app route requires --target and --route") }
+                let resolved = try resolveDaemonSession(targetOrSession: target)
+                if let forwarded = try forward(method: "target.set", params: ["session": resolved.session, "routeId": route]) { return forwarded }
+            case "kill":
+                guard let target else { throw CLIError.usage("app kill requires --target") }
+                let resolved = try resolveDaemonSession(targetOrSession: target)
+                if let forwarded = try forward(method: "session.stop", params: ["session": resolved.session]) { return forwarded }
+            default:
+                break
+            }
+        }
         switch op {
         case "launch":
             guard let target else { throw CLIError.usage("app launch requires --target") }
@@ -304,8 +363,23 @@ enum OrthogonalCommands {
     }
 
     static func inspect(_ command: InspectCommand) throws -> CLIOutput {
-        let depth = command.depth.map { Int($0) } ?? 0
-        if let forwarded = try forward(method: "inspect", params: ["targetId": command.target, "som": command.som, "depth": depth], json: command.json) { return forwarded }
+        if ControlRouter.mode() == "daemon" {
+            let resolved = try resolveDaemonSession(targetOrSession: command.target)
+            var params: [String: Any] = [
+                "session": resolved.session,
+                "epoch": resolved.epoch,
+                "interactive": command.interactive,
+                "som": command.som,
+                "timeoutMs": 10_000,
+            ]
+            if let depth = command.depth { params["depth"] = Int(depth) }
+            if command.logs {
+                var cursor: [String: Any] = ["limit": command.limit]
+                if let after = command.after { cursor["after"] = after }
+                params["logs"] = cursor
+            }
+            if let forwarded = try forward(method: "inspect", params: params) { return forwarded }
+        }
         let cursor: InspectRequest.LogCursor? = command.logs ? InspectRequest.LogCursor(after: command.after, limit: command.limit) : nil
         let plane = try SharedWebControl.plane()
         let observation = try SyncBridge.wait {
@@ -315,9 +389,42 @@ enum OrthogonalCommands {
     }
 
     static func act(_ command: ActCommand) throws -> CLIOutput {
-        if let forwarded = try forward(method: "act", params: ["targetId": command.target, "op": command.op, "ref": command.ref ?? "", "actionId": command.actionId ?? ""], json: command.json) { return forwarded }
         let action = try makeAction(command)
         let actionId = command.actionId ?? UUID().uuidString
+        if ControlRouter.mode() == "daemon" {
+            let resolved = try resolveDaemonSession(targetOrSession: command.target)
+            let epoch = command.epoch ?? resolved.epoch
+            let snapshot: String
+            if let explicit = command.snapshot {
+                snapshot = explicit
+            } else {
+                let obsData = try ControlRouter.callResult(
+                    method: "inspect",
+                    params: ["session": resolved.session, "epoch": epoch, "timeoutMs": command.timeoutMs]
+                )
+                guard obsData.exitCode == 0,
+                      let decoded = try? JSONDecoder().decode(InspectObservation.self, from: obsData.data) else {
+                    let line = String(decoding: obsData.data, as: UTF8.self)
+                    return CLIOutput(stdout: line.hasSuffix("\n") ? line : line + "\n", stderr: "", exitCode: 1)
+                }
+                snapshot = decoded.snapshot
+            }
+            let actRequest = try ActRequest(
+                session: resolved.session,
+                epoch: epoch,
+                snapshot: snapshot,
+                actionId: actionId,
+                action: action,
+                expect: command.expectRoute.map { ActRequest.Expectation(route: $0) },
+                timeoutMs: command.timeoutMs,
+                thenInspect: command.thenInspect ? true : nil
+            )
+            let encoded = try JSONEncoder().encode(actRequest)
+            guard let params = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+                throw CLIError.runtime("Unable to encode ActRequest.")
+            }
+            if let forwarded = try forward(method: "act", params: params) { return forwarded }
+        }
         let plane = try SharedWebControl.plane()
         let request = try SyncBridge.wait {
             try await plane.prepareAct(
@@ -337,7 +444,15 @@ enum OrthogonalCommands {
     }
 
     static func matrix(_ command: MatrixCommand) throws -> CLIOutput {
-        if let forwarded = try forward(method: "matrix.run", params: ["manifest": command.manifest ?? "", "scenarios": command.scenarios.joined(separator: ","), "targets": command.targets.joined(separator: ",")], json: command.json) { return forwarded }
+        if ControlRouter.mode() == "daemon" {
+            guard let manifestPath = resolvedManifestPathIfPresent(explicit: command.manifest) else {
+                throw CLIError.usage("matrix in daemon mode requires --manifest or faber.yaml in the current directory")
+            }
+            var params: [String: Any] = ["manifestPath": manifestPath]
+            if !command.scenarios.isEmpty { params["scenarios"] = command.scenarios }
+            if !command.targets.isEmpty { params["targets"] = command.targets }
+            if let forwarded = try forward(method: "matrix.run", params: params, timeoutMs: 120_000) { return forwarded }
+        }
         let loaded = try manifest(at: command.manifest)
         let plane = try SharedWebControl.plane()
         let cells = try SyncBridge.wait { try await plane.runMatrix(manifest: loaded, onlyScenarios: command.scenarios, onlyTargets: command.targets) }
@@ -346,10 +461,72 @@ enum OrthogonalCommands {
     }
 
     static func higAudit(_ command: HIGAuditCommand) throws -> CLIOutput {
-        if let forwarded = try forward(method: "audit.run", params: ["platform": command.platform, "static": command.staticAudit, "live": command.liveAudit, "rubric": command.rubric], json: command.json) { return forwarded }
+        if ControlRouter.mode() == "daemon" {
+            var resolvedStaticDir = command.targetPath
+            if command.staticAudit && resolvedStaticDir == nil {
+                if let explicitManifest = resolvedManifestPathIfPresent(explicit: command.manifestPath) {
+                    resolvedStaticDir = URL(fileURLWithPath: explicitManifest).deletingLastPathComponent().path
+                } else {
+                    resolvedStaticDir = FileManager.default.currentDirectoryPath
+                }
+            }
+            var params: [String: Any] = [
+                "platform": command.platform,
+                "static": command.staticAudit,
+                "live": command.liveAudit,
+                "rubric": command.rubric,
+                "strict": command.strict,
+                "changedOnly": command.changedOnly,
+            ]
+            if let resolvedStaticDir { params["targetPath"] = resolvedStaticDir }
+            if let baseline = command.baseline { params["baseline"] = baseline }
+            if command.liveAudit {
+                let targetHint = command.targetId ?? command.platform
+                if let resolved = try? resolveDaemonSession(targetOrSession: targetHint) {
+                    params["session"] = resolved.session
+                } else {
+                    let all = try listDaemonSessions()
+                    if let matching = all.last(where: { $0.platform == command.platform }) ?? all.last {
+                        params["session"] = matching.session
+                    } else if let targetId = command.targetId {
+                        throw CLIError.infra("No active daemon session found for target '\(targetId)'.")
+                    }
+                }
+            }
+            if let forwarded = try forward(method: "audit.run", params: params, timeoutMs: 60_000) { return forwarded }
+        }
+
+        var localInspectURL = command.geometryJSON.map { URL(fileURLWithPath: $0) }
+        var localImageURL: URL?
+        var tempInspectURL: URL?
+        defer { if let tempInspectURL { try? FileManager.default.removeItem(at: tempInspectURL) } }
+
+        if command.liveAudit, localInspectURL == nil, let targetId = command.targetId {
+            let plane = try SharedWebControl.plane()
+            let obs = try SyncBridge.wait {
+                try await plane.inspect(targetId: targetId, som: false, depth: nil, logs: nil, timeoutMs: 5_000)
+            }
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-live-audit-\(UUID().uuidString).json")
+            try JSONEncoder().encode(obs).write(to: tmp)
+            tempInspectURL = tmp
+            localInspectURL = tmp
+            localImageURL = URL(fileURLWithPath: obs.frame.clean.image)
+        }
+
+        let resolvedTargetPath: URL? = if let path = command.targetPath {
+            URL(fileURLWithPath: path)
+        } else if command.staticAudit {
+            command.manifestPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
+                ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        } else {
+            nil
+        }
+
         let bridge = UnifiedAuditBridge()
         let receipt = try bridge.run(options: UnifiedAuditOptions(
-            targetPath: command.targetPath.map { URL(fileURLWithPath: $0) },
+            targetPath: resolvedTargetPath,
+            inspectJSONURL: localInspectURL,
+            imageURL: localImageURL,
             platform: specPlatform(command.platform),
             staticAudit: command.staticAudit,
             liveAudit: command.liveAudit,
@@ -366,25 +543,31 @@ enum OrthogonalCommands {
         let registry = GuidelinesRegistry()
         switch verb {
         case .list(let platform, let json):
-            if let forwarded = try forward(method: "hig.query", params: ["op": "list", "platform": platform ?? ""], json: json) { return forwarded }
+            var params: [String: Any] = ["op": "list"]
+            if let platform, !platform.isEmpty { params["platform"] = platform }
+            if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
             let rules = try registry.loadRules(platform: platform.map { specPlatform($0) })
             return emit(HIGListReceipt(ok: true, count: rules.count, rules: rules), exit: 0, json: json, plain: "\(rules.count) rule(s)")
         case .rule(let id, let platform, let json):
-            if let forwarded = try forward(method: "hig.query", params: ["op": "rule", "id": id, "platform": platform ?? ""], json: json) { return forwarded }
+            var params: [String: Any] = ["op": "rule", "id": id]
+            if let platform, !platform.isEmpty { params["platform"] = platform }
+            if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
             guard let rule = try registry.rule(idOrAlias: id, platform: platform.map { specPlatform($0) }) else {
                 let receipt = InfraReceipt(ok: false, error: "unknown rule \(id)", exitCode: 1)
                 return emit(receipt, exit: 1, json: json, plain: receipt.error)
             }
             return emit(rule, exit: 0, json: json, plain: "\(rule.id) \(rule.title)")
         case .crosswalk(let pattern, let json):
-            if let forwarded = try forward(method: "hig.query", params: ["op": "crosswalk", "pattern": pattern], json: json) { return forwarded }
+            if let forwarded = try forward(method: "hig.query", params: ["op": "crosswalk", "pattern": pattern]) { return forwarded }
             guard let row = try registry.crosswalk(patternID: pattern) else {
                 let receipt = InfraReceipt(ok: false, error: "unknown pattern \(pattern)", exitCode: 1)
                 return emit(receipt, exit: 1, json: json, plain: receipt.error)
             }
             return emit(row, exit: 0, json: json, plain: "\(row.id) \(row.title)")
         case .search(let query, let platform, let json):
-            if let forwarded = try forward(method: "hig.query", params: ["op": "search", "query": query, "platform": platform ?? ""], json: json) { return forwarded }
+            var params: [String: Any] = ["op": "search", "query": query]
+            if let platform, !platform.isEmpty { params["platform"] = platform }
+            if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
             let rules = try registry.searchRules(query: query, platform: platform.map { specPlatform($0) })
             return emit(HIGListReceipt(ok: true, count: rules.count, rules: rules), exit: 0, json: json, plain: "\(rules.count) match(es)")
         }
@@ -393,29 +576,63 @@ enum OrthogonalCommands {
     static func pins(_ verb: PinsVerb) throws -> CLIOutput {
         switch verb {
         case .list(let json):
-            if let forwarded = try forward(method: "pins.op", params: ["op": "list"], json: json) { return forwarded }
+            if let forwarded = try forward(method: "pins.op", params: ["op": "list"]) { return forwarded }
             let pins = try PinStore.load()
             return emit(PinsReceipt(ok: true, pins: pins), exit: 0, json: json, plain: "\(pins.count) pin(s)")
         case .add(let add, let json):
-            if let forwarded = try forward(method: "pins.op", params: ["op": "add", "project": add.project, "target": add.target, "screen": add.screen], json: json) { return forwarded }
+            if ControlRouter.mode() == "daemon" {
+                let targetOrSession = !add.session.isEmpty && add.session != "local" ? add.session : add.target
+                let resolved = try resolveDaemonSession(targetOrSession: targetOrSession)
+                let obsData = try ControlRouter.callResult(
+                    method: "inspect",
+                    params: ["session": resolved.session, "epoch": resolved.epoch, "timeoutMs": 5_000]
+                )
+                guard obsData.exitCode == 0,
+                      let obs = try? JSONDecoder().decode(InspectObservation.self, from: obsData.data) else {
+                    let line = String(decoding: obsData.data, as: UTF8.self)
+                    return CLIOutput(stdout: line.hasSuffix("\n") ? line : line + "\n", stderr: "", exitCode: 1)
+                }
+                var params: [String: Any] = [
+                    "op": "add",
+                    "session": resolved.session,
+                    "snapshot": obs.snapshot,
+                    "epoch": obs.epoch,
+                    "targetId": add.target,
+                    "platform": add.platform,
+                    "nx": add.nx,
+                    "ny": add.ny,
+                    "projectId": add.project,
+                    "screenId": add.screen,
+                    "deviceClass": add.device == "phone" ? "phone" : "desktop",
+                    "scenario": [
+                        "name": "Typical",
+                        "appearance": "light",
+                        "type": "default",
+                        "locale": "en-US",
+                        "viewport": add.viewport,
+                    ],
+                ]
+                if let note = add.note { params["note"] = note }
+                if let forwarded = try forward(method: "pins.op", params: params) { return forwarded }
+            }
             let pin = try makePin(add)
             var pins = try PinStore.load()
             pins.append(pin)
             try PinStore.save(pins)
             return emit(pin, exit: 0, json: json, plain: pin.pinId)
         case .verify(let id, let state, let json):
-            if let forwarded = try forward(method: "pins.op", params: ["op": "verify", "id": id, "state": state], json: json) { return forwarded }
+            if let forwarded = try forward(method: "pins.op", params: ["op": "verify", "pinId": id]) { return forwarded }
             let verification = try pinVerification(state)
             let pin = try PinStore.update(id: id) { try replacing($0, verify: verification, status: $0.status, resolvedAt: $0.resolvedAt, resolvedSha: $0.resolvedSha) }
             return emit(pin, exit: 0, json: json, plain: "\(pin.pinId) \(verification.rawValue)")
         case .resolve(let id, let sha, let json):
-            if let forwarded = try forward(method: "pins.op", params: ["op": "resolve", "id": id, "sha": sha ?? ""], json: json) { return forwarded }
+            if let forwarded = try forward(method: "pins.op", params: ["op": "resolve", "pinId": id]) { return forwarded }
             let pin = try PinStore.update(id: id) {
                 try replacing($0, verify: $0.verifyState, status: .resolved, resolvedAt: isoNow(), resolvedSha: sha)
             }
             return emit(pin, exit: 0, json: json, plain: "resolved \(pin.pinId)")
         case .export(let format, let json):
-            if let forwarded = try forward(method: "pins.op", params: ["op": "export", "format": format], json: json) { return forwarded }
+            if let forwarded = try forward(method: "pins.op", params: ["op": "export", "format": format]) { return forwarded }
             let pins = try PinStore.load()
             switch format {
             case "json":
@@ -471,10 +688,13 @@ extension CLIParser {
         if verb == "-h" || verb == "--help" { return .help(subcommand: "target") }
         var id: String?
         var url: String?
-        var width = 1440
-        var height = 900
+        var width: Int?
+        var height: Int?
         var platform = "web"
         var theme: String?
+        var route: String?
+        var posture: String?
+        var manifestPath: String?
         var json = false
         var i = 1
         while i < args.count {
@@ -485,26 +705,50 @@ extension CLIParser {
                 throw CLIError.usage("Unexpected argument '\(arg)' for 'target'.")
             }
             switch flag {
-            case "--id": id = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--id", "--target": id = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--url": url = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--width": width = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
             case "--height": height = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
             case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--theme": theme = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--route": route = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--posture": posture = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             default: throw CLIError.usage("Unknown option '\(flag)' for 'target'.")
             }
         }
         switch verb {
         case "list": return .target(.list(json: json))
         case "up":
-            guard let id, let url else { throw CLIError.usage("target up requires --id and --url") }
-            return .target(.up(id: id, url: url, width: width, height: height, platform: platform, json: json))
+            guard let id else { throw CLIError.usage("target up requires --id") }
+            var resolvedURL = url
+            var resolvedWidth = width
+            var resolvedHeight = height
+            var resolvedPlatform = platform
+            if resolvedURL == nil || resolvedWidth == nil || resolvedHeight == nil,
+               let loaded = try? manifest(at: manifestPath),
+               let target = loaded.targets[id] {
+                if resolvedURL == nil { resolvedURL = target.app }
+                if resolvedWidth == nil, target.viewport?.count == 2 { resolvedWidth = target.viewport?[0] }
+                if resolvedHeight == nil, target.viewport?.count == 2 { resolvedHeight = target.viewport?[1] }
+                resolvedPlatform = target.platform.rawValue
+            }
+            guard let finalURL = resolvedURL else { throw CLIError.usage("target up requires --id and --url") }
+            return .target(.up(
+                id: id,
+                url: finalURL,
+                width: resolvedWidth ?? 1440,
+                height: resolvedHeight ?? 900,
+                platform: resolvedPlatform,
+                manifest: manifestPath,
+                json: json
+            ))
         case "down":
             guard let id else { throw CLIError.usage("target down requires --id") }
             return .target(.down(id: id, json: json))
         case "set":
             guard let id else { throw CLIError.usage("target set requires --id") }
-            return .target(.set(id: id, theme: theme, json: json))
+            return .target(.set(id: id, theme: theme, route: route, posture: posture, json: json))
         case "snapshot":
             guard let id else { throw CLIError.usage("target snapshot requires --id") }
             return .target(.snapshot(id: id, json: json))
@@ -656,6 +900,9 @@ extension CLIParser {
 
     static func parseHIGAudit(_ args: [String]) throws -> CLICommand {
         var targetPath: String?
+        var targetId: String?
+        var manifestPath: String?
+        var geometryJSON: String?
         var platform = "web"
         var staticAudit = false
         var liveAudit = false
@@ -678,7 +925,16 @@ extension CLIParser {
                 switch flag {
                 case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--baseline": baseline = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
-                case "--target": targetPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--path": targetPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--geometry-json", "--inspect-json": geometryJSON = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--target":
+                    let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    if targetPath == nil && FileManager.default.fileExists(atPath: val) {
+                        targetPath = val
+                    } else {
+                        targetId = val
+                    }
                 default: throw CLIError.usage("Unknown option '\(flag)' for orthogonal 'audit'.")
                 }
             } else if targetPath == nil {
@@ -689,7 +945,20 @@ extension CLIParser {
             }
         }
         if !staticAudit && !liveAudit && !rubric { staticAudit = true }
-        return .higAudit(HIGAuditCommand(targetPath: targetPath, platform: platform, staticAudit: staticAudit, liveAudit: liveAudit, rubric: rubric, strict: strict, changedOnly: changedOnly, baseline: baseline, json: json))
+        return .higAudit(HIGAuditCommand(
+            targetPath: targetPath,
+            targetId: targetId,
+            manifestPath: manifestPath,
+            geometryJSON: geometryJSON,
+            platform: platform,
+            staticAudit: staticAudit,
+            liveAudit: liveAudit,
+            rubric: rubric,
+            strict: strict,
+            changedOnly: changedOnly,
+            baseline: baseline,
+            json: json
+        ))
     }
 
     static func parseHIG(_ args: [String]) throws -> CLICommand {
@@ -859,15 +1128,50 @@ private final class LockedResult<T>: @unchecked Sendable {
     }
 }
 
-private func forward(method: String, params: [String: Any], json: Bool) throws -> CLIOutput? {
+private struct DaemonSessionInfo: Decodable {
+    let session: String
+    let targetId: String
+    let platform: String
+    let epoch: UInt64
+}
+
+private func listDaemonSessions() throws -> [DaemonSessionInfo] {
+    struct ListEnvelope: Decodable { let sessions: [DaemonSessionInfo] }
+    let res = try ControlRouter.callResult(method: "session.list", params: [:])
+    guard res.exitCode == 0, let decoded = try? JSONDecoder().decode(ListEnvelope.self, from: res.data) else {
+        return []
+    }
+    return decoded.sessions
+}
+
+private func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessionInfo {
+    let sessions = try listDaemonSessions()
+    if let exact = sessions.last(where: { $0.session == targetOrSession }) {
+        return exact
+    }
+    if let byTarget = sessions.last(where: { $0.targetId == targetOrSession }) {
+        return byTarget
+    }
+    throw CLIError.infra("No active daemon session found for target '\(targetOrSession)'.")
+}
+
+private func resolvedManifestPathIfPresent(explicit: String?) -> String? {
+    if let explicit, !explicit.isEmpty {
+        return URL(fileURLWithPath: explicit).standardizedFileURL.path
+    }
+    let cwdManifest = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        .appendingPathComponent(FaberManifest.defaultRelativePath)
+    if FileManager.default.fileExists(atPath: cwdManifest.path) {
+        return cwdManifest.path
+    }
+    return nil
+}
+
+private func forward(method: String, params: [String: Any], timeoutMs: Int = 30_000) throws -> CLIOutput? {
     guard ControlRouter.mode() == "daemon" else { return nil }
-    let data = try ControlRouter.roundTrip(method: method, params: params)
+    let (data, exit) = try ControlRouter.callResult(method: method, params: params, timeoutMs: timeoutMs)
     let text = String(decoding: data, as: UTF8.self)
-    let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    let exit: Int32 = object?["error"] == nil ? 0 : 1
     let line = text.hasSuffix("\n") ? text : text + "\n"
-    // Daemon replies are already JSON-RPC. `json` stays in the signature so every
-    // operate verb forwards the same way the local path prints.
     return CLIOutput(stdout: line, stderr: "", exitCode: exit)
 }
 
