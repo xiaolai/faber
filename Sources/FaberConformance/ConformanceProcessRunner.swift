@@ -163,6 +163,12 @@ public struct ConformanceProcessRunner: Sendable {
             process.currentDirectoryURL = workingDirectory
         }
         var env = ProcessInfo.processInfo.environment
+        let currentPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let preferredBins = ["/opt/homebrew/bin", "/usr/local/bin"]
+        let missingBins = preferredBins.filter { !currentPath.split(separator: ":").contains(Substring($0)) }
+        if !missingBins.isEmpty {
+            env["PATH"] = (missingBins + [currentPath]).joined(separator: ":")
+        }
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         for (k, v) in environmentOverrides {
             env[k] = v

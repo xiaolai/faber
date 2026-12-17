@@ -11,23 +11,27 @@ struct HIGInspectorCard: View {
     @Bindable var viewModel: WorkbenchViewModel
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
-                scenarioControlsSection
-                hoverMeasureSection
-                contrastSection
-                measuredFindingsSection
-                if let activePin = selectedOrLatestPin {
-                    activePinSection(pin: activePin)
+        GeometryReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
+                    scenarioControlsSection
+                    hoverMeasureSection
+                    contrastSection
+                    measuredFindingsSection
+                    if let activePin = selectedOrLatestPin {
+                        activePinSection(pin: activePin)
+                    }
+                    runLedgerSection
                 }
-                runLedgerSection
+                .padding(.top, WorkbenchMetrics.spaceMD)
+                .padding(.horizontal, WorkbenchMetrics.spaceLG)
+                .padding(.bottom, WorkbenchMetrics.spaceXL)
+                .frame(width: max(proxy.size.width, 1), alignment: .topLeading)
             }
-            .padding(.top, WorkbenchMetrics.spaceMD)
-            .padding(.horizontal, WorkbenchMetrics.spaceLG)
-            .padding(.bottom, WorkbenchMetrics.spaceXL)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectStyle(.none, for: .bottom)
+            .transaction { $0.animation = nil }
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .scrollEdgeEffectStyle(.none, for: .bottom)
     }
 
     // MARK: - Broadcast & Scenario Controls
@@ -63,7 +67,9 @@ struct HIGInspectorCard: View {
                         .foregroundStyle(.secondary)
                     Picker("Appearance", selection: $viewModel.selectedAppearance) {
                         ForEach(ScenarioAppearance.allCases) { appearance in
-                            Text(appearance.displayName).tag(appearance)
+                            Text(appearance == .increaseContrast ? "Contrast" : appearance.displayName)
+                                .accessibilityLabel(appearance.displayName)
+                                .tag(appearance)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -158,8 +164,14 @@ struct HIGInspectorCard: View {
                                 .contentShape(Rectangle())
                         }
                         .menuStyle(.borderlessButton)
-                        .fixedSize()
                         .accessibilityLabel("More Apply Scope Options")
+                    }
+
+                    if let unverified = viewModel.focusedTarget?.unverifiedSettings, !unverified.isEmpty {
+                        Text("Sampled only (unverified): \(unverified.joined(separator: ", "))")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -224,6 +236,8 @@ struct HIGInspectorCard: View {
                 }
                 Spacer(minLength: 0)
             }
+            .frame(minHeight: WorkbenchMetrics.hoverMeasureMinHeight)
+            .animation(nil, value: viewModel.hoveredNode != nil)
             .padding(WorkbenchMetrics.spaceMD)
             .background(
                 Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
@@ -358,17 +372,18 @@ struct HIGInspectorCard: View {
             Text(finding.message)
                 .font(.caption)
                 .foregroundStyle(isMuted ? Color.secondary : Color.primary)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if let muted = finding.mutedReason {
                 Text("Suppressed: \(muted)")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else if let fix = finding.nativeFix, !fix.isEmpty {
                 Text("Fix: \(fix)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(WorkbenchMetrics.spaceSM)

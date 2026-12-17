@@ -98,7 +98,7 @@ public final class InMemoryWebTransport: WebContextTransport, WebFaultInjection,
     }
 
     public func armDroppedReply(session: String) async {
-        lock.withLock {
+        _ = lock.withLock {
             drop.insert(session)
         }
     }

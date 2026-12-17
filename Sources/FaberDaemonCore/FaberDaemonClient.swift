@@ -6,13 +6,27 @@ public struct DaemonPaths: Sendable, Equatable {
     public static let standard = DaemonPaths(rootURL: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".faber", isDirectory: true))
     public let rootURL: URL
+    private let customControlURL: URL?
+    private let customMediaURL: URL?
     public var directory: URL { rootURL.appendingPathComponent("daemon", isDirectory: true) }
-    public var controlURL: URL { directory.appendingPathComponent("control.sock") }
-    public var mediaURL: URL { directory.appendingPathComponent("media.sock") }
+    public var controlURL: URL { customControlURL ?? directory.appendingPathComponent("control.sock") }
+    public var mediaURL: URL { customMediaURL ?? directory.appendingPathComponent("media.sock") }
     public var databaseURL: URL { rootURL.appendingPathComponent("state/faber.db") }
     public var artifactsURL: URL { rootURL.appendingPathComponent("artifacts/sha256", isDirectory: true) }
 
-    public init(rootURL: URL) { self.rootURL = rootURL.standardizedFileURL }
+    public init(rootURL: URL) {
+        self.rootURL = rootURL.standardizedFileURL
+        self.customControlURL = nil
+        self.customMediaURL = nil
+    }
+
+    public init(controlURL: URL, mediaURL: URL, rootURL: URL? = nil) {
+        let cleanControl = controlURL.standardizedFileURL
+        let cleanMedia = mediaURL.standardizedFileURL
+        self.rootURL = (rootURL ?? cleanControl.deletingLastPathComponent()).standardizedFileURL
+        self.customControlURL = cleanControl
+        self.customMediaURL = cleanMedia
+    }
 }
 
 /// Blocking RPCs use independent connections. Call from a background task,

@@ -20,27 +20,27 @@ struct PinConfirmPopover: View {
                         .foregroundStyle(.secondary)
                 }
 
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-                        ForEach(Array(draft.candidateNodes.enumerated()), id: \.offset) { idx, node in
-                            candidateRow(
-                                isSelected: draft.selectedNodeIndex == idx,
-                                title: "\(node.ref ?? "@node") · \(node.role)",
-                                subtitle: nodeSummary(node)
-                            ) {
-                                viewModel.pendingPinDraft?.selectedNodeIndex = idx
-                            }
-                        }
-
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                    ForEach(Array(draft.candidateNodes.enumerated()), id: \.offset) { idx, node in
                         candidateRow(
-                            isSelected: draft.selectedNodeIndex == nil,
-                            title: "Area / Human Taste",
-                            subtitle: "Pin visual region without locking to a DOM/AX node"
+                            isSelected: draft.selectedNodeIndex == idx,
+                            title: "\(node.ref ?? "@node") · \(node.role)",
+                            subtitle: nodeSummary(node)
                         ) {
-                            viewModel.pendingPinDraft?.selectedNodeIndex = nil
+                            viewModel.pendingPinDraft?.selectedNodeIndex = idx
                         }
                     }
+
+                    candidateRow(
+                        isSelected: draft.selectedNodeIndex == nil,
+                        title: "Area / Human Taste",
+                        subtitle: "Pin visual region without locking to a DOM/AX node"
+                    ) {
+                        viewModel.pendingPinDraft?.selectedNodeIndex = nil
+                    }
                 }
+
+                Spacer(minLength: 0)
 
                 TextField(
                     "Optional 1-line note for AI brief…",
@@ -71,6 +71,8 @@ struct PinConfirmPopover: View {
                 }
             }
             .padding(WorkbenchMetrics.spaceLG)
+            .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight, alignment: .topLeading)
+            .transaction { $0.animation = nil }
         } else {
             EmptyView()
         }

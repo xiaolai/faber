@@ -9,14 +9,25 @@ import FaberRuntime
 struct RuntimeSessions: SessionRuntime {
     let paths: DaemonPaths
     let windows: LocalVMManager
+    private let webPool: WebDriverPool
     // Windows sessions on separate RPC lanes can share a single guest. A
     // lifecycle operation takes this lock before any short registry access.
     // Never hold a registry file lock while asking the VM owner to stop.
     private static let windowsLifecycle = NSLock()
 
-    init(paths: DaemonPaths, windows: LocalVMManager = LocalVMManager()) {
+    init(
+        paths: DaemonPaths,
+        windows: LocalVMManager = LocalVMManager(),
+        webTransportFactory: (@Sendable () throws -> any WebContextTransport)? = nil
+    ) {
         self.paths = paths
         self.windows = windows
+        self.webPool = WebDriverPool(artifactsURL: paths.directory.appendingPathComponent("web-driver"), factory: webTransportFactory)
+    }
+
+    /// Expose the underlying transport only when already initialized (useful for test fault injection).
+    func currentWebTransportForTesting() -> (any WebContextTransport)? {
+        webPool.currentTransport()
     }
 
     private func lifecycle<T>(_ platform: LivePlatform, _ body: () throws -> T) rethrows -> T {
@@ -92,6 +103,11 @@ struct RuntimeSessions: SessionRuntime {
                 return shared ? .detached : .stopped
             }
         }
+        if platform == .web {
+            _ = try? RuntimeSync.wait {
+                await webPool.close(session: session.session)
+            }
+        }
         let receipt = try manager.stop(platform: platform, sessionId: session.session,
                                        adapterOwnsSession: platform == .web, source: "studio")
         guard receipt.ok else { throw JSONRPCError.offline("Session shutdown was not confirmed") }
@@ -123,6 +139,63 @@ struct RuntimeSessions: SessionRuntime {
         }
         // A fixture query parameter alone proves neither seeding nor readiness.
         let unverified = ["contrast", "textScale", "locale", "fixture"].filter { values[$0] != nil }
+
+        if platform == .web {
+            let saved = webPool.savedState(for: session.session)
+            var resolvedURL = saved?.url ?? live.metadata["currentURL"] ?? live.metadata["baseURL"] ?? "http://127.0.0.1:3000"
+            var resolvedWidth = saved?.width ?? Int(live.metadata["viewportWidth"] ?? "") ?? (live.posture?.defaultViewport.width ?? 1440)
+            var resolvedHeight = saved?.height ?? Int(live.metadata["viewportHeight"] ?? "") ?? (live.posture?.defaultViewport.height ?? 900)
+            if let posture = change.posture, posture != live.posture {
+                resolvedWidth = posture.defaultViewport.width
+                resolvedHeight = posture.defaultViewport.height
+            }
+            if let routeId = change.routeId ?? live.metadata["routeId"] {
+                if let path = session.manifestPath {
+                    let manifest = try FaberManifest.load(from: URL(fileURLWithPath: path))
+                    guard let declared = manifest.routes[routeId], let binding = declared.targets[session.targetId] else {
+                        throw JSONRPCError.invalid("The requested route is not declared for this target")
+                    }
+                    let base = manifest.targets[session.targetId]?.app ?? resolvedURL
+                    resolvedURL = WebControlPlane.join(app: base, open: binding.open)
+                    if let fixture = change.fixture,
+                       let params = binding.fixtures?[fixture]?.queryParams,
+                       !params.isEmpty,
+                       var components = URLComponents(string: resolvedURL) {
+                        var query = components.queryItems ?? []
+                        for (k, v) in params.sorted(by: { $0.key < $1.key }) {
+                            query.append(URLQueryItem(name: k, value: v))
+                        }
+                        components.queryItems = query
+                        resolvedURL = components.string ?? resolvedURL
+                    }
+                } else if let base = live.metadata["baseURL"], let requested = change.routeId {
+                    let normalized = (requested.hasPrefix("/") || requested.hasPrefix("http://") || requested.hasPrefix("https://"))
+                        ? requested
+                        : "/" + requested
+                    resolvedURL = WebControlPlane.join(app: base, open: normalized)
+                }
+            }
+            let targetURL = resolvedURL
+            let targetWidth = resolvedWidth
+            let targetHeight = resolvedHeight
+            let targetTheme = change.theme?.rawValue ?? saved?.theme ?? live.metadata["theme"]
+            let targetEpoch = session.epoch + 1
+            let sessionId = session.session
+            let pool = webPool
+            return TargetUpdate(unverifiedSettings: unverified) {
+                try RuntimeSync.wait {
+                    try await pool.navigate(
+                        session: sessionId,
+                        url: targetURL,
+                        width: targetWidth,
+                        height: targetHeight,
+                        theme: targetTheme,
+                        epoch: targetEpoch
+                    )
+                }
+            }
+        }
+
         func resize() throws {
             guard let posture = change.posture, posture != live.posture else { return }
             let receipt = try manager.input(platform: platform, action: .posture(posture),
@@ -145,7 +218,7 @@ struct RuntimeSessions: SessionRuntime {
             route = RouteDefinition(id: routeId, title: declared.title, group: "", deepLink: binding.open,
                                     fixtures: fixtures, platforms: [platform])
         } else {
-            guard platform == .web, let base = live.metadata["baseURL"] else {
+            guard let base = live.metadata["baseURL"] else {
                 throw JSONRPCError.invalid("A manifest is required to resolve routes")
             }
             let path = change.routeId ?? live.metadata["currentURL"] ?? base
@@ -166,6 +239,26 @@ struct RuntimeSessions: SessionRuntime {
     func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation {
         guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
+        if platform == .web {
+            guard let live = manager.activeSession(for: .web, sessionId: session.session) else {
+                throw JSONRPCError.offline("Missing live web session")
+            }
+            let fallbackURL = live.metadata["currentURL"] ?? live.metadata["baseURL"] ?? "http://127.0.0.1:3000"
+            let fallbackWidth = Int(live.metadata["viewportWidth"] ?? "") ?? (live.posture?.defaultViewport.width ?? 1440)
+            let fallbackHeight = Int(live.metadata["viewportHeight"] ?? "") ?? (live.posture?.defaultViewport.height ?? 900)
+            let fallbackTheme = live.metadata["theme"]
+            let pool = webPool
+            return try RuntimeSync.wait {
+                try await pool.inspect(
+                    request: request,
+                    fallbackURL: fallbackURL,
+                    fallbackWidth: fallbackWidth,
+                    fallbackHeight: fallbackHeight,
+                    fallbackTheme: fallbackTheme,
+                    sessionEpoch: session.epoch
+                )
+            }
+        }
         let staging = paths.directory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: staging) }
         let capture = try manager.snapshot(platform: platform, outputPath: staging.path,
@@ -190,6 +283,12 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt {
+        if session.platform == .web {
+            let pool = webPool
+            return try RuntimeSync.wait {
+                try await pool.act(request: request)
+            }
+        }
         // A pixels-only fallback never invents @e references or reports an
         // effect as verified. Refuse any operation that cannot be sent once.
         guard request.action.ref == nil, let platform = LivePlatform(rawValue: session.platform.rawValue) else {
@@ -236,6 +335,149 @@ struct RuntimeSessions: SessionRuntime {
         return try ActReceipt(session: session.session, epoch: request.epoch, snapshot: request.snapshot,
                               actionId: request.actionId, dispatch: .sent, effect: result.ok ? .unverified : .failed,
                               settle: .timeout, observation: observation)
+    }
+}
+
+private final class WebDriverPool: @unchecked Sendable {
+    struct ContextState: Sendable {
+        var url: String
+        var width: Int
+        var height: Int
+        var theme: String?
+    }
+
+    private let artifactsURL: URL
+    private let factory: (@Sendable () throws -> any WebContextTransport)?
+    private let lock = NSLock()
+    private var transportInstance: (any WebContextTransport)?
+    private var driverInstance: WebDriver?
+    private var contexts: [String: ContextState] = [:]
+
+    init(artifactsURL: URL, factory: (@Sendable () throws -> any WebContextTransport)? = nil) {
+        self.artifactsURL = artifactsURL
+        self.factory = factory
+    }
+
+    func currentTransport() -> (any WebContextTransport)? {
+        lock.withLock { transportInstance }
+    }
+
+    func savedState(for session: String) -> ContextState? {
+        lock.withLock { contexts[session] }
+    }
+
+    private func ensureDriver() throws -> WebDriver {
+        try lock.withLock {
+            if let driverInstance { return driverInstance }
+            let transport: any WebContextTransport
+            if let factory {
+                transport = try factory()
+            } else {
+                let mode = ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"]?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased() ?? "playwright"
+                if mode == "memory" {
+                    transport = InMemoryWebTransport()
+                } else {
+                    transport = try PlaywrightBridge()
+                }
+            }
+            let driver = WebDriver(transport: transport, artifacts: artifactsURL)
+            self.transportInstance = transport
+            self.driverInstance = driver
+            return driver
+        }
+    }
+
+    func navigate(
+        session: String,
+        url: String,
+        width: Int,
+        height: Int,
+        theme: String?,
+        epoch: UInt64
+    ) async throws {
+        let driver = try ensureDriver()
+        lock.withLock {
+            contexts[session] = ContextState(url: url, width: width, height: height, theme: theme)
+        }
+        do {
+            try await driver.navigate(session: session, url: url, width: width, height: height, theme: theme, epoch: epoch)
+        } catch let failure as AgentFailure {
+            throw failure
+        } catch {
+            throw JSONRPCError.offline("Web navigation failed: \(error.localizedDescription)")
+        }
+    }
+
+    func inspect(
+        request: InspectRequest,
+        fallbackURL: String,
+        fallbackWidth: Int,
+        fallbackHeight: Int,
+        fallbackTheme: String?,
+        sessionEpoch: UInt64
+    ) async throws -> InspectObservation {
+        let driver = try ensureDriver()
+        let activeEpoch = await driver.epoch(of: request.session)
+        if activeEpoch == nil {
+            let saved = lock.withLock { contexts[request.session] }
+            let url = saved?.url ?? fallbackURL
+            let width = saved?.width ?? fallbackWidth
+            let height = saved?.height ?? fallbackHeight
+            let theme = saved?.theme ?? fallbackTheme
+            do {
+                try await driver.navigate(session: request.session, url: url, width: width, height: height, theme: theme, epoch: sessionEpoch)
+            } catch let failure as AgentFailure {
+                throw failure
+            } catch {
+                throw JSONRPCError.offline("Web session open failed: \(error.localizedDescription)")
+            }
+        }
+        do {
+            return try await driver.inspect(request)
+        } catch let failure as AgentFailure {
+            throw failure
+        } catch {
+            throw JSONRPCError.offline("Web inspection failed: \(error.localizedDescription)")
+        }
+    }
+
+    func act(request: ActRequest) async throws -> ActReceipt {
+        let driver = try ensureDriver()
+        return try await driver.act(request)
+    }
+
+    func close(session: String) async {
+        let driver = lock.withLock {
+            _ = contexts.removeValue(forKey: session)
+            return driverInstance
+        }
+        await driver?.close(session: session)
+    }
+}
+
+private enum RuntimeSync {
+    private final class Box<T>: @unchecked Sendable {
+        var result: Result<T, Error>?
+    }
+
+    static func wait<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) throws -> T {
+        let sem = DispatchSemaphore(value: 0)
+        let box = Box<T>()
+        Task.detached {
+            do {
+                box.result = .success(try await operation())
+            } catch {
+                box.result = .failure(error)
+            }
+            sem.signal()
+        }
+        sem.wait()
+        guard let result = box.result else {
+            throw JSONRPCError.offline("Runtime execution produced no result")
+        }
+        return try result.get()
     }
 }
 #endif

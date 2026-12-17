@@ -120,8 +120,9 @@ final class DaemonRouter: Sendable {
                         throw JSONRPCError.offline("Unexpected runtime platform")
                     }
                     record = try ledger.startSession(targetId: request.targetId, platform: request.platform,
-                        device: live.device, posture: live.posture?.rawValue, sessionId: live.sessionId,
-                        manifestPath: request.manifestPath)
+                        device: live.device, posture: live.posture?.rawValue,
+                        captureKind: request.platform == .web ? .continuousVideo : .sampledPreview,
+                        sessionId: live.sessionId, manifestPath: request.manifestPath)
                 } catch {
                     try runtime.discardStart(live)
                     throw error

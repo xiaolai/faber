@@ -1,3 +1,5 @@
+import Foundation
+
 public struct ActRequest: Codable, Hashable, Sendable {
     public struct Action: Codable, Hashable, Sendable {
         public enum Operation: String, Codable, Sendable { case tap, type, key, swipe, scroll, back, wait }
@@ -150,7 +152,7 @@ public struct ActReceipt: Codable, Hashable, Sendable {
 }
 
 /// Retry policy is fixed by the failure code, including when decoding remote data.
-public struct AgentFailure: Error, Codable, Hashable, Sendable {
+public struct AgentFailure: Error, LocalizedError, Codable, Hashable, Sendable {
     public enum Code: String, Codable, Sendable {
         case staleRef = "STALE_REF"
         case outcomeUnknown = "OUTCOME_UNKNOWN"
@@ -165,6 +167,10 @@ public struct AgentFailure: Error, Codable, Hashable, Sendable {
     public let retry: Retry
     public let dispatch: Dispatch
     public let effect: Effect
+
+    public var errorDescription: String? {
+        "\(code.rawValue): \(message)"
+    }
 
     public init(code: Code, message: String, actionId: String? = nil) {
         self.code = code

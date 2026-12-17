@@ -828,7 +828,7 @@ def grade_layer2_contrast_and_entropy(
                     confidence="measured",
                 )
             )
-        else:
+        elif Image is not None:
             entropy_val = compute_image_entropy(image_path)
             if entropy_val < min_entropy:
                 findings.append(

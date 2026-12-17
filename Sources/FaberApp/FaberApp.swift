@@ -231,7 +231,14 @@ struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: V
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .inspector(isPresented: $isInspectorPresented) {
-            inspector()
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    GeometryReader { proxy in
+                        inspector()
+                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    }
+                }
                 .inspectorColumnWidth(
                     min: inspectorMinWidth,
                     ideal: inspectorIdealWidth,

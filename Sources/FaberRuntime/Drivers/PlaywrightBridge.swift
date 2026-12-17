@@ -22,8 +22,17 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
             .appendingPathComponent("faber-webdriver-\(UUID().uuidString).cjs")
         try Data(Self.script.utf8).write(to: url)
         scriptURL = url
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["node", url.path]
+        guard let nodePath = Self.resolveNodeExecutable() else {
+            try? FileManager.default.removeItem(at: url)
+            throw WebTransportFault.unavailable("Unable to locate `node` runtime for PlaywrightBridge.")
+        }
+        process.executableURL = URL(fileURLWithPath: nodePath)
+        process.arguments = [url.path]
+        var env = ProcessInfo.processInfo.environment
+        if env["NODE_PATH"] == nil, let resolvedNodeModules = Self.resolvePlaywrightNodeModules(nearNode: nodePath) {
+            env["NODE_PATH"] = resolvedNodeModules
+        }
+        process.environment = env
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
@@ -50,6 +59,77 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         _ = try await rpc([
             "op": "open", "session": session, "url": url, "width": width, "height": height,
         ])
+    }
+
+    public func navigate(session: String, url: String, width: Int, height: Int, theme: String?) async throws {
+        var payload: [String: Any] = [
+            "op": "navigate",
+            "session": session,
+            "url": url,
+            "width": width,
+            "height": height,
+        ]
+        if let theme { payload["theme"] = theme }
+        _ = try await rpc(payload)
+    }
+
+    public func close(session: String) async {
+        _ = try? await rpc(["op": "close", "session": session])
+    }
+
+    private static func resolveNodeExecutable() -> String? {
+        let fm = FileManager.default
+        if let explicit = ProcessInfo.processInfo.environment["FABER_NODE_BIN"],
+           !explicit.isEmpty,
+           fm.isExecutableFile(atPath: explicit) {
+            return explicit
+        }
+        let home = fm.homeDirectoryForCurrentUser.path
+        let miseBase = "\(home)/.local/share/mise/installs/node"
+        var candidates: [String] = []
+        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+            candidates.append(contentsOf: envPath.split(separator: ":").map { "\($0)/node" })
+        }
+        candidates.append(contentsOf: [
+            "/opt/homebrew/bin/node",
+            "/usr/local/bin/node",
+            "/usr/bin/node",
+            "\(home)/.local/bin/node",
+            "\(home)/.local/share/mise/shims/node",
+        ])
+        if let versions = try? fm.contentsOfDirectory(atPath: miseBase) {
+            for version in versions.sorted().reversed() {
+                candidates.append("\(miseBase)/\(version)/bin/node")
+            }
+        }
+        return candidates.first { fm.isExecutableFile(atPath: $0) }
+    }
+
+    private static func resolvePlaywrightNodeModules(nearNode nodePath: String) -> String? {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        var roots: [String] = []
+        let resolvedNode = URL(fileURLWithPath: nodePath).resolvingSymlinksInPath().path
+        let nodeBinDir = URL(fileURLWithPath: resolvedNode).deletingLastPathComponent()
+        roots.append(nodeBinDir.deletingLastPathComponent().appendingPathComponent("lib/node_modules").path)
+        let miseBase = "\(home)/.local/share/mise/installs/node"
+        if let versions = try? fm.contentsOfDirectory(atPath: miseBase) {
+            for version in versions.sorted().reversed() {
+                roots.append("\(miseBase)/\(version)/lib/node_modules")
+            }
+        }
+        let npxBase = "\(home)/.npm/_npx"
+        if let hashes = try? fm.contentsOfDirectory(atPath: npxBase) {
+            for hash in hashes.sorted().reversed() {
+                roots.append("\(npxBase)/\(hash)/node_modules")
+            }
+        }
+        roots.append(contentsOf: [
+            "\(fm.currentDirectoryPath)/node_modules",
+            "/opt/homebrew/lib/node_modules",
+            "/usr/local/lib/node_modules",
+        ])
+        return roots.first { fm.fileExists(atPath: "\($0)/playwright/package.json") }
     }
 
     public func snapshot(session: String) async throws -> WebPageSnapshot {
@@ -120,7 +200,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
                     box.resume(.failure(WebTransportFault.unavailable(self.failureDetail("playwright helper timed out"))))
                 }
             }
-        } catch let wrapped as BridgeError {
+        } catch let wrapped {
             throw wrapped.underlying
         }
         return payload.object
@@ -151,14 +231,18 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         }
     }
 
+    private func doubleValue(_ any: Any?) -> Double? {
+        any as? Double ?? (any as? Int).map(Double.init)
+    }
+
     private func decode(_ object: [String: Any]) throws -> WebPageSnapshot {
         let rawNodes = object["nodes"] as? [[String: Any]] ?? []
         let nodes: [RawAccessibilityNode] = rawNodes.compactMap { item in
             guard let role = item["role"] as? String,
-                  let x = item["x"] as? Double ?? (item["x"] as? Int).map(Double.init),
-                  let y = item["y"] as? Double ?? (item["y"] as? Int).map(Double.init),
-                  let width = item["width"] as? Double ?? (item["width"] as? Int).map(Double.init),
-                  let height = item["height"] as? Double ?? (item["height"] as? Int).map(Double.init)
+                  let x = doubleValue(item["x"]),
+                  let y = doubleValue(item["y"]),
+                  let width = doubleValue(item["width"]),
+                  let height = doubleValue(item["height"])
             else { return nil }
             return RawAccessibilityNode(
                 role: role,
@@ -167,7 +251,19 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
                 x: x, y: y, width: width, height: height,
                 interactive: item["interactive"] as? Bool ?? false,
                 enabled: item["enabled"] as? Bool ?? true,
-                text: item["text"] as? String
+                text: item["text"] as? String,
+                scrollWidth: doubleValue(item["scrollWidth"]),
+                clientWidth: doubleValue(item["clientWidth"]),
+                scrollHeight: doubleValue(item["scrollHeight"]),
+                clientHeight: doubleValue(item["clientHeight"]),
+                truncated: item["truncated"] as? Bool,
+                visible: item["visible"] as? Bool,
+                fontSizePt: doubleValue(item["fontSizePt"]),
+                lineHeightPt: doubleValue(item["lineHeightPt"]),
+                fgColor: item["fgColor"] as? String,
+                bgColor: item["bgColor"] as? String,
+                isLargeText: item["isLargeText"] as? Bool,
+                isUIComponent: item["isUIComponent"] as? Bool
             )
         }
         let png = Data(base64Encoded: object["png"] as? String ?? "") ?? Data()
@@ -201,6 +297,9 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
     }
 
     private static let script = #"""
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
     const readline = require('readline');
     let pw;
     try { pw = require('playwright'); }
@@ -212,9 +311,38 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
     const contexts = new Map();
     const drop = new Set();
     function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
+    function findCachedChromiumExecutable() {
+      try {
+        const expected = pw.chromium.executablePath();
+        if (expected && fs.existsSync(expected)) return undefined;
+      } catch (e) {}
+      const bases = [
+        process.env.PLAYWRIGHT_BROWSERS_PATH,
+        path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright'),
+        path.join(os.homedir(), '.cache', 'ms-playwright'),
+      ].filter(Boolean);
+      for (const base of bases) {
+        if (!fs.existsSync(base)) continue;
+        const dirs = fs.readdirSync(base).sort().reverse();
+        for (const d of dirs) {
+          if (d.startsWith('chromium_headless_shell-')) {
+            const c1 = path.join(base, d, 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell');
+            const c2 = path.join(base, d, 'chrome-linux', 'headless_shell');
+            if (fs.existsSync(c1)) return c1;
+            if (fs.existsSync(c2)) return c2;
+          }
+          if (d.startsWith('chromium-')) {
+            const c = path.join(base, d, 'chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing');
+            if (fs.existsSync(c)) return c;
+          }
+        }
+      }
+      return undefined;
+    }
     async function ensureBrowser() {
       if (browser && browser.isConnected()) return browser;
-      browser = await pw.chromium.launch({ headless: true });
+      const executablePath = findCachedChromiumExecutable();
+      browser = await pw.chromium.launch(executablePath ? { headless: true, executablePath } : { headless: true });
       launches += 1;
       return browser;
     }
@@ -239,21 +367,81 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
     }
     async function describe(entry) {
       const raw = await entry.page.evaluate(() => {
+        function parseAlpha(color) {
+          if (!color || color === 'transparent' || color === 'none') return 0;
+          const m = color.match(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+(?:\s*,\s*([\d.]+))?\s*\)/i);
+          if (!m) return 1;
+          return m[1] === undefined ? 1 : parseFloat(m[1]);
+        }
+        function resolveBg(el) {
+          let cur = el;
+          while (cur) {
+            const bg = getComputedStyle(cur).backgroundColor;
+            if (parseAlpha(bg) > 0.05) return bg;
+            cur = cur.parentElement;
+          }
+          const rootScheme = (getComputedStyle(document.documentElement).colorScheme || '').toLowerCase();
+          if (rootScheme.includes('dark') && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            return 'rgb(18, 18, 18)';
+          }
+          return 'rgb(255, 255, 255)';
+        }
         const nodes = [];
         const seen = new Set();
-        for (const el of document.querySelectorAll('[data-faber-role], button, p')) {
+        const selector = '[data-faber-role], button, a, input, select, textarea, p, h1, h2, h3, label, main, section, article, [role], [id]';
+        for (const el of document.querySelectorAll(selector)) {
           if (seen.has(el)) continue;
           seen.add(el);
           const r = el.getBoundingClientRect();
+          const st = getComputedStyle(el);
+          const visible = st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.01 && r.width >= 1 && r.height >= 1;
+          if (!visible && !el.id) continue;
           if (r.width < 1 || r.height < 1) continue;
+          const interactive = el.matches('button, a, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"]');
+          const tag = el.tagName.toLowerCase();
+          let ownText = '';
+          for (const child of el.childNodes) {
+            if (child.nodeType === 3) ownText += child.textContent || '';
+          }
+          ownText = ownText.trim();
+          const inner = (el.innerText || '').trim();
+          const isLeafText = ['p', 'h1', 'h2', 'h3', 'label', 'a', 'button', 'span'].includes(tag) || !!el.getAttribute('data-faber-role');
+          const text = (isLeafText ? inner : ownText).slice(0, 200);
+          const ariaLabel = el.getAttribute('aria-label');
+          const titleAttr = el.getAttribute('title');
+          const resolvedName = (ariaLabel || (interactive ? inner : '') || titleAttr || el.placeholder || '').trim().slice(0, 80);
+          const fontSizePx = parseFloat(st.fontSize) || 14;
+          const fontSizePt = fontSizePx * 0.75;
+          const lineHeightPx = st.lineHeight === 'normal' ? fontSizePx * 1.2 : (parseFloat(st.lineHeight) || fontSizePx * 1.2);
+          const lineHeightPt = lineHeightPx * 0.75;
+          const weightNum = parseInt(st.fontWeight, 10) || (st.fontWeight === 'bold' ? 700 : 400);
+          const isLargeText = fontSizePx >= 24 || (weightNum >= 700 && fontSizePx >= 18.66);
+          const hasTextColor = (text.length > 0 && isLeafText) || ownText.length > 0 || interactive;
+          const sw = el.scrollWidth;
+          const cw = el.clientWidth;
+          const sh = el.scrollHeight;
+          const ch = el.clientHeight;
+          const hasOverflow = (cw > 0 && sw > cw + 1) || (ch > 0 && sh > ch + 1) || ['section', 'main', 'article', 'div', 'p'].includes(tag);
           nodes.push({
-            role: el.getAttribute('data-faber-role') || el.tagName.toLowerCase(),
-            name: el.getAttribute('aria-label') || (el.innerText || '').trim().slice(0, 80),
+            role: el.getAttribute('data-faber-role') || el.getAttribute('role') || tag,
+            name: resolvedName,
             nativeId: el.id || null,
             x: r.x, y: r.y, width: r.width, height: r.height,
-            interactive: el.matches('button, a, input, textarea, [role="button"]'),
+            interactive: interactive,
             enabled: !el.disabled,
-            text: (el.innerText || '').trim().slice(0, 200)
+            text: text,
+            scrollWidth: hasOverflow ? sw : null,
+            clientWidth: hasOverflow ? cw : null,
+            scrollHeight: hasOverflow ? sh : null,
+            clientHeight: hasOverflow ? ch : null,
+            truncated: st.textOverflow === 'ellipsis' && cw > 0 && sw > cw + 1,
+            visible: visible,
+            fontSizePt: fontSizePt,
+            lineHeightPt: lineHeightPt,
+            fgColor: hasTextColor ? st.color : null,
+            bgColor: hasTextColor ? resolveBg(el) : null,
+            isLargeText: isLargeText,
+            isUIComponent: interactive && text.length === 0
           });
         }
         return { nodes, href: location.href, dpr: window.devicePixelRatio || 1 };
@@ -269,7 +457,9 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
       const entry = contexts.get(msg.session);
       if (msg.op === 'open') {
         const b = await ensureBrowser();
-        const context = await b.newContext({ viewport: { width: msg.width, height: msg.height }, deviceScaleFactor: 1 });
+        const contextOptions = { viewport: { width: msg.width, height: msg.height }, deviceScaleFactor: 1 };
+        if (msg.theme === 'dark' || msg.theme === 'light') contextOptions.colorScheme = msg.theme;
+        const context = await b.newContext(contextOptions);
         const page = await context.newPage();
         const logs = [];
         page.on('console', (m) => logs.push({ level: m.type(), message: m.text() }));
@@ -277,6 +467,29 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         const cdp = await context.newCDPSession(page);
         await page.goto(msg.url, { waitUntil: 'load' });
         contexts.set(msg.session, { context, page, cdp, logs });
+        return { ok: true, launches };
+      }
+      if (msg.op === 'navigate') {
+        if (!entry) {
+          return await handle({ op: 'open', session: msg.session, url: msg.url, width: msg.width || 1440, height: msg.height || 900, theme: msg.theme });
+        }
+        if (msg.width > 0 && msg.height > 0) {
+          await entry.page.setViewportSize({ width: msg.width, height: msg.height });
+        }
+        if (msg.theme === 'dark' || msg.theme === 'light') {
+          await entry.page.emulateMedia({ colorScheme: msg.theme });
+        }
+        if (msg.url) {
+          await entry.page.goto(msg.url, { waitUntil: 'load' });
+        }
+        return { ok: true, launches };
+      }
+      if (msg.op === 'close') {
+        if (entry) {
+          contexts.delete(msg.session);
+          await entry.cdp.detach().catch(() => {});
+          await entry.context.close().catch(() => {});
+        }
         return { ok: true, launches };
       }
       if (!entry) return { ok: false, message: 'missing session ' + msg.session };
@@ -317,6 +530,10 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
       return { ok: false, message: 'unknown op ' + msg.op };
     }
     const rl = readline.createInterface({ input: process.stdin });
+    rl.on('close', async () => {
+      try { if (browser) await browser.close().catch(() => {}); } catch (e) {}
+      process.exit(0);
+    });
     let chain = Promise.resolve();
     rl.on('line', (line) => {
       chain = chain.then(async () => {

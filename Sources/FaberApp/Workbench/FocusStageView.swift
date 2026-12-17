@@ -31,8 +31,11 @@ struct FocusStageView: View {
                 peerFilmstrip
             }
         }
-        .padding(WorkbenchMetrics.spaceLG)
+        .padding(.horizontal, WorkbenchMetrics.spaceLG)
+        .padding(.top, WorkbenchMetrics.spaceLG)
+        .padding(.bottom, WorkbenchMetrics.spaceLG + WorkbenchMetrics.stageHUDReservedHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transaction { $0.animation = nil }
     }
 
     // MARK: - Focused Interactive Tile
@@ -105,10 +108,6 @@ struct FocusStageView: View {
                 }
             )
             .frame(minHeight: WorkbenchMetrics.focusStageMinHeight)
-            .popover(isPresented: pinPopoverBinding, arrowEdge: .trailing) {
-                PinConfirmPopover(viewModel: viewModel)
-                    .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight)
-            }
 
             if let error = target.lastError {
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
@@ -140,6 +139,25 @@ struct FocusStageView: View {
                 )
         }
         .clipShape(RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+        .popover(
+            isPresented: pinPopoverBinding,
+            attachmentAnchor: .point(
+                UnitPoint(
+                    x: min(
+                        max(viewModel.pendingPinDraft?.nx ?? WorkbenchMetrics.pinPopoverAnchorDefaultX, WorkbenchMetrics.pinPopoverAnchorMinX),
+                        WorkbenchMetrics.pinPopoverAnchorMaxX
+                    ),
+                    y: min(
+                        max(viewModel.pendingPinDraft?.ny ?? WorkbenchMetrics.pinPopoverAnchorDefaultY, WorkbenchMetrics.pinPopoverAnchorMinY),
+                        WorkbenchMetrics.pinPopoverAnchorMaxY
+                    )
+                )
+            ),
+            arrowEdge: .bottom
+        ) {
+            PinConfirmPopover(viewModel: viewModel)
+                .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.pinPopoverHeight)
+        }
     }
 
     // MARK: - Quiet Same-Class Peer Filmstrip
@@ -221,12 +239,12 @@ struct FocusStageView: View {
 
     private func diffStageCard(diffState: DiffComparisonState) -> some View {
         let cell = diffState.cell
-        let beforeImg = loadFallbackImage(path: cell.beforeImagePath)
         let afterImg = loadFallbackImage(path: cell.afterImagePath) ?? viewModel.focusedTarget?.lastGoodFrame?.image
+        let beforeImg = loadFallbackImage(path: cell.beforeImagePath) ?? viewModel.focusedTarget?.lastGoodFrame?.image
         let heatmapImg = loadFallbackImage(path: cell.heatmapImagePath)
 
         return VStack(spacing: 0) {
-            HStack(spacing: WorkbenchMetrics.spaceMD) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
                 Text("\(cell.platform.displayTitle) · \(cell.screenTitle) · Diff")
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
@@ -242,7 +260,6 @@ struct FocusStageView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .controlSize(.small)
-                .fixedSize()
 
                 if diffState.mode == .splitWipe {
                     Slider(
@@ -252,7 +269,7 @@ struct FocusStageView: View {
                         ),
                         in: 0...1
                     )
-                    .frame(maxWidth: WorkbenchMetrics.filmstripTileWidth)
+                    .frame(width: WorkbenchMetrics.diffSliderWidth)
                     .accessibilityLabel("Split Wipe Position")
                 } else {
                     Slider(
@@ -262,7 +279,7 @@ struct FocusStageView: View {
                         ),
                         in: 0...1
                     )
-                    .frame(maxWidth: WorkbenchMetrics.filmstripTileWidth)
+                    .frame(width: WorkbenchMetrics.diffSliderWidth)
                     .accessibilityLabel("Onion Skin Opacity")
                 }
 
@@ -296,24 +313,28 @@ struct FocusStageView: View {
                 .controlSize(.small)
             }
             .padding(.horizontal, WorkbenchMetrics.spaceMD)
-            .padding(.vertical, WorkbenchMetrics.spaceSM)
+            .frame(height: WorkbenchMetrics.stageHUDHeight)
             .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity))
 
             Divider()
 
-            GeometryReader { proxy in
-                ZStack {
-                    diffCanvasLayer(
-                        beforeImg: beforeImg,
-                        afterImg: afterImg,
-                        heatmapImg: heatmapImg,
-                        diffState: diffState,
-                        size: proxy.size
-                    )
-                }
+            Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .controlBackgroundColor))
-            }
+                .overlay {
+                    GeometryReader { proxy in
+                        ZStack {
+                            diffCanvasLayer(
+                                beforeImg: beforeImg,
+                                afterImg: afterImg,
+                                heatmapImg: heatmapImg,
+                                diffState: diffState,
+                                size: proxy.size
+                            )
+                        }
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                    }
+                }
         }
         .background(
             Color(nsColor: .textBackgroundColor),
@@ -326,7 +347,6 @@ struct FocusStageView: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
     }
 
-    @ViewBuilder
     private func diffCanvasLayer(
         beforeImg: NSImage?,
         afterImg: NSImage?,
@@ -334,16 +354,20 @@ struct FocusStageView: View {
         diffState: DiffComparisonState,
         size: CGSize
     ) -> some View {
-        ZStack {
+        let baseSize = (afterImg ?? beforeImg)?.size ?? size
+        let fitted = LiveSurfaceCoordinateMapper.aspectFitRect(containerSize: size, imageSize: baseSize)
+        return ZStack(alignment: .topLeading) {
             if let beforeImg {
                 Image(nsImage: beforeImg)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: size.width, height: size.height)
+                    .interpolation(.high)
+                    .frame(width: max(fitted.width, 1), height: max(fitted.height, 1))
+                    .offset(x: fitted.minX, y: fitted.minY)
             } else {
                 Text("Baseline image unavailable")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .frame(width: size.width, height: size.height)
             }
 
             if let afterImg {
@@ -351,22 +375,24 @@ struct FocusStageView: View {
                     let splitX = size.width * CGFloat(diffState.splitRatio)
                     Image(nsImage: afterImg)
                         .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: size.width, height: size.height)
+                        .interpolation(.high)
+                        .frame(width: max(fitted.width, 1), height: max(fitted.height, 1))
+                        .offset(x: fitted.minX, y: fitted.minY)
                         .mask(alignment: .trailing) {
                             Rectangle()
-                                .frame(width: max(0, size.width - splitX))
+                                .frame(width: max(0, size.width - splitX), height: max(size.height, 1))
                         }
 
                     Rectangle()
                         .fill(Color.accentColor)
-                        .frame(width: WorkbenchMetrics.diffDividerWidth, height: size.height)
-                        .position(x: splitX, y: size.height * 0.5)
+                        .frame(width: WorkbenchMetrics.diffDividerWidth, height: max(size.height, 1))
+                        .offset(x: splitX - WorkbenchMetrics.diffDividerWidth * 0.5, y: 0)
                 } else {
                     Image(nsImage: afterImg)
                         .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: size.width, height: size.height)
+                        .interpolation(.high)
+                        .frame(width: max(fitted.width, 1), height: max(fitted.height, 1))
+                        .offset(x: fitted.minX, y: fitted.minY)
                         .opacity(diffState.onionOpacity)
                 }
             }
@@ -374,26 +400,28 @@ struct FocusStageView: View {
             if diffState.showHeatmap, let heatmapImg {
                 Image(nsImage: heatmapImg)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: size.width, height: size.height)
+                    .interpolation(.high)
+                    .frame(width: max(fitted.width, 1), height: max(fitted.height, 1))
+                    .offset(x: fitted.minX, y: fitted.minY)
                     .opacity(WorkbenchMetrics.diffHeatmapOpacity)
             }
 
             if diffState.showStructuralBounds,
                let obs = diffState.cell.observation ?? viewModel.focusedTarget?.latestObservation {
-                let fitted = LiveSurfaceCoordinateMapper.aspectFitRect(
+                let boundRect = LiveSurfaceCoordinateMapper.aspectFitRect(
                     containerSize: size,
                     imageSize: CGSize(width: obs.frame.clean.px[0], height: obs.frame.clean.px[1])
                 )
                 ForEach(Array(obs.nodes.enumerated()), id: \.offset) { _, node in
-                    let mapped = MediaSocketFrameView.mapNodeRect(node.bounds, observation: obs, into: fitted)
+                    let mapped = MediaSocketFrameView.mapNodeRect(node.bounds, observation: obs, into: boundRect)
                     Rectangle()
                         .strokeBorder(Color.cyan, lineWidth: 1)
                         .frame(width: max(mapped.width, 1), height: max(mapped.height, 1))
-                        .position(x: mapped.midX, y: mapped.midY)
+                        .offset(x: mapped.minX, y: mapped.minY)
                 }
             }
         }
+        .frame(width: max(size.width, 1), height: max(size.height, 1), alignment: .topLeading)
     }
 
     private func loadFallbackImage(path: String?) -> NSImage? {

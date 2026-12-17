@@ -44,20 +44,37 @@ public struct WebPageSnapshot: Sendable {
     }
 }
 
-public enum WebTransportFault: Error, Equatable, Sendable {
+public enum WebTransportFault: Error, LocalizedError, Equatable, Sendable {
     /// The action was handed to the page and the reply never came back. Do not send it again.
     case outcomeUnknown(String)
     case unavailable(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .outcomeUnknown(let message): return "OUTCOME_UNKNOWN: \(message)"
+        case .unavailable(let message): return message
+        }
+    }
 }
 
 public protocol WebContextTransport: Sendable {
     func open(session: String, url: String, width: Int, height: Int) async throws
+    func navigate(session: String, url: String, width: Int, height: Int, theme: String?) async throws
+    func close(session: String) async
     func snapshot(session: String) async throws -> WebPageSnapshot
     func perform(session: String, action: ActRequest.Action) async throws -> WebPageSnapshot
     func launches() async -> Int
     func dispatches() async -> Int
     /// Cookie read must not drain console lines that inspect has not returned yet.
     func cookies(session: String) async throws -> [String: String]
+}
+
+public extension WebContextTransport {
+    func navigate(session: String, url: String, width: Int, height: Int, theme: String?) async throws {
+        try await open(session: session, url: url, width: width, height: height)
+    }
+
+    func close(session: String) async {}
 }
 
 public protocol WebFaultInjection: Sendable {

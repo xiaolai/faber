@@ -21,12 +21,32 @@ public actor WebDriver: SurfaceDriver {
         self.now = now
     }
 
-    public func open(session: String, url: String, width: Int, height: Int) async throws {
+    public func open(session: String, url: String, width: Int, height: Int, epoch: UInt64? = nil) async throws {
         try await transport.open(session: session, url: url, width: width, height: height)
         var state = sessions[session] ?? Session(epoch: 0, logs: LogRingBuffer())
-        state.epoch += 1
+        state.epoch = epoch ?? (state.epoch + 1)
         state.latest = nil
         sessions[session] = state
+    }
+
+    public func navigate(session: String, url: String, width: Int, height: Int, theme: String? = nil, epoch: UInt64? = nil) async throws {
+        try await transport.navigate(session: session, url: url, width: width, height: height, theme: theme)
+        var state = sessions[session] ?? Session(epoch: 0, logs: LogRingBuffer())
+        state.epoch = epoch ?? (state.epoch + 1)
+        state.latest = nil
+        sessions[session] = state
+    }
+
+    public func close(session: String) async {
+        sessions.removeValue(forKey: session)
+        await transport.close(session: session)
+    }
+
+    public func syncEpoch(_ epoch: UInt64, for session: String) {
+        if var state = sessions[session] {
+            state.epoch = epoch
+            sessions[session] = state
+        }
     }
 
     public func epoch(of session: String) -> UInt64? {
@@ -131,6 +151,7 @@ public actor WebDriver: SurfaceDriver {
         }
         let probe = try await transport.snapshot(session: request.session)
         append(probe.console, to: &session)
+        var resolvedAction = request.action
         if let ref = request.action.ref {
             guard let stored = binding.bounds[ref], let live = bounds(of: ref, in: probe.nodes, depth: binding.depth) else {
                 let failure = AgentFailure(code: .staleRef, message: "ref \(ref) is gone", actionId: request.actionId)
@@ -144,10 +165,18 @@ public actor WebDriver: SurfaceDriver {
                 sessions[request.session] = session
                 throw failure
             }
+            if request.action.op == .tap {
+                resolvedAction = try ActRequest.Action(op: .tap, xy: [live.x + live.width / 2.0, live.y + live.height / 2.0])
+            }
+        } else if request.action.op == .tap, let norm = request.action.norm, let px = pixelSize(of: probe.png) {
+            let scale = probe.devicePixelRatio == 0 ? 1 : probe.devicePixelRatio
+            let vw = Double(px[0]) / scale
+            let vh = Double(px[1]) / scale
+            resolvedAction = try ActRequest.Action(op: .tap, xy: [norm[0] * vw, norm[1] * vh])
         }
         let page: WebPageSnapshot
         do {
-            page = try await transport.perform(session: request.session, action: request.action)
+            page = try await transport.perform(session: request.session, action: resolvedAction)
         } catch let fault as WebTransportFault {
             let message: String
             switch fault {

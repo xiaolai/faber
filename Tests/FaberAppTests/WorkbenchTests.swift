@@ -25,8 +25,8 @@ struct WorkbenchTests {
         // Static hygiene invariant across Sources/FaberApp/:
         // 1. Zero Process() calls
         // 2. Zero WKWebView / import WebKit
-        // 3. Zero FaberTokens / FaberUICompiler / FaberDaemonCore coupling
-        // 4. Zero unguarded FaberRuntime / FaberConformance imports outside #if !FABER_APP_STORE
+        // 3. Zero FaberTokens / FaberUICompiler coupling
+        // 4. Zero unguarded FaberDaemonCore / FaberRuntime / FaberConformance imports outside #if !FABER_APP_STORE
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -36,8 +36,8 @@ struct WorkbenchTests {
 
         for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
             let content = try String(contentsOf: fileURL, encoding: .utf8)
-            let codeOnly = content
-                .components(separatedBy: .newlines)
+            let lines = content.components(separatedBy: .newlines)
+            let codeOnly = lines
                 .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
                 .joined(separator: "\n")
             let name = fileURL.lastPathComponent
@@ -46,7 +46,29 @@ struct WorkbenchTests {
             #expect(!codeOnly.contains("import WebKit"), "WebKit forbidden in Sources/FaberApp (\(name))")
             #expect(!codeOnly.contains("import FaberTokens"), "FaberTokens forbidden in Sources/FaberApp (\(name))")
             #expect(!codeOnly.contains("import FaberUICompiler"), "FaberUICompiler forbidden in Sources/FaberApp (\(name))")
-            #expect(!codeOnly.contains("import FaberDaemonCore"), "FaberDaemonCore must not be imported directly in Track 1E (\(name))")
+
+            var depth = 0
+            var nonAppStoreDepth = 0
+            for raw in lines {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                if line.hasPrefix("//") { continue }
+                if line.hasPrefix("#if ") {
+                    depth += 1
+                    if line.contains("!FABER_APP_STORE") && nonAppStoreDepth == 0 {
+                        nonAppStoreDepth = depth
+                    }
+                    continue
+                } else if line.hasPrefix("#endif") {
+                    if nonAppStoreDepth == depth { nonAppStoreDepth = 0 }
+                    depth = max(0, depth - 1)
+                    continue
+                }
+                if line.hasPrefix("import FaberDaemonCore")
+                    || line.hasPrefix("import FaberRuntime")
+                    || line.hasPrefix("import FaberConformance") {
+                    #expect(nonAppStoreDepth > 0, "Direct-studio import '\(line)' in \(name) must be inside #if !FABER_APP_STORE")
+                }
+            }
         }
     }
 
