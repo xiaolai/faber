@@ -63,8 +63,8 @@ Usage: scripts/build-app.sh [options] [install_dir]
 
 Options:
   --app-store                Build a sandbox-entitled Mac App Store Faber.app (-DFABER_APP_STORE).
-  --no-cli                   Skip installing the `faber` CLI binary to --cli-dir.
-  --cli-dir <dir>            Destination directory for the `faber` CLI binary (default: ~/.local/bin).
+  --no-cli                   Skip installing command-line helpers outside the app bundle.
+  --cli-dir <dir>            Destination for faber and faberd (default: ~/.local/bin).
   --sign <identity>          Codesign identity (default: "-" ad-hoc; Developer ID enables hardened runtime).
   --notarize <profile>       Optional xcrun notarytool keychain profile (requires Developer ID --sign).
   --dmg <path.dmg>           Create a compressed UDZO disk image containing Faber.app.
@@ -87,8 +87,9 @@ cd "${REPO_ROOT}"
 
 APP_NAME="Faber.app"
 APP_BUNDLE="${INSTALL_DIR}/${APP_NAME}"
-CLI_TARGET="${CLI_INSTALL_DIR}/faber"
 SELF_ICON_PROJECT="${REPO_ROOT}/Assets/FaberSelfIcon/faber.json"
+HELPERS=(faber)
+ASSET_DIRS=(conformance stacks guidelines schemas)
 
 if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
     ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberAppStore.entitlements"
@@ -107,9 +108,14 @@ if [[ ! -f "${SELF_ICON_PROJECT}" ]]; then
     exit 1
 fi
 
+# SwiftPM otherwise reuses the pre-daemon package graph after switching tracks.
+build_faber_release() {
+    swift build -c release --manifest-cache none --disable-build-manifest-caching "$@"
+}
+
 echo "==> Building faber CLI (release, used for self-icon dogfooding)..."
-swift build -c release --product faber
-CLI_BIN_DIR="$(swift build -c release --show-bin-path)"
+build_faber_release --product faber
+CLI_BIN_DIR="$(build_faber_release --show-bin-path)"
 FABER_CLI="${CLI_BIN_DIR}/faber"
 if [[ ! -x "${FABER_CLI}" ]]; then
     echo "ERROR: Release CLI binary not found at ${FABER_CLI}" >&2
@@ -118,11 +124,36 @@ fi
 
 if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
     echo "==> Building FaberApp (release, -DFABER_APP_STORE sandboxed)..."
-    swift build -c release -Xswiftc -DFABER_APP_STORE --product FaberApp
-    APP_BIN_DIR="$(swift build -c release -Xswiftc -DFABER_APP_STORE --show-bin-path)"
+    build_faber_release --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
+    APP_BIN_DIR="$(build_faber_release --disable-default-traits -Xswiftc -DFABER_APP_STORE --show-bin-path)"
 else
+    # Track 1B supplies both source directories. Never package a stale binary
+    # from a different checkout when building the protocol track by itself.
+    if [[ -d Sources/FaberDaemonCore && -d Sources/FaberDaemon ]]; then
+        echo "==> Building faberd (release)..."
+        build_faber_release --product faberd
+        HELPERS+=(faberd)
+    elif [[ -d Sources/FaberDaemonCore || -d Sources/FaberDaemon ]]; then
+        echo "ERROR: faberd requires both Sources/FaberDaemonCore and Sources/FaberDaemon." >&2
+        exit 1
+    else
+        echo "WARNING: Daemon sources absent; building without faberd." >&2
+    fi
+    if [[ ! -d guidelines ]]; then
+        echo "WARNING: No guidelines pack in this checkout." >&2
+    fi
+    if [[ "${SIGN_IDENTITY}" != "-" && ( ! -d Sources/FaberDaemon || ! -d guidelines ) ]]; then
+        echo "ERROR: Direct distribution requires faberd and guidelines." >&2
+        exit 1
+    fi
+    for schema in faber-manifest.v1 faber-agent-io.v1; do
+        if [[ ! -s "schemas/${schema}.schema.json" ]]; then
+            echo "ERROR: Missing protocol schema: ${schema}" >&2
+            exit 1
+        fi
+    done
     echo "==> Building FaberApp (release, Direct Studio)..."
-    swift build -c release --product FaberApp
+    build_faber_release --product FaberApp
     APP_BIN_DIR="${CLI_BIN_DIR}"
 fi
 
@@ -173,16 +204,16 @@ if [[ -d "${APP_BIN_DIR}/Faber_FaberApp.bundle" ]]; then
     cp -R "${APP_BIN_DIR}/Faber_FaberApp.bundle" "${STAGED_BUNDLE}/Contents/Resources/"
 fi
 
-# Direct distribution bundles the headless CLI in Contents/Helpers/faber (for Homebrew Cask)
-# plus conformance/ & stacks/ assets so packaged Faber.app works outside the source repository.
+# Keep the standalone CLI and app on exactly the same set of versioned assets.
 if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
     mkdir -p "${STAGED_BUNDLE}/Contents/Helpers"
-    cp "${FABER_CLI}" "${STAGED_BUNDLE}/Contents/Helpers/faber"
-    chmod +x "${STAGED_BUNDLE}/Contents/Helpers/faber"
-    for asset_dir in conformance stacks; do
+    for helper in "${HELPERS[@]}"; do
+        install -m 755 "${CLI_BIN_DIR}/${helper}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}"
+    done
+    for asset_dir in "${ASSET_DIRS[@]}"; do
         if [[ -d "${REPO_ROOT}/${asset_dir}" ]]; then
             cp -R "${REPO_ROOT}/${asset_dir}" "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}"
-            find "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -exec rm -rf {} + 2>/dev/null || true
+            find "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -prune -exec rm -rf {} +
         fi
     done
 fi
@@ -252,12 +283,14 @@ if [[ "${SIGN_IDENTITY}" != "-" ]]; then
 fi
 
 echo "==> Signing staged bundle (identity: ${SIGN_IDENTITY}, entitlements: $(basename "${ENTITLEMENTS_FILE}"))..."
-if [[ "${APP_STORE_MODE}" -eq 0 && -x "${STAGED_BUNDLE}/Contents/Helpers/faber" ]]; then
+if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
+    HELPER_SIGN_ARGS=(--force --sign "${SIGN_IDENTITY}")
     if [[ "${SIGN_IDENTITY}" != "-" ]]; then
-        codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${STAGED_BUNDLE}/Contents/Helpers/faber"
-    else
-        codesign --force --sign - "${STAGED_BUNDLE}/Contents/Helpers/faber"
+        HELPER_SIGN_ARGS+=(--options runtime --timestamp)
     fi
+    for helper in "${HELPERS[@]}"; do
+        codesign "${HELPER_SIGN_ARGS[@]}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}"
+    done
 fi
 codesign "${CODESIGN_ARGS[@]}" "${STAGED_BUNDLE}"
 codesign --verify --deep --strict "${STAGED_BUNDLE}"
@@ -332,23 +365,22 @@ if [[ -n "${DMG_OUTPUT}" ]]; then
 fi
 
 if [[ "${INSTALL_CLI}" -eq 1 ]]; then
-    echo "==> Installing faber CLI to ${CLI_TARGET}..."
+    echo "==> Installing ${HELPERS[*]} to ${CLI_INSTALL_DIR}..."
     mkdir -p "${CLI_INSTALL_DIR}"
     CLI_SHARE_DIR="$(cd "${CLI_INSTALL_DIR}/.." && pwd)/share/faber"
     mkdir -p "${CLI_SHARE_DIR}"
-    for asset_dir in conformance stacks; do
-        if [[ -d "${REPO_ROOT}/${asset_dir}" ]]; then
-            rm -rf "${CLI_SHARE_DIR}/${asset_dir}"
-            cp -R "${REPO_ROOT}/${asset_dir}" "${CLI_SHARE_DIR}/${asset_dir}"
-            find "${CLI_SHARE_DIR}/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -exec rm -rf {} + 2>/dev/null || true
+    for asset_dir in "${ASSET_DIRS[@]}"; do
+        if [[ -d "${APP_BUNDLE}/Contents/Resources/${asset_dir}" ]]; then
+            rm -rf "${CLI_SHARE_DIR:?}/${asset_dir}"
+            cp -R "${APP_BUNDLE}/Contents/Resources/${asset_dir}" "${CLI_SHARE_DIR}/${asset_dir}"
         fi
     done
-    CLI_STAGED="${CLI_INSTALL_DIR}/.faber.stage.$$"
-    cp "${FABER_CLI}" "${CLI_STAGED}"
-    chmod +x "${CLI_STAGED}"
-    mv -f "${CLI_STAGED}" "${CLI_TARGET}"
-    echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}) and installed ${CLI_TARGET}"
-    ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" "${CLI_TARGET}"
+    for helper in "${HELPERS[@]}"; do
+        CLI_STAGED="$(mktemp "${CLI_INSTALL_DIR}/.${helper}.stage.XXXXXX")"
+        install -m 755 "${APP_BUNDLE}/Contents/Helpers/${helper}" "${CLI_STAGED}"
+        mv -f "${CLI_STAGED}" "${CLI_INSTALL_DIR}/${helper}"
+    done
+    echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}) and installed ${HELPERS[*]}"
 else
     echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}, entitlements: $(basename "${ENTITLEMENTS_FILE}"))"
     ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
