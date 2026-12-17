@@ -518,10 +518,16 @@ public final class LiveSessionManager: @unchecked Sendable {
             )
         case .android:
             let android = (adapters[.android] as? AndroidLiveAdapter) ?? AndroidLiveAdapter(executor: commandExecutor)
-            let targetDev: String? = {
+            let explicitOrActive: String? = {
                 if let resolvedDevice, resolvedDevice.hasPrefix("avd:") { return nil }
                 return resolvedDevice
             }()
+            let targetDev: String?
+            if let explicitOrActive {
+                targetDev = explicitOrActive
+            } else {
+                targetDev = try android.resolveActiveTargetDevice(session: currentActive, host: effectiveHost)
+            }
             installSpec = try android.buildInstallCommand(
                 device: targetDev,
                 apkPath: cleanAppPath,

@@ -20,27 +20,93 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         self.bootPollIntervalMilliseconds = max(5, bootPollIntervalMilliseconds)
     }
 
+    /// Returns `true` when an ADB serial identifies an Android Emulator (`emulator-*`)
+    /// rather than a USB/Wi-Fi connected physical phone.
+    public static func isEmulatorSerial(_ serial: String) -> Bool {
+        serial.hasPrefix("emulator-")
+    }
+
+    /// Locates the Android SDK `emulator` binary directly so case-insensitive macOS APFS
+    /// cannot shadow it with `~/.local/bin/Emulator` (HarmonyOS DevEco Studio Emulator).
+    public static func locateLocalAndroidSDKEmulator(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: String = NSHomeDirectory(),
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> String? {
+        var candidates: [String] = []
+        for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+            if let root = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !root.isEmpty {
+                candidates.append((root as NSString).appendingPathComponent("emulator/emulator"))
+            }
+        }
+        candidates.append((homeDirectory as NSString).appendingPathComponent("Library/Android/sdk/emulator/emulator"))
+        candidates.append("/opt/homebrew/share/android-commandlinetools/emulator/emulator")
+        candidates.append("/usr/local/share/android-commandlinetools/emulator/emulator")
+        return candidates.first(where: isExecutable)
+    }
+
+    private func androidEmulatorExecutable(host: String?) -> String {
+        if host == nil, executor is ProcessCommandExecutor, let sdkEmulator = Self.locateLocalAndroidSDKEmulator() {
+            return sdkEmulator
+        }
+        return "emulator"
+    }
+
+    private func probeAndroidEmulator(host: String?, prober: ToolProber) -> LiveToolProbe {
+        let emuExec = androidEmulatorExecutable(host: host)
+        if emuExec != "emulator" {
+            let verSpec = RuntimeCommandSpec(executable: emuExec, arguments: ["-version"])
+            let verOut = try? executor.execute(verSpec)
+            let version = verOut?.stdoutString
+                .split(whereSeparator: \.isNewline)
+                .first
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            return LiveToolProbe(
+                tool: "emulator",
+                available: (verOut?.exitCode ?? 1) == 0,
+                path: emuExec,
+                version: version
+            )
+        }
+        let rawProbe = prober.probeTool("emulator", versionArgs: ["-version"], host: host)
+        if let ver = rawProbe.version, ver.localizedCaseInsensitiveContains("HarmonyOS") {
+            return LiveToolProbe(
+                tool: "emulator",
+                available: false,
+                path: nil,
+                version: "Shadowed by HarmonyOS Emulator on PATH; install Android SDK emulator."
+            )
+        }
+        return rawProbe
+    }
+
     public func probe(host: String?) -> LiveCapabilityStatus {
         let prober = ToolProber(executor: executor)
         let hostLabel = normalizedHostLabel(host)
         let adbProbe = prober.probeTool("adb", versionArgs: ["version"], host: host)
-        let emulatorProbe = prober.probeTool("emulator", versionArgs: ["-version"], host: host)
+        let emulatorProbe = probeAndroidEmulator(host: host, prober: prober)
         let scrcpyProbe = prober.probeTool("scrcpy", versionArgs: ["--version"], host: host)
 
         var devices: [String] = []
+        var physicalDevices: [String] = []
         if adbProbe.available {
-            devices.append(contentsOf: discoverADBDevices(host: host))
+            let adbDevices = discoverADBDevices(host: host)
+            devices.append(contentsOf: adbDevices.filter(Self.isEmulatorSerial))
+            physicalDevices = adbDevices.filter { !Self.isEmulatorSerial($0) }
         }
         if emulatorProbe.available {
             devices.append(contentsOf: discoverAVDs(host: host).map { "avd:\($0)" })
         }
+        // Keep connected physical phones visible at the end of probe output for explicit `--device <serial>` opt-in,
+        // while keeping isolated emulators and AVDs first.
+        devices.append(contentsOf: physicalDevices)
 
         let note: String = {
             if adbProbe.available && emulatorProbe.available {
-                return "ADB + Android Emulator ready (supports foldable posture transitions and screencap)."
+                return "ADB + Android Emulator ready (defaults strictly to isolated AVDs/emulator-*; pass --device <serial> to opt into a physical device)."
             }
             if adbProbe.available {
-                return "ADB ready for physical/connected Android devices; install Android Emulator SDK for headless AVDs."
+                return "ADB installed (physical devices require explicit --device <serial>); install Android Emulator SDK for isolated AVDs."
             }
             return "Install Android platform-tools (`adb`) and ARM64 AVD emulator (or use --host <remote-host>)."
         }()
@@ -104,12 +170,29 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
-        let emulatorSerial = discoverADBDevices(host: cleanHost).first(where: { $0.hasPrefix("emulator-") })
+        let devicesSpec = try buildADBCommand(device: nil, args: ["devices"], host: cleanHost)
+        let devicesOut = try executor.execute(devicesSpec)
+        let rawDevicesOut = devicesOut.stdoutString
+        let adbLooksReal = rawDevicesOut.contains("List of devices attached")
+        let bootedDevices = (devicesOut.exitCode == 0) ? Self.parseADBDevices(from: rawDevicesOut) : []
+        let emulatorSerial = bootedDevices.first(where: Self.isEmulatorSerial)
+
+        if adbLooksReal && emulatorSerial == nil {
+            // Never run bare `adb emu kill` without an emulator serial (it could target a connected physical phone).
+            return LiveActionReceipt(
+                ok: true,
+                platform: .android,
+                sessionId: sessionId,
+                action: "stop",
+                detail: "Detached Android live session '\(sessionId)' (no running Android emulator to stop).",
+                commands: []
+            )
+        }
+
         let spec = try buildADBCommand(device: emulatorSerial, args: ["emu", "kill"], host: cleanHost)
         let out = try executor.execute(spec)
-        // Physical devices don't support `emu kill`; detach gracefully.
         let note = out.exitCode == 0
-            ? "Stopped Android emulator session '\(sessionId)'."
+            ? "Stopped Android emulator session '\(sessionId)'\(emulatorSerial.map { " (\($0))" } ?? "")."
             : "Detached Android live session '\(sessionId)'."
         return LiveActionReceipt(
             ok: true,
@@ -128,8 +211,8 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         theme: LiveTheme?,
         session: LiveSession?
     ) throws -> LiveActionReceipt {
-        let device = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
+        let device = try resolveActiveTargetDevice(session: session, host: host)
         var executed: [String] = []
 
         if let theme {
@@ -153,13 +236,12 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
-        let device = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
-        let host = sessionHost(session)
-
         if case .wait(let ms) = action {
             return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "Android surface")
         }
 
+        let host = sessionHost(session)
+        let device = try resolveActiveTargetDevice(session: session, host: host)
         let spec = try buildInputCommand(device: device, action: action, host: host)
         try executor.executeChecked(spec)
         return LiveActionReceipt(
@@ -173,15 +255,15 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
-        let device = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
+        let device = try resolveActiveTargetDevice(session: session, host: host)
         let displayId = session?.metadata["displayId"].flatMap(Int.init)
         var spec = try buildScreencapCommand(device: device, displayId: displayId, host: host)
         var out = try executor.execute(spec)
         if out.exitCode != 0,
            device == nil,
            out.stderrString.localizedCaseInsensitiveContains("more than one device"),
-           let fallbackSerial = discoverADBDevices(host: host).first {
+           let fallbackSerial = discoverADBDevices(host: host).first(where: Self.isEmulatorSerial) {
             spec = try buildScreencapCommand(device: fallbackSerial, displayId: displayId, host: host)
             out = try executor.execute(spec)
         }
@@ -217,8 +299,8 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         maxDepth: Int? = nil,
         session: LiveSession?
     ) throws -> LiveAXTreeReceipt {
-        let device = try session?.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let host = sessionHost(session)
+        let device = try resolveActiveTargetDevice(session: session, host: host)
         let depth = max(1, min(16, maxDepth ?? 8))
         let spec = try buildAXTreeCommand(device: device, host: host)
         let out = try executor.executeChecked(spec)
@@ -462,9 +544,46 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
     /// so `ProcessCommandExecutor` does not deadlock waiting for the emulator process to exit.
     public func buildBootAVDCommand(avdName: String, host: String?) throws -> RuntimeCommandSpec {
         let safeAVD = try RuntimeInputSanitizer.validateDeviceIdentifier(avdName)
-        let script = "nohup emulator -avd \(SSHCommandBuilder.shellQuote(safeAVD)) -no-window -no-audio -no-boot-anim >/dev/null 2>&1 </dev/null &"
+        let emuExec = androidEmulatorExecutable(host: host)
+        let emuCmd = (emuExec == "emulator") ? "emulator" : SSHCommandBuilder.shellQuote(emuExec)
+        let script = "nohup \(emuCmd) -avd \(SSHCommandBuilder.shellQuote(safeAVD)) -no-window -no-audio -no-boot-anim >/dev/null 2>&1 </dev/null &"
         let local = RuntimeCommandSpec(executable: "/bin/sh", arguments: ["-lc", script])
         return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    /// Resolves the target ADB serial for an active operation (`navigate`, `input`, `capture`, `axTree`, `install`).
+    /// - When `session?.device` is explicitly set (either an `emulator-*` session or an explicit `--device <serial>` opt-in),
+    ///   it is validated and returned as-is.
+    /// - When `session?.device` is `nil`, only running Android Emulators (`emulator-*`) are eligible; connected physical phones
+    ///   are NEVER silently targeted without explicit opt-in.
+    public func resolveActiveTargetDevice(session: LiveSession?, host: String?) throws -> String? {
+        if let explicit = session?.device?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return try RuntimeInputSanitizer.validateDeviceIdentifier(explicit)
+        }
+
+        let devicesSpec = try buildADBCommand(device: nil, args: ["devices"], host: host)
+        let devicesOut = try executor.execute(devicesSpec)
+        let rawDevicesOut = devicesOut.stdoutString
+        let adbLooksReal = rawDevicesOut.contains("List of devices attached")
+        guard adbLooksReal else {
+            // Synthetic unit-test mock returning non-ADB stub output ("ok\n"): preserve nil serial gracefully.
+            return nil
+        }
+
+        let bootedDevices = (devicesOut.exitCode == 0) ? Self.parseADBDevices(from: rawDevicesOut) : []
+        if let emulator = bootedDevices.first(where: Self.isEmulatorSerial) {
+            return emulator
+        }
+
+        let physicalDevices = bootedDevices.filter { !Self.isEmulatorSerial($0) }
+        if !physicalDevices.isEmpty {
+            throw LiveRuntimeError.invalidInput(
+                "No running Android emulator (`emulator-*`) found on host '\(host ?? "local")'. Refusing to target connected physical Android device(s) (\(physicalDevices.joined(separator: ", "))) without an explicit `--device <serial>`. Run `faber live start --platform android` to boot an Android Emulator, or pass `--device <serial>` to explicitly opt into a physical phone."
+            )
+        }
+        throw LiveRuntimeError.invalidInput(
+            "No running Android emulator (`emulator-*`) found on host '\(host ?? "local")'. Run `faber live start --platform android` to boot an Android AVD."
+        )
     }
 
     // MARK: - Private Helpers
@@ -480,6 +599,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         let rawDevicesOut = devicesOut.stdoutString
         let adbLooksReal = rawDevicesOut.contains("List of devices attached")
         let bootedDevices = (devicesOut.exitCode == 0) ? Self.parseADBDevices(from: rawDevicesOut) : []
+        let bootedEmulators = bootedDevices.filter(Self.isEmulatorSerial)
 
         if let requestedDevice {
             let cleanRaw = try RuntimeInputSanitizer.validateDeviceIdentifier(requestedDevice)
@@ -503,8 +623,10 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
             return cleanRaw
         }
 
-        if let existing = bootedDevices.first {
-            return existing
+        // Default target selection (no explicit --device): strictly prefer isolated Android Emulators (`emulator-*`).
+        // NEVER silently attach to a connected real physical phone.
+        if let existingEmulator = bootedEmulators.first {
+            return existingEmulator
         }
 
         guard adbLooksReal else {
@@ -514,8 +636,14 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
 
         let avds = discoverAVDs(host: host)
         guard let targetAVD = avds.first else {
+            let physicalDevices = bootedDevices.filter { !Self.isEmulatorSerial($0) }
+            if !physicalDevices.isEmpty {
+                throw LiveRuntimeError.invalidInput(
+                    "No running Android emulator (`emulator-*`) or local AVD found on host '\(host ?? "local")' (`emulator -list-avds` empty). Refusing to auto-attach to connected physical Android device(s) (\(physicalDevices.joined(separator: ", "))) by default; create an AVD or pass `--device <serial>` to explicitly target a physical phone."
+                )
+            }
             throw LiveRuntimeError.invalidInput(
-                "No booted Android device or AVD found on host '\(host ?? "local")' (`adb devices` empty and `emulator -list-avds` empty)."
+                "No running Android emulator (`emulator-*`) or AVD found on host '\(host ?? "local")' (`adb devices` has no emulator and `emulator -list-avds` is empty)."
             )
         }
         return try findOrBootAVD(avdName: targetAVD, bootedDevices: bootedDevices, host: host, commands: &commands)
@@ -527,7 +655,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         host: String?,
         commands: inout [String]
     ) throws -> String {
-        for serial in bootedDevices where serial.hasPrefix("emulator-") {
+        for serial in bootedDevices where Self.isEmulatorSerial(serial) {
             if let runningAVD = queryRunningAVDName(serial: serial, host: host),
                runningAVD == avdName {
                 return serial
@@ -538,15 +666,14 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
         commands.append(bootSpec.displayString)
         try executor.executeChecked(bootSpec)
 
-        let existingSet = Set(bootedDevices)
+        let existingEmulators = Set(bootedDevices.filter(Self.isEmulatorSerial))
         let deadline = Date().addingTimeInterval(bootTimeoutSeconds)
         while Date() < deadline {
-            let current = discoverADBDevices(host: host)
-            let candidate = current.first(where: { !existingSet.contains($0) && $0.hasPrefix("emulator-") })
-                ?? current.first(where: { serial in
-                    serial.hasPrefix("emulator-") && queryRunningAVDName(serial: serial, host: host) == avdName
+            let currentEmulators = discoverADBDevices(host: host).filter(Self.isEmulatorSerial)
+            let candidate = currentEmulators.first(where: { !existingEmulators.contains($0) })
+                ?? currentEmulators.first(where: { serial in
+                    queryRunningAVDName(serial: serial, host: host) == avdName
                 })
-                ?? current.first
             if let candidate {
                 let bootCheck = try buildADBCommand(device: candidate, args: ["shell", "getprop", "sys.boot_completed"], host: host)
                 let checkOut = try executor.execute(bootCheck)
@@ -604,8 +731,9 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter {
 
     private func discoverAVDs(host: String?) -> [String] {
         do {
+            let emuExec = androidEmulatorExecutable(host: host)
             let spec = try SSHCommandBuilder.wrap(
-                RuntimeCommandSpec(executable: "emulator", arguments: ["-list-avds"]),
+                RuntimeCommandSpec(executable: emuExec, arguments: ["-list-avds"]),
                 host: host
             )
             let out = try executor.execute(spec)

@@ -1082,6 +1082,143 @@ struct LiveAdaptersAndManagerTests {
         #expect(!mock.executedSpecs.contains(where: { $0.arguments.contains("device_state") }))
     }
 
+    @Test("AndroidLiveAdapter ignores connected physical phones by default, prefers/boots emulator, and allows explicit physical opt-in (#2064)")
+    func androidDefaultIgnoresPhysicalPhoneAndAllowsExplicitOptIn() throws {
+        // Case 1: Both physical phone (listed FIRST) and emulator are connected -> default must pick emulator-5554
+        let bothMock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/android/bin/\(spec.arguments.first ?? "adb")\n")
+            }
+            if spec.executable == "adb" && spec.arguments == ["devices"] {
+                return RuntimeCommandOutput(
+                    exitCode: 0,
+                    stdoutString: "List of devices attached\n4B051FDAP00123\tdevice\n192.0.2.10:5555\tdevice\nemulator-5554\tdevice\n"
+                )
+            }
+            if spec.executable == "emulator" && spec.arguments == ["-list-avds"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Pixel_8_Pro_API_35\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "PNGDATA")
+        }
+        let bothAdapter = AndroidLiveAdapter(executor: bothMock, bootTimeoutSeconds: 1.0, bootPollIntervalMilliseconds: 5)
+        let emuSession = try bothAdapter.start(options: LiveStartOptions(posture: .phone))
+        #expect(emuSession.device == "emulator-5554")
+        #expect(emuSession.metadata["serial"] == "emulator-5554")
+
+        // Probe must order emulators & AVDs ahead of connected physical phones
+        let probeStatus = bothAdapter.probe(host: nil)
+        #expect(probeStatus.devices == ["emulator-5554", "avd:Pixel_8_Pro_API_35", "4B051FDAP00123", "192.0.2.10:5555"])
+
+        // Nil-device capture when both physical phone and emulator exist must pin -s emulator-5554
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-android-2064-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let capPath = tmpDir.appendingPathComponent("emu.png").path
+        let capReceipt = try bothAdapter.capture(outputPath: capPath, session: nil)
+        #expect(capReceipt.commands.first?.contains("-s emulator-5554") == true)
+
+        // Explicit opt-in to physical device serial must still succeed
+        let explicitPhysical = try bothAdapter.start(options: LiveStartOptions(device: "4B051FDAP00123", posture: .phone))
+        #expect(explicitPhysical.device == "4B051FDAP00123")
+        #expect(explicitPhysical.metadata["serial"] == "4B051FDAP00123")
+
+        // Case 2: ONLY a physical phone is connected, and an AVD exists -> must boot AVD and NEVER grab physical phone while polling
+        final class PollState: @unchecked Sendable {
+            var bootSpawned = false
+            var pollCount = 0
+        }
+        let pollState = PollState()
+        let physicalPlusAVDMock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/android/bin/\(spec.arguments.first ?? "adb")\n")
+            }
+            if spec.executable == "adb" && spec.arguments == ["devices"] {
+                if pollState.bootSpawned {
+                    pollState.pollCount += 1
+                    // On first poll after spawn, emulator hasn't appeared yet — only physical phone is listed.
+                    // Adapter MUST NOT grab 4B051FDAP00123 during boot polling!
+                    if pollState.pollCount == 1 {
+                        return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\n4B051FDAP00123\tdevice\n")
+                    }
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\n4B051FDAP00123\tdevice\nemulator-5556\tdevice\n")
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\n4B051FDAP00123\tdevice\n")
+            }
+            if spec.executable == "emulator" && spec.arguments == ["-list-avds"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "Pixel_8_Pro_API_35\n")
+            }
+            if spec.executable == "/bin/sh",
+               let script = spec.arguments.last,
+               script.contains("emulator -avd") {
+                pollState.bootSpawned = true
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            if spec.executable == "adb" && spec.arguments == ["-s", "emulator-5556", "shell", "getprop", "sys.boot_completed"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "1\n")
+            }
+            if spec.executable == "adb" && spec.arguments == ["-s", "4B051FDAP00123", "shell", "getprop", "sys.boot_completed"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "1\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let bootAdapter = AndroidLiveAdapter(executor: physicalPlusAVDMock, bootTimeoutSeconds: 2.0, bootPollIntervalMilliseconds: 5)
+        let bootedSession = try bootAdapter.start(options: LiveStartOptions(posture: .phone))
+        #expect(pollState.bootSpawned == true)
+        #expect(bootedSession.device == "emulator-5556")
+        #expect(!physicalPlusAVDMock.executedSpecs.contains(where: { $0.arguments.contains("4B051FDAP00123") }))
+
+        // Case 3: ONLY a physical phone is connected and NO AVDs exist -> default start, capture, navigate, input must refuse; stop must not run emu kill
+        let physicalOnlyMock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/android/bin/\(spec.arguments.first ?? "adb")\n")
+            }
+            if spec.executable == "adb" && spec.arguments == ["devices"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\n192.0.2.10:5555\tdevice\n")
+            }
+            if spec.executable == "emulator" && spec.arguments == ["-list-avds"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let physicalOnlyAdapter = AndroidLiveAdapter(executor: physicalOnlyMock, bootTimeoutSeconds: 1.0, bootPollIntervalMilliseconds: 5)
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try physicalOnlyAdapter.start(options: LiveStartOptions(posture: .phone))
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try physicalOnlyAdapter.capture(outputPath: capPath, session: nil)
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try physicalOnlyAdapter.input(action: .tap(x: 10, y: 10, target: nil), session: nil)
+        }
+        let stopReceipt = try physicalOnlyAdapter.stop(sessionId: "android-stale", host: nil)
+        #expect(stopReceipt.ok == true)
+        #expect(stopReceipt.commands.isEmpty)
+        #expect(!physicalOnlyMock.executedSpecs.contains(where: { $0.arguments.contains("kill") }))
+
+        // Case 4: Android SDK emulator binary locator avoids case-insensitive macOS APFS collision with HarmonyOS `Emulator`
+        let located = AndroidLiveAdapter.locateLocalAndroidSDKEmulator(
+            environment: ["ANDROID_HOME": "/opt/test-android-sdk"],
+            homeDirectory: "/Users/example",
+            isExecutable: { $0 == "/opt/test-android-sdk/emulator/emulator" }
+        )
+        #expect(located == "/opt/test-android-sdk/emulator/emulator")
+
+        let shadowedMock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/usr/local/bin/\(spec.arguments.first ?? "emulator")\n")
+            }
+            if (spec.executable == "emulator" || spec.executable.hasSuffix("/emulator")) && spec.arguments == ["-version"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "HarmonyOS Emulator :6.1.1.200\n")
+            }
+            if spec.executable == "adb" && spec.arguments == ["devices"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\n\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+        let shadowedProbe = AndroidLiveAdapter(executor: shadowedMock).probe(host: nil)
+        let emuTool = shadowedProbe.tools.first(where: { $0.tool == "emulator" })
+        #expect(emuTool?.available == false)
+    }
+
     @Test("Wave 2 LiveSessionManager: fast/filtered status, shared pins CRUD/export, runners init/set, and multi-platform install")
     func wave2StatusPinsRunnersAndInstall() throws {
         let tmp = FileManager.default.temporaryDirectory
