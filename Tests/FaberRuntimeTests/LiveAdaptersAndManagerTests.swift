@@ -250,7 +250,14 @@ struct LiveAdaptersAndManagerTests {
 
         let startCmd = try adapter.buildStartEmulatorCommand(emulatorName: "Huawei_Mate_XT", host: "build-mini")
         #expect(startCmd.executable == "/usr/bin/ssh")
-        #expect(startCmd.arguments.last?.contains("'Emulator' '-start' 'Huawei_Mate_XT' '-headLess' 'true' '-streamOutput' 'true'") == true)
+        #expect(startCmd.arguments.last?.contains("nohup Emulator -start") == true)
+        #expect(startCmd.arguments.last?.contains("Huawei_Mate_XT") == true)
+        #expect(startCmd.arguments.last?.contains("-headLess") == false)
+        #expect(startCmd.arguments.last?.contains("-streamOutput") == false)
+
+        let localStartCmd = try adapter.buildStartEmulatorCommand(emulatorName: "HarmonyOS_Phone", host: nil)
+        #expect(localStartCmd.executable == "/bin/sh")
+        #expect(localStartCmd.arguments == ["-c", "nohup Emulator -start 'HarmonyOS_Phone' >/dev/null 2>&1 </dev/null &"])
 
         let navCmd = try adapter.buildDeepLinkCommand(target: "127.0.0.1:5555", url: "gravitas://chat/thread", host: nil)
         #expect(navCmd.executable == "hdc")
@@ -267,14 +274,15 @@ struct LiveAdaptersAndManagerTests {
         #expect(darkCmd.arguments == ["shell", "param", "set", "persist.sys.darkmode", "dark"])
 
         let snapCmd = try adapter.buildSnapshotCommand(target: nil, remotePath: "/data/local/tmp/cap.png", host: nil)
-        #expect(snapCmd.arguments == ["shell", "snapshot_display", "-f", "/data/local/tmp/cap.png"])
+        #expect(snapCmd.arguments == ["shell", "uitest", "screenCap", "-p", "/data/local/tmp/cap.png"])
 
         // Full lifecycle through adapter
         let session = try adapter.start(options: LiveStartOptions(device: "Huawei_Mate_XT", posture: .unfolded))
         #expect(session.platform == .harmony)
         #expect(session.status == "running")
-        #expect(session.metadata["headless"] == "true")
-        #expect(session.metadata["streamOutput"] == "true")
+        #expect(session.device == "127.0.0.1:5555")
+        #expect(session.metadata["target"] == "127.0.0.1:5555")
+        #expect(session.metadata["emulatorName"] == "Huawei_Mate_XT")
 
         let route = RouteManifest.gravitasStarter().route(id: "chat-populated")!
         let navReceipt = try adapter.navigate(route: route, deepLink: route.deepLink, fixture: "Populated", theme: .dark, session: session)
@@ -835,7 +843,7 @@ struct LiveAdaptersAndManagerTests {
             if spec.executable == "Emulator" && spec.arguments == ["-list"] {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "Huawei_Mate_XT\n")
             }
-            if spec.executable == "Emulator" && spec.arguments == ["-start", "Huawei_Mate_XT", "-headLess", "true", "-streamOutput", "true"] {
+            if spec.executable == "/bin/sh" && spec.arguments.last?.contains("Emulator -start 'Huawei_Mate_XT'") == true {
                 hState.booted = true
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "started\n")
             }
@@ -854,7 +862,63 @@ struct LiveAdaptersAndManagerTests {
         let harmonyCap = try bootAdapter.capture(outputPath: tmpHarmony.path, session: nil)
         #expect(harmonyCap.ok)
         #expect(harmonyCap.bytes == fakePNG.count)
-        #expect(bootableMock.executedSpecs.contains(where: { $0.executable == "Emulator" && $0.arguments.contains("Huawei_Mate_XT") }))
+        #expect(bootableMock.executedSpecs.contains(where: {
+            $0.executable == "/bin/sh"
+                && $0.arguments.last?.contains("nohup Emulator -start 'Huawei_Mate_XT'") == true
+                && $0.arguments.last?.contains("-headLess") == false
+                && $0.arguments.last?.contains("-streamOutput") == false
+        }))
+    }
+
+    @Test("HarmonyOSLiveAdapter.start boots Emulator 6.1+ detached and polls hdc list targets until ready")
+    func harmonyStartPollsHDCTargetsAfterDetachedLaunch() throws {
+        final class PollState: @unchecked Sendable {
+            var launched = false
+            var pollCount = 0
+        }
+        let state = PollState()
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "which" {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/deveco/bin/\(spec.arguments.first ?? "hdc")\n")
+            }
+            if spec.executable.hasSuffix("/Emulator") && spec.arguments == ["-version"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "HarmonyOS Emulator :6.1.1.200\n")
+            }
+            if spec.executable == "Emulator" && spec.arguments == ["-list"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "HarmonyOS_Phone\n")
+            }
+            if spec.executable == "/bin/sh" && spec.arguments.last?.contains("nohup Emulator -start 'HarmonyOS_Phone'") == true {
+                state.launched = true
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            if spec.executable == "hdc" && spec.arguments == ["list", "targets"] {
+                if !state.launched {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "[Empty]\n")
+                }
+                state.pollCount += 1
+                if state.pollCount >= 2 {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "127.0.0.1:5555\n")
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "[Empty]\n")
+            }
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
+        }
+
+        let adapter = HarmonyOSLiveAdapter(
+            executor: mock,
+            emulatorBootWaitMilliseconds: 10,
+            bootTimeoutSeconds: 5.0,
+            bootPollIntervalMilliseconds: 10
+        )
+        let session = try adapter.start(options: LiveStartOptions())
+        #expect(state.launched)
+        #expect(state.pollCount >= 2)
+        #expect(session.device == "127.0.0.1:5555")
+        #expect(session.metadata["target"] == "127.0.0.1:5555")
+        #expect(session.metadata["emulatorName"] == "HarmonyOS_Phone")
+        #expect(mock.executedSpecs.allSatisfy { spec in
+            !spec.displayString.contains("-headLess") && !spec.displayString.contains("-streamOutput")
+        })
     }
 
     // MARK: - Wave 1: Flow Assertions, GraderBridge & Android AVD Auto-Boot

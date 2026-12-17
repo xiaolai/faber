@@ -1,24 +1,30 @@
 import Foundation
 
-/// Tier 3 HarmonyOS NEXT live surface adapter using Huawei DevEco Studio headless emulator
-/// (`Emulator -start <name> -headLess true -streamOutput true`) and `hdc`
-/// (`aa start -U`, `uitest uiInput click/inputText`, `snapshot_display`, dark mode setting),
+/// Tier 3 HarmonyOS NEXT live surface adapter using Huawei DevEco Studio 6.1+ Emulator CLI
+/// (`Emulator -start <name>`, `Emulator -stop <name>`, `Emulator -list`) and `hdc`
+/// (`aa start -U`, `uitest uiInput click/inputText`, `uitest screenCap -p`, dark mode setting),
 /// with SSH remote-host delegation (`--host <ssh-alias>`).
 public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
     public let platform: LivePlatform = .harmony
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
     public let emulatorBootWaitMilliseconds: Int
+    public let bootTimeoutSeconds: TimeInterval
+    public let bootPollIntervalMilliseconds: Int
 
     public static let defaultEmulatorName = "Huawei_Phone"
     private static let remoteSnapshotPath = "/data/local/tmp/faber-harmony-capture.png"
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
-        emulatorBootWaitMilliseconds: Int = 2500
+        emulatorBootWaitMilliseconds: Int = 2500,
+        bootTimeoutSeconds: TimeInterval = 60.0,
+        bootPollIntervalMilliseconds: Int = 500
     ) {
         self.executor = executor
         self.emulatorBootWaitMilliseconds = max(0, emulatorBootWaitMilliseconds)
+        self.bootTimeoutSeconds = max(0.05, bootTimeoutSeconds)
+        self.bootPollIntervalMilliseconds = max(5, bootPollIntervalMilliseconds)
     }
 
     public func probe(host: String?) -> LiveCapabilityStatus {
@@ -50,7 +56,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
                 let imageNote = emuInfo.installedSystemImages.isEmpty
                     ? ""
                     : " Installed system image(s): \(emuInfo.installedSystemImages.joined(separator: ", "))."
-                return "DevEco Studio Emulator \(verLabel) is GUI-only (lacks headless `-start -headLess true` / `-list` CLI added in DevEco Studio 6.1+, and DevEco 5.0.3 does not support HarmonyOS 5.0.5 API 17 standalone launch).\(imageNote) Upgrade DevEco Studio to 5.0.5+/6.1+ (or boot a device/emulator connected to `hdc list targets`, or delegate via `--host <remote-host>`)."
+                return "DevEco Studio Emulator \(verLabel) is GUI-only (lacks `-start`/`-list` CLI added in DevEco Studio 6.1+, and DevEco 5.0.3 does not support HarmonyOS 5.0.5 API 17 standalone launch).\(imageNote) Upgrade DevEco Studio to 6.1+ (or boot a device/emulator connected to `hdc list targets`, or delegate via `--host <remote-host>`)."
             }
             if emulators.isEmpty {
                 return "HDC installed, but no HarmonyOS target or DevEco Emulator connected ('hdc list targets' returned [Empty])."
@@ -101,18 +107,22 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             if emulatorProbe.available && emuInfo.supportsHeadlessCLI {
                 let startSpec = try buildStartEmulatorCommand(emulatorName: requestedDevice, host: host)
                 try executor.executeChecked(startSpec)
+                let bootedTarget = try waitForBootedHDCTarget(
+                    emulatorName: requestedDevice,
+                    startCommand: startSpec.displayString,
+                    host: host
+                )
                 return LiveSession(
                     sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
                     platform: .harmony,
-                    device: requestedDevice,
+                    device: bootedTarget,
                     posture: posture,
                     host: hostLabel,
                     status: "running",
                     startedAt: ISO8601DateFormatter().string(from: Date()),
                     metadata: [
+                        "target": bootedTarget,
                         "emulatorName": requestedDevice,
-                        "headless": "true",
-                        "streamOutput": "true",
                         "startCommand": startSpec.displayString,
                     ]
                 )
@@ -155,18 +165,22 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         }
         let startSpec = try buildStartEmulatorCommand(emulatorName: emulatorName, host: host)
         try executor.executeChecked(startSpec)
+        let bootedTarget = try waitForBootedHDCTarget(
+            emulatorName: emulatorName,
+            startCommand: startSpec.displayString,
+            host: host
+        )
 
         let metadata: [String: String] = [
+            "target": bootedTarget,
             "emulatorName": emulatorName,
-            "headless": "true",
-            "streamOutput": "true",
             "startCommand": startSpec.displayString,
         ]
 
         return LiveSession(
             sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
             platform: .harmony,
-            device: emulatorName,
+            device: bootedTarget,
             posture: posture,
             host: hostLabel,
             status: "running",
@@ -348,12 +362,14 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
                 let startSpec = try buildStartEmulatorCommand(emulatorName: candidateEmulator, host: host)
                 commands.append(startSpec.displayString)
                 try executor.executeChecked(startSpec)
-                if emulatorBootWaitMilliseconds > 0 {
-                    Thread.sleep(forTimeInterval: Double(emulatorBootWaitMilliseconds) / 1000.0)
-                }
-                activeTargets = discoverHDCTargets(host: host)
-                if let firstTarget = activeTargets.first {
-                    target = (requestedTarget == candidateEmulator) ? firstTarget : (requestedTarget ?? firstTarget)
+                if let bootedTarget = pollForHDCTarget(host: host) {
+                    activeTargets = [bootedTarget]
+                    target = (requestedTarget == candidateEmulator) ? bootedTarget : (requestedTarget ?? bootedTarget)
+                } else {
+                    activeTargets = discoverHDCTargets(host: host)
+                    if let firstTarget = activeTargets.first {
+                        target = (requestedTarget == candidateEmulator) ? firstTarget : (requestedTarget ?? firstTarget)
+                    }
                 }
             }
             guard !activeTargets.isEmpty else {
@@ -361,7 +377,9 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
                     "No HarmonyOS device or running emulator found ('hdc list targets' returned [Empty]) on '\(host ?? "local")'. Connect a HarmonyOS device or boot a DevEco Emulator."
                 )
             }
-        } else if let requestedTarget, !activeTargets.contains(requestedTarget) && session?.metadata["emulatorName"] == nil {
+        } else if let requestedTarget, !activeTargets.contains(requestedTarget) {
+            target = activeTargets.first
+        } else if target == nil {
             target = activeTargets.first
         }
 
@@ -415,12 +433,13 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
 
     // MARK: - Command Builders (Public for Deterministic Unit Tests)
 
+    /// Launches a HarmonyOS Emulator 6.1+ instance (`Emulator -start <name>`) detached in the
+    /// background so `ProcessCommandExecutor` does not deadlock waiting for the long-running
+    /// emulator process to exit. Note: Emulator 6.1.1.200 does not accept `-headLess` or `-streamOutput`.
     public func buildStartEmulatorCommand(emulatorName: String, host: String?) throws -> RuntimeCommandSpec {
         let safeName = try RuntimeInputSanitizer.validateDeviceIdentifier(emulatorName)
-        let local = RuntimeCommandSpec(
-            executable: "Emulator",
-            arguments: ["-start", safeName, "-headLess", "true", "-streamOutput", "true"]
-        )
+        let script = "nohup Emulator -start \(SSHCommandBuilder.shellQuote(safeName)) >/dev/null 2>&1 </dev/null &"
+        let local = RuntimeCommandSpec(executable: "/bin/sh", arguments: ["-c", script])
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
@@ -523,10 +542,13 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         }
     }
 
+    /// Captures a native PNG screenshot on HarmonyOS NEXT via `hdc shell uitest screenCap -p <remotePath>`.
+    /// (`snapshot_display -f` on HarmonyOS 5.0.5 rejects `.png` and requires `.jpeg`, whereas `uitest screenCap -p`
+    /// writes a direct lossless RGBA PNG.)
     public func buildSnapshotCommand(target: String?, remotePath: String, host: String?) throws -> RuntimeCommandSpec {
         try buildHDCCommand(
             target: target,
-            args: ["shell", "snapshot_display", "-f", remotePath],
+            args: ["shell", "uitest", "screenCap", "-p", remotePath],
             host: host
         )
     }
@@ -625,8 +647,8 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// Returns `true` if the probed `Emulator` binary supports DevEco Studio 6.1+ headless CLI flags
-    /// (`-list`, `-start <name> -headLess true -streamOutput true`). Pre-6.1 binaries (e.g. 5.0.3.405)
+    /// Returns `true` if the probed `Emulator` binary supports DevEco Studio 6.1+ CLI flags
+    /// (`-list`, `-start <name>`, `-stop <name>`). Pre-6.1 binaries (e.g. 5.0.3.405)
     /// reject `-version`/`-list`/`-start` with `Unknown option` and only offer a GUI Cocoa window.
     public static func isHeadlessCLISupported(versionOutput: String?, sdkPackageVersion: String?) -> Bool {
         if let versionOutput, versionOutput.localizedCaseInsensitiveContains("unknown option") {
@@ -657,7 +679,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             ? ""
             : " Installed system image(s): \(emuInfo.installedSystemImages.joined(separator: ", "))."
         return LiveRuntimeError.invalidInput(
-            "Refusing to launch GUI-only DevEco Studio Emulator \(ver) on '\(hostLabel)' (no headless `-start -headLess true` support; 'hdc list targets' returned [Empty]).\(imgDetail) Upgrade DevEco Studio to 5.0.5+/6.1+ for API 17 headless CLI, boot an emulator/device connected via `hdc`, or configure a remote `--host`."
+            "Refusing to launch GUI-only DevEco Studio Emulator \(ver) on '\(hostLabel)' (no `-start`/`-list` CLI support; 'hdc list targets' returned [Empty]).\(imgDetail) Upgrade DevEco Studio to 6.1+ for API 17 CLI launch, boot an emulator/device connected via `hdc`, or configure a remote `--host`."
         )
     }
 
@@ -815,6 +837,38 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter {
             return Data(data[range.lowerBound...])
         }
         return data
+    }
+
+    private func waitForBootedHDCTarget(
+        emulatorName: String,
+        startCommand: String,
+        host: String?
+    ) throws -> String {
+        if let target = pollForHDCTarget(host: host) {
+            return target
+        }
+        throw LiveRuntimeError.commandFailed(
+            command: startCommand,
+            exitCode: 1,
+            stderr: "Timed out waiting for HarmonyOS Emulator '\(emulatorName)' to register with `hdc list targets`."
+        )
+    }
+
+    private func pollForHDCTarget(host: String?) -> String? {
+        if let first = discoverHDCTargets(host: host).first {
+            return first
+        }
+        guard emulatorBootWaitMilliseconds > 0 else {
+            return nil
+        }
+        let deadline = Date().addingTimeInterval(bootTimeoutSeconds)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: Double(bootPollIntervalMilliseconds) / 1000.0)
+            if let first = discoverHDCTargets(host: host).first {
+                return first
+            }
+        }
+        return nil
     }
 
     private func discoverHDCTargets(host: String?) -> [String] {
