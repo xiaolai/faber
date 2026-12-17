@@ -649,7 +649,8 @@ public enum VisualDiffEngine {
         heatmapOutputURL: URL? = nil,
         threshold: Double = defaultThreshold,
         ssimThreshold: Double? = nil,
-        ignoreRegions: [IgnoreRegion] = []
+        ignoreRegions: [IgnoreRegion] = [],
+        allowSparseCoverage: Bool = false
     ) throws -> AuditDiffReceipt {
         guard threshold.isFinite, threshold >= 0.0, threshold <= 1.0 else {
             throw VisualDiffError.invalidThreshold(threshold)
@@ -681,7 +682,8 @@ public enum VisualDiffEngine {
                 heatmapOutputURL: heatmapOutputURL,
                 threshold: threshold,
                 ssimThreshold: ssimThreshold,
-                ignoreRegions: ignoreRegions
+                ignoreRegions: ignoreRegions,
+                allowSparseCoverage: allowSparseCoverage
             )
             return AuditDiffReceipt(
                 passed: single.passed,
@@ -748,7 +750,8 @@ public enum VisualDiffEngine {
                     outputContactSheetURL: contactOut,
                     threshold: threshold,
                     ssimThreshold: ssimThreshold,
-                    ignoreRegions: ignoreRegions
+                    ignoreRegions: ignoreRegions,
+                    allowSparseCoverage: allowSparseCoverage
                 )
                 if firstContactSheet == nil {
                     firstContactSheet = diff.contactSheetPath

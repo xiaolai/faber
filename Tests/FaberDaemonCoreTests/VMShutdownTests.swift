@@ -42,6 +42,22 @@ struct VMShutdownTests {
         return manager
     }
 
+    @Test("A session cannot shut down a replacement guest under the same VM name")
+    func sessionPID() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let guest = Guest()
+        let manager = try manager(for: guest)
+        #expect(try !manager.stopWindowsQEMU(vmName: "faber-windows", expectedPID: 1234568).ok)
+        #expect(guest.sent.isEmpty)
+        #expect(!guest.quitRequested)
+        #expect(FileManager.default.fileExists(atPath: pidFile.path))
+        guest.onPause = { guest.probeError = ESRCH; guest.onPause = nil }
+        let result = try manager.stopWindowsQEMU(vmName: "faber-windows", expectedPID: 1234567)
+        #expect(result.ok && result.backend == "qemu-hvf")
+        #expect(guest.sent == [SIGTERM])
+        #expect(!FileManager.default.fileExists(atPath: pidFile.path))
+    }
+
     @Test("Signal denial does not fall through to a monitor quit or another signal")
     func signalDenied() throws {
         defer { try? FileManager.default.removeItem(at: root) }

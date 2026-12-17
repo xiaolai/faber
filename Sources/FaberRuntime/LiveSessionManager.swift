@@ -835,7 +835,8 @@ public final class LiveSessionManager: @unchecked Sendable {
         platform: LivePlatform,
         options: LiveStartOptions = LiveStartOptions(),
         targetId: String? = nil,
-        source: String = "cli"
+        source: String = "cli",
+        windowsOwner: LocalVMManager? = nil
     ) throws -> LiveSession {
         let adapter = try adapter(for: platform)
         let normalizedHostInput = normalizedOptional(options.host)
@@ -861,14 +862,28 @@ public final class LiveSessionManager: @unchecked Sendable {
             // Detect a damaged registry before asking an adapter to launch a guest.
             // Re-read under the exclusive lock when inserting, since peers may start meanwhile.
             _ = try loadSessions()
+            // Only a caller assuming responsibility for VM power-off needs
+            // a managed QEMU binding. Other clients may attach to UTM or SSH.
+            let owner = platform == .windows && resolvedHost == nil ? windowsOwner : nil
+            if let owner {
+                let guest = owner.probeWindowsDefaultVM()
+                guard guest.provisioned, guest.backend == "qemu-hvf",
+                      guest.vmName == (resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)) else {
+                    throw LiveRuntimeError.invalidInput("A matching managed Windows VM is required. Run faber vm setup windows.")
+                }
+            }
             let started = try adapter.start(options: effectiveOptions)
             guard started.platform == platform, normalizedOptional(started.sessionId) != nil else {
                 throw LiveRuntimeError.invalidInput("Adapter returned an invalid session identity.")
             }
             var metadata = started.metadata
-            if platform == .windows, resolvedHost == nil, started.host != "local" {
-                // The Windows adapter uses its forwarded SSH endpoint as the default device label.
-                metadata["vmName"] = resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)
+            if let owner {
+                let guest = try owner.windowsGuest(forwardedHost: started.host)
+                guard guest.name == (resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)) else {
+                    throw LiveRuntimeError.ioFailed("The Windows adapter connected to a different guest.")
+                }
+                metadata["vmName"] = guest.name
+                metadata["vmPID"] = String(guest.pid)
             }
             metadata["targetId"] = normalizedOptional(targetId) ?? metadata["targetId"]
                 ?? [platform.rawValue, started.posture?.rawValue].compactMap { $0 }.joined(separator: "-")
@@ -2256,7 +2271,7 @@ public final class LiveSessionManager: @unchecked Sendable {
         return (session, existing == nil)
     }
 
-    private func loadSessions() throws -> [LiveSession] {
+    package func loadSessions() throws -> [LiveSession] {
         sessionsLock.lock()
         defer { sessionsLock.unlock() }
         return try withFileLock(exclusive: false) { try loadSessionsUnlocked() }

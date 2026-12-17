@@ -37,6 +37,7 @@ extension DaemonRouter {
         let beforePath, afterPath, sheetOut, heatmapOut: String?
         let threshold, minSsim: Double?
         let ignoreRegions: [IgnoreRegion]?
+        let allowSparseCoverage: Bool?
         let op, baselinesDir, imagePath, candidatePath: String?
         let name, platform, theme, posture, osVersion: String?
         let scale: Double?
@@ -54,7 +55,8 @@ extension DaemonRouter {
             return try JSONValue(encoding: VisualDiffEngine.diffImages(
                 beforeURL: file(options.beforePath), afterURL: file(options.afterPath),
                 outputContactSheetURL: sheet, heatmapOutputURL: heatmap,
-                threshold: threshold, ssimThreshold: options.minSsim, ignoreRegions: masks
+                threshold: threshold, ssimThreshold: options.minSsim, ignoreRegions: masks,
+                allowSparseCoverage: options.allowSparseCoverage ?? false
             ))
         }
 

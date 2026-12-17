@@ -93,10 +93,14 @@ final class UnixSocket: Sendable {
         return data
     }
 
-    func readRPC() throws -> JSONRPCMessage {
+    func readControlFrame() throws -> Data {
         let prefix = try readExactly(JSONRPCCodec.headerSize)
         let count = try JSONRPCCodec.payloadLength(from: prefix)
-        return try JSONRPCCodec.decode(prefix + readExactly(count))
+        return try prefix + readExactly(count)
+    }
+
+    func readRPC() throws -> JSONRPCMessage {
+        try JSONRPCCodec.decode(readControlFrame())
     }
 
     func readFrame() throws -> MediaFrame {

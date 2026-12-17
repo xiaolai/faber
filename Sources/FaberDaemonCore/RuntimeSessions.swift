@@ -8,6 +8,22 @@ import FaberRuntime
 /// a synchronous AX/DOM snapshot is deliberately ineligible for grading.
 struct RuntimeSessions: SessionRuntime {
     let paths: DaemonPaths
+    let windows: LocalVMManager
+    // Windows sessions on separate RPC lanes can share a single guest. A
+    // lifecycle operation takes this lock before any short registry access.
+    // Never hold a registry file lock while asking the VM owner to stop.
+    private static let windowsLifecycle = NSLock()
+
+    init(paths: DaemonPaths, windows: LocalVMManager = LocalVMManager()) {
+        self.paths = paths
+        self.windows = windows
+    }
+
+    private func lifecycle<T>(_ platform: LivePlatform, _ body: () throws -> T) rethrows -> T {
+        if platform == .windows { return try Self.windowsLifecycle.withLock(body) }
+        return try body()
+    }
+
     private var sessionsURL: URL { paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json") }
 
     private func manager(for session: Session? = nil) -> LiveSessionManager {
@@ -36,45 +52,68 @@ struct RuntimeSessions: SessionRuntime {
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
             bundleId: platform == .web ? nil : request.bundleId ?? target?.app,
             allowHostWindow: false)
-        return try manager().start(platform: platform, options: options, targetId: request.targetId, source: "studio")
+        return try lifecycle(platform) {
+            try manager().start(platform: platform, options: options, targetId: request.targetId,
+                                source: "studio", windowsOwner: windows)
+        }
     }
 
     func discardStart(_ live: LiveSession) throws {
         // Undo only this registration. A preexisting guest may still be shared.
-        try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
+        try lifecycle(live.platform) {
+            try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
+        }
     }
 
-    func stop(_ session: Session) throws -> Bool {
+    func stop(_ session: Session) throws -> StopOutcome {
+        guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
-        guard let platform = LivePlatform(rawValue: session.platform.rawValue),
-              let live = manager.activeSession(for: platform, sessionId: session.session) else {
-            throw JSONRPCError.offline("No matching runtime session to stop")
-        }
-        if platform == .windows, let vmName = live.metadata["vmName"] {
-            let shared = manager.loadActiveSessions().contains {
-                $0.sessionId != live.sessionId && $0.platform == platform && $0.metadata["vmName"] == vmName
+        if platform == .windows {
+            return try lifecycle(platform) {
+                let registered = try manager.loadSessions()
+                let matches = registered.filter { $0.sessionId == session.session && $0.platform == platform }
+                guard matches.count == 1, let live = matches.first, let name = live.metadata["vmName"],
+                      let pid = live.metadata["vmPID"].flatMap(pid_t.init) else {
+                    throw JSONRPCError.offline("Missing Windows guest ownership information.")
+                }
+                let shared = registered.contains {
+                    $0.sessionId != live.sessionId && $0.platform == platform &&
+                        ($0.metadata["vmName"] == name || $0.host == live.host)
+                }
+                if !shared {
+                    let owner = try windows.windowsGuest(forwardedHost: live.host)
+                    guard owner.name == name, owner.pid == pid else {
+                        throw JSONRPCError.offline("The Windows guest identity changed.")
+                    }
+                    let vm = try windows.stopWindowsQEMU(vmName: owner.name, expectedPID: owner.pid)
+                    guard vm.ok, vm.state == "stopped" else { throw JSONRPCError.offline("Guest still running") }
+                }
+                try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
+                return shared ? .detached : .stopped
             }
-            if !shared {
-                let vm = try LocalVMManager().stop(platform: .windows, name: vmName)
-                guard vm.ok, vm.state == "stopped" else { throw JSONRPCError.offline("Guest still running") }
-            }
-            try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
-            return !shared
         }
-        let receipt = try manager.stop(platform: platform, sessionId: live.sessionId,
+        let receipt = try manager.stop(platform: platform, sessionId: session.session,
                                        adapterOwnsSession: platform == .web, source: "studio")
         guard receipt.ok else { throw JSONRPCError.offline("Session shutdown was not confirmed") }
-        return receipt.action == "stop"
+        switch receipt.action {
+        // An adapter acknowledgment confirms detachment, not process exit.
+        case "stop", "detach": return .detached
+        default: throw JSONRPCError.offline("Unexpected session shutdown response")
+        }
     }
 
-    func apply(_ values: [String: JSONValue], session: Session) throws {
+    func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate {
         struct Change: Decodable {
-            let routeId, fixture: String?
+            let routeId, fixture, contrast, locale: String?
+            let textScale: Double?
             let theme: LiveTheme?
             let posture: DevicePosture?
         }
         let change = try JSONValue.object(values).decode(Change.self)
-        guard values["contrast"] == nil, values["textScale"] == nil, values["locale"] == nil else {
+        // Workbench includes its baseline preferences on every route change.
+        // Legacy adapters can preview this state but cannot certify those values.
+        guard (change.contrast ?? "normal") == "normal", (change.textScale ?? 1) == 1,
+              (change.locale ?? "en-US") == "en-US" else {
             throw JSONRPCError.offline("This adapter cannot confirm contrast, text scale or locale.")
         }
         let manager = manager(for: session)
@@ -82,12 +121,17 @@ struct RuntimeSessions: SessionRuntime {
               let live = manager.activeSession(for: platform, sessionId: session.session) else {
             throw JSONRPCError.offline("Missing live session")
         }
-        if let posture = change.posture, posture != live.posture {
+        // A fixture query parameter alone proves neither seeding nor readiness.
+        let unverified = ["contrast", "textScale", "locale", "fixture"].filter { values[$0] != nil }
+        func resize() throws {
+            guard let posture = change.posture, posture != live.posture else { return }
             let receipt = try manager.input(platform: platform, action: .posture(posture),
                                             sessionId: session.session, source: "studio")
             guard receipt.ok else { throw JSONRPCError.offline("Resize failed") }
         }
-        guard change.routeId != nil || change.theme != nil || change.fixture != nil else { return }
+        guard change.routeId != nil || change.theme != nil || change.fixture != nil else {
+            return TargetUpdate(unverifiedSettings: unverified, perform: resize)
+        }
         let routeId = change.routeId ?? live.metadata["routeId"] ?? "base"
         let route: RouteDefinition
         if let path = session.manifestPath {
@@ -110,10 +154,13 @@ struct RuntimeSessions: SessionRuntime {
         }
         let manifest = RouteManifest(app: session.targetId, deepLinkScheme: "faber",
                                      webBaseURL: live.metadata["baseURL"], routes: [route])
-        let result = try manager.navigate(manifest: manifest, routeId: routeId, platform: platform,
-                                          theme: change.theme, fixture: change.fixture, sessionId: session.session,
-                                          source: "studio")
-        guard result.ok else { throw JSONRPCError.offline("Navigation failed") }
+        return TargetUpdate(unverifiedSettings: unverified) {
+            try resize()
+            let result = try manager.navigate(manifest: manifest, routeId: routeId, platform: platform,
+                                              theme: change.theme, fixture: change.fixture, sessionId: session.session,
+                                              source: "studio")
+            guard result.ok else { throw JSONRPCError.offline("Navigation failed") }
+        }
     }
 
     func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation {
@@ -155,7 +202,8 @@ struct RuntimeSessions: SessionRuntime {
         let validCoordinates = [action.xy, action.endXY].compactMap { $0 }.allSatisfy {
             (0..<width).contains($0[0]) && (0..<height).contains($0[1])
         }
-        guard validCoordinates, (action.durationMs ?? 0) <= min(request.timeoutMs, 30_000),
+        guard validCoordinates, action.op != .type || (action.xy == nil && action.norm == nil),
+              (action.durationMs ?? 0) <= min(request.timeoutMs, 30_000),
               platform != .web || action.op == .wait else {
             // The legacy web adapter may retry dispatched input internally.
             // Only a driver providing a single-dispatch contract may send it.

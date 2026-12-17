@@ -101,6 +101,45 @@ struct SessionRPCTests {
         #expect(runtime.actions.withLock { $0 } == ["once", "lost"])
     }
 
+    @Test("Evidence lost after dispatch stays unknown across daemon restarts, with no second dispatch")
+    func evidenceLoss() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let runtime = Surface(root: root)
+        let service = try FaberDaemonService(paths: paths, runtime: runtime)
+        try service.start()
+        defer { service.stop() }
+        let client = FaberDaemonClient(paths: paths, timeout: 2)
+        let session = try open(client)
+        let observation = try inspect(client, session)
+        let request = try ActRequest(session: session.session, epoch: session.epoch,
+                                     snapshot: observation.snapshot, actionId: "lostCapture",
+                                     action: .init(op: .tap, xy: [0, 0]), timeoutMs: 500, thenInspect: true)
+        func checkUnknown() throws {
+            do {
+                _ = try client.call("act", params: JSONValue(encoding: request))
+                Issue.record("A missing post-action capture was accepted")
+            } catch let error as AgentFailure {
+                #expect(error.code == .outcomeUnknown && error.retry == .never)
+            }
+        }
+        try checkUnknown()
+        service.stop()
+        let reopened = try FaberDaemonService(paths: paths, runtime: runtime)
+        try reopened.start()
+        defer { reopened.stop() }
+        try checkUnknown()
+        let next = try ActRequest(session: session.session, epoch: session.epoch, snapshot: observation.snapshot,
+                                  actionId: "preboot", action: .init(op: .tap, xy: [0, 0]), timeoutMs: 500)
+        do {
+            _ = try client.call("act", params: JSONValue(encoding: next))
+            Issue.record("A new action reused a pre-boot snapshot")
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .staleRef && failure.retry == .inspect)
+        }
+        #expect(runtime.actions.withLock { $0 } == ["lostCapture"])
+    }
+
     private func open(_ client: FaberDaemonClient) throws -> Session {
         try client.call("session.start", params: .object(["targetId": .string("webPhone"), "platform": .string("web")]))
             .decode(Session.self)
@@ -121,8 +160,8 @@ struct SessionRPCTests {
             LiveSession(sessionId: "s-" + request.targetId, platform: .web, device: nil, posture: .phone, host: "local",
                         status: "running", startedAt: "now")
         }
-        func stop(_ session: Session) throws -> Bool { throw JSONRPCError.offline("Guest refused shutdown") }
-        func apply(_ values: [String: JSONValue], session: Session) throws {}
+        func stop(_ session: Session) throws -> StopOutcome { throw JSONRPCError.offline("Guest refused shutdown") }
+        func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate { TargetUpdate {} }
         func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation {
             let image = root.appendingPathComponent("frame.png")
             try png.write(to: image)
@@ -135,6 +174,13 @@ struct SessionRPCTests {
         func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt {
             actions.withLock { $0.append(request.actionId) }
             if request.actionId == "lost" { throw POSIXError(.ECONNRESET) }
+            if request.actionId == "lostCapture" {
+                let next = try inspect(InspectRequest(session: session.session, epoch: session.epoch, timeoutMs: 200),
+                                       session: session)
+                try FileManager.default.removeItem(atPath: next.frame.clean.image)
+                return try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
+                    actionId: request.actionId, dispatch: .sent, effect: .unverified, settle: .timeout, observation: next)
+            }
             return try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
                                   actionId: request.actionId, dispatch: .sent, effect: .verified, settle: .stable)
         }

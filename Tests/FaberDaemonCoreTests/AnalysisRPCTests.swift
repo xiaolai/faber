@@ -44,6 +44,13 @@ struct AnalysisRPCTests {
             #expect(error.message == VisualDiffError.fullyMaskedImage.localizedDescription)
         }
         #expect(!FileManager.default.fileExists(atPath: heatmap.path))
+        fields["allowSparseCoverage"] = .bool(true)
+        #expect(throws: JSONRPCError.self) { try daemon.handle("diff.run", .object(fields)) }
+        fields["ignoreRegions"] = try JSONValue(encoding: [IgnoreRegion(x: 0, y: 0, width: 31, height: 32)])
+        let sparse = try daemon.handle("diff.run", .object(fields)).decode(VisualDiffReceipt.self)
+        #expect(!sparse.passed)
+        fields["allowSparseCoverage"] = nil
+        #expect(throws: JSONRPCError.self) { try daemon.handle("diff.run", .object(fields)) }
         fields["ignoreRegions"] = nil
         let receipt = try daemon.handle("diff.run", .object(fields)).decode(VisualDiffReceipt.self)
         #expect(!receipt.passed)

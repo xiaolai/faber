@@ -2,6 +2,9 @@ import Darwin
 import Foundation
 import Testing
 @testable import FaberRuntime
+#if !FABER_APP_STORE
+@testable import FaberDaemonCore
+#endif
 
 @Suite("Runtime isolation and verified outcomes")
 struct RuntimeRegressionTests {
@@ -197,6 +200,64 @@ struct RuntimeRegressionTests {
     }
 
     #if !FABER_APP_STORE
+    private struct ListenerProbe: RuntimeCommandExecutor {
+        let owners: String
+        func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            guard spec.executable == "/usr/sbin/lsof", spec.arguments.contains("-sTCP:LISTEN") else {
+                throw POSIXError(.EINVAL)
+            }
+            return .init(exitCode: 0, stdoutString: owners)
+        }
+    }
+
+    @Test("Concurrent Windows stops detach one peer and shut down only the verified last guest")
+    func windowsLastOwner() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let ledger = try SQLiteLedger(url: paths.databaseURL)
+        let sessions = try ["a", "b"].map { try ledger.startSession(targetId: $0, platform: .windows) }
+        let registry = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json")
+        let host = "127.0.0.1:2222"
+        let entries = sessions.map {
+            LiveSession(sessionId: $0.session, platform: .windows, device: nil, posture: .desktop, host: host,
+                        status: "running", startedAt: "", metadata: ["vmName": "guest", "vmPID": "23456"])
+        }
+        try JSONEncoder().encode(entries).write(to: registry)
+        let pidFile = root.appendingPathComponent("windows/guest.pid")
+        try FileManager.default.createDirectory(at: pidFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "23456".write(to: pidFile, atomically: true, encoding: .utf8)
+        let process = FakeQEMU()
+        process.exitsAfter = SIGTERM
+        var vm = LocalVMManager(executor: ListenerProbe(owners: "p23456\n"), vmRootDirectory: root)
+        vm.qemu = process
+        let runtime = RuntimeSessions(paths: paths, windows: vm)
+        let stopped = try await withThrowingTaskGroup(of: Bool.self) { group in
+            for session in sessions {
+                group.addTask { try runtime.stop(session) == .stopped }
+            }
+            var count = 0
+            for try await result in group where result { count += 1 }
+            return count
+        }
+        #expect(stopped == 1)
+        #expect(process.sent == [SIGTERM])
+        #expect(try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: registry)).isEmpty)
+
+        // A changed listener or ambiguous port ownership cannot authorize a signal.
+        process.sent = []
+        try "34567".write(to: pidFile, atomically: true, encoding: .utf8)
+        let original = try JSONEncoder().encode([entries[0]])
+        try original.write(to: registry)
+        for owners in ["p34567\n", "p23456\np34567\n", ""] {
+            var changed = LocalVMManager(executor: ListenerProbe(owners: owners), vmRootDirectory: root)
+            changed.qemu = process
+            let replacement = RuntimeSessions(paths: paths, windows: changed)
+            #expect(throws: (any Error).self) { try replacement.stop(sessions[0]) }
+            #expect(process.sent.isEmpty)
+            #expect(try Data(contentsOf: registry) == original)
+        }
+    }
+
     @Test("QMP negotiates capabilities and requests quit over the guest monitor")
     func qmpWire() throws {
         let manager = LocalVMManager(executor: StubExecutor(), vmRootDirectory: root)

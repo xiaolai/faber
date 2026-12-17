@@ -104,7 +104,8 @@ extension DaemonRouter {
         if let posture = target.posture { fields["posture"] = .string(posture.rawValue) }
         cell["session"] = .string(session.session)
         do {
-            let (observed, digest) = try applyTarget(fields, session: session.session)
+            let (observed, digest, unverified) = try applyTarget(fields, session: session.session)
+            guard unverified.isEmpty else { return "UNSUPPORTED_SETTINGS" }
             cell["snapshot"] = .string(observed.snapshot)
             cell["epoch"] = .unsigned(observed.epoch)
             guard observed.isGradable else { return "UNSETTLED_FRAME" }

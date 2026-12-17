@@ -61,8 +61,8 @@ extension DaemonRouter {
             }
             var fields: [String: JSONValue] = ["session": .string(session.session), "routeId": .string(route)]
             fields["fixture"] = request.fixture.map(JSONValue.string)
-            let (observation, _) = try applyTarget(fields, session: session.session)
-            guard observation.isGradable, let observed = observation.routeObserved,
+            let (observation, _, unverified) = try applyTarget(fields, session: session.session)
+            guard unverified.isEmpty, observation.isGradable, let observed = observation.routeObserved,
                   !observed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return receipt("target.set", 3, "Dispatched the route but could not verify it.", effect: "unverified")
             }

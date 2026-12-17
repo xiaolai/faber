@@ -36,16 +36,51 @@ struct DaemonServiceTests {
         let filter: JSONValue = .object(["targetId": .string("webPhone")])
         #expect(try client.call("session.list", params: filter) == .object(["sessions": .array([try JSONValue(encoding: phone)])]))
         let stop: JSONValue = .object(["session": .string(desktop.session)])
-        #expect(try client.call("session.stop", params: stop) == .object(["ok": .bool(true), "verifiedDead": .bool(true)]))
+        #expect(try client.call("session.stop", params: stop) == .object([
+            "ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)
+        ]))
         #expect(try client.call("session.list") == client.call("session.list", params: filter))
         service.stop()
         let reopened = try FaberDaemonService(paths: paths)
         try reopened.start()
         defer { reopened.stop() }
-        #expect(try client.call("session.list") == .object(["sessions": .array([try JSONValue(encoding: phone)])]))
+        struct List: Decodable { let sessions: [SQLiteLedger.Session] }
+        let restored = try client.call("session.list").decode(List.self).sessions
+        #expect(restored.map(\.session) == [phone.session])
+        #expect(restored.first?.epoch == phone.epoch + 1)
+        let contender = try FaberDaemonService(paths: paths)
+        #expect(throws: POSIXError.self) { try contender.start() }
+        #expect(try client.call("session.list").decode(List.self).sessions == restored)
         #expect(throws: JSONRPCError.self) { try client.call("session.stop", params: stop) }
         #expect(throws: JSONRPCError.self) { try client.call("session.start", params: .object([:])) }
         #expect(throws: JSONRPCError.self) { try client.call("nonexistent") }
+    }
+
+    @Test("Unsupported target settings fail before epoch invalidation, and default settings stay unverified")
+    func settingsPreflight() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let router = try DaemonRouter(paths: paths, runtime: RuntimeSessions(paths: paths))
+        let session = try router.handle("session.start", .object([
+            "targetId": .string("webPhone"), "platform": .string("web"),
+            "baseURL": .string("https://example.invalid")
+        ])).decode(Session.self)
+        let defaults: [String: JSONValue] = [
+            "session": .string(session.session), "routeId": .string("/home"), "theme": .string("light"),
+            "contrast": .string("normal"), "textScale": .integer(1), "locale": .string("en-US")
+        ]
+        let runtime = RuntimeSessions(paths: paths)
+        let plan = try runtime.prepareTarget(defaults, session: session)
+        #expect(plan.unverifiedSettings == ["contrast", "textScale", "locale"])
+        var fixture = defaults
+        fixture["fixture"] = .string("populated")
+        #expect(try runtime.prepareTarget(fixture, session: session).unverifiedSettings.contains("fixture"))
+        for (name, value) in ["contrast": JSONValue.string("increased"), "textScale": .number(1.5),
+                              "locale": .string("zh-CN")] {
+            var fields = defaults
+            fields[name] = value
+            #expect(throws: JSONRPCError.self) { try router.handle("target.set", .object(fields)) }
+        }
+        #expect(try router.ledger.sessions() == [session])
     }
 
     @Test("A lost reply after sending an action never triggers startup or a replay")

@@ -103,6 +103,15 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
+    /// The daemon has just acquired both sockets. Keep durable identities and
+    /// action outcomes, but never dispatch a new action using pre-boot refs.
+    func beginBoot() throws {
+        try lock.withLock {
+            _ = try query("UPDATE sessions SET epoch=epoch+1,updated_at=? WHERE status='running'",
+                          [String(nowMs())])
+        }
+    }
+
     public func stopSession(_ session: String) throws {
         try lock.withLock {
             try query("""

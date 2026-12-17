@@ -45,7 +45,9 @@ public final class DaemonServer: @unchecked Sendable {
 
     deinit { stop() }
 
-    public func start() throws {
+    public func start() throws { try start(onAcquire: {}) }
+
+    func start(onAcquire: () throws -> Void) throws {
         try lock.withLock {
             guard owner == -1 else { return }
             let directory = controlURL.deletingLastPathComponent()
@@ -57,6 +59,9 @@ public final class DaemonServer: @unchecked Sendable {
                 for url in [controlURL, mediaURL] {
                     let listener = try Listener(url: url)
                     listeners.append(listener)
+                }
+                try onAcquire()
+                for listener in listeners {
                     listener.listen { [weak self] socket in self?.accept(socket) }
                 }
             } catch {
@@ -167,16 +172,36 @@ public final class DaemonServer: @unchecked Sendable {
 
     private static func serveControl(_ peer: UnixSocket, handler: Handler) throws {
         while true {
+            let frame = try peer.readControlFrame()
             let reply: JSONRPCMessage?
             do {
-                reply = response(to: try peer.readRPC(), handler: handler)
+                reply = response(to: try JSONRPCCodec.decode(frame), handler: handler)
             } catch is DecodingError {
                 reply = .error(id: .null, error: .init(code: -32700, message: "Parse error"))
             } catch WireCodecError.invalidRPC {
-                reply = .error(id: .null, error: .init(code: -32600, message: "Invalid Request"))
+                reply = recoverInvalidRequest(frame, handler: handler)
             }
             if let reply { try peer.write(JSONRPCCodec.encode(reply)) }
         }
+    }
+
+    /// The shared codec rejects an entire malformed batch before dispatch.
+    /// JSON-RPC still requires one reply per invalid member and per valid
+    /// non-notification. A nested batch is itself an invalid member.
+    private static func recoverInvalidRequest(_ frame: Data, handler: Handler) -> JSONRPCMessage? {
+        let body = frame.dropFirst(JSONRPCCodec.headerSize)
+        guard !body.contains(0), String(validating: body, as: UTF8.self) != nil,
+              let json = try? JSONDecoder().decode(JSONValue.self, from: body) else {
+            return .error(id: .null, error: .init(code: -32700, message: "Parse error"))
+        }
+        let invalid = JSONRPCMessage.error(id: .null, error: .init(code: -32600, message: "Invalid Request"))
+        guard case .array(let batch) = json, !batch.isEmpty else { return invalid }
+        let replies = batch.compactMap { item -> JSONRPCMessage? in
+            guard case .object = item, let request = try? item.decode(JSONRPCMessage.self),
+                  case .request = request else { return invalid }
+            return response(to: request, handler: handler)
+        }
+        return replies.isEmpty ? nil : .batch(replies)
     }
 
     private static func response(to request: JSONRPCMessage, handler: Handler) -> JSONRPCMessage? {

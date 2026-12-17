@@ -63,6 +63,22 @@ struct DaemonControlMediaTests {
         try fixture.ping(UnixSocket.connect(to: fixture.control))
     }
 
+    @Test("Invalid batch members do not suppress valid requests or turn notifications into replies")
+    func mixedBatch() throws {
+        let fixture = try Fixture()
+        defer { fixture.stop() }
+        let client = try UnixSocket.connect(to: fixture.control, timeout: 2)
+        let batch = Data(#"[42,{"jsonrpc":"2.0","method":"echo"},{"jsonrpc":"2.0","method":"echo","id":3}]"#.utf8)
+        try client.write(withUnsafeBytes(of: UInt32(batch.count).bigEndian) { Data($0) } + batch)
+        #expect(try client.readRPC() == .batch([
+            .error(id: .null, error: .init(code: -32600, message: "Invalid Request")),
+            .result(id: .integer(3), value: .null)
+        ]))
+        try client.write(Data([0, 0, 0, 1, 255]))
+        #expect(try client.readRPC() == .error(id: .null, error: .init(code: -32700, message: "Parse error")))
+        try fixture.ping(client)
+    }
+
     @Test("A partial control header cannot stall other clients in the accept backlog")
     func simultaneousClients() throws {
         let fixture = try Fixture()

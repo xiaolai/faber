@@ -9,6 +9,7 @@ import Synchronization
 /// One service owns both channels and the same ledger for the lifetime of faberd.
 public final class FaberDaemonService: Sendable {
     private let server: DaemonServer
+    private let ledger: SQLiteLedger
 
     public convenience init(paths: DaemonPaths = .standard) throws {
         try self.init(paths: paths, runtime: RuntimeSessions(paths: paths))
@@ -16,11 +17,12 @@ public final class FaberDaemonService: Sendable {
 
     init(paths: DaemonPaths, runtime: any SessionRuntime) throws {
         let router = try DaemonRouter(paths: paths, runtime: runtime)
+        ledger = router.ledger
         server = DaemonServer(controlURL: paths.controlURL, mediaURL: paths.mediaURL,
                               mediaHub: router.media, handler: router.handle)
     }
 
-    public func start() throws { try server.start() }
+    public func start() throws { try server.start(onAcquire: ledger.beginBoot) }
     public func stop() { server.stop() }
 }
 
@@ -34,16 +36,24 @@ struct SessionStart: Decodable {
 }
 
 typealias Session = SQLiteLedger.Session
+enum StopOutcome { case stopped, detached }
+
+/// Resolve a request without mutating the surface. Only an update that is
+/// ready for dispatch should invalidate existing references.
+struct TargetUpdate {
+    var unverifiedSettings: [String] = []
+    let perform: () throws -> Void
+}
 
 /// A driver returns the actual runtime identity. It must throw on unverified
 /// shutdown and must never re-dispatch input after a lost acknowledgement.
 protocol SessionRuntime: Sendable {
     func start(_ request: SessionStart) throws -> LiveSession
     func discardStart(_ live: LiveSession) throws
-    func stop(_ session: Session) throws -> Bool
+    func stop(_ session: Session) throws -> StopOutcome
     func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation
     func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt
-    func apply(_ values: [String: JSONValue], session: Session) throws
+    func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate
 }
 
 extension SessionRuntime {
@@ -127,11 +137,13 @@ final class DaemonRouter: Sendable {
             case "pins.op": return try pins(value)
             case "target.set":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
-                let (observation, sha) = try applyTarget(fields, session: id)
-                return .object(["resultsBySession": .object([id: .object([
-                    "status": .string(observation.isGradable ? "settled" : "sampled"),
+                let (observation, sha, unverified) = try applyTarget(fields, session: id)
+                var result: [String: JSONValue] = [
+                    "status": .string(observation.isGradable && unverified.isEmpty ? "settled" : "sampled"),
                     "frameSha256": .string(sha), "epoch": .unsigned(observation.epoch)
-                ])])])
+                ]
+                if !unverified.isEmpty { result["unverifiedSettings"] = .array(unverified.map(JSONValue.string)) }
+                return .object(["resultsBySession": .object([id: .object(result)])])
             case "act", "inspect", "session.stop", "media.subscribe":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
                 return try withSession(id, method: method, value: value)
@@ -165,7 +177,7 @@ final class DaemonRouter: Sendable {
     /// Matrix and interactive navigation must capture exactly the state
     /// applied by this request. Other targets have independent locks.
     func applyTarget(_ fields: [String: JSONValue], session id: String) throws
-        -> (observation: InspectObservation, sha256: String) {
+        -> (observation: InspectObservation, sha256: String, unverifiedSettings: [String]) {
         let supported = ["session", "routeId", "theme", "fixture", "posture", "scope", "contrast", "textScale", "locale"]
         guard fields["session"] == .string(id), fields.keys.allSatisfy(supported.contains),
               ["this", "single", "visible", "all"].contains(try fields["scope"]?.decode(String.self) ?? "single")
@@ -175,17 +187,18 @@ final class DaemonRouter: Sendable {
             guard let current = try ledger.sessions().first(where: { $0.session == id }) else {
                 throw JSONRPCError.invalid("Unknown session")
             }
+            let update = try runtime.prepareTarget(fields, session: current)
             // Invalidate references before applying a potentially destructive
             // navigation, including when its acknowledgement goes missing.
             let epoch = try ledger.advanceEpoch(id)
-            try runtime.apply(fields, session: current)
+            try update.perform()
             if let posture { try ledger.setPosture(posture, session: id) }
             guard let updated = try ledger.sessions().first(where: { $0.session == id }) else {
                 throw JSONRPCError.offline("Session ended during update")
             }
             let request = try InspectRequest(session: id, epoch: epoch, timeoutMs: 10_000)
             let observation = try runtime.inspect(request, session: updated)
-            return (observation, try persist(observation, in: updated))
+            return (observation, try persist(observation, in: updated), update.unverifiedSettings)
         }
     }
 
@@ -225,10 +238,13 @@ final class DaemonRouter: Sendable {
             }
             switch method {
             case "session.stop":
-                let verified = try runtime.stop(current)
+                let outcome = try runtime.stop(current)
                 try ledger.stopSession(id)
                 media.end(session: id)
-                return .object(["ok": .bool(verified), "verifiedDead": .bool(verified)])
+                if outcome == .detached {
+                    return .object(["ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)])
+                }
+                return .object(["ok": .bool(true), "verifiedDead": .bool(true)])
             case "media.subscribe":
                 struct Preference: Decodable {
                     enum Codec: String, Decodable { case png, jpeg, h264 }

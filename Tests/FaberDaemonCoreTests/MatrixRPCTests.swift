@@ -132,9 +132,11 @@ struct MatrixRPCTests {
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         init(mode: Mode = .stable) { self.mode = mode }
 
-        func apply(_ values: [String: JSONValue], session: Session) throws {
-            applied.withLock { $0.append(values) }
-            if mode == .offline { throw JSONRPCError.offline("Lost runtime") }
+        func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate {
+            TargetUpdate {
+                self.applied.withLock { $0.append(values) }
+                if self.mode == .offline { throw JSONRPCError.offline("Lost runtime") }
+            }
         }
 
         func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation {
@@ -153,7 +155,7 @@ struct MatrixRPCTests {
                 settle: mode == .timeout ? .timeout : .stable, viewport: viewport)
         }
         func start(_ request: SessionStart) throws -> LiveSession { throw JSONRPCError.invalid() }
-        func stop(_ session: Session) throws -> Bool { throw JSONRPCError.invalid() }
+        func stop(_ session: Session) throws -> StopOutcome { throw JSONRPCError.invalid() }
         func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt {
             throw JSONRPCError.invalid()
         }

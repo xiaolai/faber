@@ -960,6 +960,39 @@ public struct LocalVMManager: Sendable {
             )
         }
 
+        return try stopQEMU(vmName: vmName, expectedPID: nil)
+    }
+
+    /// The adapter's requested device and the default inventory row need not
+    /// identify the guest serving its SSH connection. Only claim a managed
+    /// QEMU guest when its actual listener and owned pidfile agree.
+    package func windowsGuest(forwardedHost: String) throws -> (name: String, pid: pid_t) {
+        let endpoint = try SSHConnectionSpec.parse(forwardedHost)
+        let unknown = LiveRuntimeError.ioFailed("Cannot verify the Windows guest serving the forwarded endpoint.")
+        guard inet_addr(endpoint.host) == INADDR_LOOPBACK.bigEndian, let port = endpoint.port else { throw unknown }
+        let spec = RuntimeCommandSpec(executable: "/usr/sbin/lsof",
+            arguments: ["-nP", "-a", "-iTCP@\(endpoint.host):\(port)", "-sTCP:LISTEN", "-Fp"])
+        let result = try executor.execute(spec)
+        let owners = result.stdoutString.split(whereSeparator: \.isNewline).filter { $0.first == "p" }
+        guard result.exitCode == 0, owners.count == 1, let pid = pid_t(owners[0].dropFirst()),
+              pid > 1, pid != getpid(), qemu.signal(pid, 0) == 0 else { throw unknown }
+        let dir = vmRootDirectory.appendingPathComponent("windows")
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        let matches = files.filter { file in
+            guard file.pathExtension == "pid", case .guest(pid, _, _) = QEMUPIDFile.read(file) else { return false }
+            return qemu.owns(pid, pidFile: file)
+        }
+        guard matches.count == 1, let file = matches.first else { throw unknown }
+        return (try RuntimeInputSanitizer.validateDeviceIdentifier(file.deletingPathExtension().lastPathComponent), pid)
+    }
+
+    /// A daemon session selected a specific QEMU process. Never rediscover
+    /// its backend by name, which could select a different guest in UTM.
+    package func stopWindowsQEMU(vmName: String, expectedPID: pid_t) throws -> LocalVMActionReceipt {
+        try stopQEMU(vmName: RuntimeInputSanitizer.validateDeviceIdentifier(vmName), expectedPID: expectedPID)
+    }
+
+    private func stopQEMU(vmName: String, expectedPID: pid_t?) throws -> LocalVMActionReceipt {
         let pidURL = vmRootDirectory.appendingPathComponent("windows/\(vmName).pid")
         var commands: [String] = []
         func receipt(_ ok: Bool, _ detail: String) -> LocalVMActionReceipt {
@@ -969,6 +1002,9 @@ public struct LocalVMManager: Sendable {
         let original = QEMUPIDFile.read(pidURL)
         guard case let .guest(pid, _, _) = original else {
             return receipt(false, "Missing or invalid PID for '\(vmName)'. Cannot verify shutdown.")
+        }
+        guard expectedPID == nil || expectedPID == pid else {
+            return receipt(false, "The registered session no longer owns this guest. No signals sent.")
         }
         func verifiedExit() -> LocalVMActionReceipt {
             // QEMU may unlink its own file. Never remove a new guest's PID.
