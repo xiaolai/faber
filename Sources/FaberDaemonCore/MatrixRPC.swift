@@ -74,18 +74,30 @@ extension DaemonRouter {
             }
             if let reason {
                 cell["error"] = .string(reason)
+                cell["missingProductReason"] = .string(reason)
                 complete = false
             }
-            // 'passed' describes the capture checks only. No diff score or
-            // baseline is inferred from a single frame.
+            if let browserProduct = Self.inferredBrowserProduct(for: scenario.target) {
+                cell["browserProduct"] = .string(browserProduct)
+            }
+            // Separate capture status (OBSERVED/SKIPPED) from formal A/B verification verdict.
+            // matrix.run is capture-only (no Baseline A) and NEVER produces a formal PASS verdict.
+            let captureStatus = reason == nil ? "OBSERVED" : "SKIPPED"
+            cell["captureStatus"] = .string(captureStatus)
+            cell["status"] = .string(captureStatus)
+            cell["verificationVerdict"] = .string("INCOMPARABLE")
+            cell["incomparableReason"] = .string(
+                reason ?? "Capture-only run (matrix.run): no Baseline (A) available for formal A/B verification."
+            )
+            // Legacy wire field: describes capture check only, never formal A/B pass.
             cell["passed"] = .bool(reason == nil)
-            cell["status"] = .string(reason == nil ? "OBSERVED" : "SKIPPED")
             cells.append(.object(cell))
         }
 
         let id = UUID().uuidString
         var receipt: [String: JSONValue] = [
             "runId": .string(id), "cells": .array(cells), "artifactsDir": .string(paths.artifactsURL.path),
+            "captureOnly": .bool(true), "verificationVerdict": .string("INCOMPARABLE"),
             "ok": .bool(complete), "exitCode": .integer(complete ? 0 : 3)
         ]
         let digest = try artifacts.put(JSONEncoder().encode(receipt))
@@ -95,28 +107,185 @@ extension DaemonRouter {
         return .object(receipt)
     }
 
+    /// Server-side immutable record of a frozen web A/B matrix run.
+    public struct FrozenWebMatrixRun: Codable, Equatable, Sendable {
+        public let runId: String
+        public let required: WebMatrixRequiredSpec
+        public let rows: [WebMatrixObservationRow]
+        /// Maps capture ID -> immutable SHA-256 digest in `ArtifactStore`.
+        public let captureArtifacts: [String: String]
+        public let jobOutcome: String
+
+        public init(
+            runId: String,
+            required: WebMatrixRequiredSpec,
+            rows: [WebMatrixObservationRow],
+            captureArtifacts: [String: String],
+            jobOutcome: String
+        ) {
+            self.runId = runId
+            self.required = required
+            self.rows = rows
+            self.captureArtifacts = captureArtifacts
+            self.jobOutcome = jobOutcome
+        }
+    }
+
     private struct WebMatrixEvaluateRequest: Decodable {
-        let required: WebMatrixRequiredSpec
-        let rows: [WebMatrixObservationRow]
+        let runId: String?
+        let required: WebMatrixRequiredSpec?
+        let rows: [WebMatrixObservationRow]?
         let jobOutcome: String?
     }
 
-    /// Evaluates a frozen 6-cell A/B web browser matrix (Safari/Chrome/Firefox × 2 scenes)
-    /// and returns exact pass/fail/incomplete counts, rejected rows, gap count, and exit code.
+    private static let forbiddenSelfReportedFields: Set<String> = [
+        "counts", "pass", "fail", "incomplete", "passCount", "failCount", "exitCode", "ok", "passed", "verdict",
+    ]
+
+    /// Freezes a server-side web A/B matrix run into the immutable `ArtifactStore` so
+    /// `matrix.web.evaluate` with `runId` can perform formal evaluation without trusting caller-supplied counts.
+    @discardableResult
+    public func freezeWebMatrixRun(_ record: FrozenWebMatrixRun) throws -> String {
+        let sanitizedId = try Self.sanitizeWebMatrixRunId(record.runId)
+        for (captureId, digest) in record.captureArtifacts {
+            guard !captureId.isEmpty else {
+                throw JSONRPCError.invalid("Frozen web matrix capture ID must be non-empty.")
+            }
+            _ = try artifacts.read(digest)
+        }
+        let encoded = try JSONEncoder().encode(record)
+        let recordDigest = try artifacts.put(encoded)
+        let runsDir = paths.directory.appendingPathComponent("web-matrix-runs", isDirectory: true)
+        try FileManager.default.createDirectory(at: runsDir, withIntermediateDirectories: true)
+        let pointerURL = runsDir.appendingPathComponent("\(sanitizedId).sha256", isDirectory: false)
+        try Data(recordDigest.utf8).write(to: pointerURL, options: .atomic)
+        return recordDigest
+    }
+
+    /// Evaluates a frozen 6-cell A/B web browser matrix (Safari/Chrome/Firefox × 2 scenes).
+    /// - Formal mode (`runId`): loads frozen spec, rows, and immutable artifacts from the daemon's `ArtifactStore`.
+    /// - Offline mode (`required` + `rows`): pure offline analysis; never defaults omitted `jobOutcome` to `"known"`.
+    /// Rejects any self-reported pass/fail counts or verdict overrides.
     func webMatrixEvaluate(_ value: JSONValue) throws -> JSONValue {
-        let allowed: Set<String> = ["required", "rows", "jobOutcome"]
-        guard case .object(let fields) = value,
-              fields.keys.allSatisfy(allowed.contains),
+        let allowed: Set<String> = ["runId", "required", "rows", "jobOutcome"]
+        guard case .object(let fields) = value else {
+            throw JSONRPCError.invalid("Invalid matrix.web.evaluate request.")
+        }
+        if !Self.forbiddenSelfReportedFields.isDisjoint(with: fields.keys) {
+            throw JSONRPCError.invalid("Self-reported pass counts or verdicts are rejected by matrix.web.evaluate.")
+        }
+        guard fields.keys.allSatisfy(allowed.contains),
               let request = try? value.decode(WebMatrixEvaluateRequest.self)
         else {
             throw JSONRPCError.invalid("Invalid matrix.web.evaluate request.")
         }
+
+        if let rawRunId = request.runId {
+            // Formal server-side evaluation: never allow caller to override frozen spec/rows/jobOutcome.
+            guard request.required == nil, request.rows == nil else {
+                throw JSONRPCError.invalid("Formal runId evaluation cannot accept caller-supplied required spec or rows.")
+            }
+            let sanitizedId = try Self.sanitizeWebMatrixRunId(rawRunId)
+            let pointerURL = paths.directory
+                .appendingPathComponent("web-matrix-runs", isDirectory: true)
+                .appendingPathComponent("\(sanitizedId).sha256", isDirectory: false)
+            guard let digestText = try? String(contentsOf: pointerURL, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                !digestText.isEmpty
+            else {
+                throw JSONRPCError.invalid("Unknown frozen web matrix runId '\(rawRunId)'.")
+            }
+            let recordData: Data
+            do {
+                recordData = try artifacts.read(digestText)
+            } catch {
+                throw JSONRPCError.invalid("Frozen web matrix run artifact missing or corrupted for '\(rawRunId)'.")
+            }
+            let frozen = try JSONDecoder().decode(FrozenWebMatrixRun.self, from: recordData)
+            guard frozen.runId == rawRunId else {
+                throw JSONRPCError.invalid("Frozen web matrix runId mismatch.")
+            }
+            // Verify every row's capture exists in the immutable artifact store with intact SHA-256.
+            var verifiedRows: [WebMatrixObservationRow] = []
+            verifiedRows.reserveCapacity(frozen.rows.count)
+            for row in frozen.rows {
+                if let captureId = row.capture, !captureId.isEmpty {
+                    guard let digest = frozen.captureArtifacts[captureId],
+                          (try? artifacts.read(digest)) != nil
+                    else {
+                        // Missing/corrupted immutable artifact invalidates this capture.
+                        verifiedRows.append(WebMatrixObservationRow(
+                            run: row.run,
+                            fixture: row.fixture,
+                            viewportCSS: row.viewportCSS,
+                            target: row.target,
+                            scene: row.scene,
+                            side: row.side,
+                            bundle: row.bundle,
+                            product: row.product,
+                            driver: row.driver,
+                            observedVersion: row.observedVersion,
+                            driverVersion: row.driverVersion,
+                            capture: nil,
+                            freshCapture: false,
+                            checks: row.checks
+                        ))
+                        continue
+                    }
+                }
+                verifiedRows.append(row)
+            }
+            let trimmedOutcome = frozen.jobOutcome.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveOutcome = trimmedOutcome.isEmpty ? "unknown" : trimmedOutcome
+            let result = WebMatrixEvaluator.evaluate(
+                required: frozen.required,
+                rows: verifiedRows,
+                jobOutcome: effectiveOutcome
+            )
+            guard case .object(var encoded) = try JSONValue(encoding: result) else {
+                throw JSONRPCError.invalid("Could not encode evaluation result.")
+            }
+            encoded["evaluationMode"] = .string("formal")
+            encoded["runId"] = .string(rawRunId)
+            return .object(encoded)
+        }
+
+        // Offline analysis mode: requires both `required` and `rows`, never defaults omitted `jobOutcome` to "known".
+        guard let required = request.required, let rows = request.rows else {
+            throw JSONRPCError.invalid("matrix.web.evaluate requires either 'runId' or both 'required' and 'rows'.")
+        }
+        let trimmedOutcome = request.jobOutcome?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let effectiveOutcome = trimmedOutcome.isEmpty ? "unknown" : trimmedOutcome
         let result = WebMatrixEvaluator.evaluate(
-            required: request.required,
-            rows: request.rows,
-            jobOutcome: request.jobOutcome ?? "known"
+            required: required,
+            rows: rows,
+            jobOutcome: effectiveOutcome
         )
-        return try JSONValue(encoding: result)
+        guard case .object(var encoded) = try JSONValue(encoding: result) else {
+            throw JSONRPCError.invalid("Could not encode evaluation result.")
+        }
+        encoded["evaluationMode"] = .string("offline")
+        return .object(encoded)
+    }
+
+    private static func sanitizeWebMatrixRunId(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.wholeMatch(of: /[A-Za-z0-9._-]+/) != nil,
+              !trimmed.contains("..")
+        else {
+            throw JSONRPCError.invalid("Invalid web matrix runId '\(raw)'.")
+        }
+        return trimmed
+    }
+
+    private static func inferredBrowserProduct(for targetId: String) -> String? {
+        switch targetId.lowercased() {
+        case "web-safari", "safari": return "Safari"
+        case "web-chrome", "chrome": return "Google Chrome"
+        case "web-firefox", "firefox": return "Mozilla Firefox"
+        default: return nil
+        }
     }
 
     private func captureCell(_ cell: inout [String: JSONValue], scenario: FaberManifest.Scenario,

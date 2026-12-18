@@ -395,6 +395,156 @@ struct BrowserIdentityTests {
         await client.closeAllOwnedSessions()
         #expect(await client.activeSessionIds().isEmpty)
     }
+
+    // MARK: - High 2: Truthful Capability Probing, Safari Unknown Driver, Two-RAF Stability & DELETE Lifecycle
+
+    @Test("Safari lacking safari:driverVersion reports 'unknown' instead of borrowing browserVersion")
+    func safariUnknownDriverVersionNeverBorrowsBrowserVersion() async throws {
+        let transport = MockW3CTransport(
+            browserName: "safari",
+            browserVersion: "18.3",
+            driverCapabilityKey: nil,
+            driverCapabilityValue: nil,
+            initialInnerWidth: 1024,
+            initialInnerHeight: 720,
+            calibratedInnerWidth: 1024,
+            calibratedInnerHeight: 720
+        )
+        let client = W3CWebDriverClient(transport: transport)
+        let safariBundle = WebGuestBundleInfo(
+            bundleIdentifier: "com.apple.Safari",
+            driverAvailable: true,
+            safariWebDriverEnabled: true
+        )
+
+        let session = try await client.createSession(
+            product: .safari,
+            endpoint: URL(string: "http://127.0.0.1:4444")!,
+            guestBundle: safariBundle
+        )
+        #expect(session.proof.browserVersion == "18.3")
+        #expect(session.proof.driverVersion == "unknown")
+        #expect(session.proof.driverVersion != session.proof.browserVersion)
+        try await client.deleteSession(sessionId: session.sessionId)
+
+        // Pinning a concrete driver version MUST reject "unknown" with VERSION_DRIFT
+        do {
+            _ = try await client.createSession(
+                product: .safari,
+                endpoint: URL(string: "http://127.0.0.1:4444")!,
+                guestBundle: safariBundle,
+                expectedBrowserVersion: "18.3",
+                expectedDriverVersion: "18.3"
+            )
+            Issue.record("Expected VERSION_DRIFT when Safari driverVersion is unknown but 18.3 was pinned")
+        } catch let error as WebBrowserIdentityError {
+            #expect(error.code == "VERSION_DRIFT")
+            #expect(error.exitCode == 3)
+        }
+    }
+
+    @Test("Handshake does not hardcode capabilities true; probeCapabilities probes each capability individually")
+    func capabilityProbingIndividualAndTruthful() async throws {
+        let transport = MockW3CTransport(
+            browserName: "chrome",
+            browserVersion: "134.0.6998.89",
+            driverCapabilityKey: "chrome",
+            driverCapabilityValue: ["chromedriverVersion": "134.0.6998.89 (abc)"],
+            initialInnerWidth: 1024,
+            initialInnerHeight: 720,
+            calibratedInnerWidth: 1024,
+            calibratedInnerHeight: 720,
+            failScreenshot: true
+        )
+        let client = W3CWebDriverClient(transport: transport)
+        let session = try await client.createSession(
+            product: .chrome,
+            endpoint: URL(string: "http://127.0.0.1:9515")!,
+            guestBundle: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true)
+        )
+
+        // Handshake alone only proves canLaunch; other capabilities are unprobed (false)
+        #expect(session.proof.capabilities.canLaunch == true)
+        #expect(session.proof.capabilities.canNavigate == false)
+        #expect(session.proof.capabilities.canInput == false)
+        #expect(session.proof.capabilities.canScreenshot == false)
+        #expect(session.proof.capabilities.canMeasureDOM == false)
+        #expect(session.proof.capabilities.capabilitySources["navigate"] == "unprobed")
+
+        // Probing individually records true for working capabilities and false for failing screenshot
+        let probed = try await client.probeCapabilities(sessionId: session.sessionId)
+        #expect(probed.canLaunch == true)
+        #expect(probed.canNavigate == true)
+        #expect(probed.canMeasureDOM == true)
+        #expect(probed.canInput == true)
+        #expect(probed.canScreenshot == false)
+        #expect(probed.capabilitySources["navigate"] == "webdriver-url-probe")
+        #expect(probed.capabilitySources["measureDOM"] == "webdriver-execute-probe")
+        #expect(probed.capabilitySources["input"] == "webdriver-actions-probe")
+        #expect(probed.capabilitySources["screenshot"]?.hasPrefix("probe-failed:") == true)
+
+        try await client.deleteSession(sessionId: session.sessionId)
+    }
+
+    @Test("measureDOM awaits document.fonts.ready + two RAF ticks and screenshot detects pre/post geometry drift")
+    func twoRAFAndPrePostScreenshotStabilityCheck() async throws {
+        let transport = MockW3CTransport(
+            browserName: "firefox",
+            browserVersion: "136.0",
+            driverCapabilityKey: "moz:geckodriverVersion",
+            driverCapabilityValue: "0.36.0",
+            initialInnerWidth: 1024,
+            initialInnerHeight: 720,
+            calibratedInnerWidth: 1024,
+            calibratedInnerHeight: 720,
+            driftOnPostScreenshot: true
+        )
+        let client = W3CWebDriverClient(transport: transport)
+        let session = try await client.createSession(
+            product: .firefox,
+            endpoint: URL(string: "http://127.0.0.1:4445")!,
+            guestBundle: WebGuestBundleInfo(bundleIdentifier: "org.mozilla.firefox", driverAvailable: true)
+        )
+
+        let shot = try await client.screenshot(sessionId: session.sessionId, stabilitySelectors: ["#filter-btn"])
+        #expect(shot.stableBeforeAndAfter == false)
+        #expect(await transport.seenFontsReadyAndRAF == true)
+        #expect(await transport.executeAsyncCount == 2)
+
+        try await client.deleteSession(sessionId: session.sessionId)
+    }
+
+    @Test("deleteSession retains session registration and budget when DELETE fails until exit is confirmed")
+    func deleteSessionRetainsRegistrationUntilConfirmed() async throws {
+        let transport = MockW3CTransport(
+            browserName: "chrome",
+            browserVersion: "134.0.6998.89",
+            driverCapabilityKey: "chrome",
+            driverCapabilityValue: ["chromedriverVersion": "134.0.6998.89 (abc)"],
+            initialInnerWidth: 1024,
+            initialInnerHeight: 720,
+            calibratedInnerWidth: 1024,
+            calibratedInnerHeight: 720,
+            failDeleteCount: 1
+        )
+        let client = W3CWebDriverClient(transport: transport)
+        let session = try await client.createSession(
+            product: .chrome,
+            endpoint: URL(string: "http://127.0.0.1:9515")!,
+            guestBundle: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true)
+        )
+        #expect(await client.activeSessionIds() == [session.sessionId])
+
+        // First DELETE fails -> session MUST remain registered and budgeted!
+        await #expect(throws: WebBrowserIdentityError.self) {
+            try await client.deleteSession(sessionId: session.sessionId)
+        }
+        #expect(await client.activeSessionIds() == [session.sessionId])
+
+        // Second DELETE succeeds -> session is now removed
+        try await client.deleteSession(sessionId: session.sessionId)
+        #expect(await client.activeSessionIds().isEmpty)
+    }
 }
 
 // MARK: - Test Doubles
@@ -408,23 +558,31 @@ private struct MockWebCommandExecutor: RuntimeCommandExecutor {
 private actor MockW3CTransport: WebDriverHTTPTransport {
     let browserName: String
     let browserVersion: String
-    let driverCapabilityKey: String
-    let driverCapabilityValue: Any
+    let driverCapabilityKey: String?
+    let driverCapabilityValue: Any?
     let initialInnerWidth: Int
     let initialInnerHeight: Int
     let calibratedInnerWidth: Int
     let calibratedInnerHeight: Int
+    let failScreenshot: Bool
+    let driftOnPostScreenshot: Bool
+    private var remainingDeleteFailures: Int
     private var rectAdjusted = false
+    private(set) var executeAsyncCount = 0
+    private(set) var seenFontsReadyAndRAF = false
 
     init(
         browserName: String,
         browserVersion: String,
-        driverCapabilityKey: String,
-        driverCapabilityValue: Any,
+        driverCapabilityKey: String?,
+        driverCapabilityValue: Any?,
         initialInnerWidth: Int,
         initialInnerHeight: Int,
         calibratedInnerWidth: Int,
-        calibratedInnerHeight: Int
+        calibratedInnerHeight: Int,
+        failScreenshot: Bool = false,
+        driftOnPostScreenshot: Bool = false,
+        failDeleteCount: Int = 0
     ) {
         self.browserName = browserName
         self.browserVersion = browserVersion
@@ -434,16 +592,21 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
         self.initialInnerHeight = initialInnerHeight
         self.calibratedInnerWidth = calibratedInnerWidth
         self.calibratedInnerHeight = calibratedInnerHeight
+        self.failScreenshot = failScreenshot
+        self.driftOnPostScreenshot = driftOnPostScreenshot
+        self.remainingDeleteFailures = failDeleteCount
     }
 
     func send(_ request: WebDriverHTTPRequest) async throws -> WebDriverHTTPResponse {
         let path = request.url.path
         if request.method == "POST" && path == "/session" {
-            let caps: [String: Any] = [
+            var caps: [String: Any] = [
                 "browserName": browserName,
                 "browserVersion": browserVersion,
-                driverCapabilityKey: driverCapabilityValue,
             ]
+            if let key = driverCapabilityKey, let val = driverCapabilityValue {
+                caps[key] = val
+            }
             return try jsonResponse([
                 "value": [
                     "sessionId": "wd-sess-1",
@@ -451,44 +614,64 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
                 ],
             ])
         }
+        if request.method == "DELETE" && path == "/session/wd-sess-1" {
+            if remainingDeleteFailures > 0 {
+                remainingDeleteFailures -= 1
+                return try jsonResponse([
+                    "value": ["error": "session not deleted", "message": "transient delete failure"],
+                ], status: 500)
+            }
+            return try jsonResponse(["value": NSNull()])
+        }
+        if request.method == "GET" && path.hasSuffix("/url") {
+            return try jsonResponse(["value": "http://127.0.0.1:4173/list"])
+        }
         if request.method == "POST" && path.hasSuffix("/window/rect") {
             rectAdjusted = true
             return try jsonResponse(["value": ["width": calibratedInnerWidth + 16, "height": calibratedInnerHeight + 80]])
         }
-        if request.method == "POST" && path.hasSuffix("/execute/sync") {
+        if request.method == "POST" && path.hasSuffix("/execute/async") {
+            executeAsyncCount += 1
             let w = rectAdjusted ? calibratedInnerWidth : initialInnerWidth
             let h = rectAdjusted ? calibratedInnerHeight : initialInnerHeight
             let bodyText = request.body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            if bodyText.contains("querySelector") {
-                return try jsonResponse([
-                    "value": [
-                        "url": "http://127.0.0.1:4173/list",
-                        "readyState": "complete",
-                        "fontsStatus": "loaded",
-                        "stableAcrossTwoFrames": true,
-                        "viewport": [
-                            "innerWidth": w,
-                            "innerHeight": h,
-                            "outerWidth": w + 16,
-                            "outerHeight": h + 80,
-                            "devicePixelRatio": 2.0,
-                        ],
-                        "elements": [
-                            [
-                                "selector": "#filter-btn",
-                                "found": true,
-                                "x": 16.0,
-                                "y": 24.0,
-                                "width": 120.0,
-                                "height": 36.0,
-                                "visible": true,
-                            ],
-                        ],
-                    ],
-                ])
+            if bodyText.contains("document.fonts") && bodyText.contains("requestAnimationFrame") {
+                seenFontsReadyAndRAF = true
             }
+            let shiftedX = (driftOnPostScreenshot && executeAsyncCount >= 2) ? 48.0 : 16.0
             return try jsonResponse([
                 "value": [
+                    "url": "http://127.0.0.1:4173/list",
+                    "readyState": "complete",
+                    "fontsStatus": "loaded",
+                    "stableAcrossTwoFrames": true,
+                    "viewport": [
+                        "innerWidth": w,
+                        "innerHeight": h,
+                        "outerWidth": w + 16,
+                        "outerHeight": h + 80,
+                        "devicePixelRatio": 2.0,
+                    ],
+                    "elements": [
+                        [
+                            "selector": "#filter-btn",
+                            "found": true,
+                            "x": shiftedX,
+                            "y": 24.0,
+                            "width": 120.0,
+                            "height": 36.0,
+                            "visible": true,
+                        ],
+                    ],
+                ],
+            ])
+        }
+        if request.method == "POST" && path.hasSuffix("/execute/sync") {
+            let w = rectAdjusted ? calibratedInnerWidth : initialInnerWidth
+            let h = rectAdjusted ? calibratedInnerHeight : initialInnerHeight
+            return try jsonResponse([
+                "value": [
+                    "readyState": "complete",
                     "innerWidth": w,
                     "innerHeight": h,
                     "outerWidth": w + 16,
@@ -498,6 +681,11 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
             ])
         }
         if request.method == "GET" && path.hasSuffix("/screenshot") {
+            if failScreenshot {
+                return try jsonResponse([
+                    "value": ["error": "unable to capture screen", "message": "screenshot disabled"],
+                ], status: 500)
+            }
             let minimalPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x00])
             return try jsonResponse(["value": minimalPNG.base64EncodedString()])
         }

@@ -99,11 +99,9 @@ struct ReviewStageView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if let status = cell.evidenceStatus, !status.isEmpty {
-                        Text(status.capitalized)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(statusDotColor(for: cell))
-                    }
+                    Text(Self.displayBadgeLabel(for: cell))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(statusDotColor(for: cell))
                 }
 
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
@@ -113,7 +111,7 @@ struct ReviewStageView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if cell.incomparableReason != nil || cell.beforeImagePath == nil || cell.afterImagePath == nil {
-                        Text("Incomparable")
+                        Text(cell.evidenceStatus?.lowercased() == "observed" ? "Capture Only" : "Incomparable")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.orange)
                     } else if cell.findingTag == .eraShift {
@@ -124,7 +122,7 @@ struct ReviewStageView: View {
                         Text(String(format: "%.3f", ssim))
                             .font(.caption2)
                             .monospacedDigit()
-                            .foregroundStyle(cell.passed ? Color.secondary : Color.red)
+                            .foregroundStyle(Self.isFormallyPassed(cell) ? Color.secondary : Color.red)
                     }
                 }
             }
@@ -136,9 +134,9 @@ struct ReviewStageView: View {
             .overlay {
                 RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
                     .strokeBorder(
-                        cell.passed
-                            ? Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity)
-                            : Color.red.opacity(WorkbenchMetrics.errorBorderOpacity),
+                        Self.cardBorderIsError(cell)
+                            ? Color.red.opacity(WorkbenchMetrics.errorBorderOpacity)
+                            : Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
                         lineWidth: WorkbenchMetrics.borderWidth
                     )
             }
@@ -170,11 +168,71 @@ struct ReviewStageView: View {
         return "\(cell.scenarioName) · \(cell.appearance.displayName)"
     }
 
+    /// A cell is formally PASS only when both A & B captures exist, no incomparable/missing
+    /// reason is present, evidenceStatus is not capture-only/skipped/incomplete/incomparable,
+    /// and `cell.passed` is explicitly `true`.
+    static func isFormallyPassed(_ cell: ReviewScenarioCell) -> Bool {
+        let nonPassStatuses: Set<String> = ["observed", "skipped", "incomplete", "incomparable", "fail"]
+        if let status = cell.evidenceStatus?.lowercased(), nonPassStatuses.contains(status) {
+            return false
+        }
+        guard cell.passed,
+              cell.incomparableReason == nil,
+              let before = cell.beforeImagePath, !before.isEmpty,
+              let after = cell.afterImagePath, !after.isEmpty
+        else {
+            return false
+        }
+        return true
+    }
+
+    static func cardBorderIsError(_ cell: ReviewScenarioCell) -> Bool {
+        if isFormallyPassed(cell) { return false }
+        if cell.incomparableReason != nil
+            || cell.beforeImagePath == nil
+            || cell.afterImagePath == nil
+            || ["observed", "skipped", "incomplete", "incomparable"].contains(cell.evidenceStatus?.lowercased() ?? "") {
+            return false
+        }
+        return !cell.passed
+    }
+
+    static func displayBadgeLabel(for cell: ReviewScenarioCell) -> String {
+        if let status = cell.evidenceStatus?.lowercased(), !status.isEmpty {
+            switch status {
+            case "observed": return "Observed"
+            case "skipped": return "Skipped"
+            case "incomplete": return "Incomplete"
+            case "incomparable": return "Incomparable"
+            case "fail": return "Fail"
+            case "pass": return isFormallyPassed(cell) ? "Pass" : "Incomparable"
+            default: break
+            }
+        }
+        if isFormallyPassed(cell) {
+            return "Pass"
+        }
+        if cell.incomparableReason != nil || cell.beforeImagePath == nil || cell.afterImagePath == nil {
+            return "Incomparable"
+        }
+        return "Fail"
+    }
+
     private func statusDotColor(for cell: ReviewScenarioCell) -> Color {
-        if cell.incomparableReason != nil || cell.evidenceStatus == "incomplete" || cell.evidenceStatus == "incomparable" {
+        if Self.isFormallyPassed(cell) {
+            return Color.green
+        }
+        let status = cell.evidenceStatus?.lowercased() ?? ""
+        if status == "observed" {
+            return Color.secondary
+        }
+        if cell.incomparableReason != nil
+            || cell.beforeImagePath == nil
+            || cell.afterImagePath == nil
+            || ["incomplete", "incomparable", "skipped"].contains(status) {
             return Color.orange
         }
-        return cell.passed ? Color.green : Color.red
+        return Color.red
     }
 
     private func loadPreviewImage(cell: ReviewScenarioCell) -> NSImage? {
@@ -480,10 +538,14 @@ struct ReviewDiffOverlay: View {
 
     private func diffHeaderTitle(_ cell: ReviewScenarioCell) -> String {
         if let product = cell.browserProduct, !product.isEmpty {
+            var title = product
             if let version = cell.browserVersion, !version.isEmpty {
-                return "\(product) \(version)"
+                title += " \(version)"
             }
-            return product
+            if let driverVer = cell.driverVersion, !driverVer.isEmpty {
+                title += " (driver \(driverVer))"
+            }
+            return title
         }
         return cell.platform.displayTitle
     }

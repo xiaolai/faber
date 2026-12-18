@@ -1,7 +1,10 @@
+import FaberDaemonCore
 import FaberProtocol
+import FaberRuntime
 import Foundation
 import Testing
 @testable import FaberCLI
+@testable import FaberDaemonCore
 
 @Suite("Web Design CLI <-> MCP Parity for web-desktop Suite (WI-007 + WI-008)")
 struct WebDesignParityTests {
@@ -99,5 +102,52 @@ struct WebDesignParityTests {
         #expect(mcpStruct["code"] as? String == "INVALID_INPUT")
         #expect(cliJSON["hint"] as? String == mcpStruct["hint"] as? String)
         #expect((cliJSON["hint"] as? String)?.contains("web-desktop") == true)
+    }
+
+    @Test("matrix.run separates captureStatus (OBSERVED/SKIPPED) from verificationVerdict (INCOMPARABLE) and surfaces browser product & missing reason")
+    func matrixRunSeparatesCaptureFromFormalVerdict() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-web-parity-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifest = root.appendingPathComponent("faber.yaml")
+        try """
+        version: 1
+        project: {id: web-parity, name: WebParity}
+        targets:
+          web-safari: {platform: web, viewport: [1024, 720]}
+          web-chrome: {platform: web, viewport: [1024, 720]}
+        routes:
+          list:
+            title: List
+            web-safari: {open: /list}
+            web-chrome: {open: /list}
+        matrix:
+          safari-list: {target: web-safari, route: list, theme: light}
+          chrome-list: {target: web-chrome, route: list, theme: light}
+        """.write(to: manifest, atomically: true, encoding: .utf8)
+
+        let paths = DaemonPaths(rootURL: root)
+        let router = try DaemonRouter(paths: paths, runtime: RuntimeSessions(paths: paths))
+        let reply = try router.handle("matrix.run", .object(["manifestPath": .string(manifest.path)]))
+        guard case .object(let receipt) = reply else {
+            Issue.record("Expected matrix.run object receipt")
+            return
+        }
+        // Capture-only run MUST NOT claim formal PASS
+        #expect(receipt["captureOnly"] == .bool(true))
+        #expect(receipt["verificationVerdict"] == .string("INCOMPARABLE"))
+
+        guard case .array(let cells) = receipt["cells"] else {
+            Issue.record("Expected cells array")
+            return
+        }
+        #expect(cells.count == 2)
+        for item in cells {
+            guard case .object(let cell) = item else { continue }
+            #expect(cell["captureStatus"] == .string("SKIPPED"))
+            #expect(cell["verificationVerdict"] == .string("INCOMPARABLE"))
+            #expect(cell["missingProductReason"] == .string("TARGET_OFFLINE"))
+            #expect(cell["browserProduct"] != nil)
+        }
     }
 }

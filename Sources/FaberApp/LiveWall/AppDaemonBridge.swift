@@ -41,14 +41,85 @@ struct MatrixRunCell: Codable, Equatable, Hashable, Sendable {
     let beforePath: String?
     let afterPath: String?
     let heatmapPath: String?
+    /// Capture-layer status (`OBSERVED` or `SKIPPED`), strictly separate from formal verification verdict.
+    let captureStatus: String?
+    /// Legacy alias for `captureStatus` from `matrix.run`.
+    let status: String?
+    /// Formal A/B verification verdict (`PASS`, `FAIL`, or `INCOMPARABLE`). Capture-only runs emit `INCOMPARABLE`.
+    let verificationVerdict: String?
+    /// Legacy wire field; NEVER default `nil` to `true`, and NEVER treat as formal A/B pass without baseline A.
     let passed: Bool?
     let ssim: Double?
+    let browserProduct: String?
+    let browserVersion: String?
+    let driverVersion: String?
+    let error: String?
+    let missingProductReason: String?
+    let incomparableReason: String?
+
+    init(
+        id: String? = nil,
+        target: String,
+        route: String,
+        scenario: String? = nil,
+        theme: String? = nil,
+        beforePath: String? = nil,
+        afterPath: String? = nil,
+        heatmapPath: String? = nil,
+        captureStatus: String? = nil,
+        status: String? = nil,
+        verificationVerdict: String? = nil,
+        passed: Bool? = nil,
+        ssim: Double? = nil,
+        browserProduct: String? = nil,
+        browserVersion: String? = nil,
+        driverVersion: String? = nil,
+        error: String? = nil,
+        missingProductReason: String? = nil,
+        incomparableReason: String? = nil
+    ) {
+        self.id = id
+        self.target = target
+        self.route = route
+        self.scenario = scenario
+        self.theme = theme
+        self.beforePath = beforePath
+        self.afterPath = afterPath
+        self.heatmapPath = heatmapPath
+        self.captureStatus = captureStatus
+        self.status = status
+        self.verificationVerdict = verificationVerdict
+        self.passed = passed
+        self.ssim = ssim
+        self.browserProduct = browserProduct
+        self.browserVersion = browserVersion
+        self.driverVersion = driverVersion
+        self.error = error
+        self.missingProductReason = missingProductReason
+        self.incomparableReason = incomparableReason
+    }
 }
 
 struct MatrixRunResult: Codable, Equatable, Sendable {
     let runId: String
     let cells: [MatrixRunCell]
     let artifactsDir: String?
+    let captureOnly: Bool?
+    let verificationVerdict: String?
+
+    init(
+        runId: String,
+        cells: [MatrixRunCell],
+        artifactsDir: String? = nil,
+        captureOnly: Bool? = nil,
+        verificationVerdict: String? = nil
+    ) {
+        self.runId = runId
+        self.cells = cells
+        self.artifactsDir = artifactsDir
+        self.captureOnly = captureOnly
+        self.verificationVerdict = verificationVerdict
+    }
 }
 
 struct DiffRunResult: Codable, Equatable, Sendable {

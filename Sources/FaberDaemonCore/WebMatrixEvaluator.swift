@@ -213,8 +213,9 @@ public struct WebMatrixEvaluationResult: Codable, Equatable, Sendable {
     public let jobOutcome: String
     public let exitCode: Int32
     public let cells: [WebMatrixCellReport]
+    public let specErrors: [String]
 
-    public var ok: Bool { exitCode == 0 }
+    public var ok: Bool { exitCode == 0 && specErrors.isEmpty }
 
     public init(
         run: String,
@@ -224,7 +225,8 @@ public struct WebMatrixEvaluationResult: Codable, Equatable, Sendable {
         gapCount: Int,
         jobOutcome: String,
         exitCode: Int32,
-        cells: [WebMatrixCellReport]
+        cells: [WebMatrixCellReport],
+        specErrors: [String] = []
     ) {
         self.run = run
         self.requiredCount = requiredCount
@@ -234,6 +236,24 @@ public struct WebMatrixEvaluationResult: Codable, Equatable, Sendable {
         self.jobOutcome = jobOutcome
         self.exitCode = exitCode
         self.cells = cells
+        self.specErrors = specErrors
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case run, requiredCount, counts, rejected, gapCount, jobOutcome, exitCode, cells, specErrors
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.run = try c.decode(String.self, forKey: .run)
+        self.requiredCount = try c.decode(Int.self, forKey: .requiredCount)
+        self.counts = try c.decode(WebMatrixCounts.self, forKey: .counts)
+        self.rejected = try c.decode(Int.self, forKey: .rejected)
+        self.gapCount = try c.decode(Int.self, forKey: .gapCount)
+        self.jobOutcome = try c.decode(String.self, forKey: .jobOutcome)
+        self.exitCode = try c.decode(Int32.self, forKey: .exitCode)
+        self.cells = try c.decode([WebMatrixCellReport].self, forKey: .cells)
+        self.specErrors = try c.decodeIfPresent([String].self, forKey: .specErrors) ?? []
     }
 }
 
@@ -241,13 +261,107 @@ public struct WebMatrixEvaluationResult: Codable, Equatable, Sendable {
 
 /// Frozen-set 6-cell A/B web browser matrix evaluator (3 products × 2 scenes = 6 cells / 12 unique captures).
 /// Enforces exact exit code precedence:
-///   2 (rejected undeclared rows) > 5 (unknown jobOutcome) > 1 (confirmed B failure) > 3 (incomplete/gaps) > 0 (all pass).
+///   2 (invalid spec or rejected undeclared rows) > 5 (unknown jobOutcome) > 1 (confirmed B failure) > 3 (incomplete/gaps) > 0 (all pass).
 public enum WebMatrixEvaluator {
+    /// Validates that a frozen `WebMatrixRequiredSpec` declares a complete, non-empty,
+    /// duplicate-free 3-product × ≥2-scene A/B suite with verified non-empty A & B bundles.
+    public static func validateSpec(_ required: WebMatrixRequiredSpec) -> [String] {
+        var errors: [String] = []
+
+        if required.run.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            errors.append("Required spec 'run' identifier must be non-empty.")
+        }
+        if required.fixture.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            errors.append("Required spec 'fixture' identifier must be non-empty.")
+        }
+        if required.viewportCSS.count != 2 || required.viewportCSS[0] <= 0 || required.viewportCSS[1] <= 0 {
+            errors.append("Required spec 'viewportCSS' must specify two positive integers [width, height].")
+        }
+        if required.checks.isEmpty {
+            errors.append("Required spec 'checks' must be non-empty.")
+        } else {
+            let trimmedChecks = required.checks.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if trimmedChecks.contains(where: \.isEmpty) {
+                errors.append("Required spec 'checks' must not contain empty check names.")
+            }
+            if Set(trimmedChecks).count != trimmedChecks.count {
+                errors.append("Required spec 'checks' must not contain duplicate check names.")
+            }
+        }
+
+        if required.targets.isEmpty {
+            errors.append("Required spec 'targets' must not be empty.")
+        } else {
+            for canonical in WebMatrixRequiredSpec.canonicalTargetOrder {
+                guard let spec = required.targets[canonical],
+                      spec.count == 2,
+                      !spec[0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !spec[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else {
+                    errors.append("Required spec 'targets' missing valid [product, driver] for '\(canonical)'.")
+                    continue
+                }
+                guard let versionSpec = required.versions[canonical],
+                      versionSpec.count == 2,
+                      !versionSpec[0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !versionSpec[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else {
+                    errors.append("Required spec 'versions' missing valid [browserVersion, driverVersion] for '\(canonical)'.")
+                    continue
+                }
+            }
+        }
+
+        if required.scenes.isEmpty {
+            errors.append("Required spec 'scenes' must not be empty.")
+        } else {
+            let trimmedScenes = required.scenes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if trimmedScenes.contains(where: \.isEmpty) {
+                errors.append("Required spec 'scenes' must not contain empty scene names.")
+            }
+            if Set(trimmedScenes).count != trimmedScenes.count {
+                errors.append("Required spec 'scenes' contains duplicate scene declarations.")
+            }
+            if Set(trimmedScenes).count < 2 {
+                errors.append("Required spec 'scenes' must declare at least 2 distinct scenes.")
+            }
+        }
+
+        let keys = required.orderedKeys
+        if keys.isEmpty || Set(keys).count != keys.count {
+            errors.append("Required spec must produce distinct non-empty (target, scene) keys.")
+        }
+
+        for side in ["A", "B"] {
+            let bundle = required.bundles[side]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if bundle.isEmpty {
+                errors.append("Required spec 'bundles[\(side)]' must be present and non-empty.")
+            }
+        }
+
+        return errors
+    }
+
     public static func evaluate(
         required: WebMatrixRequiredSpec,
         rows: [WebMatrixObservationRow],
         jobOutcome: String = "known"
     ) -> WebMatrixEvaluationResult {
+        let specErrors = validateSpec(required)
+        if !specErrors.isEmpty {
+            return WebMatrixEvaluationResult(
+                run: required.run,
+                requiredCount: 0,
+                counts: WebMatrixCounts(pass: 0, fail: 0, incomplete: 0),
+                rejected: rows.count,
+                gapCount: 0,
+                jobOutcome: jobOutcome,
+                exitCode: 2,
+                cells: [],
+                specErrors: specErrors
+            )
+        }
+
         let keys = required.orderedKeys
         let keySet = Set(keys)
         let validSides: Set<String> = ["A", "B"]
@@ -410,7 +524,12 @@ public enum WebMatrixEvaluator {
         else {
             return nil
         }
-        guard row.bundle == required.bundles[side] else {
+        guard let expectedBundle = required.bundles[side]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !expectedBundle.isEmpty,
+              let rowBundle = row.bundle?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rowBundle.isEmpty,
+              rowBundle == expectedBundle
+        else {
             return nil
         }
         guard let capture = row.capture, !capture.isEmpty else {

@@ -306,33 +306,170 @@ extension WorkbenchViewModel {
         }
         do {
             let result = try await daemonClient.runMatrix(manifestPath: manifestPath, targets: nil, scenarios: nil, routes: nil)
+            // matrix.run is capture-only unless explicitly backed by formal A/B verification.
+            let isCaptureOnly = result.captureOnly ?? (result.verificationVerdict?.uppercased() != "PASS" && result.verificationVerdict?.uppercased() != "FAIL")
             reviewCells = result.cells.enumerated().map { idx, cell in
                 let target = targetState(id: cell.target)
-                return ReviewScenarioCell(
-                    id: cell.id ?? "matrix-\(idx)",
-                    targetId: cell.target,
-                    platform: target?.platform ?? .web,
-                    screenId: cell.route,
+                let platform = target?.platform ?? .web
+                return Self.mapMatrixRunCell(
+                    cell,
+                    index: idx,
+                    platform: platform,
                     screenTitle: screenDisplayTitle(for: cell.route),
-                    scenarioName: cell.scenario ?? "Typical",
-                    appearance: (cell.theme?.lowercased() == "dark") ? .dark : .light,
-                    beforeImagePath: cell.beforePath,
-                    afterImagePath: cell.afterPath,
-                    heatmapImagePath: cell.heatmapPath,
-                    passed: cell.passed ?? true,
-                    ssim: cell.ssim,
-                    observation: nil,
-                    findingTag: findingTag(passed: cell.passed ?? true, platform: target?.platform ?? .web)
+                    captureOnly: isCaptureOnly,
+                    findingTagProvider: { passed, plat in
+                        self.findingTag(passed: passed, platform: plat)
+                    }
                 )
             }
-            let passedCount = reviewCells.filter(\.passed).count
+            let summary = Self.summarizeMatrixRunVerdict(cells: reviewCells, captureOnly: isCaptureOnly)
             recordLedgerEntry(
                 kind: "matrix.run",
-                verdict: passedCount == reviewCells.count ? "PASS" : "FAIL",
-                detail: "\(passedCount)/\(reviewCells.count) cells passed"
+                verdict: summary.verdict,
+                detail: summary.detail
             )
         } catch {
             daemonError = error.localizedDescription
+        }
+    }
+
+    /// Maps a daemon matrix cell into a `ReviewScenarioCell` while strictly separating
+    /// capture status (`OBSERVED`/`SKIPPED`) from formal verification verdict (`PASS`/`FAIL`/`INCOMPARABLE`).
+    /// Never defaults `cell.passed ?? true` and never produces `passed == true` for capture-only or incomplete cells.
+    static func mapMatrixRunCell(
+        _ cell: MatrixRunCell,
+        index: Int,
+        platform: FaberPlatform,
+        screenTitle: String,
+        captureOnly: Bool,
+        findingTagProvider: ((Bool, FaberPlatform) -> ReviewFindingTag)? = nil
+    ) -> ReviewScenarioCell {
+        let captureStatus = (cell.captureStatus ?? cell.status)?.uppercased()
+        let rawVerdict = cell.verificationVerdict?.uppercased()
+        let hasBefore = !(cell.beforePath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasAfter = !(cell.afterPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let missingReason = cell.missingProductReason ?? cell.error
+
+        let inferredProduct = cell.browserProduct ?? Self.inferredBrowserProduct(for: cell.target)
+
+        // Formal PASS requires: non-capture-only run, both A & B images present, no error/missing reason,
+        // and explicit PASS verdict (or explicit `passed == true` when formal verdict is absent — never `?? true`).
+        let formallyPassed: Bool
+        let evidenceStatus: String
+        let incomparableReason: String?
+
+        if let missingReason, !missingReason.isEmpty {
+            formallyPassed = false
+            evidenceStatus = captureStatus == "SKIPPED" ? "skipped" : "incomparable"
+            incomparableReason = missingReason
+        } else if captureOnly || rawVerdict == "INCOMPARABLE" || !hasBefore || !hasAfter {
+            formallyPassed = false
+            if captureStatus == "SKIPPED" {
+                evidenceStatus = "skipped"
+            } else if captureOnly && hasAfter {
+                evidenceStatus = "observed"
+            } else {
+                evidenceStatus = "incomparable"
+            }
+            if let explicit = cell.incomparableReason, !explicit.isEmpty {
+                incomparableReason = explicit
+            } else if captureOnly {
+                incomparableReason = "Capture-only (OBSERVED): no Baseline (A) for formal verification."
+            } else if !hasBefore && !hasAfter {
+                incomparableReason = "Incomparable: Missing both Baseline (A) and Candidate (B) captures."
+            } else if !hasBefore {
+                incomparableReason = "Incomparable: Missing Baseline (A) capture."
+            } else {
+                incomparableReason = "Incomparable: Missing Candidate (B) capture."
+            }
+        } else if rawVerdict == "FAIL" {
+            formallyPassed = false
+            evidenceStatus = "fail"
+            incomparableReason = nil
+        } else if rawVerdict == "PASS" {
+            formallyPassed = true
+            evidenceStatus = "pass"
+            incomparableReason = nil
+        } else if cell.passed == true {
+            formallyPassed = true
+            evidenceStatus = "pass"
+            incomparableReason = nil
+        } else if cell.passed == false {
+            formallyPassed = false
+            evidenceStatus = "fail"
+            incomparableReason = nil
+        } else {
+            // cell.passed == nil without formal PASS verdict MUST NEVER default to true!
+            formallyPassed = false
+            evidenceStatus = "incomparable"
+            incomparableReason = "Incomparable: Missing formal verification verdict."
+        }
+
+        let tag: ReviewFindingTag
+        if incomparableReason != nil {
+            tag = .none
+        } else if let provider = findingTagProvider {
+            tag = provider(formallyPassed, platform)
+        } else {
+            tag = .none
+        }
+
+        return ReviewScenarioCell(
+            id: cell.id ?? "matrix-\(index)",
+            targetId: cell.target,
+            platform: platform,
+            screenId: cell.route,
+            screenTitle: screenTitle,
+            scenarioName: cell.scenario ?? "Typical",
+            appearance: (cell.theme?.lowercased() == "dark") ? .dark : .light,
+            beforeImagePath: cell.beforePath,
+            afterImagePath: cell.afterPath,
+            heatmapImagePath: cell.heatmapPath,
+            passed: formallyPassed,
+            ssim: cell.ssim,
+            observation: nil,
+            findingTag: tag,
+            browserProduct: inferredProduct,
+            browserVersion: cell.browserVersion,
+            driverVersion: cell.driverVersion,
+            evidenceStatus: evidenceStatus,
+            incomparableReason: incomparableReason
+        )
+    }
+
+    /// Summarizes ledger verdict and detail for a matrix run.
+    /// Empty sets and capture-only runs NEVER produce a `"PASS"` verdict.
+    static func summarizeMatrixRunVerdict(
+        cells: [ReviewScenarioCell],
+        captureOnly: Bool
+    ) -> (verdict: String, detail: String) {
+        guard !cells.isEmpty else {
+            return ("INCOMPARABLE", "0 cells — empty matrix cannot pass")
+        }
+        if captureOnly {
+            let observedCount = cells.filter { $0.evidenceStatus == "observed" }.count
+            let skippedCount = cells.count - observedCount
+            let verdict = skippedCount == 0 ? "OBSERVED" : "INCOMPLETE"
+            return (verdict, "\(observedCount)/\(cells.count) cells observed (capture-only, unverified)")
+        }
+        let failCount = cells.filter { $0.evidenceStatus == "fail" }.count
+        let passCount = cells.filter { $0.passed && $0.incomparableReason == nil }.count
+        let incompleteCount = cells.count - failCount - passCount
+        if failCount > 0 {
+            return ("FAIL", "\(passCount)/\(cells.count) passed, \(failCount) failed, \(incompleteCount) incomplete")
+        }
+        if incompleteCount > 0 {
+            return ("INCOMPARABLE", "\(passCount)/\(cells.count) passed, \(incompleteCount) incomparable/incomplete")
+        }
+        return ("PASS", "\(passCount)/\(cells.count) cells formally verified")
+    }
+
+    private static func inferredBrowserProduct(for targetId: String) -> String? {
+        switch targetId.lowercased() {
+        case "web-safari", "safari": return "Safari"
+        case "web-chrome", "chrome": return "Google Chrome"
+        case "web-firefox", "firefox": return "Mozilla Firefox"
+        default: return nil
         }
     }
 
