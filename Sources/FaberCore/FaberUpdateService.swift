@@ -368,9 +368,17 @@ public enum FaberUpdateFeedParser {
     private static func pickAsset(from assets: [GitHubAssetPayload], platformKey: String) -> GitHubAssetPayload? {
         let lowerKey = platformKey.lowercased()
         guard lowerKey == "macos" else { return nil }
-        return assets.first(where: { nameMatches($0.name, suffixes: [".dmg", ".zip"], keywords: ["arm64", "macos", "darwin", "mac"]) })
-            ?? assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
-            ?? assets.first(where: { $0.name.lowercased().hasSuffix(".zip") })
+        let excludedKeywords = ["linux", "windows", "win32", "win64", "x86_64", "x64", "amd64", "intel"]
+        let eligible = assets.filter { asset in
+            let lower = asset.name.lowercased()
+            let validExt = lower.hasSuffix(".dmg") || lower.hasSuffix(".zip")
+            let isExcluded = excludedKeywords.contains { lower.contains($0) }
+            return validExt && !isExcluded
+        }
+        return eligible.first(where: { nameMatches($0.name, suffixes: [".dmg"], keywords: ["arm64", "universal"]) })
+            ?? eligible.first(where: { nameMatches($0.name, suffixes: [".dmg"], keywords: ["macos", "darwin", "mac"]) })
+            ?? eligible.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
+            ?? eligible.first(where: { nameMatches($0.name, suffixes: [".zip"], keywords: ["arm64", "universal", "macos", "darwin", "mac"]) })
     }
 
     private static func nameMatches(_ name: String, suffixes: [String], keywords: [String]) -> Bool {
@@ -861,7 +869,7 @@ public enum FaberUpdateVerifier {
         PLIST_MODIFIED=0
         ADDED_ASSET_DIRS=""
         UPDATE_COMMITTED=0
-        ROLLBACK_OK=1
+        ROLLBACK_OK=0
 
         record_failure() {
           mkdir -p "$DAEMON_DIR" 2>/dev/null || true
@@ -1026,6 +1034,7 @@ public enum FaberUpdateVerifier {
           if [ $((NOW_SEC - READY_START)) -ge 8 ]; then
             break
           fi
+          LA_PID="$("$LAUNCHCTL" print "$SERVICE" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \\([0-9][0-9]*\\).*/\\1/p' | head -n 1)"
           rm -f "$HEALTH_TMP" 2>/dev/null || true
           /usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$NEW_FABER" status --json > "$HEALTH_TMP" 2>/dev/null &
           PROBE_PID=$!
@@ -1042,15 +1051,28 @@ public enum FaberUpdateVerifier {
           done
           if wait "$PROBE_PID" 2>/dev/null && [ "$PROBE_TIMED_OUT" -eq 0 ]; then
             HEALTH_OUT="$(cat "$HEALTH_TMP" 2>/dev/null || true)"
-            case "$HEALTH_OUT" in
-              *'"daemonVersionMismatch":true'*|*'"daemonVersionMismatch": true'*)
-                ;;
-              *'"mode":"daemon"'*|*'"mode": "daemon"'*)
-                READY=1
-                rm -f "$HEALTH_TMP" 2>/dev/null || true
-                break
-                ;;
-            esac
+            PID_OK=1
+            if [ -n "$LA_PID" ]; then
+              case "$HEALTH_OUT" in
+                *"\\"pid\\":${LA_PID}"*|*"\\"pid\\": ${LA_PID}"*)
+                  PID_OK=1
+                  ;;
+                *)
+                  PID_OK=0
+                  ;;
+              esac
+            fi
+            if [ "$PID_OK" -eq 1 ]; then
+              case "$HEALTH_OUT" in
+                *'"daemonVersionMismatch":true'*|*'"daemonVersionMismatch": true'*)
+                  ;;
+                *'"mode":"daemon"'*|*'"mode": "daemon"'*)
+                  READY=1
+                  rm -f "$HEALTH_TMP" 2>/dev/null || true
+                  break
+                  ;;
+              esac
+            fi
           fi
           rm -f "$HEALTH_TMP" 2>/dev/null || true
           sleep 0.25

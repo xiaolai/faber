@@ -32,6 +32,7 @@ final class FaberUpdateController {
     var onCancelTermination: (@MainActor () -> Void)?
     private var didStartPeriodicChecks = false
     private var isInstalling = false
+    private var isFixtureMode = false
 
     init(
         checker: FaberUpdateChecker = FaberUpdateChecker(),
@@ -115,7 +116,11 @@ final class FaberUpdateController {
     }
 
     func startPeriodicChecksIfNeeded(fixtureMode: Bool = false, onPersistedFailure: (() -> Void)? = nil) {
-        guard !didStartPeriodicChecks, !fixtureMode else { return }
+        if fixtureMode {
+            isFixtureMode = true
+            return
+        }
+        guard !didStartPeriodicChecks else { return }
         let persistedFailure = consumePersistedUpdateFailureIfAny()
         if persistedFailure != nil {
             // Surface rollback failure visibly and defer automatic background overwrite until manual check.
@@ -148,6 +153,7 @@ final class FaberUpdateController {
     }
 
     func checkForUpdates(manual: Bool = true) async {
+        guard !isFixtureMode else { return }
         _ = await checker.checkForUpdates(manual: manual)
         if manual && ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] != "1" {
             checker.startPeriodicChecks()
@@ -159,11 +165,15 @@ final class FaberUpdateController {
     }
 
     func installAvailableUpdateAndRestart() async {
-        guard !isInstalling, !state.isBusy, let update = availableUpdate else { return }
+        guard !isFixtureMode, !isInstalling, !state.isBusy, let update = availableUpdate else { return }
         isInstalling = true
         defer { isInstalling = false }
 
         if update.downloadURL != nil {
+            if await Self.hasActiveStandardDaemonWork() {
+                checker.markState(.failed("Active faberd sessions are running. Stop active sessions before installing the update and restarting."))
+                return
+            }
             let allowHTTP = ProcessInfo.processInfo.environment["FABER_UPDATE_FEED_URL"] != nil
             let targetAppURL = targetAppURLProvider()
             do {
@@ -186,16 +196,18 @@ final class FaberUpdateController {
                         failureLogURL: failureLogURLProvider(),
                         requestAppTermination: appTerminationRequester
                     )
-                    // If app termination is cancelled or delayed, wait for the detached helper to exit
-                    // (avoiding fixed-timer races with system sleep), invalidate the stale recovery snapshot
-                    // saved by this attempt, and immediately consume the helper's error log.
+                    // If app termination was cancelled, disarm the detached swap helper promptly
+                    // so a later user quit never triggers a stale swap over newer edits.
                     Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        guard let self, case .readyToRestart(let pending) = self.state else { return }
+                        if helper.isRunning {
+                            helper.terminate()
+                        }
                         await Task.detached(priority: .utility) {
                             helper.waitUntilExit()
                         }.value
-                        guard let self else { return }
                         self.onCancelTermination?()
-                        guard case .readyToRestart(let pending) = self.state else { return }
                         if self.consumePersistedUpdateFailureIfAny() == nil {
                             self.checker.markState(.available(pending))
                         }
@@ -215,6 +227,20 @@ final class FaberUpdateController {
         } else {
             checker.markState(.failed(FaberUpdateError.missingDownloadURL.localizedDescription))
         }
+    }
+
+    private nonisolated static func hasActiveStandardDaemonWork() async -> Bool {
+        let socketPath = DaemonPaths.standard.controlURL.path
+        guard FileManager.default.fileExists(atPath: socketPath) else { return false }
+        return await Task.detached(priority: .utility) {
+            let client = FaberDaemonClient(paths: .standard, timeout: 2)
+            guard let response = try? client.call("session.list", params: nil, autoLaunch: false),
+                  case .object(let dict) = response,
+                  case .array(let sessions) = dict["sessions"] else {
+                return false
+            }
+            return !sessions.isEmpty
+        }.value
     }
 
     private func applyCheckerTransition(newState: FaberUpdateState, available: FaberAvailableUpdate?) {

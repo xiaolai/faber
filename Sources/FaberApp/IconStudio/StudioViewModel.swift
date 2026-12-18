@@ -875,6 +875,7 @@ final class StudioViewModel {
         }
     }
 
+    #if DirectStudio && !FABER_APP_STORE
     private struct PendingUpdateStudioSnapshot: Codable {
         let savedByPID: Int32
         let project: IconProject
@@ -884,6 +885,7 @@ final class StudioViewModel {
     enum UpdateRestartPreconditionError: LocalizedError, Equatable {
         case exportInProgress
         case missingReferencedAsset(String)
+        case unrecoveredPreviousSnapshot(String)
 
         var errorDescription: String? {
             switch self {
@@ -891,6 +893,8 @@ final class StudioViewModel {
                 return "Finish the active Icon Studio export before installing the update and restarting."
             case .missingReferencedAsset(let name):
                 return "Cannot preserve Icon Studio project before restart: missing asset '\(name)'."
+            case .unrecoveredPreviousSnapshot(let path):
+                return "An unrecovered Studio backup still exists at \(path). Inspect or clear it before starting another update."
             }
         }
     }
@@ -926,16 +930,17 @@ final class StudioViewModel {
     }
 
     /// Saves the full Icon Studio project (including hidden layer visibility and all referenced assets)
-    /// into a dedicated recovery directory before self-update termination, throwing if an export is active
-    /// or any asset/write fails so an update never loses edits or interrupts an export.
+    /// into a dedicated recovery directory before self-update termination, throwing if an export is active,
+    /// an unrecovered prior snapshot exists, or any asset/write fails. Leaves normal autosave untouched.
     func savePendingUpdateRecoverySnapshot(to directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL) throws {
         guard !isExporting else {
             throw UpdateRestartPreconditionError.exportInProgress
         }
-        sessionAutosaveTask?.cancel()
-        sessionAutosaveTask = nil
-
         let fm = FileManager.default
+        guard !fm.fileExists(atPath: directory.path) else {
+            throw UpdateRestartPreconditionError.unrecoveredPreviousSnapshot(directory.path)
+        }
+
         let parentDir = directory.deletingLastPathComponent()
         try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
         let stagingDir = parentDir.appendingPathComponent(".pending-update-studio-stage-\(UUID().uuidString)", isDirectory: true)
@@ -960,10 +965,6 @@ final class StudioViewModel {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let jsonData = try encoder.encode(snapshot)
         try jsonData.write(to: stagingDir.appendingPathComponent("faber.json", isDirectory: false), options: .atomic)
-
-        if fm.fileExists(atPath: directory.path) {
-            try fm.removeItem(at: directory)
-        }
         try fm.moveItem(at: stagingDir, to: directory)
     }
 
@@ -1017,6 +1018,7 @@ final class StudioViewModel {
         scheduleLiveRender()
         return true
     }
+    #endif
 
     private nonisolated static func writeSessionSnapshot(
         project: IconProject,

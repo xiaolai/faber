@@ -395,6 +395,7 @@ struct FaberApp: App {
             )
             .onAppear {
                 if fixtureLaunchConfig.isExportSheetFixture {
+                    updateController.startPeriodicChecksIfNeeded(fixtureMode: true)
                     activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
@@ -425,25 +426,27 @@ struct FaberApp: App {
         )
         .commands {
             CommandGroup(after: .appInfo) {
-                if let update = updateController.availableUpdate {
-                    Button(update.trayMenuTitle) {
-                        Task {
-                            await updateController.installAvailableUpdateAndRestart()
-                            if case .failed = updateController.state {
-                                NSApp?.activate(ignoringOtherApps: true)
-                                openSettings()
+                if !fixtureLaunchConfig.isExportSheetFixture {
+                    if let update = updateController.availableUpdate {
+                        Button(update.trayMenuTitle) {
+                            Task {
+                                await updateController.installAvailableUpdateAndRestart()
+                                if case .failed = updateController.state {
+                                    NSApp?.activate(ignoringOtherApps: true)
+                                    openSettings()
+                                }
                             }
                         }
+                        .disabled(updateController.state.isBusy)
+                    }
+
+                    Button("Check for Updates…") {
+                        NSApp?.activate(ignoringOtherApps: true)
+                        openSettings()
+                        Task { await updateController.checkForUpdates(manual: true) }
                     }
                     .disabled(updateController.state.isBusy)
                 }
-
-                Button("Check for Updates…") {
-                    NSApp?.activate(ignoringOtherApps: true)
-                    openSettings()
-                    Task { await updateController.checkForUpdates(manual: true) }
-                }
-                .disabled(updateController.state.isBusy)
             }
 
             CommandGroup(after: .newItem) {
@@ -559,7 +562,8 @@ struct FaberApp: App {
         )
 
         MenuBarExtra {
-            if let update = updateController.availableUpdate {
+            if !fixtureLaunchConfig.isExportSheetFixture,
+               let update = updateController.availableUpdate {
                 Button(update.trayMenuTitle) {
                     Task {
                         await updateController.installAvailableUpdateAndRestart()
@@ -579,12 +583,14 @@ struct FaberApp: App {
                 openWindow(id: "workbench")
             }
 
-            Button("Check for Updates…") {
-                NSApp?.activate(ignoringOtherApps: true)
-                openSettings()
-                Task { await updateController.checkForUpdates(manual: true) }
+            if !fixtureLaunchConfig.isExportSheetFixture {
+                Button("Check for Updates…") {
+                    NSApp?.activate(ignoringOtherApps: true)
+                    openSettings()
+                    Task { await updateController.checkForUpdates(manual: true) }
+                }
+                .disabled(updateController.state.isBusy)
             }
-            .disabled(updateController.state.isBusy)
 
             Divider()
 

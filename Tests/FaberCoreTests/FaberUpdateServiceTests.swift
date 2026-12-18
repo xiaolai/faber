@@ -122,6 +122,14 @@ struct FaberUpdateServiceTests {
               "browser_download_url": "https://github.com/xiaolai/faber/releases/download/v0.3.5/SHA256SUMS.txt"
             },
             {
+              "name": "Faber-0.3.5-linux-arm64.zip",
+              "browser_download_url": "https://github.com/xiaolai/faber/releases/download/v0.3.5/Faber-0.3.5-linux-arm64.zip"
+            },
+            {
+              "name": "Faber-0.3.5-macos-x86_64.dmg",
+              "browser_download_url": "https://github.com/xiaolai/faber/releases/download/v0.3.5/Faber-0.3.5-macos-x86_64.dmg"
+            },
+            {
               "name": "Faber-0.3.5-arm64.dmg",
               "browser_download_url": "https://github.com/xiaolai/faber/releases/download/v0.3.5/Faber-0.3.5-arm64.dmg",
               "digest": "sha256:0123456789ABCDEF"
@@ -823,7 +831,7 @@ private struct SwapScriptTestFixture {
 
         let stagedFaberBody = failDaemonHealth
             ? "#!/bin/sh\necho '{\"mode\":\"local\",\"daemon\":null}'\nexit 0\n"
-            : "#!/bin/sh\nif [ \"$1\" = \"status\" ] && [ \"$2\" = \"--json\" ] && [ \"$FABER_CONTROL_MODE\" = \"daemon\" ]; then\n  echo '{\"mode\":\"daemon\",\"ok\":true}'\n  exit 0\nfi\nexit 1\n"
+            : "#!/bin/sh\nif [ \"$1\" = \"status\" ] && [ \"$2\" = \"--json\" ] && [ \"$FABER_CONTROL_MODE\" = \"daemon\" ]; then\n  echo '{\"mode\":\"daemon\",\"daemon\":{\"pid\":42424},\"ok\":true}'\n  exit 0\nfi\nexit 1\n"
         let stagedFaber = stagedApp.appendingPathComponent("Contents/Helpers/faber")
         let stagedFaberd = stagedApp.appendingPathComponent("Contents/Helpers/faberd")
         try stagedFaberBody.write(to: stagedFaber, atomically: true, encoding: .utf8)
@@ -869,6 +877,7 @@ private struct SwapScriptTestFixture {
         #!/bin/sh
         echo "$@" >> '\(launchctlLog.path)'
         if [ "$1" = "print" ]; then
+          echo "    pid = 42424"
           exit 0
         fi
         if [ "$1" = "kickstart" ] && [ -f '\(kickstartFailFlag.path)' ]; then
