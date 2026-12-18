@@ -202,6 +202,12 @@ extension OrthogonalCommands {
             return []
         }
 
+        // Preserve baseDir whenever faber.yaml or faber.lock.json lives at the project root so
+        // ProjectAuditPolicy.resolve honors pinned guideline eras, root allowlists, and all sourcePaths.
+        let hasRootPolicy = manifestPath != nil
+            || fm.fileExists(atPath: baseDir.appendingPathComponent(FaberManifest.defaultRelativePath).path)
+            || fm.fileExists(atPath: baseDir.appendingPathComponent("faber.lock.json").path)
+
         // 1. Prefer declared platforms in faber.yaml / legacy manifest if present.
         let loadedManifest: FaberManifest? = if let manifestPath {
             try? FaberManifest.load(from: URL(fileURLWithPath: manifestPath))
@@ -209,23 +215,14 @@ extension OrthogonalCommands {
             try? FaberManifest.load(fromRepo: baseDir)
         }
         if let manifest = loadedManifest {
-            var byPlatform: [FaberPlatform: URL] = [:]
-            for target in manifest.targets.values {
-                if byPlatform[target.platform] != nil { continue }
-                if let firstSource = target.sourcePaths?.first {
-                    let candidate = baseDir.appendingPathComponent(firstSource).standardizedFileURL
-                    var srcIsDir: ObjCBool = false
-                    if fm.fileExists(atPath: candidate.path, isDirectory: &srcIsDir), srcIsDir.boolValue {
-                        byPlatform[target.platform] = candidate
-                        continue
-                    }
-                }
-                byPlatform[target.platform] = conventionalSubdir(for: target.platform, under: baseDir)
-            }
-            if !byPlatform.isEmpty {
-                return byPlatform.keys
+            let uniquePlatforms = Set(manifest.targets.values.map(\.platform))
+            if !uniquePlatforms.isEmpty {
+                return uniquePlatforms
                     .sorted { $0.rawValue < $1.rawValue }
-                    .map { StaticPlatformTarget(platform: $0, dir: byPlatform[$0] ?? baseDir) }
+                    .map { platform in
+                        let scanDir = hasRootPolicy ? baseDir : conventionalSubdir(for: platform, under: baseDir)
+                        return StaticPlatformTarget(platform: platform, dir: scanDir)
+                    }
             }
         }
 
@@ -237,7 +234,8 @@ extension OrthogonalCommands {
                 let normalized = raw.lowercased() == "harmonyos" ? "harmony" : raw.lowercased()
                 guard let platform = FaberPlatform(rawValue: normalized), !seen.contains(platform) else { continue }
                 seen.insert(platform)
-                out.append(StaticPlatformTarget(platform: platform, dir: conventionalSubdir(for: platform, under: baseDir)))
+                let scanDir = hasRootPolicy ? baseDir : conventionalSubdir(for: platform, under: baseDir)
+                out.append(StaticPlatformTarget(platform: platform, dir: scanDir))
             }
             return out.sorted { $0.platform.rawValue < $1.platform.rawValue }
         }
@@ -253,6 +251,8 @@ extension OrthogonalCommands {
         var totalFindings = 0
         var anyFail = false
         var anySkipped = false
+        var anyError = false
+        var firstErrorExit: Int32?
         var plainLines: [String] = []
 
         for item in targets {
@@ -263,8 +263,14 @@ extension OrthogonalCommands {
             subCommand.json = true
 
             let output = try higAudit(subCommand)
-            if output.exitCode == 1 { anyFail = true }
-            else if output.exitCode == 3 { anySkipped = true }
+            if output.exitCode == 1 {
+                anyFail = true
+            } else if output.exitCode == 3 {
+                anySkipped = true
+            } else if output.exitCode != 0 {
+                anyError = true
+                if firstErrorExit == nil { firstErrorExit = output.exitCode }
+            }
 
             let data = Data(output.stdout.utf8)
             var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [
@@ -283,8 +289,21 @@ extension OrthogonalCommands {
             plainLines.append("  [\(item.platform.rawValue)] \(verdictLabel) findings=\(count) (\(item.dir.path))")
         }
 
-        let overallVerdict = anyFail ? "FAIL" : (anySkipped ? "SKIPPED" : "PASS")
-        let overallExit: Int32 = anyFail ? 1 : (anySkipped ? 3 : 0)
+        let overallVerdict: String
+        let overallExit: Int32
+        if anyError {
+            overallVerdict = "ERROR"
+            overallExit = firstErrorExit ?? 2
+        } else if anyFail {
+            overallVerdict = "FAIL"
+            overallExit = 1
+        } else if anySkipped {
+            overallVerdict = "SKIPPED"
+            overallExit = 3
+        } else {
+            overallVerdict = "PASS"
+            overallExit = 0
+        }
         let payload: [String: Any] = [
             "schemaVersion": "1.0",
             "mode": "multi-platform",

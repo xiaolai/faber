@@ -69,7 +69,11 @@ USER_SELECT_PROSE_RE = re.compile(r"^(?:body|main|article|p)(?:[.#\[:].*)?$", re
 DIV_SPAN_CLICK_RE = re.compile(r"<(?:div|span)\b[^>]*(?:onClick|onclick|@click|on:click)\s*=[^>]*>")
 IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE | re.DOTALL)
 ONPASTE_START_RE = re.compile(r"\bonPaste\s*=\s*\{", re.IGNORECASE)
-CLIPBOARD_READ_RE = re.compile(r"\b(?:clipboardData\b|navigator\.clipboard\b|getData\s*\()", re.IGNORECASE)
+CLIPBOARD_READ_RE = re.compile(
+    r"\bclipboardData\s*(?:\?\.|\.)\s*(?:getData\s*\(|items\b|files\b|types\b)"
+    r"|\bnavigator\s*(?:\?\.|\.)\s*clipboard\s*(?:\?\.|\.)\s*(?:readText|read)\s*\(",
+    re.IGNORECASE,
+)
 STYLE_BLOCK_RE = re.compile(r"<style\b[^>]*>(.*?)</style>", re.IGNORECASE | re.DOTALL)
 INLINE_HTML_OUTLINE_NONE_RE = re.compile(
     r"""style\s*=\s*["'][^"']*\boutline\s*:\s*(?:none|0(?:px)?)\b[^"']*["']""",

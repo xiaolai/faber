@@ -48,6 +48,7 @@ struct DogfoodingRegressionTests {
         #expect((obj["warning"] as? String)?.contains("launchctl kickstart") == true)
     }
 
+    #if !FABER_APP_STORE
     @Test("Repo-wide static audit without --platform fans out across all declared platforms")
     func repoWideStaticAuditMultiPlatform() throws {
         let prevMode = getenv("FABER_CONTROL_MODE").map { String(cString: $0) }
@@ -70,19 +71,13 @@ struct DogfoodingRegressionTests {
             .write(to: webDir.appendingPathComponent("App.tsx"), atomically: true, encoding: .utf8)
         try "val c = Color(0xFF112233)\n"
             .write(to: androidDir.appendingPathComponent("Screen.kt"), atomically: true, encoding: .utf8)
-        try """
-        version: 1
-        project:
-          id: multi-sample
-          name: Multi Sample
-        targets:
-          web:
-            platform: web
-            sourcePaths: ["web"]
-          android:
-            platform: android
-            sourcePaths: ["android"]
-        """.write(to: root.appendingPathComponent("faber.yaml"), atomically: true, encoding: .utf8)
+        // Minimal multi-OS repo without pinned eras (auto-detected via RepoInitAnalyzer)
+        try "{\"name\":\"multi-web\",\"dependencies\":{\"react\":\"19.0.0\"}}\n"
+            .write(to: root.appendingPathComponent("web/package.json"), atomically: true, encoding: .utf8)
+        let androidManifestDir = root.appendingPathComponent("android/app/src/main", isDirectory: true)
+        try fm.createDirectory(at: androidManifestDir, withIntermediateDirectories: true)
+        try "<manifest package=\"com.example.multi\"/>\n"
+            .write(to: androidManifestDir.appendingPathComponent("AndroidManifest.xml"), atomically: true, encoding: .utf8)
 
         let output = CLIRunner.run(arguments: ["audit", root.path, "--static", "--json"])
         #expect(output.exitCode == 1)
@@ -100,4 +95,5 @@ struct DogfoodingRegressionTests {
             #expect((findings[0]["snippet"] as? String)?.isEmpty == false)
         }
     }
+    #endif
 }

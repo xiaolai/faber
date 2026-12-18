@@ -145,12 +145,14 @@ _UNICODE_BOUNDARY_HEX = frozenset({
 _NON_COLOR_CONTEXT_RE = re.compile(
     r"\b(?:FourCharCode|OSType|ResType|AEKeyword|EventHotKeyID|signature|kEvent\w*|kAE\w*|"
     r"fourcc|unicode|codepoint|code_point|codePoint|scalar|fromCodePoint|charCode|"
-    r"utf8|utf16|utf32|surrogate|bitmask|mask)\b",
+    r"utf8|utf16|utf32|surrogate|bitmask)\b",
     re.IGNORECASE,
 )
 
 _COLOR_CTOR_BEFORE_RE = re.compile(
-    r"\b(?:Color|NSColor|UIColor|Color\.FromArgb|rgb|rgba|argb)\s*\([^()\n]*$",
+    r"\b(?:Color|NSColor|UIColor|Color\.FromArgb|rgb|rgba|argb|"
+    r"backgroundColor|foregroundColor|fontColor|borderColor|fillColor|strokeColor|tintColor|"
+    r"fill|stroke|background)\s*\([^()\n]*$",
     re.IGNORECASE,
 )
 
@@ -220,9 +222,9 @@ def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -
     return False
 
 
-def load_faber_yaml_config(root: Path) -> Dict[str, List[str]]:
-    """Read optional `exclude` and `token_files` lists from the nearest faber.yaml."""
-    result: Dict[str, List[str]] = {"exclude": [], "token_files": []}
+def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
+    """Read optional `exclude` and `token_files` lists plus manifest directory from the nearest faber.yaml."""
+    result: Dict[str, Any] = {"exclude": [], "token_files": [], "manifest_dir": None}
     cur = root.resolve() if root.is_dir() else root.resolve().parent
     yaml_path: Optional[Path] = None
     for candidate in (cur, *cur.parents):
@@ -234,6 +236,7 @@ def load_faber_yaml_config(root: Path) -> Dict[str, List[str]]:
             break
     if yaml_path is None:
         return result
+    result["manifest_dir"] = yaml_path.parent.resolve()
     try:
         from ..yaml_compat import loads_yaml
 
@@ -274,12 +277,40 @@ def is_path_excluded(
     return False
 
 
-def walk_files(root: Path, extra_excludes: Sequence[str] = ()) -> List[Path]:
-    """Deterministically walk files under `root`, pruning ignored & excluded directories in place."""
+def is_full_path_excluded(
+    path: Path,
+    root: Path,
+    extra_excludes: Sequence[str] = (),
+    manifest_dir: Optional[Path] = None,
+) -> bool:
+    """Evaluate exclusions relative to both scan `root` and optional `manifest_dir`."""
+    resolved = path.resolve()
+    bases = [root.resolve()]
+    if manifest_dir is not None:
+        md = manifest_dir.resolve()
+        if md not in bases:
+            bases.append(md)
+    for base in bases:
+        try:
+            rel = resolved.relative_to(base)
+        except ValueError:
+            continue
+        if is_path_excluded(rel.as_posix(), rel.parts, extra_excludes):
+            return True
+    return False
+
+
+def walk_files(
+    root: Path,
+    extra_excludes: Sequence[str] = (),
+    manifest_dir: Optional[Path] = None,
+) -> List[Path]:
+    """Deterministically walk regular files under `root`, pruning ignored & excluded directories in place."""
     if not root.is_dir():
         return [root] if root.is_file() else []
     collected: List[Path] = []
     root_resolved = root.resolve()
+    manifest_resolved = manifest_dir.resolve() if manifest_dir is not None else None
     for dirpath, dirnames, filenames in os.walk(root_resolved):
         cur_dir = Path(dirpath)
         rel_dir = cur_dir.relative_to(root_resolved)
@@ -288,15 +319,33 @@ def walk_files(root: Path, extra_excludes: Sequence[str] = ()) -> List[Path]:
         for d in sorted(dirnames):
             child_parts = (*rel_dir_parts, d)
             child_posix = "/".join(child_parts)
-            if not is_path_excluded(child_posix, child_parts, extra_excludes):
-                kept_dirs.append(d)
+            if is_path_excluded(child_posix, child_parts, extra_excludes):
+                continue
+            if manifest_resolved is not None:
+                try:
+                    m_rel = (cur_dir / d).relative_to(manifest_resolved)
+                    if is_path_excluded(m_rel.as_posix(), m_rel.parts, extra_excludes):
+                        continue
+                except ValueError:
+                    pass
+            kept_dirs.append(d)
         dirnames[:] = kept_dirs
         for fname in sorted(filenames):
+            candidate = cur_dir / fname
+            if not candidate.is_file():
+                continue
             file_parts = (*rel_dir_parts, fname)
             file_posix = "/".join(file_parts)
             if is_path_excluded(file_posix, file_parts, extra_excludes):
                 continue
-            collected.append(cur_dir / fname)
+            if manifest_resolved is not None:
+                try:
+                    m_rel = candidate.relative_to(manifest_resolved)
+                    if is_path_excluded(m_rel.as_posix(), m_rel.parts, extra_excludes):
+                        continue
+                except ValueError:
+                    pass
+            collected.append(candidate)
     return collected
 
 

@@ -21,9 +21,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from conformance.analyzers.common import load_faber_yaml_config, walk_files  # type: ignore[import-not-found]
+    from conformance.analyzers.common import (  # type: ignore[import-not-found]
+        is_full_path_excluded,
+        load_faber_yaml_config,
+        walk_files,
+    )
 else:
-    from .analyzers.common import load_faber_yaml_config, walk_files
+    from .analyzers.common import is_full_path_excluded, load_faber_yaml_config, walk_files
 
 TRIM_ALPHA = 12
 INK_MIN = 0.72
@@ -370,12 +374,13 @@ def discover(root: Path) -> Dict[str, List[Path]]:
             web_seen.add(resolved)
             found["web"].append(p)
 
-    for path in walk_files(root_resolved, extra_excludes=cfg["exclude"]):
+    for path in walk_files(root_resolved, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
         rel = _rel(path, root_resolved)
         name = path.name.lower()
         if name in {"manifest.webmanifest", "manifest.json"}:
             for icon_path in _manifest_web_icons(path, root_resolved):
-                add_web(icon_path)
+                if not is_full_path_excluded(icon_path, root_resolved, cfg["exclude"], cfg["manifest_dir"]):
+                    add_web(icon_path)
             continue
         if path.parent.name.lower().endswith(".icon") and name == "icon.json":
             has_macos, has_ios = _icon_bundle_platforms(path)
@@ -537,7 +542,7 @@ def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple
                     pos = layer.get("position")
                     if isinstance(pos, dict) and isinstance(pos.get("scale"), (int, float)):
                         raw_scale = float(pos["scale"])
-                        if 0.0 < raw_scale <= 1.0:
+                        if 0.0 <= raw_scale <= 1.5:
                             scale = raw_scale
                     return candidate, scale
     return _first_png(bundle_dir), 1.0
@@ -560,7 +565,21 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
     if foreground is None:
         _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no foreground PNG.")
         return
-    ratio = min(1.0, optical_ink_ratio(_open_rgba(foreground)) * scale)
+    if foreground.suffix.lower() == ".svg":
+        text = foreground.read_text(encoding="utf-8", errors="replace")
+        scalable = svg_is_scalable(text)
+        _check(
+            checks, check_id=check_id, platform=platform, path=foreground,
+            ok=scalable,
+            detail="scalable SVG foreground layer" if scalable else "SVG foreground layer needs viewBox or width and height",
+        )
+        return
+    try:
+        img = _open_rgba(foreground)
+    except OSError as error:
+        _check(checks, check_id=check_id, platform=platform, path=foreground, ok=False, detail=f"foreground asset is unreadable: {error}")
+        return
+    ratio = min(1.0, optical_ink_ratio(img) * scale)
     _check(
         checks, check_id=check_id, platform=platform, path=foreground,
         ok=_ink_ok(ratio), metric=ratio,

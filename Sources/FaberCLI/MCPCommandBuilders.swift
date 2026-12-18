@@ -158,6 +158,7 @@ extension MCPServer {
             }
             return .assetAudit(AssetAuditCommand(path: assetPath, platform: MCPTransport.nonEmptyString(arguments["platform"]), json: true))
         }
+        let explicitPlatform = MCPTransport.nonEmptyString(arguments["platform"])
         return .higAudit(HIGAuditCommand(
             targetPath: path,
             targetId: target,
@@ -166,7 +167,8 @@ extension MCPServer {
             bundlePath: bundle,
             imagePath: image,
             includeInferred: (arguments["includeInferred"] as? Bool) == true,
-            platform: MCPTransport.nonEmptyString(arguments["platform"]) ?? "web",
+            platform: explicitPlatform ?? "web",
+            platformExplicit: explicitPlatform != nil,
             staticAudit: (arguments["static"] as? Bool) == true,
             liveAudit: (arguments["live"] as? Bool) == true,
             rubric: isRubric,

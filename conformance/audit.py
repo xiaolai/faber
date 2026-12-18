@@ -242,9 +242,22 @@ def _unified_fingerprint(item: Dict[str, Any]) -> Tuple[str, ...]:
 def _load_unified_baseline(baseline_path: Path, platform: str) -> Counter[Tuple[str, ...]]:
     data = json.loads(baseline_path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
-        if data.get("platform") and platform_key(data["platform"]) != platform:
-            return Counter()
-        data = data.get("findings") or data.get("entries") or []
+        if data.get("mode") == "multi-platform" and isinstance(data.get("results"), list):
+            matched = next(
+                (
+                    entry
+                    for entry in data["results"]
+                    if isinstance(entry, dict)
+                    and entry.get("platform")
+                    and platform_key(str(entry["platform"])) == platform
+                ),
+                None,
+            )
+            data = (matched.get("findings") or []) if isinstance(matched, dict) else []
+        else:
+            if data.get("platform") and platform_key(data["platform"]) != platform:
+                return Counter()
+            data = data.get("findings") or data.get("entries") or []
     if not isinstance(data, list):
         raise ValueError(f"Invalid baseline JSON structure in {baseline_path}")
     return Counter(_unified_fingerprint(item) for item in data

@@ -210,7 +210,7 @@ def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] =
         return findings
 
     cfg = load_faber_yaml_config(root)
-    for p in walk_files(root, extra_excludes=cfg["exclude"]):
+    for p in walk_files(root, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
         if changed_paths is not None and p.resolve() not in changed_paths:
             continue
         if p.name == "tauri.conf.json":
@@ -286,7 +286,7 @@ def _collect_source_files(target: Path, *, changed_paths: Optional[Set[Path]] = 
         return [target]
     cfg = load_faber_yaml_config(target)
     files: List[Path] = []
-    for p in walk_files(target, extra_excludes=cfg["exclude"]):
+    for p in walk_files(target, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
         if p.suffix.lower() not in EXTENSION_ANALYZERS:
             continue
         if changed_paths is not None and p.resolve() not in changed_paths:

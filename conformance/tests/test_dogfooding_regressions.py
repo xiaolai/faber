@@ -214,3 +214,49 @@ def test_web_block_paste_allows_otp_distribution_but_flags_pure_blocker():
     }
     """
     assert any(f.rule_id == "web.a11y.block-paste" for f in analyze_ts_html(Path("PasswordInput.tsx"), blocker_tsx))
+
+    # Unrelated getData() must NOT exempt a paste blocker
+    fake_read_tsx = """
+    export function PasswordInput2() {
+      return <input type="password" onPaste={(e) => { e.preventDefault(); log(getData()); }} />;
+    }
+    """
+    assert any(f.rule_id == "web.a11y.block-paste" for f in analyze_ts_html(Path("PasswordInput2.tsx"), fake_read_tsx))
+
+
+def test_codex_hardening_edge_cases(tmp_path: Path):
+    # backgroundColor(0xFF0000).mask(...) must still flag TOK-002
+    arkts_mask = 'Text("X").backgroundColor(0xFF0000).mask(new Circle())'
+    assert any(f.rule_id == "TOK-002" for f in analyze_arkts(Path("BadgeView.ets"), arkts_mask))
+
+    # Dangling symlink must not crash static audit
+    dangling = tmp_path / "broken.tsx"
+    dangling.symlink_to(tmp_path / "does_not_exist.tsx")
+    receipt = run_unified_audit(target_path=tmp_path, platform="web", static=True)
+    assert receipt["exitCode"] == 0
+
+    # SVG foreground layer inside .icon bundle must return structured PASS/FAIL, never crash Pillow
+    bundle = tmp_path / "Vector.icon"
+    assets = bundle / "Assets"
+    assets.mkdir(parents=True)
+    (assets / "fg.svg").write_text('<svg viewBox="0 0 1024 1024"><circle cx="512" cy="512" r="350"/></svg>', encoding="utf-8")
+    (bundle / "icon.json").write_text(
+        json.dumps({"groups": [{"name": "fg", "layers": [{"image-name": "fg.svg"}]}]}),
+        encoding="utf-8",
+    )
+    svg_report = audit_assets(tmp_path, platform="macos")
+    assert svg_report["status"] == "PASS"
+
+    # Scale > 1.0 (within 0.0...1.5) respected for Apple .icon bundles
+    bundle2 = tmp_path / "Scaled.icon"
+    assets2 = bundle2 / "Assets"
+    assets2.mkdir(parents=True)
+    write_png(assets2 / "fg.png", _centered_square(256, 0.65))
+    (bundle2 / "icon.json").write_text(
+        json.dumps({"groups": [{"name": "fg", "layers": [{"image-name": "fg.png", "position": {"scale": 1.2}}]}]}),
+        encoding="utf-8",
+    )
+    scaled_report = audit_assets(bundle2.parent, platform="macos")
+    scaled_check = next(c for c in scaled_report["checks"] if c["path"].endswith("Scaled.icon/Assets/fg.png"))
+    assert scaled_check["status"] == "PASS"
+
