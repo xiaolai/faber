@@ -94,7 +94,7 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
 struct FaberApp: App {
     private let fixtureLaunchConfig = FaberDesignFixtureLaunchConfig.current()
     @State private var viewModel = StudioViewModel()
-    #if !FABER_APP_STORE
+    #if DirectStudio && !FABER_APP_STORE
     @State private var workbenchViewModel = WorkbenchViewModel()
     @State private var atlasViewModel = HIGAtlasViewModel()
     @AppStorage("faber.ui.activeWorkspace") private var activeWorkspaceRaw: String = WorkbenchMode.workbench.rawValue
@@ -107,7 +107,7 @@ struct FaberApp: App {
     @AppStorage("faber.ui.userCustomizedWindowFrame") private var userCustomizedWindowFrame: Bool = false
     @State private var resetStageRequestCount: Int = 0
 
-    #if !FABER_APP_STORE
+    #if DirectStudio && !FABER_APP_STORE
     private var activeWorkspace: WorkbenchMode {
         WorkbenchMode(rawValue: activeWorkspaceRaw) ?? .workbench
     }
@@ -159,7 +159,7 @@ struct FaberApp: App {
     }
 
     var body: some Scene {
-        #if FABER_APP_STORE
+        #if !DirectStudio || FABER_APP_STORE
         let studioDefaultSize = initialDefaultWindowSize(
             leadingSlotWidth: StudioMetrics.sidebarWidth + StudioMetrics.sidebarDividerWidth,
             trailingSlotWidth: StudioMetrics.inspectorWidth + StudioMetrics.sidebarDividerWidth,
@@ -741,7 +741,7 @@ private struct FaberSidebarResizeHandle: View {
     }
 }
 
-#if !FABER_APP_STORE
+#if DirectStudio && !FABER_APP_STORE
 /// Single-window 3-column shell hosting Workbench, Icon Studio, and Design Atlas inside ONE persistent `FaberSplitWorkspaceShell`.
 struct FaberMainWindowView: View {
     @Binding var activeWorkspace: WorkbenchMode
@@ -1080,7 +1080,7 @@ private extension WorkbenchMode {
     }
 }
 
-#if !FABER_APP_STORE
+#if DirectStudio && !FABER_APP_STORE
 private extension WorkbenchLens {
     var toolbarTooltip: String {
         switch self {

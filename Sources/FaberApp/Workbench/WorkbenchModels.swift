@@ -1,6 +1,6 @@
 import Foundation
 import SwiftUI
-#if !FABER_APP_STORE
+#if DirectStudio && !FABER_APP_STORE
 import FaberConformance
 import FaberProtocol
 #endif
@@ -33,7 +33,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     static var isAppStoreBuild: Bool {
-        #if FABER_APP_STORE
+        #if !DirectStudio || FABER_APP_STORE
         true
         #else
         false
@@ -41,7 +41,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     static var availableModes: [WorkbenchMode] {
-        #if FABER_APP_STORE
+        #if !DirectStudio || FABER_APP_STORE
         [.iconStudio]
         #else
         [.workbench, .iconStudio, .designAtlas]
@@ -49,7 +49,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     static var applicationDisplayTitle: String {
-        #if FABER_APP_STORE
+        #if !DirectStudio || FABER_APP_STORE
         "Faber - an icon smith"
         #else
         "Faber"
@@ -57,7 +57,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 }
 
-#if !FABER_APP_STORE
+#if DirectStudio && !FABER_APP_STORE
 
 // MARK: - Operate Workbench Enums & Models
 

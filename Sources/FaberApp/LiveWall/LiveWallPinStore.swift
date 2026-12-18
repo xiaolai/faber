@@ -1,4 +1,4 @@
-#if !FABER_APP_STORE
+#if DirectStudio && !FABER_APP_STORE
 import AppKit
 import FaberRuntime
 import Foundation

@@ -67,7 +67,7 @@ struct CLIMCPParityGateTests {
         let toolNames = Set(MCPServer.toolDefinitions().compactMap { $0["name"] as? String })
         #expect(toolNames == Set(MCPToolRegistry.orthogonalToolNames))
         #expect(MCPToolRegistry.legacyMacToolNames.count == 14)
-        #expect(MCPToolRegistry.orthogonalToolNames.count == 17)
+        #expect(MCPToolRegistry.orthogonalToolNames.count == 16)
         for (cliCmd, mcpTool) in MCPToolRegistry.cliToMCPToolMap {
             #expect(toolNames.contains(mcpTool), "CLI '\(cliCmd)' maps to unknown MCP tool '\(mcpTool)'")
         }
@@ -87,28 +87,34 @@ struct CLIMCPParityGateTests {
         #expect(disabledTools.count == 14)
         #expect(disabledTools.compactMap { $0["name"] as? String } == MCPToolRegistry.legacyMacToolNames)
 
-        // 2. Mac design enabled -> 17 tools (14 legacy + 3 design) with exact (command, op) enum parity
+        // 2. Mac design enabled -> 16 tools (14 legacy + 2 enabled design tools; unenabled faber_design_source excluded)
         let enabledTools = MCPToolRegistry.toolDefinitions(profile: .macDesignEnabled, includeOutputSchema: true)
-        #expect(enabledTools.count == 17)
+        #expect(enabledTools.count == 16)
         let byName = Dictionary(uniqueKeysWithValues: enabledTools.compactMap { def -> (String, [String: Any])? in
             guard let name = def["name"] as? String else { return nil }
             return (name, def)
         })
+        #expect(byName["faber_design_source"] == nil)
 
-        for op in DesignOp.allCases {
+        for descriptor in DesignOp.descriptors(for: .macDesignEnabled) {
+            let op = descriptor.op
             let mapping = MCPToolRegistry.cliOpToMCPToolMap.first { $0.command == "design" && $0.op == op.rawValue }
-            let resolved = try #require(mapping, "Missing (design, \(op.rawValue)) mapping")
-            #expect(resolved.tool == op.toolGroup.rawValue)
+            if descriptor.enabled {
+                let resolved = try #require(mapping, "Missing (design, \(op.rawValue)) mapping")
+                #expect(resolved.tool == op.toolGroup.rawValue)
 
-            let toolDef = try #require(byName[resolved.tool])
-            let inputSchema = try #require(toolDef["inputSchema"] as? [String: Any])
-            let props = try #require(inputSchema["properties"] as? [String: [String: Any]])
-            let opEnum = try #require(props["op"]?["enum"] as? [String])
-            #expect(opEnum.contains(op.rawValue), "MCP tool '\(resolved.tool)' missing op '\(op.rawValue)' in schema enum")
+                let toolDef = try #require(byName[resolved.tool])
+                let inputSchema = try #require(toolDef["inputSchema"] as? [String: Any])
+                let props = try #require(inputSchema["properties"] as? [String: [String: Any]])
+                let opEnum = try #require(props["op"]?["enum"] as? [String])
+                #expect(opEnum.contains(op.rawValue), "MCP tool '\(resolved.tool)' missing op '\(op.rawValue)' in schema enum")
 
-            // MCP 2025-06-18 outputSchema must be present
-            let outputSchema = try #require(toolDef["outputSchema"] as? [String: Any])
-            #expect(outputSchema["type"] as? String == "object")
+                // MCP 2025-06-18 outputSchema must be present
+                let outputSchema = try #require(toolDef["outputSchema"] as? [String: Any])
+                #expect(outputSchema["type"] as? String == "object")
+            } else {
+                #expect(mapping == nil, "Disabled design op '\(op.rawValue)' must not be advertised in cliOpToMCPToolMap")
+            }
         }
 
         // 3. Offline portable profile -> faber_hig (list only) + faber_design_read (describe only)

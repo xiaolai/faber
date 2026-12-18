@@ -1,4 +1,4 @@
-#if !FABER_APP_STORE
+#if DirectStudio && !FABER_APP_STORE
 import Foundation
 
 /// Quiet Era & Runtime digest for `HIGAtlasWindowView`.
