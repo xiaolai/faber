@@ -19,6 +19,8 @@ public struct WebProductVerificationOutcome: Codable, Equatable, Sendable {
     public let keyboardVerified: Bool
     public let pointerVerified: Bool
     public let sessionClosed: Bool
+    public let sidesVerified: [String]
+    public let sessionIdsBySide: [String: String]
     public let missingReason: String?
     public let errorCode: String?
     public let remediation: String?
@@ -36,6 +38,8 @@ public struct WebProductVerificationOutcome: Codable, Equatable, Sendable {
         keyboardVerified: Bool = false,
         pointerVerified: Bool = false,
         sessionClosed: Bool = true,
+        sidesVerified: [String] = [],
+        sessionIdsBySide: [String: String] = [:],
         missingReason: String? = nil,
         errorCode: String? = nil,
         remediation: String? = nil
@@ -52,6 +56,8 @@ public struct WebProductVerificationOutcome: Codable, Equatable, Sendable {
         self.keyboardVerified = keyboardVerified
         self.pointerVerified = pointerVerified
         self.sessionClosed = sessionClosed
+        self.sidesVerified = sidesVerified
+        self.sessionIdsBySide = sessionIdsBySide
         self.missingReason = missingReason
         self.errorCode = errorCode
         self.remediation = remediation
@@ -96,15 +102,17 @@ struct RuntimeSessions: SessionRuntime {
         )
     }
 
-    /// Runs real 3-browser W3C WebDriver verification across Safari, Chrome, and Firefox.
+    /// Runs real 3-browser W3C WebDriver verification across Safari, Chrome, and Firefox
+    /// for both A and B sides with a fresh W3C session per side.
     /// Never falls back to Playwright Chromium; if one product is unavailable, records a gap
     /// and continues verifying the remaining products.
     func verifyThreeBrowserMatrix(
         scenes: [(id: String, url: String, selectors: [String])],
         viewportCSS: [Int] = [1024, 720],
-        products: [WebBrowserProduct] = WebBrowserProduct.allCases
+        products: [WebBrowserProduct] = WebBrowserProduct.allCases,
+        sides: [String] = ["A", "B"]
     ) async -> [WebProductVerificationOutcome] {
-        await webPool.verifyThreeBrowserMatrix(scenes: scenes, viewportCSS: viewportCSS, products: products)
+        await webPool.verifyThreeBrowserMatrix(scenes: scenes, viewportCSS: viewportCSS, products: products, sides: sides)
     }
 
     /// Expose the underlying transport only when already initialized (useful for test fault injection).
@@ -265,10 +273,12 @@ struct RuntimeSessions: SessionRuntime {
                 "currentURL": baseURL,
                 "driver": w3cSession.proof.driver,
                 "browserProduct": w3cSession.proof.product.displayName,
+                "browserProductKey": formalProduct.productName,
                 "browserVersion": w3cSession.proof.browserVersion,
                 "driverVersion": w3cSession.proof.driverVersion,
                 "bundleIdentifier": w3cSession.proof.bundleIdentifier,
                 "w3cSessionId": w3cSession.sessionId,
+                "w3cEndpoint": w3cSession.endpoint.absoluteString,
                 "captureMode": w3cSession.proof.captureMode.rawValue,
                 "accessibilitySource": w3cSession.proof.accessibilitySource.rawValue,
             ]
@@ -284,7 +294,33 @@ struct RuntimeSessions: SessionRuntime {
                 startedAt: ISO8601DateFormatter().string(from: Date()),
                 metadata: metadata
             )
-            return live
+            let w3cOptions = LiveStartOptions(
+                device: formalProduct.productName,
+                posture: posture,
+                host: "local",
+                baseURL: baseURL,
+                viewportWidth: viewport?.first,
+                viewportHeight: viewport?.last,
+                allowHostWindow: false
+            )
+            do {
+                let registrationManager = LiveSessionManager(
+                    sessionsFileURL: sessionsURL,
+                    customAdapters: [.web: W3CSessionRegistrationAdapter(session: live)]
+                )
+                return try registrationManager.start(
+                    platform: .web,
+                    options: w3cOptions,
+                    targetId: request.targetId,
+                    source: "studio",
+                    windowsOwner: windows
+                )
+            } catch {
+                _ = try? RuntimeSync.wait {
+                    try await pool.closeW3CSession(daemonSessionId: daemonSessionId)
+                }
+                throw error
+            }
         }
         let options = LiveStartOptions(
             device: device, posture: posture, host: "local",
@@ -314,6 +350,13 @@ struct RuntimeSessions: SessionRuntime {
         // Preserve ambiguous registrations for reconciliation on restart.
         guard live.platform == .web else {
             throw JSONRPCError.offline("Could not commit the guest session. RAM remains reserved until verified shutdown.")
+        }
+        let closePool = webPool
+        if live.metadata["w3cSessionId"] != nil || closePool.isW3CSession(live.sessionId) {
+            try RuntimeSync.wait {
+                try await closePool.rehydrateW3CSessionIfNeeded(from: live)
+                try await closePool.closeW3CSession(daemonSessionId: live.sessionId)
+            }
         }
         try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
     }
@@ -370,10 +413,17 @@ struct RuntimeSessions: SessionRuntime {
         if platform == .web {
             let closePool = webPool
             let sessionId = session.session
+            if let live = manager.activeSession(for: .web, sessionId: sessionId),
+               live.metadata["w3cSessionId"] != nil {
+                try RuntimeSync.wait {
+                    try await closePool.rehydrateW3CSessionIfNeeded(from: live)
+                }
+            }
             if closePool.isW3CSession(sessionId) {
                 try RuntimeSync.wait {
                     try await closePool.closeW3CSession(daemonSessionId: sessionId)
                 }
+                try manager.forgetStoppedSession(platform: .web, sessionId: sessionId)
                 return .stopped
             }
             _ = try? RuntimeSync.wait {
@@ -455,8 +505,12 @@ struct RuntimeSessions: SessionRuntime {
             let targetEpoch = session.epoch + 1
             let sessionId = session.session
             let pool = webPool
+            let persistedLive = live
             return TargetUpdate(unverifiedSettings: unverified) {
                 try RuntimeSync.wait {
+                    if persistedLive.metadata["w3cSessionId"] != nil {
+                        try await pool.rehydrateW3CSessionIfNeeded(from: persistedLive)
+                    }
                     try await pool.navigate(
                         session: sessionId,
                         url: targetURL,
@@ -525,8 +579,12 @@ struct RuntimeSessions: SessionRuntime {
             let fallbackHeight = Int(live.metadata["viewportHeight"] ?? "") ?? (live.posture?.defaultViewport.height ?? defaultDesktop.height)
             let fallbackTheme = live.metadata["theme"]
             let pool = webPool
+            let persistedLive = live
             return try RuntimeSync.wait {
-                try await pool.inspect(
+                if persistedLive.metadata["w3cSessionId"] != nil {
+                    try await pool.rehydrateW3CSessionIfNeeded(from: persistedLive)
+                }
+                return try await pool.inspect(
                     request: request,
                     fallbackURL: fallbackURL,
                     fallbackWidth: fallbackWidth,
@@ -551,8 +609,12 @@ struct RuntimeSessions: SessionRuntime {
     func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt {
         if session.platform == .web {
             let pool = webPool
+            let live = manager(for: session).activeSession(for: .web, sessionId: session.session)
             return try RuntimeSync.wait {
-                try await pool.act(request: request)
+                if let live, live.metadata["w3cSessionId"] != nil {
+                    try await pool.rehydrateW3CSessionIfNeeded(from: live)
+                }
+                return try await pool.act(request: request)
             }
         }
         guard let live = try? nativeGuest(session) else {
@@ -610,22 +672,76 @@ private final class WebDriverPool: @unchecked Sendable {
 
     private static func defaultW3CEndpoints() -> [WebBrowserProduct: URL] {
         let env = ProcessInfo.processInfo.environment
-        let safariURL = env["FABER_W3C_SAFARI_URL"].flatMap(URL.init(string:)) ?? URL(string: "http://127.0.0.1:4444")!
-        let chromeURL = env["FABER_W3C_CHROME_URL"].flatMap(URL.init(string:)) ?? URL(string: "http://127.0.0.1:9515")!
-        let firefoxURL = env["FABER_W3C_FIREFOX_URL"].flatMap(URL.init(string:)) ?? URL(string: "http://127.0.0.1:4445")!
-        return [.safari: safariURL, .chrome: chromeURL, .firefox: firefoxURL]
+        var endpoints: [WebBrowserProduct: URL] = [:]
+        if let safariURL = env["FABER_W3C_SAFARI_URL"].flatMap(URL.init(string:)) {
+            endpoints[.safari] = safariURL
+        }
+        if let chromeURL = env["FABER_W3C_CHROME_URL"].flatMap(URL.init(string:)) {
+            endpoints[.chrome] = chromeURL
+        }
+        if let firefoxURL = env["FABER_W3C_FIREFOX_URL"].flatMap(URL.init(string:)) {
+            endpoints[.firefox] = firefoxURL
+        }
+        return endpoints
     }
 
     private static func defaultGuestBundles() -> [WebBrowserProduct: WebGuestBundleInfo] {
-        [
-            .safari: WebGuestBundleInfo(bundleIdentifier: "com.apple.Safari", driverAvailable: true, safariWebDriverEnabled: true),
-            .chrome: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true),
-            .firefox: WebGuestBundleInfo(bundleIdentifier: "org.mozilla.firefox", driverAvailable: true),
-        ]
+        // Never assume host loopback drivers are installed or Safari WebDriver is enabled
+        // without real guest probe proof.
+        [:]
     }
 
     func isW3CSession(_ daemonSessionId: String) -> Bool {
         lock.withLock { w3cBindings[daemonSessionId] != nil }
+    }
+
+    /// Restores an in-memory W3C session binding and re-attaches it to `w3cClient` from persisted
+    /// `LiveSessionManager` metadata (e.g., after a daemon restart).
+    func rehydrateW3CSessionIfNeeded(from live: LiveSession) async throws {
+        if lock.withLock({ w3cBindings[live.sessionId] != nil }) {
+            return
+        }
+        guard let w3cSessionId = live.metadata["w3cSessionId"], !w3cSessionId.isEmpty,
+              let endpointStr = live.metadata["w3cEndpoint"], let endpoint = URL(string: endpointStr)
+        else {
+            return
+        }
+        let productRaw = live.metadata["browserProductKey"] ?? live.device ?? live.metadata["browserProduct"] ?? ""
+        let product = try WebBrowserProduct.parse(productRaw)
+        let captureMode = live.metadata["captureMode"].flatMap(WebBrowserCaptureMode.init(rawValue:)) ?? .screenshotOnly
+        let axSource = live.metadata["accessibilitySource"].flatMap(WebAccessibilitySource.init(rawValue:)) ?? .domInferred
+        let proof = WebProductIdentityProof(
+            targetId: product.targetId,
+            product: product,
+            driver: live.metadata["driver"] ?? product.driverName,
+            browserVersion: live.metadata["browserVersion"] ?? "unknown",
+            driverVersion: live.metadata["driverVersion"] ?? "unknown",
+            bundleIdentifier: live.metadata["bundleIdentifier"] ?? "unknown",
+            captureMode: captureMode,
+            accessibilitySource: axSource,
+            capabilities: WebProductCapabilities(
+                canLaunch: true,
+                canNavigate: false,
+                canInput: false,
+                canScreenshot: false,
+                canMeasureDOM: false,
+                hasSystemAX: false,
+                hasAxe: false,
+                hasContinuousVideo: false,
+                captureMode: captureMode,
+                accessibilitySource: axSource
+            ),
+            verified: true
+        )
+        let session = W3CWebDriverSession(sessionId: w3cSessionId, endpoint: endpoint, proof: proof)
+        try await w3cClient.reattachPersistedSession(session)
+        let binding = W3CSessionBinding(
+            w3cSessionId: w3cSessionId,
+            product: product,
+            endpoint: endpoint,
+            proof: proof
+        )
+        lock.withLock { w3cBindings[live.sessionId] = binding }
     }
 
     func openW3CSession(daemonSessionId: String, product: WebBrowserProduct) async throws -> W3CWebDriverSession {
@@ -633,13 +749,16 @@ private final class WebDriverPool: @unchecked Sendable {
             throw WebBrowserIdentityError.driverUnavailable(
                 product: product,
                 driver: product.driverName,
-                remediation: product.remediationHint
+                remediation: "No isolated guest WebDriver endpoint configured for \(product.displayName). \(product.remediationHint)"
             )
         }
-        let bundle = w3cGuestBundles[product] ?? WebGuestBundleInfo(
-            bundleIdentifier: product.expectedBundleIdentifiers.sorted().first,
-            driverAvailable: false
-        )
+        guard let bundle = w3cGuestBundles[product] else {
+            throw WebBrowserIdentityError.driverUnavailable(
+                product: product,
+                driver: product.driverName,
+                remediation: "Missing isolated guest probe proof for \(product.displayName). \(product.remediationHint)"
+            )
+        }
         let session = try await w3cClient.createSession(
             product: product,
             endpoint: endpoint,
@@ -670,7 +789,8 @@ private final class WebDriverPool: @unchecked Sendable {
     func verifyThreeBrowserMatrix(
         scenes: [(id: String, url: String, selectors: [String])],
         viewportCSS: [Int],
-        products: [WebBrowserProduct]
+        products: [WebBrowserProduct],
+        sides: [String] = ["A", "B"]
     ) async -> [WebProductVerificationOutcome] {
         let targetW = viewportCSS.first ?? 1024
         let targetH = viewportCSS.dropFirst().first ?? 720
@@ -684,109 +804,231 @@ private final class WebDriverPool: @unchecked Sendable {
                     product: product.displayName,
                     driver: product.driverName,
                     available: false,
-                    missingReason: "No loopback WebDriver endpoint configured for \(product.displayName).",
+                    missingReason: "No isolated guest WebDriver endpoint configured for \(product.displayName).",
                     errorCode: "DRIVER_UNAVAILABLE",
                     remediation: product.remediationHint
                 ))
                 continue
             }
-            let bundle = w3cGuestBundles[product] ?? WebGuestBundleInfo(
-                bundleIdentifier: product.expectedBundleIdentifiers.sorted().first,
-                driverAvailable: false
-            )
-            do {
-                let session = try await w3cClient.createSession(
-                    product: product,
-                    endpoint: endpoint,
-                    guestBundle: bundle
-                )
-                var captureIds: [String: String] = [:]
-                var stableCaptures: [String: Bool] = [:]
-                var keyboardVerified = false
-                var pointerVerified = false
-                var failureError: Error?
-
-                do {
-                    _ = try await w3cClient.probeCapabilities(sessionId: session.sessionId)
-                    for scene in scenes {
-                        try await w3cClient.navigate(sessionId: session.sessionId, url: scene.url)
-                        _ = try await w3cClient.calibrateViewport(
-                            sessionId: session.sessionId,
-                            targetCSSWidth: targetW,
-                            targetCSSHeight: targetH
-                        )
-                        let shot = try await w3cClient.screenshot(
-                            sessionId: session.sessionId,
-                            stabilitySelectors: scene.selectors
-                        )
-                        captureIds[scene.id] = shot.captureId
-                        stableCaptures[scene.id] = shot.stableBeforeAndAfter
-                        try await w3cClient.performKeyboardActions(sessionId: session.sessionId, keys: ["Tab"])
-                        keyboardVerified = true
-                        try await w3cClient.performPointerClick(sessionId: session.sessionId, x: 16, y: 16)
-                        pointerVerified = true
-                    }
-                } catch {
-                    failureError = error
-                }
-
-                var sessionClosed = false
-                do {
-                    try await w3cClient.deleteSession(sessionId: session.sessionId)
-                    sessionClosed = true
-                } catch {
-                    sessionClosed = false
-                }
-
-                if let err = failureError {
-                    let idErr = err as? WebBrowserIdentityError
-                    outcomes.append(WebProductVerificationOutcome(
-                        targetId: product.targetId,
-                        product: product.displayName,
-                        driver: product.driverName,
-                        available: false,
-                        browserVersion: session.proof.browserVersion,
-                        driverVersion: session.proof.driverVersion,
-                        bundleIdentifier: session.proof.bundleIdentifier,
-                        captureIds: captureIds,
-                        stableCaptures: stableCaptures,
-                        keyboardVerified: keyboardVerified,
-                        pointerVerified: pointerVerified,
-                        sessionClosed: sessionClosed,
-                        missingReason: err.localizedDescription,
-                        errorCode: idErr?.code ?? "WEBDRIVER_ERROR",
-                        remediation: idErr?.remediation ?? product.remediationHint
-                    ))
-                } else {
-                    outcomes.append(WebProductVerificationOutcome(
-                        targetId: product.targetId,
-                        product: product.displayName,
-                        driver: product.driverName,
-                        available: true,
-                        browserVersion: session.proof.browserVersion,
-                        driverVersion: session.proof.driverVersion,
-                        bundleIdentifier: session.proof.bundleIdentifier,
-                        captureIds: captureIds,
-                        stableCaptures: stableCaptures,
-                        keyboardVerified: keyboardVerified,
-                        pointerVerified: pointerVerified,
-                        sessionClosed: sessionClosed
-                    ))
-                }
-            } catch {
-                let idErr = error as? WebBrowserIdentityError
+            guard let bundle = w3cGuestBundles[product] else {
                 outcomes.append(WebProductVerificationOutcome(
                     targetId: product.targetId,
                     product: product.displayName,
                     driver: product.driverName,
                     available: false,
-                    missingReason: error.localizedDescription,
-                    errorCode: idErr?.code ?? "WEBDRIVER_UNAVAILABLE",
+                    missingReason: "Missing isolated guest probe proof for \(product.displayName).",
+                    errorCode: "DRIVER_UNAVAILABLE",
+                    remediation: product.remediationHint
+                ))
+                continue
+            }
+
+            var captureIds: [String: String] = [:]
+            var stableCaptures: [String: Bool] = [:]
+            var sidesVerified: [String] = []
+            var sessionIdsBySide: [String: String] = [:]
+            var seenSessionIds: Set<String> = []
+            var allKeyboardVerified = !scenes.isEmpty && !sides.isEmpty
+            var allPointerVerified = !scenes.isEmpty && !sides.isEmpty
+            var allSessionsClosed = true
+            var latestProof: WebProductIdentityProof?
+            var failureError: Error?
+
+            for side in sides {
+                do {
+                    // Fresh W3C session per side (A and B MUST NOT share a session).
+                    let session = try await w3cClient.createSession(
+                        product: product,
+                        endpoint: endpoint,
+                        guestBundle: bundle
+                    )
+                    latestProof = session.proof
+                    guard seenSessionIds.insert(session.sessionId).inserted else {
+                        _ = try? await w3cClient.deleteSession(sessionId: session.sessionId)
+                        throw WebBrowserIdentityError.protocolError(
+                            "WebDriver reused session ID '\(session.sessionId)' across A/B sides for \(product.displayName)."
+                        )
+                    }
+                    sessionIdsBySide[side] = session.sessionId
+                    var sideFailure: Error?
+
+                    do {
+                        _ = try await w3cClient.probeCapabilities(sessionId: session.sessionId)
+                        for scene in scenes {
+                            try await w3cClient.navigate(sessionId: session.sessionId, url: scene.url)
+                            _ = try await w3cClient.calibrateViewport(
+                                sessionId: session.sessionId,
+                                targetCSSWidth: targetW,
+                                targetCSSHeight: targetH
+                            )
+                            let dom = try await w3cClient.measureDOM(
+                                sessionId: session.sessionId,
+                                selectors: scene.selectors
+                            )
+                            guard Self.urlsMatch(observed: dom.url, expected: scene.url) else {
+                                throw WebBrowserIdentityError.protocolError(
+                                    "Observed URL '\(dom.url)' did not match expected '\(scene.url)' on \(product.displayName) (\(side):\(scene.id))."
+                                )
+                            }
+                            guard dom.readyState == "complete", dom.stableAcrossTwoFrames else {
+                                throw WebBrowserIdentityError.protocolError(
+                                    "DOM did not settle on \(product.displayName) (\(side):\(scene.id))."
+                                )
+                            }
+                            for selector in scene.selectors {
+                                guard let el = dom.elements.first(where: { $0.selector == selector }),
+                                      el.found, el.visible
+                                else {
+                                    throw WebBrowserIdentityError.protocolError(
+                                        "Required DOM selector '\(selector)' missing or invisible on \(product.displayName) (\(side):\(scene.id))."
+                                    )
+                                }
+                            }
+                            let shot = try await w3cClient.screenshot(
+                                sessionId: session.sessionId,
+                                stabilitySelectors: scene.selectors
+                            )
+                            guard ReviewEvidenceAvailability.validateDecodablePNG(shot.pngData) != nil else {
+                                throw WebBrowserIdentityError.protocolError(
+                                    "Screenshot did not decode as a valid PNG image on \(product.displayName) (\(side):\(scene.id))."
+                                )
+                            }
+                            guard shot.stableBeforeAndAfter else {
+                                throw WebBrowserIdentityError.protocolError(
+                                    "Screenshot geometry drifted during capture on \(product.displayName) (\(side):\(scene.id))."
+                                )
+                            }
+                            let slotKey = "\(side):\(scene.id)"
+                            captureIds[slotKey] = shot.captureId
+                            stableCaptures[slotKey] = shot.stableBeforeAndAfter
+
+                            // Verify actual focus/keyboard state change.
+                            let preKey = try await w3cClient.probeInteractionState(sessionId: session.sessionId)
+                            try await w3cClient.performKeyboardActions(sessionId: session.sessionId, keys: ["Tab"])
+                            let postKey = try await w3cClient.probeInteractionState(sessionId: session.sessionId)
+                            let keyChanged = (postKey.activeElementDescriptor != preKey.activeElementDescriptor)
+                                || (postKey.keyCount > preKey.keyCount)
+                            if !keyChanged {
+                                allKeyboardVerified = false
+                                throw WebBrowserIdentityError.protocolError(
+                                    "Keyboard/focus action produced no observable state change on \(product.displayName) (\(side):\(scene.id))."
+                                )
+                            }
+
+                            // Verify actual pointer click effect.
+                            let preClick = try await w3cClient.probeInteractionState(sessionId: session.sessionId)
+                            try await w3cClient.performPointerClick(sessionId: session.sessionId, x: 16, y: 16)
+                            let postClick = try await w3cClient.probeInteractionState(sessionId: session.sessionId)
+                            let clickChanged = (postClick.clickCount > preClick.clickCount)
+                                || (postClick.lastClickedDescriptor != preClick.lastClickedDescriptor)
+                                || (postClick.activeElementDescriptor != preClick.activeElementDescriptor)
+                                || (postClick.url != preClick.url)
+                            if !clickChanged {
+                                allPointerVerified = false
+                                throw WebBrowserIdentityError.protocolError(
+                                    "Pointer click produced no observable effect on \(product.displayName) (\(side):\(scene.id))."
+                                )
+                            }
+                        }
+                    } catch {
+                        sideFailure = error
+                    }
+
+                    // Confirm deleteSession teardown BEFORE starting the next side/item.
+                    var sideClosed = false
+                    do {
+                        try await w3cClient.deleteSession(sessionId: session.sessionId)
+                        sideClosed = !(await w3cClient.activeSessionIds().contains(session.sessionId))
+                    } catch let teardownErr {
+                        sideClosed = false
+                        if sideFailure == nil {
+                            sideFailure = teardownErr
+                        }
+                    }
+                    if !sideClosed {
+                        allSessionsClosed = false
+                    }
+                    if let err = sideFailure {
+                        failureError = err
+                        break
+                    }
+                    if !sideClosed {
+                        failureError = WebBrowserIdentityError.teardownFailed(
+                            sessionId: session.sessionId,
+                            underlyingReason: "Session remained active after DELETE on \(product.displayName) side \(side)",
+                            teardownError: "Session still present in activeSessionIds"
+                        )
+                        break
+                    }
+                    sidesVerified.append(side)
+                } catch {
+                    allKeyboardVerified = false
+                    allPointerVerified = false
+                    failureError = error
+                    break
+                }
+            }
+
+            if let err = failureError {
+                let idErr = err as? WebBrowserIdentityError
+                outcomes.append(WebProductVerificationOutcome(
+                    targetId: product.targetId,
+                    product: product.displayName,
+                    driver: product.driverName,
+                    available: false,
+                    browserVersion: latestProof?.browserVersion,
+                    driverVersion: latestProof?.driverVersion,
+                    bundleIdentifier: latestProof?.bundleIdentifier,
+                    captureIds: captureIds,
+                    stableCaptures: stableCaptures,
+                    keyboardVerified: false,
+                    pointerVerified: false,
+                    sessionClosed: allSessionsClosed,
+                    sidesVerified: sidesVerified,
+                    sessionIdsBySide: sessionIdsBySide,
+                    missingReason: err.localizedDescription,
+                    errorCode: idErr?.code ?? "WEBDRIVER_ERROR",
                     remediation: idErr?.remediation ?? product.remediationHint
+                ))
+            } else {
+                outcomes.append(WebProductVerificationOutcome(
+                    targetId: product.targetId,
+                    product: product.displayName,
+                    driver: product.driverName,
+                    available: true,
+                    browserVersion: latestProof?.browserVersion,
+                    driverVersion: latestProof?.driverVersion,
+                    bundleIdentifier: latestProof?.bundleIdentifier,
+                    captureIds: captureIds,
+                    stableCaptures: stableCaptures,
+                    keyboardVerified: allKeyboardVerified,
+                    pointerVerified: allPointerVerified,
+                    sessionClosed: allSessionsClosed,
+                    sidesVerified: sidesVerified,
+                    sessionIdsBySide: sessionIdsBySide
                 ))
             }
         }
         return outcomes
+    }
+
+    private static func urlsMatch(observed: String, expected: String) -> Bool {
+        let obsTrimmed = observed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expTrimmed = expected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !obsTrimmed.isEmpty, !expTrimmed.isEmpty else { return false }
+        if obsTrimmed == expTrimmed { return true }
+        guard let obsURL = URLComponents(string: obsTrimmed),
+              let expURL = URLComponents(string: expTrimmed)
+        else {
+            return false
+        }
+        let normPath: (String) -> String = { p in
+            p.hasSuffix("/") && p.count > 1 ? String(p.dropLast()) : p
+        }
+        return obsURL.scheme?.lowercased() == expURL.scheme?.lowercased()
+            && obsURL.host?.lowercased() == expURL.host?.lowercased()
+            && obsURL.port == expURL.port
+            && normPath(obsURL.path) == normPath(expURL.path)
     }
 
     func currentTransport() -> (any WebContextTransport)? {
@@ -1009,6 +1251,60 @@ private enum RuntimeSync {
             throw JSONRPCError.offline("Runtime execution produced no result")
         }
         return try result.get()
+    }
+}
+
+/// Persists a formally verified W3C WebDriver session into `LiveSessionManager`'s
+/// `live-sessions.json` store so `apply`, `inspect`, `act`, `stop`, and post-restart
+/// recovery all share the same durable session identity.
+private struct W3CSessionRegistrationAdapter: LiveSurfaceAdapter {
+    let session: LiveSession
+    var platform: LivePlatform { .web }
+    var isImplemented: Bool { true }
+
+    func probe(host: String?) -> LiveCapabilityStatus {
+        LiveCapabilityStatus(
+            platform: .web,
+            tier: 1,
+            available: true,
+            implemented: true,
+            host: host ?? "local",
+            tools: [],
+            notes: "Formal W3C WebDriver session"
+        )
+    }
+
+    func start(options: LiveStartOptions) throws -> LiveSession {
+        session
+    }
+
+    func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
+        LiveActionReceipt(
+            ok: true,
+            platform: .web,
+            sessionId: sessionId,
+            action: "stop",
+            detail: "Stopped formal W3C WebDriver session '\(sessionId)'.",
+            commands: []
+        )
+    }
+
+    func navigate(
+        route: RouteDefinition,
+        deepLink: String,
+        fixture: String?,
+        theme: LiveTheme?,
+        session: LiveSession?
+    ) throws -> LiveActionReceipt {
+        throw LiveRuntimeError.invalidInput("Formal W3C WebDriver sessions navigate through WebDriverPool.")
+    }
+
+    func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
+        throw LiveRuntimeError.invalidInput("Formal W3C WebDriver sessions dispatch input through WebDriverPool.")
+    }
+
+    func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
+        throw LiveRuntimeError.invalidInput("Formal W3C WebDriver sessions capture through WebDriverPool.")
     }
 }
 #endif

@@ -545,6 +545,42 @@ struct BrowserIdentityTests {
         try await client.deleteSession(sessionId: session.sessionId)
         #expect(await client.activeSessionIds().isEmpty)
     }
+
+    @Test("Blocker 4: identity mismatch DELETE teardown failure is surfaced and session remains tracked for retry")
+    func identityMismatchDeleteFailureSurfacedAndTracked() async throws {
+        let transport = MockW3CTransport(
+            browserName: "chromium",
+            browserVersion: "134.0.0.0",
+            driverCapabilityKey: "chrome",
+            driverCapabilityValue: ["chromedriverVersion": "134.0.0.0 (abc)"],
+            initialInnerWidth: 1024,
+            initialInnerHeight: 720,
+            calibratedInnerWidth: 1024,
+            calibratedInnerHeight: 720,
+            failDeleteCount: 1
+        )
+        let client = W3CWebDriverClient(transport: transport)
+        do {
+            _ = try await client.createSession(
+                product: .chrome,
+                endpoint: URL(string: "http://127.0.0.1:9515")!,
+                guestBundle: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true)
+            )
+            Issue.record("Expected teardownFailed error when DELETE fails after identity mismatch")
+        } catch let error as WebBrowserIdentityError {
+            #expect(error.code == "TEARDOWN_FAILED")
+            #expect(error.exitCode == 5)
+            #expect(error.localizedDescription.contains("IDENTITY_MISMATCH"))
+            #expect(error.localizedDescription.contains("wd-sess-1"))
+        }
+
+        // Session MUST remain tracked in activeSessionIds so it is not leaked untracked.
+        #expect(await client.activeSessionIds() == ["wd-sess-1"])
+
+        // Retry DELETE succeeds and clears the tracked leaked session.
+        try await client.deleteSession(sessionId: "wd-sess-1")
+        #expect(await client.activeSessionIds().isEmpty)
+    }
 }
 
 // MARK: - Test Doubles

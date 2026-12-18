@@ -1,5 +1,6 @@
 #if DirectStudio && !FABER_APP_STORE
 import AppKit
+import FaberDaemonCore
 import FaberProtocol
 import SwiftUI
 
@@ -105,12 +106,13 @@ struct ReviewStageView: View {
                 }
 
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
-                    Text(cellSubtitle(cell))
+                    let state = Self.evidenceState(for: cell)
+                    Text(cellSubtitle(cell, state: state))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if cell.incomparableReason != nil || cell.beforeImagePath == nil || cell.afterImagePath == nil {
+                    if state.isIncomparable {
                         Text(cell.evidenceStatus?.lowercased() == "observed" ? "Capture Only" : "Incomparable")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.orange)
@@ -122,7 +124,7 @@ struct ReviewStageView: View {
                         Text(String(format: "%.3f", ssim))
                             .font(.caption2)
                             .monospacedDigit()
-                            .foregroundStyle(Self.isFormallyPassed(cell) ? Color.secondary : Color.red)
+                            .foregroundStyle(state.isFormallyPassed ? Color.secondary : Color.red)
                     }
                 }
             }
@@ -161,75 +163,49 @@ struct ReviewStageView: View {
         return cell.platform.displayTitle
     }
 
-    private func cellSubtitle(_ cell: ReviewScenarioCell) -> String {
-        if let reason = cell.incomparableReason, !reason.isEmpty {
+    private func cellSubtitle(_ cell: ReviewScenarioCell, state: ReviewEvidenceAvailability.CellEvidenceState) -> String {
+        if let reason = state.incomparableReason, !reason.isEmpty {
             return reason
         }
         return "\(cell.scenarioName) · \(cell.appearance.displayName)"
     }
 
-    /// A cell is formally PASS only when both A & B captures exist, no incomparable/missing
-    /// reason is present, evidenceStatus is not capture-only/skipped/incomplete/incomparable,
+    static func evidenceState(for cell: ReviewScenarioCell) -> ReviewEvidenceAvailability.CellEvidenceState {
+        ReviewEvidenceAvailability.evaluateCell(
+            passed: cell.passed,
+            evidenceStatus: cell.evidenceStatus,
+            incomparableReason: cell.incomparableReason,
+            beforeImagePath: cell.beforeImagePath,
+            afterImagePath: cell.afterImagePath
+        )
+    }
+
+    /// A cell is formally PASS only when both A & B captures exist and decode on disk via `ImageIO`,
+    /// no incomparable/missing reason is present, evidenceStatus is not capture-only/skipped/incomplete/incomparable,
     /// and `cell.passed` is explicitly `true`.
     static func isFormallyPassed(_ cell: ReviewScenarioCell) -> Bool {
-        let nonPassStatuses: Set<String> = ["observed", "skipped", "incomplete", "incomparable", "fail"]
-        if let status = cell.evidenceStatus?.lowercased(), nonPassStatuses.contains(status) {
-            return false
-        }
-        guard cell.passed,
-              cell.incomparableReason == nil,
-              let before = cell.beforeImagePath, !before.isEmpty,
-              let after = cell.afterImagePath, !after.isEmpty
-        else {
-            return false
-        }
-        return true
+        evidenceState(for: cell).isFormallyPassed
     }
 
     static func cardBorderIsError(_ cell: ReviewScenarioCell) -> Bool {
-        if isFormallyPassed(cell) { return false }
-        if cell.incomparableReason != nil
-            || cell.beforeImagePath == nil
-            || cell.afterImagePath == nil
-            || ["observed", "skipped", "incomplete", "incomparable"].contains(cell.evidenceStatus?.lowercased() ?? "") {
-            return false
-        }
-        return !cell.passed
+        let state = evidenceState(for: cell)
+        return !state.isFormallyPassed && !state.isIncomparable
     }
 
     static func displayBadgeLabel(for cell: ReviewScenarioCell) -> String {
-        if let status = cell.evidenceStatus?.lowercased(), !status.isEmpty {
-            switch status {
-            case "observed": return "Observed"
-            case "skipped": return "Skipped"
-            case "incomplete": return "Incomplete"
-            case "incomparable": return "Incomparable"
-            case "fail": return "Fail"
-            case "pass": return isFormallyPassed(cell) ? "Pass" : "Incomparable"
-            default: break
-            }
-        }
-        if isFormallyPassed(cell) {
-            return "Pass"
-        }
-        if cell.incomparableReason != nil || cell.beforeImagePath == nil || cell.afterImagePath == nil {
-            return "Incomparable"
-        }
-        return "Fail"
+        evidenceState(for: cell).badgeLabel
     }
 
     private func statusDotColor(for cell: ReviewScenarioCell) -> Color {
-        if Self.isFormallyPassed(cell) {
+        let state = Self.evidenceState(for: cell)
+        if state.isFormallyPassed {
             return Color.green
         }
         let status = cell.evidenceStatus?.lowercased() ?? ""
         if status == "observed" {
             return Color.secondary
         }
-        if cell.incomparableReason != nil
-            || cell.beforeImagePath == nil
-            || cell.afterImagePath == nil
-            || ["incomplete", "incomparable", "skipped"].contains(status) {
+        if state.isIncomparable {
             return Color.orange
         }
         return Color.red
@@ -257,15 +233,16 @@ struct ReviewDiffOverlay: View {
 
     private func diffStage(_ diffState: DiffComparisonState) -> some View {
         let cell = diffState.cell
-        // Strict A/B evidence rule: NEVER borrow the other side's frame or a recent live frame
-        // when Baseline (A) or Candidate (B) is missing. Missing either side is Incomparable.
-        let afterImg = loadImage(path: cell.afterImagePath)
-        let beforeImg = loadImage(path: cell.beforeImagePath)
+        // Strict A/B evidence rule: share the exact same ImageIO readability check as cards, summary, and history.
+        // NEVER borrow the other side's frame or a recent live frame when Baseline (A) or Candidate (B) is missing.
+        let evidenceState = ReviewStageView.evidenceState(for: cell)
+        let afterImg = evidenceState.hasReadableAfter ? loadImage(path: cell.afterImagePath) : nil
+        let beforeImg = evidenceState.hasReadableBefore ? loadImage(path: cell.beforeImagePath) : nil
         let heatmapImg = loadImage(path: cell.heatmapImagePath)
         let incomparableMessage = Self.incomparableDescription(
             cell: cell,
-            hasBefore: beforeImg != nil,
-            hasAfter: afterImg != nil
+            hasBefore: evidenceState.hasReadableBefore && beforeImg != nil,
+            hasAfter: evidenceState.hasReadableAfter && afterImg != nil
         )
 
         return VStack(spacing: 0) {
@@ -571,7 +548,10 @@ struct ReviewDiffOverlay: View {
     }
 
     private func loadImage(path: String?) -> NSImage? {
-        guard let path, !path.isEmpty, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+        guard ReviewEvidenceAvailability.isReadableImage(at: path),
+              let path,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path))
+        else {
             return nil
         }
         return NSImage(data: data)

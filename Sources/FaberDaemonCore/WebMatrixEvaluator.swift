@@ -1,5 +1,8 @@
 import FaberProtocol
 import Foundation
+#if canImport(ImageIO)
+import ImageIO
+#endif
 
 // MARK: - Frozen Web A/B Matrix Types
 
@@ -263,8 +266,17 @@ public struct WebMatrixEvaluationResult: Codable, Equatable, Sendable {
 /// Enforces exact exit code precedence:
 ///   2 (invalid spec or rejected undeclared rows) > 5 (unknown jobOutcome) > 1 (confirmed B failure) > 3 (incomplete/gaps) > 0 (all pass).
 public enum WebMatrixEvaluator {
+    /// Server-fixed canonical `(product, driver)` bindings for the 3 required desktop browser targets.
+    /// Callers cannot alias multiple target keys onto the same browser product or driver.
+    public static let canonicalTargetSpecs: [String: (products: Set<String>, driver: String)] = [
+        "web-safari": (products: ["safari"], driver: "safaridriver"),
+        "web-chrome": (products: ["chrome", "google chrome"], driver: "chromedriver"),
+        "web-firefox": (products: ["firefox", "mozilla firefox"], driver: "geckodriver"),
+    ]
+
     /// Validates that a frozen `WebMatrixRequiredSpec` declares a complete, non-empty,
-    /// duplicate-free 3-product × ≥2-scene A/B suite with verified non-empty A & B bundles.
+    /// duplicate-free 3-product × ≥2-scene A/B suite with verified non-empty A & B bundles
+    /// and server-fixed distinct canonical `(product, driver)` pairs.
     public static func validateSpec(_ required: WebMatrixRequiredSpec) -> [String] {
         var errors: [String] = []
 
@@ -292,14 +304,39 @@ public enum WebMatrixEvaluator {
         if required.targets.isEmpty {
             errors.append("Required spec 'targets' must not be empty.")
         } else {
+            let expectedKeys = Set(WebMatrixRequiredSpec.canonicalTargetOrder)
+            if Set(required.targets.keys) != expectedKeys {
+                errors.append("Required spec 'targets' must declare exactly the 3 canonical keys: \(WebMatrixRequiredSpec.canonicalTargetOrder.joined(separator: ", ")).")
+            }
+            var seenProducts: Set<String> = []
+            var seenDrivers: Set<String> = []
             for canonical in WebMatrixRequiredSpec.canonicalTargetOrder {
                 guard let spec = required.targets[canonical],
-                      spec.count == 2,
-                      !spec[0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      !spec[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      spec.count == 2
                 else {
                     errors.append("Required spec 'targets' missing valid [product, driver] for '\(canonical)'.")
                     continue
+                }
+                let product = spec[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                let driver = spec[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !product.isEmpty, !driver.isEmpty else {
+                    errors.append("Required spec 'targets' missing valid [product, driver] for '\(canonical)'.")
+                    continue
+                }
+                let normalizedProduct = product.lowercased()
+                let normalizedDriver = driver.lowercased()
+                if let canonicalSpec = canonicalTargetSpecs[canonical] {
+                    if !canonicalSpec.products.contains(normalizedProduct) || normalizedDriver != canonicalSpec.driver {
+                        errors.append(
+                            "Required spec 'targets[\(canonical)]' must bind to canonical product/driver (\(canonicalSpec.products.sorted().joined(separator: "/")), \(canonicalSpec.driver)); got (\(product), \(driver))."
+                        )
+                    }
+                }
+                if !seenProducts.insert(normalizedProduct).inserted {
+                    errors.append("Required spec 'targets' aliases duplicate browser product '\(product)'.")
+                }
+                if !seenDrivers.insert(normalizedDriver).inserted {
+                    errors.append("Required spec 'targets' aliases duplicate WebDriver '\(driver)'.")
                 }
                 guard let versionSpec = required.versions[canonical],
                       versionSpec.count == 2,
@@ -511,8 +548,13 @@ public enum WebMatrixEvaluator {
             return nil
         }
         guard let targetSpec = required.targets[key.target], targetSpec.count == 2,
-              row.product == targetSpec[0],
-              row.driver == targetSpec[1]
+              let canonicalSpec = canonicalTargetSpecs[key.target],
+              let rowProduct = row.product,
+              let rowDriver = row.driver,
+              rowProduct == targetSpec[0],
+              rowDriver == targetSpec[1],
+              canonicalSpec.products.contains(rowProduct.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()),
+              rowDriver.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == canonicalSpec.driver
         else {
             return nil
         }
@@ -577,5 +619,241 @@ public enum WebMatrixEvaluator {
             }
             return "Incomplete or unknown check status."
         }
+    }
+}
+
+// MARK: - Shared Image & Review Evidence Availability Policy (Blocker 2 + Med 2)
+
+/// Single source of truth for PNG/image decodability and A/B evidence readability across
+/// daemon artifact freezing, formal matrix evaluation, and Workbench card/summary/history/detail views.
+public enum ReviewEvidenceAvailability {
+    public struct CellEvidenceState: Equatable, Sendable {
+        public let hasReadableBefore: Bool
+        public let hasReadableAfter: Bool
+        public let isFormallyPassed: Bool
+        public let isIncomparable: Bool
+        public let badgeLabel: String
+        public let incomparableReason: String?
+
+        public init(
+            hasReadableBefore: Bool,
+            hasReadableAfter: Bool,
+            isFormallyPassed: Bool,
+            isIncomparable: Bool,
+            badgeLabel: String,
+            incomparableReason: String?
+        ) {
+            self.hasReadableBefore = hasReadableBefore
+            self.hasReadableAfter = hasReadableAfter
+            self.isFormallyPassed = isFormallyPassed
+            self.isIncomparable = isIncomparable
+            self.badgeLabel = badgeLabel
+            self.incomparableReason = incomparableReason
+        }
+    }
+
+    /// Validates that raw bytes decode as a real PNG image with positive pixel dimensions.
+    /// Rejects 8-byte PNG stubs, truncated files, JSON blobs, and non-PNG data.
+    public static func validateDecodablePNG(_ data: Data) -> (width: Int, height: Int)? {
+        guard data.count >= 24,
+              data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        else {
+            return nil
+        }
+        #if canImport(ImageIO)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width > 0,
+              image.height > 0
+        else {
+            return nil
+        }
+        return (image.width, image.height)
+        #else
+        return nil
+        #endif
+    }
+
+    /// Returns `true` iff `path` is non-empty, readable on disk, and decodes via `ImageIO`
+    /// as a valid image with positive pixel dimensions.
+    public static func isReadableImage(at path: String?) -> Bool {
+        guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let url = URL(fileURLWithPath: raw)
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            return false
+        }
+        #if canImport(ImageIO)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) > 0,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width > 0,
+              image.height > 0
+        else {
+            return false
+        }
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// Shared cell evidence evaluator used by Workbench cards, summary, ledger history, and diff detail.
+    /// Deleting or corrupting either Baseline (A) or Candidate (B) on disk immediately marks all surfaces INCOMPARABLE.
+    public static func evaluateCell(
+        passed: Bool,
+        evidenceStatus: String?,
+        incomparableReason: String?,
+        beforeImagePath: String?,
+        afterImagePath: String?
+    ) -> CellEvidenceState {
+        let hasBefore = isReadableImage(at: beforeImagePath)
+        let hasAfter = isReadableImage(at: afterImagePath)
+        let status = evidenceStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let nonPassStatuses: Set<String> = ["observed", "skipped", "incomplete", "incomparable", "fail"]
+
+        if let explicit = incomparableReason?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            let label: String
+            switch status {
+            case "observed": label = "Observed"
+            case "skipped": label = "Skipped"
+            case "incomplete": label = "Incomplete"
+            default: label = "Incomparable"
+            }
+            return CellEvidenceState(
+                hasReadableBefore: hasBefore,
+                hasReadableAfter: hasAfter,
+                isFormallyPassed: false,
+                isIncomparable: true,
+                badgeLabel: label,
+                incomparableReason: explicit
+            )
+        }
+
+        if status == "observed" {
+            return CellEvidenceState(
+                hasReadableBefore: hasBefore,
+                hasReadableAfter: hasAfter,
+                isFormallyPassed: false,
+                isIncomparable: true,
+                badgeLabel: "Observed",
+                incomparableReason: "Capture-only (OBSERVED): no Baseline (A) for formal verification."
+            )
+        }
+
+        if status == "skipped" {
+            return CellEvidenceState(
+                hasReadableBefore: hasBefore,
+                hasReadableAfter: hasAfter,
+                isFormallyPassed: false,
+                isIncomparable: true,
+                badgeLabel: "Skipped",
+                incomparableReason: "Cell was skipped during capture."
+            )
+        }
+
+        if !hasBefore && !hasAfter {
+            return CellEvidenceState(
+                hasReadableBefore: false,
+                hasReadableAfter: false,
+                isFormallyPassed: false,
+                isIncomparable: true,
+                badgeLabel: "Incomparable",
+                incomparableReason: "Incomparable: Missing or unreadable Baseline (A) and Candidate (B) captures."
+            )
+        }
+        if !hasBefore {
+            return CellEvidenceState(
+                hasReadableBefore: false,
+                hasReadableAfter: hasAfter,
+                isFormallyPassed: false,
+                isIncomparable: true,
+                badgeLabel: "Incomparable",
+                incomparableReason: "Incomparable: Missing or unreadable Baseline (A) capture — never borrowing Candidate (B) or recent live frame."
+            )
+        }
+        if !hasAfter {
+            return CellEvidenceState(
+                hasReadableBefore: hasBefore,
+                hasReadableAfter: false,
+                isFormallyPassed: false,
+                isIncomparable: true,
+                badgeLabel: "Incomparable",
+                incomparableReason: "Incomparable: Missing or unreadable Candidate (B) capture — never borrowing Baseline (A) or recent live frame."
+            )
+        }
+
+        if status == "incomplete" || status == "incomparable" {
+            return CellEvidenceState(
+                hasReadableBefore: true,
+                hasReadableAfter: true,
+                isFormallyPassed: false,
+                isIncomparable: true,
+                badgeLabel: status == "incomplete" ? "Incomplete" : "Incomparable",
+                incomparableReason: "Incomparable: Cell evidence is incomplete."
+            )
+        }
+
+        if status == "fail" || !passed {
+            return CellEvidenceState(
+                hasReadableBefore: true,
+                hasReadableAfter: true,
+                isFormallyPassed: false,
+                isIncomparable: false,
+                badgeLabel: "Fail",
+                incomparableReason: nil
+            )
+        }
+
+        if nonPassStatuses.contains(status) {
+            return CellEvidenceState(
+                hasReadableBefore: true,
+                hasReadableAfter: true,
+                isFormallyPassed: false,
+                isIncomparable: true,
+                badgeLabel: "Incomparable",
+                incomparableReason: "Incomparable: Cell status '\(status)' is not formally passed."
+            )
+        }
+
+        return CellEvidenceState(
+            hasReadableBefore: true,
+            hasReadableAfter: true,
+            isFormallyPassed: true,
+            isIncomparable: false,
+            badgeLabel: "Pass",
+            incomparableReason: nil
+        )
+    }
+
+    /// Shared summary & ledger history verdict calculation from live cell evidence states.
+    public static func summarizeVerdict(
+        states: [CellEvidenceState],
+        evidenceStatuses: [String?],
+        captureOnly: Bool
+    ) -> (verdict: String, detail: String) {
+        guard !states.isEmpty else {
+            return ("INCOMPARABLE", "0 cells — empty matrix cannot pass")
+        }
+        if captureOnly {
+            let observedCount = zip(states, evidenceStatuses).filter { state, rawStatus in
+                rawStatus?.lowercased() == "observed" && state.hasReadableAfter
+            }.count
+            let skippedCount = states.count - observedCount
+            let verdict = skippedCount == 0 ? "OBSERVED" : "INCOMPLETE"
+            return (verdict, "\(observedCount)/\(states.count) cells observed (capture-only, unverified)")
+        }
+        let failCount = states.filter { !$0.isFormallyPassed && !$0.isIncomparable }.count
+        let passCount = states.filter(\.isFormallyPassed).count
+        let incompleteCount = states.count - failCount - passCount
+        if failCount > 0 {
+            return ("FAIL", "\(passCount)/\(states.count) passed, \(failCount) failed, \(incompleteCount) incomplete")
+        }
+        if incompleteCount > 0 {
+            return ("INCOMPARABLE", "\(passCount)/\(states.count) passed, \(incompleteCount) incomparable/incomplete")
+        }
+        return ("PASS", "\(passCount)/\(states.count) cells formally verified")
     }
 }
