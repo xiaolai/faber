@@ -1020,21 +1020,39 @@ public enum FaberUpdateVerifier {
         READY=0
         READY_TRY=0
         READY_START="$(date +%s)"
+        HEALTH_TMP="${DAEMON_DIR}/.health-probe.$$"
         while [ "$READY_TRY" -lt \(maxReadiness) ]; do
           NOW_SEC="$(date +%s)"
           if [ $((NOW_SEC - READY_START)) -ge 8 ]; then
             break
           fi
-          if HEALTH_OUT="$(/usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$NEW_FABER" status --json 2>/dev/null)"; then
+          rm -f "$HEALTH_TMP" 2>/dev/null || true
+          /usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$NEW_FABER" status --json > "$HEALTH_TMP" 2>/dev/null &
+          PROBE_PID=$!
+          PROBE_WAIT=0
+          PROBE_TIMED_OUT=0
+          while kill -0 "$PROBE_PID" 2>/dev/null; do
+            if [ "$PROBE_WAIT" -ge 15 ]; then
+              kill -9 "$PROBE_PID" 2>/dev/null || true
+              PROBE_TIMED_OUT=1
+              break
+            fi
+            sleep 0.2
+            PROBE_WAIT=$((PROBE_WAIT + 1))
+          done
+          if wait "$PROBE_PID" 2>/dev/null && [ "$PROBE_TIMED_OUT" -eq 0 ]; then
+            HEALTH_OUT="$(cat "$HEALTH_TMP" 2>/dev/null || true)"
             case "$HEALTH_OUT" in
               *'"daemonVersionMismatch":true'*|*'"daemonVersionMismatch": true'*)
                 ;;
               *'"mode":"daemon"'*|*'"mode": "daemon"'*)
                 READY=1
+                rm -f "$HEALTH_TMP" 2>/dev/null || true
                 break
                 ;;
             esac
           fi
+          rm -f "$HEALTH_TMP" 2>/dev/null || true
           sleep 0.25
           READY_TRY=$((READY_TRY + 1))
         done

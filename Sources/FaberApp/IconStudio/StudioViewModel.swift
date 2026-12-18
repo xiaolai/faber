@@ -876,17 +876,21 @@ final class StudioViewModel {
     }
 
     private struct PendingUpdateStudioSnapshot: Codable {
+        let savedByPID: Int32
         let project: IconProject
         let hiddenLayerIDs: [UUID]
     }
 
     enum UpdateRestartPreconditionError: LocalizedError, Equatable {
         case exportInProgress
+        case missingReferencedAsset(String)
 
         var errorDescription: String? {
             switch self {
             case .exportInProgress:
                 return "Finish the active Icon Studio export before installing the update and restarting."
+            case .missingReferencedAsset(let name):
+                return "Cannot preserve Icon Studio project before restart: missing asset '\(name)'."
             }
         }
     }
@@ -923,7 +927,7 @@ final class StudioViewModel {
 
     /// Saves the full Icon Studio project (including hidden layer visibility and all referenced assets)
     /// into a dedicated recovery directory before self-update termination, throwing if an export is active
-    /// or any write fails so an update never loses edits or interrupts an export.
+    /// or any asset/write fails so an update never loses edits or interrupts an export.
     func savePendingUpdateRecoverySnapshot(to directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL) throws {
         guard !isExporting else {
             throw UpdateRestartPreconditionError.exportInProgress
@@ -940,13 +944,15 @@ final class StudioViewModel {
 
         try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
         for assetName in Self.referencedAssetNames(in: project) {
-            if let data = assets[assetName] {
-                let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
-                try data.write(to: assetURL, options: .atomic)
+            guard let data = assets[assetName] else {
+                throw UpdateRestartPreconditionError.missingReferencedAsset(assetName)
             }
+            let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
+            try data.write(to: assetURL, options: .atomic)
         }
 
         let snapshot = PendingUpdateStudioSnapshot(
+            savedByPID: ProcessInfo.processInfo.processIdentifier,
             project: project,
             hiddenLayerIDs: Array(hiddenLayerIDs)
         )
@@ -962,10 +968,12 @@ final class StudioViewModel {
     }
 
     /// Restores a pending pre-update Icon Studio project snapshot on relaunch (if present).
-    /// Fails closed WITHOUT deleting the recovery directory if any referenced asset cannot be read.
+    /// Never restores a snapshot saved by the currently running process, and fails closed
+    /// WITHOUT deleting the recovery directory if any referenced asset is missing or unreadable.
     @discardableResult
     func restorePendingUpdateRecoverySnapshotIfPresent(
-        from directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL
+        from directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL,
+        allowSamePIDForTesting: Bool = false
     ) -> Bool {
         let fm = FileManager.default
         let projectURL = directory.appendingPathComponent("faber.json", isDirectory: false)
@@ -974,21 +982,20 @@ final class StudioViewModel {
               let snapshot = try? JSONDecoder().decode(PendingUpdateStudioSnapshot.self, from: jsonData) else {
             return false
         }
+        if !allowSamePIDForTesting && snapshot.savedByPID == ProcessInfo.processInfo.processIdentifier {
+            return false
+        }
 
         let assetsDir = directory.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
         var restoredAssets: [String: Data] = [:]
         for assetName in Self.referencedAssetNames(in: snapshot.project) {
             let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
-            if fm.fileExists(atPath: assetURL.path) {
-                guard let data = try? Data(contentsOf: assetURL) else {
-                    // Preserve recovery directory intact on any asset read failure.
-                    return false
-                }
-                restoredAssets[assetName] = data
-            } else if assets[assetName] == nil {
-                // Missing referenced asset that is not already loaded: fail closed and keep snapshot.
+            guard fm.fileExists(atPath: assetURL.path),
+                  let data = try? Data(contentsOf: assetURL) else {
+                // Fail closed and preserve recovery directory intact if any referenced asset is missing/unreadable.
                 return false
             }
+            restoredAssets[assetName] = data
         }
 
         for (name, data) in restoredAssets {
@@ -997,6 +1004,14 @@ final class StudioViewModel {
         project = snapshot.project
         hiddenLayerIDs = Set(snapshot.hiddenLayerIDs)
         selectedLayerID = snapshot.project.foregroundLayers.first?.id
+        switch snapshot.project.background {
+        case .solid:
+            backgroundFillMode = .solid
+        case .gradient:
+            backgroundFillMode = .gradient
+        case .proceduralMaterial, .fullBleedImage:
+            backgroundFillMode = .texture
+        }
         syncBackgroundEditorControls(with: snapshot.project.background)
         try? fm.removeItem(at: directory)
         scheduleLiveRender()

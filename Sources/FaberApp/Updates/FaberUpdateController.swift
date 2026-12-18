@@ -174,8 +174,10 @@ final class FaberUpdateController {
                 ) { [weak self] nextState in
                     self?.checker.markState(nextState)
                 }
+                var didSaveRecoverySnapshot = false
                 do {
                     try onBeforeTermination?()
+                    didSaveRecoverySnapshot = true
                     let helper = try installer.syncDaemonAndLaunchSwap(
                         stagedAppURL: staged.stagedAppURL,
                         stagingRootURL: staged.stagingRootURL,
@@ -186,7 +188,7 @@ final class FaberUpdateController {
                     )
                     // If app termination is cancelled or delayed, wait for the detached helper to exit
                     // (avoiding fixed-timer races with system sleep), invalidate the stale recovery snapshot
-                    // so newer edits are never overwritten, and immediately consume the helper's error log.
+                    // saved by this attempt, and immediately consume the helper's error log.
                     Task { @MainActor [weak self] in
                         await Task.detached(priority: .utility) {
                             helper.waitUntilExit()
@@ -199,7 +201,9 @@ final class FaberUpdateController {
                         }
                     }
                 } catch {
-                    onCancelTermination?()
+                    if didSaveRecoverySnapshot {
+                        onCancelTermination?()
+                    }
                     try? FileManager.default.removeItem(at: staged.stagingRootURL)
                     throw error
                 }

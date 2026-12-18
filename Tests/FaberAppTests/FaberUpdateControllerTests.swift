@@ -182,10 +182,12 @@ struct FaberUpdateControllerTests {
             dockIconUpdater: { _ in }
         )
         originalVM.project.name = "My Unexported Icon"
+        originalVM.selectPreset(.emeraldGlow)
         let firstID = try #require(originalVM.project.foregroundLayers.first?.id)
         originalVM.toggleLayerVisibility(firstID)
         #expect(originalVM.project.foregroundLayers.count == 1)
         #expect(originalVM.visibleProject.foregroundLayers.isEmpty)
+        #expect(originalVM.backgroundFillMode == .texture)
 
         // Active export must block saving recovery snapshot / terminating.
         originalVM.isExporting = true
@@ -202,12 +204,21 @@ struct FaberUpdateControllerTests {
             dockIconUpdater: { _ in }
         )
         #expect(relaunchedVM.project.name != "My Unexported Icon")
-        let restored = relaunchedVM.restorePendingUpdateRecoverySnapshotIfPresent(from: recoveryDir)
+        // Same-PID restore must be ignored so cancelled updates cannot overwrite live edits.
+        #expect(relaunchedVM.restorePendingUpdateRecoverySnapshotIfPresent(from: recoveryDir) == false)
+        #expect(FileManager.default.fileExists(atPath: recoveryDir.path))
+
+        // Cross-process restore recovers project, hidden layer visibility, and backgroundFillMode.
+        let restored = relaunchedVM.restorePendingUpdateRecoverySnapshotIfPresent(
+            from: recoveryDir,
+            allowSamePIDForTesting: true
+        )
         #expect(restored == true)
         #expect(relaunchedVM.project.name == "My Unexported Icon")
         #expect(relaunchedVM.project.foregroundLayers.count == 1)
         #expect(relaunchedVM.isLayerVisible(firstID) == false)
         #expect(relaunchedVM.visibleProject.foregroundLayers.isEmpty)
+        #expect(relaunchedVM.backgroundFillMode == .texture)
         #expect(!FileManager.default.fileExists(atPath: recoveryDir.path))
     }
 }
