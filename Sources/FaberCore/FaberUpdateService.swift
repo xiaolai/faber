@@ -993,21 +993,24 @@ public enum FaberUpdateVerifier {
               exit 1
             fi
           fi
-          HAS_RES_TABLE="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='guest_reservations' LIMIT 1;" 2>/dev/null)" || {
-            record_failure "Aborted update: unable to verify guest reservations before daemon restart."
-            "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-            exit 1
-          }
-          if [ "$HAS_RES_TABLE" = "1" ]; then
-            ACTIVE_RES="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT COUNT(*) FROM guest_reservations WHERE state NOT IN ('stopped','released','failed','expired');" 2>/dev/null)" || {
-              record_failure "Aborted update: unable to query active guest reservations before daemon restart."
+          RES_DB="$(dirname "$DAEMON_DIR")/state/guest-reservations.sqlite"
+          if [ -f "$RES_DB" ]; then
+            HAS_RES_TABLE="$(/usr/bin/sqlite3 -readonly "$RES_DB" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='guest_reservations' LIMIT 1;" 2>/dev/null)" || {
+              record_failure "Aborted update: unable to verify guest reservations before daemon restart."
               "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
               exit 1
             }
-            if [ "$ACTIVE_RES" != "0" ]; then
-              record_failure "Aborted update before daemon restart because a guest VM/runtime launch or reservation is active."
-              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-              exit 1
+            if [ "$HAS_RES_TABLE" = "1" ]; then
+              ACTIVE_RES="$(/usr/bin/sqlite3 -readonly "$RES_DB" "SELECT COUNT(*) FROM guest_reservations WHERE state NOT IN ('stopped','released','failed','expired');" 2>/dev/null)" || {
+                record_failure "Aborted update: unable to query active guest reservations before daemon restart."
+                "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+                exit 1
+              }
+              if [ "$ACTIVE_RES" != "0" ]; then
+                record_failure "Aborted update before daemon restart because a guest VM/runtime launch or reservation is active."
+                "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+                exit 1
+              fi
             fi
           fi
         fi
@@ -1279,7 +1282,15 @@ public final class FaberMacUpdateInstaller {
             try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
 
             let rawExt = downloadURL.pathExtension.lowercased()
-            let effectiveExt = rawExt.isEmpty ? "dmg" : rawExt
+            let effectiveExt: String
+            if rawExt == "dmg" || rawExt == "zip" {
+                effectiveExt = rawExt
+            } else if data.count >= 4, data[data.startIndex] == 0x50, data[data.index(after: data.startIndex)] == 0x4B {
+                // PK\x03\x04 ZIP magic header for extensionless download endpoints.
+                effectiveExt = "zip"
+            } else {
+                effectiveExt = "dmg"
+            }
             let downloadedFile = stagingRoot.appendingPathComponent("update.\(effectiveExt)")
             try data.write(to: downloadedFile, options: .atomic)
 

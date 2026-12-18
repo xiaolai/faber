@@ -60,6 +60,64 @@ final class WorkbenchViewModel {
     var selectedPinId: String?
     var lastPinFeedback: String?
 
+    private struct PendingUpdatePinsSnapshot: Codable {
+        let savedByPID: Int32
+        let pins: [PinRecord]
+    }
+
+    static var pendingUpdatePinsURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".faber/pending-update-workbench-pins.json", isDirectory: false)
+    }
+
+    static func clearPendingUpdatePinsSnapshot(at url: URL = WorkbenchViewModel.pendingUpdatePinsURL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Persists unsynced or offline Workbench pins across Update & Restart so they are never lost
+    /// and never permanently block future updates.
+    func savePendingUpdatePinsSnapshot(to url: URL = WorkbenchViewModel.pendingUpdatePinsURL) throws {
+        let livePinIDs = Set(pins.map(\.pinId))
+        unsyncedPinIDs.formIntersection(livePinIDs)
+        let toPreserve = pins.filter { unsyncedPinIDs.contains($0.pinId) || $0.session.hasPrefix("offline-") }
+        guard !toPreserve.isEmpty else { return }
+        let fm = FileManager.default
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let snapshot = PendingUpdatePinsSnapshot(
+            savedByPID: ProcessInfo.processInfo.processIdentifier,
+            pins: toPreserve
+        )
+        let data = try JSONEncoder().encode(snapshot)
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// Restores any unsynced/offline Workbench pins saved before Update & Restart.
+    @discardableResult
+    func restorePendingUpdatePinsIfPresent(
+        from url: URL = WorkbenchViewModel.pendingUpdatePinsURL,
+        allowSamePIDForTesting: Bool = false
+    ) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let snapshot = try? JSONDecoder().decode(PendingUpdatePinsSnapshot.self, from: data) else {
+            return false
+        }
+        if !allowSamePIDForTesting && snapshot.savedByPID == ProcessInfo.processInfo.processIdentifier {
+            return false
+        }
+        for pin in snapshot.pins.reversed() {
+            if let existingIdx = pins.firstIndex(where: { $0.pinId == pin.pinId }) {
+                pins[existingIdx] = pin
+            } else {
+                pins.insert(pin, at: 0)
+            }
+            unsyncedPinIDs.insert(pin.pinId)
+        }
+        try? fm.removeItem(at: url)
+        return true
+    }
+
     // MARK: - Daemon Sync & Run Ledger
     var daemonConnected: Bool = false
     var daemonError: String?

@@ -276,6 +276,40 @@ final class FaberUpdateController {
                 }
             }
 
+            // 1b. Check active guest reservations in state/guest-reservations.sqlite (fail closed on DB errors).
+            let resDBPath = DaemonPaths.standard.rootURL
+                .appendingPathComponent("state/guest-reservations.sqlite").path
+            if FileManager.default.fileExists(atPath: resDBPath) {
+                var resDB: OpaquePointer?
+                guard sqlite3_open_v2(resDBPath, &resDB, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let resDB else {
+                    return "Unable to verify guest VM reservations before restarting."
+                }
+                defer { sqlite3_close(resDB) }
+                var tableStmt: OpaquePointer?
+                let tableSQL = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='guest_reservations' LIMIT 1"
+                guard sqlite3_prepare_v2(resDB, tableSQL, -1, &tableStmt, nil) == SQLITE_OK, let tableStmt else {
+                    return "Unable to inspect guest reservation schema before restarting."
+                }
+                let tableStep = sqlite3_step(tableStmt)
+                sqlite3_finalize(tableStmt)
+                if tableStep == SQLITE_ROW {
+                    var stmt: OpaquePointer?
+                    let sql = "SELECT COUNT(*) FROM guest_reservations WHERE state NOT IN ('stopped', 'released', 'failed', 'expired')"
+                    guard sqlite3_prepare_v2(resDB, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                        return "Unable to query active guest reservations before restarting."
+                    }
+                    defer { sqlite3_finalize(stmt) }
+                    guard sqlite3_step(stmt) == SQLITE_ROW else {
+                        return "Failed to read active guest reservations before restarting."
+                    }
+                    if sqlite3_column_int(stmt, 0) > 0 {
+                        return "A guest VM or runtime launch is active. Wait for it to finish before restarting."
+                    }
+                } else if tableStep != SQLITE_DONE {
+                    return "Unable to inspect guest reservations before restarting."
+                }
+            }
+
             // 2. Check active runtime sessions via daemon RPC when control socket is present.
             let socketPath = DaemonPaths.standard.controlURL.path
             guard FileManager.default.fileExists(atPath: socketPath) else { return nil }

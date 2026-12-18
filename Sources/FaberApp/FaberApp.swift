@@ -400,17 +400,19 @@ struct FaberApp: App {
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
                     viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
+                    workbenchViewModel.restorePendingUpdatePinsIfPresent()
                     updateController.onBeforeTermination = { [viewModel, workbenchViewModel] in
-                        let livePinIDs = Set(workbenchViewModel.pins.map(\.pinId))
-                        workbenchViewModel.unsyncedPinIDs.formIntersection(livePinIDs)
-                        if !workbenchViewModel.unsyncedPinIDs.isEmpty
-                            || workbenchViewModel.pins.contains(where: { $0.session.hasPrefix("offline-") }) {
-                            throw FaberUpdateError.daemonBusy("Export or sync unsaved Workbench pins before installing the update and restarting.")
+                        try workbenchViewModel.savePendingUpdatePinsSnapshot()
+                        do {
+                            try viewModel.savePendingUpdateRecoverySnapshot()
+                        } catch {
+                            WorkbenchViewModel.clearPendingUpdatePinsSnapshot()
+                            throw error
                         }
-                        try viewModel.savePendingUpdateRecoverySnapshot()
                     }
                     updateController.onCancelTermination = {
                         StudioViewModel.clearPendingUpdateRecoverySnapshot()
+                        WorkbenchViewModel.clearPendingUpdatePinsSnapshot()
                     }
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
                         NSApp?.activate(ignoringOtherApps: true)
