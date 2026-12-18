@@ -174,19 +174,19 @@ extension OrthogonalCommands {
     }
 
     private static func pruneNestedDirectories(_ urls: [URL]) -> [URL] {
-        let sorted = urls.map(\.standardizedFileURL).sorted { $0.path.count < $1.path.count }
-        var kept: [URL] = []
-        for candidate in sorted {
-            let candPath = candidate.path
+        let withReal = urls.map { (orig: $0.standardizedFileURL, real: $0.resolvingSymlinksInPath().standardizedFileURL.path) }
+            .sorted { $0.real.count < $1.real.count }
+        var kept: [(orig: URL, real: String)] = []
+        for candidate in withReal {
             let covered = kept.contains { parent in
-                let p = parent.path.hasSuffix("/") ? parent.path : parent.path + "/"
-                return candPath == parent.path || candPath.hasPrefix(p)
+                let p = parent.real.hasSuffix("/") ? parent.real : parent.real + "/"
+                return candidate.real == parent.real || candidate.real.hasPrefix(p)
             }
             if !covered {
                 kept.append(candidate)
             }
         }
-        return kept.sorted { $0.path < $1.path }
+        return kept.map(\.orig).sorted { $0.path < $1.path }
     }
 
     private static func discoverStaticAuditPlatforms(at baseDir: URL, manifestPath: String?) -> [StaticPlatformTarget] {

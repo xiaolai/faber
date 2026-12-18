@@ -634,6 +634,35 @@ def test_codex_round3_edge_cases_2159(tmp_path: Path):
     assert run_unified_audit(target_path=g1.parent, platform="macos", static=True)["findings"] == []
     assert len(run_unified_audit(target_path=g1.parent, platform="ios", static=True)["findings"]) == 2
 
+    # 5. Round 4 edge cases: calc() visible ring, #f000 / rgba(..., 0%), :not(.disabled:is(:focus)),
+    #    double-negated :not(:not(:focus-visible)) with fallback, multiline semicolon isolation, !DEBUG SAT
+    calc_good = "button:focus-visible { outline: none; box-shadow: 0 0 0 calc(1px + 1px) currentColor; }"
+    assert not any(f.rule_id == "web.focus.outline-none" for f in analyze_css(Path("calc.css"), calc_good))
+
+    css_r4 = """
+    .h4:focus-visible { outline: none; box-shadow: 0 0 0 1em #f000; }
+    .p0:focus-visible { outline: none; box-shadow: 0 0 0 1em rgba(255, 0, 0, 0%); }
+    button:not(.disabled:is(:focus)) { outline: none; box-shadow: 0 2px 6px red; }
+    """
+    assert len([f for f in analyze_css(Path("r4.css"), css_r4) if f.rule_id == "web.focus.outline-none"]) == 3
+
+    dbl_neg = "button:focus-visible { outline: solid 2px currentColor; }\nbutton:not(:not(:focus-visible)) { outline: none; }\n"
+    assert len([f for f in analyze_css(Path("dbl.css"), dbl_neg) if f.rule_id == "web.focus.outline-none"]) == 1
+
+    multi_semi = 'import SwiftUI\nstruct M: View { var body: some View { Text(currentShortcut ??\n"Unassigned"); Text(owner ?? "Unassigned") } }\n'
+    assert len([f for f in analyze_swift(Path("M.swift"), multi_semi) if f.rule_id == "OPT-003"]) == 1
+
+    g3 = tmp_path / "swift_sat" / "IosNotDebug.swift"
+    g3.parent.mkdir(parents=True)
+    g3.write_text("import SwiftUI\n#if os(iOS) && !DEBUG\nstruct A: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+    g4 = tmp_path / "swift_sat" / "IosOrNotDebug.swift"
+    g4.write_text("import SwiftUI\n#if os(iOS) || !DEBUG\nstruct B: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+    mac_sat = {f["path"] for f in run_unified_audit(target_path=g3.parent, platform="macos", static=True)["findings"]}
+    ios_sat = {f["path"] for f in run_unified_audit(target_path=g3.parent, platform="ios", static=True)["findings"]}
+    assert mac_sat == {"IosOrNotDebug.swift"}
+    assert ios_sat == {"IosNotDebug.swift", "IosOrNotDebug.swift"}
+
+
 
 
 

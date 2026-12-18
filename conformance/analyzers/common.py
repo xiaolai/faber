@@ -723,6 +723,7 @@ def is_hotkey_unassigned_context(
         return False
     # 1. Local expression clause on the same line (bounded by `;` so sibling statements on one line never leak)
     raw_line = lines[idx]
+    stmt_start = 0
     if col_start is not None and 0 <= col_start <= len(raw_line):
         stmt_start = raw_line.rfind(";", 0, col_start) + 1
         stmt_end = raw_line.find(";", col_start + len(lit))
@@ -734,8 +735,8 @@ def is_hotkey_unassigned_context(
     same_line = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", local_clause)
     if HOTKEY_CONTEXT_RE.search(same_line):
         return True
-    # 2. Immediately preceding continuation line (e.g. `currentShortcut ??\n "Unassigned"`)
-    if idx > 0 and _CONTINUATION_TAIL_RE.search(lines[idx - 1].rstrip()):
+    # 2. Immediately preceding continuation line (only for the first statement on this line, so `;` siblings never inherit)
+    if stmt_start == 0 and idx > 0 and _CONTINUATION_TAIL_RE.search(lines[idx - 1].rstrip()):
         prev_clean = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", lines[idx - 1])
         if HOTKEY_CONTEXT_RE.search(prev_clean):
             return True
@@ -750,8 +751,10 @@ def is_hotkey_unassigned_context(
         opens = cleaned.count("{")
         closes = cleaned.count("}")
         brace_balance += opens - closes
-        if opens > closes and brace_balance > 0 and HOTKEY_CONTEXT_RE.search(cleaned):
-            return True
+        if opens > closes and brace_balance > 0:
+            header_part = cleaned[: cleaned.rfind("{")]
+            if HOTKEY_CONTEXT_RE.search(header_part):
+                return True
     return False
 
 

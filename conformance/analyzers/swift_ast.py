@@ -54,34 +54,50 @@ _IOS_TOKEN_RE = re.compile(r"(?<![A-Za-z])ios(?![a-z])|(?:^|[^A-Za-z]|[a-z])(?:i
 
 
 def _eval_swift_if_cond_for_os(cond: str, target_os: str) -> Optional[bool]:
-    """Evaluate whether a Swift `#if <cond>` expression can be true on `target_os` ('macOS' or 'iOS')."""
-    # Replace os(macOS)/os(iOS)/os(...) with Python booleans; treat other flags (e.g. DEBUG) as True.
+    """Return True if a Swift `#if <cond>` expression is satisfiable on `target_os` ('macOS' or 'iOS') for some assignment of build flags."""
     def _repl_os(m: re.Match[str]) -> str:
         return "True" if m.group(1) == target_os else "False"
 
     expr = re.sub(r"\bos\(\s*([A-Za-z0-9_]+)\s*\)", _repl_os, cond)
-    # Replace other Swift compile-time functions like canImport(AppKit), arch(arm64), targetEnvironment(...)
-    expr = re.sub(r"\b(?:canImport|arch|targetEnvironment|swift|compiler)\s*\([^)]*\)", "True", expr)
+    # Replace other Swift compile-time predicates with unique synthetic boolean variable names
+    fn_idx = 0
+    def _repl_fn(_m: re.Match[str]) -> str:
+        nonlocal fn_idx
+        fn_idx += 1
+        return f"__faber_pred_{fn_idx}"
+
+    expr = re.sub(r"\b(?:canImport|arch|targetEnvironment|swift|compiler)\s*\([^)]*\)", _repl_fn, expr)
     expr = expr.replace("&&", " and ").replace("||", " or ")
     expr = re.sub(r"!(?!=)", " not ", expr)
-    # Replace remaining identifiers (DEBUG, RELEASE, etc.) other than True/False/and/or/not with True
-    expr = re.sub(r"\b(?!True\b|False\b|and\b|or\b|not\b)[A-Za-z_][A-Za-z0-9_]*\b", "True", expr)
     try:
         import ast as _ast
 
         tree = _ast.parse(expr.strip(), mode="eval")
-        def _eval(node: _ast.AST) -> bool:
+        unknown_vars: List[str] = []
+        for node in _ast.walk(tree.body):
+            if isinstance(node, _ast.Name) and node.id not in unknown_vars:
+                unknown_vars.append(node.id)
+        if len(unknown_vars) > 8:
+            return True
+
+        def _eval(node: _ast.AST, env: Dict[str, bool]) -> bool:
             if isinstance(node, _ast.Constant) and isinstance(node.value, bool):
                 return node.value
+            if isinstance(node, _ast.Name):
+                return env[node.id]
             if isinstance(node, _ast.UnaryOp) and isinstance(node.op, _ast.Not):
-                return not _eval(node.operand)
+                return not _eval(node.operand, env)
             if isinstance(node, _ast.BoolOp) and isinstance(node.op, _ast.And):
-                return all(_eval(v) for v in node.values)
+                return all(_eval(v, env) for v in node.values)
             if isinstance(node, _ast.BoolOp) and isinstance(node.op, _ast.Or):
-                return any(_eval(v) for v in node.values)
+                return any(_eval(v, env) for v in node.values)
             raise ValueError("unsupported")
 
-        return _eval(tree.body)
+        for mask in range(1 << len(unknown_vars)):
+            env = {name: bool((mask >> bit) & 1) for bit, name in enumerate(unknown_vars)}
+            if _eval(tree.body, env):
+                return True
+        return False
     except Exception:
         return None
 

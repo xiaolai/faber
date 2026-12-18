@@ -96,7 +96,7 @@ _CONTENT_ATTR_BEFORE_RE = re.compile(r"(?:^|\s)content\s*=\s*$", re.IGNORECASE)
 _INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inherit"})
 _IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
 _TRANSPARENT_SHADOW_COLOR_RE = re.compile(
-    r"(?:\btransparent\b|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?\s*\)|/\s*0(?:\.0+)?%?\s*\)|#(?:0{4}|0{8})\b)",
+    r"(?:\btransparent\b|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?%?\s*\)|/\s*0(?:\.0+)?%?\s*\)|#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b)",
     re.IGNORECASE,
 )
 _CSS_LENGTH_TOKEN_RE = re.compile(
@@ -255,11 +255,11 @@ def _is_pointer_only_focus_selector(selector: str) -> bool:
 
 def _is_focus_subject(single_selector: str) -> bool:
     """Return True only when a single selector's subject is unconditionally in a `:focus*` state."""
-    subj = _selector_subject(single_selector)
-    direct = _strip_functional_pseudos(subj, ("not", "is", "where", "has"))
+    subj = _strip_functional_pseudos(_selector_subject(single_selector), ("not",))
+    direct = _strip_functional_pseudos(subj, ("is", "where", "has"))
     if ":focus" in direct.lower():
         return True
-    # Check `:is(...)` / `:where(...)` directly on the subject: every inner branch must be a focus subject.
+    # Check `:is(...)` / `:where(...)` directly on the subject (outside `:not(...)`): every branch must be a focus subject.
     lower = subj.lower()
     i = 0
     n = len(subj)
@@ -304,11 +304,10 @@ def _is_invalid_focus_selector(selector: str) -> bool:
 
 def _is_zero_geometry_shadow_layer(layer: str) -> bool:
     """Return True if all length tokens in a box-shadow layer are zero (e.g. `0 0 0 0 currentColor`)."""
-    # Remove function calls like rgb(...), var(...) before tokenizing lengths
+    # Remove function calls like rgb(...), var(...), calc(...) before tokenizing lengths
     without_fns = re.sub(r"[A-Za-z_-]+\s*\([^)]*\)", "", layer)
-    if "var(" in layer.lower():
-        # If any var(--...) is used as a length (not purely color), assume non-zero geometry
-        # unless 4 explicit zero lengths are already present.
+    low = layer.lower()
+    if any(fn in low for fn in ("var(", "calc(", "min(", "max(", "clamp(")):
         lengths = [tok for tok in without_fns.split() if _CSS_LENGTH_TOKEN_RE.match(tok)]
         if len(lengths) < 4:
             return False
@@ -353,9 +352,30 @@ def _effective_box_shadow_is_visible(parsed_decls: Sequence[tuple[str, str, int]
 
 
 def _has_focus_visible_selector(selector: str) -> bool:
-    """Return True when selector contains `:focus-visible` outside `:not(...)`."""
-    cleaned = _NOT_PSEUDO_RE.sub("", selector)
-    return ":focus-visible" in cleaned.lower()
+    """Return True when selector contains `:focus-visible` outside a single `:not(...)` (double `:not(:not(:focus-visible))` counts)."""
+    out: List[str] = []
+    i = 0
+    n = len(selector)
+    lower = selector.lower()
+    while i < n:
+        if lower.startswith(":not(", i):
+            j = i + 5
+            depth = 1
+            while j < n and depth > 0:
+                if selector[j] == "(":
+                    depth += 1
+                elif selector[j] == ")":
+                    depth -= 1
+                j += 1
+            inner = lower[i + 5 : j - 1]
+            # Strip single negation; keep double negation (e.g. `:not(:not(:focus-visible))`).
+            if ":not(" in inner:
+                out.append(inner)
+            i = j
+            continue
+        out.append(lower[i])
+        i += 1
+    return ":focus-visible" in "".join(out)
 
 
 def _has_focus_visible_indicator(code: str) -> bool:
