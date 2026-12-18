@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import AppKit
 import FaberProtocol
 import SwiftUI
@@ -360,4 +359,3 @@ struct CompareOverflowWindowView: View {
         }
     }
 }
-#endif

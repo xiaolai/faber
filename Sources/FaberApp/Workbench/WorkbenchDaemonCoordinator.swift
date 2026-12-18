@@ -1,13 +1,48 @@
-#if DirectStudio && !FABER_APP_STORE
 import FaberConformance
-import FaberDaemonCore
 import FaberProtocol
 import Foundation
 
-// MARK: - Daemon Stream, Scenario Broadcast & Audit Orchestration
+// MARK: - Daemon Stream, In-Process Audits, Scenario Broadcast & Audit Orchestration
 
 extension WorkbenchViewModel {
+    static let appStoreLiveRuntimeGuidance =
+        "Live VM streaming (tart, limactl, qemu, adb, playwright) requires the companion Faber CLI runtime outside Mac App Store App Sandbox. Use Static & Asset Audit, Review artifacts, Compare, Design Atlas, and App Icon right here."
+
+    /// Runs an in-process Static Design-System Audit + Asset-Binary Audit (`FaberConformance.InProcessStaticAuditor`)
+    /// directly inside the app process (zero subprocesses; works identically in App Store Sandbox and Direct builds).
+    @discardableResult
+    func runInProcessStaticAndAssetAudit(for targetId: String? = nil) async -> InProcessAuditResult? {
+        guard let repoURL = projectURL else {
+            lastStaticAuditSummary = "Open a project folder (⌘O) to run Static & Asset Audits."
+            return nil
+        }
+        guard let target = targetId.flatMap({ targetState(id: $0) }) ?? focusedTarget else {
+            return nil
+        }
+
+        isRunningStaticAudit = true
+        defer { isRunningStaticAudit = false }
+
+        let platform = target.platform
+        do {
+            let result = try await Task.detached(priority: .userInitiated) {
+                try InProcessStaticAuditor().auditProject(at: repoURL, platform: platform)
+            }.value
+            updateAuditReceipt(result.receipt, for: target.id)
+            lastStaticAuditSummary = "\(platform.displayTitle): \(result.sourceFilesScanned) source · \(result.assetFilesScanned) assets · \(result.receipt.findings.count) finding(s)"
+            return result
+        } catch {
+            lastStaticAuditSummary = "Static audit error: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
     func connectAndSyncWithDaemon() async {
+        if WorkbenchMode.isAppStoreBuild {
+            daemonConnected = false
+            daemonError = nil
+            return
+        }
         startMediaConsumerIfNeeded()
         do {
             let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
@@ -293,6 +328,12 @@ extension WorkbenchViewModel {
     func startTarget(_ targetId: String) async {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
               !targets[idx].isBusy else { return }
+        if WorkbenchMode.isAppStoreBuild {
+            liveRuntimeGuidanceBanner = Self.appStoreLiveRuntimeGuidance
+            targets[idx].isApplying = false
+            targets[idx].statusWord = .offline
+            return
+        }
         let target = targets[idx]
         targets[idx].lifecycleOperation = .starting
         targets[idx].statusWord = .starting
@@ -427,6 +468,10 @@ extension WorkbenchViewModel {
     }
 
     func runMatrixFromDaemon() async {
+        if WorkbenchMode.isAppStoreBuild {
+            liveRuntimeGuidanceBanner = Self.appStoreLiveRuntimeGuidance
+            return
+        }
         guard let manifestPath = projectURL?.appendingPathComponent(FaberManifest.defaultRelativePath).path else {
             return
         }
@@ -685,4 +730,3 @@ extension WorkbenchViewModel {
         targets[idx].contrastReport = report
     }
 }
-#endif

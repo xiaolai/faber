@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import Foundation
 
 /// Quiet Era & Runtime digest for `HIGAtlasWindowView`.
@@ -334,4 +333,3 @@ enum FaberEraDigest {
         return false
     }
 }
-#endif

@@ -1,9 +1,7 @@
-import Foundation
-import SwiftUI
-#if DirectStudio && !FABER_APP_STORE
 import FaberConformance
 import FaberProtocol
-#endif
+import Foundation
+import SwiftUI
 
 // MARK: - Top-Level Application Distribution Mode
 
@@ -41,15 +39,10 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     static var availableModes: [WorkbenchMode] {
-        #if !DirectStudio || FABER_APP_STORE
-        [.iconStudio]
-        #else
         [.workbench, .designAtlas]
-        #endif
     }
 
-    #if DirectStudio && !FABER_APP_STORE
-    /// Migrates persisted `@AppStorage("faber.ui.activeWorkspace")` values into the 2-mode Direct shell:
+    /// Migrates persisted `@AppStorage("faber.ui.activeWorkspace")` values into the 2-mode shell:
     /// legacy `"iconStudio"` maps to `.workbench` with the `.icon` (`App Icon`) lens active.
     static func resolvePersistedDirectMode(rawValue: String) -> (mode: WorkbenchMode, initialLens: WorkbenchLens?) {
         switch rawValue {
@@ -61,7 +54,6 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
             return (.workbench, nil)
         }
     }
-    #endif
 
     static var applicationDisplayTitle: String {
         #if !DirectStudio || FABER_APP_STORE
@@ -76,8 +68,6 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     static let supportURL = URL(string: "https://faber.review/support")!
     static let privacyURL = URL(string: "https://faber.review/privacy")!
 }
-
-#if DirectStudio && !FABER_APP_STORE
 
 // MARK: - Operate Workbench Enums & Models
 
@@ -417,4 +407,3 @@ struct RunLedgerEntry: Identifiable, Hashable, Sendable {
     }
 }
 
-#endif

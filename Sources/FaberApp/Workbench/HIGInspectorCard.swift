@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import AppKit
 import FaberConformance
 import FaberProtocol
@@ -592,4 +591,3 @@ struct HIGInspectorCard: View {
         .frame(maxWidth: .infinity)
     }
 }
-#endif

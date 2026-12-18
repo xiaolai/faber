@@ -93,8 +93,8 @@ let package = Package(
             dependencies: [
                 "FaberProtocol",
                 "FaberCore",
+                "FaberConformance",
                 .target(name: "FaberRuntime", condition: directStudio),
-                .target(name: "FaberConformance", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),
             ],
             path: "Sources/FaberApp",
@@ -143,6 +143,7 @@ let package = Package(
                 "FaberApp",
                 "FaberProtocol",
                 "FaberCore",
+                "FaberConformance",
                 .target(name: "FaberRuntime", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),
             ],

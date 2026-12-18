@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import AppKit
 import FaberProtocol
 import Foundation
@@ -347,4 +346,3 @@ extension WorkbenchViewModel {
         return bestGap
     }
 }
-#endif

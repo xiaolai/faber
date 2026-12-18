@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import Observation
@@ -118,24 +117,34 @@ final class WorkbenchViewModel {
         return true
     }
 
-    // MARK: - Daemon Sync & Run Ledger
+    // MARK: - Daemon Sync, In-Process Static Audit & Run Ledger
     var daemonConnected: Bool = false
     var daemonError: String?
+    var liveRuntimeGuidanceBanner: String?
+    var isRunningStaticAudit: Bool = false
+    var lastStaticAuditSummary: String?
     var runLedger: [RunLedgerEntry] = []
 
     let daemonClient: any AppDaemonBridgeProtocol
     let userDefaults: UserDefaults
+    let permissionsManager: FaberPermissionsManager?
     var mediaConsumerTask: Task<Void, Never>?
 
     init(
         manifest: FaberManifest? = nil,
         daemonClient: (any AppDaemonBridgeProtocol)? = nil,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = .standard,
+        permissionsManager: FaberPermissionsManager? = nil
     ) {
         let initialManifest = manifest ?? WorkbenchManifestStore.makeStarterManifest()
         self.manifest = initialManifest
+        #if DirectStudio && !FABER_APP_STORE
         self.daemonClient = daemonClient ?? AppDaemonBridge()
+        #else
+        self.daemonClient = daemonClient ?? SandboxedAppDaemonBridge()
+        #endif
         self.userDefaults = userDefaults
+        self.permissionsManager = permissionsManager
 
         rebuildFromManifest(initialManifest)
 
@@ -442,4 +451,3 @@ final class WorkbenchViewModel {
         }
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import AppKit
 import FaberProtocol
 import SwiftUI
@@ -14,6 +13,32 @@ struct FocusStageView: View {
 
     var body: some View {
         VStack(spacing: WorkbenchMetrics.spaceMD) {
+            if let guidance = viewModel.liveRuntimeGuidanceBanner {
+                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text(guidance)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button {
+                        viewModel.liveRuntimeGuidanceBanner = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Dismiss runtime guidance")
+                }
+                .padding(.horizontal, WorkbenchMetrics.spaceMD)
+                .padding(.vertical, WorkbenchMetrics.spaceSM)
+                .background(
+                    Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity),
+                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                )
+            }
+
             if viewModel.activeDiffState != nil {
                 ReviewDiffOverlay(viewModel: viewModel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,7 +125,9 @@ struct FocusStageView: View {
                 observation: target.latestObservation,
                 hoveredNode: viewModel.hoveredNode,
                 pins: targetPins,
-                emptyMessage: "Start a live \(target.platform.displayTitle) session via faberd.",
+                emptyMessage: WorkbenchMode.isAppStoreBuild
+                    ? "Sandbox Mode: Run Static & Asset Audit, review artifacts, or use companion Faber CLI for live \(target.platform.displayTitle) streams"
+                    : "Start a live \(target.platform.displayTitle) session via faberd.",
                 onWake: {
                     Task { await viewModel.startTarget(target.id) }
                 },
@@ -359,4 +386,3 @@ struct TargetErrorBannerView: View {
         }
     }
 }
-#endif

@@ -1,8 +1,6 @@
-#if !FABER_APP_STORE
 import FaberConformance
-import FaberProtocol
-#endif
 import FaberCore
+import FaberProtocol
 import FaberSpecRegistry
 import Foundation
 import SwiftUI
@@ -11,11 +9,11 @@ import Testing
 
 @Suite("Faber 1.0 Operate Workbench Tests (Wave 1, #2072)")
 struct WorkbenchTests {
-    @Test("App Store build compiles strictly Icon Studio with zero daemon/runtime/compiler coupling")
+    @Test("App Store and Direct builds both ship full 2-mode shell with zero daemon/runtime/process coupling in MAS")
     func distributionGatingAndZeroLegacyOrProcessCoupling() throws {
         #if FABER_APP_STORE
         #expect(WorkbenchMode.isAppStoreBuild == true)
-        #expect(WorkbenchMode.availableModes == [.iconStudio])
+        #expect(WorkbenchMode.availableModes == [.workbench, .designAtlas])
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber Review")
         #else
         #expect(WorkbenchMode.isAppStoreBuild == false)
@@ -24,6 +22,7 @@ struct WorkbenchTests {
         #expect(WorkbenchMode.designAtlas.displayName == "Design Atlas")
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber")
         #endif
+        #expect(WorkbenchLens.allCases == [.focus, .compare, .review, .icon])
         #expect(WorkbenchMode.applicationSubtitle == "A workbench for Producers")
         #expect(WorkbenchMode.websiteURL.absoluteString == "https://faber.review")
         #expect(WorkbenchMode.supportURL.absoluteString == "https://faber.review/support")
@@ -32,7 +31,8 @@ struct WorkbenchTests {
         // Static hygiene invariant across Sources/FaberApp/:
         // 1. Zero Process() calls
         // 2. Zero WKWebView / import WebKit
-        // 3. Zero unguarded FaberDaemonCore / FaberRuntime / FaberConformance imports outside #if !FABER_APP_STORE
+        // 3. Zero unguarded FaberDaemonCore / FaberRuntime imports outside #if !FABER_APP_STORE
+        //    (FaberConformance is linked into both Direct and MAS for Design Atlas + in-process static/asset audits)
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -68,8 +68,7 @@ struct WorkbenchTests {
                     continue
                 }
                 if line.hasPrefix("import FaberDaemonCore")
-                    || line.hasPrefix("import FaberRuntime")
-                    || line.hasPrefix("import FaberConformance") {
+                    || line.hasPrefix("import FaberRuntime") {
                     #expect(nonAppStoreDepth > 0, "Direct-studio import '\(line)' in \(name) must be inside #if !FABER_APP_STORE")
                 }
             }

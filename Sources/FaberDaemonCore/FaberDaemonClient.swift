@@ -56,88 +56,10 @@ public struct DaemonPaths: Sendable, Equatable {
     }
 }
 
-// MARK: - Shared Daemon RPC DTOs
+// DaemonHealthStatus and DaemonSessionSummary live in FaberProtocol so sandboxed FaberApp can share them.
 
-public struct DaemonHealthStatus: Codable, Equatable, Sendable {
-    public let pid: Int
-    public let version: String
-    public let uptimeMs: UInt64?
-    public let memoryCeilingBytes: UInt64?
-    public let usedMemoryBytes: UInt64?
-    public let activeHeavyVMs: Int?
-    public let sessionsCount: Int?
 
-    public init(
-        pid: Int,
-        version: String,
-        uptimeMs: UInt64? = nil,
-        memoryCeilingBytes: UInt64? = nil,
-        usedMemoryBytes: UInt64? = nil,
-        activeHeavyVMs: Int? = nil,
-        sessionsCount: Int? = nil
-    ) {
-        self.pid = pid
-        self.version = version
-        self.uptimeMs = uptimeMs
-        self.memoryCeilingBytes = memoryCeilingBytes
-        self.usedMemoryBytes = usedMemoryBytes
-        self.activeHeavyVMs = activeHeavyVMs
-        self.sessionsCount = sessionsCount
-    }
-}
-
-public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
-    public let session: String
-    public let targetId: String
-    public let platform: String
-    public let posture: FaberPosture?
-    public let status: String?
-    public let captureKind: CaptureKind?
-    public let epoch: UInt64
-    public let snapshot: String?
-    public let viewport: [Int]?
-
-    public init(
-        session: String,
-        targetId: String,
-        platform: String,
-        posture: FaberPosture? = nil,
-        status: String? = nil,
-        captureKind: CaptureKind? = nil,
-        epoch: UInt64,
-        snapshot: String? = nil,
-        viewport: [Int]? = nil
-    ) {
-        self.session = session
-        self.targetId = targetId
-        self.platform = platform
-        self.posture = posture
-        self.status = status
-        self.captureKind = captureKind
-        self.epoch = epoch
-        self.snapshot = snapshot
-        self.viewport = viewport
-    }
-}
-
-public struct DaemonRuntimeCapability: Codable, Equatable, Hashable, Sendable {
-    public let status: String
-    public let remediation: String?
-    public let quarantined: [String]
-    public let checkedAt: String
-
-    public init(
-        status: String,
-        remediation: String? = nil,
-        quarantined: [String] = [],
-        checkedAt: String = ""
-    ) {
-        self.status = status
-        self.remediation = remediation
-        self.quarantined = quarantined
-        self.checkedAt = checkedAt
-    }
-}
+// DaemonRuntimeCapability lives in FaberProtocol so sandboxed FaberApp can share it.
 
 public struct DaemonCallResult: Sendable, Equatable {
     public let data: Data

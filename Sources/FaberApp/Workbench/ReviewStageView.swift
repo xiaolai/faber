@@ -1,6 +1,4 @@
-#if DirectStudio && !FABER_APP_STORE
 import AppKit
-import FaberDaemonCore
 import FaberProtocol
 import SwiftUI
 
@@ -553,4 +551,3 @@ struct ReviewDiffOverlay: View {
         return NSImage(data: data)
     }
 }
-#endif

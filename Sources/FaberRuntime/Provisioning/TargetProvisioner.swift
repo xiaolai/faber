@@ -1,68 +1,9 @@
 import CryptoKit
 import Darwin
+import FaberProtocol
 import Foundation
 
-public struct TargetProvisionStep: Codable, Equatable, Sendable {
-    public let id: String
-    public let detail: String
-    public let command: String?
-    public let state: String
-
-    public init(id: String, detail: String, command: String? = nil, state: String) {
-        self.id = id
-        self.detail = detail
-        self.command = command
-        self.state = state
-    }
-}
-
-public struct TargetProvisionReceipt: Codable, Equatable, Sendable {
-    public let schemaVersion: Int
-    public let ok: Bool
-    public let status: String
-    public let platform: String
-    public let name: String
-    public let channel: String
-    public let source: String
-    public let steps: [TargetProvisionStep]
-    public let rejections: [String]
-    public let artifact: String?
-    public let sha256: String?
-    public let remediation: String?
-    public let exitCode: Int
-    public let checkedAt: String
-
-    public init(
-        schemaVersion: Int = 1,
-        status: String,
-        platform: String,
-        name: String,
-        channel: String,
-        source: String,
-        steps: [TargetProvisionStep],
-        rejections: [String] = [],
-        artifact: String? = nil,
-        sha256: String? = nil,
-        remediation: String? = nil,
-        exitCode: Int,
-        checkedAt: String
-    ) {
-        self.schemaVersion = schemaVersion
-        self.ok = exitCode == 0
-        self.status = status
-        self.platform = platform
-        self.name = name
-        self.channel = channel
-        self.source = source
-        self.steps = steps
-        self.rejections = rejections
-        self.artifact = artifact
-        self.sha256 = sha256
-        self.remediation = remediation
-        self.exitCode = exitCode
-        self.checkedAt = checkedAt
-    }
-}
+// TargetProvisionStep and TargetProvisionReceipt live in FaberProtocol so sandboxed FaberApp can share them.
 
 /// Zero-friction `faber target provision|import` for managed targets.
 ///

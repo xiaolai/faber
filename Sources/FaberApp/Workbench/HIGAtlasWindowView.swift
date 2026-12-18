@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import FaberConformance
 import Observation
 import SwiftUI
@@ -607,4 +606,3 @@ private struct RuleBadgeFlowLayout: Layout {
         }
     }
 }
-#endif

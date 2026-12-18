@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import FaberProtocol
 import SwiftUI
 import UniformTypeIdentifiers
@@ -44,9 +43,17 @@ struct FaberWorkbenchSidebarView: View {
                         .lineLimit(1)
                     HStack(spacing: WorkbenchMetrics.spaceXS) {
                         Circle()
-                            .fill(viewModel.daemonConnected ? Color.green : Color.orange)
+                            .fill(
+                                WorkbenchMode.isAppStoreBuild
+                                    ? Color.accentColor
+                                    : (viewModel.daemonConnected ? Color.green : Color.orange)
+                            )
                             .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                        Text(viewModel.daemonConnected ? "Daemon Connected" : "Daemon Offline")
+                        Text(
+                            WorkbenchMode.isAppStoreBuild
+                                ? "Sandbox · Static & Artifact"
+                                : (viewModel.daemonConnected ? "Daemon Connected" : "Daemon Offline")
+                        )
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -62,6 +69,26 @@ struct FaberWorkbenchSidebarView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+
+            Button {
+                Task { _ = await viewModel.runInProcessStaticAndAssetAudit() }
+            } label: {
+                Label(
+                    viewModel.isRunningStaticAudit ? "Auditing…" : "Run Static & Asset Audit",
+                    systemImage: "checkmark.shield"
+                )
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(viewModel.projectURL == nil || viewModel.isRunningStaticAudit)
+
+            if let summary = viewModel.lastStaticAuditSummary {
+                Text(summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             if let err = viewModel.projectLoadError {
                 Text(err)
@@ -620,10 +647,6 @@ struct FaberWorkbenchView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed { url.stopAccessingSecurityScopedResource() }
-                }
                 viewModel.loadProject(at: url)
                 Task { await viewModel.connectAndSyncWithDaemon() }
             }
@@ -636,4 +659,3 @@ struct FaberWorkbenchView: View {
         }
     }
 }
-#endif

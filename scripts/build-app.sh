@@ -259,6 +259,11 @@ if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
             find "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -prune -exec rm -rf {} +
         fi
     done
+else
+    # Mac App Store bundle embeds immutable Design Atlas guidelines (pure YAML/JSON data, zero scripts/helpers).
+    if [[ -d "${REPO_ROOT}/guidelines" ]]; then
+        cp -R "${REPO_ROOT}/guidelines" "${STAGED_BUNDLE}/Contents/Resources/guidelines"
+    fi
 fi
 
 cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<PLIST

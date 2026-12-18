@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import FaberConformance
 import FaberProtocol
 import Foundation
@@ -264,6 +263,10 @@ extension WorkbenchViewModel {
             }
         }
 
+        // Persist and activate security-scoped bookmark for the project folder so App Sandbox
+        // retains read/write access across launches and in-process audits.
+        _ = permissionsManager?.grantFolderAccess(for: repoURL)
+
         do {
             let loaded: FaberManifest
             if loadTarget.pathExtension.lowercased() == "yaml" || loadTarget.pathExtension.lowercased() == "yml" || loadTarget.pathExtension.lowercased() == "json" {
@@ -287,7 +290,7 @@ extension WorkbenchViewModel {
               !saved.isEmpty else {
             return
         }
-        let url = URL(fileURLWithPath: saved)
+        let url = permissionsManager?.resolveBookmarkedURL(for: saved) ?? URL(fileURLWithPath: saved)
         let yaml = url.appendingPathComponent(FaberManifest.defaultRelativePath)
         let legacy = url.appendingPathComponent(FaberManifest.legacyRelativePath)
         if FileManager.default.fileExists(atPath: yaml.path) || FileManager.default.fileExists(atPath: legacy.path) {
@@ -381,4 +384,3 @@ extension WorkbenchViewModel {
         return try? String(contentsOf: faberYAMLURL, encoding: .utf8)
     }
 }
-#endif

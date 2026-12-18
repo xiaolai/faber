@@ -298,6 +298,7 @@ private final class LockedResult<T>: @unchecked Sendable {
     }
 }
 
+#if !FABER_APP_STORE
 func daemonCallResult(
     method: String,
     params: [String: Any],
@@ -335,6 +336,7 @@ func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessionSummar
     if let byTarget = matches.first { return byTarget }
     throw CLIError.infra("No active daemon session found for target '\(targetOrSession)'.")
 }
+#endif
 
 func resolvedManifestPathIfPresent(explicit: String?) -> String? {
     if let explicit, !explicit.isEmpty {
@@ -349,11 +351,15 @@ func resolvedManifestPathIfPresent(explicit: String?) -> String? {
 }
 
 func forward(method: String, params: [String: Any], timeoutMs: Int = 30_000) throws -> CLIOutput? {
+    #if FABER_APP_STORE
+    return nil
+    #else
     guard FaberDaemonClient.controlMode() == "daemon" else { return nil }
     let result = try daemonCallResult(method: method, params: params, timeoutMs: timeoutMs)
     let text = String(decoding: result.data, as: UTF8.self)
     let line = text.hasSuffix("\n") ? text : text + "\n"
     return CLIOutput(stdout: line, stderr: "", exitCode: result.exitCode)
+    #endif
 }
 
 func emit<T: Encodable>(_ value: T, exit: Int32, json: Bool, plain: String) -> CLIOutput {

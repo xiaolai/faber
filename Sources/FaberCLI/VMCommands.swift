@@ -41,6 +41,9 @@ enum VMCommands {
                 requiresPersistentCoordinator = false
             }
             let coordinator: (any VMReservationCoordinator)?
+            #if FABER_APP_STORE
+            coordinator = nil
+            #else
             if requiresPersistentCoordinator {
                 coordinator = try GuestScheduler.sharedPersistentScheduler(
                     volumeURL: LocalVMManager.defaultVMRootDirectory
@@ -50,6 +53,7 @@ enum VMCommands {
                     volumeURL: LocalVMManager.defaultVMRootDirectory
                 )
             }
+            #endif
             vmManager = LocalVMManager(reservationCoordinator: coordinator)
         }
         switch subcommand {

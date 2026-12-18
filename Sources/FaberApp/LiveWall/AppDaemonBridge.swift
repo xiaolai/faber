@@ -1,7 +1,8 @@
 #if DirectStudio && !FABER_APP_STORE
 import FaberDaemonCore
-import FaberProtocol
 import FaberRuntime
+#endif
+import FaberProtocol
 import Foundation
 
 // MARK: - Shared DTO Helpers & App-Specific RPC Envelopes
@@ -271,6 +272,7 @@ extension AppDaemonBridgeProtocol {
 
 // MARK: - Thin App Bridge over FaberDaemonCore.FaberDaemonClient / FaberDaemonAsyncClient
 
+#if DirectStudio && !FABER_APP_STORE
 /// Thin App-side bridge delegating control RPCs and FBM1 media streams directly to `FaberDaemonCore`.
 struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     let daemonPaths: DaemonPaths
@@ -619,5 +621,128 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         if let wire = error as? WireCodecError { return .invalidResponse("\(wire)") }
         return .invalidResponse(error.localizedDescription)
     }
+}
+#else
+/// App-Sandbox-safe daemon bridge used in Mac App Store (`-DFABER_APP_STORE`) builds.
+/// Never touches Unix sockets, `launchctl`, or external VM/CLI processes; explains companion CLI / static review mode cleanly.
+struct SandboxedAppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
+    let mediaFrames: AsyncStream<MediaFrame>
+
+    private static let liveRuntimeUnavailableReason =
+        "Live VM & daemon streaming requires the companion Faber CLI runtime outside Mac App Store App Sandbox. Static Design-System Audits, Asset-Binary Audits, Review artifacts, Design Atlas, and App Icon work directly here."
+
+    init() {
+        self.mediaFrames = AsyncStream<MediaFrame> { continuation in
+            continuation.finish()
+        }
+    }
+
+    func health() async throws -> DaemonHealthStatus {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func listSessions(targetId: String?, platform: FaberPlatform?) async throws -> [DaemonSessionSummary] {
+        []
+    }
+
+    func startSession(
+        targetId: String,
+        platform: FaberPlatform,
+        manifestPath: String?,
+        posture: FaberPosture?,
+        viewport: [Int]?,
+        baseURL: String?,
+        bundleId: String?
+    ) async throws -> DaemonSessionSummary {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func stopSession(session: String) async throws -> Bool {
+        false
+    }
+
+    func resumeSession(session: String) async throws -> Bool {
+        false
+    }
+
+    func runtimeCapabilities() async throws -> [FaberPlatform: DaemonRuntimeCapability] {
+        [:]
+    }
+
+    func provisionTarget(platform: FaberPlatform, dryRun: Bool) async throws -> TargetProvisionReceipt {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func setTargetState(
+        session: String,
+        routeId: String?,
+        fixture: String?,
+        theme: String?,
+        contrast: String?,
+        textScale: Double?,
+        locale: String?,
+        posture: FaberPosture?,
+        scope: String?
+    ) async throws -> [String: TargetSetSessionResult] {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func inspect(request: InspectRequest) async throws -> InspectObservation {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func act(request: ActRequest) async throws -> ActReceipt {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func runMatrix(manifestPath: String, targets: [String]?, scenarios: [String]?, routes: [String]?) async throws -> MatrixRunResult {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func runDiff(beforePath: String, afterPath: String) async throws -> DiffRunResult {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func runAudit(targetPath: String?, session: String?, snapshot: String?, platform: FaberPlatform) async throws -> FaberProtocol.AuditReceipt {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func subscribeMedia(session: String, codecPref: String, maxFps: Int) async throws -> MediaSubscribeReceipt {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func addPin(
+        projectId: String,
+        session: String,
+        targetId: String,
+        platform: FaberPlatform,
+        deviceClass: PinRecord.DeviceClass,
+        screenId: String,
+        scenario: PinRecord.Scenario,
+        nx: Double,
+        ny: Double,
+        node: InspectNode?,
+        snapshot: String?,
+        epoch: UInt64?,
+        measuredRuleIds: [String],
+        note: String?
+    ) async throws -> PinRecord {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func listPins(projectId: String?) async throws -> [PinRecord] {
+        []
+    }
+
+    func verifyPin(pinId: String) async throws -> PinRecord? {
+        nil
+    }
+
+    func resolvePin(pinId: String) async throws -> PinRecord? {
+        nil
+    }
+
+    func startMediaStreamListener() {}
+    func stopMediaStreamListener() {}
 }
 #endif

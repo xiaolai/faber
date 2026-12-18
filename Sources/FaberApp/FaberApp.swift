@@ -172,22 +172,24 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
     }
 }
 
-/// Pure declarative SwiftUI macOS 26+ Faber application shell.
-/// Under `-DFABER_APP_STORE`: compiles strictly Icon Studio (`"Faber Review"`) with zero daemon/runtime coupling.
-/// Direct build: single-window 3-column shell switching in-place between Workbench (`⌘0`, with Focus/Compare/Review/App Icon lenses) and Design Atlas (`⇧⌘H`).
+/// Pure declarative SwiftUI macOS 26+ Faber Review application shell.
+/// Both Direct and Mac App Store (`-DFABER_APP_STORE`) builds ship the full single-window 3-column 2-mode shell:
+/// Workbench (`⌘0`, with Focus/Compare/Review/App Icon lenses) + Design Atlas (`⇧⌘H`) + Permissions Settings (`⌘,`).
+/// Only self-update (`FaberUpdateController`) and unsandboxed host daemon/VM helpers remain gated behind `#if DirectStudio && !FABER_APP_STORE`.
 @main
 struct FaberApp: App {
     private let fixtureLaunchConfig: FaberDesignFixtureLaunchConfig
     private let appStorageDefaults: UserDefaults
-    @State private var viewModel = StudioViewModel()
-    #if DirectStudio && !FABER_APP_STORE
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @State private var viewModel = StudioViewModel()
+    @State private var permissionsManager: FaberPermissionsManager
     @State private var workbenchViewModel: WorkbenchViewModel
     @State private var atlasViewModel = HIGAtlasViewModel()
+    #if DirectStudio && !FABER_APP_STORE
     @State private var updateController = FaberUpdateController()
-    @AppStorage private var activeWorkspaceRaw: String
     #endif
+    @AppStorage private var activeWorkspaceRaw: String
     @AppStorage private var leftSidebarVisible: Bool
     @AppStorage private var isInspectorPresented: Bool
     @AppStorage private var toolbarDisplayModeRaw: String
@@ -211,8 +213,11 @@ struct FaberApp: App {
             defaults = .standard
         }
         self.appStorageDefaults = defaults
-        #if DirectStudio && !FABER_APP_STORE
-        let initialWorkbench = WorkbenchViewModel(userDefaults: defaults)
+        let initialPermissions = FaberPermissionsManager(userDefaults: defaults)
+        let initialWorkbench = WorkbenchViewModel(
+            userDefaults: defaults,
+            permissionsManager: initialPermissions
+        )
         if config.isExportSheetFixture {
             defaults.set(WorkbenchMode.workbench.rawValue, forKey: "faber.ui.activeWorkspace")
             initialWorkbench.selectLens(.icon)
@@ -225,13 +230,13 @@ struct FaberApp: App {
                 initialWorkbench.selectLens(initialLens)
             }
         }
+        _permissionsManager = State(initialValue: initialPermissions)
         _workbenchViewModel = State(initialValue: initialWorkbench)
         _activeWorkspaceRaw = AppStorage(
             wrappedValue: WorkbenchMode.workbench.rawValue,
             "faber.ui.activeWorkspace",
             store: defaults
         )
-        #endif
         _leftSidebarVisible = AppStorage(
             wrappedValue: FaberSidebarPreferences.defaultLeftSidebarVisible,
             FaberSidebarPreferences.leftSidebarVisibleKey,
@@ -254,7 +259,6 @@ struct FaberApp: App {
         )
     }
 
-    #if DirectStudio && !FABER_APP_STORE
     private var activeWorkspace: WorkbenchMode {
         WorkbenchMode.resolvePersistedDirectMode(rawValue: activeWorkspaceRaw).mode
     }
@@ -265,7 +269,6 @@ struct FaberApp: App {
             set: { activeWorkspaceRaw = $0.rawValue }
         )
     }
-    #endif
 
     private var toolbarDisplayModeBinding: Binding<FaberToolbarDisplayMode> {
         Binding(
@@ -306,96 +309,6 @@ struct FaberApp: App {
     }
 
     var body: some Scene {
-        #if !DirectStudio || FABER_APP_STORE
-        let studioDefaultSize = initialDefaultWindowSize(
-            leadingSlotWidth: StudioMetrics.sidebarWidth + StudioMetrics.sidebarDividerWidth,
-            trailingSlotWidth: StudioMetrics.inspectorWidth + StudioMetrics.sidebarDividerWidth,
-            minWindowHeight: StudioMetrics.windowMinHeight
-        )
-        WindowGroup(WorkbenchMode.applicationDisplayTitle) {
-            StudioWorkspaceView(
-                viewModel: viewModel,
-                leftSidebarVisible: $leftSidebarVisible,
-                isInspectorPresented: $isInspectorPresented,
-                toolbarDisplayMode: toolbarDisplayModeBinding,
-                userCustomizedWindowFrame: $userCustomizedWindowFrame,
-                resetStageRequestCount: resetStageRequestCount,
-                fixtureMode: fixtureLaunchConfig.isExportSheetFixture
-            )
-            .onAppear {
-                fixtureLaunchConfig.applyIfActive(to: viewModel)
-            }
-            .defaultAppStorage(appStorageDefaults)
-            .frame(
-                minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
-                minHeight: StudioMetrics.windowMinHeight
-            )
-        }
-        .windowToolbarStyle(.unified(showsTitle: false))
-        .windowBackgroundDragBehavior(.enabled)
-        .defaultSize(
-            width: studioDefaultSize.width,
-            height: studioDefaultSize.height
-        )
-        .commands {
-            CommandGroup(after: .newItem) {
-                Button("Import Foreground…") {
-                    viewModel.isImportingForeground = true
-                }
-                .keyboardShortcut("i", modifiers: .command)
-
-                Button("Sample Background Texture…") {
-                    viewModel.isSamplingBackground = true
-                }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
-
-                Divider()
-
-                Button("Export All Platforms…") {
-                    viewModel.isShowingExportSheet = true
-                }
-                .keyboardShortcut("e", modifiers: .command)
-            }
-
-            CommandGroup(after: .toolbar) {
-                Toggle("Show Sidebar", isOn: $leftSidebarVisible)
-                    .keyboardShortcut("s", modifiers: [.command, .control])
-
-                Toggle("Show Inspector", isOn: $isInspectorPresented)
-                    .keyboardShortcut("i", modifiers: [.command, .option])
-
-                Divider()
-
-                Picker("Toolbar Style", selection: toolbarDisplayModeBinding) {
-                    ForEach(FaberToolbarDisplayMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-
-                Divider()
-
-                ForEach(ContextMode.allCases) { mode in
-                    Button(mode.displayName) {
-                        viewModel.contextMode = mode
-                    }
-                    .keyboardShortcut(mode.shortcutDigit, modifiers: .command)
-                }
-
-                Divider()
-
-                Toggle("Show Apple Keyline Grid", isOn: $viewModel.showKeylineGrid)
-                    .keyboardShortcut("g", modifiers: .command)
-            }
-
-            CommandGroup(after: .windowSize) {
-                Button("Reset Stage to 16:9") {
-                    userCustomizedWindowFrame = false
-                    resetStageRequestCount += 1
-                }
-                .keyboardShortcut("0", modifiers: [.command, .option, .control])
-            }
-        }
-        #else
         let workbenchDefaultSize = initialDefaultWindowSize(
             leadingSlotWidth: WorkbenchMetrics.sidebarWidth + StudioMetrics.sidebarDividerWidth,
             trailingSlotWidth: WorkbenchMetrics.inspectorWidth + StudioMetrics.sidebarDividerWidth,
@@ -416,19 +329,24 @@ struct FaberApp: App {
             )
             .onAppear {
                 if fixtureLaunchConfig.isExportSheetFixture {
+                    #if DirectStudio && !FABER_APP_STORE
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: true)
+                    #endif
                     activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
                     workbenchViewModel.selectLens(.icon)
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
+                    #if DirectStudio && !FABER_APP_STORE
                     viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
                     workbenchViewModel.restorePendingUpdatePinsIfPresent()
+                    #endif
                     if workbenchViewModel.projectURL != nil {
                         viewModel.syncFromWorkbenchProject(
                             name: workbenchViewModel.projectDisplayName,
                             bundleIdentifier: workbenchViewModel.primaryBundleIdentifier
                         )
                     }
+                    #if DirectStudio && !FABER_APP_STORE
                     updateController.onBeforeTermination = { [viewModel, workbenchViewModel] in
                         try workbenchViewModel.savePendingUpdatePinsSnapshot()
                         do {
@@ -446,6 +364,13 @@ struct FaberApp: App {
                         NSApp?.activate(ignoringOtherApps: true)
                         openSettings()
                     }
+                    #endif
+                    if ProcessInfo.processInfo.environment["FABER_OPEN_SETTINGS"] == "1" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                            NSApp?.activate(ignoringOtherApps: true)
+                            openSettings()
+                        }
+                    }
                 }
             }
             .defaultAppStorage(appStorageDefaults)
@@ -461,6 +386,7 @@ struct FaberApp: App {
             height: workbenchDefaultSize.height
         )
         .commands {
+            #if DirectStudio && !FABER_APP_STORE
             CommandGroup(after: .appInfo) {
                 if !fixtureLaunchConfig.isExportSheetFixture, updateController.selfUpdateEnabled {
                     if let update = updateController.availableUpdate {
@@ -484,6 +410,7 @@ struct FaberApp: App {
                     .disabled(updateController.state.isBusy)
                 }
             }
+            #endif
 
             CommandGroup(after: .newItem) {
                 Button("Open Project…") {
@@ -491,6 +418,13 @@ struct FaberApp: App {
                     workbenchViewModel.isShowingProjectImporter = true
                 }
                 .keyboardShortcut("o", modifiers: .command)
+
+                Button("Run Static & Asset Audit") {
+                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    Task { _ = await workbenchViewModel.runInProcessStaticAndAssetAudit() }
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(workbenchViewModel.projectURL == nil || workbenchViewModel.isRunningStaticAudit)
 
                 Divider()
 
@@ -592,6 +526,7 @@ struct FaberApp: App {
             height: WorkbenchMetrics.compareOverflowHeight
         )
 
+        #if DirectStudio && !FABER_APP_STORE
         MenuBarExtra {
             if !fixtureLaunchConfig.isExportSheetFixture,
                updateController.selfUpdateEnabled,
@@ -638,11 +573,22 @@ struct FaberApp: App {
                 .renderingMode((updateController.badgeState.showsBadge || updateController.isDevProfile) ? .original : .template)
                 .accessibilityLabel(updateController.menuBarAccessibilityLabel)
         }
+        #endif
 
         Settings {
-            FaberUpdateSettingsView(controller: updateController)
+            #if DirectStudio && !FABER_APP_STORE
+            FaberSettingsView(
+                permissionsManager: permissionsManager,
+                workbenchViewModel: workbenchViewModel,
+                updateController: updateController
+            )
+            #else
+            FaberSettingsView(
+                permissionsManager: permissionsManager,
+                workbenchViewModel: workbenchViewModel
+            )
+            #endif
         }
-        #endif
     }
 }
 
@@ -988,7 +934,6 @@ private struct FaberSidebarResizeHandle: View {
     }
 }
 
-#if DirectStudio && !FABER_APP_STORE
 /// Single-window 3-column shell hosting Workbench (Focus/Compare/Review/App Icon) and Design Atlas inside ONE persistent `FaberSplitWorkspaceShell`.
 struct FaberMainWindowView: View {
     @Binding var activeWorkspace: WorkbenchMode
@@ -1183,10 +1128,6 @@ struct FaberMainWindowView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed { url.stopAccessingSecurityScopedResource() }
-                }
                 workbenchViewModel.loadProject(at: url)
                 Task { await workbenchViewModel.connectAndSyncWithDaemon() }
                 studioViewModel.syncFromWorkbenchProject(
@@ -1279,9 +1220,8 @@ struct FaberMainWindowView: View {
         workbenchViewModel.higAtlasNeedsAttention = atlasViewModel.atlasNeedsAttention
     }
 }
-#endif
 
-/// Native macOS 3-column Studio dashboard: Left Sidebar + Center Stage + Right Inspector (Mac App Store scene).
+/// Native macOS 3-column Studio dashboard: Left Sidebar + Center Stage + Right Inspector.
 struct StudioWorkspaceView: View {
     @Bindable var viewModel: StudioViewModel
     @Binding var leftSidebarVisible: Bool
@@ -1399,7 +1339,6 @@ private extension WorkbenchMode {
     }
 }
 
-#if DirectStudio && !FABER_APP_STORE
 private extension WorkbenchLens {
     var toolbarTooltip: String {
         switch self {
@@ -1410,7 +1349,6 @@ private extension WorkbenchLens {
         }
     }
 }
-#endif
 
 private extension ContextMode {
     var toolbarTooltip: String {

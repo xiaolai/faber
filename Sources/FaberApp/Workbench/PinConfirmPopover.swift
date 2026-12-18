@@ -1,4 +1,3 @@
-#if DirectStudio && !FABER_APP_STORE
 import FaberProtocol
 import SwiftUI
 
@@ -123,4 +122,3 @@ struct PinConfirmPopover: View {
         return "\(label) · \(Int(node.bounds.width))×\(Int(node.bounds.height))"
     }
 }
-#endif
