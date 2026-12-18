@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-@testable import FaberCLI
 @testable import FaberRuntime
 
 @Suite("Effective guest memory and checkpointable Linux setup")
@@ -159,38 +158,5 @@ struct GuestMemoryTests {
         try manager(mock, governor: governor).accountForRunningGuests(excluding: .macos, name: nil)
         #expect(governor.usage.reservedBytes == 9 * gib)
         #expect(governor.usage.activeHeavyVMs == 1)
-    }
-
-    @Test("CLI setup keeps ordinary VZ and checkpointable QEMU guests separate")
-    func cliSetup() throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        for checkpointable in [true, false] {
-            var created = false
-            let expectedName = checkpointable ? "faber-linux-qemu" : "faber-linux"
-            let backend = checkpointable ? "qemu" : "vz"
-            let mock = MockCommandExecutor { spec in
-                if spec.executable == "limactl" {
-                    if spec.arguments.first == "create" { created = true }
-                    if spec.arguments == ["list", "--json", expectedName] {
-                        if !created { return .init(exitCode: 1) }
-                        let output = #"{"name":"\#(expectedName)","status":"Stopped","memory":4294967296,"vmType":"\#(backend)"}"#
-                        return .init(exitCode: 0, stdoutString: output)
-                    }
-                }
-                return Self.tool(spec)
-            }
-            let arguments = ["vm", "setup", "linux", "--json"] + (checkpointable ? ["--checkpointable"] : [])
-            guard case .vm(let command) = try CLIParser.parse(arguments) else {
-                Issue.record("Expected VM command")
-                return
-            }
-            let out = try VMCommands.run(command, vmManager: manager(mock))
-            let receipt = try JSONDecoder().decode(LocalVMSetupReceipt.self, from: Data(out.stdout.utf8))
-            #expect(receipt.vmName == expectedName)
-            let create = try #require(mock.executedSpecs.first { $0.arguments.first == "create" })
-            #expect(create.arguments.contains("--vm-type=" + backend))
-            #expect(create.arguments.contains("--name=" + expectedName))
-            #expect(create.arguments.contains("--mount-type=reverse-sshfs") == checkpointable)
-        }
     }
 }

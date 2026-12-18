@@ -27,6 +27,103 @@ public struct DaemonPaths: Sendable, Equatable {
         self.customControlURL = cleanControl
         self.customMediaURL = cleanMedia
     }
+
+    public static func controlSocketPath(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if let raw = environment["FABER_CONTROL_SOCK"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return raw
+        }
+        if let dir = environment["FABER_DAEMON_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty {
+            return URL(fileURLWithPath: dir).appendingPathComponent("control.sock").path
+        }
+        if let home = environment["FABER_HOME"], home.hasPrefix("/") {
+            return URL(fileURLWithPath: home).appending(path: "daemon/control.sock").path
+        }
+        return standard.controlURL.path
+    }
+
+    public static func fromEnvironment(
+        _ environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> DaemonPaths {
+        let control = URL(fileURLWithPath: controlSocketPath(environment: environment))
+        let media = control.deletingLastPathComponent().appendingPathComponent("media.sock")
+        if control.standardizedFileURL == standard.controlURL.standardizedFileURL {
+            return .standard
+        }
+        return DaemonPaths(controlURL: control, mediaURL: media)
+    }
+}
+
+// MARK: - Shared Daemon RPC DTOs
+
+public struct DaemonHealthStatus: Codable, Equatable, Sendable {
+    public let pid: Int
+    public let version: String
+    public let uptimeMs: UInt64?
+    public let memoryCeilingBytes: UInt64?
+    public let activeHeavyVMs: Int?
+    public let sessionsCount: Int?
+
+    public init(
+        pid: Int,
+        version: String,
+        uptimeMs: UInt64? = nil,
+        memoryCeilingBytes: UInt64? = nil,
+        activeHeavyVMs: Int? = nil,
+        sessionsCount: Int? = nil
+    ) {
+        self.pid = pid
+        self.version = version
+        self.uptimeMs = uptimeMs
+        self.memoryCeilingBytes = memoryCeilingBytes
+        self.activeHeavyVMs = activeHeavyVMs
+        self.sessionsCount = sessionsCount
+    }
+}
+
+public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
+    public let session: String
+    public let targetId: String
+    public let platform: String
+    public let posture: FaberPosture?
+    public let status: String?
+    public let captureKind: CaptureKind?
+    public let epoch: UInt64
+    public let snapshot: String?
+    public let viewport: [Int]?
+
+    public init(
+        session: String,
+        targetId: String,
+        platform: String,
+        posture: FaberPosture? = nil,
+        status: String? = nil,
+        captureKind: CaptureKind? = nil,
+        epoch: UInt64,
+        snapshot: String? = nil,
+        viewport: [Int]? = nil
+    ) {
+        self.session = session
+        self.targetId = targetId
+        self.platform = platform
+        self.posture = posture
+        self.status = status
+        self.captureKind = captureKind
+        self.epoch = epoch
+        self.snapshot = snapshot
+        self.viewport = viewport
+    }
+}
+
+public struct DaemonCallResult: Sendable, Equatable {
+    public let data: Data
+    public let exitCode: Int32
+
+    public init(data: Data, exitCode: Int32) {
+        self.data = data
+        self.exitCode = exitCode
+    }
 }
 
 /// Blocking RPCs use independent connections. Call from a background task,
@@ -53,10 +150,31 @@ public struct FaberDaemonClient: Sendable {
         self.launch = launch
     }
 
-    private func connection() throws -> UnixSocket {
+    public static func forEnvironment(
+        _ environment: [String: String] = ProcessInfo.processInfo.environment,
+        timeout: TimeInterval = 30
+    ) -> FaberDaemonClient {
+        FaberDaemonClient(paths: DaemonPaths.fromEnvironment(environment), timeout: timeout)
+    }
+
+    public static func controlMode(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if let mode = environment["FABER_CONTROL_MODE"]?.trimmingCharacters(in: .whitespacesAndNewlines), !mode.isEmpty {
+            return mode.lowercased()
+        }
+        // One source of truth whenever faberd owns the session. Do not retry a
+        // failed RPC in local mode, even if the socket disappears mid-command.
+        var info = stat()
+        return lstat(DaemonPaths.controlSocketPath(environment: environment), &info) == 0
+            && info.st_mode & S_IFMT == S_IFSOCK
+            && info.st_uid == geteuid() ? "daemon" : "local"
+    }
+
+    private func connection(autoLaunch: Bool = true) throws -> UnixSocket {
         do {
             return try UnixSocket.connect(to: paths.controlURL, timeout: timeout)
-        } catch let error as POSIXError where error.code == .ENOENT || error.code == .ECONNREFUSED {
+        } catch let error as POSIXError where autoLaunch && (error.code == .ENOENT || error.code == .ECONNREFUSED) {
             // Only a failed connect is safe to retry. Never retry a write or a read.
             try launch()
             let deadline = ContinuousClock.now + .seconds(min(5, timeout))
@@ -74,6 +192,18 @@ public struct FaberDaemonClient: Sendable {
     public func ensureDaemonRunning() throws {
         guard case .object(let health) = try call("daemon.health"),
               case .integer(let pid) = health["pid"], pid > 0 else { throw POSIXError(.EPROTO) }
+    }
+
+    public func health() throws -> DaemonHealthStatus {
+        try call("daemon.health").decode(DaemonHealthStatus.self)
+    }
+
+    public func listSessions(targetId: String? = nil, platform: FaberPlatform? = nil) throws -> [DaemonSessionSummary] {
+        struct Envelope: Decodable { let sessions: [DaemonSessionSummary] }
+        var params: [String: JSONValue] = [:]
+        if let targetId { params["targetId"] = .string(targetId) }
+        if let platform { params["platform"] = .string(platform.rawValue) }
+        return try call("session.list", params: params.isEmpty ? nil : .object(params)).decode(Envelope.self).sessions
     }
 
     public func call(_ method: String, params: JSONValue? = nil) throws -> JSONValue {
@@ -99,6 +229,142 @@ public struct FaberDaemonClient: Sendable {
         }
     }
 
+    /// Low-level framed JSON-RPC exchange preserving raw response bytes for CLI/daemon forwarding.
+    /// Never retries after dispatch; unacknowledged `act` requests throw `AgentFailure(.outcomeUnknown)`.
+    public func rawExchange(
+        method: String,
+        params: [String: Any],
+        id: JSONValue = .integer(1),
+        autoLaunch: Bool = false
+    ) throws -> Data {
+        let actionId = method == "act" ? params["actionId"] as? String : nil
+        let body: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": id == .integer(1) ? 1 : UUID().uuidString,
+            "method": method,
+            "params": params,
+        ]
+        let payload = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        guard !payload.isEmpty, payload.count <= JSONRPCCodec.maxPayloadSize else {
+            throw WireCodecError.payloadTooLarge
+        }
+        var frame = withUnsafeBytes(of: UInt32(payload.count).bigEndian) { Data($0) }
+        frame.append(payload)
+        let socket = try connection(autoLaunch: autoLaunch)
+        do {
+            try socket.write(frame)
+            let responseFrame = try socket.readControlFrame()
+            let responseBody = Data(responseFrame.dropFirst(JSONRPCCodec.headerSize))
+            if let actionId {
+                switch try JSONDecoder().decode(JSONRPCMessage.self, from: responseBody) {
+                case .error(.integer(1), _): break
+                case .result(.integer(1), .object(let receipt)) where receipt["actionId"] == .string(actionId): break
+                default: throw POSIXError(.EPROTO)
+                }
+            }
+            return responseBody
+        } catch let failure as AgentFailure {
+            throw failure
+        } catch {
+            guard let actionId else { throw error }
+            throw AgentFailure(code: .outcomeUnknown, message: "No valid reply after dispatch.", actionId: actionId)
+        }
+    }
+
+    /// Executes a daemon JSON-RPC method and maps the reply into a CLI-ready JSON envelope and exit code.
+    public func callResult(
+        method: String,
+        params: [String: Any],
+        autoLaunch: Bool = false
+    ) throws -> DaemonCallResult {
+        let raw = try rawExchange(method: method, params: params, autoLaunch: autoLaunch)
+        guard let object = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+            return DaemonCallResult(data: raw, exitCode: 1)
+        }
+        if let err = object["error"] as? [String: Any] {
+            if var failure = err["data"] as? [String: Any] {
+                // Preserve AgentFailure contracts (STALE_REF, OUTCOME_UNKNOWN) intact.
+                if failure["dispatch"] != nil || failure["retry"] != nil {
+                    let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
+                    return DaemonCallResult(data: encoded, exitCode: 1)
+                }
+                if let code = failure["exitCode"] as? Int32 {
+                    let msg = (failure["error"] as? String) ?? (err["message"] as? String) ?? "Daemon request failed."
+                    failure["ok"] = false
+                    failure["error"] = [
+                        "code": code == 3 ? "INFRA_UNAVAILABLE" : (code == 2 ? "USAGE_ERROR" : "DAEMON_ERROR"),
+                        "message": msg,
+                        "hint": code == 3
+                            ? "Check daemon and runtime readiness with 'faber status --json' or 'faber doctor --json'."
+                            : "Inspect the error details and adjust request parameters.",
+                        "retryable": code == 3,
+                    ]
+                    return DaemonCallResult(
+                        data: try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]),
+                        exitCode: code
+                    )
+                }
+                let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
+                return DaemonCallResult(data: encoded, exitCode: 1)
+            }
+            let rpcCode = err["code"] as? Int ?? -32000
+            let message = (err["message"] as? String) ?? "Daemon RPC error."
+            let exitCode: Int32
+            let errorCode: String
+            let hint: String
+            let retryable: Bool
+            switch rpcCode {
+            case -32602:
+                exitCode = 2
+                errorCode = "INVALID_PARAMS"
+                hint = "Check required arguments and valid enum values for this command."
+                retryable = false
+            case -32601:
+                exitCode = 2
+                errorCode = "METHOD_NOT_FOUND"
+                hint = "Verify faberd version matches faber CLI ('faber status --json')."
+                retryable = false
+            case -32001:
+                exitCode = 3
+                errorCode = "INFRA_UNAVAILABLE"
+                hint = "Check daemon and runtime readiness with 'faber status --json' or 'faber doctor --json'."
+                retryable = true
+            default:
+                exitCode = 1
+                errorCode = "DAEMON_ERROR"
+                hint = "Inspect the error message and retry after correcting the target state."
+                retryable = false
+            }
+            let envelope: [String: Any] = [
+                "ok": false,
+                "exitCode": Int(exitCode),
+                "error": [
+                    "code": errorCode,
+                    "message": message,
+                    "hint": hint,
+                    "retryable": retryable,
+                ],
+            ]
+            let encoded = try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
+            return DaemonCallResult(data: encoded, exitCode: exitCode)
+        }
+        guard let result = object["result"] else {
+            return DaemonCallResult(data: raw, exitCode: 1)
+        }
+        let encoded = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+        var exitCode: Int32 = 0
+        if let dict = result as? [String: Any] {
+            if let explicit = dict["exitCode"] as? Int {
+                exitCode = (0...5).contains(explicit) ? Int32(explicit) : 1
+            } else if let ok = dict["ok"] as? Bool, !ok {
+                exitCode = 1
+            } else if let effect = dict["effect"] as? String, effect == "failed" {
+                exitCode = 1
+            }
+        }
+        return DaemonCallResult(data: encoded, exitCode: exitCode)
+    }
+
     public func subscribe(session: String, codecPref: String? = nil, maxFps: Int? = nil) throws -> MediaStream {
         var params: [String: JSONValue] = ["session": .string(session), "binding": .string("token")]
         params["codecPref"] = codecPref.map(JSONValue.string)
@@ -110,6 +376,40 @@ public struct FaberDaemonClient: Sendable {
         // A settled surface can legitimately be idle until its next interaction.
         try socket.setTimeout(0)
         return MediaStream(socket: socket, session: session, generation: ticket.generation)
+    }
+}
+
+/// Swift-concurrency actor wrapper over `FaberDaemonClient` for structured async callers.
+public actor FaberDaemonAsyncClient {
+    private let client: FaberDaemonClient
+
+    public init(paths: DaemonPaths = .standard, timeout: TimeInterval = 30) {
+        self.client = FaberDaemonClient(paths: paths, timeout: timeout)
+    }
+
+    public init(client: FaberDaemonClient) {
+        self.client = client
+    }
+
+    public func health() async throws -> DaemonHealthStatus {
+        let client = self.client
+        return try await Task.detached(priority: .userInitiated) {
+            try client.health()
+        }.value
+    }
+
+    public func listSessions(targetId: String? = nil, platform: FaberPlatform? = nil) async throws -> [DaemonSessionSummary] {
+        let client = self.client
+        return try await Task.detached(priority: .userInitiated) {
+            try client.listSessions(targetId: targetId, platform: platform)
+        }.value
+    }
+
+    public func call(_ method: String, params: JSONValue? = nil) async throws -> JSONValue {
+        let client = self.client
+        return try await Task.detached(priority: .userInitiated) {
+            try client.call(method, params: params)
+        }.value
     }
 }
 

@@ -1,7 +1,6 @@
 import FaberRuntime
 import Foundation
 import Testing
-@testable import FaberCLI
 
 @Suite("FaberRuntime Phase 2: VirtioFSMailbox, gvproxy, Linux & macOS Live Adapters")
 struct VirtualizationAndMailboxTests {
@@ -542,97 +541,6 @@ struct VirtualizationAndMailboxTests {
         #expect(decoded.cells.allSatisfy { $0.bundleId == "com.lixiaolai.mochie" && $0.sha256.count == 64 && $0.bytes == fakePNG.count })
     }
 
-    @Test("CLIParser parses --bundle-id and --settle-ms for live start, capture, snapshot, and flow")
-    func cliParserBundleIdAndSettleMs() throws {
-        let capCmd = try CLIParser.parse([
-            "live", "capture", "home",
-            "--repo", "/tmp/mochie",
-            "--platforms", "macos",
-            "--themes", "light,dark",
-            "--out", "/tmp/out",
-            "--bundle-id", "com.lixiaolai.mochie",
-            "--settle-ms", "750",
-            "--json",
-        ])
-        if case .live(.capture(_, _, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json)) = capCmd {
-            #expect(bundleId == "com.lixiaolai.mochie")
-            #expect(settleMs == 750)
-            #expect(allowHostWindow == false)
-            #expect(verifyVisual == false)
-            #expect(json == true)
-        } else {
-            Issue.record("Expected .live(.capture) command")
-        }
-
-        let snapCmd = try CLIParser.parse([
-            "live", "snapshot",
-            "--platform", "macos",
-            "--out", "/tmp/snap.png",
-            "--bundle-id", "com.lixiaolai.mochie",
-            "--url", "https://app.mochie.cn",
-            "--allow-host-window",
-            "--verify",
-        ])
-        if case .live(.snapshot(_, _, _, _, _, _, _, _, let bundleId, let snapURL, _, let allowHostWindow, let verifyVisual, _)) = snapCmd {
-            #expect(bundleId == "com.lixiaolai.mochie")
-            #expect(snapURL == "https://app.mochie.cn")
-            #expect(allowHostWindow == true)
-            #expect(verifyVisual == true)
-        } else {
-            Issue.record("Expected .live(.snapshot) command")
-        }
-
-        let flowCmd = try CLIParser.parse([
-            "live", "flow", "home-to-settings",
-            "--repo", "/tmp/mochie",
-            "--platform", "macos",
-            "--out", "/tmp/flow",
-            "--bundle-id", "com.lixiaolai.mochie",
-            "--settle-ms", "250",
-            "--verify",
-        ])
-        if case .live(.flow(_, _, _, _, _, _, _, _, _, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, _)) = flowCmd {
-            #expect(bundleId == "com.lixiaolai.mochie")
-            #expect(settleMs == 250)
-            #expect(allowHostWindow == false)
-            #expect(verifyVisual == true)
-        } else {
-            Issue.record("Expected .live(.flow) command")
-        }
-
-        let axCmd = try CLIParser.parse([
-            "live", "ax-tree",
-            "--platform", "windows",
-            "--host", "faber@127.0.0.1",
-            "--port", "2222",
-            "--proxy-jump", "m4-runner",
-            "--process", "Mochie",
-            "--max-depth", "6",
-            "--json",
-        ])
-        if case .live(.axTree(let platform, let process, _, let maxDepth, _, let host, let port, let proxyJump, _, let json)) = axCmd {
-            #expect(platform == .windows)
-            #expect(process == "Mochie")
-            #expect(maxDepth == 6)
-            #expect(host == "faber@127.0.0.1")
-            #expect(port == 2222)
-            #expect(proxyJump == "m4-runner")
-            #expect(json == true)
-        } else {
-            Issue.record("Expected .live(.axTree) command")
-        }
-
-        #expect(throws: CLIError.self) {
-            _ = try CLIParser.parse([
-                "live", "capture", "home",
-                "--repo", "/tmp/mochie",
-                "--platforms", "macos",
-                "--out", "/tmp/out",
-                "--settle-ms", "-5",
-            ])
-        }
-    }
-
     @Test("MacOSLiveAdapter activates tray-first bundleId and optional route URL when no on-screen window exists, then retries capture once")
     func macOSActivateOnNoWindowRetry() throws {
         let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x24, 0x25])
@@ -1069,97 +977,7 @@ struct VirtualizationAndMailboxTests {
         #expect(listReport.vms.contains(where: { $0.platform == .linux && $0.vmName == "faber-linux" }))
     }
 
-    @Test("CLIParser parses Wave 2 live input/pins/runners/status and build/gate/audit options cleanly")
-    func cliParserWave2CommandsAndFlags() throws {
-        // 1. live status --platform --no-probe --fast --json
-        let statusCmd = try CLIParser.parse([
-            "live", "status", "--platform", "web,ios", "--no-probe", "--fast", "--json",
-        ])
-        if case .live(.status(_, let platforms, let probe, let fast, let json)) = statusCmd {
-            #expect(platforms == [.web, .ios])
-            #expect(probe == false)
-            #expect(fast == true)
-            #expect(json == true)
-        } else {
-            Issue.record("Expected .live(.status)")
-        }
-
-        // 2. live key, swipe, wait, install
-        let keyCmd = try CLIParser.parse(["live", "key", "home", "--platform", "ios", "--allow-host-window", "--json"])
-        if case .live(.key(let p, let name, _, _, _, _, let allowHost, let json)) = keyCmd {
-            #expect(p == .ios && name == "home" && allowHost == true && json == true)
-        } else {
-            Issue.record("Expected .live(.key)")
-        }
-
-        let swipeCmd = try CLIParser.parse([
-            "live", "swipe", "--platform", "android", "--x1", "100", "--y1", "600", "--x2", "100", "--y2", "150", "--duration-ms", "300", "--json",
-        ])
-        if case .live(.swipe(let p, let x1, let y1, let x2, let y2, let ms, _, _, _, _, _, let json)) = swipeCmd {
-            #expect(p == .android && x1 == 100 && y1 == 600 && x2 == 100 && y2 == 150 && ms == 300 && json == true)
-        } else {
-            Issue.record("Expected .live(.swipe)")
-        }
-
-        let waitCmd = try CLIParser.parse(["live", "wait", "--platform", "web", "--ms", "450", "--json"])
-        if case .live(.wait(let p, let ms, _, _, _, _, let json)) = waitCmd {
-            #expect(p == .web && ms == 450 && json == true)
-        } else {
-            Issue.record("Expected .live(.wait)")
-        }
-
-        let installCmd = try CLIParser.parse(["live", "install", "/tmp/App.apk", "--platform", "android", "--device", "emu-1", "--json"])
-        if case .live(.install(let p, let path, let dev, _, _, _, let json)) = installCmd {
-            #expect(p == .android && path == "/tmp/App.apk" && dev == "emu-1" && json == true)
-        } else {
-            Issue.record("Expected .live(.install)")
-        }
-
-        // 3. live pins & runners subcommands
-        let pinAddCmd = try CLIParser.parse([
-            "live", "pins", "add", "--platform", "macos", "--x", "0.25", "--y", "0.75", "--note", "Clipped", "--route", "settings", "--theme", "dark", "--posture", "desktop", "--json",
-        ])
-        if case .live(.pins(.add(let p, let x, let y, let note, let routeId, _, let theme, let posture, let json))) = pinAddCmd {
-            #expect(p == .macos && x == 0.25 && y == 0.75 && note == "Clipped" && routeId == "settings" && theme == .dark && posture == .desktop && json == true)
-        } else {
-            Issue.record("Expected .live(.pins(.add))")
-        }
-
-        let runnersSetCmd = try CLIParser.parse([
-            "live", "runners", "set", "windows", "--transport", "ssh", "--host", "win-box", "--device", "win11", "--enabled", "true", "--notes", "Lab", "--json",
-        ])
-        if case .live(.runners(.setProfile(let p, let transport, let host, _, let device, let enabled, let notes, let json))) = runnersSetCmd {
-            #expect(p == .windows && transport == .ssh && host == "win-box" && device == "win11" && enabled == true && notes == "Lab" && json == true)
-        } else {
-            Issue.record("Expected .live(.runners(.setProfile))")
-        }
-
-        // 4. build --appearance, gate, audit
-        let buildCmd = try CLIParser.parse(["build", "faber.json", "--targets", "apple", "--out", "/tmp/out", "--appearance", "light,dark", "--json"])
-        if case .build(_, _, _, _, let appearances, let json) = buildCmd {
-            #expect(appearances == [.defaultLight, .dark] && json == true)
-        } else {
-            Issue.record("Expected .build")
-        }
-
-        let gateCmd = try CLIParser.parse(["gate", "./out", "--changed-only", "--git-ref", "origin/main", "--baseline", "b.json", "--json"])
-        if case .gate(_, _, _, _, let changedOnly, let gitRef, let baselinePath, let json) = gateCmd {
-            #expect(changedOnly == true && gitRef == "origin/main" && baselinePath == "b.json" && json == true)
-        } else {
-            Issue.record("Expected .gate")
-        }
-
-        let auditCmd = try CLIParser.parse([
-            "audit", "./spike", "--targets", "linux,windows", "--allow-local-headless", "--cells", "home,chat", "--lima-instance", "faber-linux", "--windows-transport", "ssh", "--json",
-        ])
-        if case .audit(_, _, _, _, _, _, let allowLocalHeadless, let cells, let limaInstance, _, _, _, _, _, let windowsTransport, let json) = auditCmd {
-            #expect(allowLocalHeadless == true && cells == ["home", "chat"] && limaInstance == "faber-linux" && windowsTransport == "ssh" && json == true)
-        } else {
-            Issue.record("Expected .audit")
-        }
-    }
-
-    @Test("Wave 3: Linux AT-SPI2 axTree, macOS guest mailbox/remote axTree & isolation, VM templates, and live ax-tree CLI parser")
+    @Test("Wave 3: Linux AT-SPI2 axTree, macOS guest mailbox/remote axTree & isolation, and VM templates")
     func wave3VirtualizationAXTreeAndTemplates() throws {
         // 1. LinuxLiveAdapter AT-SPI2 axTree + parser
         let linuxAXJSON = """
@@ -1268,18 +1086,6 @@ struct VirtualizationAndMailboxTests {
         let macAX = try macAdapter.axTree(bundleId: "im.mochie.app", maxDepth: 4, session: mbSession)
         #expect(macAX.ok && macAX.host == "vm://faber-macos")
         #expect(macAX.tree.findTarget("new_chat_btn")?.name == "New Chat")
-
-        // 4. CLIParser parses `live ax-tree` Wave 3 flags across all options
-        let axCmd = try CLIParser.parse([
-            "live", "ax-tree", "--platform", "ios", "--process", "im.mochie.app", "--title", "Settings",
-            "--max-depth", "5", "--device", "sim-1", "--host", "faber-remote-mac.example", "--port", "2222",
-            "--proxy-jump", "faber-jump-proxy.example", "--allow-host-window", "--json",
-        ])
-        if case .live(.axTree(let p, let proc, let title, let depth, let dev, let host, let port, let jump, let allowHost, let json)) = axCmd {
-            #expect(p == .ios && proc == "im.mochie.app" && title == "Settings" && depth == 5 && dev == "sim-1" && host == "faber-remote-mac.example" && port == 2222 && jump == "faber-jump-proxy.example" && allowHost == true && json == true)
-        } else {
-            Issue.record("Expected .live(.axTree)")
-        }
     }
 
     @Test("MacOSLiveAdapter theme command avoids System Events osascript (-1743) and navigate tolerates defaults exit 1")

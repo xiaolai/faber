@@ -143,6 +143,10 @@ enum CLIRunner {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: 1, json: wantsJSON)
         }
 
+        return execute(command, wantsJSON: wantsJSON)
+    }
+
+    static func execute(_ command: CLICommand, wantsJSON: Bool = true) -> CLIOutput {
         do {
             switch command {
             case .help(let subcommand):

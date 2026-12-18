@@ -1,0 +1,110 @@
+import Foundation
+
+enum OrthogonalHelp {
+    static func text(for subcommand: String?) -> String? {
+        switch subcommand?.lowercased() {
+        case "doctor":
+            return """
+            Usage: faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
+
+            Verify runtime fingerprints and disposable canaries. --deep bypasses cached proof.
+            --fix also creates local artifact storage. Missing evidence exits 3, incompatibility exits 5.
+            """
+        case "target":
+            return """
+            Usage:
+              faber target list [--json]
+              faber target up --id <target> --url <url> [--width <px>] [--height <px>] [--platform web] [--json]
+              faber target up --id <target> --platform macos|linux|windows [--device <vm>] [--json]
+              faber target up --id <target> --platform ios|android|harmony [--device <id>] [--bundle-id <app>] [--posture phone|tablet|folded|half-open|unfolded] [--manifest <faber.yaml>] [--json]
+              faber target down --id <target> [--json]
+              faber target set --id <target> [--theme light|dark] [--route <id>] [--posture <state>] [--json]
+              faber target snapshot --id <target> [--json]
+              faber target restore|suspend|resume --id <target> [--json]
+              faber target provision <web|linux|macos|windows|ios|android|harmony> [--name <id>] [--channel stable] [--from-lan <host>] [--dry-run] [--json]
+              faber target import <windows|ios|android|harmony> <path> [--name <id>] [--sha256 <digest>] [--dry-run] [--json]
+
+              faber target set --id <target> --background|--foreground [--priority <integer>] [--json]
+
+            Web targets share one browser and isolated contexts.
+            Native targets use faberd. For Android, use avd:<name> or emulator-<port>.
+            Android and HarmonyOS foldables support folded, half-open, and unfolded.
+            VM checkpoints require a daemon session. Only idle background guests can be evicted.
+            Lower priority numbers are evicted first under critical memory pressure.
+            Mobile provisioning uses the pinned Simulator, ARM64 AVD or HarmonyOS NEXT emulator.
+            Import accepts iOS runtime DMGs, Android image ZIPs/directories and signed DevEco packages.
+            Omit the path for HarmonyOS to resume a local scan. Supply a published SHA-256 for image ZIPs.
+            A mobile runtime is registered only after a successful disposable canary.
+            Windows acquisition uses the local golden cache, Downloads, runners.json, then the official Microsoft catalog.
+            """
+        case "status":
+            return """
+            Usage: faber status [--json]
+
+            Reports unified control-plane mode (daemon or local), daemon health when running,
+            and active sessions/targets using one stable JSON schema.
+            """
+        case "app":
+            return """
+            Usage:
+              faber app launch --target <id> (--url <url> | --manifest <faber.yaml>) [--json]
+              faber app route --target <id> --route <path> [--url <url>] [--json]
+              faber app kill --target <id> [--json]
+
+            Launch, route, and kill drive the target runtime. Use 'faber build' for icon artifacts.
+            """
+        case "inspect":
+            return """
+            Usage: faber inspect --target <id> [--interactive] [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--json]
+
+            Binds @e refs, a clean frame, an optional Set-of-Mark frame, and a redacted log cursor.
+            """
+        case "act":
+            return """
+            Usage: faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--element <name>] [--norm x,y] [--xy x,y] [--end x,y] [--delta x,y] [--text <s>] [--key <name>] [--duration-ms <n>] [--snapshot <pN>] [--epoch <n>] [--action-id <id>] [--expect-route <r>] [--then-inspect] [--timeout-ms <n>] [--json]
+
+            --ref uses the current unexpired snapshot or the explicit --snapshot. Run inspect before using a ref.
+            A stale ref exits 1 with STALE_REF and retry inspect. A lost reply exits 1 with OUTCOME_UNKNOWN and retry never.
+            """
+        case "matrix":
+            return """
+            Usage: faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
+
+            Opens one isolated web context per declared matrix cell and returns the observed snapshot.
+            """
+        case "hig":
+            return """
+            Usage:
+              faber hig list [--platform <os>] [--limit <1-500>] [--offset <n>] [--compact|--full] [--json]
+              faber hig rule <id> [--platform <os>] [--json]
+              faber hig crosswalk <pattern> [--json]
+              faber hig search <query> [--platform <os>] [--limit <1-500>] [--offset <n>] [--compact|--full] [--json]
+              faber hig brief --platform <os> --surface <id>[,<id>] [--guidelines <dir>] [--stacks <dir>] [--json]
+              faber hig learn --id <scar> --inbox <dir> [--platform <os>] [--tier assets|static] [--note <text>] [--rule-id <id>] [--bad <path>] [--good <path>] [--clean <path>] [--json]
+              faber hig promote --id <scar> --inbox <dir> [--apply --rules <file>] [--json]
+
+            List and search default to compact mode (--limit 50) to stay agent context-safe. Pass --full for complete rule records.
+            """
+        case "pins":
+            return """
+            Usage:
+              faber pins list [--json]
+              faber pins add --project <id> --session <id> --target <id> --screen <id> --nx <0..1> --ny <0..1> [--note <text>] [--json]
+              faber pins verify --id <pin> --state still-failing|cleared|needs-a-look [--json]
+              faber pins resolve --id <pin> [--sha <git>] [--json]
+              faber pins export [--format agent-brief|json|markdown] [--json]
+            """
+        case "daemon":
+            return """
+            Usage:
+              faber daemon status [--json]
+
+            In daemon mode status reports resources, memory pressure, sessions and eviction errors.
+            In local mode it checks for the control socket. Manage faberd lifecycle via launchctl (com.lixiaolai.faber.daemon).
+            Set FABER_CONTROL_MODE=daemon to forward operate verbs over control.sock.
+            """
+        default:
+            return nil
+        }
+    }
+}

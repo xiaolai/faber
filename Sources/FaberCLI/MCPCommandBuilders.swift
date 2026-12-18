@@ -1,0 +1,420 @@
+import FaberCore
+import FaberProtocol
+import FaberRuntime
+import FaberSpecRegistry
+import Foundation
+
+// MARK: - Typed MCP-to-CLICommand Builders
+
+extension MCPServer {
+    static func buildTargetCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
+            throw MCPDispatchError("Missing target op.", hint: "Provide 'op' (list, up, down, set, snapshot, restore, suspend, resume, provision, import).")
+        }
+        let id = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]) ?? "web"
+        switch op {
+        case "list":
+            return .target(.list(json: true))
+        case "provision":
+            guard let platform = MCPTransport.nonEmptyString(arguments["platform"]) else {
+                throw MCPDispatchError("A platform is required for target provision.", hint: "Provide 'platform' (e.g. web, macos, linux, windows, ios, android, harmony).")
+            }
+            return .target(.provision(
+                platform: platform,
+                name: MCPTransport.nonEmptyString(arguments["name"]),
+                channel: MCPTransport.nonEmptyString(arguments["channel"]) ?? "stable",
+                fromLan: nil,
+                dryRun: (arguments["dryRun"] as? Bool) == true,
+                json: true
+            ))
+        case "import":
+            guard let platform = MCPTransport.nonEmptyString(arguments["platform"]) else {
+                throw MCPDispatchError("A platform is required for target import.", hint: "Provide 'platform' (e.g. web, macos, linux, windows, ios, android, harmony).")
+            }
+            return .target(.importImage(
+                platform: platform,
+                path: MCPTransport.nonEmptyString(arguments["path"]) ?? "",
+                name: MCPTransport.nonEmptyString(arguments["name"]),
+                sha256: MCPTransport.nonEmptyString(arguments["sha256"]),
+                dryRun: (arguments["dryRun"] as? Bool) == true,
+                json: true
+            ))
+        case "up":
+            return .target(.up(
+                id: id,
+                url: MCPTransport.nonEmptyString(arguments["url"]) ?? "about:blank",
+                width: MCPTransport.intArg(arguments["width"]) ?? 1440,
+                height: MCPTransport.intArg(arguments["height"]) ?? 900,
+                platform: MCPTransport.nonEmptyString(arguments["platform"]) ?? "web",
+                manifest: MCPTransport.nonEmptyString(arguments["manifest"]),
+                device: MCPTransport.nonEmptyString(arguments["device"]),
+                posture: MCPTransport.nonEmptyString(arguments["posture"]),
+                bundleId: MCPTransport.nonEmptyString(arguments["bundleId"]),
+                json: true
+            ))
+        case "down":
+            return .target(.down(id: id, json: true))
+        case "set":
+            if let background = arguments["background"] as? Bool {
+                return .target(.activity(id: id, background: background, priority: MCPTransport.intArg(arguments["priority"]) ?? 0, json: true))
+            }
+            if let priority = MCPTransport.intArg(arguments["priority"]) {
+                return .target(.activity(id: id, background: false, priority: priority, json: true))
+            }
+            return .target(.set(
+                id: id,
+                theme: MCPTransport.nonEmptyString(arguments["theme"]),
+                route: MCPTransport.nonEmptyString(arguments["route"] ?? arguments["routeId"]),
+                posture: MCPTransport.nonEmptyString(arguments["posture"]),
+                json: true
+            ))
+        case "snapshot":
+            return .target(.snapshot(id: id, json: true))
+        case "restore", "suspend", "resume":
+            return .target(.lifecycle(op: op, id: id, json: true))
+        default:
+            throw MCPDispatchError("Unknown target op '\(op)'.")
+        }
+    }
+
+    static func buildBaselineCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
+            throw MCPDispatchError("Missing baseline op.", hint: "Provide 'op': save, check, or list.")
+        }
+        let ignores = try MCPTransport.parseIgnoreRegions(arguments["ignore"])
+        switch op {
+        case "save":
+            guard let image = MCPTransport.nonEmptyString(arguments["image"]),
+                  let platform = MCPTransport.nonEmptyString(arguments["platform"]),
+                  let name = MCPTransport.nonEmptyString(arguments["name"])
+            else {
+                throw MCPDispatchError("Baseline save needs image, platform, and name.", hint: "Provide 'image', 'platform', and 'name'.")
+            }
+            return .baseline(.save(
+                imagePath: image,
+                platform: platform,
+                name: name,
+                theme: MCPTransport.nonEmptyString(arguments["theme"]) ?? "light",
+                posture: MCPTransport.nonEmptyString(arguments["posture"]) ?? "default",
+                dirPath: MCPTransport.nonEmptyString(arguments["dir"]),
+                scale: 1.0,
+                ignoreRegions: ignores,
+                json: true
+            ))
+        case "check":
+            guard let image = MCPTransport.nonEmptyString(arguments["image"]),
+                  let platform = MCPTransport.nonEmptyString(arguments["platform"]),
+                  let name = MCPTransport.nonEmptyString(arguments["name"])
+            else {
+                throw MCPDispatchError("Baseline check needs image, platform, and name.", hint: "Provide 'image', 'platform', and 'name'.")
+            }
+            return .baseline(.check(
+                imagePath: image,
+                platform: platform,
+                name: name,
+                theme: MCPTransport.nonEmptyString(arguments["theme"]) ?? "light",
+                posture: MCPTransport.nonEmptyString(arguments["posture"]) ?? "default",
+                dirPath: MCPTransport.nonEmptyString(arguments["dir"]),
+                threshold: MCPTransport.numberArg(arguments["threshold"]) ?? VisualDiffEngine.defaultThreshold,
+                minSSIM: MCPTransport.numberArg(arguments["minSsim"]) ?? VisualDiffEngine.defaultSSIMThreshold,
+                heatmapPath: MCPTransport.nonEmptyString(arguments["heatmap"]),
+                contactSheetPath: MCPTransport.nonEmptyString(arguments["out"]),
+                ignoreRegions: ignores,
+                json: true
+            ))
+        case "list":
+            return .baseline(.list(
+                platform: MCPTransport.nonEmptyString(arguments["platform"]),
+                dirPath: MCPTransport.nonEmptyString(arguments["dir"]),
+                json: true
+            ))
+        default:
+            throw MCPDispatchError("Unknown baseline op '\(op)'.", hint: "Valid ops: save, check, list.")
+        }
+    }
+
+    static func buildAuditCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        let isAssets = (arguments["assets"] as? Bool) == true
+        let isRubric = (arguments["rubric"] as? Bool) == true
+        let path = MCPTransport.nonEmptyString(arguments["path"] ?? arguments["targetPath"])
+        let target = MCPTransport.nonEmptyString(arguments["target"])
+        let manifest = MCPTransport.nonEmptyString(arguments["manifest"])
+        let bundle = MCPTransport.nonEmptyString(arguments["bundle"])
+        let geometry = MCPTransport.nonEmptyString(arguments["geometryJson"] ?? arguments["inspectJson"])
+        let image = MCPTransport.nonEmptyString(arguments["image"])
+
+        guard isAssets || isRubric || path != nil || target != nil || manifest != nil || bundle != nil || geometry != nil || image != nil else {
+            throw MCPDispatchError(
+                "faber_audit requires an explicit scope to prevent unbounded workspace scans.",
+                code: "USAGE_ERROR",
+                hint: "Provide at least one of: path, target, manifest, bundle, inspectJson, or set assets: true / rubric: true.",
+                retryable: false,
+                exitCode: 2
+            )
+        }
+        if isAssets {
+            guard let assetPath = path ?? target else {
+                throw MCPDispatchError("faber_audit(assets: true) requires 'path'.", hint: "Provide 'path' pointing to the icon/asset directory to audit.")
+            }
+            return .assetAudit(AssetAuditCommand(path: assetPath, platform: MCPTransport.nonEmptyString(arguments["platform"]), json: true))
+        }
+        return .higAudit(HIGAuditCommand(
+            targetPath: path,
+            targetId: target,
+            manifestPath: manifest,
+            geometryJSON: geometry,
+            bundlePath: bundle,
+            imagePath: image,
+            includeInferred: (arguments["includeInferred"] as? Bool) == true,
+            platform: MCPTransport.nonEmptyString(arguments["platform"]) ?? "web",
+            staticAudit: (arguments["static"] as? Bool) == true,
+            liveAudit: (arguments["live"] as? Bool) == true,
+            rubric: isRubric,
+            strict: (arguments["strict"] as? Bool) == true,
+            changedOnly: (arguments["changedOnly"] as? Bool) == true,
+            baseline: MCPTransport.nonEmptyString(arguments["baseline"]),
+            json: true
+        ))
+    }
+
+    static func buildHIGCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
+            throw MCPDispatchError("Missing hig op.", hint: "Provide 'op': list, rule, crosswalk, search, brief, learn, or promote.")
+        }
+        switch op {
+        case "brief":
+            guard let platform = MCPTransport.nonEmptyString(arguments["platform"]),
+                  let surfaces = MCPTransport.nonEmptyString(arguments["surface"])
+            else {
+                throw MCPDispatchError("faber_hig(op='brief') requires 'platform' and 'surface'.")
+            }
+            return .higImmunity(.brief(HIGBriefCommand(
+                platform: platform,
+                surfaces: surfaces,
+                guidelines: MCPTransport.nonEmptyString(arguments["guidelines"]),
+                stacks: MCPTransport.nonEmptyString(arguments["stacks"]),
+                json: true
+            )))
+        case "learn", "promote":
+            let cmd = HIGFlywheelCommand(
+                id: MCPTransport.nonEmptyString(arguments["id"]) ?? "",
+                inbox: MCPTransport.nonEmptyString(arguments["inbox"]) ?? "",
+                platform: MCPTransport.nonEmptyString(arguments["platform"]) ?? "",
+                note: MCPTransport.nonEmptyString(arguments["note"]) ?? "",
+                tier: MCPTransport.nonEmptyString(arguments["tier"]) ?? "assets",
+                ruleID: MCPTransport.nonEmptyString(arguments["ruleId"]) ?? "",
+                bad: MCPTransport.nonEmptyString(arguments["bad"]),
+                good: MCPTransport.nonEmptyString(arguments["good"]),
+                clean: MCPTransport.nonEmptyString(arguments["clean"]),
+                title: MCPTransport.nonEmptyString(arguments["title"]) ?? "",
+                citation: MCPTransport.nonEmptyString(arguments["citation"]) ?? "",
+                citationSHA256: MCPTransport.nonEmptyString(arguments["citationSha256"]) ?? "",
+                observedSHA256: MCPTransport.nonEmptyString(arguments["observedSha256"]) ?? "",
+                threshold: MCPTransport.nonEmptyString(arguments["threshold"]) ?? "",
+                since: MCPTransport.nonEmptyString(arguments["since"]) ?? "",
+                nativeFix: MCPTransport.nonEmptyString(arguments["nativeFix"]) ?? "",
+                golden: MCPTransport.nonEmptyString(arguments["golden"]) ?? "",
+                detect: MCPTransport.nonEmptyString(arguments["detect"]) ?? "",
+                confidence: MCPTransport.nonEmptyString(arguments["confidence"]) ?? "measured",
+                apply: (arguments["apply"] as? Bool) == true,
+                rules: MCPTransport.nonEmptyString(arguments["rules"]),
+                json: true
+            )
+            return .higImmunity(op == "learn" ? .learn(cmd) : .promote(cmd))
+        case "list":
+            let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
+            return .hig(.list(
+                platform: MCPTransport.nonEmptyString(arguments["platform"]),
+                limit: MCPTransport.intArg(arguments["limit"]),
+                offset: MCPTransport.intArg(arguments["offset"]),
+                compact: !full,
+                json: true
+            ))
+        case "search":
+            guard let query = MCPTransport.nonEmptyString(arguments["query"]) else {
+                throw MCPDispatchError("faber_hig(op='search') requires 'query'.")
+            }
+            let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
+            return .hig(.search(
+                query: query,
+                platform: MCPTransport.nonEmptyString(arguments["platform"]),
+                limit: MCPTransport.intArg(arguments["limit"]),
+                offset: MCPTransport.intArg(arguments["offset"]),
+                compact: !full,
+                json: true
+            ))
+        case "rule":
+            guard let id = MCPTransport.nonEmptyString(arguments["id"]) else {
+                throw MCPDispatchError("faber_hig(op='rule') requires 'id'.")
+            }
+            return .hig(.rule(id: id, platform: MCPTransport.nonEmptyString(arguments["platform"]), json: true))
+        case "crosswalk":
+            guard let pattern = MCPTransport.nonEmptyString(arguments["pattern"]) else {
+                throw MCPDispatchError("faber_hig(op='crosswalk') requires 'pattern'.")
+            }
+            return .hig(.crosswalk(pattern: pattern, json: true))
+        default:
+            throw MCPDispatchError("Unknown hig op '\(op)'.", hint: "Valid ops: list, rule, crosswalk, search, brief, learn, promote.")
+        }
+    }
+
+    static func buildPinsCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
+            throw MCPDispatchError("Missing pins op.", hint: "Provide 'op': list, add, verify, resolve, or export.")
+        }
+        switch op {
+        case "list":
+            return .pins(.list(json: true))
+        case "add":
+            let add = PinsAdd(
+                project: MCPTransport.nonEmptyString(arguments["project"]) ?? "project",
+                session: MCPTransport.nonEmptyString(arguments["session"]) ?? "local",
+                target: MCPTransport.nonEmptyString(arguments["target"]) ?? "web",
+                platform: MCPTransport.nonEmptyString(arguments["platform"]) ?? "web",
+                device: MCPTransport.nonEmptyString(arguments["device"]) ?? "desktop",
+                screen: MCPTransport.nonEmptyString(arguments["screen"]) ?? "home",
+                nx: MCPTransport.numberArg(arguments["nx"]) ?? 0.5,
+                ny: MCPTransport.numberArg(arguments["ny"]) ?? 0.5,
+                note: MCPTransport.nonEmptyString(arguments["note"]),
+                role: MCPTransport.nonEmptyString(arguments["role"]),
+                name: MCPTransport.nonEmptyString(arguments["name"]),
+                viewport: [1440, 900]
+            )
+            return .pins(.add(add, json: true))
+        case "verify":
+            guard let id = MCPTransport.nonEmptyString(arguments["id"]) else {
+                throw MCPDispatchError("faber_pins(op='verify') requires 'id'.")
+            }
+            return .pins(.verify(id: id, state: MCPTransport.nonEmptyString(arguments["state"]), json: true))
+        case "resolve":
+            guard let id = MCPTransport.nonEmptyString(arguments["id"]) else {
+                throw MCPDispatchError("faber_pins(op='resolve') requires 'id'.")
+            }
+            return .pins(.resolve(id: id, sha: MCPTransport.nonEmptyString(arguments["sha"]), json: true))
+        case "export":
+            return .pins(.export(format: MCPTransport.nonEmptyString(arguments["format"]) ?? "agent-brief", json: true))
+        default:
+            throw MCPDispatchError("Unknown pins op '\(op)'.")
+        }
+    }
+
+    static func buildIconCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
+            throw MCPDispatchError("Missing icon op.", hint: "Provide 'op': targets, init, validate, build, import-foreground, or sample-background.")
+        }
+        switch op {
+        case "targets":
+            return .targets(json: true)
+        case "init":
+            guard let dir = MCPTransport.nonEmptyString(arguments["dir"] ?? arguments["out"]) else {
+                throw MCPDispatchError("faber_icon(op='init') requires 'dir'.", hint: "Provide 'dir' for the new icon project directory.")
+            }
+            let material = try CLIParser.parseMaterial(MCPTransport.nonEmptyString(arguments["material"]) ?? "editorial")
+            return .initProject(
+                directory: dir,
+                name: MCPTransport.nonEmptyString(arguments["name"]),
+                material: material,
+                appId: MCPTransport.nonEmptyString(arguments["appId"]),
+                force: (arguments["force"] as? Bool) == true,
+                json: true
+            )
+        case "validate":
+            guard let input = MCPTransport.nonEmptyString(arguments["input"]) else {
+                throw MCPDispatchError("faber_icon(op='validate') requires 'input'.", hint: "Provide 'input' path to faber.json or .icon bundle.")
+            }
+            return .validate(inputPath: input, json: true)
+        case "build":
+            guard let input = MCPTransport.nonEmptyString(arguments["input"]),
+                  let out = MCPTransport.nonEmptyString(arguments["out"])
+            else {
+                throw MCPDispatchError("faber_icon(op='build') requires 'input' and 'out'.", hint: "Provide 'input' (project.json/.icon) and 'out' directory.")
+            }
+            let targets: [PlatformTarget]?
+            if let rawTargets = arguments["targets"] as? [String], !rawTargets.isEmpty {
+                targets = try CLIParser.parseTargetsList(rawTargets.joined(separator: ","))
+            } else {
+                targets = nil
+            }
+            let appearances: [IconAppearance]
+            if let rawAppearances = arguments["appearances"] as? [String], !rawAppearances.isEmpty {
+                appearances = try CLIParser.parseAppearancesList(rawAppearances.joined(separator: ","))
+            } else {
+                appearances = []
+            }
+            return .build(
+                inputPath: input,
+                targets: targets,
+                outputDirectory: out,
+                appId: MCPTransport.nonEmptyString(arguments["appId"]),
+                appearances: appearances,
+                json: true
+            )
+        case "import-foreground":
+            guard let input = MCPTransport.nonEmptyString(arguments["input"]),
+                  let out = MCPTransport.nonEmptyString(arguments["out"])
+            else {
+                throw MCPDispatchError("faber_icon(op='import-foreground') requires 'input' and 'out'.", hint: "Provide 'input' image path and 'out' PNG path.")
+            }
+            return .importForeground(
+                inputImage: input,
+                outputPNG: out,
+                canvasSize: MCPTransport.intArg(arguments["size"]) ?? 1024,
+                preferVision: (arguments["noVision"] as? Bool) != true,
+                json: true
+            )
+        case "sample-background":
+            guard let input = MCPTransport.nonEmptyString(arguments["input"]),
+                  let out = MCPTransport.nonEmptyString(arguments["out"])
+            else {
+                throw MCPDispatchError("faber_icon(op='sample-background') requires 'input' and 'out'.", hint: "Provide 'input' image path and 'out' PNG path.")
+            }
+            return .sampleBackground(
+                inputImage: input,
+                outputPNG: out,
+                canvasSize: MCPTransport.intArg(arguments["size"]) ?? 1024,
+                grainStrength: MCPTransport.numberArg(arguments["grain"]) ?? 1.0,
+                json: true
+            )
+        default:
+            throw MCPDispatchError("Unknown icon op '\(op)'.", hint: "Valid ops: targets, init, validate, build, import-foreground, sample-background.")
+        }
+    }
+
+    static func buildSpecCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
+            throw MCPDispatchError("Missing spec op.", hint: "Provide 'op': list, inspect, status, lock, check-freshness, or refresh.")
+        }
+        switch op {
+        case "list":
+            return .spec(.list(json: true))
+        case "inspect":
+            guard let rawPlatform = MCPTransport.nonEmptyString(arguments["platform"]) else {
+                throw MCPDispatchError("faber_spec(op='inspect') requires 'platform'.", hint: "Provide 'platform' (macos, ios, android, windows, linux, harmony, web).")
+            }
+            return .spec(.inspect(platform: try CLIParser.parsePlatformID(rawPlatform), json: true))
+        case "status":
+            return .spec(.status(project: MCPTransport.nonEmptyString(arguments["project"]), json: true))
+        case "lock":
+            let project = MCPTransport.nonEmptyString(arguments["project"]) ?? FileManager.default.currentDirectoryPath
+            return .spec(.lock(project: project, json: true))
+        case "check-freshness":
+            return .spec(.checkFreshness(minMacOSSDK: MCPTransport.numberArg(arguments["minMacosSdk"]) ?? 26.0, json: true))
+        case "refresh":
+            let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
+            return .specRefresh(SpecRefreshCommand(
+                guidelines: MCPTransport.nonEmptyString(arguments["guidelines"]),
+                state: MCPTransport.nonEmptyString(arguments["state"]),
+                due: (arguments["due"] as? Bool) == true,
+                force: (arguments["force"] as? Bool) == true,
+                autoPromoteSafe: (arguments["autoPromoteSafe"] as? Bool) == true,
+                observe: [],
+                compact: !full,
+                full: full,
+                limit: MCPTransport.intArg(arguments["limit"]),
+                json: true
+            ))
+        default:
+            throw MCPDispatchError("Unknown spec op '\(op)'.", hint: "Valid ops: list, inspect, status, lock, check-freshness, refresh.")
+        }
+    }
+}

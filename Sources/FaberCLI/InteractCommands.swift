@@ -1,0 +1,407 @@
+#if !FABER_APP_STORE
+import FaberDaemonCore
+#endif
+import FaberConformance
+import FaberProtocol
+import FaberRuntime
+import FaberSpecRegistry
+import Foundation
+
+struct InspectCommand: Equatable, Sendable {
+    var target: String
+    var interactive: Bool
+    var som: Bool
+    var logs: Bool
+    var after: UInt64?
+    var depth: UInt?
+    var limit: Int
+    var json: Bool
+}
+
+struct ActCommand: Equatable, Sendable {
+    var target: String
+    var op: String
+    var ref: String?
+    var element: String?
+    var norm: String?
+    var xy: String?
+    var endXY: String?
+    var delta: String?
+    var text: String?
+    var key: String?
+    var durationMs: UInt?
+    var snapshot: String?
+    var epoch: UInt64?
+    var actionId: String?
+    var expectRoute: String?
+    var thenInspect: Bool
+    var timeoutMs: UInt
+    var json: Bool
+}
+
+struct MatrixCommand: Equatable, Sendable {
+    var manifest: String?
+    var scenarios: [String]
+    var targets: [String]
+    var json: Bool
+}
+
+enum AppVerb: Equatable, Sendable {
+    case run(op: String, target: String?, manifest: String?, route: String?, url: String?, json: Bool)
+}
+
+extension OrthogonalCommands {
+    static func app(_ verb: AppVerb) throws -> CLIOutput {
+        guard case .run(let op, let target, let manifestPath, let route, let url, let json) = verb else {
+            throw CLIError.usage("incomplete app command")
+        }
+        if FaberDaemonClient.controlMode() == "daemon" {
+            switch op {
+            case "launch":
+                guard let target else { throw CLIError.usage("app launch requires --target") }
+                let resolved = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
+                let size = try viewport(manifestPath: manifestPath, target: target) ?? DevicePosture.desktop.defaultViewport
+                var params: [String: Any] = [
+                    "targetId": target,
+                    "platform": "web",
+                    "baseURL": resolved,
+                    "viewport": [size.0, size.1],
+                ]
+                if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
+                    params["manifestPath"] = resolvedManifest
+                }
+                if let forwarded = try forward(method: "session.start", params: params) { return forwarded }
+            case "route":
+                guard let target, let route else { throw CLIError.usage("app route requires --target and --route") }
+                let resolved = try resolveDaemonSession(targetOrSession: target)
+                if let forwarded = try forward(method: "target.set", params: ["session": resolved.session, "routeId": route]) { return forwarded }
+            case "kill":
+                guard let target else { throw CLIError.usage("app kill requires --target") }
+                let resolved = try resolveDaemonSession(targetOrSession: target)
+                if let forwarded = try forward(method: "session.stop", params: ["session": resolved.session]) { return forwarded }
+            default:
+                break
+            }
+        }
+        switch op {
+        case "launch":
+            guard let target else { throw CLIError.usage("app launch requires --target") }
+            let resolved = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
+            let size = try viewport(manifestPath: manifestPath, target: target) ?? DevicePosture.desktop.defaultViewport
+            let plane = try SharedWebControl.plane()
+            let slot = try SyncBridge.wait { try await plane.up(targetId: target, url: resolved, width: size.0, height: size.1, platform: .web) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "launch \(target)")
+        case "route":
+            guard let target, let route else { throw CLIError.usage("app route requires --target and --route") }
+            let base = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
+            let joined = WebControlPlane.join(app: base, open: route.hasPrefix("/") ? route : "/" + route)
+            let size = try viewport(manifestPath: manifestPath, target: target) ?? DevicePosture.desktop.defaultViewport
+            let plane = try SharedWebControl.plane()
+            let slot = try SyncBridge.wait { try await plane.up(targetId: target, url: joined, width: size.0, height: size.1, platform: .web) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "route \(target) \(joined)")
+        case "kill":
+            guard let target else { throw CLIError.usage("app kill requires --target") }
+            let plane = try SharedWebControl.plane()
+            let slot = try SyncBridge.wait { try await plane.down(targetId: target) }
+            return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "kill \(target)")
+        default:
+            throw CLIError.usage("Unsupported app operation '\(op)'. Valid operations: launch, route, kill. Use 'faber build' for icon artifacts.")
+        }
+    }
+
+    static func inspect(_ command: InspectCommand) throws -> CLIOutput {
+        if FaberDaemonClient.controlMode() == "daemon" {
+            let resolved = try resolveDaemonSession(targetOrSession: command.target)
+            var params: [String: Any] = [
+                "session": resolved.session,
+                "epoch": resolved.epoch,
+                "interactive": command.interactive,
+                "som": command.som,
+                "timeoutMs": 10_000,
+            ]
+            if let depth = command.depth { params["depth"] = depth }
+            if command.logs {
+                var cursor: [String: Any] = ["limit": command.limit]
+                if let after = command.after { cursor["after"] = after }
+                params["logs"] = cursor
+            }
+            if let forwarded = try forward(method: "inspect", params: params, timeoutMs: 90_000) { return forwarded }
+        }
+        let cursor: InspectRequest.LogCursor? = command.logs ? InspectRequest.LogCursor(after: command.after, limit: command.limit) : nil
+        let plane = try SharedWebControl.plane()
+        let observation = try SyncBridge.wait {
+            try await plane.inspect(targetId: command.target, som: command.som, depth: command.depth, logs: cursor, timeoutMs: 5_000, interactive: command.interactive)
+        }
+        return emit(observation, exit: 0, json: command.json, plain: "\(observation.snapshot) refs=\(observation.nodes.count) settle=\(observation.settle.rawValue)")
+    }
+
+    static func act(_ command: ActCommand) throws -> CLIOutput {
+        let action = try makeAction(command)
+        let actionId = command.actionId ?? UUID().uuidString
+        if FaberDaemonClient.controlMode() == "daemon" {
+            let resolved = try resolveDaemonSession(targetOrSession: command.target)
+            let epoch = command.epoch ?? resolved.epoch
+            let snapshot: String
+            if let explicit = command.snapshot {
+                snapshot = explicit
+            } else if let latest = resolved.snapshot, !latest.isEmpty, epoch == resolved.epoch {
+                snapshot = latest
+            } else if action.ref != nil || epoch != resolved.epoch {
+                // A fresh inspection can assign the same ordinal to a different
+                // element. Only the caller can authorize rebinding that ref.
+                throw AgentFailure(code: .staleRef, message: "Inspect the target again before acting.", actionId: actionId)
+            } else {
+                let obsData = try daemonCallResult(
+                    method: "inspect",
+                    params: ["session": resolved.session, "epoch": epoch, "timeoutMs": command.timeoutMs], timeoutMs: 90_000
+                )
+                guard obsData.exitCode == 0,
+                      let decoded = try? JSONDecoder().decode(InspectObservation.self, from: obsData.data) else {
+                    let line = String(decoding: obsData.data, as: UTF8.self)
+                    return CLIOutput(stdout: line.hasSuffix("\n") ? line : line + "\n", stderr: "", exitCode: 1)
+                }
+                snapshot = decoded.snapshot
+            }
+            let actRequest = try ActRequest(
+                session: resolved.session,
+                epoch: epoch,
+                snapshot: snapshot,
+                actionId: actionId,
+                action: action,
+                expect: command.expectRoute.map { ActRequest.Expectation(route: $0) },
+                timeoutMs: command.timeoutMs,
+                thenInspect: command.thenInspect ? true : nil
+            )
+            let encoded = try JSONEncoder().encode(actRequest)
+            guard let params = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+                throw CLIError.runtime("Unable to encode ActRequest.")
+            }
+            if let forwarded = try forward(method: "act", params: params, timeoutMs: Int(min(600_000, command.timeoutMs)) + 30_000) { return forwarded }
+        }
+        let plane = try SharedWebControl.plane()
+        let request = try SyncBridge.wait {
+            try await plane.prepareAct(
+                targetId: command.target,
+                snapshot: command.snapshot,
+                epoch: command.epoch,
+                actionId: actionId,
+                action: action,
+                expectRoute: command.expectRoute,
+                timeoutMs: command.timeoutMs,
+                thenInspect: command.thenInspect
+            )
+        }
+        let receipt = try SyncBridge.wait { try await plane.act(request) }
+        let exit: Int32 = receipt.effect == .failed ? 1 : 0
+        return emit(receipt, exit: exit, json: command.json, plain: "\(receipt.actionId) \(receipt.effect.rawValue) \(receipt.settle.rawValue)")
+    }
+
+    static func matrix(_ command: MatrixCommand) throws -> CLIOutput {
+        if FaberDaemonClient.controlMode() == "daemon" {
+            guard let manifestPath = resolvedManifestPathIfPresent(explicit: command.manifest) else {
+                throw CLIError.usage("matrix in daemon mode requires --manifest or faber.yaml in the current directory")
+            }
+            var params: [String: Any] = ["manifestPath": manifestPath]
+            if !command.scenarios.isEmpty { params["scenarios"] = command.scenarios }
+            if !command.targets.isEmpty { params["targets"] = command.targets }
+            if let forwarded = try forward(method: "matrix.run", params: params, timeoutMs: 120_000) { return forwarded }
+        }
+        let loaded = try manifest(at: command.manifest)
+        let plane = try SharedWebControl.plane()
+        let cells = try SyncBridge.wait { try await plane.runMatrix(manifest: loaded, onlyScenarios: command.scenarios, onlyTargets: command.targets) }
+        let receipt = MatrixReceipt(ok: cells.allSatisfy(\.ok), cells: cells, count: cells.count)
+        return emit(receipt, exit: receipt.ok ? 0 : 1, json: command.json, plain: "\(cells.count) cell(s)")
+    }
+}
+
+extension CLIParser {
+    static func parseApp(_ args: [String]) throws -> CLICommand {
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber app launch|kill|route") }
+        if verb == "-h" || verb == "--help" { return .help(subcommand: "app") }
+        var target: String?
+        var manifest: String?
+        var route: String?
+        var url: String?
+        var json = false
+        var i = 1
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "app") }
+            guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'app'.") }
+            switch flag {
+            case "--target": target = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--manifest": manifest = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--route": route = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--url": url = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'app'.")
+            }
+        }
+        guard ["launch", "kill", "route"].contains(verb) else {
+            throw CLIError.usage("Unsupported app verb '\(verb)'. Valid verbs: launch, kill, route. Use 'faber build' for icon artifacts.")
+        }
+        return .app(.run(op: verb, target: target, manifest: manifest, route: route, url: url, json: json))
+    }
+
+    static func parseInspect(_ args: [String]) throws -> CLICommand {
+        var target: String?
+        var interactive = false
+        var som = false
+        var logs = false
+        var after: UInt64?
+        var depth: UInt?
+        var limit = 50
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--interactive" { interactive = true; i += 1; continue }
+            if arg == "--som" { som = true; i += 1; continue }
+            if arg == "--logs" { logs = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "inspect") }
+            guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'inspect'.") }
+            switch flag {
+            case "--target": target = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--after": after = try uint64Value(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            case "--depth": depth = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            case "--limit": limit = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'inspect'.")
+            }
+        }
+        guard let target else { throw CLIError.usage("inspect requires --target") }
+        guard (1...200).contains(limit) else { throw CLIError.usage("inspect --limit must be 1...200") }
+        return .inspect(InspectCommand(target: target, interactive: interactive, som: som, logs: logs, after: after, depth: depth, limit: limit, json: json))
+    }
+
+    static func parseAct(_ args: [String]) throws -> CLICommand {
+        var target: String?
+        var op: String?
+        var ref: String?
+        var element: String?
+        var norm: String?
+        var xy: String?
+        var endXY: String?
+        var delta: String?
+        var text: String?
+        var key: String?
+        var durationMs: UInt?
+        var snapshot: String?
+        var epoch: UInt64?
+        var actionId: String?
+        var expectRoute: String?
+        var thenInspect = false
+        var timeoutMs: UInt = 5_000
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--then-inspect" { thenInspect = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "act") }
+            if let (flag, inline) = splitFlag(arg) {
+                switch flag {
+                case "--target": target = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--ref": ref = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--element": element = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--norm": norm = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--xy": xy = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--end": endXY = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--delta": delta = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--text": text = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--key": key = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--duration-ms": durationMs = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                case "--snapshot": snapshot = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--epoch": epoch = try uint64Value(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                case "--action-id": actionId = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--expect-route": expectRoute = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--timeout-ms": timeoutMs = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                default: throw CLIError.usage("Unknown option '\(flag)' for 'act'.")
+                }
+            } else if op == nil {
+                op = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected argument '\(arg)' for 'act'.")
+            }
+        }
+        guard let target, let op else { throw CLIError.usage("act requires --target and an operation") }
+        guard timeoutMs > 0 else { throw CLIError.usage("act --timeout-ms must be positive") }
+        return .act(ActCommand(target: target, op: op, ref: ref, element: element, norm: norm, xy: xy, endXY: endXY, delta: delta, text: text, key: key, durationMs: durationMs, snapshot: snapshot, epoch: epoch, actionId: actionId, expectRoute: expectRoute, thenInspect: thenInspect, timeoutMs: timeoutMs, json: json))
+    }
+
+    static func parseMatrix(_ args: [String]) throws -> CLICommand {
+        var manifest: String?
+        var scenarios: [String] = []
+        var targets: [String] = []
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "matrix") }
+            guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'matrix'.") }
+            switch flag {
+            case "--manifest": manifest = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--scenarios":
+                scenarios = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            case "--targets":
+                targets = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'matrix'.")
+            }
+        }
+        return .matrix(MatrixCommand(manifest: manifest, scenarios: scenarios, targets: targets, json: json))
+    }
+}
+
+private func describedCommands(_ manifest: FaberManifest, op: String, target: String?) -> [String] {
+    guard let target, let item = manifest.targets[target] else { return [] }
+    switch op {
+    case "build": return item.build?.argv ?? []
+    case "install": return item.install?.argv ?? []
+    case "seed": return manifest.fixtures.values.compactMap { $0[target]?.seed?.argv }.first ?? []
+    default: return []
+    }
+}
+
+private func makeAction(_ command: ActCommand) throws -> ActRequest.Action {
+    guard let op = ActRequest.Action.Operation(rawValue: command.op) else {
+        throw CLIError.usage("Unknown act operation '\(command.op)'.")
+    }
+    return try ActRequest.Action(
+        op: op,
+        ref: command.ref,
+        target: command.element,
+        norm: try pair(command.norm, name: "--norm"),
+        xy: try pair(command.xy, name: "--xy"),
+        endXY: try pair(command.endXY, name: "--end"),
+        delta: try pair(command.delta, name: "--delta"),
+        text: command.text,
+        key: command.key,
+        durationMs: command.durationMs
+    )
+}
+
+private func pair(_ raw: String?, name: String) throws -> [Double]? {
+    guard let raw else { return nil }
+    let parts = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    guard parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]) else {
+        throw CLIError.usage("\(name) expects x,y")
+    }
+    return [x, y]
+}
+
+private struct AppCommandReceipt: Codable {
+    var ok: Bool
+    var op: String
+    var executed: Bool
+    var commands: [String]
+    var exitCode: Int
+    var detail: String
+}
+
+private struct MatrixReceipt: Codable {
+    var ok: Bool
+    var cells: [MatrixCellReceipt]
+    var count: Int
+}

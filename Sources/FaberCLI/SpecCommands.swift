@@ -1,4 +1,5 @@
 import FaberConformance
+import FaberProtocol
 import FaberSpecRegistry
 import Foundation
 
@@ -206,4 +207,133 @@ enum SpecCommands {
         }
         return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: report.exitCode)
     }
+}
+
+// MARK: - Spec CLI Parsing
+
+extension CLIParser {
+    static func parseSpec(_ args: [String]) throws -> CLICommand {
+        guard let sub = args.first else {
+            return .help(subcommand: "spec")
+        }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "-h", "--help", "help":
+            return .help(subcommand: "spec")
+        case "list":
+            var json = false
+            for arg in rest {
+                switch arg {
+                case "-h", "--help": return .help(subcommand: "spec")
+                case "--json": json = true
+                default: throw CLIError.usage("Unexpected argument '\(arg)' for 'spec list'.")
+                }
+            }
+            return .spec(.list(json: json))
+        case "inspect":
+            var platformRaw: String?
+            var json = false
+            for arg in rest {
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "spec")
+                } else if arg == "--json" {
+                    json = true
+                } else if arg.hasPrefix("-") {
+                    throw CLIError.usage("Unknown option '\(arg)' for 'spec inspect'.")
+                } else if platformRaw == nil {
+                    platformRaw = arg
+                } else {
+                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'spec inspect'.")
+                }
+            }
+            guard let raw = platformRaw, !raw.isEmpty else {
+                throw CLIError.usage("Missing required <platform> argument for 'spec inspect'.")
+            }
+            let platform = try parsePlatformID(raw)
+            return .spec(.inspect(platform: platform, json: json))
+        case "check-freshness":
+            var minMacOSSDK = 26.0
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "spec")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--min-macos-sdk":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let val = Double(raw), val.isFinite, val > 0 else {
+                            throw CLIError.usage("Invalid --min-macos-sdk value '\(raw)': expected a positive number.")
+                        }
+                        minMacOSSDK = val
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'spec check-freshness'.")
+                    }
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'spec check-freshness'.")
+                }
+            }
+            return .spec(.checkFreshness(minMacOSSDK: minMacOSSDK, json: json))
+        case "status", "lock":
+            var project: String?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" { return .help(subcommand: "spec") }
+                if arg == "--json" { json = true; i += 1; continue }
+                guard let (flag, inline) = splitFlag(arg), flag == "--project", project == nil else {
+                    throw CLIError.usage("Unexpected option '\(arg)' for 'spec \(sub)'.")
+                }
+                project = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
+            }
+            return .spec(sub == "lock" ? .lock(project: project ?? ".", json: json) : .status(project: project, json: json))
+        case "harvest":
+            return try parseSpecHarvest(rest)
+        default:
+            throw CLIError.usage("Unknown 'spec' subcommand '\(sub)'. Valid subcommands: list, inspect, status, lock, check-freshness, harvest, refresh.")
+        }
+    }
+
+    static func parseSpecHarvest(_ args: [String]) throws -> CLICommand {
+        var inputs: [String: [URL]] = [:]
+        var platform: String?
+        var source = "local"
+        var json = false, check = false, i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" { return .help(subcommand: "spec") }
+            if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--check" { check = true; i += 1; continue }
+            guard let (flag, inline) = splitFlag(arg) else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'spec harvest'.")
+            }
+            let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            switch flag {
+            case "--source":
+                guard ["local", "upstream", "both"].contains(raw) else { throw CLIError.usage("Invalid harvest source.") }
+                source = raw
+            case "--platform":
+                guard raw == "all" || FaberPlatform(rawValue: raw) != nil || raw == "harmonyos" else {
+                    throw CLIError.usage("Unknown harvest platform.")
+                }
+                platform = raw == "harmonyos" ? "harmony" : raw
+            case "--stacks-dir", "--lockfile", "--out", "-o", "--swiftinterface", "--gir", "--maven", "--mdn-bcd", "--winmd", "--harmony-sdk":
+                inputs[flag == "-o" ? "--out" : flag, default: []].append(URL(fileURLWithPath: raw).standardizedFileURL)
+            default: throw CLIError.usage("Unknown option '\(flag)' for 'spec harvest'.")
+            }
+        }
+        return .spec(.harvest(options: HarvestOptions(
+            stacksDirectory: inputs["--stacks-dir"]?.last, lockfileURL: inputs["--lockfile"]?.last,
+            swiftinterfaceURLs: inputs["--swiftinterface"] ?? [], girURLs: inputs["--gir"] ?? [],
+            mavenURLs: inputs["--maven"] ?? [], mdnBCDURLs: inputs["--mdn-bcd"] ?? [],
+            winmdURLs: inputs["--winmd"] ?? [], harmonySDKURLs: inputs["--harmony-sdk"] ?? [],
+            outputReportURL: inputs["--out"]?.last, check: check, platform: platform, source: source
+        ), json: json))
+    }
+
 }
