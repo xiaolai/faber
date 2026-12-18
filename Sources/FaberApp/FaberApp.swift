@@ -402,6 +402,9 @@ struct FaberApp: App {
                     updateController.onBeforeTermination = { [viewModel] in
                         try viewModel.savePendingUpdateRecoverySnapshot()
                     }
+                    updateController.onCancelTermination = {
+                        StudioViewModel.clearPendingUpdateRecoverySnapshot()
+                    }
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
                         NSApp?.activate(ignoringOtherApps: true)
                         openSettings()

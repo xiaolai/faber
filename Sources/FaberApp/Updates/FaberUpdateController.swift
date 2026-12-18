@@ -29,6 +29,7 @@ final class FaberUpdateController {
     private(set) var lastCheckedAt: Date?
     private(set) var badgeState: FaberUpdateBadgeState = .from(availableUpdate: nil)
     var onBeforeTermination: (@MainActor () throws -> Void)?
+    var onCancelTermination: (@MainActor () -> Void)?
     private var didStartPeriodicChecks = false
     private var isInstalling = false
 
@@ -184,17 +185,21 @@ final class FaberUpdateController {
                         requestAppTermination: appTerminationRequester
                     )
                     // If app termination is cancelled or delayed, wait for the detached helper to exit
-                    // (avoiding fixed-timer races with system sleep) and immediately consume its error log.
+                    // (avoiding fixed-timer races with system sleep), invalidate the stale recovery snapshot
+                    // so newer edits are never overwritten, and immediately consume the helper's error log.
                     Task { @MainActor [weak self] in
                         await Task.detached(priority: .utility) {
                             helper.waitUntilExit()
                         }.value
-                        guard let self, case .readyToRestart(let pending) = self.state else { return }
+                        guard let self else { return }
+                        self.onCancelTermination?()
+                        guard case .readyToRestart(let pending) = self.state else { return }
                         if self.consumePersistedUpdateFailureIfAny() == nil {
                             self.checker.markState(.available(pending))
                         }
                     }
                 } catch {
+                    onCancelTermination?()
                     try? FileManager.default.removeItem(at: staged.stagingRootURL)
                     throw error
                 }

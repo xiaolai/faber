@@ -182,11 +182,17 @@ struct FaberUpdateControllerTests {
             dockIconUpdater: { _ in }
         )
         originalVM.project.name = "My Unexported Icon"
-        if let firstID = originalVM.project.foregroundLayers.first?.id {
-            originalVM.toggleLayerVisibility(firstID)
-        }
+        let firstID = try #require(originalVM.project.foregroundLayers.first?.id)
+        originalVM.toggleLayerVisibility(firstID)
         #expect(originalVM.project.foregroundLayers.count == 1)
         #expect(originalVM.visibleProject.foregroundLayers.isEmpty)
+
+        // Active export must block saving recovery snapshot / terminating.
+        originalVM.isExporting = true
+        #expect(throws: StudioViewModel.UpdateRestartPreconditionError.exportInProgress) {
+            try originalVM.savePendingUpdateRecoverySnapshot(to: recoveryDir)
+        }
+        originalVM.isExporting = false
 
         try originalVM.savePendingUpdateRecoverySnapshot(to: recoveryDir)
 
@@ -200,6 +206,8 @@ struct FaberUpdateControllerTests {
         #expect(restored == true)
         #expect(relaunchedVM.project.name == "My Unexported Icon")
         #expect(relaunchedVM.project.foregroundLayers.count == 1)
+        #expect(relaunchedVM.isLayerVisible(firstID) == false)
+        #expect(relaunchedVM.visibleProject.foregroundLayers.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: recoveryDir.path))
     }
 }

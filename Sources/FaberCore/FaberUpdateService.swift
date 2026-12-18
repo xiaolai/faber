@@ -1019,14 +1019,22 @@ public enum FaberUpdateVerifier {
 
         READY=0
         READY_TRY=0
+        READY_START="$(date +%s)"
         while [ "$READY_TRY" -lt \(maxReadiness) ]; do
-          HEALTH_OUT="$(/usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$NEW_FABER" status --json 2>/dev/null || true)"
-          case "$HEALTH_OUT" in
-            *'"mode":"daemon"'*|*'"mode": "daemon"'*)
-              READY=1
-              break
-              ;;
-          esac
+          NOW_SEC="$(date +%s)"
+          if [ $((NOW_SEC - READY_START)) -ge 8 ]; then
+            break
+          fi
+          if HEALTH_OUT="$(/usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$NEW_FABER" status --json 2>/dev/null)"; then
+            case "$HEALTH_OUT" in
+              *'"daemonVersionMismatch":true'*|*'"daemonVersionMismatch": true'*)
+                ;;
+              *'"mode":"daemon"'*|*'"mode": "daemon"'*)
+                READY=1
+                break
+                ;;
+            esac
+          fi
           sleep 0.25
           READY_TRY=$((READY_TRY + 1))
         done

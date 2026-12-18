@@ -875,53 +875,94 @@ final class StudioViewModel {
         }
     }
 
+    private struct PendingUpdateStudioSnapshot: Codable {
+        let project: IconProject
+        let hiddenLayerIDs: [UUID]
+    }
+
+    enum UpdateRestartPreconditionError: LocalizedError, Equatable {
+        case exportInProgress
+
+        var errorDescription: String? {
+            switch self {
+            case .exportInProgress:
+                return "Finish the active Icon Studio export before installing the update and restarting."
+            }
+        }
+    }
+
     static var pendingUpdateRecoveryDirectoryURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".faber/pending-update-studio-session", isDirectory: true)
     }
 
-    /// Saves the full Icon Studio project (including hidden layers and all referenced assets)
-    /// into a dedicated recovery directory before self-update termination, throwing on any write failure
-    /// so an update never terminates the app if preserving edits fails.
+    static func clearPendingUpdateRecoverySnapshot(
+        at directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL
+    ) {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private static func referencedAssetNames(in project: IconProject) -> [String] {
+        var names: Set<String> = []
+        for layer in project.foregroundLayers {
+            names.insert(layer.assetPath)
+        }
+        if case .fullBleedImage(let bgPath) = project.background {
+            names.insert(bgPath)
+        }
+        for bgSpec in project.appearanceBackgrounds.values {
+            if case .fullBleedImage(let bgPath) = bgSpec {
+                names.insert(bgPath)
+            }
+        }
+        if case .customAsset(let trayPath) = project.trayIcon.source {
+            names.insert(trayPath)
+        }
+        return names.filter { AppleIconBundleCodec.isSafeAssetName($0) }.sorted()
+    }
+
+    /// Saves the full Icon Studio project (including hidden layer visibility and all referenced assets)
+    /// into a dedicated recovery directory before self-update termination, throwing if an export is active
+    /// or any write fails so an update never loses edits or interrupts an export.
     func savePendingUpdateRecoverySnapshot(to directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL) throws {
+        guard !isExporting else {
+            throw UpdateRestartPreconditionError.exportInProgress
+        }
         sessionAutosaveTask?.cancel()
         sessionAutosaveTask = nil
 
         let fm = FileManager.default
-        let assetsDir = directory.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
+        let parentDir = directory.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let stagingDir = parentDir.appendingPathComponent(".pending-update-studio-stage-\(UUID().uuidString)", isDirectory: true)
+        let assetsDir = stagingDir.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
         try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
-
-        var referencedAssets: Set<String> = []
-        for layer in project.foregroundLayers {
-            referencedAssets.insert(layer.assetPath)
-        }
-        if case .fullBleedImage(let bgPath) = project.background {
-            referencedAssets.insert(bgPath)
-        }
-        for bgSpec in project.appearanceBackgrounds.values {
-            if case .fullBleedImage(let bgPath) = bgSpec {
-                referencedAssets.insert(bgPath)
-            }
-        }
-        if case .customAsset(let trayPath) = project.trayIcon.source {
-            referencedAssets.insert(trayPath)
-        }
-
-        for assetName in referencedAssets.sorted() where AppleIconBundleCodec.isSafeAssetName(assetName) {
+        for assetName in Self.referencedAssetNames(in: project) {
             if let data = assets[assetName] {
                 let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
                 try data.write(to: assetURL, options: .atomic)
             }
         }
 
+        let snapshot = PendingUpdateStudioSnapshot(
+            project: project,
+            hiddenLayerIDs: Array(hiddenLayerIDs)
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let jsonData = try encoder.encode(project)
-        let projectURL = directory.appendingPathComponent("faber.json", isDirectory: false)
-        try jsonData.write(to: projectURL, options: .atomic)
+        let jsonData = try encoder.encode(snapshot)
+        try jsonData.write(to: stagingDir.appendingPathComponent("faber.json", isDirectory: false), options: .atomic)
+
+        if fm.fileExists(atPath: directory.path) {
+            try fm.removeItem(at: directory)
+        }
+        try fm.moveItem(at: stagingDir, to: directory)
     }
 
-    /// Restores a pending pre-update Icon Studio project snapshot on relaunch (if present) and clears it.
+    /// Restores a pending pre-update Icon Studio project snapshot on relaunch (if present).
+    /// Fails closed WITHOUT deleting the recovery directory if any referenced asset cannot be read.
     @discardableResult
     func restorePendingUpdateRecoverySnapshotIfPresent(
         from directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL
@@ -930,21 +971,33 @@ final class StudioViewModel {
         let projectURL = directory.appendingPathComponent("faber.json", isDirectory: false)
         guard fm.fileExists(atPath: projectURL.path),
               let jsonData = try? Data(contentsOf: projectURL),
-              let restoredProject = try? JSONDecoder().decode(IconProject.self, from: jsonData) else {
+              let snapshot = try? JSONDecoder().decode(PendingUpdateStudioSnapshot.self, from: jsonData) else {
             return false
         }
 
         let assetsDir = directory.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
-        if let files = try? fm.contentsOfDirectory(at: assetsDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            for fileURL in files where AppleIconBundleCodec.isSafeAssetName(fileURL.lastPathComponent) {
-                if let data = try? Data(contentsOf: fileURL) {
-                    assets[fileURL.lastPathComponent] = data
+        var restoredAssets: [String: Data] = [:]
+        for assetName in Self.referencedAssetNames(in: snapshot.project) {
+            let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
+            if fm.fileExists(atPath: assetURL.path) {
+                guard let data = try? Data(contentsOf: assetURL) else {
+                    // Preserve recovery directory intact on any asset read failure.
+                    return false
                 }
+                restoredAssets[assetName] = data
+            } else if assets[assetName] == nil {
+                // Missing referenced asset that is not already loaded: fail closed and keep snapshot.
+                return false
             }
         }
 
-        project = restoredProject
-        selectedLayerID = restoredProject.foregroundLayers.first?.id
+        for (name, data) in restoredAssets {
+            assets[name] = data
+        }
+        project = snapshot.project
+        hiddenLayerIDs = Set(snapshot.hiddenLayerIDs)
+        selectedLayerID = snapshot.project.foregroundLayers.first?.id
+        syncBackgroundEditorControls(with: snapshot.project.background)
         try? fm.removeItem(at: directory)
         scheduleLiveRender()
         return true
