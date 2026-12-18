@@ -875,6 +875,18 @@ final class StudioViewModel {
         }
     }
 
+    /// Synchronously flushes the current Icon Studio project and referenced assets to disk
+    /// (used before self-update termination so active edits are never lost).
+    func flushSessionSnapshotSynchronously() {
+        sessionAutosaveTask?.cancel()
+        sessionAutosaveTask = nil
+        Self.writeSessionSnapshot(
+            project: visibleProject,
+            assets: assets,
+            to: sessionDirectoryURL
+        )
+    }
+
     private nonisolated static func writeSessionSnapshot(
         project: IconProject,
         assets: [String: Data],

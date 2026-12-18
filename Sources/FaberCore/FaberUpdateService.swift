@@ -28,7 +28,7 @@ public struct FaberSemver: Equatable, Comparable, Hashable, Sendable, CustomStri
         if let dashIdx = trimmed.firstIndex(of: "-") {
             trimmed = String(trimmed[..<dashIdx])
         }
-        let parts = trimmed.split(separator: ".")
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count >= 2, parts.count <= 3,
               let maj = Int(parts[0]), maj >= 0,
               let min = Int(parts[1]), min >= 0 else {
@@ -744,7 +744,12 @@ public enum FaberUpdateVerifier {
                 # Only replace standalone copies proven to match the previous bundle's helper.
                 if [ -x "$helper_src" ] && [ -f "$helper_dst" ] && [ ! -L "$helper_dst" ] && [ -f "$old_helper_src" ] && cmp -s "$helper_dst" "$old_helper_src"; then
                   mkdir -p "${CLI_BACKUP_DIR}/bin" || { fail_and_rollback "Failed to create CLI backup directory."; exit 1; }
-                  cp -p "$helper_dst" "${CLI_BACKUP_DIR}/bin/${helper_name}" || { fail_and_rollback "Failed to back up ${helper_name}."; exit 1; }
+                  bak_tmp="${CLI_BACKUP_DIR}/bin/.${helper_name}.bak.$$"
+                  if ! (cp -p "$helper_dst" "$bak_tmp" && mv -f "$bak_tmp" "${CLI_BACKUP_DIR}/bin/${helper_name}"); then
+                    rm -f "$bak_tmp" 2>/dev/null || true
+                    fail_and_rollback "Failed to back up ${helper_name}."
+                    exit 1
+                  fi
                   CLI_MODIFIED=1
                   tmp_dst=\(qCLIDir)"/.${helper_name}.update.$$"
                   if ! (cp "$helper_src" "$tmp_dst" && chmod 755 "$tmp_dst" && mv -f "$tmp_dst" "$helper_dst"); then
@@ -902,10 +907,14 @@ public enum FaberUpdateVerifier {
               rm -f "$DAEMON_PLIST" 2>/dev/null || true
             fi
           fi
-          if [ "$BOOTED_OUT" -eq 1 ] || [ "$PLIST_MODIFIED" -eq 1 ]; then
+          if [ "$BOOTED_OUT" -eq 1 ]; then
             if [ -e "$DAEMON_PLIST" ]; then
-              "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST" 2>/dev/null || true
-              "$LAUNCHCTL" kickstart -k "$SERVICE" 2>/dev/null || true
+              if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST" 2>/dev/null; then
+                ROLLBACK_OK=0
+              fi
+              if ! "$LAUNCHCTL" kickstart -k "$SERVICE" 2>/dev/null; then
+                ROLLBACK_OK=0
+              fi
             fi
           fi
           if [ -e "$TARGET" ]; then
@@ -1004,7 +1013,7 @@ public enum FaberUpdateVerifier {
         READY=0
         READY_TRY=0
         while [ "$READY_TRY" -lt \(maxReadiness) ]; do
-          HEALTH_OUT="$(/usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$NEW_FABER" daemon status --json 2>/dev/null || true)"
+          HEALTH_OUT="$(/usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$NEW_FABER" status --json 2>/dev/null || true)"
           case "$HEALTH_OUT" in
             *'"mode":"daemon"'*|*'"mode": "daemon"'*)
               READY=1

@@ -64,6 +64,9 @@ struct FaberUpdateServiceTests {
         #expect(FaberSemver(parsing: "1.2.0-beta.1+42") == FaberSemver(major: 1, minor: 2, patch: 0))
         #expect(FaberSemver(parsing: "invalid") == nil)
         #expect(FaberSemver(parsing: "1") == nil)
+        #expect(FaberSemver(parsing: "1..2") == nil)
+        #expect(FaberSemver(parsing: "1.2.") == nil)
+        #expect(FaberSemver(parsing: ".1.2") == nil)
         #expect(FaberSemver(parsing: "1.2.3.4") == nil)
 
         let v034 = FaberSemver(parsing: "0.3.4")!
@@ -414,6 +417,84 @@ struct FaberUpdateServiceTests {
         #expect(fm.fileExists(atPath: staged.stagedAppURL.path))
     }
 
+    @Test("downloadVerifyAndStage extracts real UDZO DMG via hdiutil attach/copy/detach and verifies publisher")
+    @MainActor
+    func installerDownloadExtractRealDMG() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("faber-dmg-e2e-\(UUID().uuidString)", isDirectory: true)
+        let appsDir = root.appendingPathComponent("Apps", isDirectory: true)
+        let installedApp = appsDir.appendingPathComponent("Faber.app", isDirectory: true)
+        let dmgSourceDir = root.appendingPathComponent("DMGSource", isDirectory: true)
+        let stagedApp = dmgSourceDir.appendingPathComponent("Faber.app", isDirectory: true)
+        let dmgFile = root.appendingPathComponent("Faber-0.3.5-arm64.dmg")
+        defer { try? fm.removeItem(at: root) }
+
+        func buildApp(at appURL: URL, version: String, build: String) throws {
+            let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
+            let helpers = contents.appendingPathComponent("Helpers", isDirectory: true)
+            try fm.createDirectory(at: helpers, withIntermediateDirectories: true)
+            let plist: [String: Any] = [
+                "CFBundleIdentifier": FaberUpdateVerifier.expectedBundleIdentifier,
+                "CFBundleShortVersionString": version,
+                "CFBundleVersion": build,
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: contents.appendingPathComponent("Info.plist"))
+            for helper in ["faber", "faberd"] {
+                let h = helpers.appendingPathComponent(helper)
+                try "#!/bin/sh\nexit 0\n".write(to: h, atomically: true, encoding: .utf8)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.path)
+            }
+        }
+
+        try buildApp(at: installedApp, version: "0.3.4", build: "8")
+        try buildApp(at: stagedApp, version: "0.3.5", build: "9")
+
+        // Create a real compressed DMG via hdiutil.
+        let create = Process()
+        create.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        create.arguments = ["create", "-volname", "Faber 0.3.5", "-srcfolder", dmgSourceDir.path, "-ov", "-format", "UDZO", dmgFile.path]
+        create.standardOutput = FileHandle.nullDevice
+        create.standardError = FileHandle.nullDevice
+        try create.run()
+        create.waitUntilExit()
+        #expect(create.terminationStatus == 0)
+
+        let dmgData = try Data(contentsOf: dmgFile)
+        let dmgSHA = FaberUpdateVerifier.sha256Hex(of: dmgData)
+        let downloadURL = URL(string: "https://updates.example.invalid/Faber-0.3.5-arm64.dmg")!
+
+        MockInstallerURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, dmgData)
+        }
+        defer { MockInstallerURLProtocol.handler = nil }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockInstallerURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let installer = FaberMacUpdateInstaller(session: session) { exe, args in
+            if exe == "/usr/bin/codesign" {
+                if args.first == "-dvv" { return (0, "TeamIdentifier=TEAM_FABER1\n") }
+                if args.first == "--verify" { return (0, "") }
+            }
+            return try FaberMacUpdateInstaller.runTool(exe, arguments: args)
+        }
+
+        let update = FaberAvailableUpdate(
+            version: "0.3.5",
+            build: 9,
+            downloadURL: downloadURL,
+            sha256: dmgSHA
+        )
+        let staged = try await installer.downloadVerifyAndStage(
+            update: update,
+            targetAppURL: installedApp
+        ) { _ in }
+        defer { try? fm.removeItem(at: staged.stagingRootURL) }
+        #expect(fm.fileExists(atPath: staged.stagedAppURL.appendingPathComponent("Contents/Helpers/faberd").path))
+    }
+
     @Test("SHA-256 verifier, TeamIdentifier parser, LaunchAgent plist XML, and read-only bundle validation work accurately")
     func verifierTeamIDPlistAndWritableValidation() throws {
         let sample = Data("faber-update-payload".utf8)
@@ -693,7 +774,7 @@ private struct SwapScriptTestFixture {
 
         let stagedFaberBody = failDaemonHealth
             ? "#!/bin/sh\necho '{\"mode\":\"local\",\"daemon\":null}'\nexit 0\n"
-            : "#!/bin/sh\necho '{\"mode\":\"daemon\",\"ok\":true}'\nexit 0\n"
+            : "#!/bin/sh\nif [ \"$1\" = \"status\" ] && [ \"$2\" = \"--json\" ] && [ \"$FABER_CONTROL_MODE\" = \"daemon\" ]; then\n  echo '{\"mode\":\"daemon\",\"ok\":true}'\n  exit 0\nfi\nexit 1\n"
         let stagedFaber = stagedApp.appendingPathComponent("Contents/Helpers/faber")
         let stagedFaberd = stagedApp.appendingPathComponent("Contents/Helpers/faberd")
         try stagedFaberBody.write(to: stagedFaber, atomically: true, encoding: .utf8)

@@ -398,6 +398,9 @@ struct FaberApp: App {
                     activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
+                    updateController.onBeforeTermination = { [viewModel] in
+                        viewModel.flushSessionSnapshotSynchronously()
+                    }
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
                         NSApp?.activate(ignoringOtherApps: true)
                         openSettings()

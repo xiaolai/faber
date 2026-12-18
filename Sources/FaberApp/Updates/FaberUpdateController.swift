@@ -28,6 +28,7 @@ final class FaberUpdateController {
     private(set) var availableUpdate: FaberAvailableUpdate?
     private(set) var lastCheckedAt: Date?
     private(set) var badgeState: FaberUpdateBadgeState = .from(availableUpdate: nil)
+    var onBeforeTermination: (@MainActor () -> Void)?
     private var didStartPeriodicChecks = false
     private var isInstalling = false
 
@@ -173,6 +174,7 @@ final class FaberUpdateController {
                     self?.checker.markState(nextState)
                 }
                 do {
+                    onBeforeTermination?()
                     try installer.syncDaemonAndLaunchSwap(
                         stagedAppURL: staged.stagedAppURL,
                         stagingRootURL: staged.stagingRootURL,
@@ -182,11 +184,14 @@ final class FaberUpdateController {
                         requestAppTermination: appTerminationRequester
                     )
                     // If app termination is cancelled or delayed past the helper's timeout,
-                    // recover from .readyToRestart so update actions are never permanently disabled.
+                    // consume any persisted timeout failure immediately (never leaving a stale
+                    // error for the next launch) or recover to .available so UI is never locked.
                     Task { @MainActor [weak self] in
                         try? await Task.sleep(for: .seconds(32))
                         guard let self, case .readyToRestart(let pending) = self.state else { return }
-                        self.checker.markState(.available(pending))
+                        if self.consumePersistedUpdateFailureIfAny() == nil {
+                            self.checker.markState(.available(pending))
+                        }
                     }
                 } catch {
                     try? FileManager.default.removeItem(at: staged.stagingRootURL)
