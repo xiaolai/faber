@@ -208,7 +208,7 @@ final class DaemonRouter: Sendable {
         let all = try ledger.sessions(includeSuspended: true)
         let usage = governor.usage
         return .object([
-            "pid": .integer(Int64(getpid())), "version": .string("0.3.0"),
+            "pid": .integer(Int64(getpid())), "version": .string("0.3.1"),
             "uptimeMs": .integer(Int64((DispatchTime.now().uptimeNanoseconds - boot) / 1_000_000)),
             "memoryCeilingBytes": .unsigned(usage.memoryCeilingBytes), "activeHeavyVMs": .integer(Int64(usage.activeHeavyVMs)),
             "resources": try JSONValue(encoding: usage), "sessionsCount": .integer(Int64(all.count)),
