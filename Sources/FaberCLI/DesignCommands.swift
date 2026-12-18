@@ -15,6 +15,13 @@ struct DesignCommand: Equatable, Sendable {
 }
 
 enum DesignCommands {
+    /// Preserves domain errors (e.g. `UNSUPPORTED`, `INVALID_INPUT`) thrown during CLI request construction
+    /// so `CLIRunner` emits the exact `DesignReceipt` code and exit code matching MCP.
+    struct ParseDomainError: Error, Sendable {
+        let op: DesignOp
+        let error: DesignContractError
+    }
+
     /// Test-only hook for injecting stdin bytes when exercising `--request -` without spawning a subprocess.
     @TaskLocal static var stdinOverride: Data?
     /// Test-only hook for injecting an in-process `DesignJobCoordinator`.
@@ -80,12 +87,17 @@ enum DesignCommands {
         var profile: DesignBuildProfile?
 
         var i = 0
+        var standalonePayloadFlags: [String] = []
         func nextValue(_ flag: String) throws -> String {
             i += 1
             guard i < rest.count else {
                 throw CLIError.usage("Missing value for \(flag).")
             }
-            return rest[i]
+            let value = rest[i]
+            if value.hasPrefix("--") {
+                throw CLIError.usage("Missing value for \(flag) (got option '\(value)').")
+            }
+            return value
         }
 
         while i < rest.count {
@@ -96,78 +108,105 @@ enum DesignCommands {
             case "--request":
                 requestSource = try nextValue("--request")
             case "--project", "--project-id":
+                standalonePayloadFlags.append(arg)
                 projectId = try nextValue(arg)
             case "--operation-id":
+                standalonePayloadFlags.append(arg)
                 operationId = try nextValue(arg)
             case "--session":
+                standalonePayloadFlags.append(arg)
                 session = try nextValue(arg)
             case "--target", "--target-id":
+                standalonePayloadFlags.append(arg)
                 targetId = try nextValue(arg)
             case "--owner", "--owner-id":
+                standalonePayloadFlags.append(arg)
                 ownerId = try nextValue(arg)
             case "--writer", "--writer-id":
+                standalonePayloadFlags.append(arg)
                 writerId = try nextValue(arg)
             case "--epoch":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let v = Int64(raw) else { throw CLIError.usage("Invalid --epoch '\(raw)': expected integer.") }
                 epoch = v
             case "--lease-generation":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let v = Int64(raw) else { throw CLIError.usage("Invalid --lease-generation '\(raw)': expected integer.") }
                 leaseGeneration = v
             case "--base-revision":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let v = Int64(raw) else { throw CLIError.usage("Invalid --base-revision '\(raw)': expected integer.") }
                 baseRevision = v
             case "--ttl-ms":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let v = Int64(raw) else { throw CLIError.usage("Invalid --ttl-ms '\(raw)': expected integer.") }
                 ttlMs = v
             case "--scene-digest":
+                standalonePayloadFlags.append(arg)
                 sceneDigest = try nextValue(arg)
             case "--source-digest":
+                standalonePayloadFlags.append(arg)
                 sourceDigest = try nextValue(arg)
             case "--build-id":
+                standalonePayloadFlags.append(arg)
                 buildId = try nextValue(arg)
             case "--frame-digest":
+                standalonePayloadFlags.append(arg)
                 frameDigest = try nextValue(arg)
             case "--receipt-digest":
+                standalonePayloadFlags.append(arg)
                 receiptDigest = try nextValue(arg)
             case "--evidence-id":
+                standalonePayloadFlags.append(arg)
                 evidenceId = try nextValue(arg)
             case "--kind":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let parsed = DesignEvidenceKind(rawValue: raw) else {
                     throw CLIError.usage("Invalid --kind '\(raw)': expected preview, warm, or cold.")
                 }
                 evidenceKind = parsed
             case "--job-id":
+                standalonePayloadFlags.append(arg)
                 jobId = try nextValue(arg)
             case "--target-operation-id":
+                standalonePayloadFlags.append(arg)
                 targetOperationId = try nextValue(arg)
             case "--binding":
+                standalonePayloadFlags.append(arg)
                 binding = try nextValue(arg)
             case "--points":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let v = Int(raw) else { throw CLIError.usage("Invalid --points '\(raw)': expected integer.") }
                 points = v
             case "--suite":
+                standalonePayloadFlags.append(arg)
                 suite = try nextValue(arg)
             case "--baseline":
+                standalonePayloadFlags.append(arg)
                 baseline = try nextValue(arg)
             case "--candidate":
+                standalonePayloadFlags.append(arg)
                 candidate = try nextValue(arg)
             case "--dry-run":
                 dryRun = true
             case "--limit":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let v = Int(raw) else { throw CLIError.usage("Invalid --limit '\(raw)': expected integer.") }
                 limit = v
             case "--offset":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let v = Int(raw) else { throw CLIError.usage("Invalid --offset '\(raw)': expected integer.") }
                 offset = v
             case "--profile":
+                standalonePayloadFlags.append(arg)
                 let raw = try nextValue(arg)
                 guard let parsed = DesignBuildProfile(rawValue: raw) else {
                     throw CLIError.usage("Invalid --profile '\(raw)'.")
@@ -180,6 +219,11 @@ enum DesignCommands {
         }
 
         if let requestSource {
+            if !standalonePayloadFlags.isEmpty {
+                throw CLIError.usage(
+                    "Cannot mix --request with standalone payload option(s): \(standalonePayloadFlags.joined(separator: ", "))."
+                )
+            }
             let data: Data
             if requestSource == "-" {
                 if let override = stdinOverride {
@@ -234,7 +278,7 @@ enum DesignCommands {
             )
             return .design(DesignCommand(request: request, json: wantsJSON))
         } catch let error as DesignContractError {
-            throw CLIError.usage(error.localizedDescription)
+            throw ParseDomainError(op: parsedOp, error: error)
         }
     }
 
@@ -264,7 +308,8 @@ enum DesignCommands {
         do {
             return try JSONDecoder().decode(DesignRequest.self, from: normalizedData)
         } catch let error as DesignContractError {
-            throw CLIError.usage(error.localizedDescription)
+            let resolvedOp = expectedOp ?? (dict["op"] as? String).flatMap(DesignOp.init(rawValue:)) ?? .describe
+            throw ParseDomainError(op: resolvedOp, error: error)
         } catch {
             throw CLIError.usage("Invalid design request JSON: \(error.localizedDescription)")
         }
@@ -450,30 +495,45 @@ enum DesignCommands {
             }
         }
 
-        // 4. Blocker 4: Route through faberd whenever a daemon client is configured or faberd owns control.sock.
+        // 4. High 2a: faberd is the sole production writer for the design ledger.
+        // Outside injected test `coordinatorOverride`, NEVER fall back to local writable SQLite.
         if let daemonClient = daemonClientOverride {
-            do {
-                return try daemonClient.design(request, autoLaunch: false)
-            } catch let error as DesignContractError {
-                return error.toReceipt(op: request.op)
-            } catch {
-                return DesignReceipt(
-                    op: request.op,
-                    status: "error",
-                    verified: false,
-                    exitCode: 5,
-                    operationId: request.operationId,
-                    session: request.session,
-                    epoch: request.epoch,
-                    code: .outcomeUnknown,
-                    retry: .reconcile,
-                    message: "faberd RPC failed: \(error.localizedDescription)"
-                )
-            }
+            return dispatchViaDaemon(daemonClient, request: request)
         }
-        if coordinatorOverride == nil && FaberDaemonClient.controlMode() == "daemon" {
+
+        if let coordinator = coordinatorOverride {
             do {
-                return try FaberDaemonClient.forEnvironment().design(request, autoLaunch: false)
+                let ledger = coordinator.ledger
+
+                switch request.op {
+                case .describe:
+                    unreachable()
+                case .status:
+                    return try ledger.designStatus(request)
+                case .result:
+                    return try ledger.designResult(request)
+                case .evidence:
+                    return try ledger.designEvidence(request)
+                case .open:
+                    return try ledger.openDesignSession(request)
+                case .capture:
+                    return try ledger.captureDesignEvidence(request)
+                case .renew:
+                    return try ledger.renewDesignLease(request)
+                case .close:
+                    return try ledger.closeDesignSession(request)
+                case .cancel:
+                    return try ledger.requestDesignCancel(request)
+                case .verify, .plan, .restore, .preview, .compare, .discard, .apply, .revert:
+                    throw DesignContractError.domain(
+                        code: .unsupported,
+                        message: "Operation '\(request.op.rawValue)' is declared for stage '\(request.op.stage)' and is disabled.",
+                        hint: "Inspect enabled operations with 'faber design describe --json'.",
+                        operationId: request.operationId,
+                        session: request.session,
+                        epoch: request.epoch
+                    )
+                }
             } catch let error as DesignContractError {
                 return error.toReceipt(op: request.op)
             } catch {
@@ -487,48 +547,41 @@ enum DesignCommands {
                     epoch: request.epoch,
                     code: .outcomeUnknown,
                     retry: .reconcile,
-                    message: "faberd RPC failed: \(error.localizedDescription)"
+                    message: error.localizedDescription
                 )
             }
         }
 
+        guard FaberDaemonClient.isControlSocketPresent() else {
+            return DesignContractError.domain(
+                code: .daemonUnavailable,
+                message: "faberd control socket is unavailable; design ledger operations require a running faberd daemon.",
+                hint: "Start faberd with 'faber daemon start' and retry.",
+                operationId: request.operationId,
+                session: request.session,
+                epoch: request.epoch
+            ).toReceipt(op: request.op)
+        }
+        return dispatchViaDaemon(FaberDaemonClient.forEnvironment(), request: request)
+    }
+
+    private static func dispatchViaDaemon(
+        _ client: FaberDaemonClient,
+        request: DesignRequest
+    ) -> DesignReceipt {
         do {
-            let coordinator = try resolveCoordinator()
-            let ledger = coordinator.ledger
-
-            switch request.op {
-            case .describe:
-                unreachable()
-            case .status:
-                return try ledger.designStatus(request)
-            case .result:
-                return try ledger.designResult(request)
-            case .evidence:
-                return try ledger.designEvidence(request)
-            case .open:
-                return try ledger.openDesignSession(request)
-            case .capture:
-                return try ledger.captureDesignEvidence(request)
-            case .renew:
-                return try ledger.renewDesignLease(request)
-            case .close:
-                return try ledger.closeDesignSession(request)
-            case .cancel:
-                return try ledger.requestDesignCancel(request)
-            case .verify, .plan:
-                return try coordinator.submit(request, executor: defaultLocalDesignJobExecutor())
-            case .restore, .preview, .compare, .discard, .apply, .revert:
-                throw DesignContractError.domain(
-                    code: .unsupported,
-                    message: "Operation '\(request.op.rawValue)' is declared for stage '\(request.op.stage)' and is disabled.",
-                    hint: "Inspect enabled operations with 'faber design describe --json'.",
-                    operationId: request.operationId,
-                    session: request.session,
-                    epoch: request.epoch
-                )
-            }
+            return try client.design(request, autoLaunch: false)
         } catch let error as DesignContractError {
             return error.toReceipt(op: request.op)
+        } catch let posix as POSIXError where posix.code == .ENOENT || posix.code == .ECONNREFUSED {
+            return DesignContractError.domain(
+                code: .daemonUnavailable,
+                message: "faberd is unavailable (\(posix.localizedDescription)); design ledger operations require a running faberd daemon.",
+                hint: "Start faberd with 'faber daemon start' and retry.",
+                operationId: request.operationId,
+                session: request.session,
+                epoch: request.epoch
+            ).toReceipt(op: request.op)
         } catch {
             return DesignReceipt(
                 op: request.op,
@@ -540,75 +593,41 @@ enum DesignCommands {
                 epoch: request.epoch,
                 code: .outcomeUnknown,
                 retry: .reconcile,
-                message: error.localizedDescription
+                message: "faberd RPC failed: \(error.localizedDescription)"
             )
-        }
-    }
-
-    private static func defaultLocalDesignJobExecutor() -> DesignJobCoordinator.JobExecutor {
-        { _, request, isCancelled in
-            if isCancelled() { return .cancelled }
-            switch request.op {
-            case .verify:
-                if let suite = request.suite, suite != DesignWebSuiteDescriptor.webDesktop.suite {
-                    return .failed
-                }
-                guard let baseline = request.baseline, !baseline.isEmpty,
-                      let candidate = request.candidate, !candidate.isEmpty
-                else {
-                    return .failed
-                }
-                return isCancelled() ? .cancelled : .succeeded
-            case .plan:
-                return isCancelled() ? .cancelled : .succeeded
-            default:
-                return .failed
-            }
         }
     }
 
     private static func resolveResourceBudgetMetadata() -> DesignResourceBudgetMetadata {
-        if let client = daemonClientOverride, let health = try? client.health(),
-           let ceiling = health.memoryCeilingBytes
+        let client: FaberDaemonClient? = daemonClientOverride ?? (
+            coordinatorOverride == nil && FaberDaemonClient.isControlSocketPresent()
+                ? FaberDaemonClient.forEnvironment()
+                : nil
+        )
+        if let client,
+           let health = try? client.health(autoLaunch: false),
+           let ceiling = health.memoryCeilingBytes,
+           let used = health.usedMemoryBytes
         {
+            let available = ceiling > used ? ceiling - used : 0
+            let canAdmit = available > 0
             return DesignResourceBudgetMetadata(
                 memoryCeilingBytes: ceiling,
-                usedMemoryBytes: 0,
-                availableMemoryBytes: ceiling,
+                usedMemoryBytes: used,
+                availableMemoryBytes: available,
                 activeHeavyVMs: health.activeHeavyVMs ?? 0,
-                canAdmit: ceiling > 0,
-                reason: ceiling > 0 ? nil : "Daemon memory ceiling is zero."
+                canAdmit: canAdmit,
+                reason: canAdmit ? nil : "Memory ceiling exhausted (\(used)/\(ceiling) bytes)."
             )
         }
-        let physical = ProcessInfo.processInfo.physicalMemory
-        let ceiling = max(physical / 2, 1)
         return DesignResourceBudgetMetadata(
-            memoryCeilingBytes: ceiling,
+            memoryCeilingBytes: 0,
             usedMemoryBytes: 0,
-            availableMemoryBytes: ceiling,
+            availableMemoryBytes: 0,
             activeHeavyVMs: 0,
-            canAdmit: true,
-            reason: nil
+            canAdmit: false,
+            reason: "Scheduler snapshot unavailable"
         )
-    }
-
-    private static func resolveCoordinator() throws -> DesignJobCoordinator {
-        if let override = coordinatorOverride {
-            return override
-        }
-        let ledgerURL = defaultLedgerURL()
-        let ledger = try SQLiteLedger(url: ledgerURL)
-        return DesignJobCoordinator(ledger: ledger)
-    }
-
-    static func defaultLedgerURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        let base: URL
-        if let home = environment["FABER_HOME"], !home.isEmpty {
-            base = URL(fileURLWithPath: home, isDirectory: true)
-        } else {
-            base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".faber", isDirectory: true)
-        }
-        return base.appendingPathComponent("state/faber.db")
     }
 
     private static func unreachable() -> Never {

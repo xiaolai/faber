@@ -1,6 +1,9 @@
 import FaberProtocol
 import FaberSpecRegistry
 import Foundation
+#if canImport(ImageIO)
+import ImageIO
+#endif
 import SQLite3
 
 // MARK: - SQLite Design Invariant Report
@@ -101,7 +104,106 @@ extension SQLiteLedger {
             FOREIGN KEY (project_id, operation_id) REFERENCES design_ops(project_id, operation_id)
         );
         CREATE INDEX IF NOT EXISTS design_jobs_project_op ON design_jobs(project_id, operation_id);
+        CREATE TABLE IF NOT EXISTS design_frame_provenance (
+            frame_digest TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            session_id TEXT NOT NULL REFERENCES design_sessions(id),
+            width INTEGER NOT NULL CHECK (width > 0),
+            height INTEGER NOT NULL CHECK (height > 0),
+            captured_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            PRIMARY KEY (frame_digest, session_id)
+        );
+        CREATE INDEX IF NOT EXISTS design_frame_provenance_digest ON design_frame_provenance(frame_digest);
         """
+
+    public static let defaultFrameFreshnessMs: Int64 = 300_000
+
+    /// Validates that `data` actually decodes as a real raster image with positive pixel dimensions.
+    /// Rejects empty blobs, ASCII text, JSON receipts, and truncated 8-byte PNG signature stubs.
+    public static func validateDecodedImage(_ data: Data) -> (width: Int, height: Int)? {
+        guard !data.isEmpty else { return nil }
+        #if canImport(ImageIO)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width > 0,
+              image.height > 0
+        else {
+            return nil
+        }
+        return (image.width, image.height)
+        #else
+        return nil
+        #endif
+    }
+
+    /// Persists a real decoded image frame into `ArtifactStore` and records its
+    /// session/project provenance and capture freshness window in SQLite.
+    @discardableResult
+    public func registerDesignFrame(
+        projectId: String,
+        sessionId: String,
+        frameData: Data,
+        artifactStore: ArtifactStore? = nil,
+        capturedAt: Int64? = nil,
+        expiresAt: Int64? = nil
+    ) throws -> String {
+        guard let dims = Self.validateDecodedImage(frameData) else {
+            throw DesignContractError.domain(
+                code: .missingEvidence,
+                message: "Frame artifact bytes failed real image decode (expected decodable image with width > 0 and height > 0).",
+                session: sessionId
+            )
+        }
+        return try transaction {
+            let now = nowMs()
+            let lease = try loadSessionLocked(projectId: projectId, sessionId: sessionId)
+            guard !lease.closed else {
+                throw DesignContractError.domain(
+                    code: .expiredLease,
+                    message: "Cannot register frame for closed design session '\(sessionId)'.",
+                    session: sessionId,
+                    epoch: lease.epoch
+                )
+            }
+            guard let store = artifactStore ?? defaultArtifactStoreLocked() else {
+                throw DesignContractError.domain(
+                    code: .missingEvidence,
+                    message: "ArtifactStore is unavailable; cannot persist real frame bytes.",
+                    session: sessionId,
+                    epoch: lease.epoch
+                )
+            }
+            let digest = try store.put(frameData)
+            let readBack = try store.read(digest)
+            guard PureSwiftSHA256.hexDigest(of: readBack) == digest,
+                  Self.validateDecodedImage(readBack) != nil
+            else {
+                throw DesignContractError.domain(
+                    code: .missingEvidence,
+                    message: "Persisted frame artifact '\(digest)' failed readback verification.",
+                    session: sessionId,
+                    epoch: lease.epoch
+                )
+            }
+            let capAt = capturedAt ?? now
+            let expAt = expiresAt ?? (capAt + Self.defaultFrameFreshnessMs)
+            try query(
+                """
+                INSERT OR REPLACE INTO design_frame_provenance(
+                    frame_digest, project_id, session_id, width, height, captured_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    digest, projectId, sessionId,
+                    String(dims.width), String(dims.height),
+                    String(capAt), String(expAt),
+                ]
+            )
+            return digest
+        }
+    }
 
     func migrateDesignSchemaLocked() throws {
         guard sqlite3_exec(db, Self.designSchema, nil, nil, nil) == SQLITE_OK else {
@@ -698,14 +800,23 @@ extension SQLiteLedger {
             let buildId = request.buildId ?? lease.buildId
             let store = artifactStore ?? defaultArtifactStoreLocked()
 
-            // Blocker 2: Production capture requires real frame bytes persisted in ArtifactStore
-            // and re-verified on readback. Synthetic fallback is strictly test-only.
+            // Blocker 2: Production capture requires real decodable image bytes persisted in ArtifactStore,
+            // re-verified on readback, and bound by session/project provenance + capture freshness.
             let frameDigest: String
             if let frameData {
                 guard !frameData.isEmpty else {
                     throw DesignContractError.domain(
                         code: .missingEvidence,
                         message: "Captured frame payload is empty.",
+                        operationId: operationId,
+                        session: sessionId,
+                        epoch: lease.epoch
+                    )
+                }
+                guard let dims = Self.validateDecodedImage(frameData) else {
+                    throw DesignContractError.domain(
+                        code: .missingEvidence,
+                        message: "Captured frame payload failed real image decode (width > 0 and height > 0 required).",
                         operationId: operationId,
                         session: sessionId,
                         epoch: lease.epoch
@@ -734,10 +845,10 @@ extension SQLiteLedger {
                     )
                 }
                 let verifiedDigest = PureSwiftSHA256.hexDigest(of: readBack)
-                guard verifiedDigest == storedDigest else {
+                guard verifiedDigest == storedDigest, Self.validateDecodedImage(readBack) != nil else {
                     throw DesignContractError.domain(
                         code: .missingEvidence,
-                        message: "Frame artifact digest mismatch on readback for '\(storedDigest)'.",
+                        message: "Frame artifact digest or image decode mismatch on readback for '\(storedDigest)'.",
                         operationId: operationId,
                         session: sessionId,
                         epoch: lease.epoch
@@ -752,6 +863,19 @@ extension SQLiteLedger {
                         epoch: lease.epoch
                     )
                 }
+                let expAt = frameExpiresAt ?? (now + Self.defaultFrameFreshnessMs)
+                try query(
+                    """
+                    INSERT OR REPLACE INTO design_frame_provenance(
+                        frame_digest, project_id, session_id, width, height, captured_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        storedDigest, projectId, sessionId,
+                        String(dims.width), String(dims.height),
+                        String(now), String(expAt),
+                    ]
+                )
                 frameDigest = storedDigest
             } else if let requestedDigest = request.frameDigest {
                 if allowSyntheticForTesting {
@@ -782,6 +906,67 @@ extension SQLiteLedger {
                         throw DesignContractError.domain(
                             code: .missingEvidence,
                             message: "Frame artifact '\(requestedDigest)' failed digest verification on readback.",
+                            operationId: operationId,
+                            session: sessionId,
+                            epoch: lease.epoch
+                        )
+                    }
+                    guard Self.validateDecodedImage(readBack) != nil else {
+                        throw DesignContractError.domain(
+                            code: .missingEvidence,
+                            message: "Frame artifact '\(requestedDigest)' is not a valid decodable image (JSON receipts and truncated stubs are rejected).",
+                            operationId: operationId,
+                            session: sessionId,
+                            epoch: lease.epoch
+                        )
+                    }
+                    // Verify session/project provenance and capture freshness for referenced frameDigest.
+                    let provRows = try query(
+                        """
+                        SELECT project_id, session_id, captured_at, expires_at
+                          FROM design_frame_provenance
+                         WHERE frame_digest = ?
+                        """,
+                        [requestedDigest]
+                    )
+                    guard !provRows.isEmpty else {
+                        throw DesignContractError.domain(
+                            code: .missingEvidence,
+                            message: "Frame artifact '\(requestedDigest)' has no verified capture provenance for session '\(sessionId)'.",
+                            operationId: operationId,
+                            session: sessionId,
+                            epoch: lease.epoch
+                        )
+                    }
+                    guard let matching = provRows.first(where: { $0[1] == sessionId }) else {
+                        let anySameProject = provRows.contains { $0[0] == projectId }
+                        throw DesignContractError.domain(
+                            code: anySameProject ? .missingEvidence : .unauthorized,
+                            message: "Frame artifact '\(requestedDigest)' was captured for a different session/project and cannot be attached to session '\(sessionId)'.",
+                            operationId: operationId,
+                            session: sessionId,
+                            epoch: lease.epoch
+                        )
+                    }
+                    guard let provProject = matching[0],
+                          let capturedAt = matching[2].flatMap(Int64.init),
+                          let provExpiresAt = matching[3].flatMap(Int64.init)
+                    else {
+                        throw Failure.corruptRecord
+                    }
+                    guard provProject == projectId else {
+                        throw DesignContractError.domain(
+                            code: .unauthorized,
+                            message: "Frame artifact '\(requestedDigest)' belongs to project '\(provProject)', not '\(projectId)'.",
+                            operationId: operationId,
+                            session: sessionId,
+                            epoch: lease.epoch
+                        )
+                    }
+                    guard provExpiresAt > now, capturedAt <= now + 5_000 else {
+                        throw DesignContractError.domain(
+                            code: .missingEvidence,
+                            message: "Frame artifact '\(requestedDigest)' is stale or expired (expiresAt=\(provExpiresAt), now=\(now)).",
                             operationId: operationId,
                             session: sessionId,
                             epoch: lease.epoch
@@ -1116,21 +1301,26 @@ extension SQLiteLedger {
             if lease.frozen {
                 return try failBeforeDispatch(effect: "session_frozen")
             }
-            if let receiptJSON = row[6],
-               let accepted = try? JSONDecoder().decode(DesignReceipt.self, from: Data(receiptJSON.utf8))
-            {
-                if let expectedWriter = accepted.writerId, expectedWriter != lease.writerId {
-                    return try failBeforeDispatch(effect: "unauthorized")
-                }
-                if let expectedEpoch = accepted.epoch, expectedEpoch != lease.epoch {
-                    return try failBeforeDispatch(effect: "stale_base")
-                }
-                if let expectedGen = accepted.leaseGeneration, expectedGen != lease.leaseGeneration {
-                    return try failBeforeDispatch(effect: "stale_base")
-                }
-                if let expectedRev = accepted.revision, expectedRev != lease.revision {
-                    return try failBeforeDispatch(effect: "stale_base")
-                }
+            guard let receiptJSON = row[6],
+                  let accepted = try? JSONDecoder().decode(DesignReceipt.self, from: Data(receiptJSON.utf8)),
+                  let expectedWriter = accepted.writerId,
+                  let expectedEpoch = accepted.epoch,
+                  let expectedGen = accepted.leaseGeneration,
+                  let expectedRev = accepted.revision
+            else {
+                return try failBeforeDispatch(effect: "corrupt_accepted_snapshot")
+            }
+            if expectedWriter != lease.writerId {
+                return try failBeforeDispatch(effect: "unauthorized")
+            }
+            if expectedEpoch != lease.epoch {
+                return try failBeforeDispatch(effect: "stale_base")
+            }
+            if expectedGen != lease.leaseGeneration {
+                return try failBeforeDispatch(effect: "stale_base")
+            }
+            if expectedRev != lease.revision {
+                return try failBeforeDispatch(effect: "stale_base")
             }
 
             try query(
@@ -1541,7 +1731,12 @@ extension SQLiteLedger {
             if let receiptJSON = row[3],
                let stored = try? JSONDecoder().decode(DesignReceipt.self, from: Data(receiptJSON.utf8))
             {
-                return stored
+                return try annotateReplayValidityLocked(
+                    stored,
+                    projectId: projectId,
+                    now: nowMs(),
+                    markReplayed: false
+                )
             }
             return DesignReceipt(
                 op: .result,
@@ -1579,10 +1774,12 @@ extension SQLiteLedger {
                         session: record.sessionId
                     )
                 }
-                guard PureSwiftSHA256.hexDigest(of: bytes) == frameDigest else {
+                guard PureSwiftSHA256.hexDigest(of: bytes) == frameDigest,
+                      Self.validateDecodedImage(bytes) != nil
+                else {
                     throw DesignContractError.domain(
                         code: .missingEvidence,
-                        message: "Frame artifact '\(frameDigest)' for evidence '\(record.id)' failed digest verification on readback.",
+                        message: "Frame artifact '\(frameDigest)' for evidence '\(record.id)' failed digest or image decode verification on readback.",
                         session: record.sessionId
                     )
                 }
@@ -1928,7 +2125,8 @@ extension SQLiteLedger {
     private func annotateReplayValidityLocked(
         _ historical: DesignReceipt,
         projectId: String,
-        now: Int64
+        now: Int64,
+        markReplayed: Bool = true
     ) throws -> DesignReceipt {
         guard let sessionId = historical.session else {
             return historical
@@ -1946,6 +2144,9 @@ extension SQLiteLedger {
             currentStatus = "active"
         }
         let valid = (currentStatus == "active")
+        let invalidMessage = markReplayed
+            ? "Replayed historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(currentStatus)."
+            : "Historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(currentStatus)."
         return DesignReceipt(
             version: historical.version,
             op: historical.op,
@@ -1972,7 +2173,7 @@ extension SQLiteLedger {
             webSuite: historical.webSuite,
             dryRun: historical.dryRun,
             resourceBudget: historical.resourceBudget,
-            replayed: true,
+            replayed: markReplayed ? true : historical.replayed,
             currentSessionStatus: currentStatus,
             sessionValid: valid,
             frozen: lease.frozen,
@@ -1980,7 +2181,7 @@ extension SQLiteLedger {
             next: valid ? historical.next : [],
             code: historical.code,
             retry: historical.retry,
-            message: valid ? historical.message : "Replayed historical open receipt; session '\(sessionId)' is currently \(currentStatus).",
+            message: valid ? historical.message : invalidMessage,
             hint: historical.hint
         )
     }

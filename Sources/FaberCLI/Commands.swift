@@ -120,6 +120,20 @@ enum CLIRunner {
         let command: CLICommand
         do {
             command = try CLIParser.parse(arguments)
+        } catch let error as DesignCommands.ParseDomainError {
+            let receipt = error.error.toReceipt(op: error.op)
+            if wantsJSON {
+                let encoded = (try? encodeJSON(receipt))
+                    ?? #"{"version":1,"op":"status","status":"error","verified":false,"exitCode":5,"code":"OUTCOME_UNKNOWN","retry":"reconcile"}"#
+                return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: receipt.exitCode)
+            }
+            let code = receipt.code?.rawValue ?? "RUNTIME_ERROR"
+            let message = receipt.message ?? receipt.status
+            return CLIOutput(
+                stdout: "",
+                stderr: "\(CLIConstants.toolName) design \(receipt.op.rawValue): \(code) \(message)\n",
+                exitCode: receipt.exitCode
+            )
         } catch let error as CLIError {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: error.exitCode, json: wantsJSON)
         } catch let failure as AgentFailure {

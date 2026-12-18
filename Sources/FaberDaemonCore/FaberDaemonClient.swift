@@ -62,6 +62,7 @@ public struct DaemonHealthStatus: Codable, Equatable, Sendable {
     public let version: String
     public let uptimeMs: UInt64?
     public let memoryCeilingBytes: UInt64?
+    public let usedMemoryBytes: UInt64?
     public let activeHeavyVMs: Int?
     public let sessionsCount: Int?
 
@@ -70,6 +71,7 @@ public struct DaemonHealthStatus: Codable, Equatable, Sendable {
         version: String,
         uptimeMs: UInt64? = nil,
         memoryCeilingBytes: UInt64? = nil,
+        usedMemoryBytes: UInt64? = nil,
         activeHeavyVMs: Int? = nil,
         sessionsCount: Int? = nil
     ) {
@@ -77,6 +79,7 @@ public struct DaemonHealthStatus: Codable, Equatable, Sendable {
         self.version = version
         self.uptimeMs = uptimeMs
         self.memoryCeilingBytes = memoryCeilingBytes
+        self.usedMemoryBytes = usedMemoryBytes
         self.activeHeavyVMs = activeHeavyVMs
         self.sessionsCount = sessionsCount
     }
@@ -157,6 +160,15 @@ public struct FaberDaemonClient: Sendable {
         FaberDaemonClient(paths: DaemonPaths.fromEnvironment(environment), timeout: timeout)
     }
 
+    public static func isControlSocketPresent(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        var info = stat()
+        return lstat(DaemonPaths.controlSocketPath(environment: environment), &info) == 0
+            && info.st_mode & S_IFMT == S_IFSOCK
+            && info.st_uid == geteuid()
+    }
+
     public static func controlMode(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
@@ -165,10 +177,7 @@ public struct FaberDaemonClient: Sendable {
         }
         // One source of truth whenever faberd owns the session. Do not retry a
         // failed RPC in local mode, even if the socket disappears mid-command.
-        var info = stat()
-        return lstat(DaemonPaths.controlSocketPath(environment: environment), &info) == 0
-            && info.st_mode & S_IFMT == S_IFSOCK
-            && info.st_uid == geteuid() ? "daemon" : "local"
+        return isControlSocketPresent(environment: environment) ? "daemon" : "local"
     }
 
     private func connection(autoLaunch: Bool = true) throws -> UnixSocket {
@@ -194,8 +203,8 @@ public struct FaberDaemonClient: Sendable {
               case .integer(let pid) = health["pid"], pid > 0 else { throw POSIXError(.EPROTO) }
     }
 
-    public func health() throws -> DaemonHealthStatus {
-        try call("daemon.health").decode(DaemonHealthStatus.self)
+    public func health(autoLaunch: Bool = true) throws -> DaemonHealthStatus {
+        try call("daemon.health", autoLaunch: autoLaunch).decode(DaemonHealthStatus.self)
     }
 
     public func listSessions(targetId: String? = nil, platform: FaberPlatform? = nil) throws -> [DaemonSessionSummary] {

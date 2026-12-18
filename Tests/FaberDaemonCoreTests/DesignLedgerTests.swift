@@ -1,7 +1,9 @@
+import CoreGraphics
 import FaberDaemonCore
 import FaberProtocol
 import FaberSpecRegistry
 import Foundation
+import ImageIO
 import SQLite3
 import Synchronization
 import Testing
@@ -17,8 +19,46 @@ struct DesignLedgerTests {
     private let sourceDigest = String(repeating: "b", count: 64)
     private let receiptDigest = String(repeating: "e", count: 64)
 
-    private func putFrame(_ label: String) throws -> String {
-        try artifacts.put(Data("PNG-FRAME-\(label)".utf8))
+    private func makeValidPNG(seed: UInt8) throws -> Data {
+        let width = 4
+        let height = 4
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            pixels[i] = seed
+            pixels[i + 1] = seed &+ 40
+            pixels[i + 2] = seed &+ 80
+            pixels[i + 3] = 255
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try #require(CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let cgImage = try #require(context.makeImage())
+        let out = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        #expect(CGImageDestinationFinalize(dest))
+        return out as Data
+    }
+
+    private func putFrame(
+        _ ledger: SQLiteLedger,
+        projectId: String = "proj-1",
+        sessionId: String,
+        seed: UInt8
+    ) throws -> String {
+        try ledger.registerDesignFrame(
+            projectId: projectId,
+            sessionId: sessionId,
+            frameData: try makeValidPNG(seed: seed),
+            artifactStore: artifacts
+        )
     }
 
     private func openSession(
@@ -50,8 +90,8 @@ struct DesignLedgerTests {
         let ledger2 = try SQLiteLedger(url: database)
         let opened = try openSession(ledger1)
         let sessionId = try #require(opened.session)
-        let frame1 = try putFrame("concurrent-A")
-        let frame2 = try putFrame("concurrent-B")
+        let frame1 = try putFrame(ledger1, sessionId: sessionId, seed: 1)
+        let frame2 = try putFrame(ledger1, sessionId: sessionId, seed: 2)
 
         let reqA = try DesignRequest(
             op: .capture, projectId: "proj-1", operationId: "cap-A",
@@ -96,8 +136,8 @@ struct DesignLedgerTests {
         let ledger = try SQLiteLedger(url: database)
         let opened = try openSession(ledger)
         let sessionId = try #require(opened.session)
-        let frame1 = try putFrame("lost-receipt-1")
-        let frame2 = try putFrame("lost-receipt-2")
+        let frame1 = try putFrame(ledger, sessionId: sessionId, seed: 10)
+        let frame2 = try putFrame(ledger, sessionId: sessionId, seed: 11)
 
         let captureReq = try DesignRequest(
             op: .capture, projectId: "proj-1", operationId: "cap-17",
@@ -199,9 +239,9 @@ struct DesignLedgerTests {
         #expect(renewed.leaseGeneration == 2 && renewed.expiresAt == 90_000)
 
         // Old leaseGeneration=1 is now stale.
-        let frame1 = try putFrame("renew-1")
-        let frame2 = try putFrame("renew-2")
         let conn3 = try SQLiteLedger(url: database, nowMs: now)
+        let frame1 = try putFrame(conn3, sessionId: sessionId, seed: 20)
+        let frame2 = try putFrame(conn3, sessionId: sessionId, seed: 21)
         do {
             _ = try conn3.captureDesignEvidence(try DesignRequest(
                 op: .capture, projectId: "proj-1", operationId: "cap-stale-gen",
@@ -314,7 +354,7 @@ struct DesignLedgerTests {
         let sessionId = try #require(opened.session)
 
         // Enqueue one queued job and one running job before restart.
-        let frame1 = try putFrame("restart-1")
+        let frame1 = try putFrame(ledger, sessionId: sessionId, seed: 30)
         let queuedJob = try ledger.enqueueDesignJob(try DesignRequest(
             op: .verify, projectId: "proj-1", operationId: "pre-boot-q",
             session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
@@ -380,7 +420,7 @@ struct DesignLedgerTests {
         let sessionId = try #require(opened.session)
 
         // Valid cold verified evidence succeeds with real stored frame bytes.
-        let frame1 = try putFrame("cold-verified-1")
+        let frame1 = try putFrame(ledger, sessionId: sessionId, seed: 40)
         let cold = try ledger.captureDesignEvidence(
             try DesignRequest(
                 op: .capture, projectId: "proj-1", operationId: "cap-cold",
@@ -451,7 +491,7 @@ struct DesignLedgerTests {
         }
 
         // 3. Expired frame MUST fail with MISSING_EVIDENCE.
-        let realBytes = Data("REAL-PNG-FRAME-BYTES-001".utf8)
+        let realBytes = try makeValidPNG(seed: 50)
         do {
             _ = try ledger.captureDesignEvidence(
                 try DesignRequest(
@@ -514,7 +554,7 @@ struct DesignLedgerTests {
                 epoch: openA.epoch, leaseGeneration: openA.leaseGeneration,
                 baseRevision: 0, evidenceKind: .warm
             ),
-            frameData: Data("FRAME-FOR-PROJ-A".utf8),
+            frameData: try makeValidPNG(seed: 60),
             artifactStore: artifacts
         )
         let evidenceIdA = try #require(capA.evidence?.id)
@@ -656,5 +696,205 @@ struct DesignLedgerTests {
         #expect(replayedOpen.expired == true)
 
         #expect(try ledger.verifyDesignInvariants().isClean)
+    }
+
+    // MARK: - Re-Audit Counterexample Tests (Blocker 2 & High 2b)
+
+    @Test("Blocker 2: Reject JSON receipts, 8-byte PNG stubs, unregistered digests, foreign-session frames, and stale frames")
+    func realImageDecodeProvenanceAndFreshness() throws {
+        defer { cleanup() }
+        let clock = Mutex<Int64>(100_000)
+        let ledger = try SQLiteLedger(url: database, nowMs: { clock.withLock { $0 } })
+        let openA = try openSession(ledger, projectId: "proj-A", operationId: "open-A")
+        let sessionA = try #require(openA.session)
+        let openA2 = try openSession(ledger, projectId: "proj-A", operationId: "open-A2")
+        let sessionA2 = try #require(openA2.session)
+        let openB = try openSession(ledger, projectId: "proj-B", operationId: "open-B")
+        let sessionB = try #require(openB.session)
+
+        // 1. JSON receipt persisted in ArtifactStore MUST be rejected as a frame.
+        let jsonReceiptBytes = Data(#"{"ok":true,"status":"OBSERVED","cells":6}"#.utf8)
+        let jsonDigest = try artifacts.put(jsonReceiptBytes)
+        do {
+            _ = try ledger.captureDesignEvidence(
+                try DesignRequest(
+                    op: .capture, projectId: "proj-A", operationId: "cap-json-blob",
+                    session: sessionA, writerId: "writer-1",
+                    epoch: openA.epoch, leaseGeneration: openA.leaseGeneration,
+                    baseRevision: 0, frameDigest: jsonDigest, evidenceKind: .warm
+                ),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected MISSING_EVIDENCE for JSON-as-frame")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        // 2. Truncated 8-byte PNG signature stub MUST be rejected both via frameData and via frameDigest.
+        let stubPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data("cell-a".utf8)
+        do {
+            _ = try ledger.captureDesignEvidence(
+                try DesignRequest(
+                    op: .capture, projectId: "proj-A", operationId: "cap-stub-data",
+                    session: sessionA, writerId: "writer-1",
+                    epoch: openA.epoch, leaseGeneration: openA.leaseGeneration,
+                    baseRevision: 0, evidenceKind: .warm
+                ),
+                frameData: stubPNG,
+                artifactStore: artifacts
+            )
+            Issue.record("Expected MISSING_EVIDENCE for 8-byte PNG stub frameData")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        let stubDigest = try artifacts.put(stubPNG)
+        do {
+            _ = try ledger.captureDesignEvidence(
+                try DesignRequest(
+                    op: .capture, projectId: "proj-A", operationId: "cap-stub-digest",
+                    session: sessionA, writerId: "writer-1",
+                    epoch: openA.epoch, leaseGeneration: openA.leaseGeneration,
+                    baseRevision: 0, frameDigest: stubDigest, evidenceKind: .warm
+                ),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected MISSING_EVIDENCE for 8-byte PNG stub frameDigest")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        // 3. Valid PNG dumped into ArtifactStore WITHOUT provenance registration MUST be rejected.
+        let unregPNG = try makeValidPNG(seed: 71)
+        let unregDigest = try artifacts.put(unregPNG)
+        do {
+            _ = try ledger.captureDesignEvidence(
+                try DesignRequest(
+                    op: .capture, projectId: "proj-A", operationId: "cap-unregistered",
+                    session: sessionA, writerId: "writer-1",
+                    epoch: openA.epoch, leaseGeneration: openA.leaseGeneration,
+                    baseRevision: 0, frameDigest: unregDigest, evidenceKind: .warm
+                ),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected MISSING_EVIDENCE for unregistered frameDigest")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        // 4. Valid PNG registered for sessionA MUST be rejected in foreign sessionA2 (same project) and foreign sessionB (other project).
+        let sessionADigest = try ledger.registerDesignFrame(
+            projectId: "proj-A",
+            sessionId: sessionA,
+            frameData: try makeValidPNG(seed: 72),
+            artifactStore: artifacts,
+            capturedAt: 100_000,
+            expiresAt: 110_000
+        )
+        do {
+            _ = try ledger.captureDesignEvidence(
+                try DesignRequest(
+                    op: .capture, projectId: "proj-A", operationId: "cap-foreign-session",
+                    session: sessionA2, writerId: "writer-1",
+                    epoch: openA2.epoch, leaseGeneration: openA2.leaseGeneration,
+                    baseRevision: 0, frameDigest: sessionADigest, evidenceKind: .warm
+                ),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected MISSING_EVIDENCE for foreign session frame")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        do {
+            _ = try ledger.captureDesignEvidence(
+                try DesignRequest(
+                    op: .capture, projectId: "proj-B", operationId: "cap-foreign-project",
+                    session: sessionB, writerId: "writer-1",
+                    epoch: openB.epoch, leaseGeneration: openB.leaseGeneration,
+                    baseRevision: 0, frameDigest: sessionADigest, evidenceKind: .warm
+                ),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected UNAUTHORIZED for foreign project frame")
+        } catch let error as DesignContractError {
+            #expect(error.code == .unauthorized && error.exitCode == 1)
+        }
+
+        // 5. Stale/expired frame provenance MUST be rejected once clock passes expiresAt.
+        clock.withLock { $0 = 110_001 }
+        do {
+            _ = try ledger.captureDesignEvidence(
+                try DesignRequest(
+                    op: .capture, projectId: "proj-A", operationId: "cap-stale-frame",
+                    session: sessionA, writerId: "writer-1",
+                    epoch: openA.epoch, leaseGeneration: openA.leaseGeneration,
+                    baseRevision: 0, frameDigest: sessionADigest, evidenceKind: .warm
+                ),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected MISSING_EVIDENCE for stale frame")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        #expect(try ledger.verifyDesignInvariants().isClean)
+    }
+
+    @Test("High 2b: Missing/corrupt accepted snapshot halts dispatch, and result by operationId attaches current lease validity")
+    func dispatchSnapshotIntegrityAndResultLeaseValidity() throws {
+        defer { cleanup() }
+        let clock = Mutex<Int64>(20_000)
+        let ledger = try SQLiteLedger(url: database, nowMs: { clock.withLock { $0 } })
+        let opened = try openSession(ledger, ttlMs: 30_000)
+        let sessionId = try #require(opened.session)
+
+        // 1. Enqueue a job, then corrupt its accepted receipt_json in SQLite -> dispatch MUST halt (never skip checks!).
+        let job = try ledger.enqueueDesignJob(try DesignRequest(
+            op: .verify, projectId: "proj-1", operationId: "corrupt-snap-1",
+            session: sessionId, writerId: "writer-1",
+            epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
+            suite: "web-desktop", baseline: "A", candidate: "B"
+        ))
+        let jobId = try #require(job.jobId)
+
+        var db: OpaquePointer?
+        try #require(sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        #expect(sqlite3_exec(db, "UPDATE design_ops SET receipt_json = '{bad-json' WHERE operation_id = 'corrupt-snap-1';", nil, nil, nil) == SQLITE_OK)
+
+        #expect(try ledger.beginDesignJobExecution(jobId: jobId) == false)
+        let failedJob = try ledger.designResult(try DesignRequest(op: .result, projectId: "proj-1", jobId: jobId))
+        #expect(failedJob.job?.state == .failed)
+        #expect(failedJob.job?.effect == "corrupt_accepted_snapshot")
+
+        // 2. result by operationId while session is active -> historical receipt + sessionValid=true
+        let activeRes = try ledger.designResult(try DesignRequest(op: .result, projectId: "proj-1", targetOperationId: "open-1"))
+        #expect(activeRes.op == .open && activeRes.status == "opened")
+        #expect(activeRes.currentSessionStatus == "active")
+        #expect(activeRes.sessionValid == true)
+        #expect(activeRes.expired == false)
+
+        // 3. Advance clock past TTL -> result by operationId preserves historical receipt AND marks expired/invalid!
+        clock.withLock { $0 = 60_000 }
+        let expiredRes = try ledger.designResult(try DesignRequest(op: .result, projectId: "proj-1", targetOperationId: "open-1"))
+        #expect(expiredRes.op == .open && expiredRes.status == "opened")
+        #expect(expiredRes.currentSessionStatus == "expired")
+        #expect(expiredRes.sessionValid == false)
+        #expect(expiredRes.expired == true)
+
+        // 4. Open second session, close it, then query result by operationId -> preserves historical receipt AND marks closed/invalid!
+        let opened2 = try openSession(ledger, operationId: "open-2", ttlMs: 30_000)
+        let session2 = try #require(opened2.session)
+        _ = try ledger.closeDesignSession(try DesignRequest(
+            op: .close, projectId: "proj-1", operationId: "close-2",
+            session: session2, writerId: "writer-1",
+            epoch: opened2.epoch, leaseGeneration: opened2.leaseGeneration
+        ))
+        let closedRes = try ledger.designResult(try DesignRequest(op: .result, projectId: "proj-1", targetOperationId: "open-2"))
+        #expect(closedRes.op == .open && closedRes.status == "opened")
+        #expect(closedRes.currentSessionStatus == "closed")
+        #expect(closedRes.sessionValid == false)
+        #expect(closedRes.expired == true)
     }
 }
