@@ -220,4 +220,86 @@ struct ResourceGovernorTests {
         #expect(governor.usage.reservedBytes == 2 * gib)
         #expect(governor.usage.cloneGrowthBytes == 10 * gib)
     }
+
+    @Test func legacyWebReservationHasNonZeroBudgetAndChecksDisk() throws {
+        let webRes = ResourceGovernor.Reservation(platform: .web)
+        #expect(webRes.ramBytes == ResourceGovernor.WorkloadBudget.defaultInternalRAM(for: .browserPreview))
+        #expect(webRes.growthBytes == ResourceGovernor.WorkloadBudget.defaultInternalDisk(for: .browserPreview))
+        #expect(webRes.ramBytes > 0)
+        #expect(webRes.growthBytes > 0)
+
+        // Unknown disk capacity must fail closed for .web too (never skip disk check).
+        let unknownDisk = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in nil })
+        #expect(throws: ResourceGovernor.Refusal.self) {
+            try unknownDisk.admit(webRes, id: "web-unknown-disk")
+        }
+
+        // Insufficient disk headroom must refuse .web.
+        let lowDisk = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in ResourceGovernor.diskFloorBytes })
+        #expect(throws: ResourceGovernor.Refusal.self) {
+            try lowDisk.admit(webRes, id: "web-low-disk")
+        }
+
+        // Healthy disk admits .web and accounts for both RAM and disk growth.
+        let healthy = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 100 * gib })
+        try healthy.admit(webRes, id: "web-ok")
+        #expect(healthy.usage.reservedBytes == 2 * gib + webRes.ramBytes)
+        #expect(healthy.usage.cloneGrowthBytes == webRes.growthBytes)
+    }
+
+    @Test func localVMManagerRoutesThroughUnifiedReservationCoordinator() throws {
+        final class SpyCoordinator: VMReservationCoordinator {
+            let events = Mutex<[String]>([])
+            func reserveVMStart(
+                platform: FaberPlatform,
+                guestId: String,
+                hostGuestRAMBytes: UInt64?,
+                at volumeURL: URL
+            ) throws -> String {
+                events.withLock { $0.append("reserve:\(platform.rawValue)") }
+                return "lease-spy-1"
+            }
+            func confirmVMStarted(
+                leaseId: String,
+                guestId: String,
+                configuredRAMBytes: UInt64,
+                processId: Int32?,
+                processIdentity: String?
+            ) throws {
+                events.withLock { $0.append("confirm:\(leaseId)") }
+            }
+            func failVMStart(leaseId: String, confirmedNotRunning: Bool) throws {
+                events.withLock { $0.append("fail:\(leaseId):\(confirmedNotRunning)") }
+            }
+            func confirmVMStopped(platform: FaberPlatform, guestId: String, verified: Bool) throws {
+                events.withLock { $0.append("stop:\(platform.rawValue):\(verified)") }
+            }
+        }
+        struct FailingLaunchExecutor: RuntimeCommandExecutor {
+            let coordinator: SpyCoordinator
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                // By the time any backend command runs, reserveVMStart MUST already have committed!
+                if spec.arguments.contains("run") || spec.arguments.contains("start") {
+                    coordinator.events.withLock { $0.append("exec:\(spec.executable)") }
+                    return RuntimeCommandOutput(exitCode: 1, stdout: Data(), stderr: Data("boom".utf8))
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdout: Data("[]".utf8), stderr: Data())
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appending(path: "faber-vm-coord-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let spy = SpyCoordinator()
+        let governor = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib })
+        let manager = LocalVMManager(
+            executor: FailingLaunchExecutor(coordinator: spy),
+            vmRootDirectory: root,
+            governor: governor,
+            reservationCoordinator: spy
+        )
+        _ = try? manager.start(platform: .windows, name: "faber-windows")
+        let recorded = spy.events.withLock { $0 }
+        #expect(recorded.first == "reserve:windows")
+        #expect(recorded.contains("fail:lease-spy-1:true"))
+    }
 }

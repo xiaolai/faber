@@ -35,6 +35,15 @@ public final class GuestReservationStore: @unchecked Sendable {
                 return false
             }
         }
+
+        public var holdsForeground: Bool {
+            switch self {
+            case .reserving, .running, .paused, .unverified, .reprobeRequired:
+                return true
+            case .queued, .suspended, .cancelled, .released:
+                return false
+            }
+        }
     }
 
     public struct Record: Codable, Equatable, Sendable {
@@ -54,6 +63,10 @@ public final class GuestReservationStore: @unchecked Sendable {
         public var state: ReservationState
         public let createdAtMs: Int64
         public var updatedAtMs: Int64
+        public var configuredHostRAMBytes: UInt64?
+        public var processId: Int32?
+        public var processIdentity: String?
+        public var cancelRequested: Bool
 
         public init(
             host: String = "local",
@@ -71,7 +84,11 @@ public final class GuestReservationStore: @unchecked Sendable {
             measured: Bool = false,
             state: ReservationState,
             createdAtMs: Int64 = 0,
-            updatedAtMs: Int64 = 0
+            updatedAtMs: Int64 = 0,
+            configuredHostRAMBytes: UInt64? = nil,
+            processId: Int32? = nil,
+            processIdentity: String? = nil,
+            cancelRequested: Bool = false
         ) {
             self.host = host
             self.guest = guest
@@ -89,6 +106,53 @@ public final class GuestReservationStore: @unchecked Sendable {
             self.state = state
             self.createdAtMs = createdAtMs
             self.updatedAtMs = updatedAtMs
+            self.configuredHostRAMBytes = configuredHostRAMBytes
+            self.processId = processId
+            self.processIdentity = processIdentity
+            self.cancelRequested = cancelRequested
+        }
+    }
+
+    /// Durable physical VM guest instance record persisted independently of individual job leases,
+    /// so custom configured RAM (e.g. 16 GiB) and process identity survive job exits, warm reuse,
+    /// and daemon restarts without reverting to default 8 GiB.
+    public struct GuestInstance: Codable, Equatable, Sendable {
+        public let host: String
+        public let guest: String
+        public let platform: FaberPlatform
+        public let bootGeneration: UInt64
+        public var configuredRAMBytes: UInt64
+        public var hostRAMReservedBytes: UInt64
+        public var hostDiskReservedBytes: UInt64
+        public var processId: Int32?
+        public var processIdentity: String?
+        public var state: ReservationState
+        public var updatedAtMs: Int64
+
+        public init(
+            host: String = "local",
+            guest: String,
+            platform: FaberPlatform,
+            bootGeneration: UInt64,
+            configuredRAMBytes: UInt64,
+            hostRAMReservedBytes: UInt64,
+            hostDiskReservedBytes: UInt64,
+            processId: Int32? = nil,
+            processIdentity: String? = nil,
+            state: ReservationState,
+            updatedAtMs: Int64 = 0
+        ) {
+            self.host = host
+            self.guest = guest
+            self.platform = platform
+            self.bootGeneration = bootGeneration
+            self.configuredRAMBytes = configuredRAMBytes
+            self.hostRAMReservedBytes = hostRAMReservedBytes
+            self.hostDiskReservedBytes = hostDiskReservedBytes
+            self.processId = processId
+            self.processIdentity = processIdentity
+            self.state = state
+            self.updatedAtMs = updatedAtMs
         }
     }
 
@@ -96,12 +160,20 @@ public final class GuestReservationStore: @unchecked Sendable {
         case sqlite(String)
         case notFound(String)
         case invalidRecord(String)
+        case foregroundContended(host: String, guest: String, holderLeaseId: String?)
     }
 
     private let db: OpaquePointer
     private let lock = NSLock()
     private let nowMs: @Sendable () -> Int64
     private static let transientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    private static let recordColumns = """
+        lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
+        ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
+        requires_foreground, measured, state, created_at, updated_at,
+        configured_host_ram_bytes, process_id, process_identity, cancel_requested
+        """
 
     public init(
         url: URL,
@@ -139,6 +211,13 @@ public final class GuestReservationStore: @unchecked Sendable {
             guard sqlite3_exec(db, Self.schema, nil, nil, nil) == SQLITE_OK else {
                 throw sqliteError
             }
+            try ensureColumnUnlocked(table: "guest_reservations", column: "configured_host_ram_bytes", definition: "INTEGER")
+            try ensureColumnUnlocked(table: "guest_reservations", column: "process_id", definition: "INTEGER")
+            try ensureColumnUnlocked(table: "guest_reservations", column: "process_identity", definition: "TEXT")
+            try ensureColumnUnlocked(table: "guest_reservations", column: "cancel_requested", definition: "INTEGER NOT NULL DEFAULT 0")
+            guard sqlite3_exec(db, Self.indexesSchema, nil, nil, nil) == SQLITE_OK else {
+                throw sqliteError
+            }
             try query("INSERT OR IGNORE INTO reservation_meta(key, value) VALUES ('boot_generation', '1')")
         }
     }
@@ -174,52 +253,86 @@ public final class GuestReservationStore: @unchecked Sendable {
             throw Failure.invalidRecord("Reservation host, guest, jobId, and leaseId must be non-empty")
         }
         return try transaction {
+            if record.requiresForeground && record.state.holdsForeground {
+                if let holder = try activeForegroundRecordUnlocked(
+                    host: record.host,
+                    guest: record.guest,
+                    bootGeneration: record.bootGeneration
+                ), holder.leaseId != record.leaseId {
+                    throw Failure.foregroundContended(
+                        host: record.host,
+                        guest: record.guest,
+                        holderLeaseId: holder.leaseId
+                    )
+                }
+            }
             let now = nowMs()
             let created = record.createdAtMs > 0 ? record.createdAtMs : now
             let updated = record.updatedAtMs > 0 ? record.updatedAtMs : now
-            try query("""
-                INSERT INTO guest_reservations(
-                    lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
-                    ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
-                    requires_foreground, measured, state, created_at, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """, [
-                record.leaseId,
-                record.host,
-                record.guest,
-                record.platform.rawValue,
-                record.workloadKind.rawValue,
-                String(record.bootGeneration),
-                record.jobId,
-                String(record.ramReservedBytes),
-                String(record.diskReservedBytes),
-                String(record.guestInternalRAMBytes),
-                String(record.guestInternalDiskBytes),
-                record.requiresForeground ? "1" : "0",
-                record.measured ? "1" : "0",
-                record.state.rawValue,
-                String(created),
-                String(updated),
-            ])
-            var stored = record
-            stored.updatedAtMs = updated
+            do {
+                try query("""
+                    INSERT INTO guest_reservations(
+                        lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
+                        ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
+                        requires_foreground, measured, state, created_at, updated_at,
+                        configured_host_ram_bytes, process_id, process_identity, cancel_requested
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, [
+                    record.leaseId,
+                    record.host,
+                    record.guest,
+                    record.platform.rawValue,
+                    record.workloadKind.rawValue,
+                    String(record.bootGeneration),
+                    record.jobId,
+                    String(record.ramReservedBytes),
+                    String(record.diskReservedBytes),
+                    String(record.guestInternalRAMBytes),
+                    String(record.guestInternalDiskBytes),
+                    record.requiresForeground ? "1" : "0",
+                    record.measured ? "1" : "0",
+                    record.state.rawValue,
+                    String(created),
+                    String(updated),
+                    record.configuredHostRAMBytes.map(String.init),
+                    record.processId.map(String.init),
+                    record.processIdentity,
+                    record.cancelRequested ? "1" : "0",
+                ])
+            } catch Failure.sqlite(let message) where message.contains("UNIQUE constraint failed") &&
+                record.requiresForeground && record.state.holdsForeground {
+                let holder = try? activeForegroundRecordUnlocked(
+                    host: record.host,
+                    guest: record.guest,
+                    bootGeneration: record.bootGeneration
+                )
+                throw Failure.foregroundContended(
+                    host: record.host,
+                    guest: record.guest,
+                    holderLeaseId: holder?.leaseId
+                )
+            }
             return Record(
-                host: stored.host,
-                guest: stored.guest,
-                platform: stored.platform,
-                workloadKind: stored.workloadKind,
-                bootGeneration: stored.bootGeneration,
-                jobId: stored.jobId,
-                leaseId: stored.leaseId,
-                ramReservedBytes: stored.ramReservedBytes,
-                diskReservedBytes: stored.diskReservedBytes,
-                guestInternalRAMBytes: stored.guestInternalRAMBytes,
-                guestInternalDiskBytes: stored.guestInternalDiskBytes,
-                requiresForeground: stored.requiresForeground,
-                measured: stored.measured,
-                state: stored.state,
+                host: record.host,
+                guest: record.guest,
+                platform: record.platform,
+                workloadKind: record.workloadKind,
+                bootGeneration: record.bootGeneration,
+                jobId: record.jobId,
+                leaseId: record.leaseId,
+                ramReservedBytes: record.ramReservedBytes,
+                diskReservedBytes: record.diskReservedBytes,
+                guestInternalRAMBytes: record.guestInternalRAMBytes,
+                guestInternalDiskBytes: record.guestInternalDiskBytes,
+                requiresForeground: record.requiresForeground,
+                measured: record.measured,
+                state: record.state,
                 createdAtMs: created,
-                updatedAtMs: updated
+                updatedAtMs: updated,
+                configuredHostRAMBytes: record.configuredHostRAMBytes,
+                processId: record.processId,
+                processIdentity: record.processIdentity,
+                cancelRequested: record.cancelRequested
             )
         }
     }
@@ -233,45 +346,82 @@ public final class GuestReservationStore: @unchecked Sendable {
         diskReservedBytes: UInt64? = nil,
         guestInternalRAMBytes: UInt64? = nil,
         guestInternalDiskBytes: UInt64? = nil,
-        measured: Bool? = nil
+        measured: Bool? = nil,
+        guest: String? = nil,
+        configuredHostRAMBytes: UInt64? = nil,
+        processId: Int32? = nil,
+        processIdentity: String? = nil,
+        cancelRequested: Bool? = nil
     ) throws -> Record {
         try transaction {
-            guard var current = try fetchRecordUnlocked(leaseId: leaseId) else {
+            guard let current = try fetchRecordUnlocked(leaseId: leaseId) else {
                 throw Failure.notFound(leaseId)
             }
-            let now = nowMs()
+            let nextGuest = guest ?? current.guest
             let nextBoot = bootGeneration ?? current.bootGeneration
+            if current.requiresForeground && state.holdsForeground {
+                if let holder = try activeForegroundRecordUnlocked(
+                    host: current.host,
+                    guest: nextGuest,
+                    bootGeneration: nextBoot
+                ), holder.leaseId != leaseId {
+                    throw Failure.foregroundContended(
+                        host: current.host,
+                        guest: nextGuest,
+                        holderLeaseId: holder.leaseId
+                    )
+                }
+            }
+            let now = nowMs()
             let nextRAM = ramReservedBytes ?? current.ramReservedBytes
             let nextDisk = diskReservedBytes ?? current.diskReservedBytes
             let nextGuestRAM = guestInternalRAMBytes ?? current.guestInternalRAMBytes
             let nextGuestDisk = guestInternalDiskBytes ?? current.guestInternalDiskBytes
             let nextMeasured = measured ?? current.measured
-            try query("""
-                UPDATE guest_reservations
-                SET state=?, boot_generation=?, ram_reserved_bytes=?, disk_reserved_bytes=?,
-                    guest_internal_ram_bytes=?, guest_internal_disk_bytes=?, measured=?, updated_at=?
-                WHERE lease_id=?
-                """, [
-                state.rawValue,
-                String(nextBoot),
-                String(nextRAM),
-                String(nextDisk),
-                String(nextGuestRAM),
-                String(nextGuestDisk),
-                nextMeasured ? "1" : "0",
-                String(now),
-                leaseId,
-            ])
-            current.state = state
-            current.ramReservedBytes = nextRAM
-            current.diskReservedBytes = nextDisk
-            current.guestInternalRAMBytes = nextGuestRAM
-            current.guestInternalDiskBytes = nextGuestDisk
-            current.measured = nextMeasured
-            current.updatedAtMs = now
+            let nextConfiguredRAM = configuredHostRAMBytes ?? current.configuredHostRAMBytes
+            let nextPID = processId ?? current.processId
+            let nextIdentity = processIdentity ?? current.processIdentity
+            let nextCancel = cancelRequested ?? current.cancelRequested
+            do {
+                try query("""
+                    UPDATE guest_reservations
+                    SET guest=?, state=?, boot_generation=?, ram_reserved_bytes=?, disk_reserved_bytes=?,
+                        guest_internal_ram_bytes=?, guest_internal_disk_bytes=?, measured=?,
+                        configured_host_ram_bytes=?, process_id=?, process_identity=?, cancel_requested=?,
+                        updated_at=?
+                    WHERE lease_id=?
+                    """, [
+                    nextGuest,
+                    state.rawValue,
+                    String(nextBoot),
+                    String(nextRAM),
+                    String(nextDisk),
+                    String(nextGuestRAM),
+                    String(nextGuestDisk),
+                    nextMeasured ? "1" : "0",
+                    nextConfiguredRAM.map(String.init),
+                    nextPID.map(String.init),
+                    nextIdentity,
+                    nextCancel ? "1" : "0",
+                    String(now),
+                    leaseId,
+                ])
+            } catch Failure.sqlite(let message) where message.contains("UNIQUE constraint failed") &&
+                current.requiresForeground && state.holdsForeground {
+                let holder = try? activeForegroundRecordUnlocked(
+                    host: current.host,
+                    guest: nextGuest,
+                    bootGeneration: nextBoot
+                )
+                throw Failure.foregroundContended(
+                    host: current.host,
+                    guest: nextGuest,
+                    holderLeaseId: holder?.leaseId
+                )
+            }
             return Record(
                 host: current.host,
-                guest: current.guest,
+                guest: nextGuest,
                 platform: current.platform,
                 workloadKind: current.workloadKind,
                 bootGeneration: nextBoot,
@@ -285,8 +435,41 @@ public final class GuestReservationStore: @unchecked Sendable {
                 measured: nextMeasured,
                 state: state,
                 createdAtMs: current.createdAtMs,
-                updatedAtMs: now
+                updatedAtMs: now,
+                configuredHostRAMBytes: nextConfiguredRAM,
+                processId: nextPID,
+                processIdentity: nextIdentity,
+                cancelRequested: nextCancel
             )
+        }
+    }
+
+    @discardableResult
+    public func markCancelRequested(leaseId: String) throws -> Record {
+        try transaction {
+            guard let current = try fetchRecordUnlocked(leaseId: leaseId) else {
+                throw Failure.notFound(leaseId)
+            }
+            let now = nowMs()
+            try query("""
+                UPDATE guest_reservations
+                SET cancel_requested=1, updated_at=?
+                WHERE lease_id=?
+                """, [String(now), leaseId])
+            var updated = current
+            updated.cancelRequested = true
+            updated.updatedAtMs = now
+            return updated
+        }
+    }
+
+    public func activeForegroundRecord(
+        host: String,
+        guest: String,
+        bootGeneration: UInt64? = nil
+    ) throws -> Record? {
+        try lock.withLock {
+            try activeForegroundRecordUnlocked(host: host, guest: guest, bootGeneration: bootGeneration)
         }
     }
 
@@ -299,9 +482,7 @@ public final class GuestReservationStore: @unchecked Sendable {
     public func records(forJobId jobId: String) throws -> [Record] {
         try lock.withLock {
             let rows = try query("""
-                SELECT lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
-                       ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
-                       requires_foreground, measured, state, created_at, updated_at
+                SELECT \(Self.recordColumns)
                 FROM guest_reservations
                 WHERE job_id=?
                 ORDER BY rowid ASC
@@ -313,9 +494,7 @@ public final class GuestReservationStore: @unchecked Sendable {
     public func activeRecords(host: String? = nil, guest: String? = nil) throws -> [Record] {
         try lock.withLock {
             let rows = try query("""
-                SELECT lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
-                       ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
-                       requires_foreground, measured, state, created_at, updated_at
+                SELECT \(Self.recordColumns)
                 FROM guest_reservations
                 WHERE state IN ('queued','reserving','running','paused','suspended','unverified','reprobeRequired')
                   AND (?1 IS NULL OR host=?1)
@@ -326,12 +505,22 @@ public final class GuestReservationStore: @unchecked Sendable {
         }
     }
 
+    public func queuedRecords() throws -> [Record] {
+        try lock.withLock {
+            let rows = try query("""
+                SELECT \(Self.recordColumns)
+                FROM guest_reservations
+                WHERE state='queued'
+                ORDER BY rowid ASC
+                """)
+            return try rows.map(decodeRow)
+        }
+    }
+
     public func allRecords() throws -> [Record] {
         try lock.withLock {
             let rows = try query("""
-                SELECT lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
-                       ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
-                       requires_foreground, measured, state, created_at, updated_at
+                SELECT \(Self.recordColumns)
                 FROM guest_reservations
                 ORDER BY rowid ASC
                 """)
@@ -339,11 +528,213 @@ public final class GuestReservationStore: @unchecked Sendable {
         }
     }
 
+    // MARK: - Durable Guest Instance Persistence
+
+    @discardableResult
+    public func upsertGuestInstance(_ instance: GuestInstance) throws -> GuestInstance {
+        guard !instance.host.isEmpty, !instance.guest.isEmpty else {
+            throw Failure.invalidRecord("Guest instance host and guest must be non-empty")
+        }
+        return try transaction {
+            let now = nowMs()
+            let updatedAt = instance.updatedAtMs > 0 ? instance.updatedAtMs : now
+            try query("""
+                INSERT INTO guest_instances(
+                    host, guest, platform, boot_generation, configured_ram_bytes,
+                    host_ram_reserved_bytes, host_disk_reserved_bytes,
+                    process_id, process_identity, state, updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(host, guest) DO UPDATE SET
+                    platform=excluded.platform,
+                    boot_generation=excluded.boot_generation,
+                    configured_ram_bytes=excluded.configured_ram_bytes,
+                    host_ram_reserved_bytes=excluded.host_ram_reserved_bytes,
+                    host_disk_reserved_bytes=excluded.host_disk_reserved_bytes,
+                    process_id=COALESCE(excluded.process_id, guest_instances.process_id),
+                    process_identity=COALESCE(excluded.process_identity, guest_instances.process_identity),
+                    state=excluded.state,
+                    updated_at=excluded.updated_at
+                """, [
+                instance.host,
+                instance.guest,
+                instance.platform.rawValue,
+                String(instance.bootGeneration),
+                String(instance.configuredRAMBytes),
+                String(instance.hostRAMReservedBytes),
+                String(instance.hostDiskReservedBytes),
+                instance.processId.map(String.init),
+                instance.processIdentity,
+                instance.state.rawValue,
+                String(updatedAt),
+            ])
+            var stored = instance
+            stored.updatedAtMs = updatedAt
+            return stored
+        }
+    }
+
+    public func guestInstance(host: String = "local", guest: String) throws -> GuestInstance? {
+        try lock.withLock {
+            try fetchGuestInstanceUnlocked(host: host, guest: guest)
+        }
+    }
+
+    public func activeGuestInstances(host: String? = nil) throws -> [GuestInstance] {
+        try lock.withLock {
+            let rows = try query("""
+                SELECT host, guest, platform, boot_generation, configured_ram_bytes,
+                       host_ram_reserved_bytes, host_disk_reserved_bytes,
+                       process_id, process_identity, state, updated_at
+                FROM guest_instances
+                WHERE state IN ('reserving','running','paused','suspended','unverified','reprobeRequired')
+                  AND (?1 IS NULL OR host=?1)
+                ORDER BY rowid ASC
+                """, [host])
+            return try rows.map(decodeGuestInstanceRow)
+        }
+    }
+
+    @discardableResult
+    public func updateGuestInstanceState(
+        host: String = "local",
+        guest: String,
+        state: ReservationState,
+        bootGeneration: UInt64? = nil,
+        configuredRAMBytes: UInt64? = nil,
+        hostRAMReservedBytes: UInt64? = nil,
+        hostDiskReservedBytes: UInt64? = nil,
+        processId: Int32? = nil,
+        processIdentity: String? = nil
+    ) throws -> GuestInstance? {
+        try transaction {
+            guard let current = try fetchGuestInstanceUnlocked(host: host, guest: guest) else {
+                return nil
+            }
+            let now = nowMs()
+            let nextBoot = bootGeneration ?? current.bootGeneration
+            let nextConfigured = configuredRAMBytes ?? current.configuredRAMBytes
+            let nextHostRAM = hostRAMReservedBytes ?? current.hostRAMReservedBytes
+            let nextHostDisk = hostDiskReservedBytes ?? current.hostDiskReservedBytes
+            let nextPID = processId ?? current.processId
+            let nextIdentity = processIdentity ?? current.processIdentity
+            try query("""
+                UPDATE guest_instances
+                SET state=?, boot_generation=?, configured_ram_bytes=?,
+                    host_ram_reserved_bytes=?, host_disk_reserved_bytes=?,
+                    process_id=?, process_identity=?, updated_at=?
+                WHERE host=? AND guest=?
+                """, [
+                state.rawValue,
+                String(nextBoot),
+                String(nextConfigured),
+                String(nextHostRAM),
+                String(nextHostDisk),
+                nextPID.map(String.init),
+                nextIdentity,
+                String(now),
+                host,
+                guest,
+            ])
+            return GuestInstance(
+                host: current.host,
+                guest: current.guest,
+                platform: current.platform,
+                bootGeneration: nextBoot,
+                configuredRAMBytes: nextConfigured,
+                hostRAMReservedBytes: nextHostRAM,
+                hostDiskReservedBytes: nextHostDisk,
+                processId: nextPID,
+                processIdentity: nextIdentity,
+                state: state,
+                updatedAtMs: now
+            )
+        }
+    }
+
+    public func rebindGuestInstance(
+        host: String = "local",
+        from oldGuest: String,
+        to newGuest: String,
+        processIdentity: String? = nil
+    ) throws {
+        guard oldGuest != newGuest else { return }
+        try transaction {
+            guard let existing = try fetchGuestInstanceUnlocked(host: host, guest: oldGuest) else { return }
+            let now = nowMs()
+            try query("DELETE FROM guest_instances WHERE host=? AND guest=?", [host, oldGuest])
+            try query("""
+                INSERT INTO guest_instances(
+                    host, guest, platform, boot_generation, configured_ram_bytes,
+                    host_ram_reserved_bytes, host_disk_reserved_bytes,
+                    process_id, process_identity, state, updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(host, guest) DO UPDATE SET
+                    configured_ram_bytes=MAX(guest_instances.configured_ram_bytes, excluded.configured_ram_bytes),
+                    host_ram_reserved_bytes=MAX(guest_instances.host_ram_reserved_bytes, excluded.host_ram_reserved_bytes),
+                    host_disk_reserved_bytes=MAX(guest_instances.host_disk_reserved_bytes, excluded.host_disk_reserved_bytes),
+                    process_identity=COALESCE(excluded.process_identity, guest_instances.process_identity),
+                    state=excluded.state,
+                    updated_at=excluded.updated_at
+                """, [
+                existing.host,
+                newGuest,
+                existing.platform.rawValue,
+                String(existing.bootGeneration),
+                String(existing.configuredRAMBytes),
+                String(existing.hostRAMReservedBytes),
+                String(existing.hostDiskReservedBytes),
+                existing.processId.map(String.init),
+                processIdentity ?? existing.processIdentity,
+                existing.state.rawValue,
+                String(now),
+            ])
+        }
+    }
+
+    // MARK: - Private SQLite Helpers
+
+    private func ensureColumnUnlocked(table: String, column: String, definition: String) throws {
+        let cols = try query("PRAGMA table_info(\(table))")
+        let names = Set(cols.compactMap { $0.count > 1 ? $0[1] : nil })
+        if !names.contains(column) {
+            try query("ALTER TABLE \(table) ADD COLUMN \(column) \(definition)")
+        }
+    }
+
+    private func activeForegroundRecordUnlocked(
+        host: String,
+        guest: String,
+        bootGeneration: UInt64?
+    ) throws -> Record? {
+        let rows: [[String?]]
+        if let bootGeneration {
+            rows = try query("""
+                SELECT \(Self.recordColumns)
+                FROM guest_reservations
+                WHERE host=? AND guest=? AND boot_generation=?
+                  AND requires_foreground=1
+                  AND state IN ('reserving','running','paused','unverified','reprobeRequired')
+                ORDER BY rowid ASC
+                LIMIT 1
+                """, [host, guest, String(bootGeneration)])
+        } else {
+            rows = try query("""
+                SELECT \(Self.recordColumns)
+                FROM guest_reservations
+                WHERE host=? AND guest=?
+                  AND requires_foreground=1
+                  AND state IN ('reserving','running','paused','unverified','reprobeRequired')
+                ORDER BY rowid ASC
+                LIMIT 1
+                """, [host, guest])
+        }
+        guard let first = rows.first else { return nil }
+        return try decodeRow(first)
+    }
+
     private func fetchRecordUnlocked(leaseId: String) throws -> Record? {
         let rows = try query("""
-            SELECT lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
-                   ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
-                   requires_foreground, measured, state, created_at, updated_at
+            SELECT \(Self.recordColumns)
             FROM guest_reservations
             WHERE lease_id=?
             """, [leaseId])
@@ -351,8 +742,20 @@ public final class GuestReservationStore: @unchecked Sendable {
         return try decodeRow(first)
     }
 
+    private func fetchGuestInstanceUnlocked(host: String, guest: String) throws -> GuestInstance? {
+        let rows = try query("""
+            SELECT host, guest, platform, boot_generation, configured_ram_bytes,
+                   host_ram_reserved_bytes, host_disk_reserved_bytes,
+                   process_id, process_identity, state, updated_at
+            FROM guest_instances
+            WHERE host=? AND guest=?
+            """, [host, guest])
+        guard let first = rows.first else { return nil }
+        return try decodeGuestInstanceRow(first)
+    }
+
     private func decodeRow(_ row: [String?]) throws -> Record {
-        guard row.count == 16,
+        guard row.count == 20,
               let leaseId = row[0],
               let host = row[1],
               let guest = row[2],
@@ -371,6 +774,10 @@ public final class GuestReservationStore: @unchecked Sendable {
               let updated = row[15].flatMap(Int64.init) else {
             throw Failure.invalidRecord("Corrupt guest_reservations row")
         }
+        let configuredHostRAM = row[16].flatMap(UInt64.init)
+        let processId = row[17].flatMap(Int32.init)
+        let processIdentity = row[18]
+        let cancelRequested = row[19] == "1"
         return Record(
             host: host,
             guest: guest,
@@ -387,7 +794,39 @@ public final class GuestReservationStore: @unchecked Sendable {
             measured: measured == "1",
             state: state,
             createdAtMs: created,
-            updatedAtMs: updated
+            updatedAtMs: updated,
+            configuredHostRAMBytes: configuredHostRAM,
+            processId: processId,
+            processIdentity: processIdentity,
+            cancelRequested: cancelRequested
+        )
+    }
+
+    private func decodeGuestInstanceRow(_ row: [String?]) throws -> GuestInstance {
+        guard row.count == 11,
+              let host = row[0],
+              let guest = row[1],
+              let platform = row[2].flatMap(FaberPlatform.init),
+              let bootGeneration = row[3].flatMap(UInt64.init),
+              let configuredRAM = row[4].flatMap(UInt64.init),
+              let hostRAM = row[5].flatMap(UInt64.init),
+              let hostDisk = row[6].flatMap(UInt64.init),
+              let state = row[9].flatMap(ReservationState.init),
+              let updatedAt = row[10].flatMap(Int64.init) else {
+            throw Failure.invalidRecord("Corrupt guest_instances row")
+        }
+        return GuestInstance(
+            host: host,
+            guest: guest,
+            platform: platform,
+            bootGeneration: bootGeneration,
+            configuredRAMBytes: configuredRAM,
+            hostRAMReservedBytes: hostRAM,
+            hostDiskReservedBytes: hostDisk,
+            processId: row[7].flatMap(Int32.init),
+            processIdentity: row[8],
+            state: state,
+            updatedAtMs: updatedAt
         )
     }
 
@@ -476,11 +915,36 @@ public final class GuestReservationStore: @unchecked Sendable {
             measured INTEGER NOT NULL,
             state TEXT NOT NULL,
             created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
+            updated_at INTEGER NOT NULL,
+            configured_host_ram_bytes INTEGER,
+            process_id INTEGER,
+            process_identity TEXT,
+            cancel_requested INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS guest_instances (
+            host TEXT NOT NULL,
+            guest TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            boot_generation INTEGER NOT NULL,
+            configured_ram_bytes INTEGER NOT NULL,
+            host_ram_reserved_bytes INTEGER NOT NULL,
+            host_disk_reserved_bytes INTEGER NOT NULL,
+            process_id INTEGER,
+            process_identity TEXT,
+            state TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (host, guest)
+        );
+        """
+
+    private static let indexesSchema = """
         CREATE INDEX IF NOT EXISTS idx_guest_reservations_host_guest_state
             ON guest_reservations(host, guest, state);
         CREATE INDEX IF NOT EXISTS idx_guest_reservations_job_id
             ON guest_reservations(job_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_guest_reservations_unique_active_fg
+            ON guest_reservations(host, guest, boot_generation)
+            WHERE requires_foreground = 1
+              AND state IN ('reserving', 'running', 'paused', 'unverified', 'reprobeRequired');
         """
 }
