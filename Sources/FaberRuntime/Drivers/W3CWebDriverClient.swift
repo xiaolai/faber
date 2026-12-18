@@ -261,18 +261,20 @@ public struct WebProductCapabilities: Codable, Equatable, Sendable {
     public let hasContinuousVideo: Bool
     public let captureMode: WebBrowserCaptureMode
     public let accessibilitySource: WebAccessibilitySource
+    public let capabilitySources: [String: String]
 
     public init(
         canLaunch: Bool = true,
-        canNavigate: Bool = true,
-        canInput: Bool = true,
-        canScreenshot: Bool = true,
-        canMeasureDOM: Bool = true,
+        canNavigate: Bool = false,
+        canInput: Bool = false,
+        canScreenshot: Bool = false,
+        canMeasureDOM: Bool = false,
         hasSystemAX: Bool = false,
         hasAxe: Bool = false,
         hasContinuousVideo: Bool = false,
         captureMode: WebBrowserCaptureMode = .screenshotOnly,
-        accessibilitySource: WebAccessibilitySource = .domInferred
+        accessibilitySource: WebAccessibilitySource = .domInferred,
+        capabilitySources: [String: String] = [:]
     ) {
         self.canLaunch = canLaunch
         self.canNavigate = canNavigate
@@ -284,6 +286,28 @@ public struct WebProductCapabilities: Codable, Equatable, Sendable {
         self.hasContinuousVideo = hasContinuousVideo
         self.captureMode = captureMode
         self.accessibilitySource = accessibilitySource
+        self.capabilitySources = capabilitySources
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case canLaunch, canNavigate, canInput, canScreenshot, canMeasureDOM
+        case hasSystemAX, hasAxe, hasContinuousVideo, captureMode, accessibilitySource
+        case capabilitySources
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.canLaunch = try c.decode(Bool.self, forKey: .canLaunch)
+        self.canNavigate = try c.decode(Bool.self, forKey: .canNavigate)
+        self.canInput = try c.decode(Bool.self, forKey: .canInput)
+        self.canScreenshot = try c.decode(Bool.self, forKey: .canScreenshot)
+        self.canMeasureDOM = try c.decode(Bool.self, forKey: .canMeasureDOM)
+        self.hasSystemAX = try c.decode(Bool.self, forKey: .hasSystemAX)
+        self.hasAxe = try c.decode(Bool.self, forKey: .hasAxe)
+        self.hasContinuousVideo = try c.decode(Bool.self, forKey: .hasContinuousVideo)
+        self.captureMode = try c.decode(WebBrowserCaptureMode.self, forKey: .captureMode)
+        self.accessibilitySource = try c.decode(WebAccessibilitySource.self, forKey: .accessibilitySource)
+        self.capabilitySources = try c.decodeIfPresent([String: String].self, forKey: .capabilitySources) ?? [:]
     }
 }
 
@@ -518,6 +542,12 @@ public struct W3CWebDriverSession: Equatable, Sendable {
     public let sessionId: String
     public let endpoint: URL
     public let proof: WebProductIdentityProof
+
+    public init(sessionId: String, endpoint: URL, proof: WebProductIdentityProof) {
+        self.sessionId = sessionId
+        self.endpoint = endpoint
+        self.proof = proof
+    }
 }
 
 public struct W3CViewportMetrics: Codable, Equatable, Sendable {
@@ -535,6 +565,24 @@ public struct W3CScreenshotCapture: Equatable, Sendable {
     public let pngData: Data
     public let captureMode: WebBrowserCaptureMode
     public let freshCapture: Bool
+    public let stableBeforeAndAfter: Bool
+    public let fontsStatus: String
+
+    public init(
+        captureId: String,
+        pngData: Data,
+        captureMode: WebBrowserCaptureMode,
+        freshCapture: Bool,
+        stableBeforeAndAfter: Bool = false,
+        fontsStatus: String = "unknown"
+    ) {
+        self.captureId = captureId
+        self.pngData = pngData
+        self.captureMode = captureMode
+        self.freshCapture = freshCapture
+        self.stableBeforeAndAfter = stableBeforeAndAfter
+        self.fontsStatus = fontsStatus
+    }
 }
 
 public struct W3CDOMElementRect: Codable, Equatable, Sendable {
@@ -641,17 +689,26 @@ public actor W3CWebDriverClient {
             isPlaywrightEngine: (caps["playwright"] as? Bool) ?? false
         )
 
+        // Handshake alone only proves session launch. Navigation, input, screenshot,
+        // and DOM measurement MUST be probed individually before claiming support.
         let capabilities = WebProductCapabilities(
             canLaunch: true,
-            canNavigate: true,
-            canInput: true,
-            canScreenshot: true,
-            canMeasureDOM: true,
+            canNavigate: false,
+            canInput: false,
+            canScreenshot: false,
+            canMeasureDOM: false,
             hasSystemAX: false,
             hasAxe: false,
             hasContinuousVideo: false,
             captureMode: .screenshotOnly,
-            accessibilitySource: .domInferred
+            accessibilitySource: .domInferred,
+            capabilitySources: [
+                "launch": "webdriver-session-handshake",
+                "navigate": "unprobed",
+                "input": "unprobed",
+                "screenshot": "unprobed",
+                "measureDOM": "unprobed",
+            ]
         )
 
         do {
@@ -677,6 +734,105 @@ public actor W3CWebDriverClient {
         }
     }
 
+    public func sessionProof(sessionId: String) throws -> WebProductIdentityProof {
+        try requireOwnedSession(sessionId).proof
+    }
+
+    /// Probes navigation, DOM measurement, screenshot, and input capabilities individually
+    /// against the live WebDriver session and records the evidence source for each item.
+    @discardableResult
+    public func probeCapabilities(sessionId: String) async throws -> WebProductCapabilities {
+        let session = try requireOwnedSession(sessionId)
+        var sources = session.proof.capabilities.capabilitySources
+        sources["launch"] = "webdriver-session-handshake"
+
+        let canNavigate: Bool
+        do {
+            _ = try await sendRaw(method: "GET", url: sessionURL(session, suffix: "url"), bodyObject: nil)
+            canNavigate = true
+            sources["navigate"] = "webdriver-url-probe"
+        } catch {
+            canNavigate = false
+            sources["navigate"] = "probe-failed:\(error.localizedDescription)"
+        }
+
+        let canMeasureDOM: Bool
+        do {
+            _ = try await requestJSON(
+                method: "POST",
+                url: sessionURL(session, suffix: "execute/sync"),
+                bodyObject: ["script": "return { readyState: document.readyState };", "args": []]
+            )
+            canMeasureDOM = true
+            sources["measureDOM"] = "webdriver-execute-probe"
+        } catch {
+            canMeasureDOM = false
+            sources["measureDOM"] = "probe-failed:\(error.localizedDescription)"
+        }
+
+        let canScreenshot: Bool
+        do {
+            let response = try await sendRaw(
+                method: "GET",
+                url: sessionURL(session, suffix: "screenshot"),
+                bodyObject: nil
+            )
+            if let base64 = response["value"] as? String,
+               let pngData = Data(base64Encoded: base64),
+               pngData.starts(with: Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+                canScreenshot = true
+                sources["screenshot"] = "webdriver-screenshot-probe"
+            } else {
+                canScreenshot = false
+                sources["screenshot"] = "probe-failed:invalid-png"
+            }
+        } catch {
+            canScreenshot = false
+            sources["screenshot"] = "probe-failed:\(error.localizedDescription)"
+        }
+
+        let canInput: Bool
+        do {
+            _ = try await sendRaw(
+                method: "POST",
+                url: sessionURL(session, suffix: "actions"),
+                bodyObject: [
+                    "actions": [
+                        [
+                            "type": "key",
+                            "id": "probe",
+                            "actions": [
+                                ["type": "pause", "duration": 0],
+                            ],
+                        ],
+                    ],
+                ]
+            )
+            _ = try? await sendRaw(method: "DELETE", url: sessionURL(session, suffix: "actions"), bodyObject: nil)
+            canInput = true
+            sources["input"] = "webdriver-actions-probe"
+        } catch {
+            canInput = false
+            sources["input"] = "probe-failed:\(error.localizedDescription)"
+        }
+
+        let probed = WebProductCapabilities(
+            canLaunch: true,
+            canNavigate: canNavigate,
+            canInput: canInput,
+            canScreenshot: canScreenshot,
+            canMeasureDOM: canMeasureDOM,
+            hasSystemAX: false,
+            hasAxe: false,
+            hasContinuousVideo: false,
+            captureMode: .screenshotOnly,
+            accessibilitySource: .domInferred,
+            capabilitySources: sources
+        )
+        updateOwnedCapabilities(sessionId: sessionId, capabilities: probed)
+        return probed
+    }
+
     public func navigate(sessionId: String, url: String) async throws {
         let session = try requireOwnedSession(sessionId)
         _ = try await requestJSON(
@@ -684,6 +840,7 @@ public actor W3CWebDriverClient {
             url: sessionURL(session, suffix: "url"),
             bodyObject: ["url": url]
         )
+        markCapabilityProven(sessionId: sessionId, key: "navigate", source: "webdriver-live-navigate")
     }
 
     /// Calibrates outer window rect until `window.innerWidth`/`window.innerHeight` match
@@ -729,8 +886,13 @@ public actor W3CWebDriverClient {
         )
     }
 
-    public func screenshot(sessionId: String) async throws -> W3CScreenshotCapture {
+    public func screenshot(
+        sessionId: String,
+        stabilitySelectors: [String] = []
+    ) async throws -> W3CScreenshotCapture {
         let session = try requireOwnedSession(sessionId)
+        // Pre-screenshot fonts + two-RAF geometry stability check.
+        let pre = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors)
         let response = try await sendRaw(
             method: "GET",
             url: sessionURL(session, suffix: "screenshot"),
@@ -745,45 +907,88 @@ public actor W3CWebDriverClient {
         guard pngData.starts(with: pngSignature) else {
             throw WebBrowserIdentityError.protocolError("WebDriver screenshot payload is not a valid PNG image.")
         }
+        // Post-screenshot stability re-check to prove geometry & viewport did not shift during capture.
+        let post = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors)
+        let stableBeforeAndAfter = pre.stableAcrossTwoFrames
+            && post.stableAcrossTwoFrames
+            && pre.url == post.url
+            && pre.viewport.cssViewport == post.viewport.cssViewport
+            && Self.elementsGeometricallyStable(pre.elements, post.elements)
+
+        markCapabilityProven(sessionId: sessionId, key: "screenshot", source: "webdriver-live-screenshot")
         captureCounter += 1
         return W3CScreenshotCapture(
             captureId: "\(session.proof.targetId)-\(sessionId)-\(captureCounter)",
             pngData: pngData,
             captureMode: .screenshotOnly,
-            freshCapture: true
+            freshCapture: true,
+            stableBeforeAndAfter: stableBeforeAndAfter,
+            fontsStatus: post.fontsStatus
         )
     }
 
     public func measureDOM(sessionId: String, selectors: [String]) async throws -> W3CDOMMeasurement {
         let session = try requireOwnedSession(sessionId)
+        // Await document.fonts.ready and compare bounding rects across two real requestAnimationFrame ticks.
         let script = """
         const selectors = arguments[0] || [];
-        const elements = selectors.map((sel) => {
-          const el = document.querySelector(sel);
-          if (!el) return { selector: sel, found: false, x: 0, y: 0, width: 0, height: 0, visible: false };
-          const r = el.getBoundingClientRect();
-          const st = window.getComputedStyle(el);
-          const visible = r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
-          return { selector: sel, found: true, x: r.x, y: r.y, width: r.width, height: r.height, visible };
-        });
-        return {
-          url: window.location.href,
-          readyState: document.readyState,
-          fontsStatus: (document.fonts && document.fonts.status) ? document.fonts.status : 'unknown',
-          stableAcrossTwoFrames: true,
-          viewport: {
-            innerWidth: window.innerWidth,
-            innerHeight: window.innerHeight,
-            outerWidth: window.outerWidth,
-            outerHeight: window.outerHeight,
-            devicePixelRatio: window.devicePixelRatio || 1
-          },
-          elements
+        const done = arguments[arguments.length - 1];
+        const sample = () => {
+          const elements = selectors.map((sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return { selector: sel, found: false, x: 0, y: 0, width: 0, height: 0, visible: false };
+            const r = el.getBoundingClientRect();
+            const st = window.getComputedStyle(el);
+            const visible = r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+            return { selector: sel, found: true, x: r.x, y: r.y, width: r.width, height: r.height, visible };
+          });
+          return {
+            url: window.location.href,
+            readyState: document.readyState,
+            fontsStatus: (document.fonts && document.fonts.status) ? document.fonts.status : 'unknown',
+            viewport: {
+              innerWidth: window.innerWidth,
+              innerHeight: window.innerHeight,
+              outerWidth: window.outerWidth,
+              outerHeight: window.outerHeight,
+              devicePixelRatio: window.devicePixelRatio || 1
+            },
+            elements
+          };
         };
+        const closeEnough = (a, b) => Math.abs(a - b) <= 0.5;
+        const framesStable = (f1, f2) => {
+          if (f1.url !== f2.url || f1.readyState !== 'complete' || f2.readyState !== 'complete') return false;
+          if (f1.viewport.innerWidth !== f2.viewport.innerWidth || f1.viewport.innerHeight !== f2.viewport.innerHeight) return false;
+          if (f1.elements.length !== f2.elements.length) return false;
+          for (let i = 0; i < f1.elements.length; i++) {
+            const a = f1.elements[i], b = f2.elements[i];
+            if (a.found !== b.found || a.visible !== b.visible) return false;
+            if (!closeEnough(a.x, b.x) || !closeEnough(a.y, b.y) || !closeEnough(a.width, b.width) || !closeEnough(a.height, b.height)) return false;
+          }
+          return true;
+        };
+        const fontsReady = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(() => {}) : Promise.resolve();
+        fontsReady.then(() => {
+          requestAnimationFrame(() => {
+            const frame1 = sample();
+            requestAnimationFrame(() => {
+              const frame2 = sample();
+              done({
+                url: frame2.url,
+                readyState: frame2.readyState,
+                fontsStatus: frame2.fontsStatus,
+                stableAcrossTwoFrames: framesStable(frame1, frame2),
+                viewport: frame2.viewport,
+                elements: frame2.elements
+              });
+            });
+          });
+        });
         """
         let raw = try await requestJSON(
             method: "POST",
-            url: sessionURL(session, suffix: "execute/sync"),
+            url: sessionURL(session, suffix: "execute/async"),
             bodyObject: ["script": script, "args": [selectors]]
         )
         let vp = raw["viewport"] as? [String: Any] ?? [:]
@@ -806,6 +1011,7 @@ public actor W3CWebDriverClient {
                 visible: item["visible"] as? Bool ?? false
             )
         }
+        markCapabilityProven(sessionId: sessionId, key: "measureDOM", source: "webdriver-live-execute-async")
         return W3CDOMMeasurement(
             url: raw["url"] as? String ?? "",
             readyState: raw["readyState"] as? String ?? "unknown",
@@ -838,6 +1044,7 @@ public actor W3CWebDriverClient {
             ]
         )
         _ = try? await sendRaw(method: "DELETE", url: sessionURL(session, suffix: "actions"), bodyObject: nil)
+        markCapabilityProven(sessionId: sessionId, key: "input", source: "webdriver-live-keyboard")
     }
 
     public func performPointerClick(sessionId: String, x: Int, y: Int) async throws {
@@ -861,10 +1068,13 @@ public actor W3CWebDriverClient {
             ]
         )
         _ = try? await sendRaw(method: "DELETE", url: sessionURL(session, suffix: "actions"), bodyObject: nil)
+        markCapabilityProven(sessionId: sessionId, key: "input", source: "webdriver-live-pointer")
     }
 
+    /// Keeps the session registered and budgeted until `DELETE /session/{id}` confirms exit.
+    /// If `DELETE` fails, the session remains tracked in `ownedSessions` so callers retain budget accounting.
     public func deleteSession(sessionId: String) async throws {
-        guard let session = ownedSessions.removeValue(forKey: sessionId) else {
+        guard let session = ownedSessions[sessionId] else {
             return
         }
         _ = try await sendRaw(
@@ -872,16 +1082,80 @@ public actor W3CWebDriverClient {
             url: session.endpoint.appendingPathComponent("session").appendingPathComponent(sessionId),
             bodyObject: nil
         )
+        ownedSessions.removeValue(forKey: sessionId)
     }
 
-    public func closeAllOwnedSessions() async {
-        let ids = Array(ownedSessions.keys)
+    @discardableResult
+    public func closeAllOwnedSessions() async -> [String] {
+        let ids = Array(ownedSessions.keys).sorted()
+        var failed: [String] = []
         for id in ids {
-            _ = try? await deleteSession(sessionId: id)
+            do {
+                try await deleteSession(sessionId: id)
+            } catch {
+                failed.append(id)
+            }
         }
+        return failed
     }
 
     // MARK: - Private Helpers
+
+    private func updateOwnedCapabilities(sessionId: String, capabilities: WebProductCapabilities) {
+        guard let existing = ownedSessions[sessionId] else { return }
+        let updatedProof = WebProductIdentityProof(
+            targetId: existing.proof.targetId,
+            product: existing.proof.product,
+            driver: existing.proof.driver,
+            browserVersion: existing.proof.browserVersion,
+            driverVersion: existing.proof.driverVersion,
+            bundleIdentifier: existing.proof.bundleIdentifier,
+            captureMode: capabilities.captureMode,
+            accessibilitySource: capabilities.accessibilitySource,
+            capabilities: capabilities,
+            verified: existing.proof.verified
+        )
+        ownedSessions[sessionId] = W3CWebDriverSession(
+            sessionId: existing.sessionId,
+            endpoint: existing.endpoint,
+            proof: updatedProof
+        )
+    }
+
+    private func markCapabilityProven(sessionId: String, key: String, source: String) {
+        guard let existing = ownedSessions[sessionId] else { return }
+        let c = existing.proof.capabilities
+        var sources = c.capabilitySources
+        sources[key] = source
+        let updated = WebProductCapabilities(
+            canLaunch: c.canLaunch,
+            canNavigate: key == "navigate" ? true : c.canNavigate,
+            canInput: key == "input" ? true : c.canInput,
+            canScreenshot: key == "screenshot" ? true : c.canScreenshot,
+            canMeasureDOM: key == "measureDOM" ? true : c.canMeasureDOM,
+            hasSystemAX: c.hasSystemAX,
+            hasAxe: c.hasAxe,
+            hasContinuousVideo: c.hasContinuousVideo,
+            captureMode: c.captureMode,
+            accessibilitySource: c.accessibilitySource,
+            capabilitySources: sources
+        )
+        updateOwnedCapabilities(sessionId: sessionId, capabilities: updated)
+    }
+
+    private static func elementsGeometricallyStable(_ pre: [W3CDOMElementRect], _ post: [W3CDOMElementRect]) -> Bool {
+        guard pre.count == post.count else { return false }
+        for (a, b) in zip(pre, post) {
+            if a.selector != b.selector || a.found != b.found || a.visible != b.visible {
+                return false
+            }
+            if abs(a.x - b.x) > 0.5 || abs(a.y - b.y) > 0.5
+                || abs(a.width - b.width) > 0.5 || abs(a.height - b.height) > 0.5 {
+                return false
+            }
+        }
+        return true
+    }
 
     private func requireOwnedSession(_ sessionId: String) throws -> W3CWebDriverSession {
         guard let session = ownedSessions[sessionId] else {
@@ -966,17 +1240,18 @@ public actor W3CWebDriverClient {
         if let geckoVer = capabilities["moz:geckodriverVersion"] as? String {
             return ("geckodriver", geckoVer)
         }
-        if let safariVer = capabilities["safari:driverVersion"] as? String {
+        if let safariVer = capabilities["safari:driverVersion"] as? String,
+           !safariVer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return ("safaridriver", safariVer)
-        }
-        if product == .safari, let browserVer = capabilities["browserVersion"] as? String, !browserVer.isEmpty {
-            // safaridriver ships paired with Safari/WebKit and may omit safari:driverVersion in standard capabilities.
-            if (capabilities["browserName"] as? String)?.lowercased() == "safari" {
-                return ("safaridriver", browserVer)
-            }
         }
         let fallbackName = (capabilities["driverName"] as? String) ?? ""
         let fallbackVersion = (capabilities["driverVersion"] as? String) ?? ""
+        if product == .safari, fallbackVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // Never borrow browserVersion when Safari lacks an explicit driver version; report "unknown".
+            if (capabilities["browserName"] as? String)?.lowercased() == "safari" {
+                return ("safaridriver", "unknown")
+            }
+        }
         return (fallbackName, fallbackVersion)
     }
 }
