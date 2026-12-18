@@ -80,4 +80,24 @@ struct FaberManifestTests {
         try validateSchema(data, named: "faber-manifest.v1", valid: false)
         #expect(throws: (any Error).self) { try JSONDecoder().decode(FaberManifest.self, from: data) }
     }
+
+    @Test func tokenPrefixesSchemaAndValidation() throws {
+        let yaml = """
+        version: 1
+        project: {id: acme, name: Acme}
+        token_prefixes: ["--acme-", "DS."]
+        targets:
+          web:
+            platform: web
+            posture: desktop
+            viewport: [1440, 900]
+        """
+        let manifest = try FaberManifest.parse(yaml: yaml)
+        #expect(manifest.tokenPrefixes == ["--acme-", "DS."])
+        try validateSchema(JSONEncoder().encode(manifest), named: "faber-manifest.v1")
+        try validateSchema(JSONEncoder().encode(YAMLParser.parse(yaml)), named: "faber-manifest.v1")
+
+        let blankPrefixYaml = yaml.replacingOccurrences(of: "\"DS.\"", with: "\"   \"")
+        #expect(throws: (any Error).self) { try FaberManifest.parse(yaml: blankPrefixYaml) }
+    }
 }

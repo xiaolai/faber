@@ -52,7 +52,7 @@ extension FaberManifest {
             }
         }
         self.init(version: Self.currentVersion, project: Project(id: old.deepLinkScheme, name: old.app),
-                  platforms: nil, targets: targets, fixtures: fixtures, routes: routes, flows: flows, matrix: [:], diff: nil)
+                  platforms: nil, tokenPrefixes: nil, targets: targets, fixtures: fixtures, routes: routes, flows: flows, matrix: [:], diff: nil)
         try validate()
     }
 }

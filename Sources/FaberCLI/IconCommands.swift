@@ -21,6 +21,66 @@ extension CLIParser {
     }
 
     static func parseInit(_ args: [String]) throws -> CLICommand {
+        let iconFlags: Set<String> = ["--name", "--material", "--app-id"]
+        let repoFlags: Set<String> = ["--dir", "--write"]
+        let hasIconFlag = args.contains { arg in
+            guard let (flag, _) = splitFlag(arg) else { return false }
+            return iconFlags.contains(flag)
+        }
+        let hasRepoFlag = args.contains { arg in
+            guard let (flag, _) = splitFlag(arg) else { return false }
+            return repoFlags.contains(flag)
+        }
+
+        if hasIconFlag && hasRepoFlag {
+            throw CLIError.usage("Cannot combine icon-project options (--name/--material/--app-id) with repo-init options (--dir/--write).")
+        }
+
+        if hasIconFlag {
+            return try parseIconProjectInit(args)
+        }
+        return try parseRepoInit(args)
+    }
+
+    private static func parseRepoInit(_ args: [String]) throws -> CLICommand {
+        var directory: String?
+        var write = false
+        var force = false
+        var json = false
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "init")
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if arg == "--write" {
+                write = true
+                i += 1
+            } else if arg == "--force" || arg == "-f" {
+                force = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg) {
+                switch flag {
+                case "--dir":
+                    directory = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                default:
+                    throw CLIError.usage("Unknown option '\(flag)' for 'init'.")
+                }
+            } else if directory == nil {
+                directory = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'init'.")
+            }
+        }
+
+        return .initRepo(directory: directory, write: write, force: force, json: json)
+    }
+
+    private static func parseIconProjectInit(_ args: [String]) throws -> CLICommand {
         var directory: String?
         var name: String?
         var material: MaterialPresetID = .editorialPaper

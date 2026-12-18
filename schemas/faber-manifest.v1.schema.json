@@ -58,6 +58,11 @@
         }
       }
     },
+    "token_prefixes": {
+      "description": "Design token prefixes discovered or enforced in this repository (e.g. CSS custom properties or token namespaces).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/nonBlank" }
+    },
     "targets": {
       "type": "object",
       "minProperties": 1,

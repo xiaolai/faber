@@ -50,6 +50,13 @@ enum CLICommand: Equatable, Sendable {
         force: Bool,
         json: Bool
     )
+    case initRepo(
+        directory: String?,
+        write: Bool,
+        force: Bool,
+        json: Bool
+    )
+    case skill(SkillSubcommand)
     case importForeground(
         inputImage: String,
         outputPNG: String,
@@ -241,6 +248,8 @@ enum CLIParser {
             return try parseMCP(Array(arguments.dropFirst()))
         case "design":
             return try DesignCommands.parse(Array(arguments.dropFirst()))
+        case "skill":
+            return try SkillCommands.parse(Array(arguments.dropFirst()))
         default:
             throw CLIError.usage("Unknown command '\(first)'. Run '\(CLIConstants.toolName) --help' for usage.")
         }

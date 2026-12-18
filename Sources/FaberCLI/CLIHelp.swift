@@ -11,15 +11,40 @@ extension CLIParser {
             return DesignCommands.helpText()
         case "init":
             return """
-            Usage: faber init <dir> [options]
+            Usage:
+              faber init [--dir <path>] [--write] [--force] [--json]
+              faber init <dir> --name <appName> [--material <preset>] [--app-id <id>] [--force] [--json]
 
-            Creates a starter faber.json project with normalized starter foreground
-            and full-bleed background assets in <dir>/Assets/.
+            Repo analyzer mode (default):
+              Inspects a repository (default: current working directory) to detect platforms,
+              design token prefixes, deep-link schemes, and route manifests, and previews or
+              writes a valid faber.yaml manifest.
+
+            Icon project mode (when --name, --material, or --app-id is specified):
+              Creates a starter faber.json icon project with normalized starter assets.
 
             Options:
-              --name <appName>          Display name for the icon project
-              --material <preset>       Background preset: editorial (default), glass, obsidian, emerald, white
-              --app-id <id>             Bundle / application identifier (e.g. com.example.myapp)
+              --dir <path>              Target repository directory (default: current directory)
+              --write                   Write faber.yaml to the target directory
+              -f, --force               Overwrite existing faber.yaml (or icon project files)
+              --json                    Emit machine-readable JSON output
+              -h, --help                Show this help text
+            """
+        case "skill":
+            return """
+            Usage: faber skill <print|install|status> [options]
+
+            Manages the first-party Faber coding-agent skill (SKILL.md).
+
+            Subcommands:
+              print                     Print the bundled SKILL.md content
+              install                   Install faber/SKILL.md into agent skill directories
+              status                    Check installed skill paths and SHA-256 sync status
+
+            Options:
+              --target <list>           Comma-separated targets: agy, codex, claude, cursor, all (default: all)
+              --dir <custom-dir>        Custom skill root directory (installs <dir>/faber/SKILL.md)
+              -f, --force               Overwrite existing differing SKILL.md on install
               --json                    Emit machine-readable JSON output
               -h, --help                Show this help text
             """

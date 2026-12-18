@@ -10,12 +10,19 @@ public struct FaberManifest: Codable, Equatable, Sendable {
     public let version: Int
     public let project: Project
     public let platforms: PlatformEras?
+    public let tokenPrefixes: [String]?
     public let targets: [String: Target]
     public let fixtures: [String: [String: Fixture]]
     public let routes: [String: Route]
     public let flows: [String: [FlowStep]]
     public let matrix: [String: Scenario]
     public let diff: Diff?
+
+    enum CodingKeys: String, CodingKey {
+        case version, project, platforms
+        case tokenPrefixes = "token_prefixes"
+        case targets, fixtures, routes, flows, matrix, diff
+    }
 
     public struct Project: Codable, Equatable, Sendable {
         public let id: String
@@ -154,6 +161,7 @@ extension FaberManifest {
         version = try fields.decode(Int.self, forKey: .version)
         project = try fields.decode(Project.self, forKey: .project)
         platforms = try fields.decodeIfPresent(PlatformEras.self, forKey: .platforms)
+        tokenPrefixes = try fields.decodeIfPresent([String].self, forKey: .tokenPrefixes)
         targets = try fields.decode([String: Target].self, forKey: .targets)
         fixtures = try fields.decodeIfPresent([String: [String: Fixture]].self, forKey: .fixtures) ?? [:]
         routes = try fields.decodeIfPresent([String: Route].self, forKey: .routes) ?? [:]
@@ -167,6 +175,9 @@ extension FaberManifest {
     func validate() throws {
         guard version == Self.currentVersion else { throw ManifestError("Unsupported faber.yaml version \(version)") }
         guard !project.id.isBlank, !project.name.isBlank else { throw ManifestError("A project needs an id and name") }
+        guard tokenPrefixes?.contains(where: \.isBlank) != true else {
+            throw ManifestError("token_prefixes entries must be non-blank")
+        }
         guard !targets.isEmpty else { throw ManifestError("At least one target is required") }
         for (id, target) in targets {
             guard !id.isBlank, id != "title", target.app?.isBlank != true,

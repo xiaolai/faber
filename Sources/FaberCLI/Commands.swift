@@ -175,6 +175,12 @@ enum CLIRunner {
             case .initProject(let directory, let name, let material, let appId, let force, let json):
                 return try runInit(directory: directory, name: name, material: material, appId: appId, force: force, json: json)
 
+            case .initRepo(let directory, let write, let force, let json):
+                return try runRepoInit(directory: directory, write: write, force: force, json: json)
+
+            case .skill(let subcommand):
+                return try SkillCommands.run(subcommand)
+
             case .importForeground(let inputImage, let outputPNG, let canvasSize, let preferVision, let json):
                 return try runImportForeground(
                     inputImage: inputImage,
@@ -387,6 +393,42 @@ enum CLIRunner {
     }
 
     // MARK: - init
+
+    private static func runRepoInit(
+        directory: String?,
+        write: Bool,
+        force: Bool,
+        json: Bool
+    ) throws -> CLIOutput {
+        let targetDir = directory ?? FileManager.default.currentDirectoryPath
+        let report = try RepoInitAnalyzer.analyze(directory: targetDir, write: write, force: force)
+        if json {
+            let text = try encodeJSON(report)
+            return CLIOutput(stdout: text + "\n", stderr: "", exitCode: 0)
+        }
+
+        var lines: [String] = []
+        lines.append("Repository: \(report.repoPath)")
+        lines.append("App name:   \(report.appName)")
+        lines.append("Platforms:  \(report.detectedPlatforms.isEmpty ? "(none detected; defaulting to web)" : report.detectedPlatforms.joined(separator: ", "))")
+        if !report.tokenPrefixes.isEmpty {
+            lines.append("Tokens:     \(report.tokenPrefixes.joined(separator: ", "))")
+        }
+        if !report.deepLinkSchemes.isEmpty {
+            lines.append("Schemes:    \(report.deepLinkSchemes.joined(separator: ", "))")
+        }
+        if let routesFile = report.routesFile {
+            lines.append("Routes:     \(routesFile)")
+        }
+        if report.wroteFile {
+            lines.append("Wrote:      \(report.faberYamlPath)")
+        } else {
+            lines.append("Dry-run preview (pass --write to create \(report.faberYamlPath)):")
+            lines.append("---")
+            lines.append(report.generatedYaml.trimmingCharacters(in: .newlines))
+        }
+        return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+    }
 
     private static func runInit(
         directory: String,

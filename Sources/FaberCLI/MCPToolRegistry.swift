@@ -83,6 +83,7 @@ enum MCPToolRegistry {
         "live",           // Legacy v3 live wall wrapper (superseded by faber_target/inspect/act)
         "vm",             // Host VM bootstrap/lifecycle (superseded by faber_target provision/up)
         "contact-sheet",  // Local PNG montage helper
+        "skill",          // Local host agent skill installer/status helper
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]

@@ -82,7 +82,10 @@ let package = Package(
                 "FaberRuntime",
                 "FaberDaemonCore",
             ],
-            path: "Sources/FaberCLI"
+            path: "Sources/FaberCLI",
+            resources: [
+                .embedInCode("Bundled"),
+            ]
         ),
         .executableTarget(
             name: "FaberApp",

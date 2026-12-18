@@ -1,0 +1,292 @@
+import FaberProtocol
+import FaberSpecRegistry
+import Foundation
+import Testing
+@testable import FaberCLI
+
+@Suite("Repo Init & Agent Skill CLI")
+struct RepoInitAndSkillCLITests {
+    private static var repoRootURL: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private func makeTempDir(prefix: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func writeText(_ text: String, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    // MARK: - faber init
+
+    @Test("faber init detects all 7 platforms, token prefixes, deep links, routes file, and round-trips through FaberManifest")
+    func initDetectsAllSevenPlatformsAndRoundTrips() throws {
+        let tmp = try makeTempDir(prefix: "faber-repo-init-7os")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        // Apple (macOS + iOS)
+        try writeText(
+            """
+            name: AcmeSuite
+            targets:
+              AcmeMac:
+                platform: macOS
+                info:
+                  properties:
+                    CFBundleURLSchemes:
+                      - acme
+              AcmeIOS:
+                platform: iOS
+            """,
+            to: tmp.appendingPathComponent("apple/project.yml")
+        )
+        try writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict>
+              <key>LSMinimumSystemVersion</key><string>15.0</string>
+              <key>CFBundleURLTypes</key><array><dict>
+                <key>CFBundleURLSchemes</key><array><string>acme-apple</string></array>
+              </dict></array>
+            </dict></plist>
+            """,
+            to: tmp.appendingPathComponent("apple/Info.plist")
+        )
+
+        // Android
+        try writeText("plugins { id(\"com.android.application\") }\n", to: tmp.appendingPathComponent("android/app/build.gradle.kts"))
+        try writeText(
+            """
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application><activity><intent-filter>
+                <data android:scheme="acme-android" />
+                <data android:scheme="https" />
+              </intent-filter></activity></application>
+            </manifest>
+            """,
+            to: tmp.appendingPathComponent("android/app/src/main/AndroidManifest.xml")
+        )
+
+        // Windows
+        try writeText("<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", to: tmp.appendingPathComponent("windows/Acme.csproj"))
+        try writeText(
+            """
+            <Package><Applications><Application><Extensions>
+              <uap:Extension Category="windows.protocol"><uap:Protocol Name="acme-win" /></uap:Extension>
+            </Extensions></Application></Applications></Package>
+            """,
+            to: tmp.appendingPathComponent("windows/Package.appxmanifest")
+        )
+
+        // Linux
+        try writeText("[Desktop Entry]\nName=Acme\nType=Application\n", to: tmp.appendingPathComponent("linux/acme.desktop"))
+        try writeText("[package]\nname = \"acme-linux\"\n[dependencies]\ngtk4 = \"0.9\"\nlibadwaita = \"0.7\"\n", to: tmp.appendingPathComponent("linux/Cargo.toml"))
+
+        // HarmonyOS
+        try writeText("{ \"name\": \"acme-harmony\" }\n", to: tmp.appendingPathComponent("harmony/oh-package.json5"))
+        try writeText("{ \"app\": { \"bundleName\": \"com.acme.harmony\" } }\n", to: tmp.appendingPathComponent("harmony/AppScope/app.json5"))
+
+        // Web
+        try writeText("export default {};\n", to: tmp.appendingPathComponent("web/vite.config.ts"))
+        try writeText("{ \"name\": \"acme-web\", \"scripts\": { \"dev\": \"vite\" } }\n", to: tmp.appendingPathComponent("web/package.json"))
+
+        // Design tokens (CSS + Swift + TS) — includes excluded generic vars (--tw-, --webkit-)
+        try writeText(
+            """
+            :root {
+              --acme-surface: #ffffff;
+              --acme-ink: #111111;
+              --acme-border: #e5e5e5;
+              --tw-ring-color: #000000;
+              --tw-shadow: none;
+              --tw-translate-x: 0;
+              --webkit-tap-highlight: transparent;
+              --webkit-font-smoothing: antialiased;
+              --webkit-text-size-adjust: 100%;
+            }
+            """,
+            to: tmp.appendingPathComponent("packages/acme-tokens/tokens.css")
+        )
+        try writeText("enum DS { static let spacing = 8 }\nenum AcmeTokens { static let corner = 12 }\n", to: tmp.appendingPathComponent("apple/Sources/Theme/AcmeTokens.swift"))
+
+        // Route manifest
+        try writeText(
+            """
+            {
+              "version": "1.0",
+              "app": "Acme Suite",
+              "deepLinkScheme": "acme",
+              "webBaseURL": "http://localhost:5173",
+              "routes": []
+            }
+            """,
+            to: tmp.appendingPathComponent("contracts/faber.routes.json")
+        )
+
+        let output = CLIRunner.run(arguments: ["init", "--dir", tmp.path, "--json"])
+        #expect(output.exitCode == 0, "stderr: \(output.stderr)")
+
+        let report = try JSONDecoder().decode(RepoInitReport.self, from: Data(output.stdout.utf8))
+        #expect(report.repoPath == tmp.standardizedFileURL.path)
+        #expect(report.appName == "Acme Suite")
+        #expect(report.detectedPlatforms == ["macos", "ios", "android", "windows", "linux", "harmony", "web"])
+        #expect(report.tokenPrefixes.contains("--acme-"))
+        #expect(report.tokenPrefixes.contains("DS."))
+        #expect(report.tokenPrefixes.contains("AcmeTokens."))
+        #expect(!report.tokenPrefixes.contains("--tw-"))
+        #expect(!report.tokenPrefixes.contains("--webkit-"))
+        #expect(report.deepLinkSchemes == ["acme", "acme-android", "acme-apple", "acme-win"])
+        #expect(report.routesFile == "contracts/faber.routes.json")
+        #expect(report.wroteFile == false)
+        #expect(!FileManager.default.fileExists(atPath: report.faberYamlPath))
+
+        // Round-trip validation through FaberManifest
+        let manifest = try FaberManifest.parse(yaml: report.generatedYaml)
+        #expect(manifest.version == 1)
+        #expect(manifest.project.name == "Acme Suite")
+        #expect(manifest.project.id == "acme-suite")
+        #expect(manifest.tokenPrefixes?.contains("--acme-") == true)
+        #expect(manifest.targets.count == 7)
+        #expect(manifest.targets["web"]?.app == "http://localhost:5173")
+        #expect(manifest.routes["home"]?.targets["macos"]?.open == "acme://home")
+        #expect(manifest.routes["home"]?.targets["web"]?.open == "/")
+    }
+
+    @Test("faber init --write creates faber.yaml, refuses overwrite without --force, and overwrites with --force")
+    func initWriteGuardAndForce() throws {
+        let tmp = try makeTempDir(prefix: "faber-repo-init-write")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try writeText("export default {};\n", to: tmp.appendingPathComponent("vite.config.ts"))
+
+        let first = CLIRunner.run(arguments: ["init", "--dir", tmp.path, "--write", "--json"])
+        #expect(first.exitCode == 0, "stderr: \(first.stderr)")
+        let firstReport = try JSONDecoder().decode(RepoInitReport.self, from: Data(first.stdout.utf8))
+        #expect(firstReport.wroteFile == true)
+        #expect(FileManager.default.fileExists(atPath: firstReport.faberYamlPath))
+
+        // Second write without --force must fail cleanly
+        let second = CLIRunner.run(arguments: ["init", "--dir", tmp.path, "--write", "--json"])
+        #expect(second.exitCode == 1)
+        let errEnvelope = try JSONDecoder().decode(CLIErrorReceipt.self, from: Data(second.stdout.utf8))
+        #expect(errEnvelope.ok == false)
+        #expect(errEnvelope.error.message.contains("--force"))
+
+        // Third write with --force must succeed
+        let forced = CLIRunner.run(arguments: ["init", "--dir", tmp.path, "--write", "--force", "--json"])
+        #expect(forced.exitCode == 0, "stderr: \(forced.stderr)")
+        let forcedReport = try JSONDecoder().decode(RepoInitReport.self, from: Data(forced.stdout.utf8))
+        #expect(forcedReport.wroteFile == true)
+
+        // Written file parses directly via FaberManifest.load(fromRepo:)
+        let loaded = try FaberManifest.load(fromRepo: tmp)
+        #expect(loaded.targets["web"]?.platform == .web)
+    }
+
+    @Test("faber init on empty directory still produces a valid parseable faber.yaml")
+    func initEmptyDirectoryProducesValidManifest() throws {
+        let tmp = try makeTempDir(prefix: "faber-repo-init-empty")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let output = CLIRunner.run(arguments: ["init", "--dir", tmp.path, "--json"])
+        #expect(output.exitCode == 0, "stderr: \(output.stderr)")
+        let report = try JSONDecoder().decode(RepoInitReport.self, from: Data(output.stdout.utf8))
+        #expect(report.detectedPlatforms.isEmpty)
+        let manifest = try FaberManifest.parse(yaml: report.generatedYaml)
+        #expect(manifest.targets.count == 1)
+    }
+
+    // MARK: - faber skill
+
+    @Test("Bundled SKILL.md matches repo skills/faber/SKILL.md byte-for-byte and is app-agnostic")
+    func bundledSkillParityAndContent() throws {
+        let repoSkillURL = Self.repoRootURL.appendingPathComponent("skills/faber/SKILL.md")
+        let repoData = try Data(contentsOf: repoSkillURL)
+        #expect(SkillCommands.bundledSkillData == repoData)
+
+        let text = SkillCommands.bundledSkillContent
+        #expect(text.contains("faber init"))
+        #expect(text.contains("faber hig brief"))
+        #expect(text.contains("faber audit"))
+        #expect(text.contains("faber gate"))
+        #expect(text.contains("faber hig learn"))
+        #expect(text.contains("faber mcp"))
+
+        // Strict app-agnostic check
+        let lowered = text.lowercased()
+        #expect(!lowered.contains("mochie"))
+        #expect(!lowered.contains("claviger"))
+        #expect(!lowered.contains("gravitas"))
+    }
+
+    @Test("faber skill print, status, and install lifecycle works cleanly with --dir")
+    func skillPrintInstallStatusLifecycle() throws {
+        let tmp = try makeTempDir(prefix: "faber-skill-cli")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        // 1. print --json
+        let printRes = CLIRunner.run(arguments: ["skill", "print", "--json"])
+        #expect(printRes.exitCode == 0, "stderr: \(printRes.stderr)")
+        let printReceipt = try JSONDecoder().decode(SkillPrintReceipt.self, from: Data(printRes.stdout.utf8))
+        #expect(printReceipt.name == "faber")
+        #expect(printReceipt.sha256 == SkillCommands.bundledSkillSHA256)
+        #expect(printReceipt.content == SkillCommands.bundledSkillContent)
+
+        // 2. status before install -> not installed
+        let statusBefore = CLIRunner.run(arguments: ["skill", "status", "--dir", tmp.path, "--json"])
+        #expect(statusBefore.exitCode == 0)
+        let statusBeforeReceipt = try JSONDecoder().decode(SkillStatusReceipt.self, from: Data(statusBefore.stdout.utf8))
+        #expect(statusBeforeReceipt.targets.count == 1)
+        #expect(statusBeforeReceipt.targets[0].installed == false)
+        #expect(statusBeforeReceipt.targets[0].upToDate == false)
+
+        // 3. install -> installed
+        let install1 = CLIRunner.run(arguments: ["skill", "install", "--dir", tmp.path, "--json"])
+        #expect(install1.exitCode == 0, "stderr: \(install1.stderr)")
+        let install1Receipt = try JSONDecoder().decode(SkillInstallReceipt.self, from: Data(install1.stdout.utf8))
+        #expect(install1Receipt.results.count == 1)
+        #expect(install1Receipt.results[0].status == "installed")
+        let installedPath = install1Receipt.results[0].path
+        #expect(FileManager.default.fileExists(atPath: installedPath))
+
+        // 4. idempotent re-install -> up_to_date
+        let install2 = CLIRunner.run(arguments: ["skill", "install", "--dir", tmp.path, "--json"])
+        #expect(install2.exitCode == 0)
+        let install2Receipt = try JSONDecoder().decode(SkillInstallReceipt.self, from: Data(install2.stdout.utf8))
+        #expect(install2Receipt.results[0].status == "up_to_date")
+
+        // 5. status after install -> installed & upToDate
+        let statusAfter = CLIRunner.run(arguments: ["skill", "status", "--dir", tmp.path, "--json"])
+        #expect(statusAfter.exitCode == 0)
+        let statusAfterReceipt = try JSONDecoder().decode(SkillStatusReceipt.self, from: Data(statusAfter.stdout.utf8))
+        #expect(statusAfterReceipt.targets[0].installed == true)
+        #expect(statusAfterReceipt.targets[0].upToDate == true)
+        #expect(statusAfterReceipt.targets[0].installedSha256 == SkillCommands.bundledSkillSHA256)
+
+        // 6. external modification -> status shows outdated, install without --force fails, --force updates
+        try Data("stale skill content\n".utf8).write(to: URL(fileURLWithPath: installedPath))
+
+        let statusOutdated = CLIRunner.run(arguments: ["skill", "status", "--dir", tmp.path, "--json"])
+        #expect(statusOutdated.exitCode == 0)
+        let outdatedReceipt = try JSONDecoder().decode(SkillStatusReceipt.self, from: Data(statusOutdated.stdout.utf8))
+        #expect(outdatedReceipt.targets[0].installed == true)
+        #expect(outdatedReceipt.targets[0].upToDate == false)
+
+        let conflictInstall = CLIRunner.run(arguments: ["skill", "install", "--dir", tmp.path, "--json"])
+        #expect(conflictInstall.exitCode == 1)
+        let errEnvelope = try JSONDecoder().decode(CLIErrorReceipt.self, from: Data(conflictInstall.stdout.utf8))
+        #expect(errEnvelope.error.message.contains("--force"))
+
+        let forcedInstall = CLIRunner.run(arguments: ["skill", "install", "--dir", tmp.path, "--force", "--json"])
+        #expect(forcedInstall.exitCode == 0)
+        let forcedReceipt = try JSONDecoder().decode(SkillInstallReceipt.self, from: Data(forcedInstall.stdout.utf8))
+        #expect(forcedReceipt.results[0].status == "updated")
+    }
+}
