@@ -302,4 +302,86 @@ struct QualifiedDesktopAndProvisionTests {
         #expect(harmony.remediation?.contains("not found") == true)
         #expect(harmony.steps.isEmpty)
     }
+
+    @Test("discoverSourceRoot falls back to profile share dir and app Resources when launchd CWD is /")
+    func discoverSourceRootFallback() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+
+        func seedStacks(at base: URL) throws {
+            let unattend = base.appendingPathComponent("stacks/windows/Autounattend.xml")
+            try fm.createDirectory(at: unattend.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("<unattend/>".utf8).write(to: unattend)
+        }
+
+        let fakeHome = root.appendingPathComponent("home", isDirectory: true)
+        let stableShare = fakeHome.appendingPathComponent(".local/share/faber", isDirectory: true)
+        let devShare = fakeHome.appendingPathComponent(".local/share/faber-dev", isDirectory: true)
+        try seedStacks(at: stableShare)
+        try seedStacks(at: devShare)
+
+        // 1. launchd CWD=/ with no FABER_SOURCE_ROOT -> resolves profile share dir (stable vs dev)
+        let stableResolved = TargetProvisioner.discoverSourceRoot(
+            startingAt: URL(fileURLWithPath: "/"),
+            environment: [:],
+            homeDirectory: fakeHome,
+            profile: .stable,
+            bundleResourceURL: nil,
+            executableURL: nil
+        )
+        #expect(stableResolved == stableShare.standardizedFileURL)
+
+        let devResolved = TargetProvisioner.discoverSourceRoot(
+            startingAt: URL(fileURLWithPath: "/"),
+            environment: [:],
+            homeDirectory: fakeHome,
+            profile: .dev,
+            bundleResourceURL: nil,
+            executableURL: nil
+        )
+        #expect(devResolved == devShare.standardizedFileURL)
+
+        // 2. Invalid FABER_SOURCE_ROOT falls through to share dir; valid FABER_SOURCE_ROOT wins
+        let invalidEnvResolved = TargetProvisioner.discoverSourceRoot(
+            startingAt: URL(fileURLWithPath: "/"),
+            environment: ["FABER_SOURCE_ROOT": root.appendingPathComponent("does-not-exist").path],
+            homeDirectory: fakeHome,
+            profile: .stable,
+            bundleResourceURL: nil,
+            executableURL: nil
+        )
+        #expect(invalidEnvResolved == stableShare.standardizedFileURL)
+
+        let envRoot = root.appendingPathComponent("env-checkout", isDirectory: true)
+        try seedStacks(at: envRoot)
+        let validEnvResolved = TargetProvisioner.discoverSourceRoot(
+            startingAt: URL(fileURLWithPath: "/"),
+            environment: ["FABER_SOURCE_ROOT": envRoot.path],
+            homeDirectory: fakeHome,
+            profile: .stable,
+            bundleResourceURL: nil,
+            executableURL: nil
+        )
+        #expect(validEnvResolved == envRoot.standardizedFileURL)
+
+        // 3. When share dir is absent, falls back to executable ../Resources (e.g. Faber.app/Contents/Helpers/faberd)
+        let emptyHome = root.appendingPathComponent("empty-home", isDirectory: true)
+        let appContents = root.appendingPathComponent("Faber.app/Contents", isDirectory: true)
+        let appResources = appContents.appendingPathComponent("Resources", isDirectory: true)
+        let helperExe = appContents.appendingPathComponent("Helpers/faberd")
+        try seedStacks(at: appResources)
+        try fm.createDirectory(at: helperExe.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: helperExe)
+
+        let exeResolved = TargetProvisioner.discoverSourceRoot(
+            startingAt: URL(fileURLWithPath: "/"),
+            environment: [:],
+            homeDirectory: emptyHome,
+            profile: .stable,
+            bundleResourceURL: nil,
+            executableURL: helperExe
+        )
+        #expect(exeResolved?.resolvingSymlinksInPath() == appResources.resolvingSymlinksInPath())
+    }
 }

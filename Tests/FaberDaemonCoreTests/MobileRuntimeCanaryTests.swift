@@ -34,9 +34,9 @@ struct MobileRuntimeCanaryTests {
         init(_ platform: LivePlatform, _ fault: Fault = .none) {
             self.fault = fault
             let sdk = "/fixture/\(UUID().uuidString)"
-            let version = platform == .ios ? "26.0" : platform == .android ? "36" : "api-12"
+            let version = platform == .ios ? "26.0" : platform == .android ? "36" : "api-17"
             let runtime = platform == .ios ? "com.apple.CoreSimulator.SimRuntime.iOS-26-0"
-                : platform == .android ? "system-images;android-36;google_apis;arm64-v8a" : "HarmonyOS 5.0.0(12)"
+                : platform == .android ? "system-images;android-36;google_apis;arm64-v8a" : "HarmonyOS 5.0.5(17)"
             installed = .init(platform: platform, name: "fixture", sdkVersion: version, runtimeID: runtime,
                 phone: platform == .ios ? UUID().uuidString : "phone", foldable: platform == .ios ? nil : "fold",
                 sdkRoot: sdk, emulator: sdk + "/Emulator", hdc: sdk + "/hdc", imageEvidence: sdk + "/image",

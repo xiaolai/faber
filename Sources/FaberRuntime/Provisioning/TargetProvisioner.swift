@@ -68,19 +68,55 @@ public struct TargetProvisioner: Sendable {
             .appendingPathComponent("Downloads", isDirectory: true)
     }
 
-    public static func discoverSourceRoot(startingAt cwd: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) -> URL? {
-        if let env = ProcessInfo.processInfo.environment["FABER_SOURCE_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !env.isEmpty {
-            return URL(fileURLWithPath: env).standardizedFileURL
+    public static func discoverSourceRoot(
+        startingAt cwd: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        profile: FaberRuntimeProfile = FaberRuntimeProfile.current,
+        bundleResourceURL: URL? = Bundle.main.resourceURL,
+        executableURL: URL? = Bundle.main.executableURL
+    ) -> URL? {
+        func isValidSourceRoot(_ root: URL) -> Bool {
+            let fm = FileManager.default
+            return fm.fileExists(atPath: root.appendingPathComponent("stacks/web/pins.lock.json").path)
+                || fm.fileExists(atPath: root.appendingPathComponent("stacks/windows/Autounattend.xml").path)
         }
+
+        // 1. Explicit FABER_SOURCE_ROOT env var (if valid)
+        if let env = environment["FABER_SOURCE_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            let candidate = URL(fileURLWithPath: env).standardizedFileURL
+            if isValidSourceRoot(candidate) { return candidate }
+        }
+
+        // 2. CWD / parent walk (dev checkouts)
         var url = cwd.standardizedFileURL
         for _ in 0..<8 {
-            let pin = url.appendingPathComponent("stacks/web/pins.lock.json")
-            if FileManager.default.fileExists(atPath: pin.path) { return url }
+            if isValidSourceRoot(url) { return url }
             let parent = url.deletingLastPathComponent()
             if parent.path == url.path { break }
             url = parent
         }
+
+        // 3. Profile share dir (~/.local/share/faber or ~/.local/share/faber-dev)
+        let shareRoot = homeDirectory
+            .appendingPathComponent(".local/share/\(profile.shareDirName)", isDirectory: true)
+            .standardizedFileURL
+        if isValidSourceRoot(shareRoot) { return shareRoot }
+
+        // 4. Bundled app Resources (Bundle.main.resourceURL / executable ../Resources)
+        if let resourceRoot = bundleResourceURL?.standardizedFileURL, isValidSourceRoot(resourceRoot) {
+            return resourceRoot
+        }
+        if let exe = executableURL?.resolvingSymlinksInPath() {
+            let exeResources = exe
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("Resources", isDirectory: true)
+                .standardizedFileURL
+            if isValidSourceRoot(exeResources) { return exeResources }
+        }
+
         return nil
     }
 

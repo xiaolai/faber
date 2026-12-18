@@ -1,10 +1,12 @@
 import Foundation
 
 extension MobileProvisioning {
+    private static let supportedAPIRange: ClosedRange<Int> = 13...24
     private var sdk: URL { options.home.appending(path: "Library/Huawei/Sdk") }
     private var api: String { String(version.dropFirst("api-".count)) }
+    private var preferredAPI: Int { Int(api) ?? 17 }
     private var guidance: String {
-        "Download DevEco Studio 6.1+ for macOS ARM64 and the HarmonyOS NEXT API \(api) ARM phone image from \(HarmonyDownloads.portal). Resume with faber target import harmony <path>."
+        "Download DevEco Studio 6.1+ for macOS ARM64 and a HarmonyOS NEXT API \(Self.supportedAPIRange.lowerBound)-\(Self.supportedAPIRange.upperBound) (default API \(preferredAPI)) ARM phone image from \(HarmonyDownloads.portal). Resume with faber target import harmony <path>."
     }
 
     private struct HuaweiTools {
@@ -88,22 +90,32 @@ extension MobileProvisioning {
     private struct HuaweiImage {
         let system: URL
         let osVersion: String
+        let apiLevel: Int
     }
 
     private func image(in root: URL) -> HuaweiImage? {
+        var candidates: [HuaweiImage] = []
         for os in children(root) where os.lastPathComponent.wholeMatch(of: /HarmonyOS-[0-9]+(\.[0-9]+){1,3}/) != nil {
             for phone in children(os) where ["phone_arm", "phone_arm64"].contains(phone.lastPathComponent) {
                 let system = phone.appending(path: "system.img")
                 let info = phone.appending(path: "info.json")
                 guard regular(system), regular(info), let bytes = try? Data(contentsOf: info),
                       let json = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                      let value = json["apiVersion"], String(describing: value) == api,
+                      let value = json["apiVersion"],
+                      let apiLevel = Int(String(describing: value)),
+                      Self.supportedAPIRange.contains(apiLevel),
                       let abi = json["abi"] as? String, ["arm", "arm64", "arm64-v8a"].contains(abi) else { continue }
                 let label = os.lastPathComponent.replacingOccurrences(of: "-", with: " ")
-                return HuaweiImage(system: system, osVersion: "\(label)(\(api))")
+                candidates.append(HuaweiImage(system: system, osVersion: "\(label)(\(apiLevel))", apiLevel: apiLevel))
             }
         }
-        return nil
+        guard !candidates.isEmpty else { return nil }
+        let preferred = candidates.filter { $0.apiLevel == preferredAPI }
+        let pool = preferred.isEmpty ? candidates : preferred
+        return pool.max { lhs, rhs in
+            if lhs.apiLevel != rhs.apiLevel { return lhs.apiLevel < rhs.apiLevel }
+            return lhs.osVersion.localizedStandardCompare(rhs.osVersion) == .orderedAscending
+        }
     }
 
     private func installImage(_ zip: URL) throws -> HuaweiImage {
@@ -123,9 +135,9 @@ extension MobileProvisioning {
             } else {
                 try fm.createDirectory(at: slot, withIntermediateDirectories: true)
                 try fm.moveItem(at: phone, to: target)
-                step("image-register", "Registered the ARM API \(api) image.", target.path)
+                step("image-register", "Registered the ARM API \(selected.apiLevel) image.", target.path)
             }
-            return HuaweiImage(system: target.appending(path: "system.img"), osVersion: selected.osVersion)
+            return HuaweiImage(system: target.appending(path: "system.img"), osVersion: selected.osVersion, apiLevel: selected.apiLevel)
         }
     }
 
@@ -162,25 +174,35 @@ extension MobileProvisioning {
         }) {
             return try installImage(zip)
         }
-        // Accept only an exact, released phone image from the SDK's JSON
-        // inventory. A label in prose, a beta or a tablet is not evidence.
-        let catalog = try? command("image-list", "Find the pinned API in DevEco's image catalog.", tools.emulator.path,
+        // Accept only a released phone image in the supported DevEco 6.1+ API range
+        // from the SDK's JSON inventory. A label in prose, a beta or a tablet is not evidence.
+        let catalog = try? command("image-list", "Find a supported API image in DevEco's image catalog.", tools.emulator.path,
                                    ["-imageList", "-deviceType", "phone"], remedy: guidance)
         let records = catalog.flatMap { try? JSONDecoder().decode([CatalogImage].self, from: Data($0.utf8)) }
-        let label = records?.first(where: {
-            $0.deviceType.lowercased() == "phone" && $0.releaseType.lowercased() == "release" &&
-            $0.osVersion.wholeMatch(of: /HarmonyOS [0-9]+(?:\.[0-9]+){1,3}\(([0-9]+)\)/)?.1 == Substring(api)
-        })?.osVersion
+        let matchingCatalog: [(osVersion: String, apiLevel: Int)] = (records ?? []).compactMap { record in
+            guard record.deviceType.lowercased() == "phone",
+                  record.releaseType.lowercased() == "release",
+                  let match = record.osVersion.wholeMatch(of: /HarmonyOS [0-9]+(?:\.[0-9]+){1,3}\(([0-9]+)\)/),
+                  let level = Int(match.1),
+                  Self.supportedAPIRange.contains(level) else { return nil }
+            return (record.osVersion, level)
+        }
+        let chosen = matchingCatalog.first(where: { $0.apiLevel == preferredAPI })
+            ?? matchingCatalog.max(by: { lhs, rhs in
+                if lhs.apiLevel != rhs.apiLevel { return lhs.apiLevel < rhs.apiLevel }
+                return lhs.osVersion.localizedStandardCompare(rhs.osVersion) == .orderedAscending
+            })
+        let label = chosen?.osVersion
         let reason: String
         if let label {
-            if (try? command("image-install", "Install the pinned phone image.", tools.emulator.path,
+            if (try? command("image-install", "Install the supported phone image.", tools.emulator.path,
                 ["-install", "-deviceType", "phone", "-osVersion", label, "-imageRoot", sdk.path], remedy: guidance)) != nil,
                let installed = image(in: sdk.appending(path: "system-image")), installed.osVersion == label {
                 return installed
             }
-            reason = "DevEco did not install the pinned \(label) ARM phone image."
+            reason = "DevEco did not install the \(label) ARM phone image."
         } else {
-            reason = "DevEco did not offer a stable API \(api) phone image. Other releases cannot replace the pinned API."
+            reason = "DevEco did not offer a stable API \(Self.supportedAPIRange.lowerBound)-\(Self.supportedAPIRange.upperBound) phone image."
         }
         options.progress?(reason)
         let archive: URL
@@ -218,7 +240,7 @@ extension MobileProvisioning {
         if !execute {
             if tools == nil { step("deveco-unpack", "Validate Huawei's signature, mount DMG or extract ZIP and install DevEco Studio 6.1+ ARM64.") }
             step("cli-proof", "Require DevEco Studio 6.1+, -list, -start and -create.", "Emulator -help")
-            if selected == nil { step("image-register", "Install the ARM64 HarmonyOS NEXT API \(api) image.") }
+            if selected == nil { step("image-register", "Install an ARM64 HarmonyOS NEXT API \(Self.supportedAPIRange.lowerBound)-\(Self.supportedAPIRange.upperBound) (default API \(preferredAPI)) image.") }
         } else {
             if tools == nil, let archive = downloads.first(where: { HarmonyDownloads.kind($0) != .image }) {
                 tools = try installTools(archive)
@@ -246,7 +268,7 @@ extension MobileProvisioning {
                 ["-create", device, "-deviceType", type, "-osVersion", label, "-imageRoot", sdk.path])
         }
         guard let tools, let selected, execute else { return nil }
-        return .init(platform: .harmony, name: name, sdkVersion: version, runtimeID: label, phone: name,
+        return .init(platform: .harmony, name: name, sdkVersion: "api-\(selected.apiLevel)", runtimeID: label, phone: name,
             foldable: fold, sdkRoot: sdk.path, emulator: tools.emulator.path, hdc: tools.hdc.path,
             imageEvidence: selected.system.path, toolchain: tools.emulator.path, agent: tools.hdc.path)
     }

@@ -11,7 +11,7 @@
       "runtimeImageSHA256": null
     },
     "harmony": {
-      "stackLockSHA256": "3aec85a991090e51f0b7000829d2f6d0f393fe180d4bd85364e0679752d7a127",
+      "stackLockSHA256": "ef6bc1ddca8a5b53cdaa29a1720aaf079d768494ccbe28aae41f6199002a8e68",
       "rulesSHA256": "fc8ab985880408be46c2c14339777308341712ae82b1a08a3f2cd004f8973cf3",
       "toolchainSHA256": null,
       "runtimeImageSHA256": null

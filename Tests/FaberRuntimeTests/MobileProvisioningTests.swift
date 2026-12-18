@@ -42,10 +42,10 @@ struct MobileProvisioningTests {
             try write(base.appending(path: "Contents/sdk/default/openharmony/toolchains/hdc"))
             try write(base.appending(path: "Contents/tools/emulator/sdk-pkg.json"), #"{"data":{"version":"\#(version)"}}"#)
         }
-        func makeHarmonyImage(_ folder: URL) throws {
-            let phone = folder.appending(path: "HarmonyOS-5.0.0/phone_arm")
+        func makeHarmonyImage(_ folder: URL, osFolder: String = "HarmonyOS-5.0.5", apiVersion: String = "17") throws {
+            let phone = folder.appending(path: "\(osFolder)/phone_arm")
             try write(phone.appending(path: "system.img"))
-            try write(phone.appending(path: "info.json"), #"{"apiVersion":"12","abi":"arm"}"#)
+            try write(phone.appending(path: "info.json"), #"{"apiVersion":"\#(apiVersion)","abi":"arm","version":"5.0.1.120"}"#)
         }
     }
 
@@ -59,7 +59,7 @@ struct MobileProvisioningTests {
         #expect(android.steps.contains { $0.command?.contains("system-images;android-36;google_apis;arm64-v8a") == true })
         #expect(android.steps.filter { $0.command?.contains("create avd") == true }.count == 2)
         let harmony = f.config.provision(platform: "harmony")
-        #expect(harmony.steps.contains { $0.id == "fsevents" && $0.detail.contains("API 12") })
+        #expect(harmony.steps.contains { $0.id == "fsevents" && $0.detail.contains("API 13-24") && $0.detail.contains("API 17") })
         #expect(harmony.steps.filter { $0.id == "hvd-create" }.count == 2)
         #expect(f.commands.calls.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: f.root.path))
@@ -150,7 +150,7 @@ struct MobileProvisioningTests {
         #expect(result.steps.contains { $0.id == "extract" })
         let items = try FileManager.default.contentsOfDirectory(atPath: f.sdk.path)
         #expect(items == ["system-image"])
-        let installed = f.sdk.appending(path: "system-image/HarmonyOS-5.0.0/phone_arm/system.img")
+        let installed = f.sdk.appending(path: "system-image/HarmonyOS-5.0.5/phone_arm/system.img")
         #expect(FileManager.default.fileExists(atPath: installed.path))
         let retry = config.importImage(platform: "harmony", path: archive.path, execute: true)
         #expect(retry.ok && retry.steps.contains { $0.id == "image-reuse" })
@@ -320,12 +320,65 @@ struct MobileProvisioningTests {
         #expect(f.commands.calls.filter { $0.arguments.contains("-create") }.count == 2)
         #expect(f.commands.calls.contains { $0.arguments.contains("foldable") })
         let selected = try MobileTargetInstallation.load(root: f.vms, platform: .harmony)
-        #expect(selected.runtimeID == "HarmonyOS 5.0.0(12)")
+        #expect(selected.runtimeID == "HarmonyOS 5.0.5(17)")
+        #expect(selected.sdkVersion == "api-17")
         f.commands.run = { _ in .init(exitCode: 0, stdoutString: "Unknown option") }
         #expect(f.config.provision(platform: "harmony", execute: true).exitCode == 5)
     }
 
-    @Test("An absent pinned image prompts the official portal without substituting a newer API")
+    @Test("Harmony prefers installed API 17 (HarmonyOS-5.0.5), else highest API 13-24, rejecting out-of-range images")
+    func harmonyAPIRangeSelection() throws {
+        // 1. Both API 15 and API 17 installed -> prefers API 17 (HarmonyOS-5.0.5)
+        do {
+            let f = Fixture()
+            defer { f.remove() }
+            try f.makeApp(f.app)
+            try f.makeHarmonyImage(f.sdk.appending(path: "system-image"), osFolder: "HarmonyOS-5.0.3", apiVersion: "15")
+            try f.makeHarmonyImage(f.sdk.appending(path: "system-image"), osFolder: "HarmonyOS-5.0.5", apiVersion: "17")
+            f.commands.run = { spec in
+                .init(exitCode: 0, stdoutString: spec.arguments == ["-help"] ? "-list -start -create" : "")
+            }
+            let result = f.config.provision(platform: "harmony", execute: true)
+            #expect(result.ok)
+            let selected = try MobileTargetInstallation.load(root: f.vms, platform: .harmony)
+            #expect(selected.runtimeID == "HarmonyOS 5.0.5(17)")
+            #expect(selected.sdkVersion == "api-17")
+        }
+
+        // 2. API 15 and API 21 installed without API 17 -> selects highest compatible API (21)
+        do {
+            let f = Fixture()
+            defer { f.remove() }
+            try f.makeApp(f.app)
+            try f.makeHarmonyImage(f.sdk.appending(path: "system-image"), osFolder: "HarmonyOS-5.0.3", apiVersion: "15")
+            try f.makeHarmonyImage(f.sdk.appending(path: "system-image"), osFolder: "HarmonyOS-6.0.1", apiVersion: "21")
+            f.commands.run = { spec in
+                .init(exitCode: 0, stdoutString: spec.arguments == ["-help"] ? "-list -start -create" : "")
+            }
+            let result = f.config.provision(platform: "harmony", execute: true)
+            #expect(result.ok)
+            let selected = try MobileTargetInstallation.load(root: f.vms, platform: .harmony)
+            #expect(selected.runtimeID == "HarmonyOS 6.0.1(21)")
+            #expect(selected.sdkVersion == "api-21")
+        }
+
+        // 3. Only unsupported API 12 and API 25 installed -> rejected, prompts portal
+        do {
+            let f = Fixture()
+            defer { f.remove() }
+            try f.makeApp(f.app)
+            try f.makeHarmonyImage(f.sdk.appending(path: "system-image"), osFolder: "HarmonyOS-5.0.0", apiVersion: "12")
+            try f.makeHarmonyImage(f.sdk.appending(path: "system-image"), osFolder: "HarmonyOS-7.0.0", apiVersion: "25")
+            f.commands.run = { spec in
+                .init(exitCode: 0, stdoutString: spec.arguments == ["-help"] ? "-list -start -create" : "[]")
+            }
+            let result = f.config.provision(platform: "harmony", execute: true)
+            #expect(result.exitCode == 3)
+            #expect(result.remediation?.contains("API 13-24") == true)
+        }
+    }
+
+    @Test("An absent supported image prompts the official portal without substituting out-of-range APIs")
     func missingHarmonyImage() throws {
         let f = Fixture()
         defer { f.remove() }
@@ -343,10 +396,10 @@ struct MobileProvisioningTests {
         #expect(result.exitCode == 3)
         #expect(f.commands.calls.last?.arguments == [HarmonyDownloads.portal])
         #expect(!f.commands.calls.contains { $0.arguments.contains("-install") || $0.arguments.contains("-create") })
-        #expect(result.remediation?.contains("API 12") == true)
+        #expect(result.remediation?.contains("API 13-24") == true)
     }
 
-    @Test("Only the pinned release phone image can be installed from the DevEco catalog")
+    @Test("DevEco catalog selects preferred API 17 release phone image over betas, tablets, and other APIs")
     func harmonyCatalog() throws {
         let f = Fixture()
         defer { f.remove() }
@@ -355,16 +408,17 @@ struct MobileProvisioningTests {
             if spec.arguments.first == "-imageList" {
                 let catalog = """
                 [
-                  {"deviceType":"phone","osVersion":"HarmonyOS 5.0.5(12) Beta1","releaseType":"Beta"},
-                  {"deviceType":"tablet","osVersion":"HarmonyOS 5.0.4(12)","releaseType":"Release"},
+                  {"deviceType":"phone","osVersion":"HarmonyOS 5.0.5(17) Beta1","releaseType":"Beta"},
+                  {"deviceType":"tablet","osVersion":"HarmonyOS 5.0.5(17)","releaseType":"Release"},
+                  {"deviceType":"phone","osVersion":"HarmonyOS 5.0.0(12)","releaseType":"Release"},
                   {"deviceType":"phone","osVersion":"HarmonyOS 5.0.3(15)","releaseType":"Release"},
-                  {"deviceType":"phone","osVersion":"HarmonyOS 5.0.0(12)","releaseType":"Release"}
+                  {"deviceType":"phone","osVersion":"HarmonyOS 5.0.5(17)","releaseType":"Release"}
                 ]
                 """
                 return .init(exitCode: 0, stdoutString: catalog)
             }
             if spec.arguments.first == "-install" {
-                #expect(spec.arguments == ["-install", "-deviceType", "phone", "-osVersion", "HarmonyOS 5.0.0(12)", "-imageRoot", f.sdk.path])
+                #expect(spec.arguments == ["-install", "-deviceType", "phone", "-osVersion", "HarmonyOS 5.0.5(17)", "-imageRoot", f.sdk.path])
                 try f.makeHarmonyImage(f.sdk.appending(path: "system-image"))
             }
             return .init(exitCode: 0, stdoutString: spec.arguments == ["-help"] ? "-list -start -create" : "")

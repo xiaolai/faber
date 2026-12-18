@@ -108,6 +108,21 @@ PLIST
     mv -f "${tmp_plist}" "${plist_path}"
 }
 
+verify_share_stacks() {
+    local share_dir="$1"
+    local repo_root
+    repo_root="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    if [[ ! -f "${share_dir}/stacks/windows/Autounattend.xml" ]]; then
+        mkdir -p "${share_dir}"
+        rm -rf "${share_dir:?}/stacks"
+        cp -R "${repo_root}/stacks" "${share_dir}/stacks"
+    fi
+    if [[ ! -f "${share_dir}/stacks/windows/Autounattend.xml" ]]; then
+        echo "ERROR: Missing ${share_dir}/stacks/windows/Autounattend.xml after install." >&2
+        exit 1
+    fi
+}
+
 if [[ "${MODE}" == "dev" ]]; then
     STABLE_LABEL="review.faber.daemon"
     DEV_LABEL="review.faber.dev.daemon"
@@ -118,6 +133,7 @@ if [[ "${MODE}" == "dev" ]]; then
     fi
 
     "${SCRIPT_DIR}/build-app.sh" --dev --cli-dir "${CLI_INSTALL_DIR}" "${INSTALL_DIR}"
+    verify_share_stacks "$(cd "${CLI_INSTALL_DIR}/.." && pwd)/share/faber-dev"
 
     DEV_PLIST="${HOME}/.faber-dev/daemon/${DEV_LABEL}.plist"
     DEV_HELPER="${INSTALL_DIR}/Faber Dev.app/Contents/Helpers/faberd-dev"
@@ -167,6 +183,7 @@ else
     fi
 
     "${SCRIPT_DIR}/build-app.sh" --profile stable --cli-dir "${CLI_INSTALL_DIR}" "${INSTALL_DIR}"
+    verify_share_stacks "$(cd "${CLI_INSTALL_DIR}/.." && pwd)/share/faber"
 
     STABLE_PLIST="${HOME}/.faber/daemon/${STABLE_LABEL}.plist"
     STABLE_HELPER="${INSTALL_DIR}/Faber.app/Contents/Helpers/faberd"
