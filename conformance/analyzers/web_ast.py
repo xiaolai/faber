@@ -813,11 +813,11 @@ def _has_focus_visible_selector(selector: str) -> bool:
 
 
 _PARENT_FOCUS_ANY_SUFFIX_RE = re.compile(
-    r"(?::focus-within|:has\(\s*(?:\*\s*)?:focus-visible\s*\))$",
+    r"(?::focus-within|:has\(\s*\*?:focus-visible\s*\))$",
     re.IGNORECASE,
 )
 _PARENT_FOCUS_DIRECT_SUFFIX_RE = re.compile(
-    r":has\(\s*>\s*(?:\*\s*)?:focus-visible\s*\)$",
+    r":has\(\s*>\s*\*?:focus-visible\s*\)$",
     re.IGNORECASE,
 )
 _INNER_FORM_CONTROL_RE = re.compile(r"^(?:input|textarea|select)(?:$|[.#\[:])", re.IGNORECASE)
@@ -979,6 +979,8 @@ def _collect_composite_focus_parent_decls(
     layer_rank: Optional[int] = None,
     layer_name: Optional[str] = None,
     layer_order: Optional[Dict[str, int]] = None,
+    known_any_parents: Optional[Set[str]] = None,
+    known_direct_parents: Optional[Set[str]] = None,
 ) -> tuple[Dict[str, List[tuple[str, str, int]]], Dict[str, List[tuple[str, str, int]]]]:
     """Collect cascade-ordered declarations for unconditional parent focus-ring rules (respecting named/nested `@layer` order & bare `!important` resets)."""
     decls_any: Dict[str, List[tuple[str, str, int]]] = {}
@@ -1070,10 +1072,10 @@ def _collect_composite_focus_parent_decls(
                 target_map = decls_any if m_any else decls_direct
                 target_map.setdefault(norm_base, []).extend(parsed_decls)
     for k, imp_list in bare_imp_decls.items():
-        if k in decls_any:
-            decls_any[k].extend(imp_list)
-        if k in decls_direct:
-            decls_direct[k].extend(imp_list)
+        if k in decls_any or (known_any_parents and k in known_any_parents):
+            decls_any.setdefault(k, []).extend(imp_list)
+        if k in decls_direct or (known_direct_parents and k in known_direct_parents):
+            decls_direct.setdefault(k, []).extend(imp_list)
     for d in decls_any.values():
         d.sort(key=lambda t: t[2])
     for d in decls_direct.values():
@@ -1152,6 +1154,8 @@ def _find_conditionally_revoked_parents(
                     in_layer=cur_layer,
                     layer_rank=cur_rank,
                     layer_order=l_order,
+                    known_any_parents=set(cur_any.keys()),
+                    known_direct_parents=set(cur_direct.keys()),
                 )
                 merged_any = _merge_parent_decls(cur_any, local_any)
                 merged_direct = _merge_parent_decls(cur_direct, local_direct)

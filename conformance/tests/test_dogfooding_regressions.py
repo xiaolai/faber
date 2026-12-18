@@ -2105,27 +2105,56 @@ def test_codex_round16_final_p1_hardening_2166():
     assert len([f for f in analyze_swift(Path("R16Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
 
 
+def test_codex_round17_final_p1_hardening_2166(tmp_path: Path):
+    # 1. Sibling platform CSS isolation (web/site.css vs linux/style.css) + child allowlist + scoped Tier 2 baseline
+    ws = tmp_path / "dual_css"
+    (ws / "web").mkdir(parents=True)
+    (ws / "linux").mkdir(parents=True)
+    (ws / "web" / "site.css").write_text(".a { color: #112233; }\n", encoding="utf-8")
+    (ws / "linux" / "style.css").write_text("@define-color bg #112233;\n", encoding="utf-8")
+    assert [f["path"] for f in run_gate(ws, strict=True, platform="web")["findings"]] == ["web/site.css"]
+    assert [f["path"] for f in run_gate(ws, strict=True, platform="linux")["findings"]] == ["linux/style.css"]
 
+    # Child allowlist web/faber.allowlist.json honored under --platform web
+    (ws / "web" / "faber.allowlist.json").write_text(
+        json.dumps({"allow": [{"rule": "TOK-002", "path": "site.css", "justification": "legacy palette"}]}),
+        encoding="utf-8",
+    )
+    assert run_gate(ws, strict=True, platform="web")["verdict"] == "PASS"
 
+    # Scoped baseline ignores macos/evidence/state-matrix.json during --platform web
+    bp = tmp_path / "t2_base.json"
+    bp.write_text(
+        json.dumps({"findings": [{"rule_id": "VIS-001", "tier": "tier2", "path": "macos/evidence/state-matrix.json", "snippet": "", "message": "x"}]}),
+        encoding="utf-8",
+    )
+    assert run_gate(ws, strict=True, platform="web", baseline_path=bp)["baseline"]["resolved_count"] == 0
 
+    # 2. CSS: conditional bare `!important` reset + `:has(* :focus-visible)` descendant universal selector
+    css_bad = """
+    .f:has(:focus-visible) { outline: solid; }
+    @media screen { .f { outline-style: none !important; } }
+    .f input:focus-visible { outline: none; }
 
+    .u:has(* :focus-visible) { outline: solid; }
+    .u > input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("r17_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 2
 
+    # 3. Swift: local ordinary titled NSPanel in same function as HUD panel flagged; aliased standardWindowButton hiding flagged
+    swift_bad = """
+    import AppKit
+    import SwiftUI
 
+    func mixedPanels() {
+        let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let normal = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        normal.contentView = NSHostingView(rootView: Text("Normal"))
+    }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    func hideTrafficLight(w: NSWindow) {
+        let close = w.standardWindowButton(.closeButton)
+        close?.isHidden = true
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R17Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2

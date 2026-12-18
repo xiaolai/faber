@@ -429,6 +429,14 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
         outermost_func,
     ):
         win_vars.add(wm.group(1))
+    # Track any local NSPanel variables in `outermost_func` constructed WITHOUT `.nonactivatingPanel`
+    # so assigning NSHostingView/NSVisualEffectView to an ordinary titled NSPanel is still flagged!
+    for opm in re.finditer(
+        r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(?:AppKit\.)?NSPanel(?:\.init)?\s*\(",
+        outermost_func,
+    ):
+        if not _nspanel_call_at_is_nonactivating(outermost_func, opm.end() - 1):
+            win_vars.add(opm.group(1))
     if stored_win_props:
         for wm in re.finditer(
             r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*self\s*\??\.\s*([A-Za-z_][A-Za-z0-9_]*)\b",
@@ -1078,6 +1086,31 @@ def analyze_swift_with_meta(
                         snippet=raw_lines[line_no - 1] if line_no <= len(raw_lines) else m.group(0),
                     )
                 )
+
+        # Also catch aliased standardWindowButton hiding (`let close = w.standardWindowButton(.closeButton); close?.isHidden = true`)
+        for bm in re.finditer(
+            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[^\n;{}]*\bstandardWindowButton\s*\(",
+            code,
+        ):
+            bvar = bm.group(1)
+            for hm in re.finditer(
+                rf"\b{re.escape(bvar)}\s*[?!]?\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()",
+                code[bm.end() :],
+            ):
+                line_no = line_at_offset(code, bm.end() + hm.start())
+                if line_no in seen_chrome_lines:
+                    continue
+                if not has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
+                    seen_chrome_lines.add(line_no)
+                    findings.append(
+                        make_finding(
+                            "SDK-001",
+                            f"Hand-rolled AppKit chrome '{hm.group(0)}' hides native standardWindowButton (or document with '// faber-allow: chrome-native <reason>').",
+                            path=file_str,
+                            line=line_no,
+                            snippet=raw_lines[line_no - 1] if line_no <= len(raw_lines) else hm.group(0),
+                        )
+                    )
 
         _check_fake_traffic_lights(code, raw_lines, file_str, findings)
 

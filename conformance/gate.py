@@ -116,16 +116,65 @@ META_ANALYZERS: Dict[str, Tuple[str, Callable[[Path, str], Tuple[List[Finding], 
 }
 
 
-def _load_allowlist(root: Path, allowlist_path: Optional[Path] = None) -> List[Dict[str, str]]:
+ALL_PLATFORM_DIR_NAMES: Dict[str, Set[str]] = {
+    "web": {"web"},
+    "macos": {"macos"},
+    "ios": {"ios"},
+    "android": {"android"},
+    "windows": {"windows"},
+    "linux": {"linux"},
+    "harmony": {"harmony", "harmonyos"},
+}
+
+
+def _is_other_platform_path(rel_path: str, platform: str) -> bool:
+    """Return True if `rel_path`'s leading directory explicitly names a different platform."""
+    norm = rel_path.replace("\\", "/").lstrip("/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if "/" not in norm:
+        return False
+    first = norm.split("/", 1)[0].lower()
+    allowed = ALL_PLATFORM_DIR_NAMES.get(platform, {platform})
+    all_plat_dirs = {d for ds in ALL_PLATFORM_DIR_NAMES.values() for d in ds}
+    return first in all_plat_dirs and first not in allowed
+
+
+def _load_allowlist(
+    root: Path,
+    allowlist_path: Optional[Path] = None,
+    *,
+    platform: Optional[str] = None,
+) -> List[Dict[str, str]]:
+    entries: List[Dict[str, str]] = []
     candidate = allowlist_path or (root / "faber.allowlist.json")
-    if not candidate.is_file():
-        return []
-    try:
-        data = json.loads(candidate.read_text(encoding="utf-8"))
-        entries = data.get("allow", []) if isinstance(data, dict) else []
-        return [e for e in entries if isinstance(e, dict) and e.get("rule") and e.get("justification")]
-    except Exception:
-        return []
+    if candidate.is_file():
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+            raw = data.get("allow", []) if isinstance(data, dict) else []
+            entries.extend(e for e in raw if isinstance(e, dict) and e.get("rule") and e.get("justification"))
+        except Exception:
+            pass
+    if allowlist_path is None and platform is not None:
+        for pdir_name in ALL_PLATFORM_DIR_NAMES.get(platform, {platform}):
+            sub_cand = root / pdir_name / "faber.allowlist.json"
+            if sub_cand.is_file():
+                try:
+                    sub_data = json.loads(sub_cand.read_text(encoding="utf-8"))
+                    sub_raw = sub_data.get("allow", []) if isinstance(sub_data, dict) else []
+                    for e in sub_raw:
+                        if not isinstance(e, dict) or not e.get("rule") or not e.get("justification"):
+                            continue
+                        copied = dict(e)
+                        pat = str(copied.get("path") or "")
+                        if pat and not pat.startswith("/") and not pat.startswith(f"{pdir_name}/"):
+                            copied["path"] = f"{pdir_name}/{pat}"
+                        elif not pat:
+                            copied["path"] = f"{pdir_name}/"
+                        entries.append(copied)
+                except Exception:
+                    pass
+    return entries
 
 
 def _is_allowlisted(finding: Finding, allowlist: Sequence[Dict[str, str]]) -> bool:
@@ -206,6 +255,8 @@ def _load_baseline(
             continue
         path_str = str(item.get("path", ""))
         if allowed_exts is not None and path_str:
+            if platform is not None and _is_other_platform_path(_normalize_finding_path(path_str, root), platform):
+                continue
             p_obj = Path(path_str)
             ext = p_obj.suffix.lower()
             name = p_obj.name
@@ -374,6 +425,8 @@ def _collect_source_files(
     for p in walk_files(target, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
         if p.suffix.lower() not in allowed_exts:
             continue
+        if platform is not None and _is_other_platform_path(_normalize_finding_path(str(p), target), platform):
+            continue
         if is_test_file(p, root=proj_root):
             continue
         if changed_paths is not None and p.resolve() not in changed_paths:
@@ -438,7 +491,7 @@ def run_gate(
         return err_receipt
 
     root = target if target.is_dir() else target.parent
-    allowlist = _load_allowlist(root, allowlist_path)
+    allowlist = _load_allowlist(root, allowlist_path, platform=norm_platform)
 
     # Optional git diff filter (--changed-only)
     changed_paths: Optional[Set[Path]] = None
