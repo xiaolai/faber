@@ -250,9 +250,9 @@ struct RuntimeCLIParserTests {
             Issue.record("Expected .build")
         }
 
-        let gateCmd = try CLIParser.parse(["gate", "./out", "--changed-only", "--git-ref", "origin/main", "--baseline", "b.json", "--json"])
-        if case .gate(_, _, _, _, let changedOnly, let gitRef, let baselinePath, let json) = gateCmd {
-            #expect(changedOnly == true && gitRef == "origin/main" && baselinePath == "b.json" && json == true)
+        let gateCmd = try CLIParser.parse(["gate", "./out", "--platform", "web", "--changed-only", "--git-ref", "origin/main", "--baseline", "b.json", "--json"])
+        if case .gate(_, _, _, _, let changedOnly, let gitRef, let baselinePath, let platform, let json) = gateCmd {
+            #expect(changedOnly == true && gitRef == "origin/main" && baselinePath == "b.json" && platform == .web && json == true)
         } else {
             Issue.record("Expected .gate")
         }

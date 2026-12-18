@@ -5,7 +5,7 @@ from __future__ import annotations
 from html.parser import HTMLParser
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Set
 
 from ..rules import Finding, make_finding
 from .common import (
@@ -88,7 +88,7 @@ _INVALID_FOCUS_SEL_RE = re.compile(
     re.IGNORECASE,
 )
 _SEMANTIC_ERROR_TOKEN_NAME_RE = re.compile(
-    r"^--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)$",
+    r"^--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)(?:[-_][A-Za-z0-9_-]+)?$",
     re.IGNORECASE,
 )
 _META_TAG_RE = re.compile(r"""<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.IGNORECASE | re.DOTALL)
@@ -458,19 +458,59 @@ def _is_transparent_color_expr(layer: str) -> bool:
     return False
 
 
-def _is_invalid_focus_selector(selector: str) -> bool:
-    """Return True only when every comma-separated selector's subject directly targets an invalid state (excluding quoted attr values and `:not/:is/:where/:has`)."""
-    parts = _split_top_level_selectors(selector)
-    if not parts:
+def _is_invalid_selector_branch(single_selector: str) -> bool:
+    """Return True if a single selector's subject targets an invalid state directly or via unconditional `:has`/`:is`/`:where`."""
+    cleaned = single_selector.strip().lstrip(">+~").strip()
+    if not cleaned:
         return False
-    for p in parts:
-        subj = _strip_functional_pseudos(_selector_subject(p), ("not", "is", "where", "has"))
-        has_aria_invalid = any(_ARIA_INVALID_ATTR_RE.match(m.group(1)) for m in _ATTR_BRACKET_RE.finditer(subj))
-        without_attrs = _ATTR_BRACKET_RE.sub("", subj)
-        has_invalid_pseudo = bool(re.search(r":invalid\b", without_attrs, re.IGNORECASE))
-        if not (has_aria_invalid or has_invalid_pseudo):
-            return False
-    return True
+    subj = _selector_subject(cleaned)
+    direct = _strip_functional_pseudos(subj, ("not", "is", "where", "has"))
+    if any(_ARIA_INVALID_ATTR_RE.match(m.group(1)) for m in _ATTR_BRACKET_RE.finditer(direct)):
+        return True
+    without_attrs = _ATTR_BRACKET_RE.sub("", direct)
+    if re.search(r":invalid\b", without_attrs, re.IGNORECASE):
+        return True
+    # Walk top-level functional pseudos on the subject: skip `:not(...)`, and for
+    # `:has(...)`, `:is(...)`, `:where(...)` require EVERY comma-separated branch to be invalid.
+    lower = subj.lower()
+    i = 0
+    n = len(subj)
+    while i < n:
+        if lower.startswith(":not(", i):
+            j = i + 5
+            depth = 1
+            while j < n and depth > 0:
+                if subj[j] == "(":
+                    depth += 1
+                elif subj[j] == ")":
+                    depth -= 1
+                j += 1
+            i = j
+            continue
+        matched = next((p for p in (":has(", ":is(", ":where(") if lower.startswith(p, i)), None)
+        if matched is not None:
+            j = i + len(matched)
+            depth = 1
+            while j < n and depth > 0:
+                if subj[j] == "(":
+                    depth += 1
+                elif subj[j] == ")":
+                    depth -= 1
+                j += 1
+            inner = subj[i + len(matched) : j - 1]
+            branches = _split_top_level_selectors(inner)
+            if branches and all(_is_invalid_selector_branch(b) for b in branches):
+                return True
+            i = j
+            continue
+        i += 1
+    return False
+
+
+def _is_invalid_focus_selector(selector: str) -> bool:
+    """Return True only when every comma-separated selector's subject targets an invalid state (directly or via unconditional `:has`/`:is`/`:where`)."""
+    parts = _split_top_level_selectors(selector)
+    return bool(parts) and all(_is_invalid_selector_branch(p) for p in parts)
 
 
 def _is_zero_geometry_shadow_layer(layer: str) -> bool:
@@ -552,6 +592,121 @@ def _has_focus_visible_selector(selector: str) -> bool:
     return ":focus-visible" in "".join(out)
 
 
+_PARENT_FOCUS_RING_SUFFIX_RE = re.compile(
+    r"(?::focus-within|:has\(\s*(?:>\s*)?(?:\*\s*)?:focus-visible\s*\))$",
+    re.IGNORECASE,
+)
+_INNER_FORM_CONTROL_RE = re.compile(r"^(?:input|textarea|select)(?:$|[.#\[:])", re.IGNORECASE)
+
+
+def _normalize_css_selector(sel: str) -> str:
+    """Normalize whitespace around combinators for exact selector comparison."""
+    s = re.sub(r"\s+", " ", sel.strip())
+    s = re.sub(r"\s*([>+~])\s*", r" \1 ", s)
+    return s.strip()
+
+
+def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) -> bool:
+    """Return True if a rule block's effective `outline` / `outline-width` paints a visible focus ring."""
+    effective: Dict[str, tuple[str, bool]] = {}
+    for prop, val, _ in parsed_decls:
+        if prop not in {"outline", "outline-width", "outline-style", "outline-color"}:
+            continue
+        is_imp = bool(_IMPORTANT_RE.search(val))
+        clean_v = _IMPORTANT_RE.sub("", val).strip().lower()
+        prev = effective.get(prop)
+        if prev is None or is_imp or not prev[1]:
+            effective[prop] = (clean_v, is_imp)
+    if "outline-style" in effective and effective["outline-style"][0] in {"none", "hidden"}:
+        return False
+    if "outline-color" in effective and _is_transparent_color_expr(effective["outline-color"][0]):
+        return False
+    if "outline" in effective:
+        v = effective["outline"][0]
+        if v not in _INVISIBLE_SHADOW_VALS and not _is_transparent_color_expr(v):
+            tokens = v.split()
+            if not any(t in {"none", "hidden"} for t in tokens):
+                return True
+    if "outline-width" in effective:
+        w = effective["outline-width"][0]
+        if w not in _INVISIBLE_SHADOW_VALS and not re.match(r"^0(?:\.0+)?(?:px|rem|em|pt)?$", w):
+            return True
+    return False
+
+
+def _collect_composite_focus_parents(code: str) -> Set[str]:
+    """Return normalized parent selectors that define a visible `box-shadow` or `outline` on `:has(:focus-visible)` or `:focus-within`."""
+    parents: Set[str] = set()
+    i = 0
+    n = len(code)
+    while i < n:
+        brace_idx = code.find("{", i)
+        if brace_idx == -1:
+            break
+        selector = code[i:brace_idx].strip()
+        if selector.startswith(("@media", "@container", "@supports", "@layer")):
+            i = brace_idx + 1
+            continue
+        body, close_idx = extract_brace_block(code, brace_idx)
+        i = close_idx + 1
+        if ":focus-within" not in selector.lower() and ":focus-visible" not in selector.lower():
+            continue
+        parsed_decls: List[tuple[str, str, int]] = []
+        for decl in body.split(";"):
+            decl_stripped = decl.strip()
+            if ":" not in decl_stripped:
+                continue
+            prop, val = decl_stripped.split(":", 1)
+            parsed_decls.append((prop.strip().lower(), val.strip(), 0))
+        if not (_effective_box_shadow_is_visible(parsed_decls) or _effective_outline_is_visible(parsed_decls)):
+            continue
+        for part in _split_top_level_selectors(selector):
+            m = _PARENT_FOCUS_RING_SUFFIX_RE.search(part.strip())
+            if not m:
+                continue
+            base = part.strip()[: m.start()].strip()
+            if not base:
+                continue
+            # Require unconditional parent container selector (not negated or error-state-only)
+            low_base = base.lower()
+            if ":not(" in low_base or ":invalid" in low_base or "aria-invalid" in low_base:
+                continue
+            parents.add(_normalize_css_selector(base))
+    return parents
+
+
+def _is_composite_inner_field_with_parent_ring(selector: str, focus_parents: Set[str]) -> bool:
+    """Return True when every comma-separated selector targets an inner `<input>`/`<textarea>`/`<select>` whose parent defines a visible focus ring."""
+    if not focus_parents:
+        return False
+    parts = _split_top_level_selectors(selector)
+    if not parts:
+        return False
+    for p in parts:
+        depth_p = depth_b = 0
+        last_comb = -1
+        for idx, ch in enumerate(p):
+            if ch == "(":
+                depth_p += 1
+            elif ch == ")":
+                depth_p = max(0, depth_p - 1)
+            elif ch == "[":
+                depth_b += 1
+            elif ch == "]":
+                depth_b = max(0, depth_b - 1)
+            elif depth_p == 0 and depth_b == 0 and ch in (" ", "\t", "\n", ">"):
+                last_comb = idx
+        if last_comb == -1:
+            return False
+        ancestor = _normalize_css_selector(p[:last_comb].rstrip(" \t\n>"))
+        child = p[last_comb + 1 :].strip()
+        if not ancestor or ancestor not in focus_parents:
+            return False
+        if not _INNER_FORM_CONTROL_RE.match(child):
+            return False
+    return True
+
+
 def _has_focus_visible_indicator(code: str) -> bool:
     """Return True if stylesheet defines a visible (effective) :focus-visible outline, box-shadow, or border."""
     indicator_props = {"outline", "outline-width", "box-shadow", "border", "border-color"}
@@ -603,6 +758,7 @@ def analyze_css(
         re.search(r"@define-color\b|@(?:window|view|card|accent|success|warning|error)_[a-z_]+|alpha\s*\(\s*@", code)
     )
     has_focus_visible_fallback = _has_focus_visible_indicator(code)
+    composite_focus_parents = _collect_composite_focus_parents(code)
     has_motion_decl = "@keyframes" in code.lower()
     first_motion_line = 0
 
@@ -729,6 +885,7 @@ def analyze_css(
                 if (
                     not is_pointer_only_focus_sel
                     and not block_has_visible_focus_box_shadow
+                    and not _is_composite_inner_field_with_parent_ring(selector, composite_focus_parents)
                     and (is_focus_visible_sel or not has_focus_visible_fallback)
                     and not has_allow_comment(
                         raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)

@@ -156,5 +156,39 @@ struct DogfoodingRegressionTests {
         #expect(rerunObj["totalFindings"] as? Int == 0)
         }
     }
+
+    @Test("faber gate --platform filters cross-package findings and emits consistent ruleId + relative path (#2166)")
+    func gatePlatformFilteringAndSchemaParity() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("faber-gate-plat-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let cssDir = root.appendingPathComponent("packages/tokens/src", isDirectory: true)
+        let macDir = root.appendingPathComponent("apple/App", isDirectory: true)
+        try fm.createDirectory(at: cssDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: macDir, withIntermediateDirectories: true)
+
+        try ".card { color: #112233; }\n"
+            .write(to: cssDir.appendingPathComponent("fields.css"), atomically: true, encoding: .utf8)
+        try "import AppKit\nfunc f(w: NSWindow) { w.titlebarAppearsTransparent = true }\n"
+            .write(to: macDir.appendingPathComponent("MacApp.swift"), atomically: true, encoding: .utf8)
+
+        let webOut = CLIRunner.run(arguments: ["gate", root.path, "--platform", "web", "--strict", "--json"])
+        #expect(webOut.exitCode == 1)
+        let webObj = try #require(JSONSerialization.jsonObject(with: Data(webOut.stdout.utf8)) as? [String: Any])
+        #expect(webObj["platform"] as? String == "web")
+        let webFindings = try #require(webObj["findings"] as? [[String: Any]])
+        #expect(webFindings.count == 1)
+        #expect(webFindings[0]["ruleId"] as? String == "TOK-002")
+        #expect(webFindings[0]["rule_id"] as? String == "TOK-002")
+        #expect(webFindings[0]["path"] as? String == "packages/tokens/src/fields.css")
+
+        let iosOut = CLIRunner.run(arguments: ["gate", root.path, "--platform", "ios", "--strict", "--json"])
+        #expect(iosOut.exitCode == 0)
+        let iosObj = try #require(JSONSerialization.jsonObject(with: Data(iosOut.stdout.utf8)) as? [String: Any])
+        #expect(iosObj["platform"] as? String == "ios")
+        let iosFindings = try #require(iosObj["findings"] as? [[String: Any]])
+        #expect(iosFindings.isEmpty)
+    }
     #endif
 }

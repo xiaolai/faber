@@ -129,7 +129,7 @@ extension CLIParser {
             """
         case "gate":
             return """
-            Usage: faber gate <spike-dir> [--strict] [--require-tier2] [--allowlist <file>] [--changed-only] [--git-ref <ref>] [--baseline <file>] [--json]
+            Usage: faber gate <spike-dir> [--platform <os>] [--strict] [--require-tier2] [--allowlist <file>] [--changed-only] [--git-ref <ref>] [--baseline <file>] [--json]
 
             Runs the 3-tier fail-closed conformance gate (Tier 0 schema & hash-locked
             Generated/DS.* provenance, Tier 1 21-rule AST/structural scar lint, Tier 2 evidence).

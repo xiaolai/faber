@@ -241,9 +241,37 @@ SWIFT_NUMERIC_ARG_LABELS = {
     "verticalSpacing",
 }
 
-APPKIT_CHROME_RE = re.compile(
-    r"\b(NSWindow|NSHostingView|NSVisualEffectView|NSApplicationDelegate)\b|\btitlebarAppearsTransparent\b"
+CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001")
+
+APPKIT_WINDOW_CHROME_RE = re.compile(
+    r"\btitlebarAppearsTransparent\b"
+    r"|\.styleMask\.insert\(\s*\.fullSizeContentView\s*\)"
+    r"|\bstyleMask\s*(?:=|\|=)\s*[^\n]*\.fullSizeContentView\b"
+    r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
+    r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*NSWindow\b"
+    r"|\bNSWindow\s*\("
 )
+
+APPKIT_HOSTING_VIEW_RE = re.compile(
+    r"\b(?:NSHostingView(?:<[^>]+>)?|NSVisualEffectView)\s*\("
+    r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:NSHostingView|NSVisualEffectView)\b"
+)
+
+NSPANEL_SUBCLASS_RE = re.compile(
+    r"\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*NSPanel\b[^{]*\{"
+)
+NSPANEL_NON_ACTIVATING_RE = re.compile(
+    r"\.nonactivatingPanel\b|\boverride\s+var\s+canBecomeMain\s*:\s*Bool\s*\{\s*(?:return\s+)?false\s*\}"
+)
+
+
+def _has_non_activating_nspanel_subclass(code: str) -> bool:
+    """Return True if the file defines a non-activating NSPanel overlay subclass."""
+    for m in NSPANEL_SUBCLASS_RE.finditer(code):
+        body, _ = extract_brace_block(code, m.end() - 1)
+        if NSPANEL_NON_ACTIVATING_RE.search(body):
+            return True
+    return False
 
 HIDDEN_TITLEBAR_RE = re.compile(
     r"\.windowStyle\s*\(\s*(?:\.hiddenTitleBar|HiddenTitleBarWindowStyle\s*\(\s*\))\s*\)"
@@ -514,7 +542,7 @@ def _check_apple_hig_rules(
     # 1. Banned AppKit window hack: .windowStyle(.hiddenTitleBar)
     for m in HIDDEN_TITLEBAR_RE.finditer(code) if macos else ():
         line_no = line_at_offset(code, m.start())
-        if not has_allow_comment(raw_lines, line_no, "appkit-bridge"):
+        if not has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
             findings.append(
                 make_finding(
                     "SDK-001",
@@ -775,19 +803,29 @@ def analyze_swift_with_meta(
 
     macos = platform == "macos"
 
-    # SDK-001: AppKit window chrome
-    for m in APPKIT_CHROME_RE.finditer(code) if macos else ():
-        line_no = line_at_offset(code, m.start())
-        if not has_allow_comment(raw_lines, line_no, "appkit-bridge"):
-            findings.append(
-                make_finding(
-                    "SDK-001",
-                    f"Hand-rolled AppKit chrome '{m.group(0)}' forbidden in pure SwiftUI targets.",
-                    path=file_str,
-                    line=line_no,
-                    snippet=raw_lines[line_no - 1] if line_no <= len(raw_lines) else m.group(0),
+    # SDK-001: AppKit window chrome (narrowed to genuine custom-window-chrome anti-patterns)
+    if macos:
+        is_nspanel_overlay_host = _has_non_activating_nspanel_subclass(code)
+        chrome_matches = list(APPKIT_WINDOW_CHROME_RE.finditer(code))
+        if not is_nspanel_overlay_host:
+            chrome_matches.extend(APPKIT_HOSTING_VIEW_RE.finditer(code))
+        chrome_matches.sort(key=lambda m: m.start())
+        seen_chrome_lines: set[int] = set()
+        for m in chrome_matches:
+            line_no = line_at_offset(code, m.start())
+            if line_no in seen_chrome_lines:
+                continue
+            if not has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
+                seen_chrome_lines.add(line_no)
+                findings.append(
+                    make_finding(
+                        "SDK-001",
+                        f"Hand-rolled AppKit chrome '{m.group(0)}' forbidden in pure SwiftUI targets (or document with '// faber-allow: chrome-native <reason>').",
+                        path=file_str,
+                        line=line_no,
+                        snippet=raw_lines[line_no - 1] if line_no <= len(raw_lines) else m.group(0),
+                    )
                 )
-            )
 
     _check_fake_traffic_lights(code, file_str, findings)
 

@@ -19,6 +19,7 @@ public struct GateFinding: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case ruleID = "rule_id"
+        case ruleId
         case tier
         case severity
         case message
@@ -47,13 +48,29 @@ public struct GateFinding: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.ruleID = try container.decode(String.self, forKey: .ruleID)
+        if let legacy = try container.decodeIfPresent(String.self, forKey: .ruleID) {
+            self.ruleID = legacy
+        } else {
+            self.ruleID = try container.decode(String.self, forKey: .ruleId)
+        }
         self.tier = try container.decode(String.self, forKey: .tier)
         self.severity = try container.decode(String.self, forKey: .severity)
         self.message = try container.decode(String.self, forKey: .message)
         self.path = try container.decode(String.self, forKey: .path)
         self.line = try container.decodeIfPresent(Int.self, forKey: .line) ?? 0
         self.snippet = try container.decodeIfPresent(String.self, forKey: .snippet) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(ruleID, forKey: .ruleID)
+        try container.encode(ruleID, forKey: .ruleId)
+        try container.encode(tier, forKey: .tier)
+        try container.encode(severity, forKey: .severity)
+        try container.encode(message, forKey: .message)
+        try container.encode(path, forKey: .path)
+        try container.encode(line, forKey: .line)
+        try container.encode(snippet, forKey: .snippet)
     }
 }
 
@@ -135,6 +152,7 @@ public struct GateReceipt: Codable, Hashable, Sendable {
     public let changedOnly: Bool?
     public let gitRef: String?
     public let baseline: GateBaselineInfo?
+    public let platform: String?
 
     enum CodingKeys: String, CodingKey {
         case verdict
@@ -148,6 +166,7 @@ public struct GateReceipt: Codable, Hashable, Sendable {
         case changedOnly = "changed_only"
         case gitRef = "git_ref"
         case baseline
+        case platform
     }
 
     public var passed: Bool {
@@ -165,7 +184,8 @@ public struct GateReceipt: Codable, Hashable, Sendable {
         findings: [GateFinding] = [],
         changedOnly: Bool? = nil,
         gitRef: String? = nil,
-        baseline: GateBaselineInfo? = nil
+        baseline: GateBaselineInfo? = nil,
+        platform: String? = nil
     ) {
         self.verdict = verdict
         self.strict = strict
@@ -178,6 +198,7 @@ public struct GateReceipt: Codable, Hashable, Sendable {
         self.changedOnly = changedOnly
         self.gitRef = gitRef
         self.baseline = baseline
+        self.platform = platform
     }
 
     public init(from decoder: Decoder) throws {
@@ -193,6 +214,7 @@ public struct GateReceipt: Codable, Hashable, Sendable {
         self.changedOnly = try container.decodeIfPresent(Bool.self, forKey: .changedOnly)
         self.gitRef = try container.decodeIfPresent(String.self, forKey: .gitRef)
         self.baseline = try container.decodeIfPresent(GateBaselineInfo.self, forKey: .baseline)
+        self.platform = try container.decodeIfPresent(String.self, forKey: .platform)
     }
 }
 
@@ -204,6 +226,7 @@ public struct GateOptions: Hashable, Sendable {
     public let changedOnly: Bool
     public let gitRef: String
     public let baselineURL: URL?
+    public let platform: String?
 
     public init(
         strict: Bool = true,
@@ -211,7 +234,8 @@ public struct GateOptions: Hashable, Sendable {
         allowlistURL: URL? = nil,
         changedOnly: Bool = false,
         gitRef: String = "HEAD",
-        baselineURL: URL? = nil
+        baselineURL: URL? = nil,
+        platform: String? = nil
     ) {
         self.strict = strict
         self.requireTier2 = requireTier2
@@ -219,6 +243,7 @@ public struct GateOptions: Hashable, Sendable {
         self.changedOnly = changedOnly
         self.gitRef = gitRef
         self.baselineURL = baselineURL
+        self.platform = platform
     }
 }
 
@@ -261,6 +286,9 @@ public struct GateBridge: Sendable {
         }
         if let baselineURL = options.baselineURL {
             args.append(contentsOf: ["--baseline", baselineURL.path])
+        }
+        if let platform = options.platform, !platform.isEmpty {
+            args.append(contentsOf: ["--platform", platform])
         }
 
         let output = try runner.run(scriptName: "gate.py", arguments: args)

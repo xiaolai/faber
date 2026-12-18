@@ -13,6 +13,7 @@ extension CLIParser {
         var changedOnly = false
         var gitRef = "HEAD"
         var baselinePath: String?
+        var platform: PlatformID?
         var json = false
 
         var i = 0
@@ -40,6 +41,9 @@ extension CLIParser {
                     gitRef = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
                 case "--baseline":
                     baselinePath = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                case "--platform", "-p":
+                    let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    platform = try parsePlatformID(raw)
                 default:
                     throw CLIError.usage("Unknown option '\(flag)' for 'gate'.")
                 }
@@ -61,6 +65,7 @@ extension CLIParser {
             changedOnly: changedOnly,
             gitRef: gitRef,
             baselinePath: baselinePath,
+            platform: platform,
             json: json
         )
     }

@@ -46,7 +46,10 @@ if __package__ in (None, ""):
         load_faber_yaml_config,
         walk_files,
     )
+    from conformance.analyzers.rust_ast import analyze_gtk_css  # type: ignore[import-not-found]
+    from conformance.analyzers.swift_ast import is_swift_file_for_platform  # type: ignore[import-not-found]
     from conformance.analyzers.ts_backend import get_backend_name  # type: ignore[import-not-found]
+    from conformance.guidelines import PLATFORMS, platform_key  # type: ignore[import-not-found]
     from conformance.provenance import verify_provenance  # type: ignore[import-not-found]
     from conformance.rules import ALL_RULES, Finding, make_finding  # type: ignore[import-not-found]
     from conformance.tier2 import evaluate_tier2  # type: ignore[import-not-found]
@@ -73,7 +76,10 @@ else:
         load_faber_yaml_config,
         walk_files,
     )
+    from .analyzers.rust_ast import analyze_gtk_css
+    from .analyzers.swift_ast import is_swift_file_for_platform
     from .analyzers.ts_backend import get_backend_name
+    from .guidelines import PLATFORMS, platform_key
     from .provenance import verify_provenance
     from .rules import ALL_RULES, Finding, make_finding
     from .tier2 import evaluate_tier2
@@ -91,6 +97,16 @@ EXTENSION_ANALYZERS = {
     ".xaml": analyze_xaml,
     ".cs": analyze_csharp,
     ".rs": analyze_rust,
+}
+
+PLATFORM_EXTENSIONS: Dict[str, Set[str]] = {
+    "web": {".html", ".htm", ".css", ".ts", ".tsx", ".jsx"},
+    "macos": {".swift"},
+    "ios": {".swift"},
+    "android": {".kt"},
+    "windows": {".xaml", ".cs"},
+    "linux": {".rs", ".css"},
+    "harmony": {".ets"},
 }
 
 META_ANALYZERS: Dict[str, Tuple[str, Callable[[Path, str], Tuple[List[Finding], Dict[str, Any]]]]] = {
@@ -170,7 +186,7 @@ def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, ...]]:
     for item in raw_entries:
         if not isinstance(item, dict):
             continue
-        rule_id = str(item.get("rule_id") or item.get("rule") or "").strip()
+        rule_id = str(item.get("rule_id") or item.get("ruleId") or item.get("rule") or "").strip()
         if not rule_id:
             continue
         path_str = str(item.get("path", ""))
@@ -214,12 +230,19 @@ def _get_git_changed_files(root: Path, git_ref: str = "HEAD") -> Set[Path]:
     return changed
 
 
-def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] = None) -> List[Finding]:
+def _check_repo_level_guards(
+    root: Path,
+    *,
+    changed_paths: Optional[Set[Path]] = None,
+    platform: Optional[str] = None,
+) -> List[Finding]:
     """SDK-004: Reject Tauri/Electron manifests or deps in native desktop targets."""
     findings: List[Finding] = []
     if not root.is_dir():
         return findings
     if is_test_dir_name(root.name):
+        return findings
+    if platform is not None and platform not in {"macos", "windows", "linux"}:
         return findings
 
     cfg = load_faber_yaml_config(root)
@@ -259,7 +282,7 @@ def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] =
                         )
             except Exception:
                 pass
-        elif p.name == "Cargo.toml":
+        elif p.name == "Cargo.toml" and platform in (None, "linux"):
             try:
                 cargo_text = p.read_text(encoding="utf-8")
                 for forbidden in ("tauri", "tauri-build", "wry"):
@@ -277,7 +300,7 @@ def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] =
                         )
             except Exception:
                 pass
-        elif p.suffix.lower() == ".csproj":
+        elif p.suffix.lower() == ".csproj" and platform in (None, "windows"):
             try:
                 csproj_text = p.read_text(encoding="utf-8")
                 for legacy_tag in ("<UseWPF>true</UseWPF>", "<UseWindowsForms>true</UseWindowsForms>"):
@@ -295,9 +318,15 @@ def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] =
     return findings
 
 
-def _collect_source_files(target: Path, *, changed_paths: Optional[Set[Path]] = None) -> List[Path]:
+def _collect_source_files(
+    target: Path,
+    *,
+    changed_paths: Optional[Set[Path]] = None,
+    platform: Optional[str] = None,
+) -> List[Path]:
+    allowed_exts = PLATFORM_EXTENSIONS[platform] if platform is not None else set(EXTENSION_ANALYZERS.keys())
     if target.is_file():
-        if target.suffix.lower() not in EXTENSION_ANALYZERS:
+        if target.suffix.lower() not in allowed_exts:
             return []
         proj_root = find_project_root(target)
         if is_test_file(target, root=proj_root):
@@ -313,7 +342,7 @@ def _collect_source_files(target: Path, *, changed_paths: Optional[Set[Path]] = 
         return []
     files: List[Path] = []
     for p in walk_files(target, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
-        if p.suffix.lower() not in EXTENSION_ANALYZERS:
+        if p.suffix.lower() not in allowed_exts:
             continue
         if is_test_file(p, root=proj_root):
             continue
@@ -321,6 +350,15 @@ def _collect_source_files(target: Path, *, changed_paths: Optional[Set[Path]] = 
             continue
         files.append(p)
     return files
+
+
+def _serialize_gate_finding(finding: Finding, root: Path) -> Dict[str, Any]:
+    """Serialize a Finding for gate JSON receipts with repo-relative path and ruleId parity."""
+    payload = finding.to_dict()
+    payload["ruleId"] = payload["rule_id"]
+    if finding.path:
+        payload["path"] = _normalize_finding_path(finding.path, root)
+    return payload
 
 
 def run_gate(
@@ -332,9 +370,15 @@ def run_gate(
     changed_only: bool = False,
     git_ref: str = "HEAD",
     baseline_path: Optional[Path] = None,
+    platform: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute the 3-tier fail-closed conformance gate and return a structured receipt."""
     target = target.resolve()
+    norm_platform: Optional[str] = None
+    if platform is not None:
+        norm_platform = platform_key(platform)
+        if norm_platform not in PLATFORM_EXTENSIONS:
+            raise ValueError(f"Unknown platform '{platform}'. Expected one of: {', '.join(PLATFORMS)}")
     default_backends = {
         "swift": get_backend_name("swift"),
         "rust": get_backend_name("rust"),
@@ -412,12 +456,13 @@ def run_gate(
 
     # --- Tier 1: AST / Structural Scar Lint ---
     tier1_findings: List[Finding] = []
-    tier1_findings.extend(_check_repo_level_guards(target, changed_paths=changed_paths))
-    files = _collect_source_files(target, changed_paths=changed_paths)
+    tier1_findings.extend(_check_repo_level_guards(target, changed_paths=changed_paths, platform=norm_platform))
+    files = _collect_source_files(target, changed_paths=changed_paths, platform=norm_platform)
     faber_cfg = load_faber_yaml_config(root)
     extra_token_files = faber_cfg["token_files"]
     observed_backends: Dict[str, str] = dict(default_backends)
     used_backends: Set[str] = set()
+    scanned_count = 0
 
     for fpath in files:
         ext = fpath.suffix.lower()
@@ -429,12 +474,25 @@ def run_gate(
             )
             continue
 
-        if ext in META_ANALYZERS:
+        if ext == ".swift" and norm_platform is not None and not is_swift_file_for_platform(fpath, src, norm_platform, root=root):
+            continue
+
+        scanned_count += 1
+        if ext == ".swift" and norm_platform is not None:
+            f_list, meta = analyze_swift_with_meta(
+                fpath, src, platform=norm_platform, mask_platform_branches=True
+            )
+            b_name = str(meta.get("parser_backend", "fallback"))
+            observed_backends["swift"] = b_name
+            used_backends.add(b_name)
+        elif ext in META_ANALYZERS:
             lang_key, meta_fn = META_ANALYZERS[ext]
             f_list, meta = meta_fn(fpath, src)
             b_name = str(meta.get("parser_backend", "fallback"))
             observed_backends[lang_key] = b_name
             used_backends.add(b_name)
+        elif norm_platform == "linux" and ext == ".css":
+            f_list = analyze_gtk_css(fpath, src)
         else:
             analyzer = EXTENSION_ANALYZERS[ext]
             f_list = analyzer(fpath, src)
@@ -509,7 +567,7 @@ def run_gate(
         "exitCode": 3 if infrastructure else int(failed),
         "strict": strict,
         "target": str(target),
-        "files_scanned": len(files),
+        "files_scanned": scanned_count,
         "parser_backend": parser_backend,
         "parser_backends": observed_backends,
         "tiers": {
@@ -520,8 +578,10 @@ def run_gate(
         "provenance": provenance_info,
         "tier2_meta": tier2_meta,
         "rules_total": len(ALL_RULES),
-        "findings": [f.to_dict() for f in filtered],
+        "findings": [_serialize_gate_finding(f, root) for f in filtered],
     }
+    if norm_platform is not None:
+        receipt["platform"] = norm_platform
     if changed_only:
         receipt["changed_only"] = True
         receipt["git_ref"] = git_ref
@@ -561,6 +621,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=None,
         help="Baseline JSON receipt/entries file for ratchet mode (fail only on new regressions)",
     )
+    parser.add_argument(
+        "--platform",
+        type=platform_key,
+        choices=PLATFORMS,
+        default=None,
+        help="Optional target platform filter (macos, ios, windows, android, linux, harmony, web)",
+    )
     args = parser.parse_args(argv)
 
     receipt = run_gate(
@@ -571,6 +638,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         changed_only=args.changed_only,
         git_ref=args.git_ref,
         baseline_path=args.baseline,
+        platform=args.platform,
     )
 
     if args.as_json:

@@ -686,7 +686,7 @@ def test_codex_round3_edge_cases_2159(tmp_path: Path):
     bad_r5 = """
     .rgb4:focus-visible { outline: none; box-shadow: 0 0 0 var(--w) rgb(0, 0, 0, 0); }
     input[data-aria-invalid="true"]:focus { border-color: var(--danger); }
-    .box:has(:invalid):focus { border-color: var(--danger); }
+    .box:not(:has(:invalid)):focus { border-color: var(--danger); }
     """
     bad_r5_f = analyze_css(Path("bad5.css"), bad_r5)
     assert len([f for f in bad_r5_f if f.rule_id == "web.focus.outline-none"]) == 1
@@ -741,6 +741,204 @@ def test_codex_round3_edge_cases_2159(tmp_path: Path):
 
     comp_owner = 'function ShortcutRow({ owner }) {\n  return <Row owner={owner ?? "Unassigned"} />;\n}\n'
     assert any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("ShortcutRow.tsx"), comp_owner))
+
+
+def test_round3_web_color_semantic_has_aria_invalid():
+    good_css = """
+    .input-pill:has([aria-invalid="true"]:focus-visible) {
+      border-color: var(--semantic-danger);
+    }
+    .field-shell:has(> input:invalid:focus) {
+      border-color: var(--color-error-border);
+    }
+    .field-shell:is([aria-invalid="true"], :invalid):focus-visible {
+      border-color: var(--ds-destructive-ring);
+    }
+    """
+    assert [f for f in analyze_css(Path("valid.css"), good_css) if f.rule_id == "TOK-002"] == []
+
+    # Negated :not(:has(...)), mixed valid/invalid :has(...), or non-error var MUST still fail
+    bad_css = """
+    .input-pill:not(:has([aria-invalid="true"])):focus-visible {
+      border-color: var(--semantic-danger);
+    }
+    .input-pill:has([aria-invalid="true"], input):focus-visible {
+      border-color: var(--semantic-danger);
+    }
+    .input-pill:has([aria-invalid="true"]:focus-visible) {
+      border-color: var(--accent-primary);
+    }
+    """
+    bad_findings = [f for f in analyze_css(Path("invalid.css"), bad_css) if f.rule_id == "TOK-002"]
+    assert len(bad_findings) == 3
+
+
+def test_round3_web_focus_outline_none_composite_parent_ring():
+    good_css = """
+    .field-pill:has(:focus-visible) {
+      box-shadow: 0 0 0 var(--focus-w) var(--focus-ring);
+    }
+    .field-pill input,
+    .field-pill textarea,
+    .field-pill select,
+    .field-pill input:focus,
+    .field-pill input:focus-visible,
+    .field-pill textarea:focus-visible,
+    .field-pill > select:focus-visible {
+      outline: none;
+      box-shadow: none;
+    }
+    .search-box:focus-within {
+      outline: 2px solid var(--focus-ring);
+    }
+    .search-box input:focus-visible {
+      outline: 0;
+    }
+    """
+    assert [f for f in analyze_css(Path("composite.css"), good_css) if f.rule_id == "web.focus.outline-none"] == []
+
+    # Missing parent ring, invisible parent ring, non-form control, or mixed selector MUST still fail
+    bad_css = """
+    .orphan-pill input:focus-visible {
+      outline: none;
+    }
+    .invisible-pill:has(:focus-visible) {
+      box-shadow: none;
+    }
+    .invisible-pill input:focus-visible {
+      outline: none;
+    }
+    .valid-pill:has(:focus-visible) {
+      box-shadow: 0 0 0 var(--w) var(--ring);
+    }
+    .valid-pill button:focus-visible {
+      outline: none;
+    }
+    .valid-pill input:focus-visible,
+    .orphan-pill input:focus-visible {
+      outline: none;
+    }
+    """
+    bad_findings = [f for f in analyze_css(Path("bad-composite.css"), bad_css) if f.rule_id == "web.focus.outline-none"]
+    assert len(bad_findings) == 4
+
+
+def test_round3_macos_chrome_native_narrowing_and_allow_receipt(tmp_path: Path):
+    # Legitimate AppKit lifecycle, NSWindow type annotations/notifications, and non-activating NSPanel overlay host -> 0 SDK-001
+    clean_app = """
+    import AppKit
+    import SwiftUI
+
+    final class SampleAppDelegate: NSObject, NSApplicationDelegate {
+        var onClose: ((NSWindow) -> Void)?
+        func handle(window: NSWindow?) {
+            _ = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: window,
+                queue: .main
+            ) { _ in }
+        }
+    }
+    """
+    assert [f for f in analyze_swift(Path("SampleApp.swift"), clean_app, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    nspanel_overlay = """
+    import AppKit
+    import SwiftUI
+
+    private final class FloatingOverlayPanel: NSPanel {
+        override var canBecomeMain: Bool { false }
+        init(contentRect: NSRect) {
+            super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        }
+    }
+
+    final class OverlayHost {
+        let effect: NSVisualEffectView
+        let host: NSHostingView<Text>
+        init() {
+            self.effect = NSVisualEffectView()
+            self.host = NSHostingView(rootView: Text("HUD"))
+        }
+        static func material() -> NSVisualEffectView.Material { .hudWindow }
+    }
+    """
+    assert [f for f in analyze_swift(Path("OverlayHost.swift"), nspanel_overlay, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    # Genuine custom-window-chrome anti-patterns MUST still fail SDK-001
+    bad_chrome = """
+    import AppKit
+    import SwiftUI
+
+    final class CustomChromeWindow: NSWindow {}
+
+    func installChrome(window: NSWindow) {
+        window.titlebarAppearsTransparent = true
+        window.styleMask.insert(.fullSizeContentView)
+        window.standardWindowButton(.closeButton)?.isHidden = true
+        let _ = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        let _ = NSHostingView(rootView: Text("Fake"))
+        let _ = NSVisualEffectView()
+    }
+    """
+    bad_findings = [f for f in analyze_swift(Path("BadChrome.swift"), bad_chrome, platform="macos") if f.rule_id == "SDK-001"]
+    assert len(bad_findings) == 7
+
+    # Explicit // faber-allow: chrome-native suppresses error and surfaces as suppressed receipt in audit.py
+    allowed_file = tmp_path / "AllowedChrome.swift"
+    allowed_file.write_text(
+        "import AppKit\n"
+        "func blend(window: NSWindow) {\n"
+        "    // faber-allow: chrome-native unified toolbar blend\n"
+        "    window.titlebarAppearsTransparent = true\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert [f for f in analyze_swift(allowed_file, allowed_file.read_text(encoding="utf-8"), platform="macos") if f.rule_id == "SDK-001"] == []
+    audit_receipt = run_unified_audit(target_path=tmp_path, platform="macos", static=True)
+    assert audit_receipt["verdict"] == "PASS"
+    assert audit_receipt["findings"] == []
+    assert any(
+        s["ruleId"] == "chrome-native" and "unified toolbar blend" in s["reason"]
+        for s in audit_receipt["suppressed"]
+    )
+
+
+def test_round3_gate_platform_filtering_and_field_parity(tmp_path: Path):
+    web_css = tmp_path / "packages" / "tokens" / "theme.css"
+    web_css.parent.mkdir(parents=True)
+    web_css.write_text(".card { color: #112233; }\n", encoding="utf-8")
+
+    mac_swift = tmp_path / "apple" / "MacApp.swift"
+    mac_swift.parent.mkdir(parents=True)
+    mac_swift.write_text("import AppKit\nfunc f(w: NSWindow) { w.titlebarAppearsTransparent = true }\n", encoding="utf-8")
+
+    android_kt = tmp_path / "android" / "Screen.kt"
+    android_kt.parent.mkdir(parents=True)
+    android_kt.write_text("val bg = Color(0xFF112233)\n", encoding="utf-8")
+
+    web_gate = run_gate(tmp_path, strict=True, platform="web")
+    assert web_gate["platform"] == "web"
+    assert web_gate["verdict"] == "FAIL"
+    assert len(web_gate["findings"]) == 1
+    f0 = web_gate["findings"][0]
+    assert f0["rule_id"] == "TOK-002"
+    assert f0["ruleId"] == "TOK-002"
+    assert f0["path"] == "packages/tokens/theme.css"
+
+    mac_gate = run_gate(tmp_path, strict=True, platform="macos")
+    assert mac_gate["platform"] == "macos"
+    assert [f["path"] for f in mac_gate["findings"]] == ["apple/MacApp.swift"]
+    assert [f["ruleId"] for f in mac_gate["findings"]] == ["SDK-001"]
+
+    ios_gate = run_gate(tmp_path, strict=True, platform="ios")
+    assert ios_gate["platform"] == "ios"
+    assert ios_gate["verdict"] == "PASS"
+    assert ios_gate["findings"] == []
+
+    android_gate = run_gate(tmp_path, strict=True, platform="android")
+    assert [f["path"] for f in android_gate["findings"]] == ["android/Screen.kt"]
+
 
 
 

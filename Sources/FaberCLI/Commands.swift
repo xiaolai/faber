@@ -215,7 +215,7 @@ enum CLIRunner {
             case .spec(let subcommand):
                 return try SpecCommands.run(subcommand)
 
-            case .gate(let targetPath, let strict, let requireTier2, let allowlistPath, let changedOnly, let gitRef, let baselinePath, let json):
+            case .gate(let targetPath, let strict, let requireTier2, let allowlistPath, let changedOnly, let gitRef, let baselinePath, let platform, let json):
                 return try GateAuditCommands.runGate(
                     targetPath: targetPath,
                     strict: strict,
@@ -224,6 +224,7 @@ enum CLIRunner {
                     changedOnly: changedOnly,
                     gitRef: gitRef,
                     baselinePath: baselinePath,
+                    platform: platform,
                     json: json
                 )
 

@@ -26,6 +26,7 @@ enum GateAuditCommands {
         changedOnly: Bool = false,
         gitRef: String = "HEAD",
         baselinePath: String? = nil,
+        platform: PlatformID? = nil,
         json: Bool
     ) throws -> CLIOutput {
         let targetURL = URL(fileURLWithPath: targetPath).standardizedFileURL
@@ -37,18 +38,24 @@ enum GateAuditCommands {
             allowlistURL: allowlistURL,
             changedOnly: changedOnly,
             gitRef: gitRef,
-            baselineURL: baselineURL
+            baselineURL: baselineURL,
+            platform: platform?.rawValue
         )
         let bridge = GateBridge()
 
         let receipt: GateReceipt
         if let childPlatformDirs = detectMultiPlatformSpikeDirectories(at: targetURL) {
-            receipt = try runAggregatedGate(
-                rootURL: targetURL,
-                childPlatformDirs: childPlatformDirs,
-                options: options,
-                bridge: bridge
-            )
+            let filteredDirs = platform.map { target in childPlatformDirs.filter { $0.0 == target } } ?? childPlatformDirs
+            if !filteredDirs.isEmpty {
+                receipt = try runAggregatedGate(
+                    rootURL: targetURL,
+                    childPlatformDirs: filteredDirs,
+                    options: options,
+                    bridge: bridge
+                )
+            } else {
+                receipt = try bridge.run(targetURL: targetURL, options: options)
+            }
         } else {
             receipt = try bridge.run(targetURL: targetURL, options: options)
         }
@@ -177,7 +184,8 @@ enum GateAuditCommands {
             findings: allFindings,
             changedOnly: options.changedOnly ? true : nil,
             gitRef: options.changedOnly ? options.gitRef : nil,
-            baseline: aggregatedBaseline
+            baseline: aggregatedBaseline,
+            platform: options.platform
         )
     }
 

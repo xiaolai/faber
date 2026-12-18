@@ -93,6 +93,7 @@ enum CLICommand: Equatable, Sendable {
         changedOnly: Bool,
         gitRef: String,
         baselinePath: String?,
+        platform: PlatformID?,
         json: Bool
     )
     case audit(
