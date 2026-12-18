@@ -1,0 +1,346 @@
+#if !FABER_APP_STORE
+import FaberDaemonCore
+#endif
+import FaberConformance
+import FaberProtocol
+import FaberRuntime
+import FaberSpecRegistry
+import Foundation
+
+enum DaemonVerb: Equatable, Sendable {
+    case status(json: Bool)
+}
+
+enum OrthogonalCommands {
+    static func status(json: Bool) throws -> CLIOutput {
+        if FaberDaemonClient.controlMode() == "daemon" {
+            let healthResult = try daemonCallResult(method: "daemon.health", params: [:])
+            guard healthResult.exitCode == 0 else {
+                let text = String(decoding: healthResult.data, as: UTF8.self)
+                return CLIOutput(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", exitCode: healthResult.exitCode)
+            }
+            let healthObj = (try? JSONSerialization.jsonObject(with: healthResult.data)) as? [String: Any] ?? [:]
+            var sessionsArray: [Any] = []
+            if let listResult = try? daemonCallResult(method: "session.list", params: [:]),
+               listResult.exitCode == 0,
+               let listObj = (try? JSONSerialization.jsonObject(with: listResult.data)) as? [String: Any],
+               let rawSessions = listObj["sessions"] as? [Any] {
+                sessionsArray = rawSessions
+            }
+            let payload: [String: Any] = [
+                "ok": true,
+                "mode": "daemon",
+                "version": (healthObj["version"] as? String) ?? CLIConstants.version,
+                "transport": "daemon",
+                "daemon": healthObj,
+                "sessions": sessionsArray,
+                "targets": sessionsArray,
+            ]
+            if json {
+                let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+                return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+            }
+            return CLIOutput(stdout: "mode=daemon sessions=\(sessionsArray.count)\n", stderr: "", exitCode: 0)
+        }
+        let plane = try SharedWebControl.plane()
+        let slots = try SyncBridge.wait { await plane.list() }
+        let launches = try SyncBridge.wait { await plane.launches() }
+        let transport = ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"] ?? "memory"
+        let rows = slots.map {
+            TargetRow(id: $0.targetId, session: $0.session, url: $0.url, width: $0.width, height: $0.height, epoch: $0.latestEpoch, snapshot: $0.latestSnapshot, theme: $0.theme)
+        }
+        let encodedRows = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(rows))) as? [Any] ?? []
+        let payload: [String: Any] = [
+            "ok": true,
+            "mode": "local",
+            "version": CLIConstants.version,
+            "transport": transport,
+            "browserLaunches": launches,
+            "daemon": NSNull(),
+            "sessions": encodedRows,
+            "targets": encodedRows,
+        ]
+        if json {
+            let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+            return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+        }
+        return CLIOutput(stdout: "mode=local transport=\(transport) targets=\(rows.count) launches=\(launches)\n", stderr: "", exitCode: 0)
+    }
+
+    static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, json: Bool) throws -> CLIOutput {
+        let params: [String: Any] = ["platform": platform?.rawValue ?? "all", "deep": deep, "fix": fix]
+        if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) { return result }
+        #if FABER_APP_STORE
+        let receipt = CLIErrorReceipt.make(message: "Runtime canaries require the direct build.", exitCode: 3)
+        return emit(receipt, exit: 3, json: json, plain: receipt.error.message)
+        #else
+        let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
+            $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
+        } ?? .standard
+        do {
+            let receipt = try RuntimeDoctor(paths: paths).run(platform: platform, deep: deep, fix: fix)
+            let lines = receipt.platforms.map { report in
+                [report.platform.rawValue, report.status, report.remediation].compactMap { $0 }.joined(separator: " ")
+            }
+            return emit(receipt, exit: receipt.exitCode, json: json, plain: lines.joined(separator: "\n"))
+        } catch { throw CLIError.infra("Cannot verify runtime capabilities. \(error.localizedDescription)") }
+        #endif
+    }
+
+    static func daemon(_ verb: DaemonVerb) throws -> CLIOutput {
+        switch verb {
+        case .status(let json):
+            if let forwarded = try forward(method: "daemon.health", params: [:]) { return forwarded }
+            let path = DaemonPaths.controlSocketPath()
+            let exists = FileManager.default.fileExists(atPath: path)
+            let receipt = DaemonReceipt(ok: exists, socket: path, mode: FaberDaemonClient.controlMode(), detail: exists ? "control socket is present" : "control socket is absent")
+            return emit(receipt, exit: exists ? 0 : 3, json: json, plain: receipt.detail)
+        }
+    }
+}
+
+extension CLIParser {
+    static func parseDoctor(_ args: [String]) throws -> CLICommand {
+        var platform: FaberPlatform?
+        var deep = false
+        var fix = false
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "--json" { json = true; i += 1 }
+            else if arg == "--fix" { fix = true; i += 1 }
+            else if arg == "--deep" { deep = true; i += 1 }
+            else if let (flag, inline) = splitFlag(arg), flag == "--platform" {
+                let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                platform = raw == "all" ? nil : try faberPlatform(raw)
+            }
+            else if arg == "-h" || arg == "--help" { return .help(subcommand: "doctor") }
+            else { throw CLIError.usage("Unknown option '\(arg)' for 'doctor'.") }
+        }
+        return .doctor(platform: platform, deep: deep, fix: fix, json: json)
+    }
+
+    static func parseStatus(_ args: [String]) throws -> CLICommand {
+        var json = false
+        for arg in args {
+            if arg == "--json" { json = true }
+            else if arg == "-h" || arg == "--help" { return .help(subcommand: "status") }
+            else { throw CLIError.usage("Unknown option '\(arg)' for 'status'.") }
+        }
+        return .status(json: json)
+    }
+
+    static func parseDaemon(_ args: [String]) throws -> CLICommand {
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber daemon status [--json]") }
+        if verb == "-h" || verb == "--help" { return .help(subcommand: "daemon") }
+        var json = false
+        for arg in args.dropFirst() {
+            if arg == "--json" { json = true }
+            else if arg == "-h" || arg == "--help" { return .help(subcommand: "daemon") }
+            else { throw CLIError.usage("Unknown option '\(arg)' for 'daemon'.") }
+        }
+        switch verb {
+        case "status": return .daemon(.status(json: json))
+        case "start", "stop":
+            throw CLIError.usage("faber daemon \(verb) is not supported. Manage faberd via launchctl (com.lixiaolai.faber.daemon) or run 'faber daemon status'.")
+        default: throw CLIError.usage("Unknown daemon verb '\(verb)'. Valid verb: status.")
+        }
+    }
+
+    static func intValue(_ flag: String, _ raw: String) throws -> Int {
+        guard let value = Int(raw) else { throw CLIError.usage("Option '\(flag)' expects an integer.") }
+        return value
+    }
+
+    static func uintValue(_ flag: String, _ raw: String) throws -> UInt {
+        guard let value = UInt(raw) else { throw CLIError.usage("Option '\(flag)' expects an unsigned integer.") }
+        return value
+    }
+
+    static func uint64Value(_ flag: String, _ raw: String) throws -> UInt64 {
+        guard let value = UInt64(raw) else { throw CLIError.usage("Option '\(flag)' expects an unsigned integer.") }
+        return value
+    }
+
+    static func doubleValue(_ flag: String, _ raw: String) throws -> Double {
+        guard let value = Double(raw), value.isFinite else { throw CLIError.usage("Option '\(flag)' expects a number.") }
+        return value
+    }
+}
+
+// MARK: - Shared Orthogonal Support
+
+enum SyncBridge {
+    static func wait<T: Sendable>(_ work: @Sendable @escaping () async throws -> T) throws -> T {
+        let box = LockedResult<T>()
+        let semaphore = DispatchSemaphore(value: 0)
+        Task.detached {
+            do { box.set(.success(try await work())) }
+            catch { box.set(.failure(error)) }
+            semaphore.signal()
+        }
+        semaphore.wait()
+        return try box.get()
+    }
+}
+
+private final class LockedResult<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Result<T, Error>?
+    func set(_ result: Result<T, Error>) {
+        lock.lock()
+        value = result
+        lock.unlock()
+    }
+    func get() throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value else { throw CLIError.runtime("control plane returned no result") }
+        return try value.get()
+    }
+}
+
+func daemonCallResult(
+    method: String,
+    params: [String: Any],
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    timeoutMs: Int = 30_000
+) throws -> DaemonCallResult {
+    let client = FaberDaemonClient.forEnvironment(environment, timeout: TimeInterval(timeoutMs) / 1000.0)
+    do {
+        return try client.callResult(method: method, params: params, autoLaunch: false)
+    } catch let failure as AgentFailure {
+        throw failure
+    } catch let error as CLIError {
+        throw error
+    } catch {
+        throw CLIError.infra("daemon control RPC '\(method)' failed: \(error.localizedDescription)")
+    }
+}
+
+func listDaemonSessions() throws -> [DaemonSessionSummary] {
+    struct ListEnvelope: Decodable { let sessions: [DaemonSessionSummary] }
+    let res = try daemonCallResult(method: "session.list", params: [:])
+    guard res.exitCode == 0, let decoded = try? JSONDecoder().decode(ListEnvelope.self, from: res.data) else {
+        return []
+    }
+    return decoded.sessions
+}
+
+func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessionSummary {
+    let sessions = try listDaemonSessions()
+    if let exact = sessions.last(where: { $0.session == targetOrSession }) {
+        return exact
+    }
+    let matches = sessions.filter { $0.targetId == targetOrSession }
+    if matches.count > 1 { throw CLIError.usage("Multiple sessions match this target. Pass the session id.") }
+    if let byTarget = matches.first { return byTarget }
+    throw CLIError.infra("No active daemon session found for target '\(targetOrSession)'.")
+}
+
+func resolvedManifestPathIfPresent(explicit: String?) -> String? {
+    if let explicit, !explicit.isEmpty {
+        return URL(fileURLWithPath: explicit).standardizedFileURL.path
+    }
+    let cwdManifest = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        .appendingPathComponent(FaberManifest.defaultRelativePath)
+    if FileManager.default.fileExists(atPath: cwdManifest.path) {
+        return cwdManifest.path
+    }
+    return nil
+}
+
+func forward(method: String, params: [String: Any], timeoutMs: Int = 30_000) throws -> CLIOutput? {
+    guard FaberDaemonClient.controlMode() == "daemon" else { return nil }
+    let result = try daemonCallResult(method: method, params: params, timeoutMs: timeoutMs)
+    let text = String(decoding: result.data, as: UTF8.self)
+    let line = text.hasSuffix("\n") ? text : text + "\n"
+    return CLIOutput(stdout: line, stderr: "", exitCode: result.exitCode)
+}
+
+func emit<T: Encodable>(_ value: T, exit: Int32, json: Bool, plain: String) -> CLIOutput {
+    if json {
+        let text = (try? CLIRunner.encodeJSON(value)) ?? "{}"
+        return CLIOutput(stdout: text + "\n", stderr: "", exitCode: exit)
+    }
+    return CLIOutput(stdout: plain + "\n", stderr: "", exitCode: exit)
+}
+
+func slotReceipt(_ slot: WebTargetSlot, ok: Bool) -> TargetRowReceipt {
+    TargetRowReceipt(ok: ok, id: slot.targetId, session: slot.session, url: slot.url, width: slot.width, height: slot.height, epoch: slot.latestEpoch, snapshot: slot.latestSnapshot, theme: slot.theme)
+}
+
+func faberPlatform(_ raw: String) throws -> FaberPlatform {
+    guard let platform = FaberPlatform(rawValue: raw) else {
+        throw CLIError.usage("Unknown platform '\(raw)'.")
+    }
+    return platform
+}
+
+func specPlatform(_ raw: String) throws -> PlatformID {
+    let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if normalized == "harmony" { return .harmonyos }
+    guard let parsed = PlatformID(rawValue: normalized) else {
+        let valid = PlatformID.allCases.map(\.rawValue).joined(separator: ", ")
+        throw CLIError.usage("Unknown platform '\(raw)'. Valid platforms: \(valid).")
+    }
+    return parsed
+}
+
+func manifest(at path: String?) throws -> FaberManifest {
+    if let path, !path.isEmpty {
+        return try FaberManifest.load(from: URL(fileURLWithPath: path))
+    }
+    return try FaberManifest.load(fromRepo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+}
+
+
+func isoNow() -> String {
+    ISO8601DateFormatter().string(from: Date())
+}
+
+struct TargetListReceipt: Codable {
+    var ok: Bool
+    var mode: String
+    var transport: String
+    var browserLaunches: Int
+    var sessions: [TargetRow]
+    var targets: [TargetRow]
+}
+
+struct TargetRow: Codable {
+    var id: String
+    var session: String
+    var url: String
+    var width: Int
+    var height: Int
+    var epoch: UInt64?
+    var snapshot: String?
+    var theme: String
+}
+
+struct TargetRowReceipt: Codable {
+    var ok: Bool
+    var id: String
+    var session: String
+    var url: String
+    var width: Int
+    var height: Int
+    var epoch: UInt64?
+    var snapshot: String?
+    var theme: String
+}
+
+struct InfraReceipt: Codable {
+    var ok: Bool
+    var error: String
+    var exitCode: Int
+}
+
+struct DaemonReceipt: Codable {
+    var ok: Bool
+    var socket: String
+    var mode: String
+    var detail: String
+}

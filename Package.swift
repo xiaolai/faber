@@ -43,12 +43,11 @@ let package = Package(
         ),
         .target(
             name: "FaberRuntime",
-            dependencies: ["FaberSpecRegistry", "FaberProtocol", "FaberConformance", "FaberCore"],
+            dependencies: ["FaberSpecRegistry", "FaberProtocol", "FaberConformance"],
             path: "Sources/FaberRuntime"
         ),
         .target(
             name: "FaberCore",
-            dependencies: ["FaberSpecRegistry"],
             path: "Sources/FaberCore"
         ),
         .target(
@@ -58,7 +57,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "FaberDaemon",
-            dependencies: ["FaberDaemonCore", "FaberProtocol", "FaberRuntime"],
+            dependencies: ["FaberDaemonCore"],
             path: "Sources/FaberDaemon"
         ),
         .executableTarget(
@@ -76,7 +75,6 @@ let package = Package(
         .executableTarget(
             name: "FaberApp",
             dependencies: [
-                "FaberSpecRegistry",
                 "FaberProtocol",
                 "FaberCore",
                 .target(name: "FaberRuntime", condition: directStudio),
@@ -90,7 +88,7 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberProtocolTests",
-            dependencies: ["FaberProtocol", "FaberSpecRegistry", "FaberRuntime"],
+            dependencies: ["FaberProtocol", "FaberSpecRegistry"],
             path: "Tests/FaberProtocolTests"
         ),
         .testTarget(
@@ -105,7 +103,7 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberRuntimeTests",
-            dependencies: ["FaberRuntime", "FaberSpecRegistry", "FaberCLI"],
+            dependencies: ["FaberRuntime", "FaberSpecRegistry", "FaberProtocol"],
             path: "Tests/FaberRuntimeTests"
         ),
         .testTarget(
@@ -115,7 +113,7 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberCLITests",
-            dependencies: ["FaberCore", "FaberCLI"],
+            dependencies: ["FaberCore", "FaberCLI", "FaberRuntime", "FaberDaemonCore"],
             path: "Tests/FaberCLITests"
         ),
         .testTarget(

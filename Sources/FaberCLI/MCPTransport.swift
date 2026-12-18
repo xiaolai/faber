@@ -1,0 +1,287 @@
+import FaberCore
+import FaberRuntime
+import Foundation
+
+// MARK: - MCP JSON-RPC 2.0 Stdio Transport & Framing
+
+enum MCPTransport {
+    private static let toolQueue = DispatchQueue(label: "com.lixiaolai.faber.mcp.tools", qos: .userInitiated)
+
+    struct ExtractedFrame: Sendable {
+        let payload: Data
+        let usedContentLength: Bool
+    }
+
+    /// Runs the JSON-RPC 2.0 stdio loop until EOF on stdin.
+    /// Fast protocol methods (`initialize`, `ping`, `tools/list`) respond immediately on the reader loop,
+    /// while `tools/call` executes asynchronously on a dedicated serial worker queue so slow calls never
+    /// block `ping` and pipelined tool calls execute in deterministic FIFO order.
+    static func runStdio(
+        input: FileHandle = .standardInput,
+        output: FileHandle = .standardOutput,
+        handler: @escaping @Sendable (Data) -> Data?
+    ) {
+        var buffer = Data()
+        let writeLock = NSLock()
+        let group = DispatchGroup()
+
+        let send: @Sendable (Data, Bool) -> Void = { data, contentLength in
+            writeLock.lock()
+            writeFrame(data, framedWithContentLength: contentLength, to: output)
+            writeLock.unlock()
+        }
+
+        func dispatchFrame(_ frame: ExtractedFrame) {
+            if isToolCallFrame(frame.payload) {
+                group.enter()
+                toolQueue.async {
+                    defer { group.leave() }
+                    if let responseData = handler(frame.payload) {
+                        send(responseData, frame.usedContentLength)
+                    }
+                }
+            } else {
+                if let responseData = handler(frame.payload) {
+                    send(responseData, frame.usedContentLength)
+                }
+            }
+        }
+
+        while true {
+            let chunk: Data
+            do {
+                if let next = try input.read(upToCount: 65_536), !next.isEmpty {
+                    chunk = next
+                } else {
+                    break
+                }
+            } catch {
+                break
+            }
+            buffer.append(chunk)
+
+            while let frame = extractNextFrame(from: &buffer) {
+                dispatchFrame(frame)
+            }
+        }
+
+        // Flush any trailing unterminated newline-delimited JSON message at EOF.
+        let trimmed = trimWhitespace(buffer)
+        if !trimmed.isEmpty {
+            dispatchFrame(ExtractedFrame(payload: trimmed, usedContentLength: false))
+        }
+
+        group.wait()
+    }
+
+    static func isToolCallFrame(_ data: Data) -> Bool {
+        guard let rawObject = try? JSONSerialization.jsonObject(with: data),
+              let request = rawObject as? [String: Any],
+              let method = request["method"] as? String
+        else {
+            return false
+        }
+        return method == "tools/call"
+    }
+
+    static func extractNextFrame(from buffer: inout Data) -> ExtractedFrame? {
+        while let first = buffer.first, first == 0x0A || first == 0x0D || first == 0x20 || first == 0x09 {
+            buffer.removeFirst()
+        }
+        guard !buffer.isEmpty else { return nil }
+
+        if let prefix = String(data: buffer.prefix(15), encoding: .utf8),
+           prefix.lowercased().hasPrefix("content-length:")
+        {
+            let separatorCRLF = Data("\r\n\r\n".utf8)
+            let separatorLF = Data("\n\n".utf8)
+            let sepRange = buffer.range(of: separatorCRLF) ?? buffer.range(of: separatorLF)
+            guard let headerEnd = sepRange else {
+                return nil
+            }
+            let headerData = buffer.subdata(in: buffer.startIndex..<headerEnd.lowerBound)
+            guard let headerStr = String(data: headerData, encoding: .utf8) else {
+                buffer.removeSubrange(buffer.startIndex..<headerEnd.upperBound)
+                return nil
+            }
+            var contentLength: Int?
+            for line in headerStr.split(whereSeparator: { $0 == "\r" || $0 == "\n" }) {
+                let parts = line.split(separator: ":", maxSplits: 1)
+                if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
+                    contentLength = Int(parts[1].trimmingCharacters(in: .whitespaces))
+                }
+            }
+            guard let length = contentLength, length >= 0 else {
+                buffer.removeSubrange(buffer.startIndex..<headerEnd.upperBound)
+                return nil
+            }
+            let bodyStart = headerEnd.upperBound
+            let bodyEnd = bodyStart + length
+            guard buffer.count >= bodyEnd - buffer.startIndex else {
+                return nil
+            }
+            let payload = buffer.subdata(in: bodyStart..<bodyEnd)
+            buffer.removeSubrange(buffer.startIndex..<bodyEnd)
+            return ExtractedFrame(payload: payload, usedContentLength: true)
+        }
+
+        guard let nlIndex = buffer.firstIndex(of: 0x0A) else {
+            return nil
+        }
+        let lineData = buffer.subdata(in: buffer.startIndex..<nlIndex)
+        buffer.removeSubrange(buffer.startIndex...nlIndex)
+        let cleaned = trimWhitespace(lineData)
+        if cleaned.isEmpty {
+            return extractNextFrame(from: &buffer)
+        }
+        return ExtractedFrame(payload: cleaned, usedContentLength: false)
+    }
+
+    static func writeFrame(_ data: Data, framedWithContentLength: Bool, to output: FileHandle) {
+        if framedWithContentLength {
+            let header = Data("Content-Length: \(data.count)\r\n\r\n".utf8)
+            try? output.write(contentsOf: header)
+            try? output.write(contentsOf: data)
+        } else {
+            try? output.write(contentsOf: data)
+            try? output.write(contentsOf: Data([0x0A]))
+        }
+    }
+
+    static func trimWhitespace(_ data: Data) -> Data {
+        guard let str = String(data: data, encoding: .utf8) else { return data }
+        return Data(str.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+    }
+
+    // MARK: - Result & Error Envelopes
+
+    /// Executes a typed `CLICommand` with a structured Swift-concurrency timeout.
+    static func executeBoundedAsync(_ command: CLICommand, timeoutMs: Int, toolName: String) async -> [String: Any] {
+        let output: CLIOutput? = await withTaskGroup(of: CLIOutput?.self) { group in
+            group.addTask {
+                CLIRunner.execute(command, wantsJSON: true)
+            }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(timeoutMs))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let output else {
+            return mcpToolError(
+                "\(toolName) timed out after \(timeoutMs)ms.",
+                code: "TIMEOUT",
+                hint: "Narrow the audit scope with a specific path/file, enable changedOnly: true, or increase timeoutMs.",
+                retryable: true,
+                exitCode: 3
+            )
+        }
+        return toolResult(output)
+    }
+
+    static func toolResult(_ output: CLIOutput) -> [String: Any] {
+        let text = !output.stdout.isEmpty
+            ? output.stdout.trimmingCharacters(in: .newlines)
+            : output.stderr.trimmingCharacters(in: .newlines)
+        if output.exitCode != 0 {
+            if let data = text.data(using: .utf8),
+               (try? JSONSerialization.jsonObject(with: data)) is [String: Any]
+            {
+                return [
+                    "content": [["type": "text", "text": text]],
+                    "isError": true,
+                ]
+            }
+            return mcpToolError(
+                text.isEmpty ? "Command exited with status \(output.exitCode)." : text,
+                code: output.exitCode == 2 ? "USAGE_ERROR" : (output.exitCode == 3 ? "INFRA_UNAVAILABLE" : "RUNTIME_ERROR"),
+                retryable: output.exitCode == 3,
+                exitCode: output.exitCode
+            )
+        }
+        return [
+            "content": [["type": "text", "text": text]],
+            "isError": false,
+        ]
+    }
+
+    static func mcpToolError(
+        _ message: String,
+        code: String = "USAGE_ERROR",
+        hint: String? = nil,
+        retryable: Bool = false,
+        exitCode: Int32 = 2
+    ) -> [String: Any] {
+        let receipt = CLIErrorReceipt.make(
+            message: message,
+            exitCode: exitCode,
+            code: code,
+            hint: hint,
+            retryable: retryable
+        )
+        let text = (try? CLIRunner.encodeJSON(receipt))
+            ?? #"{"ok":false,"error":{"code":"RUNTIME_ERROR","message":"Encoding failed","hint":"Retry","retryable":false},"exitCode":1}"#
+        return [
+            "content": [["type": "text", "text": text]],
+            "isError": true,
+        ]
+    }
+
+    static func serializeResult(id: Any, result: [String: Any]) -> Data? {
+        let envelope: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": result,
+        ]
+        return try? JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
+    }
+
+    static func serializeError(id: Any, code: Int, message: String) -> Data? {
+        let envelope: [String: Any] = [
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": [
+                "code": code,
+                "message": message,
+            ],
+        ]
+        return try? JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
+    }
+
+    // MARK: - Typed Argument Extractors
+
+    static func nonEmptyString(_ value: Any?) -> String? {
+        guard let text = value as? String else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func numberArg(_ value: Any?) -> Double? {
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s) }
+        return nil
+    }
+
+    static func intArg(_ value: Any?) -> Int? {
+        if let n = value as? NSNumber { return n.intValue }
+        if let s = value as? String { return Int(s) }
+        return nil
+    }
+
+    static func uintArg(_ value: Any?) -> UInt? {
+        guard let n = intArg(value), n >= 0 else { return nil }
+        return UInt(n)
+    }
+
+    static func uint64Arg(_ value: Any?) -> UInt64? {
+        guard let n = intArg(value), n >= 0 else { return nil }
+        return UInt64(n)
+    }
+
+    static func parseIgnoreRegions(_ value: Any?) throws -> [IgnoreRegion] {
+        guard let rawRegions = value as? [String] else { return [] }
+        return try rawRegions.map { try IgnoreRegion.parse($0) }
+    }
+}

@@ -1,5 +1,4 @@
 import FaberProtocol
-import FaberRuntime
 import Foundation
 import Testing
 
@@ -80,58 +79,5 @@ struct FaberManifestTests {
         let data = try JSONEncoder().encode(YAMLParser.parse(source))
         try validateSchema(data, named: "faber-manifest.v1", valid: false)
         #expect(throws: (any Error).self) { try JSONDecoder().decode(FaberManifest.self, from: data) }
-    }
-
-    @Test func legacyDefaultsAndFixtureOptions() throws {
-        let fixtures = [RouteFixture(name: "Populated", queryParams: ["count": "20"], seedData: "items", theme: .dark)]
-        let routes = [
-            RouteDefinition(id: "auth", title: "Auth", group: "Main", deepLink: "demo://route/auth",
-                            fixtures: fixtures, platforms: [.macos, .web, .windows]),
-            RouteDefinition(id: "info", title: "Info", group: "Main", deepLink: "/details",
-                            webPath: "/about?info=1", fixtures: fixtures, platforms: [.macos, .web]),
-        ]
-        let old = RouteManifest(app: "Demo", deepLinkScheme: "demo", webBaseURL: "example.com/?mode=demo",
-                                targets: RouteTargetDefaults(macOSBundleID: "com.example.demo", windowsProcess: "Demo"),
-                                routes: routes)
-        let manifest = try FaberManifest(legacy: old)
-        let base = try #require(manifest.targets["web"]?.app)
-        #expect(base == old.effectiveDefaultWebBaseURL)
-        #expect(manifest.targets["windows"]?.app == old.defaultBundleID(for: .windows))
-        #expect(manifest.targets["macos"]?.app == old.defaultBundleID(for: .macos))
-        for route in old.routes {
-            let binding = try #require(manifest.routes[route.id]?.targets["web"])
-            #expect(RouteManifest.resolveURL(deepLink: binding.open, againstWebBaseURL: base)
-                    == old.resolveDeepLink(for: route, baseURL: base))
-            #expect(binding.fixtures?["Populated"]?.queryParams == ["count": "20"])
-            #expect(binding.fixtures?["Populated"]?.seedData == "items")
-            #expect(binding.fixtures?["Populated"]?.theme == .dark)
-        }
-        #expect(manifest.routes["auth"]?.targets["web"]?.open == "/route/auth")
-        #expect(manifest.routes["info"]?.targets["macos"]?.open == "demo://details")
-        let sample = try FaberManifest(legacy: RouteManifest.gravitasStarter())
-        #expect(sample.targets.count == 7)
-        #expect(sample.flows.count == 4)
-    }
-
-    @Test func legacyFallbackAndPrecedence() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let legacy = RouteManifest.starter(app: "My App")
-        try legacy.save(to: RouteManifest.manifestURL(inRepo: root))
-        let converted = try FaberManifest.load(fromRepo: root)
-        let bridged = try FaberManifest(legacy: legacy)
-        #expect(converted == bridged)
-        #expect(converted.project.name == "My App")
-        #expect(converted.routes["home"]?.targets["ios"]?.open == "myapp://home")
-        #expect(converted.fixtures["Populated"]?["web"] != nil)
-        #expect(converted.flows["home-to-settings"]?.first?.action.target == "settings-button")
-        #expect(converted.flows["foldable-posture-check"]?.first?.action.posture == .unfolded)
-        try validateSchema(JSONEncoder().encode(converted), named: "faber-manifest.v1")
-
-        let yaml = root.appendingPathComponent("faber.yaml")
-        try Data(Self.harness.utf8).write(to: yaml)
-        #expect(try FaberManifest.load(fromRepo: root).project.id == "example")
-        try Data("version: broken".utf8).write(to: yaml)
-        #expect(throws: (any Error).self) { try FaberManifest.load(fromRepo: root) }
     }
 }

@@ -1,0 +1,402 @@
+import Foundation
+
+// MARK: - MCP Tool Registry & JSON Schema Definitions
+
+enum MCPToolRegistry {
+    static let orthogonalToolNames = [
+        "faber_status", "faber_doctor", "faber_target", "faber_app", "faber_inspect", "faber_act",
+        "faber_matrix", "faber_diff", "faber_baseline", "faber_audit", "faber_hig", "faber_pins",
+        "faber_icon", "faber_spec",
+    ]
+
+    /// Maps each top-level CLI subcommand exposed to agents to the MCP tool that reflects it.
+    static let cliToMCPToolMap: [String: String] = [
+        "status": "faber_status",
+        "doctor": "faber_doctor",
+        "target": "faber_target",
+        "app": "faber_app",
+        "inspect": "faber_inspect",
+        "act": "faber_act",
+        "matrix": "faber_matrix",
+        "diff": "faber_diff",
+        "baseline": "faber_baseline",
+        "audit": "faber_audit",
+        "hig": "faber_hig",
+        "pins": "faber_pins",
+        "targets": "faber_icon",
+        "init": "faber_icon",
+        "validate": "faber_icon",
+        "build": "faber_icon",
+        "import-foreground": "faber_icon",
+        "sample-background": "faber_icon",
+        "spec": "faber_spec",
+    ]
+
+    /// Explicitly allowlisted CLI-only subcommands (non-MCP transport, legacy v2/v3 wrappers, or host-only ops).
+    static let cliOnlyAllowlist: Set<String> = [
+        "mcp",            // Transport host itself
+        "daemon",         // Subsumed by faber_status (daemon.health)
+        "harvest",        // Internal spec harvester script wrapper
+        "gate",           // Legacy v2 gate wrapper (superseded by faber_audit)
+        "routes",         // Legacy v3 routes.json helper (superseded by faber.yaml)
+        "live",           // Legacy v3 live wall wrapper (superseded by faber_target/inspect/act)
+        "vm",             // Host VM bootstrap/lifecycle (superseded by faber_target provision/up)
+        "contact-sheet",  // Local PNG montage helper
+    ]
+
+    private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]
+    private static let doctorPlatforms = ["all", "macos", "ios", "android", "windows", "linux", "harmony", "web"]
+    private static let postures = ["phone", "tablet", "desktop", "folded", "half-open", "unfolded"]
+
+    static func toolDefinitions() -> [[String: Any]] {
+        [
+            tool(
+                "faber_status",
+                "Report unified control-plane mode (daemon or local), daemon health, and active sessions/targets.",
+                [:],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_doctor",
+                "Verify isolated runtime capabilities and report failures by operation.",
+                [
+                    "platform": enumProp(doctorPlatforms, "Target platform or 'all'.", defaultValue: "all"),
+                    "deep": boolProp("Bypass cached proof.", defaultValue: false),
+                    "fix": boolProp("Create the local artifact directory.", defaultValue: false),
+                ],
+                annotations: annotations(readOnly: false, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_target",
+                "Manage a target, including snapshot, restore, suspend, resume, provision, and import.",
+                [
+                    "op": enumProp(["list", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import"], "Target operation."),
+                    "name": stringProp("Device name for provision or import."),
+                    "path": stringProp("Local image for import. Omit for a HarmonyOS rescan."),
+                    "sha256": stringProp("Published SHA-256 digest of the mobile image to import."),
+                    "channel": stringProp("Release channel for provision.", defaultValue: "stable"),
+                    "dryRun": boolProp("Plan provision or import without installing or launching anything.", defaultValue: false),
+                    "id": stringProp("Target id."),
+                    "target": stringProp("Alias for target id."),
+                    "url": stringProp("Page URL for up."),
+                    "platform": enumProp(allPlatforms, "Target platform."),
+                    "device": stringProp("Managed VM, simulator, avd:<name> or emulator-<port> for up."),
+                    "bundleId": stringProp("Native application identifier for up."),
+                    "posture": enumProp(postures, "Device posture for up or set."),
+                    "manifest": stringProp("Path to faber.yaml for up."),
+                    "route": stringProp("Route id for set."),
+                    "routeId": stringProp("Alias for route id."),
+                    "background": boolProp("Allow pressure eviction while idle."),
+                    "priority": intProp("Lower numbers are evicted first.", min: -1000, max: 1000),
+                    "width": intProp("Viewport width in logical pixels.", min: 100, max: 7680),
+                    "height": intProp("Viewport height in logical pixels.", min: 100, max: 4320),
+                    "theme": enumProp(["light", "dark"], "Appearance theme."),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+            tool(
+                "faber_app",
+                "Launch, kill, or route a target through the runtime driver.",
+                [
+                    "op": enumProp(["launch", "kill", "route"], "App runtime operation."),
+                    "target": stringProp("Target id."),
+                    "manifest": stringProp("Path to faber.yaml."),
+                    "url": stringProp("Explicit URL."),
+                    "route": stringProp("Route path such as /inbox."),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+            tool(
+                "faber_inspect",
+                "Bind @e refs, frames, and a redacted log cursor for a target.",
+                [
+                    "target": stringProp("Target id."),
+                    "som": boolProp("Render the Set-of-Mark frame.", defaultValue: false),
+                    "logs": boolProp("Include the redacted log cursor.", defaultValue: false),
+                    "after": intProp("Return log lines after this sequence.", min: 0),
+                    "limit": intProp("Maximum number of log lines.", min: 1, max: 200, defaultValue: 50),
+                    "depth": intProp("Accessibility tree depth.", min: 1, max: 64),
+                    "interactive": boolProp("Request an interactive inspection.", defaultValue: false),
+                ],
+                required: ["target"],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_act",
+                "Dispatch one action against the latest or explicit snapshot. Never replays a lost reply.",
+                [
+                    "target": stringProp("Target id."),
+                    "op": enumProp(["tap", "type", "key", "swipe", "scroll", "back", "wait"], "Action operation."),
+                    "ref": stringProp("@eN ref from the bound snapshot."),
+                    "element": stringProp("Semantic element name."),
+                    "text": stringProp("Text for type."),
+                    "key": stringProp("Key name."),
+                    "xy": stringProp("x,y logical point."),
+                    "end": stringProp("Swipe end x,y."),
+                    "delta": stringProp("Scroll delta x,y."),
+                    "norm": stringProp("Normalized x,y in 0...1."),
+                    "durationMs": intProp("Wait or swipe duration in milliseconds.", min: 0, max: 60_000),
+                    "timeoutMs": intProp("Time budget for dispatch and settling in milliseconds.", min: 100, max: 600_000, defaultValue: 5_000),
+                    "snapshot": stringProp("Explicit snapshot id."),
+                    "epoch": intProp("Explicit epoch.", min: 0),
+                    "actionId": stringProp("Idempotency key."),
+                    "expectRoute": stringProp("Route that must be observed."),
+                    "thenInspect": boolProp("Inspect again after a settled action.", defaultValue: false),
+                ],
+                required: ["target", "op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+            tool(
+                "faber_matrix",
+                "Run declared faber.yaml matrix cells on isolated web contexts.",
+                [
+                    "manifest": stringProp("Path to faber.yaml."),
+                    "scenarios": arrayProp("Scenario ids."),
+                    "targets": arrayProp("Target ids."),
+                ],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_diff",
+                "Compare two PNGs with perceptual SSIM and fail closed on a fully masked frame.",
+                [
+                    "before": stringProp("Baseline PNG or directory."),
+                    "after": stringProp("Candidate PNG or directory."),
+                    "threshold": numberProp("Maximum pixel diff ratio.", min: 0.0, max: 1.0, defaultValue: 0.01),
+                    "minSsim": numberProp("Minimum SSIM.", min: 0.0, max: 1.0, defaultValue: 0.95),
+                    "heatmap": stringProp("Heatmap PNG path."),
+                    "out": stringProp("Contact sheet PNG path."),
+                    "ignore": arrayProp("Ignore regions as x,y,width,height."),
+                ],
+                required: ["before", "after"],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_baseline",
+                "Save, check, or list a canonical visual baseline.",
+                [
+                    "op": enumProp(["save", "check", "list"], "Baseline operation."),
+                    "image": stringProp("PNG path for save or check."),
+                    "platform": enumProp(allPlatforms, "Platform name."),
+                    "name": stringProp("Screen name."),
+                    "theme": enumProp(["light", "dark"], "Theme variant.", defaultValue: "light"),
+                    "posture": enumProp(postures, "Device posture."),
+                    "dir": stringProp("Baseline store directory."),
+                    "threshold": numberProp("Maximum pixel diff ratio.", min: 0.0, max: 1.0),
+                    "minSsim": numberProp("Minimum SSIM.", min: 0.0, max: 1.0),
+                    "heatmap": stringProp("Heatmap PNG path."),
+                    "out": stringProp("Contact sheet PNG path."),
+                    "ignore": arrayProp("Ignore regions as x,y,width,height."),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+            tool(
+                "faber_audit",
+                "Run the executable HIG audit (requires explicit scope: target, path, manifest, bundle, inspectJson, assets: true, or rubric: true).",
+                [
+                    "platform": enumProp(allPlatforms, "Platform id. Defaults to web unless assets is true.", defaultValue: "web"),
+                    "target": stringProp("Source path or active target id."),
+                    "path": stringProp("Source path or asset directory for the icon gate."),
+                    "targetPath": stringProp("Alias for source path."),
+                    "manifest": stringProp("Path to faber.yaml."),
+                    "assets": boolProp("Measure Dock, tray, Windows, Android, HarmonyOS, Linux, and web icons.", defaultValue: false),
+                    "static": boolProp("Run static rules.", defaultValue: false),
+                    "live": boolProp("Grade a live observation.", defaultValue: false),
+                    "rubric": boolProp("Prepare advisory prompts for up to 12 screens.", defaultValue: false),
+                    "bundle": stringProp("EvidenceBundle directory."),
+                    "inspectJson": stringProp("Inspect observation JSON file."),
+                    "geometryJson": stringProp("Alias for inspectJson."),
+                    "image": stringProp("Matching clean PNG capture."),
+                    "includeInferred": boolProp("Include non-blocking inferred findings.", defaultValue: false),
+                    "strict": boolProp("Fail on measured violations.", defaultValue: false),
+                    "changedOnly": boolProp("Limit to changed files.", defaultValue: false),
+                    "baseline": stringProp("Ratchet baseline file."),
+                    "timeoutMs": intProp("Maximum audit execution time in milliseconds.", min: 1_000, max: 120_000, defaultValue: 30_000),
+                ],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_hig",
+                "List, fetch, crosswalk, search, brief, learn, or promote HIG guidelines.",
+                [
+                    "op": enumProp(["list", "rule", "crosswalk", "search", "brief", "learn", "promote"], "HIG operation."),
+                    "id": stringProp("Rule id, legacy alias, or scar id."),
+                    "pattern": stringProp("Crosswalk pattern id."),
+                    "query": stringProp("Search text."),
+                    "platform": enumProp(allPlatforms, "Platform filter or brief/flywheel platform."),
+                    "surface": stringProp("Comma-separated surface ids for brief (e.g. dock-icon,tray-icon,window-shell)."),
+                    "guidelines": stringProp("Guidelines directory override for brief."),
+                    "stacks": stringProp("Stacks directory override for brief."),
+                    "limit": intProp("Maximum rules returned by list or search.", min: 1, max: 500, defaultValue: 50),
+                    "offset": intProp("Zero-based offset for list or search pagination.", min: 0, defaultValue: 0),
+                    "compact": boolProp("Return compact rule summaries (default true for list/search).", defaultValue: true),
+                    "full": boolProp("Return full guideline records instead of compact summaries.", defaultValue: false),
+                    "inbox": stringProp("Scar inbox directory for learn or promote."),
+                    "note": stringProp("Scar description note for learn or promote."),
+                    "tier": enumProp(["assets", "static"], "Rule enforcement tier for learn or promote.", defaultValue: "assets"),
+                    "ruleId": stringProp("Candidate rule id for learn or promote."),
+                    "bad": stringProp("Path to failing sample asset/file for learn or promote."),
+                    "good": stringProp("Path to passing sample asset/file for learn or promote."),
+                    "clean": stringProp("Path to clean control sample for learn or promote."),
+                    "title": stringProp("Rule title for learn or promote."),
+                    "citation": stringProp("Official HIG citation URL/key for learn or promote."),
+                    "citationSha256": stringProp("Pinned SHA-256 of citation for learn or promote."),
+                    "observedSha256": stringProp("Observed SHA-256 of citation for learn or promote."),
+                    "threshold": stringProp("Numeric threshold expression for learn or promote."),
+                    "since": stringProp("Minimum OS version for learn or promote."),
+                    "nativeFix": stringProp("Native remediation guidance for learn or promote."),
+                    "golden": stringProp("Golden example reference for learn or promote."),
+                    "detect": stringProp("Detection expression for learn or promote."),
+                    "confidence": enumProp(["measured", "inferred", "advisory"], "Rule confidence level for learn or promote.", defaultValue: "measured"),
+                    "apply": boolProp("Write promoted rule into --rules file (promote only).", defaultValue: false),
+                    "rules": stringProp("Caller-supplied rules file path for promote --apply."),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+            tool(
+                "faber_pins",
+                "List, add, verify, resolve, or export Smart Pins.",
+                [
+                    "op": enumProp(["list", "add", "verify", "resolve", "export"], "Smart Pin operation."),
+                    "project": stringProp("Project id."),
+                    "session": stringProp("Session id."),
+                    "target": stringProp("Target id."),
+                    "platform": enumProp(allPlatforms, "Platform."),
+                    "device": enumProp(["desktop", "phone"], "Device class.", defaultValue: "desktop"),
+                    "screen": stringProp("Screen id."),
+                    "nx": numberProp("Normalized x coordinate.", min: 0.0, max: 1.0),
+                    "ny": numberProp("Normalized y coordinate.", min: 0.0, max: 1.0),
+                    "note": stringProp("One-line pin note."),
+                    "role": stringProp("Accessibility role for local pin node."),
+                    "name": stringProp("Accessibility name for local pin node."),
+                    "id": stringProp("Pin id."),
+                    "state": enumProp(["still-failing", "cleared", "needs-a-look"], "Verification state."),
+                    "sha": stringProp("Resolution git commit SHA."),
+                    "format": enumProp(["agent-brief", "json", "markdown"], "Export format.", defaultValue: "agent-brief"),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+            tool(
+                "faber_icon",
+                "Icon Smith operations: list targets, initialize, validate, build, import-foreground, or sample-background.",
+                [
+                    "op": enumProp(["targets", "init", "validate", "build", "import-foreground", "sample-background"], "Icon Smith operation."),
+                    "dir": stringProp("Project directory for init."),
+                    "input": stringProp("Input project.json, .icon bundle, or image path."),
+                    "out": stringProp("Output directory (build) or output PNG path (import-foreground/sample-background)."),
+                    "name": stringProp("Display app name for init."),
+                    "appId": stringProp("Bundle / application identifier for init or build."),
+                    "material": enumProp(["editorial", "glass", "obsidian", "emerald", "white"], "Background preset for init.", defaultValue: "editorial"),
+                    "targets": arrayProp("Export targets for build (apple, android, windows, linux, harmony, web, or all)."),
+                    "appearances": arrayProp("Optional Apple appearance renders (light, dark, clear, tinted, all)."),
+                    "size": intProp("Square output pixel size for import-foreground or sample-background.", min: 16, max: 4096, defaultValue: 1024),
+                    "grain": numberProp("Micro-grain strength for sample-background.", min: 0.0, max: 5.0, defaultValue: 1.0),
+                    "noVision": boolProp("Skip Apple Vision cutout and use deterministic flood fill.", defaultValue: false),
+                    "force": boolProp("Overwrite existing files in init.", defaultValue: false),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+            tool(
+                "faber_spec",
+                "Inspect the Living Spec Registry, check SDK freshness, inspect/lock project eras, or run radar refresh.",
+                [
+                    "op": enumProp(["list", "inspect", "status", "lock", "check-freshness", "refresh"], "Spec operation."),
+                    "platform": enumProp(allPlatforms, "Platform for spec inspect."),
+                    "project": stringProp("Project directory for spec status or lock."),
+                    "minMacosSdk": numberProp("Minimum macOS SDK version for check-freshness.", min: 10.0, max: 100.0, defaultValue: 26.0),
+                    "due": boolProp("Only run radar refresh if interval elapsed.", defaultValue: false),
+                    "force": boolProp("Force radar refresh even if interval has not elapsed.", defaultValue: false),
+                    "autoPromoteSafe": boolProp("Report safe promotion candidates (report-only).", defaultValue: false),
+                    "compact": boolProp("Emit compact summary for refresh (default true).", defaultValue: true),
+                    "full": boolProp("Emit unbounded refresh report.", defaultValue: false),
+                    "limit": intProp("Maximum list items in compact refresh output.", min: 0, max: 500, defaultValue: 20),
+                    "guidelines": stringProp("Guidelines directory override for refresh."),
+                    "state": stringProp("Radar state JSON path override for refresh."),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+        ]
+    }
+
+    // MARK: - Schema Builders
+
+    private static func tool(
+        _ name: String,
+        _ description: String,
+        _ properties: [String: Any],
+        required: [String] = [],
+        annotations: [String: Any]
+    ) -> [String: Any] {
+        var schema: [String: Any] = [
+            "type": "object",
+            "properties": properties,
+            "additionalProperties": false,
+        ]
+        if !required.isEmpty { schema["required"] = required }
+        return [
+            "name": name,
+            "description": description,
+            "inputSchema": schema,
+            "annotations": annotations,
+        ]
+    }
+
+    private static func annotations(
+        readOnly: Bool,
+        idempotent: Bool,
+        destructive: Bool,
+        openWorld: Bool = false
+    ) -> [String: Any] {
+        [
+            "readOnlyHint": readOnly,
+            "idempotentHint": idempotent,
+            "destructiveHint": destructive,
+            "openWorldHint": openWorld,
+        ]
+    }
+
+    private static func stringProp(_ description: String, defaultValue: String? = nil) -> [String: Any] {
+        var prop: [String: Any] = ["type": "string", "description": description]
+        if let defaultValue { prop["default"] = defaultValue }
+        return prop
+    }
+
+    private static func enumProp(_ values: [String], _ description: String, defaultValue: String? = nil) -> [String: Any] {
+        var prop: [String: Any] = ["type": "string", "enum": values, "description": description]
+        if let defaultValue { prop["default"] = defaultValue }
+        return prop
+    }
+
+    private static func boolProp(_ description: String, defaultValue: Bool? = nil) -> [String: Any] {
+        var prop: [String: Any] = ["type": "boolean", "description": description]
+        if let defaultValue { prop["default"] = defaultValue }
+        return prop
+    }
+
+    private static func intProp(_ description: String, min: Int? = nil, max: Int? = nil, defaultValue: Int? = nil) -> [String: Any] {
+        var prop: [String: Any] = ["type": "integer", "description": description]
+        if let min { prop["minimum"] = min }
+        if let max { prop["maximum"] = max }
+        if let defaultValue { prop["default"] = defaultValue }
+        return prop
+    }
+
+    private static func numberProp(_ description: String, min: Double? = nil, max: Double? = nil, defaultValue: Double? = nil) -> [String: Any] {
+        var prop: [String: Any] = ["type": "number", "description": description]
+        if let min { prop["minimum"] = min }
+        if let max { prop["maximum"] = max }
+        if let defaultValue { prop["default"] = defaultValue }
+        return prop
+    }
+
+    private static func arrayProp(_ description: String) -> [String: Any] {
+        ["type": "array", "items": ["type": "string"], "description": description]
+    }
+}

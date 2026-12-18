@@ -1,4 +1,5 @@
 import Darwin
+import FaberDaemonCore
 import FaberProtocol
 import Foundation
 import Testing
@@ -126,8 +127,8 @@ struct MCPParityTests {
         defer { unlink(path) }
         let fd = try bindSocket(path)
         defer { _ = Darwin.close(fd) }
-        #expect(ControlRouter.mode(environment: ["FABER_CONTROL_SOCK": path]) == "daemon")
-        #expect(ControlRouter.mode(environment: ["FABER_CONTROL_SOCK": path, "FABER_CONTROL_MODE": "local"]) == "local")
+        #expect(FaberDaemonClient.controlMode(environment: ["FABER_CONTROL_SOCK": path]) == "daemon")
+        #expect(FaberDaemonClient.controlMode(environment: ["FABER_CONTROL_SOCK": path, "FABER_CONTROL_MODE": "local"]) == "local")
         let ready = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             ready.signal()
@@ -147,10 +148,11 @@ struct MCPParityTests {
             frame.withUnsafeBytes { _ = Darwin.write(client, $0.baseAddress, frame.count) }
         }
         ready.wait()
-        let data = try ControlRouter.roundTrip(
+        let data = try FaberDaemonClient.forEnvironment(
+            ["FABER_CONTROL_SOCK": path, "FABER_CONTROL_MODE": "daemon"]
+        ).rawExchange(
             method: "daemon.health",
-            params: [:],
-            environment: ["FABER_CONTROL_SOCK": path, "FABER_CONTROL_MODE": "daemon"]
+            params: [:]
         )
         let text = String(decoding: data, as: UTF8.self)
         #expect(text.contains("faberd"))
@@ -171,8 +173,8 @@ struct MCPParityTests {
             _ = body.withUnsafeMutableBytes { Darwin.read(client, $0.baseAddress, $0.count) }
         }
         do {
-            _ = try ControlRouter.callResult(method: "act", params: ["actionId": "one-tap"],
-                environment: ["FABER_CONTROL_SOCK": path], timeoutMs: 1_000)
+            _ = try FaberDaemonClient.forEnvironment(["FABER_CONTROL_SOCK": path], timeout: 1.0)
+                .callResult(method: "act", params: ["actionId": "one-tap"])
             Issue.record("An unacknowledged action cannot succeed")
         } catch let failure as AgentFailure {
             #expect(failure.code == .outcomeUnknown && failure.retry == .never)
