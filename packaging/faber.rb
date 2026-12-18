@@ -1,5 +1,5 @@
 cask "faber" do
-  version "0.3.1"
+  version "0.3.2"
   sha256 :no_check # Replace with release tarball/DMG SHA-256 on tagged GitHub Release
 
   url "https://github.com/xiaolai/faber/releases/download/v#{version}/Faber-#{version}-arm64.dmg",
@@ -14,9 +14,14 @@ cask "faber" do
   end
 
   depends_on macos: ">= :tahoe"
+  depends_on arch: :arm64
 
   app "Faber.app"
   binary "#{appdir}/Faber.app/Contents/Helpers/faber", target: "faber"
+  binary "#{appdir}/Faber.app/Contents/Helpers/faberd", target: "faberd"
+
+  uninstall launchctl: "com.lixiaolai.faber.daemon",
+            quit:      "com.lixiaolai.faber.macOS"
 
   zap trash: [
     "~/Library/Application Support/com.lixiaolai.faber.macOS",

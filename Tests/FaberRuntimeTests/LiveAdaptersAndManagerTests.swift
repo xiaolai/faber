@@ -53,8 +53,8 @@ struct LiveAdaptersAndManagerTests {
             }
         }
 
-        let valid = try? RuntimeInputSanitizer.validateRemoteHost("macmini-002.local")
-        #expect(valid == "macmini-002.local")
+        let valid = try? RuntimeInputSanitizer.validateRemoteHost("runner-02.local")
+        #expect(valid == "runner-02.local")
     }
 
     @Test("SSHCommandBuilder wraps remote commands with BatchMode=yes and strict POSIX single quoting")
