@@ -1,6 +1,6 @@
 cask "faber" do
   version "0.3.4"
-  sha256 :no_check # Replace with release tarball/DMG SHA-256 on tagged GitHub Release
+  sha256 "be08eff278fa251f9d04c9dac1f4580f7e1d9afe8a1c03666e85d83fcfd6ae9a"
 
   url "https://github.com/xiaolai/faber/releases/download/v#{version}/Faber-#{version}-arm64.dmg",
       verified: "github.com/xiaolai/faber/"
