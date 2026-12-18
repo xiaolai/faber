@@ -478,7 +478,7 @@ enum OrthogonalCommands {
             case "launch":
                 guard let target else { throw CLIError.usage("app launch requires --target") }
                 let resolved = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
-                let size = try viewport(manifestPath: manifestPath, target: target) ?? (1440, 900)
+                let size = try viewport(manifestPath: manifestPath, target: target) ?? DevicePosture.desktop.defaultViewport
                 var params: [String: Any] = [
                     "targetId": target,
                     "platform": "web",
@@ -505,7 +505,7 @@ enum OrthogonalCommands {
         case "launch":
             guard let target else { throw CLIError.usage("app launch requires --target") }
             let resolved = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
-            let size = try viewport(manifestPath: manifestPath, target: target) ?? (1440, 900)
+            let size = try viewport(manifestPath: manifestPath, target: target) ?? DevicePosture.desktop.defaultViewport
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.up(targetId: target, url: resolved, width: size.0, height: size.1, platform: .web) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "launch \(target)")
@@ -513,7 +513,7 @@ enum OrthogonalCommands {
             guard let target, let route else { throw CLIError.usage("app route requires --target and --route") }
             let base = try resolveAppURL(manifestPath: manifestPath, target: target, explicit: url)
             let joined = WebControlPlane.join(app: base, open: route.hasPrefix("/") ? route : "/" + route)
-            let size = try viewport(manifestPath: manifestPath, target: target) ?? (1440, 900)
+            let size = try viewport(manifestPath: manifestPath, target: target) ?? DevicePosture.desktop.defaultViewport
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.up(targetId: target, url: joined, width: size.0, height: size.1, platform: .web) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "route \(target) \(joined)")
@@ -1461,7 +1461,8 @@ extension CLIParser {
         switch verb {
         case "list": return .pins(.list(json: json))
         case "add":
-            return .pins(.add(PinsAdd(project: project, session: session, target: target, platform: platform, device: device, screen: screen, nx: nx, ny: ny, note: note, role: role, name: name, viewport: device == "phone" ? [390, 844] : [1440, 900]), json: json))
+            let desktop = DevicePosture.desktop.defaultViewport
+            return .pins(.add(PinsAdd(project: project, session: session, target: target, platform: platform, device: device, screen: screen, nx: nx, ny: ny, note: note, role: role, name: name, viewport: device == "phone" ? [390, 844] : [desktop.width, desktop.height]), json: json))
         case "verify":
             guard let id else { throw CLIError.usage("pins verify requires --id") }
             return .pins(.verify(id: id, state: state, json: json))

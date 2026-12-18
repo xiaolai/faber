@@ -139,7 +139,7 @@ struct WindowsLiveAdapterTests {
         #expect(dragCmd.contains("'input' 'drag' '--x1' '10' '--y1' '20' '--x2' '300' '--y2' '20' '--duration-ms' '300'"))
 
         let postureCmd = try decode(adapter.buildInputCommand(action: .posture(.desktop), process: "Mochie", host: "faber@127.0.0.1:2222"))
-        #expect(postureCmd.contains("'input' 'resize' '--width' '1440' '--height' '900' '--process' 'Mochie'"))
+        #expect(postureCmd.contains("'input' 'resize' '--width' '1920' '--height' '1080' '--process' 'Mochie'"))
 
         let axCmd = try decode(adapter.buildAXTreeCommand(process: "Mochie", title: nil, maxDepth: 6, host: "faber@127.0.0.1:2222"))
         #expect(axCmd.contains("'ax-tree' '--process' 'Mochie' '--max-depth' '6'"))
