@@ -58,19 +58,6 @@ enum GateAuditCommands {
                     options: options,
                     bridge: bridge
                 )
-            } else if let platform {
-                let candidateDir = targetURL.appendingPathComponent(platform.rawValue, isDirectory: true)
-                var isDir: ObjCBool = false
-                if FileManager.default.fileExists(atPath: candidateDir.path, isDirectory: &isDir), isDir.boolValue {
-                    receipt = try runAggregatedGate(
-                        rootURL: targetURL,
-                        childPlatformDirs: [(platform, candidateDir)],
-                        options: options,
-                        bridge: bridge
-                    )
-                } else {
-                    receipt = try bridge.run(targetURL: targetURL, options: options)
-                }
             } else {
                 receipt = try bridge.run(targetURL: targetURL, options: options)
             }

@@ -1855,6 +1855,76 @@ def test_codex_round12_hardening_2166(tmp_path: Path):
     assert len([f for f in analyze_swift(Path("R12Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
 
 
+def test_codex_round13_hardening_2166(tmp_path: Path):
+    # 1. Root lockfile does NOT bypass nested web/Generated/tokens.css; missing Generated/ with broken web/faber.lock.json fails PROV-001;
+    #    valid web/faber.lock.json surfaces lockfile_found=True and verified_files in receipt
+    empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    r1 = tmp_path / "nested_lock"
+    (r1 / "Generated").mkdir(parents=True)
+    (r1 / "Generated" / "tokens.css").write_text("", encoding="utf-8")
+    (r1 / "faber.lock.json").write_text(json.dumps({"files": {"Generated/tokens.css": empty_sha}}), encoding="utf-8")
+    (r1 / "web" / "Generated").mkdir(parents=True)
+    (r1 / "web" / "Generated" / "tokens.css").write_text(":root { --c: #112233; }\n", encoding="utf-8")
+    assert run_gate(r1, strict=True, platform="web")["verdict"] == "FAIL"
+
+    r2 = tmp_path / "broken_child_lock"
+    (r2 / "web").mkdir(parents=True)
+    (r2 / "web" / "faber.lock.json").write_text(json.dumps({"files": {"Generated/tokens.css": empty_sha}}), encoding="utf-8")
+    res2 = run_gate(r2, strict=True, platform="web")
+    assert res2["verdict"] == "FAIL"
+    assert any(f["rule_id"] == "PROV-001" for f in res2["findings"])
+
+    (r2 / "web" / "Generated").mkdir(parents=True)
+    (r2 / "web" / "Generated" / "tokens.css").write_text("", encoding="utf-8")
+    res3 = run_gate(r2, strict=True, platform="web")
+    assert res3["verdict"] == "PASS"
+    assert res3["provenance"]["lockfile_found"] is True
+    assert "web/Generated/tokens.css" in res3["provenance"]["verified_files"]
+
+    # 2. CSS: later color:inherit does not restore revoked ring; normal outline doesn't beat !important conditional reset;
+    #    named @layer base, overrides; precedence respected
+    css_bad = """
+    .f:has(:focus-visible) { outline: solid; }
+    @media screen { .f:has(:focus-visible) { outline-style: none; } }
+    .f:has(:focus-visible) { color: inherit; }
+    .f input:focus-visible { outline: none; }
+
+    .imp:has(:focus-visible) { outline: solid; }
+    @media screen { .imp:has(:focus-visible) { outline-style: none !important; } }
+    .imp:has(:focus-visible) { outline: solid; }
+    .imp input:focus-visible { outline: none; }
+
+    @layer base, overrides;
+    @layer overrides { .ln:has(:focus-visible) { outline-style: none; } }
+    @layer base { .ln:has(:focus-visible) { outline: solid; } }
+    .ln input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("r13_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 3
+
+    # 3. Swift: implicit `parent.contentView = NSHostingView(...)` on stored `var parent: NSWindow!` flagged;
+    #    `let effect: NSVisualEffectView = .init()` flagged
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    final class Holder {
+        var parent: NSWindow!
+        func noop() {}
+        func sneaky() {
+            let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            parent.contentView = NSHostingView(rootView: Text("Main"))
+        }
+    }
+
+    func shorthandEffect(window: NSWindow) {
+        let effect: NSVisualEffectView = .init()
+        window.contentView = effect
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R13Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
+
+
+
 
 
 

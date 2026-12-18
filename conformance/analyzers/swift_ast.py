@@ -257,6 +257,7 @@ APPKIT_WINDOW_CHROME_RE = re.compile(
 APPKIT_HOSTING_VIEW_RE = re.compile(
     r"\b(?:AppKit\.)?(?:NSHostingView(?:<[^>]+>)?|NSVisualEffectView)(?:\.init)?\s*\("
     r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?(?:NSHostingView|NSVisualEffectView)\b"
+    r"|\b(?:let|var)\s+[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:AppKit\.)?(?:NSHostingView(?:<[^>]+>)?|NSVisualEffectView)\s*=\s*\.init\s*\("
 )
 
 NSPANEL_SUBCLASS_RE = re.compile(
@@ -391,6 +392,12 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             code,
         )
     }
+    local_decls_in_func = {
+        m.group(1)
+        for m in re.finditer(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b", outermost_func)
+    }
+    # Include unshadowed stored window properties so implicit `parent.contentView = ...` is also caught!
+    win_vars |= (stored_win_props - local_decls_in_func)
     for wm in re.finditer(
         r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*\??\.\s*)*(?:mainWindow|keyWindow|window)\b",
         outermost_func,

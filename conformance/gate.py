@@ -497,13 +497,27 @@ def run_gate(
         if norm_platform is not None
         else ()
     )
-    if target.is_dir() and norm_platform is not None and not provenance_info.get("lockfile_found"):
-        # Verify provenance under every matching `<root>/<platform>/Generated` directory (including aliases).
+    if target.is_dir() and norm_platform is not None:
+        # Always verify nested `<root>/<platform>` provenance when it has a Generated dir, lockfile, or faber.ui.json,
+        # and merge its verified provenance metadata into the receipt.
         for pdir_name in plat_dir_names:
             pdir = root / pdir_name
-            if pdir.is_dir() and (pdir / "Generated").is_dir():
-                sub_t0, _ = verify_provenance(pdir)
+            if pdir.is_dir() and (
+                (pdir / "Generated").is_dir()
+                or (pdir / "faber.lock.json").is_file()
+                or (pdir / "faber.ui.json").is_file()
+            ):
+                sub_t0, sub_info = verify_provenance(pdir)
                 tier0_findings.extend(sub_t0)
+                if sub_info.get("lockfile_found"):
+                    provenance_info["lockfile_found"] = True
+                if sub_info.get("ui_ir_found"):
+                    provenance_info["ui_ir_found"] = True
+                sub_verified = sub_info.get("verified_files") or {}
+                if sub_verified:
+                    vf_map = provenance_info.setdefault("verified_files", {})
+                    for rel_k, rec_v in sub_verified.items():
+                        vf_map[f"{pdir_name}/{rel_k}"] = rec_v
 
     # --- Tier 1: AST / Structural Scar Lint ---
     tier1_findings: List[Finding] = []
