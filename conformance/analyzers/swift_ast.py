@@ -20,10 +20,14 @@ from .common import (
     find_placeholders,
     has_allow_comment,
     has_token_arithmetic,
+    is_hotkey_unassigned_context,
     is_non_color_hex_literal,
     is_test_file,
     is_token_definition_file,
     line_at_offset,
+    PLACEHOLDER_PATTERNS,
+    SANITIZER_AFTER_RE,
+    SANITIZER_CALL_BEFORE_RE,
     split_top_level_args,
     strip_c_comments,
     try_fold_numeric_expr,
@@ -40,6 +44,84 @@ from .ts_backend import (
 )
 
 SWIFT_TOKEN_PREFIXES = ("DS.", "DSTokens.", "FaberTokens.", "Tokens.")
+
+_MACOS_PATH_DIRS = frozenset({"macos", "mac", "appkit"})
+_IOS_PATH_DIRS = frozenset({"ios", "uikit", "iphone", "ipad"})
+_MACOS_TOKEN_RE = re.compile(r"(?<![A-Za-z])(?:macOS|MacOS|macos|mac_os)(?![a-z])|(?:^|[^A-Za-z]|[a-z])Mac(?=$|[^a-z])")
+_IOS_TOKEN_RE = re.compile(r"(?<![A-Za-z])ios(?![a-z])|(?:^|[^A-Za-z]|[a-z])(?:iOS|IOS)(?=$|[^a-z])")
+
+
+def _top_level_os_guard(source: str) -> Optional[str]:
+    """Return 'macos' or 'ios' if the entire non-import file body is guarded by `#if os(macOS)` / `#if os(iOS)` without `#else`/`#elseif`."""
+    stripped = strip_c_comments(source, nested_block=True)
+    lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+    start_idx = 0
+    while start_idx < len(lines) and re.match(r"^(?:@\w+\s+)*import\s+", lines[start_idx]):
+        start_idx += 1
+    body_lines = lines[start_idx:]
+    if len(body_lines) < 2:
+        return None
+    m = re.match(r"^#\s*if\s+os\(\s*(macOS|iOS)\s*\)(?:\s*&&.*)?$", body_lines[0])
+    if not m or not re.match(r"^#\s*endif\b", body_lines[-1]):
+        return None
+    depth = 0
+    for idx, ln in enumerate(body_lines):
+        if re.match(r"^#\s*if\b", ln):
+            depth += 1
+        elif re.match(r"^#\s*(?:else|elseif)\b", ln):
+            if depth == 1:
+                return None
+        elif re.match(r"^#\s*endif\b", ln):
+            depth -= 1
+            if depth == 0 and idx != len(body_lines) - 1:
+                return None
+    if depth != 0:
+        return None
+    return "macos" if m.group(1) == "macOS" else "ios"
+
+
+def is_swift_file_for_platform(
+    path: Path,
+    source: str,
+    platform: str,
+    *,
+    root: Optional[Path] = None,
+) -> bool:
+    """Return False when a Swift file clearly targets the opposite Apple platform (macOS vs iOS)."""
+    plat = platform.lower()
+    if plat not in ("macos", "ios"):
+        return True
+
+    if root is not None:
+        try:
+            rel_parts = path.resolve().relative_to(root.resolve()).parts
+        except ValueError:
+            rel_parts = path.parts
+    else:
+        rel_parts = path.parts
+
+    dir_parts = rel_parts[:-1]
+    stem = path.stem
+
+    has_macos_path = any(
+        part.lower() in _MACOS_PATH_DIRS or bool(_MACOS_TOKEN_RE.search(part))
+        for part in dir_parts
+    ) or bool(_MACOS_TOKEN_RE.search(stem))
+    has_ios_path = any(
+        part.lower() in _IOS_PATH_DIRS or bool(_IOS_TOKEN_RE.search(part))
+        for part in dir_parts
+    ) or bool(_IOS_TOKEN_RE.search(stem))
+
+    if has_macos_path and not has_ios_path:
+        return plat == "macos"
+    if has_ios_path and not has_macos_path:
+        return plat == "ios"
+
+    guard = _top_level_os_guard(source)
+    if guard is not None:
+        return plat == guard
+
+    return True
 
 SWIFT_LAYOUT_CALLEES: Set[str] = {
     ".padding",
@@ -698,23 +780,33 @@ def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos")
             root, source_bytes, {"line_string_literal", "multi_line_string_literal"}
         )
         if str_lits:
-            for line_no, lit, _, _ in str_lits:
-                if any(p.search(lit) for p in (
-                    re.compile(r"\bUnassigned\b"),
-                    re.compile(r"\bLorem\s+ipsum\b", re.IGNORECASE),
-                    re.compile(r"\bPlaceholder\b"),
-                )):
-                    findings.append(
-                        make_finding(
-                            "OPT-003",
-                            f"Forbidden placeholder identity string {lit} found in SwiftUI view.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=lit,
-                        )
+            for line_no, lit, start_b, end_b in str_lits:
+                if not any(p.search(lit) for p in PLACEHOLDER_PATTERNS):
+                    continue
+                if is_hotkey_unassigned_context(raw_lines, line_no, lit):
+                    continue
+                if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
+                    continue
+                line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
+                idx_in_line = line_text.find(lit)
+                if idx_in_line != -1:
+                    before = line_text[:idx_in_line]
+                    after = line_text[idx_in_line + len(lit) :]
+                    if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
+                        continue
+                findings.append(
+                    make_finding(
+                        "OPT-003",
+                        f"Forbidden placeholder identity string {lit} found in SwiftUI view.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=lit,
                     )
+                )
         else:
             for line_no, lit in find_placeholders(code):
+                if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
+                    continue
                 findings.append(
                     make_finding(
                         "OPT-003",
@@ -726,6 +818,8 @@ def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos")
                 )
     else:
         for line_no, lit in find_placeholders(code):
+            if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
+                continue
             findings.append(
                 make_finding(
                     "OPT-003",

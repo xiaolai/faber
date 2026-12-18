@@ -58,6 +58,7 @@ if __package__ in (None, ""):
         load_faber_yaml_config,
     )
     from conformance.analyzers.rust_ast import analyze_gtk_css
+    from conformance.analyzers.swift_ast import is_swift_file_for_platform
     from conformance.rubric import build_rubric, MAX_SCREENS
     from conformance.guidelines import PLATFORMS, get_rule_metadata_map, platform_key  # type: ignore[import-not-found]
     from conformance.rules import ALL_RULES, Finding  # type: ignore[import-not-found]
@@ -92,6 +93,7 @@ else:
     )
     from .analyzers.common import is_token_definition_file, load_faber_yaml_config
     from .analyzers.rust_ast import analyze_gtk_css
+    from .analyzers.swift_ast import is_swift_file_for_platform
     from .rubric import build_rubric, MAX_SCREENS
     from .guidelines import PLATFORMS, get_rule_metadata_map, platform_key
     from .rules import ALL_RULES, Finding
@@ -352,18 +354,21 @@ def run_unified_audit(
         files = _collect_source_files(resolved, changed_paths=changed_paths)
         if allowed_exts is not None:
             files = [f for f in files if f.suffix.lower() in allowed_exts]
-        files_scanned = len(files)
 
         faber_cfg = load_faber_yaml_config(root)
         extra_token_files = faber_cfg["token_files"]
         inline = {}
+        files_scanned = 0
         for fpath in files:
+            src = fpath.read_text(encoding="utf-8")
+            ext = fpath.suffix.lower()
+            if ext == ".swift" and not is_swift_file_for_platform(fpath, src, platform, root=root):
+                continue
+            files_scanned += 1
             for item in _scan_inline_allows(fpath, root):
                 if item["ruleId"] not in excluded:
                     inline[(item["path"], item["line"], item["ruleId"])] = item
                     suppressed.append(item)
-            src = fpath.read_text(encoding="utf-8")
-            ext = fpath.suffix.lower()
             if ext == ".swift":
                 file_findings = analyze_swift(fpath, src, platform=platform)
             elif platform == "linux" and ext == ".css":

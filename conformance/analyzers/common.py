@@ -77,6 +77,8 @@ TEST_DIR_NAMES = frozenset({
     "__tests__",
     "androidtest",
     "uitests",
+    "unittest",
+    "unittests",
 })
 
 TEST_FILE_SUFFIXES = (
@@ -92,6 +94,22 @@ TEST_FILE_SUFFIXES = (
     ".test.tsx",
     ".spec.ts",
     ".spec.tsx",
+)
+
+# Case-insensitive for dotted/underscored test markers (*.test.*, *.spec.*, *_test.*);
+# case-sensitive PascalCase for *Test(s).{swift,kt,cs,ets} so words like Latest.swift are never skipped.
+_DOTTED_OR_SNAKE_TEST_FILE_RE = re.compile(
+    r"(?:\.(?:test|spec)\.[A-Za-z0-9]+|_tests?\.[A-Za-z0-9]+)$",
+    re.IGNORECASE,
+)
+_PASCAL_TEST_FILE_RE = re.compile(
+    r"(?:^|[^a-z]|[a-z])Tests?\.(?:swift|kt|cs|ets)$",
+)
+
+HOTKEY_CONTEXT_RE = re.compile(
+    r"\b(?:hot[-_]?key\w*|key[-_]?shortcut\w*|keyboard[-_]?shortcut\w*|shortcut\w*|"
+    r"keyEquivalent\w*|keyCombo\w*|keyBinding\w*|keybind\w*|accelerator\w*|chord\w*)\b",
+    re.IGNORECASE,
 )
 
 SANITIZER_CALL_BEFORE_RE = re.compile(
@@ -349,14 +367,28 @@ def walk_files(
     return collected
 
 
-def is_test_file(path: Path) -> bool:
-    """Return True if path belongs to a unit/integration test project or test file."""
-    for part in path.parts[:-1]:
+def is_test_file(path: Path, *, root: Optional[Path] = None) -> bool:
+    """Return True if path belongs to a unit/integration test directory or test file."""
+    dir_parts: Sequence[str]
+    if root is not None:
+        try:
+            rel = path.resolve().relative_to(root.resolve())
+            dir_parts = rel.parts[:-1]
+        except ValueError:
+            dir_parts = path.parts[:-1]
+    else:
+        dir_parts = path.parts[:-1]
+
+    for part in dir_parts:
         low = part.lower()
         if low in TEST_DIR_NAMES or low.endswith((".tests", ".test")):
             return True
-    name_lower = path.name.lower()
-    return name_lower.endswith(TEST_FILE_SUFFIXES)
+    name = path.name
+    if _DOTTED_OR_SNAKE_TEST_FILE_RE.search(name):
+        return True
+    if _PASCAL_TEST_FILE_RE.search(name):
+        return True
+    return False
 
 
 def strip_rust_cfg_test_blocks(code: str) -> str:
@@ -669,9 +701,22 @@ def has_token_arithmetic(expr: str, token_prefixes: Sequence[str]) -> bool:
                 re.search(r"\d(?:\.\d+)?(?:\.(?:dp|sp)|px|dp|sp)?\s*[+\-*/]", expr))
 
 
+def is_hotkey_unassigned_context(lines: Sequence[str], line_no: int, lit: str) -> bool:
+    """Return True when an 'Unassigned' literal is clearly a keyboard-shortcut / hotkey empty-state label."""
+    if not re.search(r"\bUnassigned\b", lit):
+        return False
+    if re.search(r"\b(?:Lorem\s+ipsum|Placeholder)\b", lit, re.IGNORECASE):
+        return False
+    start_idx = max(0, line_no - 6)
+    end_idx = min(len(lines), line_no + 4)
+    window = "\n".join(lines[start_idx:end_idx])
+    return bool(HOTKEY_CONTEXT_RE.search(window))
+
+
 def find_placeholders(code: str) -> List[Tuple[int, str]]:
-    """Find forbidden placeholder strings inside string literals, excluding sanitizer/equality checks."""
+    """Find forbidden placeholder strings inside string literals, excluding sanitizer checks & hotkey labels."""
     hits: List[Tuple[int, str]] = []
+    lines = code.splitlines()
     for m in re.finditer(r'(["\'])(?:\\.|(?!\1).)*\1', code):
         lit = m.group(0)
         if not any(pat.search(lit) for pat in PLACEHOLDER_PATTERNS):
@@ -685,7 +730,10 @@ def find_placeholders(code: str) -> List[Tuple[int, str]]:
         after = code[m.end() : line_end]
         if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
             continue
-        hits.append((line_at_offset(code, m.start()), lit))
+        line_no = line_at_offset(code, m.start())
+        if is_hotkey_unassigned_context(lines, line_no, lit):
+            continue
+        hits.append((line_no, lit))
     return hits
 
 

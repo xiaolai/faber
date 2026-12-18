@@ -79,6 +79,14 @@ INLINE_HTML_OUTLINE_NONE_RE = re.compile(
     r"""style\s*=\s*["'][^"']*\boutline\s*:\s*(?:none|0(?:px)?)\b[^"']*["']""",
     re.IGNORECASE,
 )
+_NOT_PSEUDO_RE = re.compile(r":not\([^)]*\)", re.IGNORECASE)
+_NOT_FOCUS_VISIBLE_RE = re.compile(r":not\(\s*:focus-visible\s*\)", re.IGNORECASE)
+_BORDER_FIELD_VAR_RE = re.compile(r"var\s*\(\s*--[A-Za-z0-9_-]*border[-_]field\b", re.IGNORECASE)
+_INVALID_FOCUS_SEL_RE = re.compile(r"(?:aria-invalid\s*=\s*[\"']?true[\"']?|:invalid\b)", re.IGNORECASE)
+_SEMANTIC_ERROR_VAR_RE = re.compile(r"var\s*\(\s*--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)\b", re.IGNORECASE)
+_META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_META_THEME_COLOR_NAME_RE = re.compile(r"""\bname\s*=\s*["']theme-color["']""", re.IGNORECASE)
+_INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inherit"})
 
 
 def _strip_css_comments(source: str) -> str:
@@ -97,9 +105,23 @@ def _strip_html_comments(source: str) -> str:
     return re.sub(r"<!--.*?-->", _repl, source, flags=re.DOTALL)
 
 
+def _is_pointer_only_focus_selector(selector: str) -> bool:
+    """Return True when every comma-separated selector targets `:focus:not(:focus-visible)`."""
+    parts = [s.strip() for s in selector.split(",") if s.strip()]
+    return bool(parts) and all(bool(_NOT_FOCUS_VISIBLE_RE.search(p)) for p in parts)
+
+
+def _has_focus_visible_selector(selector: str) -> bool:
+    """Return True when selector contains `:focus-visible` outside `:not(...)`."""
+    cleaned = _NOT_PSEUDO_RE.sub("", selector)
+    return ":focus-visible" in cleaned.lower()
+
+
 def _has_focus_visible_indicator(code: str) -> bool:
     """Return True if stylesheet defines a visible :focus-visible outline, box-shadow, or border."""
     for m in re.finditer(r"([^{}]*:focus-visible[^{}]*)\{", code, re.IGNORECASE):
+        if not _has_focus_visible_selector(m.group(1)):
+            continue
         body, _ = extract_brace_block(code, m.end() - 1)
         for decl in body.split(";"):
             if ":" not in decl:
@@ -107,7 +129,7 @@ def _has_focus_visible_indicator(code: str) -> bool:
             prop, val = decl.split(":", 1)
             p = prop.strip().lower()
             v = val.strip().lower()
-            if p in {"outline", "outline-width", "box-shadow", "border", "border-color"} and v not in {"none", "0", "0px"}:
+            if p in {"outline", "outline-width", "box-shadow", "border", "border-color"} and v not in _INVISIBLE_SHADOW_VALS:
                 return True
     return False
 
@@ -172,9 +194,12 @@ def analyze_css(
 
         is_root_token_block = ":root" in selector
         is_focus_selector = ":focus" in selector
-        is_focus_visible_sel = ":focus-visible" in selector
+        is_pointer_only_focus_sel = _is_pointer_only_focus_selector(selector)
+        is_focus_visible_sel = _has_focus_visible_selector(selector)
 
-        # Split declarations by ';'
+        # Pre-parse declarations in this rule block so block-level compensating indicators
+        # (such as a visible `box-shadow` focus ring) are visible before evaluating `outline: none`.
+        parsed_decls: List[tuple[str, str, int]] = []
         decl_offset = 0
         for decl in body.split(";"):
             decl_stripped = decl.strip()
@@ -187,6 +212,14 @@ def analyze_css(
             leading_ws = len(decl) - len(decl.lstrip())
             line_no = line_offset + line_at_offset(code, block_start_offset + decl_offset + leading_ws)
             decl_offset += len(decl) + 1
+            parsed_decls.append((prop, val, line_no))
+
+        block_has_visible_box_shadow = any(
+            p == "box-shadow" and v.strip().lower() not in _INVISIBLE_SHADOW_VALS
+            for p, v, _ in parsed_decls
+        )
+
+        for prop, val, line_no in parsed_decls:
 
             # Skip custom property definitions inside :root
             if is_root_token_block and prop.startswith("--"):
@@ -249,8 +282,13 @@ def analyze_css(
 
             # web.focus.outline-none: outline: none/0 without :focus-visible indicator
             if prop in {"outline", "outline-width"} and val.lower() in {"none", "0", "0px"}:
-                if (is_focus_visible_sel or not has_focus_visible_fallback) and not has_allow_comment(
-                    raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)
+                if (
+                    not is_pointer_only_focus_sel
+                    and not block_has_visible_box_shadow
+                    and (is_focus_visible_sel or not has_focus_visible_fallback)
+                    and not has_allow_comment(
+                        raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)
+                    )
                 ):
                     findings.append(
                         make_finding(
@@ -284,16 +322,23 @@ def analyze_css(
                             snippet=f"{selector} {{ {prop}: {val} }}",
                         )
                     )
-                if prop == "border-color" and "var(--border-field)" not in val:
-                    findings.append(
-                        make_finding(
-                            "TOK-002",
-                            f":focus rule mutates border-color to '{val}' instead of preserving var(--border-field) (Decision #114).",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{selector} {{ {prop}: {val} }}",
-                        )
+                if prop == "border-color":
+                    is_field_border_var = bool(_BORDER_FIELD_VAR_RE.search(val))
+                    is_invalid_semantic_err = bool(
+                        _INVALID_FOCUS_SEL_RE.search(selector) and _SEMANTIC_ERROR_VAR_RE.search(val)
                     )
+                    if not is_field_border_var and not is_invalid_semantic_err and not has_allow_comment(
+                        raw_lines, line_no, "raw-color", aliases=("TOK-002", "web.color.semantic")
+                    ):
+                        findings.append(
+                            make_finding(
+                                "TOK-002",
+                                f":focus rule mutates border-color to '{val}' instead of preserving var(--border-field) (Decision #114).",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{selector} {{ {prop}: {val} }}",
+                            )
+                        )
 
             # TOK-003: Stray hairline dividers on chrome containers
             if prop in {"border-bottom", "border-top"} and re.search(r"\b1px\s+solid\b", val):
@@ -580,9 +625,16 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
                 )
             )
 
-    # TOK-002: Raw hex colors in TSX/HTML
+    # TOK-002: Raw hex colors in TSX/HTML (skip HTML <meta name="theme-color" content="#...">)
     if not is_token_definition_file(path, source):
+        theme_color_spans = [
+            (tm.start(), tm.end())
+            for tm in _META_TAG_RE.finditer(code_markup)
+            if _META_THEME_COLOR_NAME_RE.search(tm.group(0))
+        ]
         for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']', code_markup):
+            if any(start <= m.start() and m.end() <= end for start, end in theme_color_spans):
+                continue
             line_no = line_at_offset(code_markup, m.start())
             if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):
                 findings.append(

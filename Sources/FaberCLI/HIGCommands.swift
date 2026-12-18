@@ -236,21 +236,56 @@ extension OrthogonalCommands {
         return []
     }
 
+    private static func appleCanonicalRuleKey(_ finding: [String: Any]) -> String {
+        let raw = ((finding["ruleId"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.hasPrefix("macos.") { return String(raw.dropFirst("macos.".count)) }
+        if raw.hasPrefix("ios.") { return String(raw.dropFirst("ios.".count)) }
+        return raw
+    }
+
+    private static func repoRelativeFindingPath(_ rawPath: String, dir: URL, baseDir: URL) -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let fullURL: URL = trimmed.hasPrefix("/")
+            ? URL(fileURLWithPath: trimmed).standardizedFileURL
+            : dir.appendingPathComponent(trimmed).standardizedFileURL
+        let basePrefix = baseDir.standardizedFileURL.path.hasSuffix("/")
+            ? baseDir.standardizedFileURL.path
+            : baseDir.standardizedFileURL.path + "/"
+        if fullURL.path.hasPrefix(basePrefix) {
+            return String(fullURL.path.dropFirst(basePrefix.count))
+        }
+        return trimmed
+    }
+
+    private static func appleDedupFingerprint(_ finding: [String: Any], repoRelPath: String) -> String {
+        let ruleKey = appleCanonicalRuleKey(finding)
+        let line = (finding["line"] as? Int) ?? 0
+        let snippet = ((finding["snippet"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return "\(ruleKey)|\(repoRelPath)|\(line)|\(snippet)"
+    }
+
     private static func runMultiPlatformStaticAudit(
         baseDir: URL,
         targets: [StaticPlatformTarget],
         command: HIGAuditCommand
     ) throws -> CLIOutput {
-        var resultObjects: [Any] = []
-        var totalFindings = 0
-        var anyFail = false
-        var anySkipped = false
-        var anyError = false
-        var firstErrorExit: Int32?
-        var plainLines: [String] = []
+        struct CollectedPlatformResult {
+            let item: StaticPlatformTarget
+            var findings: [[String: Any]]
+            var repoRelPaths: [String]
+            var platformExit: Int32
+            var lastObj: [String: Any]
+            var deduplicatedSharedCount: Int = 0
+            var deduplicatedAgainst: String? = nil
+        }
+
+        var collected: [CollectedPlatformResult] = []
 
         for item in targets {
             var mergedFindings: [[String: Any]] = []
+            var mergedRelPaths: [String] = []
+            var seenWithinPlatform = Set<String>()
             var platformExit: Int32 = 0
             var lastObj: [String: Any] = [:]
 
@@ -263,14 +298,10 @@ extension OrthogonalCommands {
 
                 let output = try higAudit(subCommand)
                 if output.exitCode == 1 {
-                    anyFail = true
                     if platformExit == 0 { platformExit = 1 }
                 } else if output.exitCode == 3 {
-                    anySkipped = true
                     if platformExit == 0 { platformExit = 3 }
                 } else if output.exitCode != 0 {
-                    anyError = true
-                    if firstErrorExit == nil { firstErrorExit = output.exitCode }
                     platformExit = output.exitCode
                 }
 
@@ -283,17 +314,97 @@ extension OrthogonalCommands {
                 ]
                 lastObj = obj
                 if let fs = obj["findings"] as? [[String: Any]] {
-                    mergedFindings.append(contentsOf: fs)
+                    for f in fs {
+                        let relPath = repoRelativeFindingPath((f["path"] as? String) ?? "", dir: dir, baseDir: baseDir)
+                        let fp = appleDedupFingerprint(f, repoRelPath: relPath)
+                        if seenWithinPlatform.insert(fp).inserted {
+                            mergedFindings.append(f)
+                            mergedRelPaths.append(relPath)
+                        }
+                    }
                 }
             }
 
-            let unmutedCount = mergedFindings.filter { $0["mutedReason"] == nil }.count
-            var platformObj = lastObj
+            collected.append(CollectedPlatformResult(
+                item: item,
+                findings: mergedFindings,
+                repoRelPaths: mergedRelPaths,
+                platformExit: platformExit,
+                lastObj: lastObj
+            ))
+        }
+
+        // Deduplicate identical shared-file findings across macOS and iOS so repo-wide totals
+        // never double-count shared Apple targets (single-platform `--platform ios` is unaffected).
+        if let macIndex = collected.firstIndex(where: { $0.item.platform == .macos }),
+           let iosIndex = collected.firstIndex(where: { $0.item.platform == .ios }) {
+            let macFingerprints = Set(
+                zip(collected[macIndex].findings, collected[macIndex].repoRelPaths).map { finding, relPath in
+                    appleDedupFingerprint(finding, repoRelPath: relPath)
+                }
+            )
+            var uniqueIOSFindings: [[String: Any]] = []
+            var uniqueIOSPaths: [String] = []
+            var dupCount = 0
+            for (finding, relPath) in zip(collected[iosIndex].findings, collected[iosIndex].repoRelPaths) {
+                if macFingerprints.contains(appleDedupFingerprint(finding, repoRelPath: relPath)) {
+                    dupCount += 1
+                } else {
+                    uniqueIOSFindings.append(finding)
+                    uniqueIOSPaths.append(relPath)
+                }
+            }
+            if dupCount > 0 {
+                collected[iosIndex].findings = uniqueIOSFindings
+                collected[iosIndex].repoRelPaths = uniqueIOSPaths
+                collected[iosIndex].deduplicatedSharedCount = dupCount
+                collected[iosIndex].deduplicatedAgainst = "macos"
+                if collected[iosIndex].platformExit == 1 && uniqueIOSFindings.filter({ $0["mutedReason"] == nil }).isEmpty {
+                    collected[iosIndex].platformExit = 0
+                }
+            }
+        }
+
+        var resultObjects: [Any] = []
+        var totalFindings = 0
+        var totalDeduplicatedShared = 0
+        var anyFail = false
+        var anySkipped = false
+        var anyError = false
+        var firstErrorExit: Int32?
+        var plainLines: [String] = []
+
+        for entry in collected {
+            let item = entry.item
+            let platformExit = entry.platformExit
+            if platformExit == 1 {
+                anyFail = true
+            } else if platformExit == 3 {
+                anySkipped = true
+            } else if platformExit != 0 {
+                anyError = true
+                if firstErrorExit == nil { firstErrorExit = platformExit }
+            }
+
+            let unmutedCount = entry.findings.filter { $0["mutedReason"] == nil }.count
+            var platformObj = entry.lastObj
             platformObj["platform"] = item.platform.rawValue
             platformObj["target"] = item.dirs.count == 1 ? item.dirs[0].path : baseDir.path
             platformObj["targets"] = item.dirs.map(\.path)
-            platformObj["findings"] = mergedFindings
+            platformObj["findings"] = entry.findings
             platformObj["findingCount"] = unmutedCount
+            if var summary = platformObj["summary"] as? [String: Any] {
+                summary["totalFindings"] = unmutedCount
+                summary["measuredCount"] = entry.findings.filter { ($0["confidence"] as? String) == "measured" }.count
+                platformObj["summary"] = summary
+            }
+            if entry.deduplicatedSharedCount > 0 {
+                platformObj["deduplicatedSharedCount"] = entry.deduplicatedSharedCount
+                if let against = entry.deduplicatedAgainst {
+                    platformObj["deduplicatedAgainst"] = against
+                }
+                totalDeduplicatedShared += entry.deduplicatedSharedCount
+            }
             platformObj["exitCode"] = Int(platformExit)
             let verdictLabel = platformExit == 0 ? "PASS" : (platformExit == 3 ? "SKIPPED" : (platformExit == 1 ? "FAIL" : "ERROR"))
             platformObj["status"] = verdictLabel
@@ -301,7 +412,10 @@ extension OrthogonalCommands {
             totalFindings += unmutedCount
             resultObjects.append(platformObj)
 
-            plainLines.append("  [\(item.platform.rawValue)] \(verdictLabel) findings=\(unmutedCount) (\(item.dirs.map(\.path).joined(separator: ", ")))")
+            let dedupNote = entry.deduplicatedSharedCount > 0
+                ? " (deduplicated \(entry.deduplicatedSharedCount) shared with \(entry.deduplicatedAgainst ?? "macos"))"
+                : ""
+            plainLines.append("  [\(item.platform.rawValue)] \(verdictLabel) findings=\(unmutedCount)\(dedupNote) (\(item.dirs.map(\.path).joined(separator: ", ")))")
         }
 
         let overallVerdict: String
@@ -319,7 +433,7 @@ extension OrthogonalCommands {
             overallVerdict = "PASS"
             overallExit = 0
         }
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "schemaVersion": "1.0",
             "mode": "multi-platform",
             "target": baseDir.path,
@@ -330,6 +444,9 @@ extension OrthogonalCommands {
             "totalFindings": totalFindings,
             "results": resultObjects,
         ]
+        if totalDeduplicatedShared > 0 {
+            payload["deduplicatedSharedFindings"] = totalDeduplicatedShared
+        }
         if command.json {
             let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
             return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: overallExit)

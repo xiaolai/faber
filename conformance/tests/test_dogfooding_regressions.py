@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from conformance.analyzers import analyze_arkts, analyze_kotlin, analyze_swift, analyze_ts_html
+from conformance.analyzers import analyze_arkts, analyze_css, analyze_kotlin, analyze_swift, analyze_ts_html
 from conformance.asset_gate import audit_assets, blank, write_ico, write_png
 from conformance.audit import run_unified_audit
 from conformance.gate import run_gate
@@ -260,4 +260,220 @@ def test_codex_hardening_edge_cases(tmp_path: Path):
     scaled_report = audit_assets(bundle2.parent, platform="macos")
     scaled_check = next(c for c in scaled_report["checks"] if c["path"].endswith("Scaled.icon/Assets/fg.png"))
     assert scaled_check["status"] == "PASS"
+
+
+# ---------------------------------------------------------------------------
+# Task #2159: 6 remaining app-agnostic false-positive regressions
+# ---------------------------------------------------------------------------
+
+def test_test_directories_and_test_files_excluded_across_all_platforms(tmp_path: Path):
+    # Real production files (including Latest.swift to ensure lowercase 'test' in stem is NOT skipped)
+    prod_web = tmp_path / "web" / "src" / "Banner.tsx"
+    prod_web.parent.mkdir(parents=True)
+    prod_web.write_text('export const Banner = () => <div style={{ color: "#112233" }} />;', encoding="utf-8")
+
+    prod_swift = tmp_path / "apple" / "Sources" / "Kit" / "Latest.swift"
+    prod_swift.parent.mkdir(parents=True)
+    prod_swift.write_text('import SwiftUI\nstruct Latest: View { var body: some View { Text("Unassigned") } }\n', encoding="utf-8")
+
+    # Test directories and test file naming patterns across platforms — all must be skipped
+    test_fixtures = [
+        tmp_path / "web" / "test" / "sanitizer.test.tsx",
+        tmp_path / "web" / "tests" / "widget.spec.ts",
+        tmp_path / "web" / "src" / "__tests__" / "Card.tsx",
+        tmp_path / "web" / "src" / "inline.test.tsx",
+        tmp_path / "web" / "src" / "inline.spec.tsx",
+        tmp_path / "apple" / "Tests" / "KitTests" / "ChromeTests.swift",
+        tmp_path / "apple" / "Sources" / "Kit" / "InlineTests.swift",
+    ]
+    for p in test_fixtures:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if p.suffix == ".swift":
+            p.write_text('import AppKit\nfinal class C: NSWindow { let s = "Unassigned" }\n', encoding="utf-8")
+        else:
+            p.write_text('const xss = \'<div onclick="alert(1)"><img src="x"></div>\'; const c = "#ff0000";\n', encoding="utf-8")
+
+    web_receipt = run_unified_audit(target_path=tmp_path, platform="web", static=True)
+    assert web_receipt["summary"]["filesScanned"] == 1
+    assert all(f["path"] == "web/src/Banner.tsx" for f in web_receipt["findings"])
+
+    mac_receipt = run_unified_audit(target_path=tmp_path, platform="macos", static=True)
+    assert mac_receipt["summary"]["filesScanned"] == 1
+    assert all(f["path"] == "apple/Sources/Kit/Latest.swift" for f in mac_receipt["findings"])
+
+    gate_receipt = run_gate(tmp_path, strict=True)
+    assert gate_receipt["files_scanned"] == 2
+
+
+def test_web_focus_outline_none_box_shadow_and_pointer_not_focus_visible():
+    good_css = """
+    .btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 var(--focus-w) var(--focus-ring);
+    }
+    .link:focus-visible {
+      outline: 0;
+      box-shadow: inset 0 0 0 var(--border-w) var(--fg), 0 0 0 var(--focus-w) var(--accent);
+    }
+    .field:focus:not(:focus-visible) {
+      outline: none;
+    }
+    """
+    good_findings = analyze_css(Path("components.css"), good_css)
+    assert not any(f.rule_id == "web.focus.outline-none" for f in good_findings), good_findings
+
+    # Missing box-shadow or box-shadow: none inside :focus-visible MUST still fail
+    bad_css = """
+    .btn:focus-visible {
+      outline: none;
+      box-shadow: none;
+    }
+    .bare:focus-visible {
+      outline: 0;
+    }
+    """
+    bad_findings = [f for f in analyze_css(Path("bad.css"), bad_css) if f.rule_id == "web.focus.outline-none"]
+    assert len(bad_findings) == 2
+
+    # Pointer-only :focus:not(:focus-visible) with box-shadow must NOT fool stylesheet fallback for bare :focus
+    sneaky_css = """
+    .btn:focus:not(:focus-visible) {
+      box-shadow: var(--shadow-sm);
+    }
+    .btn:focus {
+      outline: none;
+    }
+    """
+    sneaky_findings = [f for f in analyze_css(Path("sneaky.css"), sneaky_css) if f.rule_id == "web.focus.outline-none"]
+    assert len(sneaky_findings) == 1
+
+
+def test_web_color_semantic_allows_border_field_aliases_and_invalid_error_tokens():
+    good_css = """
+    .input:focus-visible {
+      border-color: var(--gv-border-field);
+      box-shadow: var(--gv-shadow-focus);
+    }
+    .input:focus {
+      border-color: var(--ds-border-field);
+    }
+    .input[aria-invalid="true"]:focus-visible {
+      border-color: var(--gv-danger);
+      box-shadow: var(--gv-shadow-danger);
+    }
+    """
+    good_findings = [f for f in analyze_css(Path("fields.css"), good_css) if f.rule_id == "TOK-002"]
+    assert good_findings == []
+
+    # Mutating normal :focus border-color to an accent/primary token or raw hex MUST still fail
+    bad_css = """
+    input:focus {
+      border-color: var(--accent-primary);
+    }
+    textarea:focus {
+      border-color: #007aff;
+    }
+    """
+    bad_findings = [f for f in analyze_css(Path("bad-fields.css"), bad_css) if f.rule_id == "TOK-002"]
+    assert len(bad_findings) >= 2
+
+
+def test_html_meta_theme_color_exempt_from_raw_color():
+    html = """<!doctype html>
+    <html>
+      <head>
+        <meta name="theme-color" content="#f7f5f0" media="(prefers-color-scheme: light)" />
+        <meta content="#141413" name="theme-color" media="(prefers-color-scheme: dark)" />
+      </head>
+      <body><div id="root"></div></body>
+    </html>
+    """
+    findings = [f for f in analyze_ts_html(Path("index.html"), html) if f.rule_id == "TOK-002"]
+    assert findings == []
+
+    # Raw hex outside <meta name="theme-color"> MUST still fail
+    bad_html = """<!doctype html>
+    <html>
+      <head>
+        <meta name="theme-color" content="#f7f5f0" />
+      </head>
+      <body><svg fill="#112233"></svg></body>
+    </html>
+    """
+    bad_findings = [f for f in analyze_ts_html(Path("bad.html"), bad_html) if f.rule_id == "TOK-002"]
+    assert len(bad_findings) == 1
+    assert "#112233" in bad_findings[0].snippet
+
+
+def test_apple_platform_scoping_excludes_opposite_os_files(tmp_path: Path):
+    # macOS-only by directory/filename
+    mac_app = tmp_path / "Apps" / "SampleMac" / "SampleMacApp.swift"
+    mac_app.parent.mkdir(parents=True)
+    mac_app.write_text("import SwiftUI\nstruct AppView: View { var body: some View { VStack(spacing: 8) { Divider() } } }\n", encoding="utf-8")
+
+    # macOS-only by #if os(macOS) guard
+    mac_guard = tmp_path / "Sources" / "SharedKit" / "OverlayHost.swift"
+    mac_guard.parent.mkdir(parents=True)
+    mac_guard.write_text("import SwiftUI\n#if os(macOS)\nstruct OverlayHost: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+
+    # iOS-only by filename
+    ios_view = tmp_path / "Sources" / "SharedKit" / "SampleIOSDeckView.swift"
+    ios_view.write_text("import SwiftUI\nstruct SampleIOSDeckView: View { var body: some View { VStack(spacing: 8) { Divider() } } }\n", encoding="utf-8")
+
+    # iOS-only by #if os(iOS) guard
+    ios_guard = tmp_path / "Sources" / "SharedKit" / "SheetHost.swift"
+    ios_guard.write_text("import SwiftUI\n#if os(iOS)\nstruct SheetHost: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+
+    # Shared file (including StateMachine.swift to verify 'Mac' inside 'Machine' is NOT treated as macOS-only)
+    shared = tmp_path / "Sources" / "SharedKit" / "StateMachine.swift"
+    shared.write_text("import SwiftUI\nstruct StateMachineView: View { var body: some View { Divider() } }\n", encoding="utf-8")
+
+    mac_receipt = run_unified_audit(target_path=tmp_path, platform="macos", static=True)
+    mac_paths = {f["path"] for f in mac_receipt["findings"]}
+    assert "Apps/SampleMac/SampleMacApp.swift" in mac_paths
+    assert "Sources/SharedKit/OverlayHost.swift" in mac_paths
+    assert "Sources/SharedKit/StateMachine.swift" in mac_paths
+    assert "Sources/SharedKit/SampleIOSDeckView.swift" not in mac_paths
+    assert "Sources/SharedKit/SheetHost.swift" not in mac_paths
+
+    ios_receipt = run_unified_audit(target_path=tmp_path, platform="ios", static=True)
+    ios_paths = {f["path"] for f in ios_receipt["findings"]}
+    assert "Sources/SharedKit/SampleIOSDeckView.swift" in ios_paths
+    assert "Sources/SharedKit/SheetHost.swift" in ios_paths
+    assert "Sources/SharedKit/StateMachine.swift" in ios_paths
+    assert "Apps/SampleMac/SampleMacApp.swift" not in ios_paths
+    assert "Sources/SharedKit/OverlayHost.swift" not in ios_paths
+
+
+def test_status_placeholder_allows_hotkey_unassigned_label():
+    hotkey_swift = """
+    import SwiftUI
+    struct HotkeyRow: View {
+        let currentShortcut: String?
+        var body: some View {
+            let label = currentShortcut ?? "Unassigned"
+            Text(label)
+        }
+    }
+    """
+    assert not any(f.rule_id == "OPT-003" for f in analyze_swift(Path("HotkeyRow.swift"), hotkey_swift))
+
+    key_equiv_ts = """
+    export function ShortcutBadge({ keyCombo }: { keyCombo?: string }) {
+      return <span>{keyCombo || "Unassigned"}</span>;
+    }
+    """
+    assert not any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("ShortcutBadge.tsx"), key_equiv_ts))
+
+    # Non-hotkey "Unassigned" placeholder MUST still fail
+    card_swift = """
+    import SwiftUI
+    struct OwnerCard: View {
+        var body: some View {
+            Text("Unassigned")
+        }
+    }
+    """
+    assert any(f.rule_id == "OPT-003" for f in analyze_swift(Path("OwnerCard.swift"), card_swift))
+
 

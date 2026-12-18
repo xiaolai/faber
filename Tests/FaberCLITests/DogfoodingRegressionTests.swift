@@ -95,5 +95,65 @@ struct DogfoodingRegressionTests {
             #expect((findings[0]["snippet"] as? String)?.isEmpty == false)
         }
     }
+
+    @Test("Repo-wide static audit deduplicates shared Apple findings across macOS and iOS (#2159)")
+    func repoWideMultiPlatformDeduplicatesSharedAppleFindings() throws {
+        let prevMode = getenv("FABER_CONTROL_MODE").map { String(cString: $0) }
+        setenv("FABER_CONTROL_MODE", "local", 1)
+        defer {
+            if let prevMode { setenv("FABER_CONTROL_MODE", prevMode, 1) }
+            else { unsetenv("FABER_CONTROL_MODE") }
+        }
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("faber-apple-dedup-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let sharedDir = root.appendingPathComponent("apple/Sources/SharedKit", isDirectory: true)
+        let macDir = root.appendingPathComponent("apple/Apps/SampleMac", isDirectory: true)
+        try fm.createDirectory(at: sharedDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: macDir, withIntermediateDirectories: true)
+
+        // Shared file with 1 Divider() finding (would otherwise be double-counted under macos + ios)
+        try "import SwiftUI\nstruct SharedCard: View { var body: some View { Divider() } }\n"
+            .write(to: sharedDir.appendingPathComponent("SharedCard.swift"), atomically: true, encoding: .utf8)
+        // macOS-only file with 1 Divider() finding
+        try "import SwiftUI\nstruct SampleMacApp: View { var body: some View { Divider() } }\n"
+            .write(to: macDir.appendingPathComponent("SampleMacApp.swift"), atomically: true, encoding: .utf8)
+        // iOS-only file with 1 Divider() finding
+        try "import SwiftUI\nstruct SampleIOSDeckView: View { var body: some View { Divider() } }\n"
+            .write(to: sharedDir.appendingPathComponent("SampleIOSDeckView.swift"), atomically: true, encoding: .utf8)
+        // Auto-detect both macOS and iOS targets via Package.swift platforms declaration
+        try """
+        // swift-tools-version: 6.0
+        import PackageDescription
+        let package = Package(
+            name: "SampleApple",
+            platforms: [.macOS(.v15), .iOS(.v18)],
+            targets: [.target(name: "SharedKit")]
+        )
+        """.write(to: root.appendingPathComponent("apple/Package.swift"), atomically: true, encoding: .utf8)
+
+        let output = CLIRunner.run(arguments: ["audit", root.path, "--static", "--json"])
+        #expect(output.exitCode == 1)
+        let obj = try #require(JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any])
+        #expect(obj["mode"] as? String == "multi-platform")
+        // 3 unique findings total: SharedCard (in macos) + SampleMacApp (in macos) + SampleIOSDeckView (in ios)
+        #expect(obj["totalFindings"] as? Int == 3)
+        #expect(obj["deduplicatedSharedFindings"] as? Int == 1)
+
+        let results = try #require(obj["results"] as? [[String: Any]])
+        let byPlat = Dictionary(uniqueKeysWithValues: results.compactMap { res -> (String, [String: Any])? in
+            guard let p = res["platform"] as? String else { return nil }
+            return (p, res)
+        })
+        let macFindings = try #require(byPlat["macos"]?["findings"] as? [[String: Any]])
+        let iosFindings = try #require(byPlat["ios"]?["findings"] as? [[String: Any]])
+        #expect(macFindings.count == 2)
+        #expect(iosFindings.count == 1)
+        #expect(byPlat["ios"]?["deduplicatedSharedCount"] as? Int == 1)
+        let firstIOS = try #require(iosFindings.first)
+        #expect((firstIOS["path"] as? String)?.hasSuffix("SampleIOSDeckView.swift") == true)
+    }
     #endif
 }
