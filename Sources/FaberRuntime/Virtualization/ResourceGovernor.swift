@@ -165,10 +165,9 @@ public final class ResourceGovernor: Sendable {
                 ramBytes = (guestRAMBytes ?? 2 * gib).addingSaturated(gib / 2)
                 growthBytes = 4 * gib
             case .web:
-                // Legacy single-layer compatibility: shared Playwright preview process.
-                // Formal browser workloads use WorkloadBudget with non-zero conservative guest ceilings.
-                ramBytes = 0
-                growthBytes = 0
+                // Conservative non-zero reservation ceiling for browser workloads; never zero-cost.
+                ramBytes = guestRAMBytes ?? WorkloadBudget.defaultInternalRAM(for: .browserPreview)
+                growthBytes = WorkloadBudget.defaultInternalDisk(for: .browserPreview)
             }
         }
     }
@@ -208,6 +207,21 @@ public final class ResourceGovernor: Sendable {
         public let usage: Usage
         public let requestedBytes, requiredDiskBytes: UInt64
         public let availableDiskBytes: UInt64?
+
+        public init(
+            reason: String,
+            usage: Usage,
+            requestedBytes: UInt64,
+            requiredDiskBytes: UInt64,
+            availableDiskBytes: UInt64?
+        ) {
+            self.reason = reason
+            self.usage = usage
+            self.requestedBytes = requestedBytes
+            self.requiredDiskBytes = requiredDiskBytes
+            self.availableDiskBytes = availableDiskBytes
+        }
+
         public var errorDescription: String? {
             "\(reason). RAM \(usage.reservedBytes) + \(requestedBytes) / \(usage.memoryCeilingBytes) bytes, " +
             "heavy VMs \(usage.activeHeavyVMs)/\(usage.maxActiveHeavyVMs), disk required \(requiredDiskBytes) bytes. " +
@@ -656,11 +670,22 @@ public final class ResourceGovernor: Sendable {
         inventory.withLock { state in
             state.clock &+= 1
             if let existing = state.entries[workload.guestId] {
-                // Keep the more resource-conservative host state (running/paused over suspended).
+                // Keep the more resource-conservative host state (running/paused over suspended)
+                // and preserve the higher configured RAM/disk reservation so warm reuse never
+                // downgrades a custom-memory guest (e.g. 16 GiB) back to default (8 GiB).
                 let mergedState: State = (existing.state == .running || status == .running) ? .running
                     : (existing.state == .paused || status == .paused) ? .paused : .suspended
-                state.entries[workload.guestId]?.state = mergedState
-                state.entries[workload.guestId]?.lastUse = state.clock
+                let keepIncoming = workload.hostGuestReservation.ramBytes > existing.reservation.ramBytes
+                    || workload.hostGuestReservation.growthBytes > existing.reservation.growthBytes
+                var updated = Entry(
+                    reservation: keepIncoming ? workload.hostGuestReservation : existing.reservation,
+                    state: mergedState,
+                    background: existing.background,
+                    priority: existing.priority,
+                    lastUse: state.clock
+                )
+                updated.state = mergedState
+                state.entries[workload.guestId] = updated
             } else {
                 state.entries[workload.guestId] = Entry(
                     reservation: workload.hostGuestReservation,
@@ -671,6 +696,66 @@ public final class ResourceGovernor: Sendable {
             var guestMap = state.guestWorkloads[workload.guestId] ?? [:]
             guestMap[workload.workloadId] = WorkloadEntry(workload: workload, state: status)
             state.guestWorkloads[workload.guestId] = guestMap
+        }
+    }
+
+    /// Idempotently recover an active physical host guest (even if currently idle with 0 active workloads)
+    /// so custom-RAM warm VMs retain their configured host reservation across restarts.
+    public func recoverHostGuest(_ guestId: String, reservation: Reservation, state status: State) {
+        inventory.withLock { state in
+            state.clock &+= 1
+            if let existing = state.entries[guestId] {
+                let mergedState: State = (existing.state == .running || status == .running) ? .running
+                    : (existing.state == .paused || status == .paused) ? .paused : .suspended
+                let keepIncoming = reservation.ramBytes > existing.reservation.ramBytes
+                    || reservation.growthBytes > existing.reservation.growthBytes
+                state.entries[guestId] = Entry(
+                    reservation: keepIncoming ? reservation : existing.reservation,
+                    state: mergedState,
+                    background: existing.background,
+                    priority: existing.priority,
+                    lastUse: state.clock
+                )
+            } else {
+                state.entries[guestId] = Entry(
+                    reservation: reservation,
+                    state: status,
+                    lastUse: state.clock
+                )
+            }
+        }
+    }
+
+    /// Rebind a reserved workload and its host guest entry to an authoritative runtime session ID.
+    package func rebindGuestKey(_ oldGuestId: String, to newGuestId: String, workloadId: String) throws {
+        guard oldGuestId != newGuestId else { return }
+        try inventory.withLock { state in
+            guard state.entries[newGuestId] == nil else {
+                throw LiveRuntimeError.invalidInput("Invalid admission identity")
+            }
+            if let entry = state.entries.removeValue(forKey: oldGuestId) {
+                state.entries[newGuestId] = entry
+            }
+            if var oldMap = state.guestWorkloads.removeValue(forKey: oldGuestId) {
+                if let existingWorkload = oldMap.removeValue(forKey: workloadId) {
+                    let rebound = WorkloadBudget(
+                        workloadId: existingWorkload.workload.workloadId,
+                        guestId: newGuestId,
+                        kind: existingWorkload.workload.kind,
+                        hostGuestReservation: existingWorkload.workload.hostGuestReservation,
+                        guestInternalRAMBytes: existingWorkload.workload.guestInternalRAMBytes,
+                        guestInternalDiskBytes: existingWorkload.workload.guestInternalDiskBytes,
+                        requiresExclusiveForeground: existingWorkload.workload.requiresExclusiveForeground,
+                        measured: existingWorkload.workload.measured
+                    )
+                    var newMap = state.guestWorkloads[newGuestId] ?? [:]
+                    newMap[workloadId] = WorkloadEntry(workload: rebound, state: existingWorkload.state)
+                    state.guestWorkloads[newGuestId] = newMap
+                }
+                if !oldMap.isEmpty {
+                    state.guestWorkloads[oldGuestId] = oldMap
+                }
+            }
         }
     }
 
@@ -748,7 +833,7 @@ public final class ResourceGovernor: Sendable {
         try inventory.withLock { state in
             guard !id.isEmpty, state.entries[id] == nil else { throw LiveRuntimeError.invalidInput("Duplicate admission") }
             try check(state, adding: reservation.ramBytes, heavy: reservation.heavy,
-                      growth: reservation.growthBytes, at: url, checkDisk: reservation.platform != .web)
+                      growth: reservation.growthBytes, at: url, checkDisk: true)
             state.clock &+= 1
             state.entries[id] = Entry(reservation: reservation, lastUse: state.clock)
         }
@@ -847,6 +932,26 @@ public final class ResourceGovernor: Sendable {
                 && entry.background && entry.state != .suspended
         }
     }
+}
+
+/// Persistent reservation coordinator hook allowing `LocalVMManager` (in `FaberRuntime`)
+/// to commit durable pre-launch leases through `GuestScheduler` (in `FaberDaemonCore`).
+public protocol VMReservationCoordinator: Sendable {
+    func reserveVMStart(
+        platform: FaberPlatform,
+        guestId: String,
+        hostGuestRAMBytes: UInt64?,
+        at volumeURL: URL
+    ) throws -> String
+    func confirmVMStarted(
+        leaseId: String,
+        guestId: String,
+        configuredRAMBytes: UInt64,
+        processId: Int32?,
+        processIdentity: String?
+    ) throws
+    func failVMStart(leaseId: String, confirmedNotRunning: Bool) throws
+    func confirmVMStopped(platform: FaberPlatform, guestId: String, verified: Bool) throws
 }
 
 private extension UInt64 {

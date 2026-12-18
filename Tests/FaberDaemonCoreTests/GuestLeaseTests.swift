@@ -290,5 +290,195 @@ struct GuestLeaseTests {
         #expect(promotedOnVerified.map(\.leaseId) == [waitingId])
         #expect(try scheduler.store.record(leaseId: first.leaseId)?.state == .released)
     }
+
+    @Test func dualInstanceSharedDBContentionAdmitsOnlyOneForeground() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "faber-dual-db-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dbURL = dir.appendingPathComponent("guest-reservations.sqlite")
+
+        // Two completely separate daemon instances (separate SQLite connections & governors) sharing ONE DB.
+        let storeA = try GuestReservationStore(url: dbURL)
+        let storeB = try GuestReservationStore(url: dbURL)
+        let schedA = GuestScheduler(
+            governor: ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib }),
+            store: storeA
+        )
+        let schedB = GuestScheduler(
+            governor: ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib }),
+            store: storeB
+        )
+
+        let admitted = Mutex<[GuestLease]>([])
+        let queued = Mutex<[String]>([])
+
+        await withTaskGroup(of: Void.self) { group in
+            for idx in 0..<10 {
+                let scheduler = idx % 2 == 0 ? schedA : schedB
+                group.addTask {
+                    let req = GuestJobRequest(
+                        host: "local",
+                        guest: "faber-macos",
+                        platform: .macos,
+                        workloadKind: .native,
+                        jobId: "dual-job-\(idx)"
+                    )
+                    if let decision = try? scheduler.submit(req) {
+                        switch decision {
+                        case .admitted(let lease):
+                            admitted.withLock { $0.append(lease) }
+                        case .queued(let leaseId, _, _):
+                            queued.withLock { $0.append(leaseId) }
+                        case .unavailable, .rejected:
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        // DB-enforced unique active foreground lease guarantees AT MOST ONE admitted across both instances!
+        #expect(admitted.withLock { $0.count } == 1)
+        #expect(queued.withLock { $0.count } == 9)
+
+        // Direct store-level insert of a second foreground lease on the same (host, guest, boot_generation) MUST fail.
+        let bootGen = try storeA.currentBootGeneration()
+        let duplicate = GuestReservationStore.Record(
+            host: "local",
+            guest: "faber-macos",
+            platform: .macos,
+            workloadKind: .native,
+            bootGeneration: bootGen,
+            jobId: "illegal-second-fg",
+            leaseId: "illegal-lease-\(UUID().uuidString)",
+            ramReservedBytes: 9 * gib,
+            diskReservedBytes: 10 * gib,
+            guestInternalRAMBytes: 512 * mib,
+            guestInternalDiskBytes: 256 * mib,
+            requiresForeground: true,
+            measured: false,
+            state: .reserving
+        )
+        do {
+            _ = try storeB.insert(duplicate)
+            Issue.record("Expected SQLite unique foreground constraint to reject second active foreground lease")
+        } catch GuestReservationStore.Failure.foregroundContended(let host, let guest, _) {
+            #expect(host == "local")
+            #expect(guest == "faber-macos")
+        }
+    }
+
+    @Test func sameNameGuestOnDifferentHostsDoNotContend() throws {
+        let (scheduler, dir) = try makeScheduler(physicalRAMGiB: 48, diskBytes: 200 * gib)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let reqHostA = GuestJobRequest(
+            host: "mini-a",
+            guest: "faber-macos",
+            platform: .macos,
+            workloadKind: .native,
+            jobId: "job-mini-a"
+        )
+        let reqHostB = GuestJobRequest(
+            host: "mini-b",
+            guest: "faber-macos",
+            platform: .macos,
+            workloadKind: .native,
+            jobId: "job-mini-b"
+        )
+
+        guard case .admitted(let leaseA) = try scheduler.submit(reqHostA),
+              case .admitted(let leaseB) = try scheduler.submit(reqHostB) else {
+            Issue.record("Expected same-name guests on different hosts to admit concurrently without foreground contention")
+            return
+        }
+        #expect(leaseA.host == "mini-a" && leaseA.guest == "faber-macos")
+        #expect(leaseB.host == "mini-b" && leaseB.guest == "faber-macos")
+        #expect(scheduler.activeForegroundLeaseId(on: "faber-macos", host: "mini-a") == leaseA.leaseId)
+        #expect(scheduler.activeForegroundLeaseId(on: "faber-macos", host: "mini-b") == leaseB.leaseId)
+        #expect(scheduler.governor.usage.activeHeavyVMs == 2)
+        #expect(try scheduler.store.guestInstance(host: "mini-a", guest: "faber-macos") != nil)
+        #expect(try scheduler.store.guestInstance(host: "mini-b", guest: "faber-macos") != nil)
+    }
+
+    @Test func crossGuestCapacityWakeOnRelease() throws {
+        // 32 GiB host allows only 1 heavy desktop VM at a time.
+        let (scheduler, dir) = try makeScheduler(physicalRAMGiB: 32, diskBytes: 200 * gib)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        guard case .admitted(let leaseA) = try scheduler.submit(
+            GuestJobRequest(guest: "guest-alpha", platform: .macos, workloadKind: .native, jobId: "job-alpha")
+        ) else {
+            Issue.record("Expected guest-alpha admitted")
+            return
+        }
+        _ = try scheduler.confirmLaunched(leaseId: leaseA.leaseId)
+
+        // Different guest queues because host RAM / heavy VM slot is temporarily full.
+        guard case .queued(let leaseBId, _, _) = try scheduler.submit(
+            GuestJobRequest(guest: "guest-beta", platform: .linux, workloadKind: .native, jobId: "job-beta")
+        ) else {
+            Issue.record("Expected guest-beta to queue waiting on host capacity")
+            return
+        }
+
+        // Releasing guest-alpha with releaseHostIfIdle: true MUST wake guest-beta across guest queues!
+        let promoted = try scheduler.confirmExit(leaseId: leaseA.leaseId, verified: true, releaseHostIfIdle: true)
+        #expect(promoted.map(\.leaseId) == [leaseBId])
+        #expect(promoted.first?.guest == "guest-beta")
+        #expect(scheduler.activeForegroundLeaseId(on: "guest-beta") == leaseBId)
+        #expect(scheduler.governor.usage.activeHeavyVMs == 1)
+    }
+
+    @Test func daemonRouterStartSessionPersistsReservationBeforeRuntimeStart() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "faber-router-pre-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let dbURL = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("guest-reservations.sqlite")
+
+        final class ProbingRuntime: SessionRuntime {
+            let dbURL: URL
+            let sawReserving = Mutex<Bool>(false)
+            init(dbURL: URL) {
+                self.dbURL = dbURL
+            }
+            func start(_ request: SessionStart) throws -> LiveSession {
+                let store = try GuestReservationStore(url: dbURL)
+                let active = try store.activeRecords()
+                if active.contains(where: { $0.jobId == request.targetId && $0.state == .reserving }) {
+                    sawReserving.withLock { $0 = true }
+                }
+                return LiveSession(
+                    sessionId: request.targetId,
+                    platform: .linux,
+                    device: "vm",
+                    posture: .desktop,
+                    host: "local",
+                    status: "running",
+                    startedAt: ""
+                )
+            }
+            func stop(_ session: Session) throws -> StopOutcome { .stopped }
+            func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate { throw CancellationError() }
+            func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation { throw CancellationError() }
+            func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt { throw CancellationError() }
+        }
+
+        let runtime = ProbingRuntime(dbURL: dbURL)
+        let router = try DaemonRouter(
+            paths: paths,
+            runtime: runtime,
+            governor: ResourceGovernor(physicalRAM: 32 * gib, capacity: { _ in 200 * gib })
+        )
+        _ = try router.handle("session.start", JSONValue.object(["platform": .string("linux"), "targetId": .string("pre-check-vm")]))
+        #expect(runtime.sawReserving.withLock { $0 } == true)
+
+        let store = try GuestReservationStore(url: dbURL)
+        let running = try store.records(forJobId: "pre-check-vm")
+        #expect(running.first?.state == .running)
+
+        _ = try router.handle("session.stop", JSONValue.object(["session": .string("pre-check-vm")]))
+        let stopped = try store.records(forJobId: "pre-check-vm")
+        #expect(stopped.first?.state == .released)
+    }
 }
 #endif

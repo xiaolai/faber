@@ -17,6 +17,7 @@ public struct LocalVMManager: Sendable {
     public let windowsISOResolver: WindowsISOResolver
     var qemu: any QEMUProcessControl
     private let governor: ResourceGovernor
+    private let reservationCoordinator: (any VMReservationCoordinator)?
 
     public static var defaultVMRootDirectory: URL {
         FaberPaths.vmRootDirectory
@@ -26,9 +27,11 @@ public struct LocalVMManager: Sendable {
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
         vmRootDirectory: URL? = nil,
         windowsISOResolver: WindowsISOResolver = WindowsISOResolver(),
-        governor: ResourceGovernor? = nil
+        governor: ResourceGovernor? = nil,
+        reservationCoordinator: (any VMReservationCoordinator)? = nil
     ) {
         self.governor = governor ?? vmRootDirectory.map { ResourceGovernor(volume: $0) } ?? .shared
+        self.reservationCoordinator = reservationCoordinator
         self.executor = executor
         self.vmRootDirectory = (vmRootDirectory ?? Self.defaultVMRootDirectory).standardizedFileURL
         self.windowsISOResolver = windowsISOResolver
@@ -182,15 +185,17 @@ public struct LocalVMManager: Sendable {
             }
         }
         if existing?.state == "running" {
-            governor.recover(.init(platform: target, guestRAMBytes: memory),
-                             id: reservationID(platform.rawValue, vmName), state: .running)
+            governor.recoverHostGuest(
+                reservationID(platform.rawValue, vmName),
+                reservation: .init(platform: target, guestRAMBytes: memory),
+                state: .running
+            )
             return try provision()
         }
         if meta.vmBackend == .lima {
             return try admittingVM(target, name: vmName, ram: memory, provision)
         }
-        return try governor.withTemporaryReservation(platform: target, guestRAMBytes: memory,
-                                                      at: vmRootDirectory, provision)
+        return try admittingVM(target, name: vmName, ram: memory, temporary: true, provision)
     }
 
     public func start(platform rawPlatform: LivePlatform, name: String? = nil) throws -> LocalVMActionReceipt {
@@ -224,7 +229,12 @@ public struct LocalVMManager: Sendable {
         case .qemuHVF: result = try qemuBackend.stop(vmName: vmName)
         case nil: throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
         }
-        if result.ok, result.state == "stopped" { governor.release(reservationID(platform.rawValue, vmName)) }
+        if result.ok, result.state == "stopped" {
+            let id = reservationID(platform.rawValue, vmName)
+            try? reservationCoordinator?.confirmVMStopped(platform: meta.faberPlatform, guestId: id, verified: true)
+            governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
+            governor.release(id)
+        }
         return result
     }
 
@@ -271,7 +281,12 @@ public struct LocalVMManager: Sendable {
             vmName: RuntimeInputSanitizer.validateDeviceIdentifier(vmName),
             expectedPID: expectedPID
         )
-        if result.ok, result.state == "stopped" { governor.release(reservationID("windows", vmName)) }
+        if result.ok, result.state == "stopped" {
+            let id = reservationID("windows", vmName)
+            try? reservationCoordinator?.confirmVMStopped(platform: .windows, guestId: id, verified: true)
+            governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
+            governor.release(id)
+        }
         return result
     }
 
@@ -298,11 +313,52 @@ public struct LocalVMManager: Sendable {
     }
 
     private func admittingVM<T>(_ platform: FaberPlatform, name: String, ram: UInt64?,
+                                temporary: Bool = false,
                                 _ operation: () throws -> T) throws -> T {
         let id = reservationID(platform.rawValue, name)
-        try governor.admit(.init(platform: platform, guestRAMBytes: ram), id: id, at: vmRootDirectory)
-        do { return try operation() }
-        catch {
+        let configuredRAM = ram ?? (8 * ResourceGovernor.gib)
+        if let coordinator = reservationCoordinator {
+            let leaseId = try coordinator.reserveVMStart(
+                platform: platform,
+                guestId: id,
+                hostGuestRAMBytes: ram,
+                at: vmRootDirectory
+            )
+            do {
+                let result = try operation()
+                if temporary {
+                    try coordinator.failVMStart(leaseId: leaseId, confirmedNotRunning: true)
+                } else {
+                    try coordinator.confirmVMStarted(
+                        leaseId: leaseId,
+                        guestId: id,
+                        configuredRAMBytes: configuredRAM,
+                        processId: nil,
+                        processIdentity: id
+                    )
+                }
+                return result
+            } catch {
+                try? coordinator.failVMStart(leaseId: leaseId, confirmedNotRunning: true)
+                throw error
+            }
+        }
+        let budget = ResourceGovernor.WorkloadBudget(
+            workloadId: id,
+            guestId: id,
+            kind: .vmGuest,
+            hostGuestReservation: .init(platform: platform, guestRAMBytes: ram)
+        )
+        _ = try governor.admitWorkload(budget, at: vmRootDirectory)
+        do {
+            let result = try operation()
+            if temporary {
+                governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
+                governor.release(id)
+            }
+            return result
+        } catch {
+            governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
             governor.release(id)
             throw error
         }
