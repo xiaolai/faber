@@ -119,7 +119,9 @@ final class FaberSidebarWindowCoordinator {
     @ObservationIgnored nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var toolbarDisplayModeObservation: NSKeyValueObservation?
     @ObservationIgnored private var isApplyingToolbarMode = false
+    @ObservationIgnored private var hasAppliedInitialDefaultGeometry = false
     @ObservationIgnored private var onToolbarDisplayModeChanged: ((FaberToolbarDisplayMode) -> Void)?
+    @ObservationIgnored private var onUserDidResizeWindow: (() -> Void)?
 
     init() {}
 
@@ -134,10 +136,16 @@ final class FaberSidebarWindowCoordinator {
         window newWindow: NSWindow?,
         leadingVisible: Bool,
         trailingVisible: Bool,
+        leadingSlotWidth: Double = 0,
+        trailingSlotWidth: Double = 0,
+        minWindowHeight: Double = Double(WorkbenchMetrics.windowMinHeight),
+        userCustomizedWindowFrame: Bool = false,
         toolbarDisplayMode: FaberToolbarDisplayMode,
-        onToolbarDisplayModeChanged: @escaping (FaberToolbarDisplayMode) -> Void
+        onToolbarDisplayModeChanged: @escaping (FaberToolbarDisplayMode) -> Void,
+        onUserDidResizeWindow: @escaping () -> Void = {}
     ) {
         self.onToolbarDisplayModeChanged = onToolbarDisplayModeChanged
+        self.onUserDidResizeWindow = onUserDidResizeWindow
 
         if lastObservedLeadingVisible == nil {
             lastObservedLeadingVisible = leadingVisible
@@ -169,6 +177,33 @@ final class FaberSidebarWindowCoordinator {
 
         configureToolbar(on: newWindow, displayMode: toolbarDisplayMode)
 
+        if !hasAppliedInitialDefaultGeometry {
+            hasAppliedInitialDefaultGeometry = true
+            if !userCustomizedWindowFrame {
+                let initialLeadingSlot = leadingVisible ? leadingSlotWidth : 0
+                let initialTrailingSlot = trailingVisible ? trailingSlotWidth : 0
+                DispatchQueue.main.async { [weak self, weak newWindow] in
+                    guard let self,
+                          let targetWindow = newWindow,
+                          self.window === targetWindow,
+                          !targetWindow.styleMask.contains(.fullScreen),
+                          !targetWindow.isZoomed,
+                          !targetWindow.inLiveResize else {
+                        return
+                    }
+                    self.applyDefaultStageGeometry(
+                        to: targetWindow,
+                        leadingSlotWidth: initialLeadingSlot,
+                        trailingSlotWidth: initialTrailingSlot,
+                        includeFilmstrip: false,
+                        minWindowWidth: Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+                        minWindowHeight: minWindowHeight,
+                        animate: false
+                    )
+                }
+            }
+        }
+
         let willResizeToken = NotificationCenter.default.addObserver(
             forName: NSWindow.willStartLiveResizeNotification,
             object: newWindow,
@@ -176,6 +211,15 @@ final class FaberSidebarWindowCoordinator {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.stopAnimation()
+            }
+        }
+        let didEndResizeToken = NotificationCenter.default.addObserver(
+            forName: NSWindow.didEndLiveResizeNotification,
+            object: newWindow,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.onUserDidResizeWindow?()
             }
         }
         let closeToken = NotificationCenter.default.addObserver(
@@ -187,7 +231,74 @@ final class FaberSidebarWindowCoordinator {
                 self?.stopAnimation()
             }
         }
-        windowObservers = [willResizeToken, closeToken]
+        windowObservers = [willResizeToken, didEndResizeToken, closeToken]
+    }
+
+    /// Resets the window frame so the live Focus center canvas returns to exact 16:9
+    /// for the current screen and visible leading/trailing sidebar slots.
+    func resetStageToDefaultAspect(
+        leadingSlotWidth: Double,
+        trailingSlotWidth: Double,
+        includeFilmstrip: Bool = false,
+        minWindowWidth: Double = Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+        minWindowHeight: Double = Double(WorkbenchMetrics.windowMinHeight),
+        animate: Bool = true
+    ) {
+        stopAnimation()
+        committedDeltaByEdge = [.leading: .zero, .trailing: .zero]
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        applyDefaultStageGeometry(
+            to: window,
+            leadingSlotWidth: leadingSlotWidth,
+            trailingSlotWidth: trailingSlotWidth,
+            includeFilmstrip: includeFilmstrip,
+            minWindowWidth: minWindowWidth,
+            minWindowHeight: minWindowHeight,
+            animate: animate
+        )
+    }
+
+    static func measuredTitlebarHeight(for window: NSWindow) -> Double {
+        guard window.contentLayoutRect.height > 0 else {
+            return FaberStageGeometryCalculator.defaultTitlebarHeight
+        }
+        let raw = Double(window.frame.height - window.contentLayoutRect.height)
+        guard raw.isFinite,
+              raw >= FaberStageGeometryCalculator.minValidTitlebarHeight,
+              raw <= FaberStageGeometryCalculator.maxValidTitlebarHeight else {
+            return FaberStageGeometryCalculator.defaultTitlebarHeight
+        }
+        return raw
+    }
+
+    private func applyDefaultStageGeometry(
+        to targetWindow: NSWindow,
+        leadingSlotWidth: Double,
+        trailingSlotWidth: Double,
+        includeFilmstrip: Bool,
+        minWindowWidth: Double,
+        minWindowHeight: Double,
+        animate: Bool
+    ) {
+        let visibleScreen = (targetWindow.screen ?? NSScreen.main).map {
+            FaberWindowRect(nsRect: $0.visibleFrame)
+        } ?? FaberWindowRect(
+            x: 0,
+            y: 0,
+            width: Double(WorkbenchMetrics.windowDefaultWidth),
+            height: Double(WorkbenchMetrics.windowDefaultHeight)
+        )
+        let titlebarHeight = Self.measuredTitlebarHeight(for: targetWindow)
+        let rect = FaberStageGeometryCalculator.defaultWindowFrame(
+            visibleScreen: visibleScreen,
+            leadingSlotWidth: leadingSlotWidth,
+            trailingSlotWidth: trailingSlotWidth,
+            titlebarHeight: titlebarHeight,
+            includeFilmstrip: includeFilmstrip,
+            minWindowWidth: minWindowWidth,
+            minWindowHeight: minWindowHeight
+        )
+        targetWindow.setFrame(rect.nsRect, display: true, animate: animate)
     }
 
     func applyToolbarDisplayMode(_ mode: FaberToolbarDisplayMode) {
@@ -650,31 +761,68 @@ struct FaberWindowBridge: NSViewRepresentable {
     let coordinator: FaberSidebarWindowCoordinator
     let leadingVisible: Bool
     let trailingVisible: Bool
+    let leadingSlotWidth: Double
+    let trailingSlotWidth: Double
+    let minWindowHeight: Double
+    let userCustomizedWindowFrame: Bool
     let toolbarDisplayMode: FaberToolbarDisplayMode
     let onToolbarDisplayModeChanged: (FaberToolbarDisplayMode) -> Void
+    let onUserDidResizeWindow: () -> Void
 
     func makeNSView(context: Context) -> BridgeView {
         let view = BridgeView(frame: .zero)
-        view.onWindowChange = { [coordinator, leadingVisible, trailingVisible, toolbarDisplayMode, onToolbarDisplayModeChanged] window in
+        view.onWindowChange = { [
+            coordinator,
+            leadingVisible,
+            trailingVisible,
+            leadingSlotWidth,
+            trailingSlotWidth,
+            minWindowHeight,
+            userCustomizedWindowFrame,
+            toolbarDisplayMode,
+            onToolbarDisplayModeChanged,
+            onUserDidResizeWindow
+        ] window in
             coordinator.attach(
                 window: window,
                 leadingVisible: leadingVisible,
                 trailingVisible: trailingVisible,
+                leadingSlotWidth: leadingSlotWidth,
+                trailingSlotWidth: trailingSlotWidth,
+                minWindowHeight: minWindowHeight,
+                userCustomizedWindowFrame: userCustomizedWindowFrame,
                 toolbarDisplayMode: toolbarDisplayMode,
-                onToolbarDisplayModeChanged: onToolbarDisplayModeChanged
+                onToolbarDisplayModeChanged: onToolbarDisplayModeChanged,
+                onUserDidResizeWindow: onUserDidResizeWindow
             )
         }
         return view
     }
 
     func updateNSView(_ nsView: BridgeView, context: Context) {
-        nsView.onWindowChange = { [coordinator, leadingVisible, trailingVisible, toolbarDisplayMode, onToolbarDisplayModeChanged] window in
+        nsView.onWindowChange = { [
+            coordinator,
+            leadingVisible,
+            trailingVisible,
+            leadingSlotWidth,
+            trailingSlotWidth,
+            minWindowHeight,
+            userCustomizedWindowFrame,
+            toolbarDisplayMode,
+            onToolbarDisplayModeChanged,
+            onUserDidResizeWindow
+        ] window in
             coordinator.attach(
                 window: window,
                 leadingVisible: leadingVisible,
                 trailingVisible: trailingVisible,
+                leadingSlotWidth: leadingSlotWidth,
+                trailingSlotWidth: trailingSlotWidth,
+                minWindowHeight: minWindowHeight,
+                userCustomizedWindowFrame: userCustomizedWindowFrame,
                 toolbarDisplayMode: toolbarDisplayMode,
-                onToolbarDisplayModeChanged: onToolbarDisplayModeChanged
+                onToolbarDisplayModeChanged: onToolbarDisplayModeChanged,
+                onUserDidResizeWindow: onUserDidResizeWindow
             )
         }
         if let window = nsView.window {
@@ -682,8 +830,13 @@ struct FaberWindowBridge: NSViewRepresentable {
                 window: window,
                 leadingVisible: leadingVisible,
                 trailingVisible: trailingVisible,
+                leadingSlotWidth: leadingSlotWidth,
+                trailingSlotWidth: trailingSlotWidth,
+                minWindowHeight: minWindowHeight,
+                userCustomizedWindowFrame: userCustomizedWindowFrame,
                 toolbarDisplayMode: toolbarDisplayMode,
-                onToolbarDisplayModeChanged: onToolbarDisplayModeChanged
+                onToolbarDisplayModeChanged: onToolbarDisplayModeChanged,
+                onUserDidResizeWindow: onUserDidResizeWindow
             )
         }
     }

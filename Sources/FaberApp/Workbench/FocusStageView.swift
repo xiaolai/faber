@@ -10,6 +10,7 @@ import SwiftUI
 struct FocusStageView: View {
     @Bindable var viewModel: WorkbenchViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var viewportReadouts: [String: String] = [:]
 
     var body: some View {
         VStack(spacing: WorkbenchMetrics.spaceMD) {
@@ -61,6 +62,12 @@ struct FocusStageView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if let readout = viewportReadouts[target.id] {
+                    Text(readout)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if viewModel.isLiveFrameHeld {
                     Text("Frozen (Space)")
                         .font(.caption2.weight(.medium))
@@ -104,6 +111,15 @@ struct FocusStageView: View {
                             normalizedX: nx,
                             normalizedY: ny
                         )
+                    }
+                },
+                onViewportReadoutChange: { readout in
+                    if let readout {
+                        if viewportReadouts[target.id] != readout {
+                            viewportReadouts[target.id] = readout
+                        }
+                    } else if viewportReadouts[target.id] != nil {
+                        viewportReadouts.removeValue(forKey: target.id)
                     }
                 }
             )

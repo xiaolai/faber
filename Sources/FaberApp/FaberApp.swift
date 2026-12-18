@@ -17,6 +17,8 @@ struct FaberApp: App {
     @AppStorage("faber.ui.leftSidebarVisible") private var leftSidebarVisible: Bool = true
     @AppStorage("faber.ui.inspectorPresented") private var isInspectorPresented: Bool = true
     @AppStorage("faber.ui.toolbarDisplayMode") private var toolbarDisplayModeRaw: String = FaberToolbarDisplayMode.iconOnly.rawValue
+    @AppStorage("faber.ui.userCustomizedWindowFrame") private var userCustomizedWindowFrame: Bool = false
+    @State private var resetStageRequestCount: Int = 0
 
     #if !FABER_APP_STORE
     private var activeWorkspace: WorkbenchMode {
@@ -45,7 +47,9 @@ struct FaberApp: App {
                 viewModel: viewModel,
                 leftSidebarVisible: $leftSidebarVisible,
                 isInspectorPresented: $isInspectorPresented,
-                toolbarDisplayMode: toolbarDisplayModeBinding
+                toolbarDisplayMode: toolbarDisplayModeBinding,
+                userCustomizedWindowFrame: $userCustomizedWindowFrame,
+                resetStageRequestCount: resetStageRequestCount
             )
             .frame(
                 minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
@@ -107,6 +111,14 @@ struct FaberApp: App {
                 Toggle("Show Apple Keyline Grid", isOn: $viewModel.showKeylineGrid)
                     .keyboardShortcut("g", modifiers: .command)
             }
+
+            CommandGroup(after: .windowSize) {
+                Button("Reset Stage to 16:9") {
+                    userCustomizedWindowFrame = false
+                    resetStageRequestCount += 1
+                }
+                .keyboardShortcut("0", modifiers: [.command, .option, .control])
+            }
         }
         #else
         Window(WorkbenchMode.applicationDisplayTitle, id: "workbench") {
@@ -117,7 +129,9 @@ struct FaberApp: App {
                 atlasViewModel: atlasViewModel,
                 leftSidebarVisible: $leftSidebarVisible,
                 isInspectorPresented: $isInspectorPresented,
-                toolbarDisplayMode: toolbarDisplayModeBinding
+                toolbarDisplayMode: toolbarDisplayModeBinding,
+                userCustomizedWindowFrame: $userCustomizedWindowFrame,
+                resetStageRequestCount: resetStageRequestCount
             )
             .frame(
                 minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
@@ -221,6 +235,14 @@ struct FaberApp: App {
                 Toggle("Show Apple Keyline Grid", isOn: $viewModel.showKeylineGrid)
                     .keyboardShortcut("g", modifiers: .command)
             }
+
+            CommandGroup(after: .windowSize) {
+                Button("Reset Stage to 16:9") {
+                    userCustomizedWindowFrame = false
+                    resetStageRequestCount += 1
+                }
+                .keyboardShortcut("0", modifiers: [.command, .option, .control])
+            }
         }
 
         WindowGroup("Compare Window", id: "compare-overflow", for: String.self) { $targetId in
@@ -244,6 +266,9 @@ struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: V
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
     @Binding var toolbarDisplayMode: FaberToolbarDisplayMode
+    @Binding var userCustomizedWindowFrame: Bool
+    var resetStageRequestCount: Int = 0
+    var windowMinHeight: CGFloat = WorkbenchMetrics.windowMinHeight
     var sidebarMinWidth: CGFloat = StudioMetrics.sidebarMinWidth
     var sidebarIdealWidth: CGFloat = StudioMetrics.sidebarWidth
     var sidebarMaxWidth: CGFloat = StudioMetrics.sidebarMaxWidth
@@ -269,6 +294,9 @@ struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: V
         leftSidebarVisible: Binding<Bool>,
         isInspectorPresented: Binding<Bool>,
         toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly),
+        userCustomizedWindowFrame: Binding<Bool> = .constant(false),
+        resetStageRequestCount: Int = 0,
+        windowMinHeight: CGFloat = WorkbenchMetrics.windowMinHeight,
         sidebarMinWidth: CGFloat = StudioMetrics.sidebarMinWidth,
         sidebarIdealWidth: CGFloat = StudioMetrics.sidebarWidth,
         sidebarMaxWidth: CGFloat = StudioMetrics.sidebarMaxWidth,
@@ -282,6 +310,9 @@ struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: V
         self._leftSidebarVisible = leftSidebarVisible
         self._isInspectorPresented = isInspectorPresented
         self._toolbarDisplayMode = toolbarDisplayMode
+        self._userCustomizedWindowFrame = userCustomizedWindowFrame
+        self.resetStageRequestCount = resetStageRequestCount
+        self.windowMinHeight = windowMinHeight
         self.sidebarMinWidth = sidebarMinWidth
         self.sidebarIdealWidth = sidebarIdealWidth
         self.sidebarMaxWidth = sidebarMaxWidth
@@ -460,16 +491,36 @@ struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: V
                 coordinator: coordinator,
                 leadingVisible: leftSidebarVisible,
                 trailingVisible: isInspectorPresented,
+                leadingSlotWidth: Double(leadingWidth + StudioMetrics.sidebarDividerWidth),
+                trailingSlotWidth: Double(trailingWidth + StudioMetrics.sidebarDividerWidth),
+                minWindowHeight: Double(windowMinHeight),
+                userCustomizedWindowFrame: userCustomizedWindowFrame,
                 toolbarDisplayMode: toolbarDisplayMode,
                 onToolbarDisplayModeChanged: { observed in
                     if toolbarDisplayMode != observed {
                         toolbarDisplayMode = observed
+                    }
+                },
+                onUserDidResizeWindow: {
+                    if !userCustomizedWindowFrame {
+                        userCustomizedWindowFrame = true
                     }
                 }
             )
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
         )
+        .onChange(of: resetStageRequestCount) { _, _ in
+            let leadingSlot = leftSidebarVisible ? Double(leadingWidth + StudioMetrics.sidebarDividerWidth) : 0
+            let trailingSlot = isInspectorPresented ? Double(trailingWidth + StudioMetrics.sidebarDividerWidth) : 0
+            coordinator.resetStageToDefaultAspect(
+                leadingSlotWidth: leadingSlot,
+                trailingSlotWidth: trailingSlot,
+                minWindowWidth: Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+                minWindowHeight: Double(windowMinHeight),
+                animate: !reduceMotion
+            )
+        }
         .onChange(of: leftSidebarVisible) { _, newValue in
             let otherSlot = coordinator.presentedTrailingVisible
                 ? Double(trailingWidth + StudioMetrics.sidebarDividerWidth)
@@ -555,6 +606,8 @@ struct FaberMainWindowView: View {
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
     var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly)
+    var userCustomizedWindowFrame: Binding<Bool> = .constant(false)
+    var resetStageRequestCount: Int = 0
 
     @State private var selectedAtlasPlatformFilter: String?
     @State private var pendingEraAdoption: FaberEraTargetEditor.Adoption?
@@ -564,6 +617,9 @@ struct FaberMainWindowView: View {
             leftSidebarVisible: $leftSidebarVisible,
             isInspectorPresented: $isInspectorPresented,
             toolbarDisplayMode: toolbarDisplayMode,
+            userCustomizedWindowFrame: userCustomizedWindowFrame,
+            resetStageRequestCount: resetStageRequestCount,
+            windowMinHeight: WorkbenchMetrics.windowMinHeight,
             sidebarMinWidth: WorkbenchMetrics.sidebarMinWidth,
             sidebarIdealWidth: WorkbenchMetrics.sidebarWidth,
             sidebarMaxWidth: WorkbenchMetrics.sidebarMaxWidth,
@@ -766,12 +822,17 @@ struct StudioWorkspaceView: View {
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
     var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly)
+    var userCustomizedWindowFrame: Binding<Bool> = .constant(false)
+    var resetStageRequestCount: Int = 0
 
     var body: some View {
         FaberSplitWorkspaceShell(
             leftSidebarVisible: $leftSidebarVisible,
             isInspectorPresented: $isInspectorPresented,
-            toolbarDisplayMode: toolbarDisplayMode
+            toolbarDisplayMode: toolbarDisplayMode,
+            userCustomizedWindowFrame: userCustomizedWindowFrame,
+            resetStageRequestCount: resetStageRequestCount,
+            windowMinHeight: StudioMetrics.windowMinHeight
         ) {
             SidebarView(viewModel: viewModel)
         } detail: {

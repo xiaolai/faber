@@ -9,6 +9,7 @@ import SwiftUI
 struct CompareStageView: View {
     @Bindable var viewModel: WorkbenchViewModel
     @Environment(\.openWindow) private var openWindow
+    @State private var columnReadouts: [String: String] = [:]
 
     var body: some View {
         VStack(spacing: WorkbenchMetrics.spaceMD) {
@@ -125,6 +126,12 @@ struct CompareStageView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                if let readout = columnReadouts[target.id] {
+                    Text(readout)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if viewModel.compareTargetIds.count > 1 {
                     Button {
                         viewModel.removeCompareTarget(target.id)
@@ -190,6 +197,15 @@ struct CompareStageView: View {
                             normalizedY: ny
                         )
                     }
+                },
+                onViewportReadoutChange: { readout in
+                    if let readout {
+                        if columnReadouts[target.id] != readout {
+                            columnReadouts[target.id] = readout
+                        }
+                    } else if columnReadouts[target.id] != nil {
+                        columnReadouts.removeValue(forKey: target.id)
+                    }
                 }
             )
         }
@@ -249,6 +265,7 @@ struct CompareStageView: View {
 struct CompareOverflowWindowView: View {
     @Bindable var viewModel: WorkbenchViewModel
     let targetId: String
+    @State private var overflowReadout: String?
 
     var body: some View {
         if let target = viewModel.targetState(id: targetId) {
@@ -260,6 +277,12 @@ struct CompareOverflowWindowView: View {
                     Text(viewModel.quietTileHeader(for: target.id))
                         .font(.callout.weight(.semibold))
                     Spacer(minLength: 0)
+                    if let overflowReadout {
+                        Text(overflowReadout)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.horizontal, WorkbenchMetrics.spaceMD)
                 .frame(height: WorkbenchMetrics.headerHeight)
@@ -278,6 +301,11 @@ struct CompareOverflowWindowView: View {
                     observation: target.latestObservation,
                     onWake: {
                         Task { await viewModel.wakeTarget(target.id) }
+                    },
+                    onViewportReadoutChange: { readout in
+                        if overflowReadout != readout {
+                            overflowReadout = readout
+                        }
                     }
                 )
             }
