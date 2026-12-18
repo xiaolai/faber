@@ -926,7 +926,7 @@ final class StudioViewModel {
         if case .customAsset(let trayPath) = project.trayIcon.source {
             names.insert(trayPath)
         }
-        return names.filter { AppleIconBundleCodec.isSafeAssetName($0) }.sorted()
+        return names.sorted()
     }
 
     /// Saves the full Icon Studio project (including hidden layer visibility and all referenced assets)
@@ -949,7 +949,8 @@ final class StudioViewModel {
 
         try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
         for assetName in Self.referencedAssetNames(in: project) {
-            guard let data = assets[assetName] else {
+            guard AppleIconBundleCodec.isSafeAssetName(assetName),
+                  let data = assets[assetName] else {
                 throw UpdateRestartPreconditionError.missingReferencedAsset(assetName)
             }
             let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
@@ -990,6 +991,9 @@ final class StudioViewModel {
         let assetsDir = directory.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
         var restoredAssets: [String: Data] = [:]
         for assetName in Self.referencedAssetNames(in: snapshot.project) {
+            guard AppleIconBundleCodec.isSafeAssetName(assetName) else {
+                return false
+            }
             let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
             guard fm.fileExists(atPath: assetURL.path),
                   let data = try? Data(contentsOf: assetURL) else {

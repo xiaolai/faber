@@ -400,7 +400,10 @@ struct FaberApp: App {
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
                     viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
-                    updateController.onBeforeTermination = { [viewModel] in
+                    updateController.onBeforeTermination = { [viewModel, workbenchViewModel] in
+                        if workbenchViewModel.pins.contains(where: { $0.session.hasPrefix("offline-") }) {
+                            throw FaberUpdateError.daemonBusy("Export or sync offline Workbench pins before installing the update and restarting.")
+                        }
                         try viewModel.savePendingUpdateRecoverySnapshot()
                     }
                     updateController.onCancelTermination = {

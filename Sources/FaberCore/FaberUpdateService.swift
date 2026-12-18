@@ -782,8 +782,15 @@ public enum FaberUpdateVerifier {
                 mkdir -p \(qCLIShareDir) "${CLI_BACKUP_DIR}/share" || { fail_and_rollback "Failed to prepare CLI share directory."; exit 1; }
                 for asset_dir in \(assetList); do
                   src_asset=\(qResourcesDir)"/${asset_dir}"
+                  old_asset="${BACKUP}/Contents/Resources/${asset_dir}"
                   dst_asset=\(qCLIShareDir)"/${asset_dir}"
                   if [ -d "$src_asset" ]; then
+                    if [ -e "$dst_asset" ] || [ -L "$dst_asset" ]; then
+                      # Only replace existing share/faber resources proven to match the previous bundle.
+                      if [ ! -d "$old_asset" ] || ! diff -rq "$dst_asset" "$old_asset" >/dev/null 2>&1; then
+                        continue
+                      fi
+                    fi
                     tmp_asset=\(qCLIShareDir)"/.${asset_dir}.update.$$"
                     rm -rf "$tmp_asset" 2>/dev/null || true
                     if ! cp -R "$src_asset" "$tmp_asset"; then
@@ -966,7 +973,20 @@ public enum FaberUpdateVerifier {
           fi
         done
 
-        # 2. Boot out existing faberd LaunchAgent if loaded; fail cleanly if it cannot be unloaded.
+        # 2. Re-verify no active design jobs started before bootout, then boot out existing faberd LaunchAgent.
+        STATE_DB="$(dirname "$DAEMON_DIR")/state/faber.db"
+        if [ -f "$STATE_DB" ] && command -v /usr/bin/sqlite3 >/dev/null 2>&1; then
+          ACTIVE_JOBS="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT COUNT(*) FROM design_jobs WHERE state IN ('queued','running','cancelling','reconciling');" 2>/dev/null || echo "0")"
+          case "$ACTIVE_JOBS" in
+            ''|0)
+              ;;
+            *)
+              record_failure "Aborted update before daemon restart because active design jobs were submitted."
+              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+              exit 1
+              ;;
+          esac
+        fi
         if "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
           if "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null; then
             BOOTED_OUT=1
@@ -1136,6 +1156,21 @@ public final class FaberMacUpdateInstaller {
     ) {
         self.session = session
         self.toolRunner = toolRunner
+    }
+
+    /// Returns `true` when `appURL` carries a verifiable Apple Developer TeamIdentifier suitable for
+    /// in-place signed self-updates (ad-hoc dev builds return `false` and should fall back to the release page).
+    public nonisolated static func hasVerifiablePublisherSignature(
+        at appURL: URL,
+        runTool: ToolRunner = FaberMacUpdateInstaller.runTool
+    ) -> Bool {
+        guard appURL.pathExtension.lowercased() == "app",
+              FileManager.default.fileExists(atPath: appURL.path),
+              let info = try? runTool("/usr/bin/codesign", ["-dvv", appURL.path]),
+              info.exitCode == 0 else {
+            return false
+        }
+        return FaberUpdateVerifier.parseTeamIdentifier(fromCodesignInfo: info.stderr) != nil
     }
 
     public func downloadVerifyAndStage(

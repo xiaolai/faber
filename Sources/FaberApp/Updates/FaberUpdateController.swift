@@ -173,6 +173,19 @@ final class FaberUpdateController {
         if update.downloadURL != nil {
             let allowHTTP = ProcessInfo.processInfo.environment["FABER_UPDATE_FEED_URL"] != nil
             let targetAppURL = targetAppURLProvider()
+            // Ad-hoc / unsigned Direct builds cannot satisfy publisher codesign verification;
+            // open the release page directly instead of downloading an archive that will fail verification.
+            let hasSignedPublisher = await Task.detached(priority: .userInitiated) {
+                FaberMacUpdateInstaller.hasVerifiablePublisherSignature(at: targetAppURL)
+            }.value
+            if !hasSignedPublisher {
+                if let releaseURL = update.releasePageURL {
+                    urlOpener(releaseURL)
+                } else {
+                    checker.markState(.failed("This build is ad-hoc signed and cannot self-update in place. Download \(update.displayVersion) from GitHub Releases."))
+                }
+                return
+            }
             do {
                 let staged = try await installer.downloadVerifyAndStage(
                     update: update,
@@ -197,13 +210,14 @@ final class FaberUpdateController {
                         requestAppTermination: appTerminationRequester
                     )
                     // NSApp.terminate(nil) only returns when termination was cancelled.
-                    // Disarm the detached swap helper immediately so no stale swap can fire on a later quit.
+                    // Disarm the detached swap helper immediately and remove staged artifacts so nothing leaks.
                     if helper.isRunning {
                         helper.terminate()
                     }
                     await Task.detached(priority: .utility) {
                         helper.waitUntilExit()
                     }.value
+                    try? FileManager.default.removeItem(at: staged.stagingRootURL)
                     onCancelTermination?()
                     if consumePersistedUpdateFailureIfAny() == nil {
                         checker.markState(.available(update))
@@ -227,20 +241,38 @@ final class FaberUpdateController {
 
     private nonisolated static func activeStandardDaemonBlockerReason() async -> String? {
         return await Task.detached(priority: .utility) {
-            // 1. Check active queued/running/cancelling design jobs in SQLite ledger (read-only).
+            // 1. Check active queued/running/cancelling/reconciling design jobs in SQLite ledger (fail closed on DB errors).
             let dbPath = DaemonPaths.standard.databaseURL.path
             if FileManager.default.fileExists(atPath: dbPath) {
                 var db: OpaquePointer?
-                if sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db {
-                    defer { sqlite3_close(db) }
+                guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+                    return "Unable to verify faberd design ledger state before restarting. Retry shortly."
+                }
+                defer { sqlite3_close(db) }
+                // Confirm whether design_jobs table exists before querying.
+                var tableStmt: OpaquePointer?
+                let tableSQL = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='design_jobs' LIMIT 1"
+                guard sqlite3_prepare_v2(db, tableSQL, -1, &tableStmt, nil) == SQLITE_OK, let tableStmt else {
+                    return "Unable to inspect faberd design ledger schema before restarting."
+                }
+                let tableStep = sqlite3_step(tableStmt)
+                sqlite3_finalize(tableStmt)
+                if tableStep == SQLITE_ROW {
                     var stmt: OpaquePointer?
-                    let sql = "SELECT COUNT(*) FROM design_jobs WHERE state IN ('queued', 'running', 'cancelling')"
-                    if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
-                        defer { sqlite3_finalize(stmt) }
-                        if sqlite3_step(stmt) == SQLITE_ROW, sqlite3_column_int(stmt, 0) > 0 {
-                            return "Active faberd design jobs are queued or running. Wait for them to finish before restarting."
-                        }
+                    let sql = "SELECT COUNT(*) FROM design_jobs WHERE state IN ('queued', 'running', 'cancelling', 'reconciling')"
+                    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                        return "Unable to query active faberd design jobs before restarting."
                     }
+                    defer { sqlite3_finalize(stmt) }
+                    let step = sqlite3_step(stmt)
+                    guard step == SQLITE_ROW else {
+                        return "Failed to read active faberd design jobs before restarting."
+                    }
+                    if sqlite3_column_int(stmt, 0) > 0 {
+                        return "Active faberd design jobs are in flight. Wait for them to finish before restarting."
+                    }
+                } else if tableStep != SQLITE_DONE {
+                    return "Unable to inspect faberd design ledger before restarting."
                 }
             }
 
@@ -256,12 +288,12 @@ final class FaberUpdateController {
                     return "Active faberd sessions are running. Stop active sessions before installing the update and restarting."
                 }
                 return nil
-            } catch {
-                // Fail closed if the daemon socket is alive/busy and cannot confirm idle state.
-                if (try? client.health(autoLaunch: false)) != nil {
-                    return "Unable to confirm faberd is idle before restarting. Retry after current daemon work completes."
-                }
+            } catch let posix as POSIXError where posix.code == .ECONNREFUSED || posix.code == .ENOENT {
+                // Stale socket file with no listening daemon -> confirmed absent.
                 return nil
+            } catch {
+                // Unresponsive/busy daemon -> fail closed instead of treating timeout as idle.
+                return "Unable to confirm faberd is idle before restarting. Retry after current daemon work completes."
             }
         }.value
     }

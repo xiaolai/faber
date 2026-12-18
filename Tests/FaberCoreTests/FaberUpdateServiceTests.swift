@@ -805,6 +805,7 @@ private struct SwapScriptTestFixture {
 
         for dir in [
             targetApp.appendingPathComponent("Contents/Helpers", isDirectory: true),
+            targetApp.appendingPathComponent("Contents/Resources/schemas", isDirectory: true),
             preexistingBackup,
             stagedApp.appendingPathComponent("Contents/Helpers", isDirectory: true),
             stagedApp.appendingPathComponent("Contents/Resources/schemas", isDirectory: true),
@@ -818,6 +819,11 @@ private struct SwapScriptTestFixture {
         }
 
         try "0.3.4".write(to: targetApp.appendingPathComponent("VERSION_MARKER"), atomically: true, encoding: .utf8)
+        try #"{"version":"0.3.4"}"#.write(
+            to: targetApp.appendingPathComponent("Contents/Resources/schemas/marker.json"),
+            atomically: true,
+            encoding: .utf8
+        )
         try "0.3.5".write(to: stagedApp.appendingPathComponent("VERSION_MARKER"), atomically: true, encoding: .utf8)
 
         let oldFaberScript = "#!/bin/sh\necho OLD_FABER\nexit 0\n"
