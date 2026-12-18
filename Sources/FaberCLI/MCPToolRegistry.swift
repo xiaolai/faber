@@ -10,11 +10,26 @@ enum MCPToolRegistry {
         "faber_icon", "faber_spec",
     ]
 
-    static let designToolNames = [
-        "faber_design_read", "faber_design_run", "faber_design_source",
-    ]
+    static let allDesignToolNames = DesignToolGroup.allCases.map(\.rawValue)
 
-    static let orthogonalToolNames = legacyMacToolNames + designToolNames
+    static func designToolNames(for profile: DesignBuildProfile) -> [String] {
+        DesignOp.enabledToolGroups(for: profile).map(\.rawValue)
+    }
+
+    static func orthogonalToolNames(for profile: DesignBuildProfile) -> [String] {
+        switch profile {
+        case .macDesignDisabled:
+            return legacyMacToolNames
+        case .offlinePortable:
+            return ["faber_hig"] + designToolNames(for: profile)
+        case .macDesignPilot, .macDesignEnabled:
+            return legacyMacToolNames + designToolNames(for: profile)
+        }
+    }
+
+    static let designToolNames = designToolNames(for: .macDesignEnabled)
+
+    static let orthogonalToolNames = orthogonalToolNames(for: .macDesignEnabled)
 
     struct CLIOpMapping: Hashable, Sendable {
         let command: String
@@ -22,10 +37,15 @@ enum MCPToolRegistry {
         let tool: String
     }
 
-    /// Maps `(command, op)` pairs for multi-tool CLI commands (such as `faber design <op>`).
-    static let cliOpToMCPToolMap: [CLIOpMapping] = DesignOp.allCases.map { op in
-        CLIOpMapping(command: "design", op: op.rawValue, tool: op.toolGroup.rawValue)
+    /// Maps `(command, op)` pairs for enabled operations in a given build profile.
+    static func cliOpToMCPToolMap(for profile: DesignBuildProfile) -> [CLIOpMapping] {
+        DesignOp.descriptors(for: profile)
+            .filter(\.enabled)
+            .map { CLIOpMapping(command: "design", op: $0.op.rawValue, tool: $0.tool.rawValue) }
     }
+
+    /// Maps `(command, op)` pairs for multi-tool CLI commands in the default active profile.
+    static let cliOpToMCPToolMap: [CLIOpMapping] = cliOpToMCPToolMap(for: .macDesignEnabled)
 
     /// Top-level CLI commands dispatched via `(command, op)` rather than 1:1 `cliToMCPToolMap`.
     static let multiToolCLISubcommands: Set<String> = Set(cliOpToMCPToolMap.map(\.command))
@@ -77,8 +97,8 @@ enum MCPToolRegistry {
         switch profile {
         case .macDesignDisabled:
             rawTools = legacyToolDefinitions()
-        case .macDesignEnabled:
-            rawTools = legacyToolDefinitions() + designToolDefinitions()
+        case .macDesignPilot, .macDesignEnabled:
+            rawTools = legacyToolDefinitions() + designToolDefinitions(for: profile)
         case .offlinePortable:
             rawTools = [
                 tool(
@@ -95,18 +115,7 @@ enum MCPToolRegistry {
                     required: ["op"],
                     annotations: annotations(readOnly: true, idempotent: true, destructive: false)
                 ),
-                tool(
-                    "faber_design_read",
-                    "Discover offline design capabilities and supported operations.",
-                    [
-                        "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
-                        "op": enumProp(["describe"], "Offline read-only design discovery operation."),
-                        "profile": enumProp(DesignBuildProfile.allCases.map(\.rawValue), "Build capability profile."),
-                    ],
-                    required: ["op"],
-                    annotations: annotations(readOnly: true, idempotent: true, destructive: false)
-                ),
-            ]
+            ] + designToolDefinitions(for: profile)
         }
         guard includeOutputSchema else { return rawTools }
         return rawTools.map { entry in
@@ -117,19 +126,26 @@ enum MCPToolRegistry {
         }
     }
 
-    private static func designToolDefinitions() -> [[String: Any]] {
-        let readOps = DesignOp.allCases.filter { $0.toolGroup == .read }.map(\.rawValue)
-        let runOps = DesignOp.allCases.filter { $0.toolGroup == .run }.map(\.rawValue)
-        let sourceOps = DesignOp.allCases.filter { $0.toolGroup == .source }.map(\.rawValue)
+    private static func designToolDefinitions(for profile: DesignBuildProfile) -> [[String: Any]] {
+        let enabledDescriptors = DesignOp.descriptors(for: profile).filter(\.enabled)
+        let readOps = enabledDescriptors.filter { $0.tool == .read }.map { $0.op.rawValue }
+        let runOps = enabledDescriptors.filter { $0.tool == .run }.map { $0.op.rawValue }
+        let sourceOps = enabledDescriptors.filter { $0.tool == .source }.map { $0.op.rawValue }
         let evidenceKinds = DesignEvidenceKind.allCases.map(\.rawValue)
-        let profiles = DesignBuildProfile.allCases.map(\.rawValue)
-        return [
-            tool(
-                "faber_design_read",
-                "Read-only design contract discovery, session status, operation/job results, and immutable evidence.",
-                [
+        var tools: [[String: Any]] = []
+
+        if !readOps.isEmpty {
+            let readProps: [String: [String: Any]]
+            if profile == .offlinePortable {
+                readProps = [
                     "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
-                    "op": enumProp(readOps, "Read-only design operation (describe, status, result, evidence)."),
+                    "op": enumProp(readOps, "Offline read-only design discovery operation."),
+                    "dryRun": boolProp("Inspect dry-run capability or budget metadata without side effects.", defaultValue: false),
+                ]
+            } else {
+                readProps = [
+                    "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
+                    "op": enumProp(readOps, "Read-only design operation (\(readOps.joined(separator: ", ")))."),
                     "projectId": stringProp("Authorized project identifier."),
                     "operationId": stringProp("Operation identifier for lost-receipt recovery."),
                     "targetOperationId": stringProp("Target operation identifier when querying result."),
@@ -140,17 +156,26 @@ enum MCPToolRegistry {
                     "dryRun": boolProp("Inspect dry-run capability or budget metadata without side effects.", defaultValue: false),
                     "limit": intProp("Maximum evidence records to return.", min: 1, max: 500, defaultValue: 50),
                     "offset": intProp("Zero-based offset for paginated evidence queries.", min: 0, defaultValue: 0),
-                    "profile": enumProp(profiles, "Build capability profile for describe."),
-                ],
+                ]
+            }
+            tools.append(tool(
+                "faber_design_read",
+                profile == .offlinePortable
+                    ? "Discover offline design capabilities and supported operations."
+                    : "Read-only design contract discovery, session status, operation/job results, and immutable evidence.",
+                readProps,
                 required: ["op"],
                 annotations: annotations(readOnly: true, idempotent: true, destructive: false)
-            ),
-            tool(
+            ))
+        }
+
+        if !runOps.isEmpty {
+            tools.append(tool(
                 "faber_design_run",
-                "Manage design session leases (open, renew, close), append evidence (capture), cancel async jobs, or invoke staged runtime operations.",
+                "Manage design session leases (open, renew, close), append evidence (capture), cancel async jobs, or run enabled verification/planning jobs.",
                 [
                     "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
-                    "op": enumProp(runOps, "Design session or runtime operation."),
+                    "op": enumProp(runOps, "Enabled design session or runtime operation."),
                     "projectId": stringProp("Authorized project identifier."),
                     "operationId": stringProp("Idempotency key scoped to projectId."),
                     "session": stringProp("Design session identifier."),
@@ -173,13 +198,17 @@ enum MCPToolRegistry {
                     "suite": stringProp("Frozen verification suite identifier."),
                     "baseline": stringProp("Immutable baseline artifact identifier."),
                     "candidate": stringProp("Immutable candidate artifact identifier."),
+                    "dryRun": boolProp("Validate request without mutating leases, revisions, tables, or jobs.", defaultValue: false),
                 ],
                 required: ["op"],
                 annotations: annotations(readOnly: false, idempotent: false, destructive: false)
-            ),
-            tool(
+            ))
+        }
+
+        if !sourceOps.isEmpty {
+            tools.append(tool(
                 "faber_design_source",
-                "Apply or revert verified design patches against authorized project source files (staged for WI-005).",
+                "Apply or revert verified design patches against authorized project source files.",
                 [
                     "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
                     "op": enumProp(sourceOps, "Source write operation (apply or revert)."),
@@ -194,12 +223,14 @@ enum MCPToolRegistry {
                 ],
                 required: ["op"],
                 annotations: annotations(readOnly: false, idempotent: false, destructive: true)
-            ),
-        ]
+            ))
+        }
+
+        return tools
     }
 
     private static func outputSchema(for toolName: String) -> [String: Any] {
-        if designToolNames.contains(toolName) {
+        if allDesignToolNames.contains(toolName) {
             return [
                 "type": "object",
                 "properties": [

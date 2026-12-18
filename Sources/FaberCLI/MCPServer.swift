@@ -138,6 +138,7 @@ enum MCPServer {
             let result = callTool(
                 name: toolName,
                 arguments: toolArgs,
+                profile: session.profile,
                 includeStructuredContent: session.supportsStructuredOutput
             )
             return isNotification ? nil : MCPTransport.serializeResult(id: id!, result: result)
@@ -153,15 +154,81 @@ enum MCPServer {
     static func callTool(
         name: String,
         arguments: [String: Any],
+        profile: DesignBuildProfile = .macDesignEnabled,
         includeStructuredContent: Bool = false
     ) -> [String: Any] {
+        let isDesignTool = MCPToolRegistry.allDesignToolNames.contains(name)
+        let fallbackDesignOp: DesignOp = {
+            if let raw = MCPTransport.nonEmptyString(arguments["op"]), let parsed = DesignOp(rawValue: raw) {
+                return parsed
+            }
+            switch name {
+            case "faber_design_read": return .describe
+            case "faber_design_run": return .open
+            case "faber_design_source": return .apply
+            default: return .describe
+            }
+        }()
+
         do {
-            let command = try buildCommand(name: name, arguments: arguments)
+            // Single source of truth: enforce session.profile on tool dispatch.
+            let allowedTools = Set(MCPToolRegistry.orthogonalToolNames(for: profile))
+            if !allowedTools.contains(name) {
+                if isDesignTool {
+                    return MCPTransport.mcpDesignToolError(
+                        op: fallbackDesignOp,
+                        code: .unsupported,
+                        message: "Tool '\(name)' is disabled under profile '\(profile.rawValue)'.",
+                        hint: "Call tools/list to inspect enabled tools for this build profile.",
+                        includeStructuredContent: includeStructuredContent
+                    )
+                }
+                if MCPToolRegistry.legacyMacToolNames.contains(name) {
+                    return MCPTransport.mcpToolError(
+                        "Tool '\(name)' is disabled under profile '\(profile.rawValue)'.",
+                        code: "UNSUPPORTED",
+                        hint: "Call tools/list to inspect enabled tools for this build profile.",
+                        exitCode: 3,
+                        includeStructuredContent: includeStructuredContent
+                    )
+                }
+            }
+
+            if profile == .offlinePortable && name == "faber_hig" {
+                let higOp = MCPTransport.nonEmptyString(arguments["op"]) ?? ""
+                if higOp != "list" {
+                    return MCPTransport.mcpToolError(
+                        "Operation '\(higOp)' is disabled under profile '\(profile.rawValue)'; only 'list' is enabled offline.",
+                        code: "UNSUPPORTED",
+                        exitCode: 3,
+                        includeStructuredContent: includeStructuredContent
+                    )
+                }
+            }
+
+            let command = try buildCommand(name: name, arguments: arguments, profile: profile)
             return MCPTransport.toolResult(
                 CLIRunner.execute(command, wantsJSON: true),
                 includeStructuredContent: includeStructuredContent
             )
+        } catch let error as DesignContractError {
+            return MCPTransport.mcpDesignToolError(
+                op: fallbackDesignOp,
+                code: error.code,
+                message: error.localizedDescription,
+                includeStructuredContent: includeStructuredContent
+            )
         } catch let error as MCPDispatchError {
+            if isDesignTool {
+                let code = DesignFailureCode(rawValue: error.code) ?? .invalidInput
+                return MCPTransport.mcpDesignToolError(
+                    op: fallbackDesignOp,
+                    code: code,
+                    message: error.message,
+                    hint: error.hint,
+                    includeStructuredContent: includeStructuredContent
+                )
+            }
             return MCPTransport.mcpToolError(
                 error.message,
                 code: error.code,
@@ -171,6 +238,15 @@ enum MCPServer {
                 includeStructuredContent: includeStructuredContent
             )
         } catch let error as CLIError {
+            if isDesignTool {
+                let code: DesignFailureCode = error.exitCode == 2 ? .invalidInput : (error.exitCode == 3 ? .unsupported : .outcomeUnknown)
+                return MCPTransport.mcpDesignToolError(
+                    op: fallbackDesignOp,
+                    code: code,
+                    message: error.localizedDescription,
+                    includeStructuredContent: includeStructuredContent
+                )
+            }
             return MCPTransport.mcpToolError(
                 error.localizedDescription,
                 code: error.exitCode == 2 ? "USAGE_ERROR" : (error.exitCode == 3 ? "INFRA_UNAVAILABLE" : "RUNTIME_ERROR"),
@@ -179,6 +255,14 @@ enum MCPServer {
                 includeStructuredContent: includeStructuredContent
             )
         } catch {
+            if isDesignTool {
+                return MCPTransport.mcpDesignToolError(
+                    op: fallbackDesignOp,
+                    code: .invalidInput,
+                    message: error.localizedDescription,
+                    includeStructuredContent: includeStructuredContent
+                )
+            }
             return MCPTransport.mcpToolError(
                 error.localizedDescription,
                 code: "USAGE_ERROR",
@@ -204,7 +288,11 @@ enum MCPServer {
         }
     }
 
-    private static func buildCommand(name: String, arguments: [String: Any]) throws -> CLICommand {
+    private static func buildCommand(
+        name: String,
+        arguments: [String: Any],
+        profile: DesignBuildProfile
+    ) throws -> CLICommand {
         switch name {
         case "faber_status":
             return .status(json: true)
@@ -338,21 +426,24 @@ enum MCPServer {
             return .design(try DesignCommands.buildRequestFromMCP(
                 toolName: name,
                 expectedGroup: .read,
-                arguments: arguments
+                arguments: arguments,
+                profile: profile
             ))
 
         case "faber_design_run":
             return .design(try DesignCommands.buildRequestFromMCP(
                 toolName: name,
                 expectedGroup: .run,
-                arguments: arguments
+                arguments: arguments,
+                profile: profile
             ))
 
         case "faber_design_source":
             return .design(try DesignCommands.buildRequestFromMCP(
                 toolName: name,
                 expectedGroup: .source,
-                arguments: arguments
+                arguments: arguments,
+                profile: profile
             ))
 
         default:
