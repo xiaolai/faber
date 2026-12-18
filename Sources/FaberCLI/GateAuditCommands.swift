@@ -18,6 +18,11 @@ struct AuditCommandReceipt: Codable, Sendable {
 enum GateAuditCommands {
     // MARK: - gate
 
+    private static func normalizedGatePlatform(_ platform: PlatformID?) -> String? {
+        guard let platform else { return nil }
+        return platform == .harmonyos ? "harmony" : platform.rawValue
+    }
+
     static func runGate(
         targetPath: String,
         strict: Bool,
@@ -39,7 +44,7 @@ enum GateAuditCommands {
             changedOnly: changedOnly,
             gitRef: gitRef,
             baselineURL: baselineURL,
-            platform: platform?.rawValue
+            platform: normalizedGatePlatform(platform)
         )
         let bridge = GateBridge()
 
@@ -106,6 +111,56 @@ enum GateAuditCommands {
         return children.isEmpty ? nil : children
     }
 
+    private static func prefixAggregatedPath(_ rawPath: String, platform: PlatformID) -> String {
+        guard !rawPath.isEmpty, !rawPath.hasPrefix("/") else { return rawPath }
+        let prefix = "\(platform.rawValue)/"
+        return rawPath.hasPrefix(prefix) ? rawPath : prefix + rawPath
+    }
+
+    private static func loadAggregatedBaselineCounts(
+        from baselineURL: URL,
+        rootURL: URL
+    ) throws -> [String: Int] {
+        let data = try Data(contentsOf: baselineURL)
+        let rawObj = try JSONSerialization.jsonObject(with: data)
+        let rawEntries: [[String: Any]]
+        if let dict = rawObj as? [String: Any] {
+            if let f = dict["findings"] as? [[String: Any]] {
+                rawEntries = f
+            } else if let e = dict["entries"] as? [[String: Any]] {
+                rawEntries = e
+            } else {
+                rawEntries = []
+            }
+        } else if let arr = rawObj as? [[String: Any]] {
+            rawEntries = arr
+        } else {
+            throw CLIError.runtime("Invalid baseline JSON structure in '\(baselineURL.path)'.")
+        }
+
+        let rootPrefix = rootURL.standardizedFileURL.path.hasSuffix("/")
+            ? rootURL.standardizedFileURL.path
+            : rootURL.standardizedFileURL.path + "/"
+        var counts: [String: Int] = [:]
+        for item in rawEntries {
+            let ruleID = ((item["rule_id"] as? String) ?? (item["ruleId"] as? String) ?? (item["rule"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ruleID.isEmpty else { continue }
+            var pathStr = (item["path"] as? String) ?? ""
+            if pathStr.hasPrefix(rootPrefix) {
+                pathStr = String(pathStr.dropFirst(rootPrefix.count))
+            } else if pathStr.hasPrefix("./") {
+                pathStr = String(pathStr.dropFirst(2))
+            }
+            let snippet = ((item["snippet"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let tier = ((item["tier"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let msg = tier == "tier2" ? ((item["message"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            let key = "\(pathStr)\u{1F}\(ruleID)\u{1F}\(snippet)\u{1F}\(msg)"
+            counts[key, default: 0] += 1
+        }
+        return counts
+    }
+
     private static func runAggregatedGate(
         rootURL: URL,
         childPlatformDirs: [(PlatformID, URL)],
@@ -113,45 +168,92 @@ enum GateAuditCommands {
         bridge: GateBridge
     ) throws -> GateReceipt {
         var totalFiles = 0
-        var allFindings: [GateFinding] = []
+        var rawFindings: [GateFinding] = []
         var verifiedFiles: [String: VerifiedFileRecord] = [:]
-        var allPassed = true
         var anySkipped = false
-        var anyTier0Fail = false
-        var anyTier1Fail = false
-        var anyTier2Fail = false
         var anyTier2Pass = false
         var rulesTotal = 21
         var allLockfilesFound = true
         var allUIIRFound = true
 
-        var suppressedTotal = 0
-        var newFindingsTotal = 0
-        var resolvedTotal = 0
-        var sawBaseline = false
+        let childOptions = GateOptions(
+            strict: options.strict,
+            requireTier2: options.requireTier2,
+            allowlistURL: options.allowlistURL,
+            changedOnly: options.changedOnly,
+            gitRef: options.gitRef,
+            baselineURL: nil,
+            platform: nil
+        )
 
         for (platform, dir) in childPlatformDirs {
-            let sub = try bridge.run(targetURL: dir, options: options)
+            let perPlatformOptions = GateOptions(
+                strict: childOptions.strict,
+                requireTier2: childOptions.requireTier2,
+                allowlistURL: childOptions.allowlistURL,
+                changedOnly: childOptions.changedOnly,
+                gitRef: childOptions.gitRef,
+                baselineURL: nil,
+                platform: normalizedGatePlatform(platform)
+            )
+            let sub = try bridge.run(targetURL: dir, options: perPlatformOptions)
             totalFiles += sub.filesScanned
             rulesTotal = max(rulesTotal, sub.rulesTotal)
-            allFindings.append(contentsOf: sub.findings)
-            if !sub.passed { allPassed = false }
+            for f in sub.findings {
+                rawFindings.append(
+                    GateFinding(
+                        ruleID: f.ruleID,
+                        tier: f.tier,
+                        severity: f.severity,
+                        message: f.message,
+                        path: prefixAggregatedPath(f.path, platform: platform),
+                        line: f.line,
+                        snippet: f.snippet
+                    )
+                )
+            }
             if sub.verdict == .skipped { anySkipped = true }
             if !sub.provenance.lockfileFound { allLockfilesFound = false }
             if !sub.provenance.uiIRFound { allUIIRFound = false }
             for (relPath, rec) in sub.provenance.verifiedFiles {
                 verifiedFiles["\(platform.rawValue)/\(relPath)"] = rec
             }
-            if let b = sub.baseline {
-                sawBaseline = true
-                suppressedTotal += b.suppressedCount
-                newFindingsTotal += b.newFindingsCount
-                resolvedTotal += b.resolvedCount
-            }
-            if sub.tiers["tier0"] == "FAIL" { anyTier0Fail = true }
-            if sub.tiers["tier1"] == "FAIL" { anyTier1Fail = true }
-            if sub.tiers["tier2"] == "FAIL" { anyTier2Fail = true }
             if sub.tiers["tier2"] == "PASS" { anyTier2Pass = true }
+        }
+
+        var allFindings = rawFindings
+        var aggregatedBaseline: GateBaselineInfo? = nil
+        if let baselineURL = options.baselineURL {
+            var budget = try loadAggregatedBaselineCounts(from: baselineURL, rootURL: rootURL)
+            var filtered: [GateFinding] = []
+            var suppressedCount = 0
+            for f in rawFindings {
+                if f.tier != "tier0" {
+                    let msg = f.tier == "tier2" ? f.message.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                    let key = "\(f.path)\u{1F}\(f.ruleID.trimmingCharacters(in: .whitespacesAndNewlines))\u{1F}\(f.snippet.trimmingCharacters(in: .whitespacesAndNewlines))\u{1F}\(msg)"
+                    if let remaining = budget[key], remaining > 0 {
+                        budget[key] = remaining - 1
+                        suppressedCount += 1
+                        continue
+                    }
+                }
+                filtered.append(f)
+            }
+            let resolvedCount = budget.values.reduce(0, +)
+            allFindings = filtered
+            aggregatedBaseline = GateBaselineInfo(
+                path: baselineURL.path,
+                suppressedCount: suppressedCount,
+                newFindingsCount: filtered.count,
+                resolvedCount: resolvedCount
+            )
+        }
+
+        let anyTier0Fail = allFindings.contains { $0.tier == "tier0" }
+        let anyTier1Fail = allFindings.contains { $0.tier == "tier1" }
+        let anyTier2Fail = allFindings.contains { $0.tier == "tier2" }
+        let allPassed = !allFindings.contains { f in
+            f.severity == "error" || (options.strict && f.severity == "warning")
         }
 
         let tiers: [String: String] = [
@@ -159,15 +261,6 @@ enum GateAuditCommands {
             "tier1": anyTier1Fail ? "FAIL" : "PASS",
             "tier2": anyTier2Fail ? "FAIL" : (anyTier2Pass ? "PASS" : "SKIPPED"),
         ]
-
-        let aggregatedBaseline: GateBaselineInfo? = sawBaseline
-            ? GateBaselineInfo(
-                path: options.baselineURL?.path ?? "",
-                suppressedCount: suppressedTotal,
-                newFindingsCount: newFindingsTotal,
-                resolvedCount: resolvedTotal
-            )
-            : nil
 
         return GateReceipt(
             verdict: anySkipped ? .skipped : (allPassed ? .pass : .fail),

@@ -854,9 +854,11 @@ def test_round3_macos_chrome_native_narrowing_and_allow_receipt(tmp_path: Path):
     }
 
     final class OverlayHost {
+        let panel: FloatingOverlayPanel
         let effect: NSVisualEffectView
         let host: NSHostingView<Text>
         init() {
+            self.panel = FloatingOverlayPanel(contentRect: .zero)
             self.effect = NSVisualEffectView()
             self.host = NSHostingView(rootView: Text("HUD"))
         }
@@ -938,6 +940,110 @@ def test_round3_gate_platform_filtering_and_field_parity(tmp_path: Path):
 
     android_gate = run_gate(tmp_path, strict=True, platform="android")
     assert [f["path"] for f in android_gate["findings"]] == ["android/Screen.kt"]
+
+
+def test_codex_round1_hardening_2166(tmp_path: Path):
+    # 1. Deeply nested :is() selectors do not raise RecursionError (P0)
+    deep_sel = ":is(" * 400 + ":invalid" + ")" * 400
+    deep_css = f".x{deep_sel}:focus-visible {{ border-color: var(--error); }}\n"
+    deep_findings = analyze_css(Path("deep.css"), deep_css)
+    assert any(f.rule_id == "TOK-002" for f in deep_findings)
+
+    # 2. Bare [aria-invalid] is allowed; quoted ":has(:invalid)" inside attribute value is rejected (P1)
+    bare_css = '.field:has([aria-invalid]):focus-visible { border-color: var(--error); }\n'
+    assert [f for f in analyze_css(Path("bare.css"), bare_css) if f.rule_id == "TOK-002"] == []
+
+    spoof_css = '.field[data-example=":has(:invalid)"]:focus-visible { border-color: var(--error); }\n'
+    assert len([f for f in analyze_css(Path("spoof.css"), spoof_css) if f.rule_id == "TOK-002"]) == 1
+
+    # 3. Invisible parent outlines, @media print parent ring, and direct-child :has(> :focus-visible) vs deep descendant (P1)
+    bad_parent_css = """
+    .zero-out:has(:focus-visible) { outline: 0 solid red; }
+    .zero-out input:focus-visible { outline: none; }
+
+    .no-style:has(:focus-visible) { outline-width: 2px; }
+    .no-style input:focus-visible { outline: none; }
+
+    @media print {
+      .print-only:has(:focus-visible) { box-shadow: 0 0 0 2px black; }
+    }
+    .print-only input:focus-visible { outline: none; }
+
+    .direct-only:has(> :focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+    .direct-only input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("bad_parent.css"), bad_parent_css) if f.rule_id == "web.focus.outline-none"]) == 4
+
+    good_direct_css = """
+    .direct-only:has(> :focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+    .direct-only > input:focus-visible { outline: none; }
+    """
+    assert [f for f in analyze_css(Path("good_direct.css"), good_direct_css) if f.rule_id == "web.focus.outline-none"] == []
+
+    # 4. NSPanel scope isolation, titlebarAppearsTransparent reads / = false, and consistent chrome-native allow (P1)
+    mixed_swift = """
+    import AppKit
+    import SwiftUI
+
+    private final class HUDPanel: NSPanel {
+        override var canBecomeMain: Bool { false }
+    }
+
+    func unrelatedWindowHost(win: NSWindow) {
+        let host = NSHostingView(rootView: Text("Sneaky"))
+        win.contentView = host
+    }
+
+    func harmlessReads(win: NSWindow) {
+        if win.titlebarAppearsTransparent {
+            win.titlebarAppearsTransparent = false
+        }
+    }
+    """
+    mixed_sdk = [f for f in analyze_swift(Path("Mixed.swift"), mixed_swift, platform="macos") if f.rule_id == "SDK-001"]
+    assert len(mixed_sdk) == 1 and "NSHostingView" in mixed_sdk[0].snippet
+
+    allowed_traffic = """
+    import SwiftUI
+    struct Legend: View {
+        var body: some View {
+            // faber-allow: chrome-native status legend dots
+            HStack { Circle().fill(.red); Circle().fill(.yellow); Circle().fill(.green) }
+        }
+    }
+    """
+    assert [f for f in analyze_swift(Path("Legend.swift"), allowed_traffic, platform="macos") if f.rule_id == "SDK-001"] == []
+    assert [f for f in analyze_swift(Path("Legend.swift"), allowed_traffic.replace("// faber-allow: chrome-native status legend dots\n", ""), platform="ios") if f.rule_id == "SDK-001"] == []
+
+    # 5. Tier 2 evidence platform mismatch fails closed (P0) & early error receipt preserves platform + ruleId (P2)
+    t2_root = tmp_path / "t2_mismatch"
+    ev_dir = t2_root / "evidence"
+    ev_dir.mkdir(parents=True)
+    (ev_dir / "state-matrix.json").write_text(
+        json.dumps({
+            "platform": "macos",
+            "bundleId": "com.example.demo",
+            "windowTitle": "Demo",
+            "states": {
+                "multi_view": True,
+                "populated_scrolled": True,
+                "interactive": True,
+                "light_mode": True,
+                "dark_mode": True,
+            },
+        }),
+        encoding="utf-8",
+    )
+    t2_gate = run_gate(t2_root, strict=True, require_tier2=True, platform="web")
+    assert t2_gate["verdict"] == "FAIL"
+    assert t2_gate["tiers"]["tier2"] == "FAIL"
+    assert any("does not match requested --platform 'web'" in f["message"] for f in t2_gate["findings"])
+
+    missing_gate = run_gate(tmp_path / "does-not-exist", strict=True, platform="harmonyos")
+    assert missing_gate["verdict"] == "FAIL"
+    assert missing_gate["platform"] == "harmony"
+    assert missing_gate["findings"][0]["ruleId"] == "PROV-002"
+
 
 
 

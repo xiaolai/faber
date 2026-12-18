@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .grader import EXIT_INFRA, grade_bundle, observation_infra_reason
+from .guidelines import platform_key
 from .rules import ALL_RULES, Finding, make_finding
 
 GALLERY_TITLE_RE = re.compile(r"\b(gallery|storybook|preview|playground|catalog)\b", re.IGNORECASE)
@@ -71,6 +72,7 @@ def evaluate_tier2(
     *,
     require_tier2: bool = False,
     baseline_path: Optional[Path] = None,
+    platform: Optional[str] = None,
 ) -> Tuple[str, List[Finding], Dict[str, Any]]:
     """Evaluate Tier 2 runtime/visual evidence bundle if present (or fail-closed when required).
 
@@ -110,6 +112,28 @@ def evaluate_tier2(
     if not isinstance(data, dict):
         findings.append(make_finding("VIS-001", "Tier 2 evidence root must be a JSON object.", path=file_str))
         return "FAIL", findings, {"evidence_found": True}
+
+    if platform is not None:
+        raw_obs = str(data.get("platform") or data.get("os") or "").strip()
+        if raw_obs:
+            obs_norm = platform_key(raw_obs)
+            if obs_norm != platform:
+                findings.append(
+                    make_finding(
+                        "VIS-001",
+                        f"Tier 2 evidence platform '{raw_obs}' does not match requested --platform '{platform}'.",
+                        path=file_str,
+                        snippet=raw_obs,
+                    )
+                )
+        elif require_tier2:
+            findings.append(
+                make_finding(
+                    "VIS-001",
+                    f"Tier 2 evidence is missing platform identity required for --platform '{platform}'.",
+                    path=file_str,
+                )
+            )
 
     reason = observation_infra_reason(data, str(data.get("platform", "")))
     # VIS-003: Zero Gallery-Only Sign-Off

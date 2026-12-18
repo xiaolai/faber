@@ -244,7 +244,7 @@ SWIFT_NUMERIC_ARG_LABELS = {
 CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001")
 
 APPKIT_WINDOW_CHROME_RE = re.compile(
-    r"\btitlebarAppearsTransparent\b"
+    r"\btitlebarAppearsTransparent\s*=\s*(?!false\b)\S+"
     r"|\.styleMask\.insert\(\s*\.fullSizeContentView\s*\)"
     r"|\bstyleMask\s*(?:=|\|=)\s*[^\n]*\.fullSizeContentView\b"
     r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
@@ -258,18 +258,68 @@ APPKIT_HOSTING_VIEW_RE = re.compile(
 )
 
 NSPANEL_SUBCLASS_RE = re.compile(
-    r"\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*NSPanel\b[^{]*\{"
+    r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*:\s*NSPanel\b[^{]*\{"
 )
 NSPANEL_NON_ACTIVATING_RE = re.compile(
     r"\.nonactivatingPanel\b|\boverride\s+var\s+canBecomeMain\s*:\s*Bool\s*\{\s*(?:return\s+)?false\s*\}"
 )
 
 
-def _has_non_activating_nspanel_subclass(code: str) -> bool:
-    """Return True if the file defines a non-activating NSPanel overlay subclass."""
+def _non_activating_nspanel_names(code: str) -> set[str]:
+    """Return class names of non-activating NSPanel overlay subclasses defined in `code`."""
+    names: set[str] = set()
     for m in NSPANEL_SUBCLASS_RE.finditer(code):
         body, _ = extract_brace_block(code, m.end() - 1)
         if NSPANEL_NON_ACTIVATING_RE.search(body):
+            names.add(m.group(1))
+    return names
+
+
+def _enclosing_brace_scopes(code: str, pos: int) -> List[str]:
+    """Return enclosing `{ ... }` block bodies (innermost to outermost) containing `pos`."""
+    scopes: List[str] = []
+    stack: List[int] = []
+    in_str: Optional[str] = None
+    i = 0
+    n = len(code)
+    while i < n:
+        c = code[i]
+        if in_str:
+            if c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == in_str:
+                in_str = None
+        else:
+            if c in ('"', "'"):
+                in_str = c
+            elif c == "{":
+                stack.append(i)
+            elif c == "}":
+                if stack:
+                    open_idx = stack.pop()
+                    if open_idx < pos < i:
+                        scopes.append(code[open_idx : i + 1])
+        i += 1
+    return scopes
+
+
+def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> bool:
+    """Return True only when the hosting/effect view at `pos` is inside an NSPanel overlay scope (not an NSWindow scope)."""
+    if not panel_names:
+        return False
+    panel_re = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(panel_names | {"NSPanel"})) + r")\b")
+    scopes = _enclosing_brace_scopes(code, pos)
+    if not scopes:
+        return False
+    # Check innermost enclosing function/method/type scopes: must reference a non-activating NSPanel
+    # and must NOT reference NSWindow in the innermost scope.
+    if re.search(r"\bNSWindow\b", scopes[0]):
+        return False
+    for scope in scopes[:2]:
+        if re.search(r"\bNSWindow\b", scope):
+            return False
+        if panel_re.search(scope):
             return True
     return False
 
@@ -402,7 +452,12 @@ def _check_laundering_containers(
             )
 
 
-def _check_fake_traffic_lights(code: str, file_str: str, findings: List[Finding]) -> None:
+def _check_fake_traffic_lights(
+    code: str,
+    raw_lines: List[str],
+    file_str: str,
+    findings: List[Finding],
+) -> None:
     """Detect hand-drawn macOS traffic-light dots (3 Circles with red/yellow/green)."""
     for m in re.finditer(r"\bHStack\b[^{]*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
@@ -414,12 +469,15 @@ def _check_fake_traffic_lights(code: str, file_str: str, findings: List[Finding]
                 and bool(re.search(r"\.green\b|Color\.green|#27C93F|#28C840|0x27C93F", body, re.IGNORECASE))
             )
             if has_ryg:
+                line_no = line_at_offset(code, m.start())
+                if has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
+                    continue
                 findings.append(
                     make_finding(
                         "SDK-001",
                         "Hand-rolled fake macOS traffic lights (3 red/yellow/green Circles) detected; use native SwiftUI WindowGroup chrome.",
                         path=file_str,
-                        line=line_at_offset(code, m.start()),
+                        line=line_no,
                         snippet=m.group(0),
                     )
                 )
@@ -568,6 +626,7 @@ def _check_apple_hig_rules(
                 curr_raw = raw_lines[line_no - 1].lower() if line_no <= len(raw_lines) else ""
                 if (
                     has_allow_comment(raw_lines, line_no, "toolbar-hijack")
+                    or has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES)
                     or "allow-toolbar-hijack" in curr_raw
                     or "allow-toolbar-hijack" in prev_raw
                 ):
@@ -805,10 +864,11 @@ def analyze_swift_with_meta(
 
     # SDK-001: AppKit window chrome (narrowed to genuine custom-window-chrome anti-patterns)
     if macos:
-        is_nspanel_overlay_host = _has_non_activating_nspanel_subclass(code)
+        panel_names = _non_activating_nspanel_names(code)
         chrome_matches = list(APPKIT_WINDOW_CHROME_RE.finditer(code))
-        if not is_nspanel_overlay_host:
-            chrome_matches.extend(APPKIT_HOSTING_VIEW_RE.finditer(code))
+        for m in APPKIT_HOSTING_VIEW_RE.finditer(code):
+            if not _is_in_nspanel_overlay_scope(code, m.start(), panel_names):
+                chrome_matches.append(m)
         chrome_matches.sort(key=lambda m: m.start())
         seen_chrome_lines: set[int] = set()
         for m in chrome_matches:
@@ -827,7 +887,7 @@ def analyze_swift_with_meta(
                     )
                 )
 
-    _check_fake_traffic_lights(code, file_str, findings)
+        _check_fake_traffic_lights(code, raw_lines, file_str, findings)
 
     # SDK-003: iOS grouped chrome / toolbarBackground override on macOS
     for m in IOS_CHROME_ON_MACOS_RE.finditer(code) if macos else ():

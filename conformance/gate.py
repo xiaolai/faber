@@ -390,7 +390,7 @@ def run_gate(
 
     if not target.exists():
         missing = make_finding("PROV-002", f"Target path does not exist: {target}", path=str(target))
-        return {
+        err_receipt: Dict[str, Any] = {
             "verdict": "FAIL",
             "strict": strict,
             "target": str(target),
@@ -401,8 +401,11 @@ def run_gate(
             "provenance": {},
             "tier2_meta": {},
             "rules_total": len(ALL_RULES),
-            "findings": [missing.to_dict()],
+            "findings": [_serialize_gate_finding(missing, target.parent)],
         }
+        if norm_platform is not None:
+            err_receipt["platform"] = norm_platform
+        return err_receipt
 
     root = target if target.is_dir() else target.parent
     allowlist = _load_allowlist(root, allowlist_path)
@@ -414,7 +417,7 @@ def run_gate(
             changed_paths = _get_git_changed_files(root, git_ref=git_ref)
         except Exception as exc:
             err = make_finding("PROV-002", f"--changed-only failed: {exc}", path=str(target))
-            return {
+            err_receipt = {
                 "verdict": "FAIL",
                 "strict": strict,
                 "target": str(target),
@@ -427,8 +430,11 @@ def run_gate(
                 "provenance": {},
                 "tier2_meta": {},
                 "rules_total": len(ALL_RULES),
-                "findings": [err.to_dict()],
+                "findings": [_serialize_gate_finding(err, root)],
             }
+            if norm_platform is not None:
+                err_receipt["platform"] = norm_platform
+            return err_receipt
 
     # Optional baseline ratchet (--baseline <file>)
     baseline_counts: Optional[Counter[Tuple[str, ...]]] = None
@@ -437,7 +443,7 @@ def run_gate(
             baseline_counts = _load_baseline(baseline_path, root)
         except Exception as exc:
             err = make_finding("PROV-002", f"Failed to load baseline '{baseline_path}': {exc}", path=str(baseline_path))
-            return {
+            err_receipt = {
                 "verdict": "FAIL",
                 "strict": strict,
                 "target": str(target),
@@ -448,8 +454,11 @@ def run_gate(
                 "provenance": {},
                 "tier2_meta": {},
                 "rules_total": len(ALL_RULES),
-                "findings": [err.to_dict()],
+                "findings": [_serialize_gate_finding(err, root)],
             }
+            if norm_platform is not None:
+                err_receipt["platform"] = norm_platform
+            return err_receipt
 
     # --- Tier 0: Schema & Hash-Locked Provenance ---
     tier0_findings, provenance_info = verify_provenance(root) if target.is_dir() else ([], {})
@@ -510,6 +519,7 @@ def run_gate(
         tier2_status, tier2_findings, tier2_meta = evaluate_tier2(
             root,
             require_tier2=require_tier2,
+            platform=norm_platform,
             # The combined gate applies the budget once, after allowlisting.
         )
     else:

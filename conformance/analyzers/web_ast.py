@@ -98,7 +98,10 @@ _IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
 _ZERO_ALPHA_HEX_RE = re.compile(r"(?:#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b)", re.IGNORECASE)
 _COLOR_FN_START_RE = re.compile(r"\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\s*\(", re.IGNORECASE)
 _ATTR_BRACKET_RE = re.compile(r"\[((?:[^\]\"']|\"[^\"]*\"|'[^']*')*)\]")
-_ARIA_INVALID_ATTR_RE = re.compile(r"^\s*aria-invalid\s*=\s*[\"']?true[\"']?\s*$", re.IGNORECASE)
+_ARIA_INVALID_ATTR_RE = re.compile(
+    r"^\s*aria-invalid(?:\s*=\s*[\"']?true[\"']?)?\s*$",
+    re.IGNORECASE,
+)
 _CSS_LENGTH_TOKEN_RE = re.compile(
     r"^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|pt|ch|vh|vw|vmin|vmax|%)?|0)$",
     re.IGNORECASE,
@@ -458,8 +461,13 @@ def _is_transparent_color_expr(layer: str) -> bool:
     return False
 
 
-def _is_invalid_selector_branch(single_selector: str) -> bool:
+_MAX_SELECTOR_RECURSION_DEPTH = 32
+
+
+def _is_invalid_selector_branch(single_selector: str, *, _depth: int = 0) -> bool:
     """Return True if a single selector's subject targets an invalid state directly or via unconditional `:has`/`:is`/`:where`."""
+    if _depth > _MAX_SELECTOR_RECURSION_DEPTH:
+        return False
     cleaned = single_selector.strip().lstrip(">+~").strip()
     if not cleaned:
         return False
@@ -470,12 +478,33 @@ def _is_invalid_selector_branch(single_selector: str) -> bool:
     without_attrs = _ATTR_BRACKET_RE.sub("", direct)
     if re.search(r":invalid\b", without_attrs, re.IGNORECASE):
         return True
-    # Walk top-level functional pseudos on the subject: skip `:not(...)`, and for
+    # Walk top-level functional pseudos on the subject: skip `[...]` attribute selectors
+    # (so quoted strings cannot impersonate `:has(:invalid)`), skip `:not(...)`, and for
     # `:has(...)`, `:is(...)`, `:where(...)` require EVERY comma-separated branch to be invalid.
     lower = subj.lower()
     i = 0
     n = len(subj)
     while i < n:
+        if subj[i] == "[":
+            j = i + 1
+            in_q: Optional[str] = None
+            while j < n:
+                ch = subj[j]
+                if in_q:
+                    if ch == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if ch == in_q:
+                        in_q = None
+                else:
+                    if ch in ('"', "'"):
+                        in_q = ch
+                    elif ch == "]":
+                        j += 1
+                        break
+                j += 1
+            i = j
+            continue
         if lower.startswith(":not(", i):
             j = i + 5
             depth = 1
@@ -499,7 +528,7 @@ def _is_invalid_selector_branch(single_selector: str) -> bool:
                 j += 1
             inner = subj[i + len(matched) : j - 1]
             branches = _split_top_level_selectors(inner)
-            if branches and all(_is_invalid_selector_branch(b) for b in branches):
+            if branches and all(_is_invalid_selector_branch(b, _depth=_depth + 1) for b in branches):
                 return True
             i = j
             continue
@@ -592,11 +621,17 @@ def _has_focus_visible_selector(selector: str) -> bool:
     return ":focus-visible" in "".join(out)
 
 
-_PARENT_FOCUS_RING_SUFFIX_RE = re.compile(
-    r"(?::focus-within|:has\(\s*(?:>\s*)?(?:\*\s*)?:focus-visible\s*\))$",
+_PARENT_FOCUS_ANY_SUFFIX_RE = re.compile(
+    r"(?::focus-within|:has\(\s*(?:\*\s*)?:focus-visible\s*\))$",
+    re.IGNORECASE,
+)
+_PARENT_FOCUS_DIRECT_SUFFIX_RE = re.compile(
+    r":has\(\s*>\s*(?:\*\s*)?:focus-visible\s*\)$",
     re.IGNORECASE,
 )
 _INNER_FORM_CONTROL_RE = re.compile(r"^(?:input|textarea|select)(?:$|[.#\[:])", re.IGNORECASE)
+_OUTLINE_VISIBLE_STYLES = frozenset({"solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "auto"})
+_ZERO_LENGTH_TOKEN_RE = re.compile(r"^[+-]?(?:0(?:\.0+)?|\.0+)(?:px|rem|em|pt|ch|vh|vw|vmin|vmax|%)?$", re.IGNORECASE)
 
 
 def _normalize_css_selector(sel: str) -> str:
@@ -607,7 +642,7 @@ def _normalize_css_selector(sel: str) -> str:
 
 
 def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) -> bool:
-    """Return True if a rule block's effective `outline` / `outline-width` paints a visible focus ring."""
+    """Return True if a rule block's effective `outline` / `outline-width` + `outline-style` paints a visible focus ring."""
     effective: Dict[str, tuple[str, bool]] = {}
     for prop, val, _ in parsed_decls:
         if prop not in {"outline", "outline-width", "outline-style", "outline-color"}:
@@ -621,22 +656,31 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
         return False
     if "outline-color" in effective and _is_transparent_color_expr(effective["outline-color"][0]):
         return False
+    if "outline-width" in effective and _ZERO_LENGTH_TOKEN_RE.match(effective["outline-width"][0]):
+        return False
     if "outline" in effective:
         v = effective["outline"][0]
         if v not in _INVISIBLE_SHADOW_VALS and not _is_transparent_color_expr(v):
             tokens = v.split()
-            if not any(t in {"none", "hidden"} for t in tokens):
-                return True
-    if "outline-width" in effective:
+            if not any(t in {"none", "hidden"} or _ZERO_LENGTH_TOKEN_RE.match(t) for t in tokens):
+                if any(t in _OUTLINE_VISIBLE_STYLES or t.startswith("var(") for t in tokens):
+                    return True
+    if "outline-width" in effective and "outline-style" in effective:
         w = effective["outline-width"][0]
-        if w not in _INVISIBLE_SHADOW_VALS and not re.match(r"^0(?:\.0+)?(?:px|rem|em|pt)?$", w):
+        st = effective["outline-style"][0]
+        if (
+            w not in _INVISIBLE_SHADOW_VALS
+            and not _ZERO_LENGTH_TOKEN_RE.match(w)
+            and (st in _OUTLINE_VISIBLE_STYLES or st.startswith("var("))
+        ):
             return True
     return False
 
 
-def _collect_composite_focus_parents(code: str) -> Set[str]:
-    """Return normalized parent selectors that define a visible `box-shadow` or `outline` on `:has(:focus-visible)` or `:focus-within`."""
-    parents: Set[str] = set()
+def _collect_composite_focus_parents(code: str) -> tuple[Set[str], Set[str]]:
+    """Return `(any_descendant_parents, direct_child_only_parents)` with unconditional visible focus rings."""
+    any_parents: Set[str] = set()
+    direct_parents: Set[str] = set()
     i = 0
     n = len(code)
     while i < n:
@@ -644,11 +688,15 @@ def _collect_composite_focus_parents(code: str) -> Set[str]:
         if brace_idx == -1:
             break
         selector = code[i:brace_idx].strip()
-        if selector.startswith(("@media", "@container", "@supports", "@layer")):
+        # Only recurse into unconditional @layer; skip conditional @media/@container/@supports blocks
+        # so e.g. `@media print` never exempts an unconditional screen `outline: none`.
+        if selector.startswith("@layer"):
             i = brace_idx + 1
             continue
         body, close_idx = extract_brace_block(code, brace_idx)
         i = close_idx + 1
+        if selector.startswith("@"):
+            continue
         if ":focus-within" not in selector.lower() and ":focus-visible" not in selector.lower():
             continue
         parsed_decls: List[tuple[str, str, int]] = []
@@ -661,23 +709,34 @@ def _collect_composite_focus_parents(code: str) -> Set[str]:
         if not (_effective_box_shadow_is_visible(parsed_decls) or _effective_outline_is_visible(parsed_decls)):
             continue
         for part in _split_top_level_selectors(selector):
-            m = _PARENT_FOCUS_RING_SUFFIX_RE.search(part.strip())
+            stripped = part.strip()
+            m_any = _PARENT_FOCUS_ANY_SUFFIX_RE.search(stripped)
+            m_dir = None if m_any else _PARENT_FOCUS_DIRECT_SUFFIX_RE.search(stripped)
+            m = m_any or m_dir
             if not m:
                 continue
-            base = part.strip()[: m.start()].strip()
+            base = stripped[: m.start()].strip()
             if not base:
                 continue
             # Require unconditional parent container selector (not negated or error-state-only)
             low_base = base.lower()
             if ":not(" in low_base or ":invalid" in low_base or "aria-invalid" in low_base:
                 continue
-            parents.add(_normalize_css_selector(base))
-    return parents
+            norm_base = _normalize_css_selector(base)
+            if m_any:
+                any_parents.add(norm_base)
+            else:
+                direct_parents.add(norm_base)
+    return any_parents, direct_parents
 
 
-def _is_composite_inner_field_with_parent_ring(selector: str, focus_parents: Set[str]) -> bool:
-    """Return True when every comma-separated selector targets an inner `<input>`/`<textarea>`/`<select>` whose parent defines a visible focus ring."""
-    if not focus_parents:
+def _is_composite_inner_field_with_parent_ring(
+    selector: str,
+    any_parents: Set[str],
+    direct_parents: Set[str],
+) -> bool:
+    """Return True when every comma-separated selector targets an inner `<input>`/`<textarea>`/`<select>` whose parent defines a matching visible focus ring."""
+    if not any_parents and not direct_parents:
         return False
     parts = _split_top_level_selectors(selector)
     if not parts:
@@ -698,12 +757,18 @@ def _is_composite_inner_field_with_parent_ring(selector: str, focus_parents: Set
                 last_comb = idx
         if last_comb == -1:
             return False
-        ancestor = _normalize_css_selector(p[:last_comb].rstrip(" \t\n>"))
+        # Determine whether the combinator separating ancestor and child is a direct-child `>`.
+        comb_segment = p[: last_comb + 1]
+        is_direct_child = comb_segment.rstrip(" \t\n").endswith(">")
+        ancestor = _normalize_css_selector(comb_segment.rstrip(" \t\n>"))
         child = p[last_comb + 1 :].strip()
-        if not ancestor or ancestor not in focus_parents:
+        if not ancestor or not _INNER_FORM_CONTROL_RE.match(child):
             return False
-        if not _INNER_FORM_CONTROL_RE.match(child):
-            return False
+        if ancestor in any_parents:
+            continue
+        if is_direct_child and ancestor in direct_parents:
+            continue
+        return False
     return True
 
 
@@ -758,7 +823,7 @@ def analyze_css(
         re.search(r"@define-color\b|@(?:window|view|card|accent|success|warning|error)_[a-z_]+|alpha\s*\(\s*@", code)
     )
     has_focus_visible_fallback = _has_focus_visible_indicator(code)
-    composite_focus_parents = _collect_composite_focus_parents(code)
+    composite_any_parents, composite_direct_parents = _collect_composite_focus_parents(code)
     has_motion_decl = "@keyframes" in code.lower()
     first_motion_line = 0
 
@@ -885,7 +950,9 @@ def analyze_css(
                 if (
                     not is_pointer_only_focus_sel
                     and not block_has_visible_focus_box_shadow
-                    and not _is_composite_inner_field_with_parent_ring(selector, composite_focus_parents)
+                    and not _is_composite_inner_field_with_parent_ring(
+                        selector, composite_any_parents, composite_direct_parents
+                    )
                     and (is_focus_visible_sel or not has_focus_visible_fallback)
                     and not has_allow_comment(
                         raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)
