@@ -53,6 +53,39 @@ _MACOS_TOKEN_RE = re.compile(
 _IOS_TOKEN_RE = re.compile(r"(?<![A-Za-z])ios(?![a-z])|(?:^|[^A-Za-z]|[a-z])(?:iOS|IOS)(?=$|[^a-z])")
 
 
+def _eval_swift_if_cond_for_os(cond: str, target_os: str) -> Optional[bool]:
+    """Evaluate whether a Swift `#if <cond>` expression can be true on `target_os` ('macOS' or 'iOS')."""
+    # Replace os(macOS)/os(iOS)/os(...) with Python booleans; treat other flags (e.g. DEBUG) as True.
+    def _repl_os(m: re.Match[str]) -> str:
+        return "True" if m.group(1) == target_os else "False"
+
+    expr = re.sub(r"\bos\(\s*([A-Za-z0-9_]+)\s*\)", _repl_os, cond)
+    # Replace other Swift compile-time functions like canImport(AppKit), arch(arm64), targetEnvironment(...)
+    expr = re.sub(r"\b(?:canImport|arch|targetEnvironment|swift|compiler)\s*\([^)]*\)", "True", expr)
+    expr = expr.replace("&&", " and ").replace("||", " or ")
+    expr = re.sub(r"!(?!=)", " not ", expr)
+    # Replace remaining identifiers (DEBUG, RELEASE, etc.) other than True/False/and/or/not with True
+    expr = re.sub(r"\b(?!True\b|False\b|and\b|or\b|not\b)[A-Za-z_][A-Za-z0-9_]*\b", "True", expr)
+    try:
+        import ast as _ast
+
+        tree = _ast.parse(expr.strip(), mode="eval")
+        def _eval(node: _ast.AST) -> bool:
+            if isinstance(node, _ast.Constant) and isinstance(node.value, bool):
+                return node.value
+            if isinstance(node, _ast.UnaryOp) and isinstance(node.op, _ast.Not):
+                return not _eval(node.operand)
+            if isinstance(node, _ast.BoolOp) and isinstance(node.op, _ast.And):
+                return all(_eval(v) for v in node.values)
+            if isinstance(node, _ast.BoolOp) and isinstance(node.op, _ast.Or):
+                return any(_eval(v) for v in node.values)
+            raise ValueError("unsupported")
+
+        return _eval(tree.body)
+    except Exception:
+        return None
+
+
 def _top_level_os_guard(source: str) -> Optional[str]:
     """Return 'macos', 'ios', or 'both' if the entire non-import file body is guarded by `#if os(...)`."""
     stripped = strip_c_comments(source, nested_block=True)
@@ -64,7 +97,8 @@ def _top_level_os_guard(source: str) -> Optional[str]:
     if len(body_lines) < 2:
         return None
     first = body_lines[0]
-    if not re.match(r"^#\s*if\b", first) or not re.match(r"^#\s*endif\b", body_lines[-1]):
+    m_if = re.match(r"^#\s*if\s+(.+)$", first)
+    if not m_if or not re.match(r"^#\s*endif\b", body_lines[-1]):
         return None
     has_top_branch = False
     depth = 0
@@ -80,16 +114,20 @@ def _top_level_os_guard(source: str) -> Optional[str]:
                 return None
     if depth != 0:
         return None
-    mentions_macos = bool(re.search(r"\bos\(\s*macOS\s*\)", first))
-    mentions_ios = bool(re.search(r"\bos\(\s*iOS\s*\)", first))
-    if not (mentions_macos or mentions_ios):
+    cond = m_if.group(1)
+    if not re.search(r"\bos\(\s*(?:macOS|iOS)\s*\)", cond):
         return None
-    if has_top_branch or "||" in first or (mentions_macos and mentions_ios):
+    if has_top_branch:
         return "both"
-    m = re.match(r"^#\s*if\s+os\(\s*(macOS|iOS)\s*\)(?:\s*&&.*)?$", first)
-    if not m:
+    can_mac = _eval_swift_if_cond_for_os(cond, "macOS")
+    can_ios = _eval_swift_if_cond_for_os(cond, "iOS")
+    if can_mac is True and can_ios is False:
+        return "macos"
+    if can_ios is True and can_mac is False:
+        return "ios"
+    if can_mac is True and can_ios is True:
         return "both"
-    return "macos" if m.group(1) == "macOS" else "ios"
+    return None
 
 
 def is_swift_file_for_platform(
@@ -798,16 +836,16 @@ def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos")
             for line_no, lit, start_b, end_b in str_lits:
                 if not any(p.search(lit) for p in PLACEHOLDER_PATTERNS):
                     continue
-                if is_hotkey_unassigned_context(raw_lines, line_no, lit):
-                    continue
-                if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
-                    continue
                 line_start_b = source_bytes.rfind(b"\n", 0, start_b) + 1
                 line_end_b = source_bytes.find(b"\n", end_b)
                 if line_end_b == -1:
                     line_end_b = len(source_bytes)
                 before = source_bytes[line_start_b:start_b].decode("utf-8", errors="replace")
                 after = source_bytes[end_b:line_end_b].decode("utf-8", errors="replace")
+                if is_hotkey_unassigned_context(raw_lines, line_no, lit, col_start=len(before)):
+                    continue
+                if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
+                    continue
                 if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
                     continue
                 findings.append(

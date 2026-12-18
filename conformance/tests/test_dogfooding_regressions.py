@@ -590,5 +590,51 @@ def test_codex_round2_edge_cases_2159(tmp_path: Path):
     assert len([f for f in analyze_ts_html(Path("tricky.html"), tricky_meta) if f.rule_id == "TOK-002"]) == 1
 
 
+def test_codex_round3_edge_cases_2159(tmp_path: Path):
+    # 1. Malformed multi-platform baseline fails with INVALID_BASELINE instead of crashing or silently passing
+    bad_bp = tmp_path / "bad_baseline.json"
+    bad_bp.write_text(json.dumps({"mode": "multi-platform", "results": [{"platform": "web", "findings": 123}]}), encoding="utf-8")
+    src = tmp_path / "App.tsx"
+    src.write_text('export const A = () => <div style={{ color: "#112233" }} />;', encoding="utf-8")
+    res = run_unified_audit(target_path=src, platform="web", static=True, baseline_path=bad_bp)
+    assert res["reason"] == "INVALID_BASELINE"
+
+    # 2. CSS Round 3 edge cases: zero-geometry & slash-alpha shadows, mixed :is(:focus,.raised),
+    #    nested :not(:not(:focus-visible)), border-field-active & multi-side border-color, quoted '>' in meta
+    css_r3 = """
+    .z:focus-visible { outline: none; box-shadow: 0 0 0 0 currentColor; }
+    .a:focus-visible { outline: none; box-shadow: 0 0 0 var(--w) rgb(0 0 0 / 0); }
+    button:is(:focus, .raised) { outline: none; box-shadow: 0 2px 6px var(--elevation); }
+    button:not(:not(:focus-visible)) { outline: none; }
+    input:focus { border-color: var(--ds-border-field-active); }
+    textarea:focus { border-color: var(--ds-border-field) var(--accent); }
+    """
+    r3_f = analyze_css(Path("r3.css"), css_r3)
+    assert len([f for f in r3_f if f.rule_id == "web.focus.outline-none"]) == 4
+    assert len([f for f in r3_f if f.rule_id == "TOK-002"]) == 2
+
+    gt_meta = '<meta name="theme-color" media="(width > 600px)" content="#ff0000" data-extra="#abcdef">'
+    gt_f = [f for f in analyze_ts_html(Path("gt.html"), gt_meta) if f.rule_id == "TOK-002"]
+    assert len(gt_f) == 1 and "#abcdef" in gt_f[0].snippet
+
+    # 3. Same-line semicolon isolation + multiline continuation for hotkey "Unassigned"
+    same_line = 'import SwiftUI\nstruct V: View { var body: some View { Text(owner ?? "Unassigned"); Text(shortcut ?? "Unassigned") } }\n'
+    same_hits = [f for f in analyze_swift(Path("S.swift"), same_line) if f.rule_id == "OPT-003"]
+    assert len(same_hits) == 1
+
+    wrapped = 'import SwiftUI\nstruct W: View { var body: some View { Text(currentShortcut ??\n  "Unassigned") } }\n'
+    assert not any(f.rule_id == "OPT-003" for f in analyze_swift(Path("W.swift"), wrapped))
+
+    # 4. Equivalent Swift guards: `DEBUG && os(iOS)` and `!os(macOS)` exclude macOS
+    g1 = tmp_path / "swift_guards" / "DebugIOS.swift"
+    g1.parent.mkdir(parents=True)
+    g1.write_text("import SwiftUI\n#if DEBUG && os(iOS)\nstruct A: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+    g2 = tmp_path / "swift_guards" / "NotMac.swift"
+    g2.write_text("import SwiftUI\n#if !os(macOS)\nstruct B: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+    assert run_unified_audit(target_path=g1.parent, platform="macos", static=True)["findings"] == []
+    assert len(run_unified_audit(target_path=g1.parent, platform="ios", static=True)["findings"]) == 2
+
+
+
 
 

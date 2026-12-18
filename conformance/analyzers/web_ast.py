@@ -82,14 +82,25 @@ INLINE_HTML_OUTLINE_NONE_RE = re.compile(
 )
 _NOT_PSEUDO_RE = re.compile(r":not\([^)]*\)", re.IGNORECASE)
 _NOT_FOCUS_VISIBLE_RE = re.compile(r":not\(\s*:focus-visible\s*\)", re.IGNORECASE)
-_BORDER_FIELD_VAR_RE = re.compile(r"^\s*var\s*\(\s*--[A-Za-z0-9_-]*border[-_]field\b", re.IGNORECASE)
+_BORDER_FIELD_VAR_RE = re.compile(
+    r"^(?:var\s*\(\s*--[A-Za-z0-9_-]*border[-_]field\s*\)\s*)+$",
+    re.IGNORECASE,
+)
 _INVALID_FOCUS_SEL_RE = re.compile(r"(?:aria-invalid\s*=\s*[\"']?true[\"']?|:invalid\b)", re.IGNORECASE)
-_SEMANTIC_ERROR_VAR_RE = re.compile(r"^\s*var\s*\(\s*--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)\b", re.IGNORECASE)
-_META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_SEMANTIC_ERROR_VAR_RE = re.compile(
+    r"^(?:var\s*\(\s*--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)\s*\)\s*)+$",
+    re.IGNORECASE,
+)
+_META_TAG_RE = re.compile(r"""<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.IGNORECASE | re.DOTALL)
+_CONTENT_ATTR_BEFORE_RE = re.compile(r"(?:^|\s)content\s*=\s*$", re.IGNORECASE)
 _INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inherit"})
 _IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
 _TRANSPARENT_SHADOW_COLOR_RE = re.compile(
-    r"(?:\btransparent\b|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?\s*\)|#(?:0{4}|0{8})\b)",
+    r"(?:\btransparent\b|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?\s*\)|/\s*0(?:\.0+)?%?\s*\)|#(?:0{4}|0{8})\b)",
+    re.IGNORECASE,
+)
+_CSS_LENGTH_TOKEN_RE = re.compile(
+    r"^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|pt|ch|vh|vw|vmin|vmax|%)?|0)$",
     re.IGNORECASE,
 )
 
@@ -201,6 +212,35 @@ def _selector_subject(single_selector: str) -> str:
     return single_selector[last_comb + 1 :].strip()
 
 
+def _has_top_level_not_focus_visible(subj: str) -> bool:
+    """Return True only when `subj` has a top-level `:not(:focus-visible)` (never nested `:not(:not(:focus-visible))`)."""
+    i = 0
+    n = len(subj)
+    lower = subj.lower()
+    depth = 0
+    while i < n:
+        if depth == 0 and lower.startswith(":not(", i):
+            j = i + 5
+            inner_depth = 1
+            while j < n and inner_depth > 0:
+                if subj[j] == "(":
+                    inner_depth += 1
+                elif subj[j] == ")":
+                    inner_depth -= 1
+                j += 1
+            inner = lower[i + 5 : j - 1].strip()
+            if inner == ":focus-visible":
+                return True
+            i = j
+            continue
+        if subj[i] == "(":
+            depth += 1
+        elif subj[i] == ")":
+            depth = max(0, depth - 1)
+        i += 1
+    return False
+
+
 def _is_pointer_only_focus_selector(selector: str) -> bool:
     """Return True when every comma-separated selector's subject directly targets `:not(:focus-visible)`."""
     parts = _split_top_level_selectors(selector)
@@ -208,17 +248,46 @@ def _is_pointer_only_focus_selector(selector: str) -> bool:
         return False
     for p in parts:
         subj = _strip_functional_pseudos(_selector_subject(p), ("is", "where", "has"))
-        if not _NOT_FOCUS_VISIBLE_RE.search(subj):
+        if not _has_top_level_not_focus_visible(subj):
             return False
     return True
 
 
+def _is_focus_subject(single_selector: str) -> bool:
+    """Return True only when a single selector's subject is unconditionally in a `:focus*` state."""
+    subj = _selector_subject(single_selector)
+    direct = _strip_functional_pseudos(subj, ("not", "is", "where", "has"))
+    if ":focus" in direct.lower():
+        return True
+    # Check `:is(...)` / `:where(...)` directly on the subject: every inner branch must be a focus subject.
+    lower = subj.lower()
+    i = 0
+    n = len(subj)
+    while i < n:
+        matched = next((p for p in (":is(", ":where(") if lower.startswith(p, i)), None)
+        if matched is not None:
+            j = i + len(matched)
+            depth = 1
+            while j < n and depth > 0:
+                if subj[j] == "(":
+                    depth += 1
+                elif subj[j] == ")":
+                    depth -= 1
+                j += 1
+            inner = subj[i + len(matched) : j - 1]
+            branches = _split_top_level_selectors(inner)
+            if branches and all(_is_focus_subject(b) for b in branches):
+                return True
+            i = j
+            continue
+        i += 1
+    return False
+
+
 def _all_selectors_are_focus(selector: str) -> bool:
-    """Return True only when every comma-separated selector branch targets a `:focus*` state outside `:not(...)`."""
+    """Return True only when every comma-separated selector branch targets a `:focus*` subject."""
     parts = _split_top_level_selectors(selector)
-    if not parts:
-        return False
-    return all(":focus" in _strip_functional_pseudos(p, ("not",)).lower() for p in parts)
+    return bool(parts) and all(_is_focus_subject(p) for p in parts)
 
 
 def _is_invalid_focus_selector(selector: str) -> bool:
@@ -233,8 +302,25 @@ def _is_invalid_focus_selector(selector: str) -> bool:
     return True
 
 
+def _is_zero_geometry_shadow_layer(layer: str) -> bool:
+    """Return True if all length tokens in a box-shadow layer are zero (e.g. `0 0 0 0 currentColor`)."""
+    # Remove function calls like rgb(...), var(...) before tokenizing lengths
+    without_fns = re.sub(r"[A-Za-z_-]+\s*\([^)]*\)", "", layer)
+    if "var(" in layer.lower():
+        # If any var(--...) is used as a length (not purely color), assume non-zero geometry
+        # unless 4 explicit zero lengths are already present.
+        lengths = [tok for tok in without_fns.split() if _CSS_LENGTH_TOKEN_RE.match(tok)]
+        if len(lengths) < 4:
+            return False
+    else:
+        lengths = [tok for tok in without_fns.split() if _CSS_LENGTH_TOKEN_RE.match(tok)]
+    if len(lengths) < 2:
+        return False
+    return all(re.match(r"^[+-]?0(?:\.0+)?(?:[a-z%]+)?$", tok, re.IGNORECASE) for tok in lengths)
+
+
 def _is_visible_shadow_value(clean_val: str) -> bool:
-    """Return True when a normalized CSS `box-shadow` value has at least one visible (non-transparent) layer."""
+    """Return True when a normalized CSS `box-shadow` value has at least one visible (non-transparent, non-zero) layer."""
     if not clean_val or clean_val in _INVISIBLE_SHADOW_VALS:
         return False
     layers = _split_top_level_selectors(clean_val)
@@ -244,6 +330,8 @@ def _is_visible_shadow_value(clean_val: str) -> bool:
         if layer in _INVISIBLE_SHADOW_VALS:
             continue
         if _TRANSPARENT_SHADOW_COLOR_RE.search(layer):
+            continue
+        if _is_zero_geometry_shadow_layer(layer):
             continue
         return True
     return False
@@ -485,9 +573,10 @@ def analyze_css(
                         )
                     )
                 if prop == "border-color":
-                    is_field_border_var = bool(_BORDER_FIELD_VAR_RE.match(val))
+                    clean_border_val = _IMPORTANT_RE.sub("", val).strip()
+                    is_field_border_var = bool(_BORDER_FIELD_VAR_RE.match(clean_border_val))
                     is_invalid_semantic_err = bool(
-                        _is_invalid_focus_selector(selector) and _SEMANTIC_ERROR_VAR_RE.match(val)
+                        _is_invalid_focus_selector(selector) and _SEMANTIC_ERROR_VAR_RE.match(clean_border_val)
                     )
                     if not is_field_border_var and not is_invalid_semantic_err and not has_allow_comment(
                         raw_lines, line_no, "raw-color", aliases=("TOK-002", "web.color.semantic")
@@ -787,7 +876,7 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
                 )
             )
 
-    # TOK-002: Raw hex colors in TSX/HTML (skip HTML <meta name="theme-color" content="#...">)
+    # TOK-002: Raw hex colors in TSX/HTML (skip `content="#..."` inside `<meta name="theme-color">`)
     if not is_token_definition_file(path, source):
         theme_color_spans = [
             (tm.start(), tm.end())
@@ -795,7 +884,10 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
             if _is_meta_theme_color_tag(tm.group(0))
         ]
         for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']', code_markup):
-            if any(start <= m.start() and m.end() <= end for start, end in theme_color_spans):
+            if any(
+                start <= m.start() and m.end() <= end and _CONTENT_ATTR_BEFORE_RE.search(code_markup[start : m.start()])
+                for start, end in theme_color_spans
+            ):
                 continue
             line_no = line_at_offset(code_markup, m.start())
             if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):

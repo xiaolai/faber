@@ -255,11 +255,23 @@ def _load_unified_baseline(baseline_path: Path, platform: str) -> Counter[Tuple[
                 ),
                 None,
             )
-            entries: List[Any] = list((matched.get("findings") or []) if isinstance(matched, dict) else [])
-            # Preserve exact baseline round-trips for shared Apple findings deduplicated in multi-platform output.
-            if isinstance(matched, dict) and isinstance(matched.get("deduplicatedFindings"), list):
-                entries.extend(matched["deduplicatedFindings"])
-            data = entries
+            if matched is None:
+                data = []
+            else:
+                raw_findings = matched.get("findings")
+                if raw_findings is None:
+                    entries: List[Any] = []
+                elif isinstance(raw_findings, list):
+                    entries = list(raw_findings)
+                else:
+                    raise ValueError(f"Invalid findings list for platform '{platform}' in {baseline_path}")
+                # Preserve exact baseline round-trips for shared Apple findings deduplicated in multi-platform output.
+                raw_dedup = matched.get("deduplicatedFindings")
+                if raw_dedup is not None:
+                    if not isinstance(raw_dedup, list):
+                        raise ValueError(f"Invalid deduplicatedFindings list for platform '{platform}' in {baseline_path}")
+                    entries.extend(raw_dedup)
+                data = entries
         else:
             if data.get("platform") and platform_key(data["platform"]) != platform:
                 return Counter()

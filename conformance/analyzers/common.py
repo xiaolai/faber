@@ -703,7 +703,16 @@ def has_token_arithmetic(expr: str, token_prefixes: Sequence[str]) -> bool:
                 re.search(r"\d(?:\.\d+)?(?:\.(?:dp|sp)|px|dp|sp)?\s*[+\-*/]", expr))
 
 
-def is_hotkey_unassigned_context(lines: Sequence[str], line_no: int, lit: str) -> bool:
+_CONTINUATION_TAIL_RE = re.compile(r"(?:\?\?|\|\||[?:=(,{])\s*$")
+
+
+def is_hotkey_unassigned_context(
+    lines: Sequence[str],
+    line_no: int,
+    lit: str,
+    *,
+    col_start: Optional[int] = None,
+) -> bool:
     """Return True when an 'Unassigned' literal is clearly a keyboard-shortcut / hotkey empty-state label."""
     if not re.search(r"\bUnassigned\b", lit):
         return False
@@ -712,11 +721,25 @@ def is_hotkey_unassigned_context(lines: Sequence[str], line_no: int, lit: str) -
     idx = line_no - 1
     if not (0 <= idx < len(lines)):
         return False
-    # 1. Same-line match (excluding SwiftUI `.keyboardShortcut(...)` button modifiers)
-    same_line = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", lines[idx])
+    # 1. Local expression clause on the same line (bounded by `;` so sibling statements on one line never leak)
+    raw_line = lines[idx]
+    if col_start is not None and 0 <= col_start <= len(raw_line):
+        stmt_start = raw_line.rfind(";", 0, col_start) + 1
+        stmt_end = raw_line.find(";", col_start + len(lit))
+        if stmt_end == -1:
+            stmt_end = len(raw_line)
+        local_clause = raw_line[stmt_start:stmt_end]
+    else:
+        local_clause = raw_line
+    same_line = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", local_clause)
     if HOTKEY_CONTEXT_RE.search(same_line):
         return True
-    # 2. Enclosing block header up to 4 lines above: only inspect lines that open an unclosed
+    # 2. Immediately preceding continuation line (e.g. `currentShortcut ??\n "Unassigned"`)
+    if idx > 0 and _CONTINUATION_TAIL_RE.search(lines[idx - 1].rstrip()):
+        prev_clean = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", lines[idx - 1])
+        if HOTKEY_CONTEXT_RE.search(prev_clean):
+            return True
+    # 3. Enclosing block header up to 4 lines above: only inspect lines that open an unclosed
     #    brace block (`{` count > `}` count) so preceding closed sibling statements never leak context.
     brace_balance = 0
     for i in range(idx - 1, max(-1, idx - 5), -1):
@@ -750,7 +773,8 @@ def find_placeholders(code: str) -> List[Tuple[int, str]]:
         if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
             continue
         line_no = line_at_offset(code, m.start())
-        if is_hotkey_unassigned_context(lines, line_no, lit):
+        col_start = m.start() - line_start
+        if is_hotkey_unassigned_context(lines, line_no, lit, col_start=col_start):
             continue
         hits.append((line_no, lit))
     return hits

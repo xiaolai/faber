@@ -173,6 +173,22 @@ extension OrthogonalCommands {
         let dirs: [URL]
     }
 
+    private static func pruneNestedDirectories(_ urls: [URL]) -> [URL] {
+        let sorted = urls.map(\.standardizedFileURL).sorted { $0.path.count < $1.path.count }
+        var kept: [URL] = []
+        for candidate in sorted {
+            let candPath = candidate.path
+            let covered = kept.contains { parent in
+                let p = parent.path.hasSuffix("/") ? parent.path : parent.path + "/"
+                return candPath == parent.path || candPath.hasPrefix(p)
+            }
+            if !covered {
+                kept.append(candidate)
+            }
+        }
+        return kept.sorted { $0.path < $1.path }
+    }
+
     private static func discoverStaticAuditPlatforms(at baseDir: URL, manifestPath: String?) -> [StaticPlatformTarget] {
         let fm = FileManager.default
         var isDir: ObjCBool = false
@@ -213,7 +229,7 @@ extension OrthogonalCommands {
                         let dirs: [URL] = if hasUnscopedTarget.contains(platform) {
                             [baseDir]
                         } else {
-                            (pathsByPlatform[platform] ?? [baseDir.path]).sorted().map { URL(fileURLWithPath: $0) }
+                            pruneNestedDirectories((pathsByPlatform[platform] ?? [baseDir.path]).map { URL(fileURLWithPath: $0) })
                         }
                         return StaticPlatformTarget(platform: platform, dirs: dirs)
                     }
