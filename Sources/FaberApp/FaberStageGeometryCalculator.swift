@@ -84,6 +84,60 @@ enum FaberStageGeometryCalculator {
         return FaberWindowRect(x: originX, y: originY, width: winW, height: winH)
     }
 
+    /// Convenience overload computing the default 16:9 window frame from boolean sidebar visibility flags.
+    static func defaultWindowFrame(
+        visibleScreen: FaberWindowRect,
+        leftSidebarVisible: Bool,
+        rightInspectorVisible: Bool,
+        leadingSlotWidth: Double = Double(WorkbenchMetrics.sidebarWidth + StudioMetrics.sidebarDividerWidth),
+        trailingSlotWidth: Double = Double(WorkbenchMetrics.inspectorWidth + StudioMetrics.sidebarDividerWidth),
+        titlebarHeight: Double = defaultTitlebarHeight,
+        includeFilmstrip: Bool = false,
+        minWindowWidth: Double = Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+        minWindowHeight: Double = Double(WorkbenchMetrics.windowMinHeight)
+    ) -> FaberWindowRect {
+        defaultWindowFrame(
+            visibleScreen: visibleScreen,
+            leadingSlotWidth: leftSidebarVisible ? leadingSlotWidth : 0,
+            trailingSlotWidth: rightInspectorVisible ? trailingSlotWidth : 0,
+            titlebarHeight: titlebarHeight,
+            includeFilmstrip: includeFilmstrip,
+            minWindowWidth: minWindowWidth,
+            minWindowHeight: minWindowHeight
+        )
+    }
+
+    /// Ensures a restored user-customized window frame is wide enough for persisted open sidebar(s)
+    /// without clipping the center stage or overflowing `visibleScreen`.
+    static func clampedRestoredFrame(
+        _ frame: FaberWindowRect,
+        visibleScreen: FaberWindowRect?,
+        leadingSlotWidth: Double,
+        trailingSlotWidth: Double,
+        minWindowWidth: Double = Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+        minCenterWidth: Double = Double(StudioMetrics.sidebarMinCenterWidth)
+    ) -> FaberWindowRect {
+        let safeLeading = leadingSlotWidth.isFinite ? max(0, leadingSlotWidth) : 0
+        let safeTrailing = trailingSlotWidth.isFinite ? max(0, trailingSlotWidth) : 0
+        let requiredMinWidth = max(minWindowWidth, safeLeading + safeTrailing + minCenterWidth).rounded()
+
+        var targetWidth = max(frame.width, requiredMinWidth).rounded()
+        var targetX = frame.x.rounded()
+
+        if let screen = visibleScreen, screen.width.isFinite, screen.width > 0 {
+            targetWidth = min(targetWidth, max(minWindowWidth, screen.width.rounded())).rounded()
+            let maxOriginX = max(screen.minX, screen.maxX - targetWidth)
+            targetX = min(maxOriginX, max(screen.minX, targetX)).rounded()
+        }
+
+        return FaberWindowRect(
+            x: targetX,
+            y: frame.y,
+            width: targetWidth,
+            height: frame.height
+        )
+    }
+
     /// Computes the live Focus canvas dimensions inside a given window frame.
     static func liveCanvasSize(
         for windowFrame: FaberWindowRect,

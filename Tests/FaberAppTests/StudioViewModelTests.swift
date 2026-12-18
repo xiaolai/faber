@@ -201,11 +201,11 @@ struct StudioViewModelTests {
         #expect(fav16?.height == StudioMetrics.favicon16PixelSize)
     }
 
-    @Test("Window default size is 1624x780 (minHeight 640) with unified 304pt sidebars, balanced sidepane top padding, and StageEnvironmentBar renders across all 8 modes")
+    @Test("Window default size is 1312x889 (collapsed 16:9 default, minHeight 640) with unified 304pt sidebars, balanced sidepane top padding, and StageEnvironmentBar renders across all 8 modes")
     @MainActor
     func windowBudgetAndStageEnvironmentBarAllModes() {
-        #expect(StudioMetrics.windowDefaultWidth == 1624)
-        #expect(StudioMetrics.windowDefaultHeight == 780)
+        #expect(StudioMetrics.windowDefaultWidth == 1312)
+        #expect(StudioMetrics.windowDefaultHeight == 889)
         #expect(StudioMetrics.windowMinWidth == 1080)
         #expect(StudioMetrics.windowMinHeight == 640)
         #expect(StudioMetrics.sidebarWidth == 304)

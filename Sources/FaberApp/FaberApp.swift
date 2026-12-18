@@ -14,8 +14,10 @@ struct FaberApp: App {
     @State private var atlasViewModel = HIGAtlasViewModel()
     @AppStorage("faber.ui.activeWorkspace") private var activeWorkspaceRaw: String = WorkbenchMode.workbench.rawValue
     #endif
-    @AppStorage("faber.ui.leftSidebarVisible") private var leftSidebarVisible: Bool = true
-    @AppStorage("faber.ui.inspectorPresented") private var isInspectorPresented: Bool = true
+    @AppStorage(FaberSidebarPreferences.leftSidebarVisibleKey)
+    private var leftSidebarVisible: Bool = FaberSidebarPreferences.defaultLeftSidebarVisible
+    @AppStorage(FaberSidebarPreferences.rightInspectorVisibleKey)
+    private var isInspectorPresented: Bool = FaberSidebarPreferences.defaultRightInspectorVisible
     @AppStorage("faber.ui.toolbarDisplayMode") private var toolbarDisplayModeRaw: String = FaberToolbarDisplayMode.iconOnly.rawValue
     @AppStorage("faber.ui.userCustomizedWindowFrame") private var userCustomizedWindowFrame: Bool = false
     @State private var resetStageRequestCount: Int = 0
@@ -40,8 +42,44 @@ struct FaberApp: App {
         )
     }
 
+    private func initialDefaultWindowSize(
+        leadingSlotWidth: CGFloat,
+        trailingSlotWidth: CGFloat,
+        minWindowHeight: CGFloat
+    ) -> CGSize {
+        let fallbackScreen = FaberWindowRect(
+            x: 0,
+            y: 0,
+            width: Double(WorkbenchMetrics.windowDefaultWidth),
+            height: Double(WorkbenchMetrics.windowDefaultHeight)
+        )
+        let screenRect = NSScreen.main.map {
+            FaberWindowRect(
+                x: Double($0.visibleFrame.origin.x),
+                y: Double($0.visibleFrame.origin.y),
+                width: Double($0.visibleFrame.size.width),
+                height: Double($0.visibleFrame.size.height)
+            )
+        } ?? fallbackScreen
+        let frame = FaberStageGeometryCalculator.defaultWindowFrame(
+            visibleScreen: screenRect,
+            leftSidebarVisible: leftSidebarVisible,
+            rightInspectorVisible: isInspectorPresented,
+            leadingSlotWidth: Double(leadingSlotWidth),
+            trailingSlotWidth: Double(trailingSlotWidth),
+            minWindowWidth: Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+            minWindowHeight: Double(minWindowHeight)
+        )
+        return CGSize(width: frame.width, height: frame.height)
+    }
+
     var body: some Scene {
         #if FABER_APP_STORE
+        let studioDefaultSize = initialDefaultWindowSize(
+            leadingSlotWidth: StudioMetrics.sidebarWidth + StudioMetrics.sidebarDividerWidth,
+            trailingSlotWidth: StudioMetrics.inspectorWidth + StudioMetrics.sidebarDividerWidth,
+            minWindowHeight: StudioMetrics.windowMinHeight
+        )
         WindowGroup(WorkbenchMode.applicationDisplayTitle) {
             StudioWorkspaceView(
                 viewModel: viewModel,
@@ -59,8 +97,8 @@ struct FaberApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowBackgroundDragBehavior(.enabled)
         .defaultSize(
-            width: StudioMetrics.windowDefaultWidth,
-            height: StudioMetrics.windowDefaultHeight
+            width: studioDefaultSize.width,
+            height: studioDefaultSize.height
         )
         .commands {
             CommandGroup(after: .newItem) {
@@ -121,6 +159,11 @@ struct FaberApp: App {
             }
         }
         #else
+        let workbenchDefaultSize = initialDefaultWindowSize(
+            leadingSlotWidth: WorkbenchMetrics.sidebarWidth + StudioMetrics.sidebarDividerWidth,
+            trailingSlotWidth: WorkbenchMetrics.inspectorWidth + StudioMetrics.sidebarDividerWidth,
+            minWindowHeight: WorkbenchMetrics.windowMinHeight
+        )
         Window(WorkbenchMode.applicationDisplayTitle, id: "workbench") {
             FaberMainWindowView(
                 activeWorkspace: activeWorkspaceBinding,
@@ -141,8 +184,8 @@ struct FaberApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowBackgroundDragBehavior(.enabled)
         .defaultSize(
-            width: WorkbenchMetrics.windowDefaultWidth,
-            height: WorkbenchMetrics.windowDefaultHeight
+            width: workbenchDefaultSize.width,
+            height: workbenchDefaultSize.height
         )
         .commands {
             CommandGroup(after: .newItem) {
@@ -279,7 +322,7 @@ struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: V
     @ViewBuilder let detail: () -> Detail
     @ViewBuilder let inspector: () -> Inspector
 
-    @State private var coordinator = FaberSidebarWindowCoordinator()
+    @State private var coordinator: FaberSidebarWindowCoordinator
     @State private var leadingWidth: CGFloat
     @State private var trailingWidth: CGFloat
     @State private var isDraggingLeadingGutter = false
@@ -322,6 +365,12 @@ struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: V
         self.sidebar = sidebar
         self.detail = detail
         self.inspector = inspector
+        self._coordinator = State(
+            initialValue: FaberSidebarWindowCoordinator(
+                leadingVisible: leftSidebarVisible.wrappedValue,
+                trailingVisible: isInspectorPresented.wrappedValue
+            )
+        )
         self._leadingWidth = State(initialValue: sidebarIdealWidth)
         self._trailingWidth = State(initialValue: inspectorIdealWidth)
     }

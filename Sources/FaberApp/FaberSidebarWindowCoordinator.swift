@@ -83,8 +83,8 @@ final class FaberSidebarWindowCoordinator {
 
     /// Sidebar visibility presented to the 3-column shell, synchronized with the lockstep animator
     /// so frame-0 transitions never flash before `lockedCenterWidth` engages.
-    private(set) var presentedLeadingVisible: Bool = true
-    private(set) var presentedTrailingVisible: Bool = true
+    private(set) var presentedLeadingVisible: Bool = FaberSidebarPreferences.defaultLeftSidebarVisible
+    private(set) var presentedTrailingVisible: Bool = FaberSidebarPreferences.defaultRightInspectorVisible
 
     /// True once a host `NSWindow` has been attached via `FaberWindowBridge`.
     private(set) var hasAttachedWindow: Bool = false
@@ -123,7 +123,13 @@ final class FaberSidebarWindowCoordinator {
     @ObservationIgnored private var onToolbarDisplayModeChanged: ((FaberToolbarDisplayMode) -> Void)?
     @ObservationIgnored private var onUserDidResizeWindow: (() -> Void)?
 
-    init() {}
+    init(
+        leadingVisible: Bool = FaberSidebarPreferences.defaultLeftSidebarVisible,
+        trailingVisible: Bool = FaberSidebarPreferences.defaultRightInspectorVisible
+    ) {
+        self.presentedLeadingVisible = leadingVisible
+        self.presentedTrailingVisible = trailingVisible
+    }
 
     deinit {
         displayLink?.invalidate()
@@ -179,18 +185,22 @@ final class FaberSidebarWindowCoordinator {
 
         if !hasAppliedInitialDefaultGeometry {
             hasAppliedInitialDefaultGeometry = true
-            if !userCustomizedWindowFrame {
-                let initialLeadingSlot = leadingVisible ? leadingSlotWidth : 0
-                let initialTrailingSlot = trailingVisible ? trailingSlotWidth : 0
-                DispatchQueue.main.async { [weak self, weak newWindow] in
-                    guard let self,
-                          let targetWindow = newWindow,
-                          self.window === targetWindow,
-                          !targetWindow.styleMask.contains(.fullScreen),
-                          !targetWindow.isZoomed,
-                          !targetWindow.inLiveResize else {
-                        return
-                    }
+            DispatchQueue.main.async { [weak self, weak newWindow] in
+                guard let self,
+                      let targetWindow = newWindow,
+                      self.window === targetWindow,
+                      !self.isAnimatingWindow,
+                      !targetWindow.styleMask.contains(.fullScreen),
+                      !targetWindow.isZoomed,
+                      !targetWindow.inLiveResize else {
+                    return
+                }
+                let effectiveLeadingVisible = self.lastObservedLeadingVisible ?? leadingVisible
+                let effectiveTrailingVisible = self.lastObservedTrailingVisible ?? trailingVisible
+                let initialLeadingSlot = effectiveLeadingVisible ? leadingSlotWidth : 0
+                let initialTrailingSlot = effectiveTrailingVisible ? trailingSlotWidth : 0
+
+                if !userCustomizedWindowFrame {
                     self.applyDefaultStageGeometry(
                         to: targetWindow,
                         leadingSlotWidth: initialLeadingSlot,
@@ -200,6 +210,20 @@ final class FaberSidebarWindowCoordinator {
                         minWindowHeight: minWindowHeight,
                         animate: false
                     )
+                } else {
+                    let current = FaberWindowRect(nsRect: targetWindow.frame)
+                    let visibleScreen = (targetWindow.screen ?? NSScreen.main).map {
+                        FaberWindowRect(nsRect: $0.visibleFrame)
+                    }
+                    let clamped = FaberStageGeometryCalculator.clampedRestoredFrame(
+                        current,
+                        visibleScreen: visibleScreen,
+                        leadingSlotWidth: initialLeadingSlot,
+                        trailingSlotWidth: initialTrailingSlot
+                    )
+                    if clamped != current {
+                        targetWindow.setFrame(clamped.nsRect, display: true, animate: false)
+                    }
                 }
             }
         }

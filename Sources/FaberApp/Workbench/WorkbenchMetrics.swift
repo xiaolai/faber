@@ -7,8 +7,8 @@ import SwiftUI
 /// (`audit_apple.py --strict-tokens` / `APPLE-MAGIC-NUMBER`).
 enum WorkbenchMetrics {
     // MARK: - Window & Pane Sizing
-    static let windowDefaultWidth: CGFloat = 1624
-    static let windowDefaultHeight: CGFloat = 780
+    static let windowDefaultWidth: CGFloat = 1312
+    static let windowDefaultHeight: CGFloat = 889
     static let windowMinWidth: CGFloat = 1080
     static let windowMinHeight: CGFloat = 640
     static let sidebarWidth: CGFloat = 304
