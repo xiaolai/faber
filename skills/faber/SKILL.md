@@ -47,14 +47,16 @@ faber audit --assets --path <dir> [--platform <os>] --json
 # Conformance gate (CI / pre-merge check)
 faber gate <target-dir> --strict --json
 
-# Live capture (inspect rendered UI tree + screenshot evidence)
+# Live capture & visual matrix (manifest-native workflow via faber.yaml)
+faber matrix --manifest faber.yaml --json
 faber inspect --target <id> [--som] [--logs] --json
-faber live capture <route-id|all> --repo <path> --platforms <csv> --out <dir> --json
-faber live snapshot --platform <os> --out <png> --json
 
 # Visual comparison against canonical baselines (SSIM + pixel diff)
 faber diff <before.png> <after.png> --out <diff-sheet.png> --json
-faber matrix --manifest <faber.yaml> --json
+
+# Legacy v3 live capture (requires contracts/faber.routes.json)
+faber live capture <route-id|all> --repo <path> --platforms <csv> --out <dir> --json
+faber live snapshot --platform <os> --out <png> --json
 ```
 
 ### 4. Promote Recurring UI Scars (`faber hig learn` & `promote`)

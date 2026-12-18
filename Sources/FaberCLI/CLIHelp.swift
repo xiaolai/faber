@@ -13,14 +13,14 @@ extension CLIParser {
             return """
             Usage:
               faber init [--dir <path>] [--write] [--force] [--json]
-              faber init <dir> --name <appName> [--material <preset>] [--app-id <id>] [--force] [--json]
+              faber init <dir> [--name <appName>] [--material <preset>] [--app-id <id>] [--force] [--json]
 
-            Repo analyzer mode (default):
+            Repo analyzer mode (default when no positional <dir> is passed, or with --dir / --write):
               Inspects a repository (default: current working directory) to detect platforms,
               design token prefixes, deep-link schemes, and route manifests, and previews or
               writes a valid faber.yaml manifest.
 
-            Icon project mode (when --name, --material, or --app-id is specified):
+            Icon project mode (when a positional <dir> is passed without --dir / --write, or with --name / --material / --app-id):
               Creates a starter faber.json icon project with normalized starter assets.
 
             Options:
@@ -260,7 +260,7 @@ extension CLIParser {
               faber skill print | install | status [--target agy|codex|claude|cursor|all] [--dir <dir>] [--force] [--json]
 
             Icon Smith Commands:
-              faber init <dir> --name <appName> [--material editorial|glass|obsidian|emerald|white] [--app-id <id>] [--force] [--json]
+              faber init <dir> [--name <appName>] [--material editorial|glass|obsidian|emerald|white] [--app-id <id>] [--force] [--json]
               faber import-foreground <image> --out <png> [--size <px>] [--no-vision] [--json]
               faber sample-background <image> --out <png> [--size <px>] [--grain <strength>] [--json]
               faber validate <project.json|.icon> [--json]

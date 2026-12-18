@@ -78,6 +78,7 @@ enum RepoInitAnalyzer {
     private static let yamlInlineSchemesRegex = try! NSRegularExpression(pattern: #"CFBundleURLSchemes:\s*\[([^\]]+)\]"#)
     private static let validSchemeRegex = try! NSRegularExpression(pattern: #"^[a-z][a-z0-9+.-]*$"#)
     private static let yamlBareKeyRegex = try! NSRegularExpression(pattern: #"^[A-Za-z_][A-Za-z0-9_-]*$"#)
+    private static let webRoutePathRegex = try! NSRegularExpression(pattern: #"(?:\bpath\s*:\s*|\b(?:to|href)\s*=\s*)["'](/[^"'\s*?#:{}]*)["']"#)
 
     static func analyze(directory: String, write: Bool, force: Bool) throws -> RepoInitReport {
         let fm = FileManager.default
@@ -94,6 +95,7 @@ enum RepoInitAnalyzer {
         var platforms = Set<FaberPlatform>()
         var platformSourcePaths: [FaberPlatform: [String]] = [:]
         var deepLinkSchemes = Set<String>()
+        var schemesByPlatform: [FaberPlatform: [String]] = [:]
         var cssPrefixCounts: [String: Int] = [:]
         var cssTokenFilePrefixes = Set<String>()
         var codeTokenNamespaces = Set<String>()
@@ -103,8 +105,28 @@ enum RepoInitAnalyzer {
             addSourcePath(topDir, for: platform, into: &platformSourcePaths)
         }
 
-        var routesFileCandidate: (priority: Int, relativePath: String)?
-        var routesManifestInfo: (priority: Int, info: RoutesJSONInfo)?
+        func recordScheme(_ raw: String, for targetPlatforms: [FaberPlatform] = []) {
+            guard isValidCustomScheme(raw) else { return }
+            let scheme = raw.lowercased()
+            deepLinkSchemes.insert(scheme)
+            for p in targetPlatforms {
+                var list = schemesByPlatform[p] ?? []
+                if !list.contains(scheme) {
+                    list.append(scheme)
+                    schemesByPlatform[p] = list.sorted()
+                }
+            }
+        }
+
+        struct RouteFileCandidate {
+            let priority: Int
+            let relativePath: String
+            let url: URL
+            let isFaberRoutes: Bool
+            let isJSONManifest: Bool
+        }
+        var routeCandidates: [RouteFileCandidate] = []
+        var webRouteFileURLs: [URL] = []
         var detectedNextJS = false
 
         var projectYmlName: String?
@@ -113,7 +135,7 @@ enum RepoInitAnalyzer {
         var swiftPackageName: String?
 
         var appleMarkerRelPaths: [String] = []
-        var appleExplicitPlatformFound = false
+        var appleExplicitScopes = Set<String>()
 
         for entry in files {
             let rel = entry.relativePath
@@ -122,8 +144,9 @@ enum RepoInitAnalyzer {
             let lowerName = name.lowercased()
             let ext = url.pathExtension.lowercased()
             let topDir = topDirectory(of: rel)
+            let appleScope = topDir ?? ""
 
-            // Route manifests
+            // Route manifests & web route files (collect candidates first; parse winning manifest after walk)
             if lowerName == "faber.routes.json" || lowerName == "routes.json" {
                 let prio: Int
                 if lowerName == "faber.routes.json" {
@@ -131,17 +154,22 @@ enum RepoInitAnalyzer {
                 } else {
                     prio = rel == "contracts/routes.json" ? 4 : (rel == "routes.json" ? 5 : 6)
                 }
-                updateRouteCandidate(&routesFileCandidate, priority: prio, path: rel)
-                if let info = try parseRoutesJSON(at: url, strictLegacy: lowerName == "faber.routes.json") {
-                    if let scheme = info.deepLinkScheme, isValidCustomScheme(scheme) {
-                        deepLinkSchemes.insert(scheme.lowercased())
-                    }
-                    if routesManifestInfo == nil || prio < routesManifestInfo!.priority {
-                        routesManifestInfo = (prio, info)
-                    }
-                }
+                routeCandidates.append(RouteFileCandidate(
+                    priority: prio,
+                    relativePath: rel,
+                    url: url,
+                    isFaberRoutes: lowerName == "faber.routes.json",
+                    isJSONManifest: true
+                ))
             } else if isWebRoutesFile(relativePath: rel) {
-                updateRouteCandidate(&routesFileCandidate, priority: 10, path: rel)
+                routeCandidates.append(RouteFileCandidate(
+                    priority: 10,
+                    relativePath: rel,
+                    url: url,
+                    isFaberRoutes: false,
+                    isJSONManifest: false
+                ))
+                webRouteFileURLs.append(url)
             }
 
             // Apple: Package.swift, *.xcodeproj, project.yml, Info.plist
@@ -153,11 +181,11 @@ enum RepoInitAnalyzer {
                     }
                     if text.contains(".macOS(") {
                         recordPlatform(.macos, topDir: topDir)
-                        appleExplicitPlatformFound = true
+                        appleExplicitScopes.insert(appleScope)
                     }
                     if text.contains(".iOS(") {
                         recordPlatform(.ios, topDir: topDir)
-                        appleExplicitPlatformFound = true
+                        appleExplicitScopes.insert(appleScope)
                     }
                 }
             } else if ext == "xcodeproj" {
@@ -169,11 +197,11 @@ enum RepoInitAnalyzer {
                 if let text = readSmallText(at: pbx) {
                     if text.contains("MACOSX_DEPLOYMENT_TARGET") {
                         recordPlatform(.macos, topDir: topDir)
-                        appleExplicitPlatformFound = true
+                        appleExplicitScopes.insert(appleScope)
                     }
                     if text.contains("IPHONEOS_DEPLOYMENT_TARGET") {
                         recordPlatform(.ios, topDir: topDir)
-                        appleExplicitPlatformFound = true
+                        appleExplicitScopes.insert(appleScope)
                     }
                 }
             } else if lowerName == "project.yml" {
@@ -182,34 +210,51 @@ enum RepoInitAnalyzer {
                     if projectYmlName == nil {
                         projectYmlName = trimmedNonEmpty(firstMatch(projectYmlNameRegex, in: text))
                     }
+                    var ymlPlatforms: [FaberPlatform] = []
                     if hasMatch(wordMacOSRegex, in: text) {
                         recordPlatform(.macos, topDir: topDir)
-                        appleExplicitPlatformFound = true
+                        appleExplicitScopes.insert(appleScope)
+                        ymlPlatforms.append(.macos)
                     }
                     if hasMatch(wordIOSRegex, in: text) {
                         recordPlatform(.ios, topDir: topDir)
-                        appleExplicitPlatformFound = true
+                        appleExplicitScopes.insert(appleScope)
+                        ymlPlatforms.append(.ios)
                     }
-                    for scheme in extractYAMLURLSchemes(from: text) where isValidCustomScheme(scheme) {
-                        deepLinkSchemes.insert(scheme.lowercased())
+                    let schemeTargets = ymlPlatforms.isEmpty ? [.macos, .ios] : ymlPlatforms
+                    for scheme in extractYAMLURLSchemes(from: text) {
+                        recordScheme(scheme, for: schemeTargets)
                     }
                 }
             } else if name == "Info.plist" {
                 appleMarkerRelPaths.append(rel)
                 if let text = readSmallText(at: url) {
+                    var plistPlatforms: [FaberPlatform] = []
                     if text.contains("LSMinimumSystemVersion") || text.contains("NSPrincipalClass") {
                         recordPlatform(.macos, topDir: topDir)
-                        appleExplicitPlatformFound = true
+                        appleExplicitScopes.insert(appleScope)
+                        plistPlatforms.append(.macos)
                     }
                     if text.contains("UIRequiredDeviceCapabilities")
                         || text.contains("UIApplicationSceneManifest")
                         || text.contains("LSRequiresIPhoneOS")
                     {
                         recordPlatform(.ios, topDir: topDir)
-                        appleExplicitPlatformFound = true
+                        appleExplicitScopes.insert(appleScope)
+                        plistPlatforms.append(.ios)
                     }
-                    for scheme in extractPlistURLSchemes(from: text) where isValidCustomScheme(scheme) {
-                        deepLinkSchemes.insert(scheme.lowercased())
+                    if plistPlatforms.isEmpty {
+                        let lowerRel = rel.lowercased()
+                        if lowerRel.contains("ios") {
+                            plistPlatforms = [.ios]
+                        } else if lowerRel.contains("macos") {
+                            plistPlatforms = [.macos]
+                        } else {
+                            plistPlatforms = [.macos, .ios]
+                        }
+                    }
+                    for scheme in extractPlistURLSchemes(from: text) {
+                        recordScheme(scheme, for: plistPlatforms)
                     }
                 }
             }
@@ -221,8 +266,8 @@ enum RepoInitAnalyzer {
                     slnOrXcodeprojName = trimmedNonEmpty(url.deletingPathExtension().lastPathComponent)
                 }
                 if lowerName == "package.appxmanifest", let text = readSmallText(at: url) {
-                    for scheme in allMatches(windowsProtocolRegex, in: text) where isValidCustomScheme(scheme) {
-                        deepLinkSchemes.insert(scheme.lowercased())
+                    for scheme in allMatches(windowsProtocolRegex, in: text) {
+                        recordScheme(scheme, for: [.windows])
                     }
                 }
             }
@@ -231,8 +276,8 @@ enum RepoInitAnalyzer {
             if lowerName == "build.gradle" || lowerName == "build.gradle.kts" || name == "AndroidManifest.xml" {
                 recordPlatform(.android, topDir: topDir)
                 if name == "AndroidManifest.xml", let text = readSmallText(at: url) {
-                    for scheme in allMatches(androidSchemeRegex, in: text) where isValidCustomScheme(scheme) {
-                        deepLinkSchemes.insert(scheme.lowercased())
+                    for scheme in allMatches(androidSchemeRegex, in: text) {
+                        recordScheme(scheme, for: [.android])
                     }
                 }
             }
@@ -243,8 +288,8 @@ enum RepoInitAnalyzer {
             } else if lowerName == "module.json5" {
                 recordPlatform(.harmony, topDir: topDir)
                 if let text = readSmallText(at: url) {
-                    for scheme in allMatches(harmonySchemeRegex, in: text) where isValidCustomScheme(scheme) {
-                        deepLinkSchemes.insert(scheme.lowercased())
+                    for scheme in allMatches(harmonySchemeRegex, in: text) {
+                        recordScheme(scheme, for: [.harmony])
                     }
                 }
             }
@@ -311,28 +356,44 @@ enum RepoInitAnalyzer {
             }
         }
 
-        // Fallback if Apple project markers were found without explicit macOS/iOS distinction
-        if !appleMarkerRelPaths.isEmpty && !appleExplicitPlatformFound {
-            for rel in appleMarkerRelPaths {
-                let targetPlatform: FaberPlatform = rel.lowercased().contains("ios") ? .ios : .macos
-                recordPlatform(targetPlatform, topDir: topDirectory(of: rel))
-            }
+        // Per-directory Apple fallback so an explicit macOS Package.swift doesn't suppress an independent ios/Info.plist
+        for rel in appleMarkerRelPaths {
+            let scope = topDirectory(of: rel) ?? ""
+            guard !appleExplicitScopes.contains(scope) else { continue }
+            let targetPlatform: FaberPlatform = rel.lowercased().contains("ios") ? .ios : .macos
+            recordPlatform(targetPlatform, topDir: topDirectory(of: rel))
         }
 
-        let bestRoutesInfo = routesManifestInfo?.info
+        // Select highest-priority route manifest BEFORE strict parsing
+        let sortedRouteCandidates = routeCandidates.sorted { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
+            return lhs.relativePath < rhs.relativePath
+        }
+        let winningRouteCandidate = sortedRouteCandidates.first
+        var bestRoutesInfo: RoutesJSONInfo?
+        if let winner = sortedRouteCandidates.first(where: \.isJSONManifest) {
+            bestRoutesInfo = try parseRoutesJSON(at: winner.url, strictLegacy: winner.isFaberRoutes)
+            if let scheme = bestRoutesInfo?.deepLinkScheme {
+                recordScheme(scheme)
+            }
+        }
         let legacyManifest = bestRoutesInfo?.legacyManifest
 
-        // Ensure any platform declared in the legacy route manifest is included in targets so all routes stay valid.
-        var effectivePlatformSet = platforms
+        // Extract discovered web routes when no legacy faber.routes.json routes exist
+        var discoveredWebRoutes: [String] = []
+        if legacyManifest?.routes.isEmpty != false && !webRouteFileURLs.isEmpty {
+            discoveredWebRoutes = extractWebRoutePaths(from: webRouteFileURLs)
+        }
+
+        // Ensure any platform declared in the legacy route manifest is included in BOTH detectedPlatforms and targets
         if let legacyManifest {
             for target in legacyManifest.targets.values {
-                effectivePlatformSet.insert(target.platform)
+                platforms.insert(target.platform)
             }
         }
 
-        let orderedDetectedPlatforms = FaberPlatform.allCases.filter { platforms.contains($0) }
-        let orderedTargetPlatforms = FaberPlatform.allCases.filter { effectivePlatformSet.contains($0) }
-        let detectedPlatformNames = orderedDetectedPlatforms.map(\.rawValue)
+        let orderedPlatforms = FaberPlatform.allCases.filter { platforms.contains($0) }
+        let detectedPlatformNames = orderedPlatforms.map(\.rawValue)
 
         let discoveredCSSPrefixes = cssPrefixCounts
             .filter { prefix, count in
@@ -374,10 +435,12 @@ enum RepoInitAnalyzer {
         let generatedYaml = renderFaberYAML(
             projectId: projectId,
             appName: appName,
-            platforms: orderedTargetPlatforms,
+            platforms: orderedPlatforms,
             sourcePaths: platformSourcePaths,
             tokenPrefixes: tokenPrefixes,
             primaryScheme: authoritativeScheme,
+            schemesByPlatform: schemesByPlatform,
+            discoveredWebRoutes: discoveredWebRoutes,
             routesInfo: bestRoutesInfo,
             legacyManifest: legacyManifest,
             detectedNextJS: detectedNextJS
@@ -411,7 +474,7 @@ enum RepoInitAnalyzer {
             detectedPlatforms: detectedPlatformNames,
             tokenPrefixes: tokenPrefixes,
             deepLinkSchemes: sortedSchemes,
-            routesFile: routesFileCandidate?.relativePath,
+            routesFile: winningRouteCandidate?.relativePath,
             generatedYaml: generatedYaml,
             wroteFile: wroteFile,
             faberYamlPath: faberYamlURL.path
@@ -487,20 +550,6 @@ enum RepoInitAnalyzer {
         }
     }
 
-    private static func updateRouteCandidate(
-        _ current: inout (priority: Int, relativePath: String)?,
-        priority: Int,
-        path: String
-    ) {
-        if let existing = current {
-            if priority < existing.priority || (priority == existing.priority && path < existing.relativePath) {
-                current = (priority, path)
-            }
-        } else {
-            current = (priority, path)
-        }
-    }
-
     private static func isWebRoutesFile(relativePath: String) -> Bool {
         let lower = relativePath.lowercased()
         let candidates = [
@@ -509,6 +558,28 @@ enum RepoInitAnalyzer {
             "app/routes.ts", "app/routes.tsx",
         ]
         return candidates.contains { lower == $0 || lower.hasSuffix("/\($0)") }
+    }
+
+    private static func extractWebRoutePaths(from urls: [URL]) -> [String] {
+        var paths: [String] = []
+        var seen = Set<String>()
+        for url in urls {
+            guard let text = readSmallText(at: url) else { continue }
+            for raw in allMatches(webRoutePathRegex, in: text) {
+                var normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                while normalized.count > 1 && normalized.hasSuffix("/") {
+                    normalized.removeLast()
+                }
+                guard normalized.hasPrefix("/"),
+                      !normalized.hasPrefix("//"),
+                      !normalized.contains("..")
+                else { continue }
+                if seen.insert(normalized).inserted {
+                    paths.append(normalized)
+                }
+            }
+        }
+        return Array(paths.prefix(16))
     }
 
     private static func isTokenPath(_ relativePath: String) -> Bool {
@@ -767,6 +838,8 @@ enum RepoInitAnalyzer {
         sourcePaths: [FaberPlatform: [String]],
         tokenPrefixes: [String],
         primaryScheme: String?,
+        schemesByPlatform: [FaberPlatform: [String]],
+        discoveredWebRoutes: [String],
         routesInfo: RoutesJSONInfo?,
         legacyManifest: FaberManifest?,
         detectedNextJS: Bool
@@ -909,7 +982,46 @@ enum RepoInitAnalyzer {
                     }
                 }
             }
-        } else if primaryScheme != nil || effectivePlatforms.contains(.web) {
+        } else if !discoveredWebRoutes.isEmpty {
+            lines.append("routes:")
+            var usedIDs = Set<String>()
+            var firstRouteID: String?
+            for path in discoveredWebRoutes {
+                let baseID = routeIDFromWebPath(path)
+                var routeID = baseID
+                var suffix = 2
+                while !usedIDs.insert(routeID).inserted {
+                    routeID = "\(baseID)-\(suffix)"
+                    suffix += 1
+                }
+                if firstRouteID == nil { firstRouteID = routeID }
+                let title = routeID == "home" ? "Home" : routeID.split(separator: "-").map { $0.capitalized }.joined(separator: " ")
+                lines.append("  \(yamlKey(routeID)):")
+                lines.append("    title: \(yamlQuoted(title))")
+                for platform in effectivePlatforms {
+                    let openURL: String
+                    if platform == .web {
+                        openURL = path
+                    } else {
+                        let scheme = resolvedScheme(
+                            for: platform,
+                            schemesByPlatform: schemesByPlatform,
+                            routesManifestScheme: routesInfo?.deepLinkScheme,
+                            fallbackScheme: primaryScheme,
+                            projectId: projectId
+                        )
+                        let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
+                        openURL = "\(scheme)://\(trimmed.isEmpty ? "home" : trimmed)"
+                    }
+                    lines.append("    \(platform.rawValue):")
+                    lines.append("      open: \(yamlQuoted(openURL))")
+                }
+            }
+            if let firstRouteID {
+                let chosenTarget = effectivePlatforms.contains(.web) ? "web" : effectivePlatforms[0].rawValue
+                matrixDefaultRoute = (firstRouteID, chosenTarget)
+            }
+        } else if primaryScheme != nil || !schemesByPlatform.isEmpty || effectivePlatforms.contains(.web) {
             lines.append("routes:")
             lines.append("  home:")
             lines.append("    title: \"Home\"")
@@ -917,10 +1029,15 @@ enum RepoInitAnalyzer {
                 let openURL: String
                 if platform == .web {
                     openURL = "/"
-                } else if let primaryScheme {
-                    openURL = "\(primaryScheme)://home"
                 } else {
-                    openURL = "\(projectId)://home"
+                    let scheme = resolvedScheme(
+                        for: platform,
+                        schemesByPlatform: schemesByPlatform,
+                        routesManifestScheme: routesInfo?.deepLinkScheme,
+                        fallbackScheme: primaryScheme,
+                        projectId: projectId
+                    )
+                    openURL = "\(scheme)://home"
                 }
                 lines.append("    \(platform.rawValue):")
                 lines.append("      open: \(yamlQuoted(openURL))")
@@ -1029,6 +1146,31 @@ enum RepoInitAnalyzer {
         case .harmony: return routesInfo?.harmonyBundleID
         case .linux: return nil
         }
+    }
+
+    private static func resolvedScheme(
+        for platform: FaberPlatform,
+        schemesByPlatform: [FaberPlatform: [String]],
+        routesManifestScheme: String?,
+        fallbackScheme: String?,
+        projectId: String
+    ) -> String {
+        if let manifestScheme = routesManifestScheme, isValidCustomScheme(manifestScheme) {
+            return manifestScheme.lowercased()
+        }
+        if let platformScheme = schemesByPlatform[platform]?.first {
+            return platformScheme
+        }
+        if let fallbackScheme {
+            return fallbackScheme
+        }
+        return projectId
+    }
+
+    private static func routeIDFromWebPath(_ path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.isEmpty { return "home" }
+        return sanitizeProjectID(trimmed)
     }
 
     private static func defaultPosture(for platform: FaberPlatform) -> FaberPosture {

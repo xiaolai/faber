@@ -335,10 +335,17 @@ enum SkillCommands {
             var statuses: [SkillTargetStatus] = []
             for dest in destinations {
                 var st = stat()
-                if lstat(dest.url.path, &st) == 0,
-                   (st.st_mode & S_IFMT) == S_IFREG,
-                   let existingData = try? Data(contentsOf: dest.url)
-                {
+                if lstat(dest.url.path, &st) == 0 {
+                    let mode = st.st_mode & S_IFMT
+                    guard mode == S_IFREG else {
+                        throw CLIError.runtime("Skill path '\(dest.url.path)' is not a regular file.")
+                    }
+                    let existingData: Data
+                    do {
+                        existingData = try Data(contentsOf: dest.url)
+                    } catch {
+                        throw CLIError.runtime("Cannot read skill at '\(dest.url.path)': \(error.localizedDescription)")
+                    }
                     let hash = PureSwiftSHA256.hexDigest(of: existingData)
                     statuses.append(SkillTargetStatus(
                         target: dest.label,
@@ -348,6 +355,10 @@ enum SkillCommands {
                         installedSha256: hash
                     ))
                 } else {
+                    let err = errno
+                    guard err == ENOENT else {
+                        throw CLIError.runtime("Cannot inspect skill at '\(dest.url.path)': \(String(cString: strerror(err))).")
+                    }
                     statuses.append(SkillTargetStatus(
                         target: dest.label,
                         path: dest.url.path,

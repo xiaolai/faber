@@ -474,9 +474,16 @@ struct RepoInitAndSkillCLITests {
         #expect(manifest.flows["openSettings"]?.first?.action.target == "settings-btn")
         #expect(manifest.matrix["default"] != nil)
 
-        // faber spec lock --project succeeds on the generated faber.yaml
-        let lockRes = CLIRunner.run(arguments: ["spec", "lock", "--project", tmp.path, "--json"])
+        // EraCommands.run with isolated temp objects dir succeeds on generated faber.yaml (never writes to ~/.faber)
+        let lockRes = try EraCommands.run(
+            project: tmp.path,
+            write: true,
+            json: true,
+            objects: tmp.appendingPathComponent("objects", isDirectory: true)
+        )
         #expect(lockRes.exitCode == 0, "stderr: \(lockRes.stderr) stdout: \(lockRes.stdout)")
+        // Legacy-imported platforms are also included in detectedPlatforms
+        #expect(report.detectedPlatforms == ["macos", "ios", "android", "windows", "harmony", "web"])
     }
 
     @Test("faber init prefers route manifest scheme over alphabetically earlier plist scheme")
@@ -622,6 +629,77 @@ struct RepoInitAndSkillCLITests {
         #expect(receipt.results.count == 4)
         #expect(receipt.results.allSatisfy { $0.status == "installed" })
         #expect(FileManager.default.fileExists(atPath: sharedSkillsDir.appendingPathComponent("faber/SKILL.md").path))
+    }
+
+    @Test("Platform-specific schemes, web route extraction, per-dir Apple fallback, route priority, and skill status error")
+    func finalAuditRegressions() throws {
+        // 1. Platform-specific schemes: iOS alpha:// + Android beta:// + per-dir Apple fallback (mac/Package.swift + ios/Info.plist)
+        let tmp = try makeTempDir(prefix: "faber-repo-init-platform-schemes")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        try writeText("let package = Package(name: \"MacTool\", platforms: [.macOS(.v15)])\n", to: tmp.appendingPathComponent("mac/Package.swift"))
+        try writeText(
+            """
+            <plist version="1.0"><dict>
+              <key>CFBundleURLTypes</key><array><dict>
+                <key>CFBundleURLSchemes</key><array><string>alpha</string></array>
+              </dict></array>
+            </dict></plist>
+            """,
+            to: tmp.appendingPathComponent("ios/Info.plist")
+        )
+        try writeText(
+            """
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application><activity><intent-filter>
+                <data android:scheme="beta" />
+              </intent-filter></activity></application>
+            </manifest>
+            """,
+            to: tmp.appendingPathComponent("android/AndroidManifest.xml")
+        )
+
+        let report = try RepoInitAnalyzer.analyze(directory: tmp.path, write: false, force: false)
+        #expect(report.detectedPlatforms == ["macos", "ios", "android"])
+        let manifest = try FaberManifest.parse(yaml: report.generatedYaml)
+        #expect(manifest.routes["home"]?.targets["ios"]?.open == "alpha://home")
+        #expect(manifest.routes["home"]?.targets["android"]?.open == "beta://home")
+
+        // 2. Web route extraction from src/routes.ts
+        let webTmp = try makeTempDir(prefix: "faber-repo-init-web-routes")
+        defer { try? FileManager.default.removeItem(at: webTmp) }
+        try writeText("export default {};\n", to: webTmp.appendingPathComponent("vite.config.ts"))
+        try writeText(
+            """
+            export const routes = [
+              { path: '/' },
+              { path: '/settings' },
+              { path: '/docs/intro' },
+            ];
+            """,
+            to: webTmp.appendingPathComponent("src/routes.ts")
+        )
+        let webReport = try RepoInitAnalyzer.analyze(directory: webTmp.path, write: false, force: false)
+        let webManifest = try FaberManifest.parse(yaml: webReport.generatedYaml)
+        #expect(webManifest.routes["home"]?.targets["web"]?.open == "/")
+        #expect(webManifest.routes["settings"]?.targets["web"]?.open == "/settings")
+        #expect(webManifest.routes["docs-intro"]?.targets["web"]?.open == "/docs/intro")
+
+        // 3. Valid contracts/faber.routes.json wins over malformed examples/faber.routes.json
+        let prioTmp = try makeTempDir(prefix: "faber-repo-init-route-winner")
+        defer { try? FileManager.default.removeItem(at: prioTmp) }
+        try writeText("{ broken", to: prioTmp.appendingPathComponent("examples/faber.routes.json"))
+        try writeText("{ \"app\": \"Winner\", \"deepLinkScheme\": \"winner\" }\n", to: prioTmp.appendingPathComponent("contracts/faber.routes.json"))
+        let prioReport = try RepoInitAnalyzer.analyze(directory: prioTmp.path, write: false, force: false)
+        #expect(prioReport.appName == "Winner")
+        #expect(prioReport.routesFile == "contracts/faber.routes.json")
+
+        // 4. faber skill status surfaces explicit error when destination is a directory (not ENOENT)
+        let statusTmp = try makeTempDir(prefix: "faber-skill-status-err")
+        defer { try? FileManager.default.removeItem(at: statusTmp) }
+        try FileManager.default.createDirectory(at: statusTmp.appendingPathComponent("faber/SKILL.md"), withIntermediateDirectories: true)
+        let statusRes = CLIRunner.run(arguments: ["skill", "status", "--dir", statusTmp.path, "--json"])
+        #expect(statusRes.exitCode == 1)
     }
 
     @Test("faber skill print, status, and install lifecycle works cleanly with --dir")
