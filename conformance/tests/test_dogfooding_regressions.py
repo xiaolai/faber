@@ -235,7 +235,7 @@ def test_codex_hardening_edge_cases(tmp_path: Path):
     receipt = run_unified_audit(target_path=tmp_path, platform="web", static=True)
     assert receipt["exitCode"] == 0
 
-    # SVG foreground layer inside .icon bundle must return structured PASS/FAIL, never crash Pillow
+    # SVG foreground layer inside .icon bundle must return structured FAIL (not crash Pillow)
     bundle = tmp_path / "Vector.icon"
     assets = bundle / "Assets"
     assets.mkdir(parents=True)
@@ -245,7 +245,8 @@ def test_codex_hardening_edge_cases(tmp_path: Path):
         encoding="utf-8",
     )
     svg_report = audit_assets(tmp_path, platform="macos")
-    assert svg_report["status"] == "PASS"
+    assert svg_report["status"] == "FAIL"
+    assert "raster" in svg_report["checks"][0]["detail"].lower()
 
     # Scale > 1.0 (within 0.0...1.5) respected for Apple .icon bundles
     bundle2 = tmp_path / "Scaled.icon"

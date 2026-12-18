@@ -52,17 +52,17 @@ extension OrthogonalCommands {
         if command.staticAudit && !command.liveAudit && !command.rubric && !command.platformExplicit && !suppliedEvidence,
            let baseDir = resolvedBaseDir {
             let discovered = discoverStaticAuditPlatforms(at: baseDir, manifestPath: command.manifestPath)
-            if discovered.count > 1 {
+            if discovered.count > 1 || (discovered.count == 1 && discovered[0].dirs.count > 1) {
                 return try runMultiPlatformStaticAudit(
                     baseDir: baseDir,
                     targets: discovered,
                     command: command
                 )
-            } else if let single = discovered.first {
+            } else if let single = discovered.first, let onlyDir = single.dirs.first {
                 var narrowed = command
                 narrowed.platform = single.platform.rawValue
                 narrowed.platformExplicit = true
-                narrowed.targetPath = single.dir.path
+                narrowed.targetPath = onlyDir.path
                 return try higAudit(narrowed)
             }
         }
@@ -170,29 +170,7 @@ extension OrthogonalCommands {
 
     private struct StaticPlatformTarget {
         let platform: FaberPlatform
-        let dir: URL
-    }
-
-    private static func conventionalSubdir(for platform: FaberPlatform, under baseDir: URL) -> URL {
-        let fm = FileManager.default
-        let candidates: [String]
-        switch platform {
-        case .macos: candidates = ["macos", "apple"]
-        case .ios: candidates = ["ios", "apple"]
-        case .windows: candidates = ["windows", "win"]
-        case .android: candidates = ["android"]
-        case .harmony: candidates = ["harmony", "harmonyos"]
-        case .linux: candidates = ["linux"]
-        case .web: candidates = ["web", "frontend"]
-        }
-        for name in candidates {
-            let child = baseDir.appendingPathComponent(name, isDirectory: true)
-            var isDir: ObjCBool = false
-            if fm.fileExists(atPath: child.path, isDirectory: &isDir), isDir.boolValue {
-                return child
-            }
-        }
-        return baseDir
+        let dirs: [URL]
     }
 
     private static func discoverStaticAuditPlatforms(at baseDir: URL, manifestPath: String?) -> [StaticPlatformTarget] {
@@ -202,31 +180,48 @@ extension OrthogonalCommands {
             return []
         }
 
-        // Preserve baseDir whenever faber.yaml or faber.lock.json lives at the project root so
-        // ProjectAuditPolicy.resolve honors pinned guideline eras, root allowlists, and all sourcePaths.
-        let hasRootPolicy = manifestPath != nil
-            || fm.fileExists(atPath: baseDir.appendingPathComponent(FaberManifest.defaultRelativePath).path)
-            || fm.fileExists(atPath: baseDir.appendingPathComponent("faber.lock.json").path)
-
-        // 1. Prefer declared platforms in faber.yaml / legacy manifest if present.
+        // 1. Prefer declared platforms & union of declared sourcePaths from faber.yaml / legacy manifest.
         let loadedManifest: FaberManifest? = if let manifestPath {
             try? FaberManifest.load(from: URL(fileURLWithPath: manifestPath))
         } else {
             try? FaberManifest.load(fromRepo: baseDir)
         }
         if let manifest = loadedManifest {
-            let uniquePlatforms = Set(manifest.targets.values.map(\.platform))
-            if !uniquePlatforms.isEmpty {
-                return uniquePlatforms
+            var pathsByPlatform: [FaberPlatform: Set<String>] = [:]
+            var hasUnscopedTarget: Set<FaberPlatform> = []
+            for target in manifest.targets.values {
+                let declared = target.sourcePaths ?? []
+                if declared.isEmpty {
+                    hasUnscopedTarget.insert(target.platform)
+                    pathsByPlatform[target.platform, default: []].insert(baseDir.path)
+                } else {
+                    for rel in declared {
+                        let candidate = baseDir.appendingPathComponent(rel).standardizedFileURL
+                        if fm.fileExists(atPath: candidate.path) {
+                            pathsByPlatform[target.platform, default: []].insert(candidate.path)
+                        }
+                    }
+                    if pathsByPlatform[target.platform]?.isEmpty != false {
+                        pathsByPlatform[target.platform, default: []].insert(baseDir.path)
+                    }
+                }
+            }
+            if !pathsByPlatform.isEmpty {
+                return pathsByPlatform.keys
                     .sorted { $0.rawValue < $1.rawValue }
                     .map { platform in
-                        let scanDir = hasRootPolicy ? baseDir : conventionalSubdir(for: platform, under: baseDir)
-                        return StaticPlatformTarget(platform: platform, dir: scanDir)
+                        let dirs: [URL] = if hasUnscopedTarget.contains(platform) {
+                            [baseDir]
+                        } else {
+                            (pathsByPlatform[platform] ?? [baseDir.path]).sorted().map { URL(fileURLWithPath: $0) }
+                        }
+                        return StaticPlatformTarget(platform: platform, dirs: dirs)
                     }
             }
         }
 
-        // 2. Fallback: auto-detect platforms via RepoInitAnalyzer.
+        // 2. Fallback: auto-detect platforms via RepoInitAnalyzer; keep baseDir so all source dirs
+        //    and root allowlists are preserved (audit.py filters files by platform extensions).
         if let report = try? RepoInitAnalyzer.analyze(directory: baseDir.path, write: false, force: false) {
             var seen = Set<FaberPlatform>()
             var out: [StaticPlatformTarget] = []
@@ -234,8 +229,7 @@ extension OrthogonalCommands {
                 let normalized = raw.lowercased() == "harmonyos" ? "harmony" : raw.lowercased()
                 guard let platform = FaberPlatform(rawValue: normalized), !seen.contains(platform) else { continue }
                 seen.insert(platform)
-                let scanDir = hasRootPolicy ? baseDir : conventionalSubdir(for: platform, under: baseDir)
-                out.append(StaticPlatformTarget(platform: platform, dir: scanDir))
+                out.append(StaticPlatformTarget(platform: platform, dirs: [baseDir]))
             }
             return out.sorted { $0.platform.rawValue < $1.platform.rawValue }
         }
@@ -256,37 +250,58 @@ extension OrthogonalCommands {
         var plainLines: [String] = []
 
         for item in targets {
-            var subCommand = command
-            subCommand.platform = item.platform.rawValue
-            subCommand.platformExplicit = true
-            subCommand.targetPath = item.dir.path
-            subCommand.json = true
+            var mergedFindings: [[String: Any]] = []
+            var platformExit: Int32 = 0
+            var lastObj: [String: Any] = [:]
 
-            let output = try higAudit(subCommand)
-            if output.exitCode == 1 {
-                anyFail = true
-            } else if output.exitCode == 3 {
-                anySkipped = true
-            } else if output.exitCode != 0 {
-                anyError = true
-                if firstErrorExit == nil { firstErrorExit = output.exitCode }
+            for dir in item.dirs {
+                var subCommand = command
+                subCommand.platform = item.platform.rawValue
+                subCommand.platformExplicit = true
+                subCommand.targetPath = dir.path
+                subCommand.json = true
+
+                let output = try higAudit(subCommand)
+                if output.exitCode == 1 {
+                    anyFail = true
+                    if platformExit == 0 { platformExit = 1 }
+                } else if output.exitCode == 3 {
+                    anySkipped = true
+                    if platformExit == 0 { platformExit = 3 }
+                } else if output.exitCode != 0 {
+                    anyError = true
+                    if firstErrorExit == nil { firstErrorExit = output.exitCode }
+                    platformExit = output.exitCode
+                }
+
+                let data = Data(output.stdout.utf8)
+                let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [
+                    "platform": item.platform.rawValue,
+                    "status": output.exitCode == 0 ? "PASS" : (output.exitCode == 3 ? "SKIPPED" : "FAIL"),
+                    "exitCode": Int(output.exitCode),
+                    "findings": [] as [Any],
+                ]
+                lastObj = obj
+                if let fs = obj["findings"] as? [[String: Any]] {
+                    mergedFindings.append(contentsOf: fs)
+                }
             }
 
-            let data = Data(output.stdout.utf8)
-            var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [
-                "platform": item.platform.rawValue,
-                "status": output.exitCode == 0 ? "PASS" : (output.exitCode == 3 ? "SKIPPED" : "FAIL"),
-                "exitCode": Int(output.exitCode),
-                "findings": [] as [Any],
-            ]
-            obj["target"] = item.dir.path
-            let count = (obj["findings"] as? [Any])?.count ?? 0
-            obj["findingCount"] = count
-            totalFindings += count
-            resultObjects.append(obj)
+            let unmutedCount = mergedFindings.filter { $0["mutedReason"] == nil }.count
+            var platformObj = lastObj
+            platformObj["platform"] = item.platform.rawValue
+            platformObj["target"] = item.dirs.count == 1 ? item.dirs[0].path : baseDir.path
+            platformObj["targets"] = item.dirs.map(\.path)
+            platformObj["findings"] = mergedFindings
+            platformObj["findingCount"] = unmutedCount
+            platformObj["exitCode"] = Int(platformExit)
+            let verdictLabel = platformExit == 0 ? "PASS" : (platformExit == 3 ? "SKIPPED" : (platformExit == 1 ? "FAIL" : "ERROR"))
+            platformObj["status"] = verdictLabel
+            if platformObj["verdict"] != nil { platformObj["verdict"] = verdictLabel }
+            totalFindings += unmutedCount
+            resultObjects.append(platformObj)
 
-            let verdictLabel = (obj["status"] as? String) ?? (obj["verdict"] as? String) ?? (output.exitCode == 0 ? "PASS" : "FAIL")
-            plainLines.append("  [\(item.platform.rawValue)] \(verdictLabel) findings=\(count) (\(item.dir.path))")
+            plainLines.append("  [\(item.platform.rawValue)] \(verdictLabel) findings=\(unmutedCount) (\(item.dirs.map(\.path).joined(separator: ", ")))")
         }
 
         let overallVerdict: String

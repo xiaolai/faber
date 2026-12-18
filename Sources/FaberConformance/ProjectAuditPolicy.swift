@@ -10,8 +10,26 @@ struct ProjectAuditPolicy: Encodable {
 
     static func resolve(target: URL?, platform: PlatformID, objects: URL) throws -> Self? {
         guard let target else { return nil }
-        let root = (try? target.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-            ? target.deletingLastPathComponent() : target
+        let startDir = (try? target.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            ? target.deletingLastPathComponent().standardizedFileURL : target.standardizedFileURL
+        // Locate faber.yaml / faber.lock.json at target or its nearest project ancestor (stopping at .git).
+        let fm = FileManager.default
+        var root = startDir
+        var cursor = startDir
+        while true {
+            let hasYaml = fm.fileExists(atPath: cursor.appending(path: FaberManifest.defaultRelativePath).path)
+            let hasLock = fm.fileExists(atPath: cursor.appending(path: "faber.lock.json").path)
+            if hasYaml || hasLock {
+                root = cursor
+                break
+            }
+            if fm.fileExists(atPath: cursor.appending(path: ".git").path) {
+                break
+            }
+            let parent = cursor.deletingLastPathComponent().standardizedFileURL
+            if parent.path == cursor.path { break }
+            cursor = parent
+        }
         let yaml = root.appending(path: FaberManifest.defaultRelativePath)
         let lock = root.appending(path: "faber.lock.json")
         let manifest: FaberManifest

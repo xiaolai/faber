@@ -310,7 +310,7 @@ def _is_web_icon_path(rel: str, name: str) -> bool:
     rel_slash = f"/{rel}"
     if any(seg in rel_slash for seg in ("/public/icons/", "/public/brand/", "/static/icons/", "/static/brand/")):
         return True
-    if rel_slash.startswith("/app/icon") or "/app/icon" in rel_slash:
+    if ext != ".ico" and (rel.startswith(("app/icon", "src/app/icon", "web/app/icon", "web/src/app/icon"))):
         return True
     if "/web/" in rel_slash and ext == ".png":
         return True
@@ -516,14 +516,14 @@ def _audit_apple_dock(paths: Sequence[Path], checks: List[Dict[str, Any]], platf
 
 
 def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple[Optional[Path], float]:
-    """Resolve the frontmost non-background foreground PNG and optional position.scale from icon.json."""
+    """Resolve the frontmost non-background foreground asset and optional position.scale from icon.json."""
     bundle_dir = icon_json.parent
+    excluded_bg_names: set[str] = set()
     for group in groups:
         if not isinstance(group, dict):
             continue
         group_name = str(group.get("name", ""))
-        if _is_background_name(group_name):
-            continue
+        group_is_bg = _is_background_name(group_name)
         layers = group.get("layers")
         if not isinstance(layers, list):
             continue
@@ -534,7 +534,10 @@ def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple
             image_name = layer.get("image-name")
             if not isinstance(image_name, str) or not image_name.strip():
                 continue
-            if _is_background_name(layer_name) or _is_background_name(image_name) or "bezel" in image_name.lower():
+            if group_is_bg or _is_background_name(layer_name) or _is_background_name(image_name):
+                excluded_bg_names.add(Path(image_name).name.lower())
+                continue
+            if "bezel" in image_name.lower():
                 continue
             for candidate in (bundle_dir / "Assets" / image_name, bundle_dir / image_name):
                 if candidate.is_file():
@@ -545,7 +548,7 @@ def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple
                         if 0.0 <= raw_scale <= 1.5:
                             scale = raw_scale
                     return candidate, scale
-    return _first_png(bundle_dir), 1.0
+    return _first_png(bundle_dir, excluded_names=excluded_bg_names), 1.0
 
 
 def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: str, check_id: str) -> None:
@@ -566,12 +569,10 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
         _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no foreground PNG.")
         return
     if foreground.suffix.lower() == ".svg":
-        text = foreground.read_text(encoding="utf-8", errors="replace")
-        scalable = svg_is_scalable(text)
         _check(
             checks, check_id=check_id, platform=platform, path=foreground,
-            ok=scalable,
-            detail="scalable SVG foreground layer" if scalable else "SVG foreground layer needs viewBox or width and height",
+            ok=False,
+            detail="SVG foreground layer cannot be optically ink-measured without rasterization; provide a raster PNG layer",
         )
         return
     try:
@@ -587,14 +588,16 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
     )
 
 
-def _first_png(directory: Path) -> Optional[Path]:
-    preferred = sorted(directory.rglob("foreground.png"))
+def _first_png(directory: Path, excluded_names: Optional[set[str]] = None) -> Optional[Path]:
+    excluded = excluded_names or set()
+    preferred = [p for p in sorted(directory.rglob("foreground.png")) if p.name.lower() not in excluded]
     if preferred:
         return preferred[0]
     pngs = [
         path
         for path in sorted(directory.rglob("*.png"))
-        if "bezel" not in path.name.lower()
+        if path.name.lower() not in excluded
+        and "bezel" not in path.name.lower()
         and not _is_background_name(path.name)
         and "tray" not in path.name.lower()
         and "menubar" not in path.name.lower()
@@ -728,7 +731,11 @@ def _audit_web(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
                 _check(checks, check_id="WEB-FAVICON-INK", platform="web", path=path, ok=False, detail=str(error))
                 continue
         elif ext == ".png":
-            image = _open_rgba(path)
+            try:
+                image = _open_rgba(path)
+            except OSError as error:
+                _check(checks, check_id="WEB-FAVICON-INK", platform="web", path=path, ok=False, detail=str(error))
+                continue
         else:
             continue
         coverage = web_ink_coverage(image)

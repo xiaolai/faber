@@ -123,11 +123,11 @@ def is_generated_token_file(path: Path, source: str) -> bool:
 
 TOKEN_DEF_STEM_RE = re.compile(
     r"(?:^|[-_.])(?:design[-_]?)?(?:tokens?|palette|color[-_]?tokens?)$"
-    r"|[a-z0-9](?:Tokens?|Palette)$",
+    r"|(?:^|[A-Za-z0-9])(?:Tokens?|Palette)$",
 )
 
 CODE_THEME_STEM_RE = re.compile(
-    r"(?:^|[-_.])theme$|[a-z0-9]Theme$",
+    r"(?:^|[-_.])theme$|(?:^|[A-Za-z0-9])Theme$",
 )
 
 _UNICODE_BOUNDARY_HEX = frozenset({

@@ -70,7 +70,7 @@ DIV_SPAN_CLICK_RE = re.compile(r"<(?:div|span)\b[^>]*(?:onClick|onclick|@click|o
 IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE | re.DOTALL)
 ONPASTE_START_RE = re.compile(r"\bonPaste\s*=\s*\{", re.IGNORECASE)
 CLIPBOARD_READ_RE = re.compile(
-    r"\bclipboardData\s*(?:\?\.|\.)\s*(?:getData\s*\(|items\b|files\b|types\b)"
+    r"\bclipboardData\s*(?:\?\.|\.)\s*(?:getData\s*\(|items\b|files\b)"
     r"|\bnavigator\s*(?:\?\.|\.)\s*clipboard\s*(?:\?\.|\.)\s*(?:readText|read)\s*\(",
     re.IGNORECASE,
 )
@@ -126,6 +126,7 @@ def analyze_css(
     if path.name in {"tokens.css", "gtk-tokens.css"} and "Generated" in path.parts:
         return findings
 
+    exempt_tok001 = is_generated_token_file(path, source)
     exempt_tok002 = is_token_definition_file(path, source)
     raw_lines = raw_lines_override if raw_lines_override is not None else source.splitlines()
     code = _strip_css_comments(source)
@@ -211,7 +212,7 @@ def analyze_css(
                 continue
 
             # TOK-001: Raw px/rem/em/pt in layout properties outside var(--*)
-            if prop in CSS_LAYOUT_PROPS and not exempt_tok002:
+            if prop in CSS_LAYOUT_PROPS and not exempt_tok001:
                 without_vars = re.sub(r"var\s*\([^)]*\)", "", val)
                 if re.search(r"(?<![A-Za-z0-9_-])(?:[1-9]\d*(?:\.\d+)?|0?\.\d+)(?:px|rem|em|pt)\b", without_vars):
                     if not (
