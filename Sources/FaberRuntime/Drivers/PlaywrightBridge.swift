@@ -4,20 +4,21 @@ import Foundation
 
 /// One Node process, one Chromium, many isolated browser contexts.
 /// Screencast frames come from CDP `Page.startScreencast`. A dropped reply does not relaunch or click again.
-public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @unchecked Sendable {
+public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     public static let defaultDesktopViewport: (width: Int, height: Int) = DevicePosture.desktop.defaultViewport
     public static let defaultDeviceScaleFactor: Double = 2
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
     private let errors = Pipe()
-    private let lock = NSLock()
     private var buffer = Data()
     private var nextID = 0
-    private var waiters: [Int: (Result<[String: Any], Error>) -> Void] = [:]
+    private var waiters: [Int: CheckedContinuation<Data, any Error>] = [:]
     private var dispatchCount = 0
     private var stderrText = ""
     private let scriptURL: URL
+    private let stdoutContinuation: AsyncStream<Data>.Continuation
+    private let stderrContinuation: AsyncStream<String>.Continuation
 
     public init() throws {
         let url = FileManager.default.temporaryDirectory
@@ -28,6 +29,11 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
             try? FileManager.default.removeItem(at: url)
             throw WebTransportFault.unavailable("Unable to locate `node` runtime for PlaywrightBridge.")
         }
+        let (stdoutStream, stdoutCont) = AsyncStream.makeStream(of: Data.self)
+        let (stderrStream, stderrCont) = AsyncStream.makeStream(of: String.self)
+        stdoutContinuation = stdoutCont
+        stderrContinuation = stderrCont
+
         process.executableURL = URL(fileURLWithPath: nodePath)
         process.arguments = [url.path]
         var env = ProcessInfo.processInfo.environment
@@ -38,21 +44,33 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
-        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            self?.consume(handle.availableData)
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if !data.isEmpty { stdoutCont.yield(data) }
         }
-        errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            guard let self, let text = String(data: handle.availableData, encoding: .utf8) else { return }
-            self.lock.lock()
-            self.stderrText = String((self.stderrText + SecretRedactor().redact(text)).suffix(4096))
-            self.lock.unlock()
+        errors.fileHandleForReading.readabilityHandler = { handle in
+            if let text = String(data: handle.availableData, encoding: .utf8), !text.isEmpty {
+                stderrCont.yield(text)
+            }
         }
         try process.run()
+        Task { [weak self] in
+            for await chunk in stdoutStream {
+                await self?.consume(chunk)
+            }
+        }
+        Task { [weak self] in
+            for await text in stderrStream {
+                await self?.appendStderr(text)
+            }
+        }
     }
 
     deinit {
         output.fileHandleForReading.readabilityHandler = nil
         errors.fileHandleForReading.readabilityHandler = nil
+        stdoutContinuation.finish()
+        stderrContinuation.finish()
         if process.isRunning { process.terminate() }
         try? FileManager.default.removeItem(at: scriptURL)
     }
@@ -150,7 +168,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
     }
 
     public func perform(session: String, action: ActRequest.Action) async throws -> WebPageSnapshot {
-        lock.withLock { dispatchCount += 1 }
+        dispatchCount += 1
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(action))
         let reply = try await rpc(["op": "perform", "session": session, "action": encoded])
         if (reply["code"] as? String) == "STALE_REF" {
@@ -167,7 +185,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
     }
 
     public func dispatches() async -> Int {
-        lock.withLock { dispatchCount }
+        dispatchCount
     }
 
     public func mutatePrimaryButton(session: String) async throws {
@@ -178,62 +196,60 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
         _ = try? await rpc(["op": "drop", "session": session])
     }
 
+    private func appendStderr(_ text: String) {
+        stderrText = String((stderrText + SecretRedactor().redact(text)).suffix(4096))
+    }
+
+    private func timeoutRequest(id: Int) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        waiter.resume(throwing: WebTransportFault.unavailable(failureDetail("playwright helper timed out")))
+    }
+
     private func rpc(_ fields: [String: Any]) async throws -> [String: Any] {
-        let id = lock.withLock { () -> Int in
-            nextID += 1
-            return nextID
-        }
-        let payload: JSONPayload
-        do {
-            payload = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<JSONPayload, BridgeError>) in
-                let box = ResumeBox(continuation)
-                self.lock.withLock {
-                    self.waiters[id] = { result in box.resume(result) }
+        nextID += 1
+        let id = nextID
+        var body = fields
+        body["id"] = id
+        var line = try JSONSerialization.data(withJSONObject: body)
+        line.append(0x0A)
+        let responseData: Data = try await withCheckedThrowingContinuation { continuation in
+            waiters[id] = continuation
+            do {
+                try input.fileHandleForWriting.write(contentsOf: line)
+            } catch {
+                if let waiter = waiters.removeValue(forKey: id) {
+                    waiter.resume(throwing: error)
                 }
-                var body = fields
-                body["id"] = id
-                do {
-                    var line = try JSONSerialization.data(withJSONObject: body)
-                    line.append(0x0A)
-                    try self.input.fileHandleForWriting.write(contentsOf: line)
-                } catch {
-                    self.lock.withLock { _ = self.waiters.removeValue(forKey: id) }
-                    box.resume(.failure(error))
-                }
-                Task {
-                    try? await Task.sleep(nanoseconds: 30_000_000_000)
-                    box.resume(.failure(WebTransportFault.unavailable(self.failureDetail("playwright helper timed out"))))
-                }
+                return
             }
-        } catch let wrapped {
-            throw wrapped.underlying
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                await self?.timeoutRequest(id: id)
+            }
         }
-        return payload.object
+        guard let object = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
+            throw WebTransportFault.unavailable("Invalid JSON response from playwright helper")
+        }
+        return object
     }
 
     private func consume(_ chunk: Data) {
         guard !chunk.isEmpty else { return }
-        var deliveries: [((Result<[String: Any], Error>) -> Void, Result<[String: Any], Error>)] = []
-        lock.lock()
         buffer.append(chunk)
         while let newline = buffer.firstIndex(of: 0x0A) {
-            let line = buffer.prefix(upTo: newline)
+            let lineData = Data(buffer.prefix(upTo: newline))
             buffer.removeSubrange(buffer.startIndex...newline)
-            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+            guard let object = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = object["id"] as? Int,
                   let waiter = waiters.removeValue(forKey: id)
             else { continue }
             if object["ok"] as? Bool == false,
                !["OUTCOME_UNKNOWN", "STALE_REF"].contains(object["code"] as? String ?? "") {
                 let message = object["message"] as? String ?? "playwright helper failed"
-                deliveries.append((waiter, .failure(WebTransportFault.unavailable(SecretRedactor().redact(message)))))
+                waiter.resume(throwing: WebTransportFault.unavailable(SecretRedactor().redact(message)))
             } else {
-                deliveries.append((waiter, .success(object)))
+                waiter.resume(returning: lineData)
             }
-        }
-        lock.unlock()
-        for (waiter, result) in deliveries {
-            waiter(result)
         }
     }
 
@@ -308,10 +324,7 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
     }
 
     private func failureDetail(_ prefix: String) -> String {
-        lock.lock()
-        let err = stderrText
-        lock.unlock()
-        return err.isEmpty ? prefix : "\(prefix): \(err)"
+        stderrText.isEmpty ? prefix : "\(prefix): \(stderrText)"
     }
 
     /// Isolated from Chromium setup so the wire adapter can be tested against
@@ -730,34 +743,5 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
     });
     """#
 
-    private final class JSONPayload: @unchecked Sendable {
-        let object: [String: Any]
-        init(_ object: [String: Any]) { self.object = object }
-    }
-
-    /// `Error` is not `Sendable`. The wrapper lets the continuation cross threads
-    /// without claiming the underlying dictionary or error is safe to share.
-    private struct BridgeError: Error, @unchecked Sendable {
-        let underlying: Error
-    }
-
-    private final class ResumeBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<JSONPayload, BridgeError>?
-        init(_ continuation: CheckedContinuation<JSONPayload, BridgeError>) { self.continuation = continuation }
-        func resume(_ result: Result<[String: Any], Error>) {
-            let current = lock.withLock { () -> CheckedContinuation<JSONPayload, BridgeError>? in
-                let current = continuation
-                continuation = nil
-                return current
-            }
-            switch result {
-            case .success(let object):
-                current?.resume(returning: JSONPayload(object))
-            case .failure(let error):
-                current?.resume(throwing: BridgeError(underlying: error))
-            }
-        }
-    }
 }
 #endif

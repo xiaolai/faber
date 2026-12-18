@@ -668,13 +668,7 @@ public final class LiveWallStateStore: @unchecked Sendable {
     private let lock = NSLock()
 
     public static var defaultFileURL: URL {
-        if let envPath = ProcessInfo.processInfo.environment["FABER_LIVE_WALL_STATE_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !envPath.isEmpty {
-            return URL(fileURLWithPath: envPath).standardizedFileURL
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".faber", isDirectory: true)
-            .appendingPathComponent("live-wall-state.json", isDirectory: false)
+        FaberPaths.liveWallStateFileURL
     }
 
     public init(fileURL: URL? = nil) {

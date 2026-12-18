@@ -73,7 +73,8 @@ public final class MobileObservationDriver: NativeObservationDriver {
     }
 
     private func scale(_ session: LiveSession, device: String) throws -> Double {
-        if session.platform == .ios { return 1 } // XCTest already reports points.
+        let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
+        if meta.usesPointCoordinates { return 1 } // XCTest already reports points.
         let density: Double?
         if session.platform == .android {
             let output = try text(android(session).buildADBCommand(device: device, args: ["shell", "wm", "density"], host: nil))
@@ -245,7 +246,8 @@ public final class MobileObservationDriver: NativeObservationDriver {
                 height: Double(b.height) / factor, interactive: node.isInteractive ?? tappable,
                 enabled: node.isEnabled, children: node.children.map(convert), visible: node.isOffscreen != true && b.isVisible)
         }
-        let roots = root.automationId == "android-root" || root.automationId == "ios-root" ? root.children : [root]
+        let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
+        let roots = meta.syntheticRootAutomationId.map { root.automationId == $0 } == true ? root.children : [root]
         let nodes = roots.map(convert)
         guard !nodes.isEmpty, nodes.contains(where: { $0.visible == true || !$0.children.isEmpty }) else {
             throw LiveRuntimeError.ioFailed("The mobile accessibility tree is empty.")
@@ -310,19 +312,8 @@ public final class MobileObservationDriver: NativeObservationDriver {
         let redactor = SecretRedactor()
         // Native tools print headings afresh for every rolling query. Feeding
         // those into the ring breaks suffix/prefix overlap on the next poll.
-        let lines = try text(command).split(whereSeparator: \.isNewline).filter { line in
-            switch session.platform {
-            case .android:
-                return !line.hasPrefix("--------- beginning of ") && !line.hasPrefix("--------- switch to ")
-            case .ios:
-                return !line.hasPrefix("Filtering the log data using ") &&
-                    !line.hasPrefix("Skipping info and debug messages") &&
-                    !line.hasPrefix("Timestamp ") && !line.hasPrefix("Timestamp\t") &&
-                    !line.hasPrefix("Log      - ") && !line.hasPrefix("Activity - ") &&
-                    !line.allSatisfy { $0 == "-" }
-            default: return true
-            }
-        }
+        let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
+        let lines = try text(command).split(whereSeparator: \.isNewline).filter { !meta.isLogHeaderLine($0) }
         return lines.suffix(2000).map {
             WebConsoleLine(level: "info", message: redactor.logField(String($0)))
         }
@@ -350,13 +341,14 @@ public final class MobileObservationDriver: NativeObservationDriver {
             guard (0...65535).contains(x * scale) else { throw LiveRuntimeError.invalidInput("Invalid mobile input coordinate.") }
             return x * scale
         }
+        let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
         let mapped: LiveInputAction
         switch action {
         case .tap(let x?, let y?, _): mapped = try .tap(x: px(x), y: px(y), target: nil)
         case .swipe(let x, let y, let endX, let endY, let ms):
             mapped = try .swipe(x1: px(x), y1: px(y), x2: px(endX), y2: px(endY), durationMs: ms)
         case .key(let key) where key.lowercased() == "back":
-            mapped = .key(name: session.platform == .android ? "KEYCODE_BACK" : "Back")
+            mapped = meta.resolvedBackKey(for: action)
         default: mapped = action
         }
         if case .posture = mapped {
