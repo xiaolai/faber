@@ -6,7 +6,7 @@ import FaberRuntime
 import FaberSpecRegistry
 
 enum CLIConstants {
-    static let version = "0.3.4"
+    static let version = "0.3.5"
     static let toolName = "faber"
 }
 
