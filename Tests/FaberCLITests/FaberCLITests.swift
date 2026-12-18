@@ -433,7 +433,8 @@ struct FaberCLITests {
         #expect(init2.exitCode != 0)
         let init2JSON = try JSONSerialization.jsonObject(with: Data(init2.stdout.utf8)) as? [String: Any]
         #expect(init2JSON?["ok"] as? Bool == false)
-        #expect((init2JSON?["error"] as? String)?.contains("--force") == true)
+        let init2Error = init2JSON?["error"] as? [String: Any]
+        #expect((init2Error?["message"] as? String)?.contains("--force") == true)
 
         let initForce = try runCLI(["init", projDir.path, "--name", "SafeApp", "--force", "--json"])
         #expect(initForce.exitCode == 0)

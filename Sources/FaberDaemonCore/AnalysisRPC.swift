@@ -91,6 +91,15 @@ extension DaemonRouter {
         let op: String
         let platform: FaberPlatform?
         let id, pattern, query: String?
+        let limit, offset: Int?
+        let compact: Bool?
+    }
+
+    private struct CompactGuidelineRule: Encodable {
+        let id: String
+        let platform: String
+        let severity: String
+        let title: String
     }
 
     private func guidelines(_ request: GuidelineQuery) throws -> JSONValue {
@@ -98,10 +107,12 @@ extension DaemonRouter {
         let platform = request.platform?.specPlatformID
         switch request.op {
         case "list":
-            return .object(["rules": try JSONValue(encoding: registry.loadRules(platform: platform))])
+            let all = try registry.loadRules(platform: platform)
+            return try paginatedRules(all, request: request)
         case "search":
             guard let query = request.query else { throw JSONRPCError.invalid("Missing query.") }
-            return .object(["rules": try JSONValue(encoding: registry.searchRules(query: query, platform: platform))])
+            let all = try registry.searchRules(query: query, platform: platform)
+            return try paginatedRules(all, request: request)
         case "rule":
             guard let id = request.id, let rule = try registry.rule(idOrAlias: id, platform: platform) else {
                 throw JSONRPCError.invalid("Unknown guideline.")
@@ -117,6 +128,31 @@ extension DaemonRouter {
             return try JSONValue(encoding: row)
         default: throw JSONRPCError.invalid("Unknown guidelines operation.")
         }
+    }
+
+    private func paginatedRules(_ all: [GuidelineRule], request: GuidelineQuery) throws -> JSONValue {
+        let offset = max(0, request.offset ?? 0)
+        let limit = min(500, max(1, request.limit ?? 50))
+        let compact = request.compact ?? true
+        let sliced = offset < all.count ? Array(all[offset..<min(all.count, offset + limit)]) : []
+        let encodedRules: JSONValue = if compact {
+            try JSONValue(encoding: sliced.map {
+                CompactGuidelineRule(id: $0.id, platform: $0.platform, severity: $0.severity, title: $0.title)
+            })
+        } else {
+            try JSONValue(encoding: sliced)
+        }
+        return .object([
+            "ok": .bool(true),
+            "mode": .string("daemon"),
+            "total": .integer(Int64(all.count)),
+            "count": .integer(Int64(sliced.count)),
+            "offset": .integer(Int64(offset)),
+            "limit": .integer(Int64(limit)),
+            "truncated": .bool(offset + sliced.count < all.count),
+            "compact": .bool(compact),
+            "rules": encodedRules,
+        ])
     }
 
     private struct AuditOptions: Decodable {

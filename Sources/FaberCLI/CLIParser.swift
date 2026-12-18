@@ -157,6 +157,7 @@ enum CLICommand: Equatable, Sendable {
     case specRefresh(SpecRefreshCommand)
     case pins(PinsVerb)
     case daemon(DaemonVerb)
+    case status(json: Bool)
 }
 
 enum CLIParser {
@@ -226,6 +227,8 @@ enum CLIParser {
             return try parsePins(Array(arguments.dropFirst()))
         case "daemon":
             return try parseDaemon(Array(arguments.dropFirst()))
+        case "status":
+            return try parseStatus(Array(arguments.dropFirst()))
         // v3 commands
         case "routes":
             return try parseRoutes(Array(arguments.dropFirst()))
@@ -3507,7 +3510,7 @@ enum CLIParser {
                   [--swiftinterface <file>] [--gir <file>] [--maven <file>] [--mdn-bcd <file>]
                   [--winmd <file>] [--harmony-sdk <file>]
                   [--stacks-dir <dir>] [--lockfile <file>] [--out <file>]
-              faber spec refresh [--due] [--force] [--auto-promote-safe] [--observe <citation=sha256>] [--guidelines <dir>] [--state <file>] [--json]
+              faber spec refresh [--due] [--force] [--auto-promote-safe] [--compact|--full] [--limit <n>] [--observe <citation=sha256>] [--guidelines <dir>] [--state <file>] [--json]
 
             Inspects the Faber Living Spec Registry (7 platforms), audits local Xcode/SDK
             freshness, or runs the read-only structured SDK Spec Harvester.
@@ -3666,7 +3669,7 @@ enum CLIParser {
             faber \(CLIConstants.version) — Unified Icon Smith & v2 Native UI Spike Compiler
             Icon Targets: \(targets)
 
-            Icon Smith (v1) Commands:
+            Icon Smith Commands:
               faber init <dir> [--name <appName>] [--material editorial|glass|obsidian|emerald|white] [--app-id <id>] [--json]
               faber import-foreground <image> --out <png> [--size <px>] [--no-vision] [--json]
               faber sample-background <image> --out <png> [--size <px>] [--grain <strength>] [--json]
@@ -3674,49 +3677,36 @@ enum CLIParser {
               faber build <project.json|.icon> [--targets apple,android,windows,linux,harmony,web] --out <dir> [--app-id <id>] [--appearance light|dark|clear|tinted|all] [--json]
               faber targets [--json]
 
-            Native UI Spike Compiler (v2) Commands:
-              faber spec list | inspect <platform> | check-freshness | harvest | refresh [--json]
+            Living Spec & UI Compiler Commands:
+              faber spec list | inspect <platform> | status | lock | check-freshness | harvest | refresh [--json]
               faber tokens validate <tokens.json> [--json]
               faber tokens compile <tokens.json> --targets <csv> --out <dir> [--json]
               faber spike init <archetype> [--targets <csv>] [--out <dir>] [--tokens <tokens.json>] [--json]
               faber spike build <faber.ui.json> [--tokens <tokens.json>] [--targets <csv>] [--out <dir>] [--strict] [--json]
               faber gate <spike-dir> [--strict] [--require-tier2] [--changed-only] [--baseline <file>] [--json]
-              faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--allow-local-headless] [--json]
+              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--strict] [--json]
               faber audit --assets --path <dir> [--platform <os>] [--json]
 
-            Live OS & Route Engine (v3) Commands:
-              faber routes init | list | validate --repo <path> [--json]
-              faber vm status | list | setup <macos|linux|windows|ios|android|harmony> | start | stop [--json]
-              faber live status [--platform <csv>] [--host <ssh>] [--fast] [--no-probe] [--json]
-              faber live state [--json]
-              faber live errors [--platform <p>] [--limit <n>] [--clear] [--json]
-              faber live pins list | add | clear | export [--json]
-              faber live runners [init|set|check] [--json]
-              faber live start | stop | install <app> --platform <p> [--device <id>] [--posture <state>] [--host <ssh>] [--json]
-              faber live route <route-id> --repo <path> --platform <p> [--theme light|dark] [--fixture <name>] [--json]
-              faber live tap | type | key | swipe | wait | posture --platform <p> ... [--json]
-              faber live capture <route-id|all> --repo <path> --platforms <csv> --out <dir> [--json]
-              faber live snapshot --platform <p> --out <png> [--device <id>] [--wayland-display <name>] [--json]
-              faber live flow <flow-id> --repo <path> --platform <p> --out <dir> [--json]
-              faber live diff <before> <after> [--out <contact-sheet.png>] [--threshold <float>] [--json]
-              faber live grid [<label=path.png>...] [--dir <dir>] [--from-live-state] --out <sheet.png> [--json]
-
-            Autonomous Verification & Agent (v4) Commands:
+            Operate Runtime & Verification Commands:
+              faber status [--json]
+              faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
+              faber target list|up|down|set|snapshot|restore|suspend|resume|provision|import [--id <target>] [--url <url>] [--json]
+              faber app launch|kill|route [--target <id>] [--manifest <faber.yaml>] [--json]
+              faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--json]
+              faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
+              faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
+              faber hig list|rule <id>|crosswalk <pattern>|search <q>|brief|learn|promote [--limit <n>] [--compact|--full] [--json]
+              faber pins list|add|verify|resolve|export [--format agent-brief|json|markdown] [--json]
+              faber daemon status [--json]
               faber diff <before> <after> [--out <sheet.png>] [--heatmap <heatmap.png>] [--threshold <0.01>] [--min-ssim <0.95>] [--ignore <x,y,w,h>] [--json]
               faber baseline save | check | list [--platform <p>] [--name <n>] [--dir <root>] [--json]
               faber contact-sheet [<label=path.png>...] [--dir <dir>] [--from-live-state] --out <sheet.png> [--columns <n>] [--title <text>] [--json]
-              faber mcp                 Start stdio JSON-RPC 2.0 MCP server (12 orthogonal tools)
+              faber mcp                 Start stdio JSON-RPC 2.0 MCP server (14 tools)
 
-            Operate Runtime (v1) Commands:
-              faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
-              faber target list|up|down|set|snapshot|restore|suspend|resume [--id <target>] [--url <url>] [--json]
-              faber app build|install|launch|kill|seed|route [--target <id>] [--manifest <faber.yaml>] [--json]
-              faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--json]
-              faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
-              faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
-              faber hig list|rule <id>|crosswalk <pattern>|search <q>|brief|learn|promote [--json]
-              faber pins list|add|verify|resolve|export [--format agent-brief|json|markdown] [--json]
-              faber daemon status|start|stop [--json]
+            Legacy Live & VM Commands (v3):
+              faber routes init | list | validate --repo <path> [--json]
+              faber vm status | list | setup <macos|linux|windows|ios|android|harmony> | start | stop [--json]
+              faber live <open|status|state|errors|pins|runners|start|stop|install|route|tap|type|key|swipe|wait|posture|capture|snapshot|ax-tree|flow|diff|grid> [--json]
 
             Global Options:
               -h, --help                Show help for faber or a subcommand

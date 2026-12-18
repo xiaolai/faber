@@ -82,10 +82,10 @@ enum AppVerb: Equatable, Sendable {
 }
 
 enum HIGVerb: Equatable, Sendable {
-    case list(platform: String?, json: Bool)
+    case list(platform: String?, limit: Int? = nil, offset: Int? = nil, compact: Bool = true, json: Bool)
     case rule(id: String, platform: String?, json: Bool)
     case crosswalk(pattern: String, json: Bool)
-    case search(query: String, platform: String?, json: Bool)
+    case search(query: String, platform: String?, limit: Int? = nil, offset: Int? = nil, compact: Bool = true, json: Bool)
 }
 
 struct PinsAdd: Equatable, Sendable {
@@ -106,15 +106,13 @@ struct PinsAdd: Equatable, Sendable {
 enum PinsVerb: Equatable, Sendable {
     case list(json: Bool)
     case add(PinsAdd, json: Bool)
-    case verify(id: String, state: String, json: Bool)
+    case verify(id: String, state: String?, json: Bool)
     case resolve(id: String, sha: String?, json: Bool)
     case export(format: String, json: Bool)
 }
 
 enum DaemonVerb: Equatable, Sendable {
     case status(json: Bool)
-    case start(json: Bool)
-    case stop(json: Bool)
 }
 
 enum OrthogonalHelp {
@@ -154,15 +152,21 @@ enum OrthogonalHelp {
             A mobile runtime is registered only after a successful disposable canary.
             Windows acquisition uses the local golden cache, Downloads, runners.json, then the official Microsoft catalog.
             """
+        case "status":
+            return """
+            Usage: faber status [--json]
+
+            Reports unified control-plane mode (daemon or local), daemon health when running,
+            and active sessions/targets using one stable JSON schema.
+            """
         case "app":
             return """
             Usage:
               faber app launch --target <id> (--url <url> | --manifest <faber.yaml>) [--json]
               faber app route --target <id> --route <path> [--url <url>] [--json]
               faber app kill --target <id> [--json]
-              faber app build|install|seed --manifest <faber.yaml> [--target <id>] [--json]
 
-            Launch, route, and kill drive the web driver. Build, install, and seed report the manifest command and do not run it.
+            Launch, route, and kill drive the target runtime. Use 'faber build' for icon artifacts.
             """
         case "inspect":
             return """
@@ -186,10 +190,15 @@ enum OrthogonalHelp {
         case "hig":
             return """
             Usage:
-              faber hig list [--platform web] [--json]
-              faber hig rule <id> [--platform web] [--json]
+              faber hig list [--platform <os>] [--limit <1-500>] [--offset <n>] [--compact|--full] [--json]
+              faber hig rule <id> [--platform <os>] [--json]
               faber hig crosswalk <pattern> [--json]
-              faber hig search <query> [--platform web] [--json]
+              faber hig search <query> [--platform <os>] [--limit <1-500>] [--offset <n>] [--compact|--full] [--json]
+              faber hig brief --platform <os> --surface <id>[,<id>] [--guidelines <dir>] [--stacks <dir>] [--json]
+              faber hig learn --id <scar> --inbox <dir> [--platform <os>] [--tier assets|static] [--note <text>] [--rule-id <id>] [--bad <path>] [--good <path>] [--clean <path>] [--json]
+              faber hig promote --id <scar> --inbox <dir> [--apply --rules <file>] [--json]
+
+            List and search default to compact mode (--limit 50) to stay agent context-safe. Pass --full for complete rule records.
             """
         case "pins":
             return """
@@ -204,10 +213,9 @@ enum OrthogonalHelp {
             return """
             Usage:
               faber daemon status [--json]
-              faber daemon start|stop [--json]
 
             In daemon mode status reports resources, memory pressure, sessions and eviction errors.
-            In local mode it checks for the control socket. Use the LaunchAgent to start or stop faberd.
+            In local mode it checks for the control socket. Manage faberd lifecycle via launchctl (com.lixiaolai.faber.daemon).
             Set FABER_CONTROL_MODE=daemon to forward operate verbs over control.sock.
             """
         default:
@@ -217,12 +225,67 @@ enum OrthogonalHelp {
 }
 
 enum OrthogonalCommands {
+    static func status(json: Bool) throws -> CLIOutput {
+        if ControlRouter.mode() == "daemon" {
+            let healthResult = try ControlRouter.callResult(method: "daemon.health", params: [:])
+            guard healthResult.exitCode == 0 else {
+                let text = String(decoding: healthResult.data, as: UTF8.self)
+                return CLIOutput(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", exitCode: healthResult.exitCode)
+            }
+            let healthObj = (try? JSONSerialization.jsonObject(with: healthResult.data)) as? [String: Any] ?? [:]
+            var sessionsArray: [Any] = []
+            if let listResult = try? ControlRouter.callResult(method: "session.list", params: [:]),
+               listResult.exitCode == 0,
+               let listObj = (try? JSONSerialization.jsonObject(with: listResult.data)) as? [String: Any],
+               let rawSessions = listObj["sessions"] as? [Any] {
+                sessionsArray = rawSessions
+            }
+            let payload: [String: Any] = [
+                "ok": true,
+                "mode": "daemon",
+                "version": (healthObj["version"] as? String) ?? CLIConstants.version,
+                "transport": "daemon",
+                "daemon": healthObj,
+                "sessions": sessionsArray,
+                "targets": sessionsArray,
+            ]
+            if json {
+                let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+                return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+            }
+            return CLIOutput(stdout: "mode=daemon sessions=\(sessionsArray.count)\n", stderr: "", exitCode: 0)
+        }
+        let plane = try SharedWebControl.plane()
+        let slots = try SyncBridge.wait { await plane.list() }
+        let launches = try SyncBridge.wait { await plane.launches() }
+        let transport = ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"] ?? "memory"
+        let rows = slots.map {
+            TargetRow(id: $0.targetId, session: $0.session, url: $0.url, width: $0.width, height: $0.height, epoch: $0.latestEpoch, snapshot: $0.latestSnapshot, theme: $0.theme)
+        }
+        let encodedRows = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(rows))) as? [Any] ?? []
+        let payload: [String: Any] = [
+            "ok": true,
+            "mode": "local",
+            "version": CLIConstants.version,
+            "transport": transport,
+            "browserLaunches": launches,
+            "daemon": NSNull(),
+            "sessions": encodedRows,
+            "targets": encodedRows,
+        ]
+        if json {
+            let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+            return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+        }
+        return CLIOutput(stdout: "mode=local transport=\(transport) targets=\(rows.count) launches=\(launches)\n", stderr: "", exitCode: 0)
+    }
+
     static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, json: Bool) throws -> CLIOutput {
         let params: [String: Any] = ["platform": platform?.rawValue ?? "all", "deep": deep, "fix": fix]
         if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) { return result }
         #if FABER_APP_STORE
-        let receipt = InfraReceipt(ok: false, error: "Runtime canaries require the direct build.", exitCode: 3)
-        return emit(receipt, exit: 3, json: json, plain: receipt.error)
+        let receipt = CLIErrorReceipt.make(message: "Runtime canaries require the direct build.", exitCode: 3)
+        return emit(receipt, exit: 3, json: json, plain: receipt.error.message)
         #else
         let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
             $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
@@ -240,17 +303,40 @@ enum OrthogonalCommands {
     static func target(_ verb: TargetVerb) throws -> CLIOutput {
         switch verb {
         case .list(let json):
-            if let forwarded = try forward(method: "session.list", params: [:]) { return forwarded }
+            if ControlRouter.mode() == "daemon" {
+                let (data, exit) = try ControlRouter.callResult(method: "session.list", params: [:])
+                if exit != 0 {
+                    let text = String(decoding: data, as: UTF8.self)
+                    return CLIOutput(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", exitCode: exit)
+                }
+                let rawObj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+                let sessions = rawObj["sessions"] as? [Any] ?? []
+                let unified: [String: Any] = [
+                    "ok": true,
+                    "mode": "daemon",
+                    "transport": "daemon",
+                    "sessions": sessions,
+                    "targets": sessions,
+                ]
+                if json {
+                    let encoded = try JSONSerialization.data(withJSONObject: unified, options: [.sortedKeys])
+                    return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+                }
+                return CLIOutput(stdout: "\(sessions.count) target(s), mode=daemon\n", stderr: "", exitCode: 0)
+            }
             let plane = try SharedWebControl.plane()
             let slots = try SyncBridge.wait { await plane.list() }
             let launches = try SyncBridge.wait { await plane.launches() }
+            let rows = slots.map {
+                TargetRow(id: $0.targetId, session: $0.session, url: $0.url, width: $0.width, height: $0.height, epoch: $0.latestEpoch, snapshot: $0.latestSnapshot, theme: $0.theme)
+            }
             let receipt = TargetListReceipt(
                 ok: true,
+                mode: "local",
                 transport: ProcessInfo.processInfo.environment["FABER_WEB_TRANSPORT"] ?? "memory",
                 browserLaunches: launches,
-                targets: slots.map {
-                    TargetRow(id: $0.targetId, session: $0.session, url: $0.url, width: $0.width, height: $0.height, epoch: $0.latestEpoch, snapshot: $0.latestSnapshot, theme: $0.theme)
-                }
+                sessions: rows,
+                targets: rows
             )
             return emit(receipt, exit: 0, json: json, plain: "\(receipt.targets.count) target(s), launches=\(launches)")
         case .up(let id, let url, let width, let height, let platform, let manifestPath, let device, let posture, let bundleId, let json):
@@ -436,12 +522,8 @@ enum OrthogonalCommands {
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.down(targetId: target) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "kill \(target)")
-        case "build", "install", "seed":
-            let commands = (try? manifest(at: manifestPath)).map { describedCommands($0, op: op, target: target) } ?? []
-            let receipt = AppCommandReceipt(ok: false, op: op, executed: false, commands: commands, exitCode: 3, detail: "\(op) is recorded from the manifest and is not executed by the web driver")
-            return emit(receipt, exit: 3, json: json, plain: receipt.detail)
         default:
-            throw CLIError.usage("unknown app operation \(op)")
+            throw CLIError.usage("Unsupported app operation '\(op)'. Valid operations: launch, route, kill. Use 'faber build' for icon artifacts.")
         }
     }
 
@@ -627,7 +709,7 @@ enum OrthogonalCommands {
             inspectJSONURL: localInspectURL,
             bundleDirectory: command.bundlePath.map { URL(fileURLWithPath: $0) },
             imageURL: localImageURL,
-            platform: specPlatform(command.platform),
+            platform: try specPlatform(command.platform),
             staticAudit: command.staticAudit,
             liveAudit: command.liveAudit,
             rubricAudit: command.rubric,
@@ -656,35 +738,103 @@ enum OrthogonalCommands {
     static func hig(_ verb: HIGVerb) throws -> CLIOutput {
         let registry = GuidelinesRegistry()
         switch verb {
-        case .list(let platform, let json):
-            var params: [String: Any] = ["op": "list"]
+        case .list(let platform, let limit, let offset, let compact, let json):
+            let resolvedOffset = max(0, offset ?? 0)
+            let resolvedLimit = min(500, max(1, limit ?? 50))
+            var params: [String: Any] = [
+                "op": "list",
+                "limit": resolvedLimit,
+                "offset": resolvedOffset,
+                "compact": compact,
+            ]
             if let platform, !platform.isEmpty { params["platform"] = platform }
             if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
-            let rules = try registry.loadRules(platform: platform.map { specPlatform($0) })
-            return emit(HIGListReceipt(ok: true, count: rules.count, rules: rules), exit: 0, json: json, plain: "\(rules.count) rule(s)")
+            let all = try registry.loadRules(platform: try platform.map { try specPlatform($0) })
+            return emitPaginatedHIG(all, offset: resolvedOffset, limit: resolvedLimit, compact: compact, json: json, noun: "rule(s)")
         case .rule(let id, let platform, let json):
             var params: [String: Any] = ["op": "rule", "id": id]
             if let platform, !platform.isEmpty { params["platform"] = platform }
             if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
-            guard let rule = try registry.rule(idOrAlias: id, platform: platform.map { specPlatform($0) }) else {
-                let receipt = InfraReceipt(ok: false, error: "unknown rule \(id)", exitCode: 1)
-                return emit(receipt, exit: 1, json: json, plain: receipt.error)
+            guard let rule = try registry.rule(idOrAlias: id, platform: try platform.map { try specPlatform($0) }) else {
+                let receipt = CLIErrorReceipt.make(
+                    message: "Unknown guideline '\(id)'.",
+                    exitCode: 2,
+                    code: "NOT_FOUND",
+                    hint: "Run 'faber hig search <query> --json' to discover valid guideline IDs.",
+                    retryable: false
+                )
+                return emit(receipt, exit: 2, json: json, plain: receipt.error.message)
             }
             return emit(rule, exit: 0, json: json, plain: "\(rule.id) \(rule.title)")
         case .crosswalk(let pattern, let json):
             if let forwarded = try forward(method: "hig.query", params: ["op": "crosswalk", "pattern": pattern]) { return forwarded }
             guard let row = try registry.crosswalk(patternID: pattern) else {
-                let receipt = InfraReceipt(ok: false, error: "unknown pattern \(pattern)", exitCode: 1)
-                return emit(receipt, exit: 1, json: json, plain: receipt.error)
+                let receipt = CLIErrorReceipt.make(
+                    message: "Unknown crosswalk pattern '\(pattern)'.",
+                    exitCode: 2,
+                    code: "NOT_FOUND",
+                    hint: "Run 'faber hig list --json' to inspect available patterns.",
+                    retryable: false
+                )
+                return emit(receipt, exit: 2, json: json, plain: receipt.error.message)
             }
             return emit(row, exit: 0, json: json, plain: "\(row.id) \(row.title)")
-        case .search(let query, let platform, let json):
-            var params: [String: Any] = ["op": "search", "query": query]
+        case .search(let query, let platform, let limit, let offset, let compact, let json):
+            let resolvedOffset = max(0, offset ?? 0)
+            let resolvedLimit = min(500, max(1, limit ?? 50))
+            var params: [String: Any] = [
+                "op": "search",
+                "query": query,
+                "limit": resolvedLimit,
+                "offset": resolvedOffset,
+                "compact": compact,
+            ]
             if let platform, !platform.isEmpty { params["platform"] = platform }
             if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
-            let rules = try registry.searchRules(query: query, platform: platform.map { specPlatform($0) })
-            return emit(HIGListReceipt(ok: true, count: rules.count, rules: rules), exit: 0, json: json, plain: "\(rules.count) match(es)")
+            let all = try registry.searchRules(query: query, platform: try platform.map { try specPlatform($0) })
+            return emitPaginatedHIG(all, offset: resolvedOffset, limit: resolvedLimit, compact: compact, json: json, noun: "match(es)")
         }
+    }
+
+    private static func emitPaginatedHIG(
+        _ all: [GuidelineRule],
+        offset: Int,
+        limit: Int,
+        compact: Bool,
+        json: Bool,
+        noun: String
+    ) -> CLIOutput {
+        let sliced = offset < all.count ? Array(all[offset..<min(all.count, offset + limit)]) : []
+        let truncated = offset + sliced.count < all.count
+        if compact {
+            let compactRules = sliced.map {
+                CompactHIGRule(id: $0.id, platform: $0.platform, severity: $0.severity, title: $0.title)
+            }
+            let receipt = CompactHIGListReceipt(
+                ok: true,
+                mode: "local",
+                total: all.count,
+                count: compactRules.count,
+                offset: offset,
+                limit: limit,
+                truncated: truncated,
+                compact: true,
+                rules: compactRules
+            )
+            return emit(receipt, exit: 0, json: json, plain: "\(compactRules.count)/\(all.count) \(noun)")
+        }
+        let receipt = HIGListReceipt(
+            ok: true,
+            mode: "local",
+            total: all.count,
+            count: sliced.count,
+            offset: offset,
+            limit: limit,
+            truncated: truncated,
+            compact: false,
+            rules: sliced
+        )
+        return emit(receipt, exit: 0, json: json, plain: "\(sliced.count)/\(all.count) \(noun)")
     }
 
     static func pins(_ verb: PinsVerb) throws -> CLIOutput {
@@ -735,17 +885,24 @@ enum OrthogonalCommands {
             try PinStore.save(pins)
             return emit(pin, exit: 0, json: json, plain: pin.pinId)
         case .verify(let id, let state, let json):
-            if let forwarded = try forward(method: "pins.op", params: ["op": "verify", "pinId": id]) { return forwarded }
-            let verification = try pinVerification(state)
+            var params: [String: Any] = ["op": "verify", "pinId": id]
+            if let state, !state.isEmpty { params["state"] = state }
+            if let forwarded = try forward(method: "pins.op", params: params) { return forwarded }
+            let verification = try pinVerification(state ?? "needs-a-look")
             let pin = try PinStore.update(id: id) { try replacing($0, verify: verification, status: $0.status, resolvedAt: $0.resolvedAt, resolvedSha: $0.resolvedSha) }
             return emit(pin, exit: 0, json: json, plain: "\(pin.pinId) \(verification.rawValue)")
         case .resolve(let id, let sha, let json):
-            if let forwarded = try forward(method: "pins.op", params: ["op": "resolve", "pinId": id]) { return forwarded }
+            var params: [String: Any] = ["op": "resolve", "pinId": id]
+            if let sha, !sha.isEmpty { params["sha"] = sha }
+            if let forwarded = try forward(method: "pins.op", params: params) { return forwarded }
             let pin = try PinStore.update(id: id) {
                 try replacing($0, verify: $0.verifyState, status: .resolved, resolvedAt: isoNow(), resolvedSha: sha)
             }
             return emit(pin, exit: 0, json: json, plain: "resolved \(pin.pinId)")
         case .export(let format, let json):
+            guard ["agent-brief", "json", "markdown"].contains(format) else {
+                throw CLIError.usage("Unknown pins format '\(format)'. Valid formats: agent-brief, json, markdown.")
+            }
             if let forwarded = try forward(method: "pins.op", params: ["op": "export", "format": format]) { return forwarded }
             let pins = try PinStore.load()
             switch format {
@@ -773,10 +930,6 @@ enum OrthogonalCommands {
             let exists = FileManager.default.fileExists(atPath: path)
             let receipt = DaemonReceipt(ok: exists, socket: path, mode: ControlRouter.mode(), detail: exists ? "control socket is present" : "control socket is absent")
             return emit(receipt, exit: exists ? 0 : 3, json: json, plain: receipt.detail)
-        case .start(let json), .stop(let json):
-            let op = if case .start = verb { "start" } else { "stop" }
-            let receipt = InfraReceipt(ok: false, error: "faber daemon \(op) does not spawn or signal faberd. Use the LaunchAgent from the daemon track.", exitCode: 3)
-            return emit(receipt, exit: 3, json: json, plain: receipt.error)
         }
     }
 }
@@ -981,8 +1134,18 @@ extension CLIParser {
         return .target(.importImage(platform: platform, path: path, name: name, sha256: sha256, dryRun: dryRun, json: json))
     }
 
+    static func parseStatus(_ args: [String]) throws -> CLICommand {
+        var json = false
+        for arg in args {
+            if arg == "--json" { json = true }
+            else if arg == "-h" || arg == "--help" { return .help(subcommand: "status") }
+            else { throw CLIError.usage("Unknown option '\(arg)' for 'status'.") }
+        }
+        return .status(json: json)
+    }
+
     static func parseApp(_ args: [String]) throws -> CLICommand {
-        guard let verb = args.first else { throw CLIError.usage("Usage: faber app build|install|launch|kill|seed|route") }
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber app launch|kill|route") }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "app") }
         var target: String?
         var manifest: String?
@@ -1003,8 +1166,8 @@ extension CLIParser {
             default: throw CLIError.usage("Unknown option '\(flag)' for 'app'.")
             }
         }
-        guard ["build", "install", "launch", "kill", "seed", "route"].contains(verb) else {
-            throw CLIError.usage("Unknown app verb '\(verb)'.")
+        guard ["launch", "kill", "route"].contains(verb) else {
+            throw CLIError.usage("Unsupported app verb '\(verb)'. Valid verbs: launch, kill, route. Use 'faber build' for icon artifacts.")
         }
         return .app(.run(op: verb, target: target, manifest: manifest, route: route, url: url, json: json))
     }
@@ -1200,19 +1363,32 @@ extension CLIParser {
     }
 
     static func parseHIG(_ args: [String]) throws -> CLICommand {
-        guard let verb = args.first else { throw CLIError.usage("Usage: faber hig list|rule|crosswalk|search") }
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber hig list|rule|crosswalk|search|brief|learn|promote") }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "hig") }
         var platform: String?
+        var limit: Int?
+        var offset: Int?
+        var compact = true
         var json = false
         var positional: [String] = []
         var i = 1
         while i < args.count {
             let arg = args[i]
             if arg == "--json" { json = true; i += 1; continue }
+            if arg == "--compact" { compact = true; i += 1; continue }
+            if arg == "--full" { compact = false; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "hig") }
             if let (flag, inline) = splitFlag(arg) {
                 switch flag {
                 case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--limit":
+                    let val = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                    guard (1...500).contains(val) else { throw CLIError.usage("Option '--limit' must be in 1...500.") }
+                    limit = val
+                case "--offset":
+                    let val = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                    guard val >= 0 else { throw CLIError.usage("Option '--offset' must be >= 0.") }
+                    offset = val
                 default: throw CLIError.usage("Unknown option '\(flag)' for 'hig'.")
                 }
             } else {
@@ -1223,7 +1399,7 @@ extension CLIParser {
         if platform == "harmonyos" { platform = "harmony" }
         if let platform { _ = try faberPlatform(platform) }
         switch verb {
-        case "list": return .hig(.list(platform: platform, json: json))
+        case "list": return .hig(.list(platform: platform, limit: limit, offset: offset, compact: compact, json: json))
         case "rule":
             guard let id = positional.first else { throw CLIError.usage("hig rule requires an id") }
             return .hig(.rule(id: id, platform: platform, json: json))
@@ -1232,7 +1408,7 @@ extension CLIParser {
             return .hig(.crosswalk(pattern: pattern, json: json))
         case "search":
             guard let query = positional.first else { throw CLIError.usage("hig search requires a query") }
-            return .hig(.search(query: query, platform: platform, json: json))
+            return .hig(.search(query: query, platform: platform, limit: limit, offset: offset, compact: compact, json: json))
         default: throw CLIError.usage("Unknown hig verb '\(verb)'.")
         }
     }
@@ -1252,7 +1428,7 @@ extension CLIParser {
         var role: String?
         var name: String?
         var id: String?
-        var state = "needs-a-look"
+        var state: String?
         var sha: String?
         var format = "agent-brief"
         var json = false
@@ -1299,7 +1475,7 @@ extension CLIParser {
     }
 
     static func parseDaemon(_ args: [String]) throws -> CLICommand {
-        guard let verb = args.first else { throw CLIError.usage("Usage: faber daemon status|start|stop") }
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber daemon status [--json]") }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "daemon") }
         var json = false
         for arg in args.dropFirst() {
@@ -1309,9 +1485,9 @@ extension CLIParser {
         }
         switch verb {
         case "status": return .daemon(.status(json: json))
-        case "start": return .daemon(.start(json: json))
-        case "stop": return .daemon(.stop(json: json))
-        default: throw CLIError.usage("Unknown daemon verb '\(verb)'.")
+        case "start", "stop":
+            throw CLIError.usage("faber daemon \(verb) is not supported. Manage faberd via launchctl (com.lixiaolai.faber.daemon) or run 'faber daemon status'.")
+        default: throw CLIError.usage("Unknown daemon verb '\(verb)'. Valid verb: status.")
         }
     }
 
@@ -1435,9 +1611,14 @@ private func faberPlatform(_ raw: String) throws -> FaberPlatform {
     return platform
 }
 
-private func specPlatform(_ raw: String) -> PlatformID {
-    if raw == "harmony" { return .harmonyos }
-    return PlatformID(rawValue: raw) ?? .web
+private func specPlatform(_ raw: String) throws -> PlatformID {
+    let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if normalized == "harmony" { return .harmonyos }
+    guard let parsed = PlatformID(rawValue: normalized) else {
+        let valid = PlatformID.allCases.map(\.rawValue).joined(separator: ", ")
+        throw CLIError.usage("Unknown platform '\(raw)'. Valid platforms: \(valid).")
+    }
+    return parsed
 }
 
 private func manifest(at path: String?) throws -> FaberManifest {
@@ -1610,8 +1791,10 @@ private enum PinStore {
 
 private struct TargetListReceipt: Codable {
     var ok: Bool
+    var mode: String
     var transport: String
     var browserLaunches: Int
+    var sessions: [TargetRow]
     var targets: [TargetRow]
 }
 
@@ -1669,9 +1852,34 @@ private struct MatrixReceipt: Codable {
     var count: Int
 }
 
+private struct CompactHIGRule: Codable {
+    var id: String
+    var platform: String
+    var severity: String
+    var title: String
+}
+
+private struct CompactHIGListReceipt: Codable {
+    var ok: Bool
+    var mode: String
+    var total: Int
+    var count: Int
+    var offset: Int
+    var limit: Int
+    var truncated: Bool
+    var compact: Bool
+    var rules: [CompactHIGRule]
+}
+
 private struct HIGListReceipt: Codable {
     var ok: Bool
+    var mode: String
+    var total: Int
     var count: Int
+    var offset: Int
+    var limit: Int
+    var truncated: Bool
+    var compact: Bool
     var rules: [GuidelineRule]
 }
 

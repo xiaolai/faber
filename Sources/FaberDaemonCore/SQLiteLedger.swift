@@ -426,12 +426,27 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
-    func resolvePin(_ id: String) throws {
+    func setPinVerifyState(_ id: String, state: PinRecord.Verification) throws {
         try lock.withLock {
-            _ = try query("""
-                UPDATE pins SET status='resolved',resolved_at=?,resolved_sha=COALESCE(after_sha256,before_sha256)
-                WHERE pin_id=? AND status='open'
-                """, [String(nowMs()), id])
+            _ = try query("UPDATE pins SET verify_state=? WHERE pin_id=? AND status='open'",
+                          [state.rawValue, id])
+            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
+        }
+    }
+
+    func resolvePin(_ id: String, resolvedSha: String? = nil) throws {
+        try lock.withLock {
+            if let sha = resolvedSha?.trimmingCharacters(in: .whitespacesAndNewlines), !sha.isEmpty {
+                _ = try query("""
+                    UPDATE pins SET status='resolved',resolved_at=?,resolved_sha=?
+                    WHERE pin_id=? AND status='open'
+                    """, [String(nowMs()), sha, id])
+            } else {
+                _ = try query("""
+                    UPDATE pins SET status='resolved',resolved_at=?,resolved_sha=COALESCE(after_sha256,before_sha256)
+                    WHERE pin_id=? AND status='open'
+                    """, [String(nowMs()), id])
+            }
         }
     }
 

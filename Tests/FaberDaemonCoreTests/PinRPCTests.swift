@@ -120,5 +120,43 @@ struct PinRPCTests {
         }
         #expect(brief.contains(area.scope) && brief.contains("human taste") && brief.contains(area.contextCrop))
     }
+
+    @Test func daemonPinsExportJsonMarkdownAndForwardStateAndSha() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let daemon = try router()
+        let session = try daemon.ledger.startSession(targetId: "webDesktop", platform: .web)
+        _ = try capture(daemon, session, ref: "p1")
+        let saved = try pin(daemon, try add(session))
+
+        // P0-3: export supports json, markdown, and agent-brief without -32602
+        for format in ["json", "markdown", "agent-brief"] {
+            let exported = try daemon.handle("pins.op", .object(["op": .string("export"), "format": .string(format)]))
+            guard case .object(let obj) = exported else {
+                Issue.record("Expected object for export format \(format)")
+                return
+            }
+            if format == "json" {
+                #expect(obj["format"] == .string("json"))
+                #expect(obj["pins"] != nil)
+            } else if format == "markdown" {
+                #expect(obj["format"] == .string("markdown"))
+                if case .string(let text) = obj["text"] {
+                    #expect(text.contains(saved.pinId))
+                } else {
+                    Issue.record("Expected markdown text")
+                }
+            } else {
+                #expect(obj["brief"] != nil)
+            }
+        }
+
+        // P0-4: verify forwards explicit --state and resolve forwards explicit --sha
+        let verified = try pin(daemon, ["op": .string("verify"), "pinId": .string(saved.pinId), "state": .string("still-failing")])
+        #expect(verified.verifyState == .stillFailing)
+
+        let resolved = try pin(daemon, ["op": .string("resolve"), "pinId": .string(saved.pinId), "sha": .string("abc1234def")])
+        #expect(resolved.status == .resolved)
+        #expect(resolved.resolvedSha == "abc1234def")
+    }
 }
 #endif

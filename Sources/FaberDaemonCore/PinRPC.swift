@@ -7,7 +7,7 @@ import Foundation
 extension DaemonRouter {
     private struct PinRequest: Decodable {
         let op: String
-        let pinId, projectId, format: String?
+        let pinId, projectId, format, state, sha: String?
     }
 
     private struct PinSelection: Decodable {
@@ -90,19 +90,49 @@ extension DaemonRouter {
             let stored = try load(request.pinId)
             id = stored.record.pinId
             guard stored.record.status == .open else { throw JSONRPCError.invalid("Pin already resolved") }
-            try verify(stored)
+            if let rawState = request.state?.trimmingCharacters(in: .whitespacesAndNewlines), !rawState.isEmpty {
+                let parsed: PinRecord.Verification
+                switch rawState {
+                case "still-failing", "stillFailing": parsed = .stillFailing
+                case "cleared": parsed = .cleared
+                case "needs-a-look", "needsALook": parsed = .needsALook
+                default: throw JSONRPCError.invalid("Unknown pin state '\(rawState)'. Expected still-failing, cleared, or needs-a-look.")
+                }
+                try ledger.setPinVerifyState(id, state: parsed)
+            } else {
+                try verify(stored)
+            }
         case "resolve":
             id = try load(request.pinId).record.pinId
-            try ledger.resolvePin(id)
+            try ledger.resolvePin(id, resolvedSha: request.sha)
         case "export":
-            guard request.format == nil || request.format == "agent-brief" else { throw JSONRPCError.invalid() }
+            let format = request.format ?? "agent-brief"
+            guard ["agent-brief", "json", "markdown"].contains(format) else {
+                throw JSONRPCError.invalid("Unknown export format '\(format)'. Expected agent-brief, json, or markdown.")
+            }
             if let id = request.pinId {
                 let stored = try load(id)
-                return .object(["pin": try JSONValue(encoding: stored.record), "brief": .string(try brief(stored))])
+                switch format {
+                case "json":
+                    return .object(["ok": .bool(true), "format": .string("json"), "pin": try JSONValue(encoding: stored.record)])
+                case "markdown":
+                    let md = Self.markdown(stored.record)
+                    return .object(["ok": .bool(true), "format": .string("markdown"), "pin": try JSONValue(encoding: stored.record), "text": .string(md)])
+                default:
+                    return .object(["pin": try JSONValue(encoding: stored.record), "brief": .string(try brief(stored))])
+                }
             }
             let records = try ledger.storedPins(project: request.projectId, id: nil, store: artifacts)
-            return .object(["pins": try JSONValue(encoding: records.map(\.record)),
-                            "brief": .string(try records.map(brief).joined(separator: "\n\n"))])
+            switch format {
+            case "json":
+                return .object(["ok": .bool(true), "format": .string("json"), "pins": try JSONValue(encoding: records.map(\.record))])
+            case "markdown":
+                let md = records.map { Self.markdown($0.record) }.joined(separator: "\n\n")
+                return .object(["ok": .bool(true), "format": .string("markdown"), "pins": try JSONValue(encoding: records.map(\.record)), "text": .string(md)])
+            default:
+                return .object(["pins": try JSONValue(encoding: records.map(\.record)),
+                                "brief": .string(try records.map(brief).joined(separator: "\n\n"))])
+            }
         default: throw JSONRPCError.invalid("Unknown pin operation")
         }
         return .object(["pin": try JSONValue(encoding: load(id).record)])
@@ -181,6 +211,11 @@ extension DaemonRouter {
 
     private static func quoted(_ arg: String) -> String {
         "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private static func markdown(_ pin: PinRecord) -> String {
+        "- \(pin.pinId) \(pin.platform.rawValue) \(pin.screenId) \(pin.status.rawValue) \(pin.note ?? "")"
+            .trimmingCharacters(in: .whitespaces)
     }
 
     private func brief(_ stored: SQLiteLedger.StoredPin) throws -> String {

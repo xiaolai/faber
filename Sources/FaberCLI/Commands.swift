@@ -64,10 +64,54 @@ struct CLIOutput: Sendable {
     let exitCode: Int32
 }
 
-struct CLIErrorReceipt: Codable, Sendable {
+struct StructuredErrorDetail: Codable, Sendable, Equatable {
+    let code: String
+    let message: String
+    let hint: String
+    let retryable: Bool
+}
+
+struct CLIErrorReceipt: Codable, Sendable, Equatable {
     let ok: Bool
-    let error: String
+    let error: StructuredErrorDetail
     let exitCode: Int32
+
+    init(code: String, message: String, hint: String, retryable: Bool, exitCode: Int32) {
+        self.ok = false
+        self.error = StructuredErrorDetail(code: code, message: message, hint: hint, retryable: retryable)
+        self.exitCode = exitCode
+    }
+
+    static func make(
+        message: String,
+        exitCode: Int32,
+        code: String? = nil,
+        hint: String? = nil,
+        retryable: Bool? = nil
+    ) -> CLIErrorReceipt {
+        let resolvedCode = code ?? {
+            switch exitCode {
+            case 2: return "USAGE_ERROR"
+            case 3: return "INFRA_UNAVAILABLE"
+            default: return "RUNTIME_ERROR"
+            }
+        }()
+        let resolvedRetryable = retryable ?? (exitCode == 3)
+        let resolvedHint = hint ?? {
+            switch exitCode {
+            case 2: return "Run 'faber --help' or '<subcommand> --help' to inspect valid options."
+            case 3: return "Check daemon and runtime readiness with 'faber status --json' or 'faber doctor --json'."
+            default: return "Inspect the error message and retry after correcting the input or target state."
+            }
+        }()
+        return CLIErrorReceipt(
+            code: resolvedCode,
+            message: message,
+            hint: resolvedHint,
+            retryable: resolvedRetryable,
+            exitCode: exitCode
+        )
+    }
 }
 
 enum CLIRunner {
@@ -261,6 +305,8 @@ enum CLIRunner {
                 return try OrthogonalCommands.pins(verb)
             case .daemon(let verb):
                 return try OrthogonalCommands.daemon(verb)
+            case .status(let json):
+                return try OrthogonalCommands.status(json: json)
             }
         } catch let error as ResourceGovernor.Refusal {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: 3, json: wantsJSON)
@@ -288,9 +334,22 @@ enum CLIRunner {
         }
     }
 
-    private static func formattedErrorOutput(message: String, exitCode: Int32, json: Bool) -> CLIOutput {
+    private static func formattedErrorOutput(
+        message: String,
+        exitCode: Int32,
+        json: Bool,
+        code: String? = nil,
+        hint: String? = nil,
+        retryable: Bool? = nil
+    ) -> CLIOutput {
         if json {
-            let payload = CLIErrorReceipt(ok: false, error: message, exitCode: exitCode)
+            let payload = CLIErrorReceipt.make(
+                message: message,
+                exitCode: exitCode,
+                code: code,
+                hint: hint,
+                retryable: retryable
+            )
             if let encoded = try? encodeJSON(payload) {
                 return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: exitCode)
             }

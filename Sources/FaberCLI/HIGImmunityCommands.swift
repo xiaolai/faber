@@ -47,6 +47,9 @@ struct SpecRefreshCommand: Equatable, Sendable {
     var force: Bool
     var autoPromoteSafe: Bool
     var observe: [String]
+    var compact: Bool = false
+    var full: Bool = false
+    var limit: Int? = nil
     var json: Bool
 }
 
@@ -133,6 +136,9 @@ enum HIGImmunityCommands {
         var force = false
         var autoPromoteSafe = false
         var observe: [String] = []
+        var compact = false
+        var full = false
+        var limit: Int?
         var json = false
         var i = 0
         while i < args.count {
@@ -141,6 +147,8 @@ enum HIGImmunityCommands {
             if arg == "--due" { due = true; i += 1; continue }
             if arg == "--force" { force = true; i += 1; continue }
             if arg == "--auto-promote-safe" { autoPromoteSafe = true; i += 1; continue }
+            if arg == "--compact" { compact = true; i += 1; continue }
+            if arg == "--full" { full = true; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "spec") }
             guard let (flag, inline) = CLIParser.splitFlag(arg) else {
                 throw CLIError.usage("Unexpected argument '\(arg)' for 'spec refresh'.")
@@ -150,6 +158,11 @@ enum HIGImmunityCommands {
             case "--guidelines": guidelines = value
             case "--state": state = value
             case "--observe": observe.append(value)
+            case "--limit":
+                guard let parsed = Int(value), (0...500).contains(parsed) else {
+                    throw CLIError.usage("Invalid --limit value '\(value)': expected an integer in 0...500.")
+                }
+                limit = parsed
             default: throw CLIError.usage("Unknown option '\(flag)' for 'spec refresh'.")
             }
         }
@@ -160,6 +173,9 @@ enum HIGImmunityCommands {
             force: force,
             autoPromoteSafe: autoPromoteSafe,
             observe: observe,
+            compact: compact,
+            full: full,
+            limit: limit,
             json: json
         ))
     }
@@ -196,6 +212,9 @@ enum HIGImmunityCommands {
         for item in command.observe {
             args.append(contentsOf: ["--observe", item])
         }
+        if command.compact { args.append("--compact") }
+        if command.full { args.append("--full") }
+        if let limit = command.limit { args.append(contentsOf: ["--limit", String(limit)]) }
         if command.json { args.append("--json") }
         return runScript(scriptName: "radar.py", arguments: args, json: command.json)
     }
@@ -226,7 +245,7 @@ enum HIGImmunityCommands {
             throw CLIError.usage("hig brief requires --platform.")
         }
         guard let surfaces, !surfaces.isEmpty else {
-            throw CLIError.usage("hig brief requires --surface.")
+            throw CLIError.usage("hig brief requires --surface (e.g. dock-icon, tray-icon, window-shell).")
         }
         return HIGBriefCommand(platform: platform, surfaces: surfaces, guidelines: guidelines, stacks: stacks, json: json)
     }
@@ -338,7 +357,7 @@ enum HIGImmunityCommands {
     private static func runScript(scriptName: String, arguments: [String], json: Bool) -> CLIOutput {
         #if FABER_APP_STORE
         let message = "HIG immunity tools require the direct build."
-        if json, let encoded = try? CLIRunner.encodeJSON(CLIErrorReceipt(ok: false, error: message, exitCode: 3)) {
+        if json, let encoded = try? CLIRunner.encodeJSON(CLIErrorReceipt.make(message: message, exitCode: 3)) {
             return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: 3)
         }
         return CLIOutput(stdout: "", stderr: "\(CLIConstants.toolName): \(message)\n", exitCode: 3)
@@ -350,7 +369,7 @@ enum HIGImmunityCommands {
             return CLIOutput(stdout: stdout, stderr: stderr, exitCode: output.exitCode)
         } catch {
             let message = error.localizedDescription
-            if json, let encoded = try? CLIRunner.encodeJSON(CLIErrorReceipt(ok: false, error: message, exitCode: 3)) {
+            if json, let encoded = try? CLIRunner.encodeJSON(CLIErrorReceipt.make(message: message, exitCode: 3)) {
                 return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: 3)
             }
             return CLIOutput(stdout: "", stderr: "\(CLIConstants.toolName): \(message)\n", exitCode: 3)

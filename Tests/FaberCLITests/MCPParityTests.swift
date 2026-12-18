@@ -116,8 +116,8 @@ struct MCPParityTests {
         let deferred = CLIRunner.run(arguments: ["target", "suspend", "--id", "webDesktop", "--json"])
         #expect(deferred.exitCode == 3)
         let appSeed = CLIRunner.run(arguments: ["app", "seed", "--manifest", manifest.path, "--target", "webDesktop", "--json"])
-        #expect(appSeed.exitCode == 3)
-        #expect(appSeed.stdout.contains("\"executed\" : false"))
+        #expect(appSeed.exitCode == 2)
+        #expect(appSeed.stdout.contains("\"code\" : \"USAGE_ERROR\""))
     }
 
     @Test("control.sock frames a JSON-RPC body and returns it without a local replay")

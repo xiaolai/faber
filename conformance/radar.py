@@ -164,6 +164,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--auto-promote-safe", action="store_true")
     parser.add_argument("--observe", action="append", default=[], help="citation=sha256 of a newly fetched source")
+    parser.add_argument("--compact", action="store_true", help="Emit compact summary (default when --json is set)")
+    parser.add_argument("--full", action="store_true", help="Emit full unbounded citations and partialRules lists")
+    parser.add_argument("--limit", type=int, default=20, help="Maximum items per list in compact mode (default: 20)")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -178,6 +181,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
     except ValueError as error:
         report = _receipt("USAGE", _now().strftime("%Y-%m-%dT%H:%M:%SZ"), alerts=[], detail=str(error), exit_code=2)
+    use_compact = (not args.full) and (args.compact or args.json)
+    if use_compact and report.get("status") == "OK":
+        cap = max(0, min(500, args.limit))
+        stale = report.get("staleRules", [])
+        partial = report.get("partialRules", [])
+        citations = report.get("citations", [])
+        report["staleCount"] = len(stale)
+        report["partialCount"] = len(partial)
+        report["citationCount"] = len(citations)
+        report["compact"] = True
+        report["limit"] = cap
+        report["truncated"] = len(stale) > cap or len(partial) > cap or len(citations) > cap
+        report["staleRules"] = stale[:cap]
+        report["partialRules"] = partial[:cap]
+        report["citations"] = [
+            {"ruleId": c.get("ruleId"), "status": c.get("status")} if isinstance(c, dict) else c
+            for c in citations[:cap]
+        ]
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:

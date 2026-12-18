@@ -471,7 +471,7 @@ struct FaberV3CLIIntegrationTests {
         // Unless this host happens to have a pre-provisioned `faber-macos` tart VM, macOS must refuse host hijack.
         if macSnapRes.exitCode != 0 {
             let errJSON = try JSONSerialization.jsonObject(with: Data(macSnapRes.stdout.utf8)) as? [String: Any]
-            let errText = errJSON?["error"] as? String ?? ""
+            let errText = (errJSON?["error"] as? [String: Any])?["message"] as? String ?? (errJSON?["error"] as? String ?? "")
             #expect(errText.contains("faber vm setup macos") || errText.contains("tart"))
 
             let errorsRes = try runCLI(["live", "errors", "--platform", "macos", "--json"], extraEnvironment: env)

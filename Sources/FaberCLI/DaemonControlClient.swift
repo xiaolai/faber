@@ -163,17 +163,68 @@ enum ControlRouter {
             return (raw, 1)
         }
         if let err = object["error"] as? [String: Any] {
-            if var failure = err["data"] as? [String: Any], let code = failure["exitCode"] as? Int32 {
-                failure["error"] = failure["error"] ?? err["message"]
-                failure["ok"] = false
-                return (try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]), code)
-            }
-            if let failure = err["data"] {
+            if var failure = err["data"] as? [String: Any] {
+                // Preserve AgentFailure contracts (STALE_REF, OUTCOME_UNKNOWN) intact.
+                if failure["dispatch"] != nil || failure["retry"] != nil {
+                    let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
+                    return (encoded, 1)
+                }
+                if let code = failure["exitCode"] as? Int32 {
+                    let msg = (failure["error"] as? String) ?? (err["message"] as? String) ?? "Daemon request failed."
+                    failure["ok"] = false
+                    failure["error"] = [
+                        "code": code == 3 ? "INFRA_UNAVAILABLE" : (code == 2 ? "USAGE_ERROR" : "DAEMON_ERROR"),
+                        "message": msg,
+                        "hint": code == 3
+                            ? "Check daemon and runtime readiness with 'faber status --json' or 'faber doctor --json'."
+                            : "Inspect the error details and adjust request parameters.",
+                        "retryable": code == 3,
+                    ]
+                    return (try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]), code)
+                }
                 let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
                 return (encoded, 1)
             }
-            let encoded = try JSONSerialization.data(withJSONObject: err, options: [.sortedKeys])
-            return (encoded, (err["code"] as? Int) == -32602 ? 2 : 1)
+            let rpcCode = err["code"] as? Int ?? -32000
+            let message = (err["message"] as? String) ?? "Daemon RPC error."
+            let exitCode: Int32
+            let errorCode: String
+            let hint: String
+            let retryable: Bool
+            switch rpcCode {
+            case -32602:
+                exitCode = 2
+                errorCode = "INVALID_PARAMS"
+                hint = "Check required arguments and valid enum values for this command."
+                retryable = false
+            case -32601:
+                exitCode = 2
+                errorCode = "METHOD_NOT_FOUND"
+                hint = "Verify faberd version matches faber CLI ('faber status --json')."
+                retryable = false
+            case -32001:
+                exitCode = 3
+                errorCode = "INFRA_UNAVAILABLE"
+                hint = "Check daemon and runtime readiness with 'faber status --json' or 'faber doctor --json'."
+                retryable = true
+            default:
+                exitCode = 1
+                errorCode = "DAEMON_ERROR"
+                hint = "Inspect the error message and retry after correcting the target state."
+                retryable = false
+            }
+            let envelope: [String: Any] = [
+                "ok": false,
+                "exitCode": Int(exitCode),
+                "error": [
+                    "code": errorCode,
+                    "message": message,
+                    "hint": hint,
+                    "retryable": retryable,
+                ],
+            ]
+            let encoded = try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
+            return (encoded, exitCode)
         }
         guard let result = object["result"] else {
             return (raw, 1)
