@@ -1533,6 +1533,76 @@ def test_codex_round7_hardening_2166(tmp_path: Path):
     assert len([f for f in analyze_swift(Path("R7Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
 
 
+def test_codex_round8_hardening_2166(tmp_path: Path):
+    # 1. Filtered gate baseline ignores unscanned manifests & opposite-OS Swift files (P1)
+    m_dir = tmp_path / "manifest_resolved"
+    (m_dir / "macos").mkdir(parents=True)
+    (m_dir / "macos" / "Cargo.toml").write_text('[dependencies]\ntauri = "2"\n', encoding="utf-8")
+    (m_dir / "macos" / "App.swift").write_text("import SwiftUI\nstruct MacApp: View { var body: some View { Divider() } }\n", encoding="utf-8")
+    bp = tmp_path / "m_base.json"
+    bp.write_text(json.dumps(run_gate(m_dir, strict=True)), encoding="utf-8")
+    assert run_gate(m_dir, strict=True, platform="web", baseline_path=bp)["baseline"]["resolved_count"] == 0
+    assert run_gate(m_dir, strict=True, platform="ios", baseline_path=bp)["baseline"]["resolved_count"] == 0
+
+    # 2. CSS: child rule after @media revocation, direct-child revocation with unrelated .g ring,
+    #    outline:0 solid + outline-style:solid, outline:transparent + outline-style:solid,
+    #    :is(form:invalid input):focus rejected, .f:has(:is([aria-invalid=true]) > input:focus-visible) allowed
+    css_bad = """
+    .f:has(:focus-visible) { outline: solid; }
+    @media (max-width: 700px) { .f:has(:focus-visible) { outline-style: none; } }
+    .f > input:focus-visible { outline: none; }
+
+    .d:has(> :focus-visible) { outline: solid; }
+    .g:focus-within { outline: solid; }
+    .d > input:focus-visible { outline: none; }
+    @media screen { .d:has(> :focus-visible) { outline-style: none; } }
+
+    .z:has(:focus-visible) { outline: 0 solid; outline-style: solid; }
+    .z input:focus-visible { outline: none; }
+
+    .t:has(:focus-visible) { outline: transparent; outline-style: solid; }
+    .t input:focus-visible { outline: none; }
+
+    :is(form:invalid input):focus { border-color: var(--danger); }
+    """
+    b8 = analyze_css(Path("r8_bad.css"), css_bad)
+    assert len([f for f in b8 if f.rule_id == "web.focus.outline-none"]) == 4
+    assert len([f for f in b8 if f.rule_id == "TOK-002"]) == 1
+
+    css_good = ".f:has(:is([aria-invalid=true]) > input:focus-visible) { border-color: var(--error); }\n"
+    assert [f for f in analyze_css(Path("r8_good.css"), css_good) if f.rule_id == "TOK-002"] == []
+
+    # 3. Swift: inferred window alias `let win = parent; win.contentView = NSHostingView(...)` flagged;
+    #    sibling `else { parent.contentView = nil }` does NOT disqualify HUD panel in `if show`
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func aliasBypass(parent: NSWindow) {
+        let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let win = parent
+        win.contentView = NSHostingView(rootView: Text("Main"))
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R8Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
+
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    func branchHUD(parent: NSWindow, show: Bool) {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        if show {
+            panel.contentView = NSHostingView(rootView: Text("HUD"))
+        } else {
+            parent.contentView = nil
+        }
+    }
+    """
+    assert [f for f in analyze_swift(Path("R8Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+
+
 
 
 

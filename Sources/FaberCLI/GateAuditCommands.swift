@@ -139,12 +139,21 @@ enum GateAuditCommands {
 
     private static func loadAggregatedBaselineEntries(
         from baselineURL: URL,
-        rootURL: URL
+        rootURL: URL,
+        expectedPlatform: String? = nil
     ) throws -> [AggregatedBaselineEntry] {
         let data = try Data(contentsOf: baselineURL)
         let rawObj = try JSONSerialization.jsonObject(with: data)
         let rawEntries: [[String: Any]]
         if let dict = rawObj as? [String: Any] {
+            if let expectedPlatform, !expectedPlatform.isEmpty,
+               let rawBP = (dict["platform"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawBP.isEmpty {
+                let normBP = rawBP.lowercased() == "harmonyos" ? "harmony" : rawBP.lowercased()
+                if normBP != expectedPlatform {
+                    throw CLIError.runtime("Baseline platform '\(rawBP)' does not match requested --platform '\(expectedPlatform)'.")
+                }
+            }
             if let f = dict["findings"] as? [[String: Any]] {
                 rawEntries = f
             } else if let e = dict["entries"] as? [[String: Any]] {
@@ -258,7 +267,11 @@ enum GateAuditCommands {
             let scannedPrefixes = Set(childPlatformDirs.map { "\($0.0.rawValue)/" })
             let loadedEntries: [AggregatedBaselineEntry]
             do {
-                loadedEntries = try loadAggregatedBaselineEntries(from: baselineURL, rootURL: rootURL)
+                loadedEntries = try loadAggregatedBaselineEntries(
+                    from: baselineURL,
+                    rootURL: rootURL,
+                    expectedPlatform: options.platform
+                )
             } catch {
                 let errFinding = GateFinding(
                     ruleID: "PROV-002",

@@ -206,9 +206,20 @@ def _load_baseline(
             continue
         path_str = str(item.get("path", ""))
         if allowed_exts is not None and path_str:
-            ext = Path(path_str).suffix.lower()
+            p_obj = Path(path_str)
+            ext = p_obj.suffix.lower()
+            name = p_obj.name
+            if name in {"Cargo.toml", "tauri.conf.json", "package.json"} and platform not in {"macos", "windows", "linux"}:
+                continue
+            if ext == ".csproj" and platform != "windows":
+                continue
             if ext in EXTENSION_ANALYZERS and ext not in allowed_exts:
                 continue
+            if ext == ".swift" and platform in {"macos", "ios"}:
+                candidate = (root / p_obj) if not p_obj.is_absolute() else p_obj
+                src_text = candidate.read_text(encoding="utf-8", errors="replace") if candidate.is_file() else ""
+                if not is_swift_file_for_platform(candidate, src_text, platform, root=root):
+                    continue
         snippet = str(item.get("snippet", ""))
         counts[_finding_fingerprint(path_str, rule_id, snippet, root, str(item.get("message") or ""))] += 1
     return counts

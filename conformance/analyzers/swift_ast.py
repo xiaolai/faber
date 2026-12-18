@@ -353,13 +353,23 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             break
         func_scopes.append(scope)
 
-    # Check if any enclosing function/control-flow scope assigns contentView on a window parameter/variable or mainWindow.
+    # Collect window parameter/variable names AND inferred aliases (`let win = parent`), then check
+    # ONLY the innermost scope `scopes[0]` (never a mutually exclusive sibling `else` branch!) for
+    # non-nil window contentView assignments.
     outermost_func = func_scopes[-1] if func_scopes else scopes[0]
-    if _WINDOW_CONTENT_ASSIGN_RE.search(outermost_func):
+    innermost = scopes[0]
+    if _WINDOW_CONTENT_ASSIGN_RE.search(innermost):
         return False
     win_vars = {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(outermost_func)}
+    changed = True
+    while changed and win_vars:
+        changed = False
+        for am in re.finditer(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\b", outermost_func):
+            if am.group(2) in win_vars and am.group(1) not in win_vars:
+                win_vars.add(am.group(1))
+                changed = True
     for wv in win_vars:
-        if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=", outermost_func):
+        if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=\s*(?!nil\b)", innermost):
             return False
 
     if enclosing_is_panel_subclass:

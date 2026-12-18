@@ -659,7 +659,7 @@ def _split_top_level_compounds(single_selector: str) -> List[str]:
     return compounds
 
 
-def _is_invalid_selector_branch(single_selector: str, *, _depth: int = 0) -> bool:
+def _is_invalid_selector_branch(single_selector: str, *, _depth: int = 0, _in_has: bool = False) -> bool:
     """Return True if a single selector's subject (or required wrapper inside `:has`) targets an invalid state."""
     if _depth > _MAX_SELECTOR_RECURSION_DEPTH:
         return False
@@ -669,10 +669,12 @@ def _is_invalid_selector_branch(single_selector: str, *, _depth: int = 0) -> boo
     subj = _selector_subject(cleaned)
     if _compound_has_direct_invalid(subj):
         return True
-    if _depth > 0:
-        for comp in _split_top_level_compounds(cleaned):
-            if _compound_has_direct_invalid(comp):
-                return True
+    if _in_has:
+        compounds = _split_top_level_compounds(cleaned)
+        if len(compounds) > 1:
+            for comp in compounds[:-1]:
+                if _is_invalid_selector_branch(comp, _depth=_depth + 1, _in_has=False):
+                    return True
     # Walk top-level functional pseudos on the subject: skip `[...]` attribute selectors
     # (so quoted strings cannot impersonate `:has(:invalid)`), skip `:not(...)`, and for
     # `:has(...)`, `:is(...)`, `:where(...)` require EVERY comma-separated branch to be invalid.
@@ -709,7 +711,10 @@ def _is_invalid_selector_branch(single_selector: str, *, _depth: int = 0) -> boo
             j = _find_matching_paren(subj, open_idx)
             inner = subj[open_idx + 1 : j - 1]
             branches = _split_top_level_selectors(inner)
-            if branches and all(_is_invalid_selector_branch(b, _depth=_depth + 1) for b in branches):
+            child_in_has = matched == ":has("
+            if branches and all(
+                _is_invalid_selector_branch(b, _depth=_depth + 1, _in_has=child_in_has) for b in branches
+            ):
                 return True
             i = j
             continue
@@ -862,24 +867,34 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
     eff_width = effective.get("outline-width")
     if eff_width and (eff_width[1] or not outline_imp) and _ZERO_LENGTH_TOKEN_RE.match(eff_width[0]):
         return False
+    shorthand_zero_width = False
+    shorthand_transparent = False
     if "outline" in effective:
         v = effective["outline"][0]
-        if v not in _INVISIBLE_SHADOW_VALS and not _is_transparent_color_expr(v):
+        if v not in _INVISIBLE_SHADOW_VALS:
+            shorthand_transparent = _is_transparent_color_expr(v)
             stripped_v = v
             for fn in ("color-mix", "light-dark", "rgba", "rgb", "hsla", "hsl", "hwb", "oklch", "oklab", "lch", "lab", "color"):
                 stripped_v = _strip_balanced_fn(stripped_v, fn)
             tokens = stripped_v.split()
-            if not any(t in {"none", "hidden"} or _ZERO_LENGTH_TOKEN_RE.match(t) for t in tokens):
+            shorthand_zero_width = any(_ZERO_LENGTH_TOKEN_RE.match(t) for t in tokens)
+            if not shorthand_transparent and not shorthand_zero_width and not any(t in {"none", "hidden"} for t in tokens):
                 if any(t in _OUTLINE_VISIBLE_STYLES for t in tokens):
                     return True
     if "outline-style" in effective:
         st = effective["outline-style"][0]
         if st in _OUTLINE_VISIBLE_STYLES:
-            if "outline-width" not in effective or (
-                effective["outline-width"][0] not in _INVISIBLE_SHADOW_VALS
+            has_visible_width = (
+                "outline-width" in effective
+                and effective["outline-width"][0] not in _INVISIBLE_SHADOW_VALS
                 and not _ZERO_LENGTH_TOKEN_RE.match(effective["outline-width"][0])
-            ):
-                return True
+            )
+            has_visible_color = (
+                "outline-color" in effective and not _is_transparent_color_expr(effective["outline-color"][0])
+            )
+            if (not shorthand_zero_width or has_visible_width) and (not shorthand_transparent or has_visible_color):
+                if "outline-width" not in effective or has_visible_width:
+                    return True
     return False
 
 
@@ -1020,6 +1035,8 @@ def _is_composite_inner_field_with_parent_ring(
     direct_parents: Set[str],
     any_decls: Optional[Dict[str, List[tuple[str, str, int]]]] = None,
     direct_decls: Optional[Dict[str, List[tuple[str, str, int]]]] = None,
+    revoked_any: Optional[Set[str]] = None,
+    revoked_direct: Optional[Set[str]] = None,
 ) -> bool:
     """Return True when every comma-separated selector targets an inner `<input>`/`<textarea>`/`<select>` whose parent defines a matching visible focus ring."""
     if not any_parents and not direct_parents:
@@ -1051,6 +1068,8 @@ def _is_composite_inner_field_with_parent_ring(
         if not ancestor or not _INNER_FORM_CONTROL_RE.match(child):
             return False
         if is_direct_child and direct_decls and ancestor in direct_decls:
+            if (revoked_direct and ancestor in revoked_direct) or (revoked_any and ancestor in revoked_any):
+                return False
             combined = sorted(
                 (any_decls.get(ancestor, []) if any_decls else []) + direct_decls[ancestor],
                 key=lambda t: t[2],
@@ -1139,20 +1158,24 @@ def analyze_css(
                     )
 
     # Parse selector { declarations } blocks iteratively (explicit stack avoids RecursionError on deep @media nesting,
-    # while scoping conditional parent focus-ring additions & nested revocations strictly to their enclosing block).
+    # while carrying region-wide conditional revocations across sibling continuations).
+    top_rev_any, top_rev_direct = _find_conditionally_revoked_parents(
+        code, composite_any_decls, composite_direct_decls, base_offset=0
+    )
     region_stack: List[
-        tuple[int, int, Dict[str, List[tuple[str, str, int]]], Dict[str, List[tuple[str, str, int]]]]
+        tuple[
+            int,
+            int,
+            Dict[str, List[tuple[str, str, int]]],
+            Dict[str, List[tuple[str, str, int]]],
+            Set[str],
+            Set[str],
+        ]
     ] = [
-        (0, len(code), composite_any_decls, composite_direct_decls)
+        (0, len(code), composite_any_decls, composite_direct_decls, top_rev_any, top_rev_direct)
     ]
     while region_stack:
-        region_start, region_end, active_any_decls, active_direct_decls = region_stack.pop()
-        revoked_any, revoked_direct = _find_conditionally_revoked_parents(
-            code[region_start:region_end],
-            active_any_decls,
-            active_direct_decls,
-            base_offset=region_start,
-        )
+        region_start, region_end, active_any_decls, active_direct_decls, revoked_any, revoked_direct = region_stack.pop()
         active_any_parents = _visible_parents_from_decls(active_any_decls) - revoked_any
         active_direct_parents = _visible_parents_from_decls(active_direct_decls) - revoked_direct
         i = region_start
@@ -1165,18 +1188,27 @@ def analyze_css(
             block_start_offset = brace_idx + 1
             i = close_idx + 1
 
-            # Push remainder of current region first, then nested @media/@container/@supports/@layer block on top
-            # so iterative traversal preserves exact source-order DFS (critical for first_motion_line).
+            # Push remainder of current region first (preserving its region-wide revocations!),
+            # then nested @media/@container/@supports/@layer block on top for exact source-order DFS.
             if selector.startswith(("@media", "@container", "@supports", "@layer")):
                 local_any_d, local_direct_d = _collect_composite_focus_parent_decls(body, base_offset=block_start_offset)
+                merged_any_d = _merge_parent_decls(active_any_decls, local_any_d)
+                merged_direct_d = _merge_parent_decls(active_direct_decls, local_direct_d)
+                child_rev_any, child_rev_direct = _find_conditionally_revoked_parents(
+                    body, merged_any_d, merged_direct_d, base_offset=block_start_offset
+                )
                 if i < region_end:
-                    region_stack.append((i, region_end, active_any_decls, active_direct_decls))
+                    region_stack.append(
+                        (i, region_end, active_any_decls, active_direct_decls, revoked_any, revoked_direct)
+                    )
                 region_stack.append(
                     (
                         block_start_offset,
                         close_idx,
-                        _merge_parent_decls(active_any_decls, local_any_d),
-                        _merge_parent_decls(active_direct_decls, local_direct_d),
+                        merged_any_d,
+                        merged_direct_d,
+                        child_rev_any,
+                        child_rev_direct,
                     )
                 )
                 break
@@ -1277,6 +1309,8 @@ def analyze_css(
                             active_direct_parents,
                             active_any_decls,
                             active_direct_decls,
+                            revoked_any,
+                            revoked_direct,
                         )
                         and (is_focus_visible_sel or not has_focus_visible_fallback)
                         and not has_allow_comment(
