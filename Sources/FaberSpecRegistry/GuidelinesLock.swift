@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// The immutable identity stored in faber.lock.json alongside other provenance.
@@ -73,14 +72,14 @@ struct RegistryInputs {
     )
 
     static func read(root: URL) throws -> Self {
+        let fm = FileManager.default
         var stacks = [PlatformID: Data]()
         var rules = [PlatformID: Data]()
         for platform in PlatformID.allCases {
             stacks[platform] = try Data(contentsOf: root.appending(path: "stacks/\(platform.rawValue)/pins.lock.json"))
-            do {
-                rules[platform] = try Data(contentsOf: root.appending(path: "guidelines/\(platform.guidelinesKey)/rules.yaml"))
-            } catch CocoaError.fileReadNoSuchFile {
-                // A missing pack is legal only if the aggregate has no digest.
+            let rulesURL = root.appending(path: "guidelines/\(platform.guidelinesKey)/rules.yaml")
+            if fm.fileExists(atPath: rulesURL.path) {
+                rules[platform] = try Data(contentsOf: rulesURL)
             }
         }
         return try Self(
@@ -111,7 +110,7 @@ struct RegistryInputs {
     }
 
     static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        PureSwiftSHA256.hexDigest(of: data)
     }
 
     func resolve(expected: GuidelinesPin?) throws -> (GuidelinesLock, GuidelinesPin, [PlatformID: PlatformPinsLock]) {
@@ -149,11 +148,16 @@ extension RegistryInputs {
     /// Read only content-addressed files. No path from an untrusted lock can
     /// escape the object directory, and every input is rehashed on resolution.
     static func archived(pin: GuidelinesPin, objects: URL) throws -> Self {
+        let fm = FileManager.default
         func object(_ digest: String) throws -> Data {
             guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else {
                 throw GuidelinesLockError.invalid("SHA-256 object name")
             }
-            let data = try Data(contentsOf: objects.appending(path: digest))
+            let objectURL = objects.appending(path: digest)
+            guard fm.fileExists(atPath: objectURL.path) else {
+                throw GuidelinesLockError.unavailable(pin)
+            }
+            let data = try Data(contentsOf: objectURL)
             guard Self.digest(data) == digest else { throw GuidelinesLockError.invalid(digest) }
             return data
         }

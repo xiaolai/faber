@@ -222,11 +222,19 @@ extension MCPServer {
             )
             return .higImmunity(op == "learn" ? .learn(cmd) : .promote(cmd))
         case "list":
+            let limit = try MCPTransport.strictIntArg(arguments["limit"], name: "limit")
+            if let limit, !(1...500).contains(limit) {
+                throw MCPDispatchError("Argument 'limit' must be in 1...500.")
+            }
+            let offset = try MCPTransport.strictIntArg(arguments["offset"], name: "offset")
+            if let offset, offset < 0 {
+                throw MCPDispatchError("Argument 'offset' must be >= 0.")
+            }
             let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
             return .hig(.list(
                 platform: MCPTransport.nonEmptyString(arguments["platform"]),
-                limit: MCPTransport.intArg(arguments["limit"]),
-                offset: MCPTransport.intArg(arguments["offset"]),
+                limit: limit,
+                offset: offset,
                 compact: !full,
                 json: true
             ))
@@ -234,12 +242,20 @@ extension MCPServer {
             guard let query = MCPTransport.nonEmptyString(arguments["query"]) else {
                 throw MCPDispatchError("faber_hig(op='search') requires 'query'.")
             }
+            let limit = try MCPTransport.strictIntArg(arguments["limit"], name: "limit")
+            if let limit, !(1...500).contains(limit) {
+                throw MCPDispatchError("Argument 'limit' must be in 1...500.")
+            }
+            let offset = try MCPTransport.strictIntArg(arguments["offset"], name: "offset")
+            if let offset, offset < 0 {
+                throw MCPDispatchError("Argument 'offset' must be >= 0.")
+            }
             let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
             return .hig(.search(
                 query: query,
                 platform: MCPTransport.nonEmptyString(arguments["platform"]),
-                limit: MCPTransport.intArg(arguments["limit"]),
-                offset: MCPTransport.intArg(arguments["offset"]),
+                limit: limit,
+                offset: offset,
                 compact: !full,
                 json: true
             ))

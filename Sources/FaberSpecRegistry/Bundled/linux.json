@@ -1,1 +1,13 @@
-../../../stacks/linux/pins.lock.json
+{
+  "schemaVersion": "1.0",
+  "platform": "linux",
+  "lockedAt": "2026-04-15T00:00:00Z",
+  "sdkVersion": "gtk-4.16-adw-1.6",
+  "compilerPin": "rustc-1.85",
+  "runtimePins": {
+    "gtk4": "0.9",
+    "libadwaita": "0.7",
+    "noto-cjk": "Noto Sans CJK SC"
+  },
+  "specDigestSHA256": "63eb43222122e56f43502bd37f8b4b284b4578adacd37eea02b192b43e2cf8f5"
+}

@@ -10,11 +10,13 @@ let package = Package(
     ],
     products: [
         .library(name: "FaberSpecRegistry", targets: ["FaberSpecRegistry"]),
+        .library(name: "FaberPortableCore", targets: ["FaberPortableCore"]),
         .library(name: "FaberProtocol", targets: ["FaberProtocol"]),
         .library(name: "FaberConformance", targets: ["FaberConformance"]),
         .library(name: "FaberRuntime", targets: ["FaberRuntime"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
         .library(name: "FaberDaemonCore", targets: ["FaberDaemonCore"]),
+        .executable(name: "FaberPortableProbe", targets: ["FaberPortableProbe"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
         .executable(name: "faberd", targets: ["FaberDaemon"]),
         .executable(name: "FaberApp", targets: ["FaberApp"]),
@@ -27,9 +29,19 @@ let package = Package(
         .target(
             name: "FaberSpecRegistry",
             path: "Sources/FaberSpecRegistry",
-            // Relative links name the authoritative inputs uniquely. Embed only
-            // immutable data, never stack scripts, into standalone tools and MAS.
+            // Verified plain-file copies (zero symlinks) of immutable guidelines and stack pins.
+            // Embed only immutable data, never stack scripts, into standalone tools and MAS.
             resources: [.embedInCode("Bundled")]
+        ),
+        .target(
+            name: "FaberPortableCore",
+            dependencies: ["FaberSpecRegistry"],
+            path: "Sources/FaberPortableCore"
+        ),
+        .executableTarget(
+            name: "FaberPortableProbe",
+            dependencies: ["FaberPortableCore"],
+            path: "Sources/FaberPortableProbe"
         ),
         .target(
             name: "FaberProtocol",
@@ -38,7 +50,7 @@ let package = Package(
         ),
         .target(
             name: "FaberConformance",
-            dependencies: ["FaberSpecRegistry", "FaberProtocol"],
+            dependencies: ["FaberSpecRegistry", "FaberPortableCore", "FaberProtocol"],
             path: "Sources/FaberConformance"
         ),
         .target(
@@ -95,6 +107,11 @@ let package = Package(
             name: "FaberSpecRegistryTests",
             dependencies: ["FaberSpecRegistry"],
             path: "Tests/FaberSpecRegistryTests"
+        ),
+        .testTarget(
+            name: "FaberPortableTests",
+            dependencies: ["FaberPortableCore", "FaberSpecRegistry"],
+            path: "Tests/FaberPortableTests"
         ),
         .testTarget(
             name: "FaberConformanceTests",

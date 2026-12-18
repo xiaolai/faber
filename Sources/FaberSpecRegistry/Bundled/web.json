@@ -1,1 +1,13 @@
-../../../stacks/web/pins.lock.json
+{
+  "schemaVersion": "1.0",
+  "platform": "web",
+  "lockedAt": "2026-04-15T00:00:00Z",
+  "sdkVersion": "baseline-2025",
+  "compilerPin": "css-nesting-container-queries",
+  "runtimePins": {
+    "playwright": "1.50",
+    "axe-core": "4.10",
+    "dtcg": "2025.10"
+  },
+  "specDigestSHA256": "998af6d00026f1df7487abb88a32322d58095398c7382ed34297057974e4c002"
+}
