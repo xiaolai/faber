@@ -27,7 +27,6 @@ extension CLIParser {
 
         var hasIconFlag = false
         var hasRepoOnlyFlag = false
-        var hasJSONFlag = false
         var hasPositionalArg = false
 
         var i = 0
@@ -35,9 +34,6 @@ extension CLIParser {
             let arg = args[i]
             if arg == "-h" || arg == "--help" {
                 return .help(subcommand: "init")
-            } else if arg == "--json" {
-                hasJSONFlag = true
-                i += 1
             } else if let (flag, inlineValue) = splitFlag(arg) {
                 if iconFlags.contains(flag) { hasIconFlag = true }
                 if repoOnlyFlags.contains(flag) { hasRepoOnlyFlag = true }
@@ -59,10 +55,10 @@ extension CLIParser {
         if hasIconFlag {
             return try parseIconProjectInit(args)
         }
-        if hasRepoOnlyFlag || !hasPositionalArg || hasJSONFlag {
+        if hasRepoOnlyFlag || !hasPositionalArg {
             return try parseRepoInit(args)
         }
-        // Preserve legacy positional `faber init <dir>` (and `faber init <dir> --force`) for Icon Smith callers.
+        // Preserve legacy positional `faber init <dir>` (including `--json` / `--force`) for Icon Smith callers.
         return try parseIconProjectInit(args)
     }
 

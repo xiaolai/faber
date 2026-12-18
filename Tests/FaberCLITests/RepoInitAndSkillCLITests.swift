@@ -217,6 +217,7 @@ struct RepoInitAndSkillCLITests {
 
         let text = SkillCommands.bundledSkillContent
         #expect(text.contains("faber init"))
+        #expect(text.contains("faber spec lock --project"))
         #expect(text.contains("faber hig brief"))
         #expect(text.contains("faber hig rule"))
         #expect(text.contains("faber audit --assets --path"))
@@ -501,7 +502,7 @@ struct RepoInitAndSkillCLITests {
         #expect(manifest.routes["home"]?.targets["macos"]?.open == "zzz-primary://home")
     }
 
-    @Test("Legacy positional faber init <dir> without repo flags still initializes Icon Smith project")
+    @Test("Legacy positional faber init <dir> (including --json) without repo flags still initializes Icon Smith project")
     func legacyPositionalInitStillCreatesIconProject() throws {
         let tmp = try makeTempDir(prefix: "faber-legacy-positional-init")
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -512,6 +513,115 @@ struct RepoInitAndSkillCLITests {
         #expect(FileManager.default.fileExists(atPath: iconDir.appendingPathComponent("faber.json").path))
         #expect(FileManager.default.fileExists(atPath: iconDir.appendingPathComponent("Assets/fg_mark.png").path))
         #expect(!FileManager.default.fileExists(atPath: iconDir.appendingPathComponent("faber.yaml").path))
+
+        let iconDirJSON = tmp.appendingPathComponent("LegacyIconAppJSON", isDirectory: true)
+        let resJSON = CLIRunner.run(arguments: ["init", iconDirJSON.path, "--json"])
+        #expect(resJSON.exitCode == 0, "stderr: \(resJSON.stderr)")
+        #expect(FileManager.default.fileExists(atPath: iconDirJSON.appendingPathComponent("faber.json").path))
+        #expect(FileManager.default.fileExists(atPath: iconDirJSON.appendingPathComponent("Assets/fg_mark.png").path))
+        #expect(!FileManager.default.fileExists(atPath: iconDirJSON.appendingPathComponent("faber.yaml").path))
+    }
+
+    @Test("faber init handles >256 KiB faber.routes.json, defaults web app URL, and prefers web route for default matrix")
+    func initLargeRoutesManifestDefaultWebAppAndWebMatrixPreference() throws {
+        let tmp = try makeTempDir(prefix: "faber-repo-init-large-routes")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        try writeText("export default {};\n", to: tmp.appendingPathComponent("web/next.config.mjs"))
+        // Pad a valid faber.routes.json past 256 KiB (> 262,144 bytes) with route #1 macos-only and route #2 with web
+        let longDescription = String(repeating: "a", count: 300_000)
+        let routesJSON = """
+        {
+          "version": "1.0",
+          "app": "BigApp",
+          "deepLinkScheme": "bigapp",
+          "routes": [
+            {
+              "id": "aaa-native-only",
+              "title": "Native Only",
+              "deepLink": "/native",
+              "fixtures": [{ "name": "padded", "description": "\(longDescription)" }],
+              "platforms": ["macos"]
+            },
+            {
+              "id": "bbb-web-ready",
+              "title": "Web Ready",
+              "deepLink": "/web",
+              "webPath": "/web",
+              "fixtures": [],
+              "platforms": ["macos", "web"]
+            }
+          ],
+          "flows": []
+        }
+        """
+        #expect(routesJSON.utf8.count > 256 * 1024)
+        try writeText(routesJSON, to: tmp.appendingPathComponent("contracts/faber.routes.json"))
+
+        let report = try RepoInitAnalyzer.analyze(directory: tmp.path, write: false, force: false)
+        let manifest = try FaberManifest.parse(yaml: report.generatedYaml)
+        #expect(manifest.routes.count == 2)
+        // Next.js detected without webBaseURL -> defaults to http://127.0.0.1:3000
+        #expect(manifest.targets["web"]?.app == "http://127.0.0.1:3000")
+        // Default matrix prefers first route with a runnable web binding ("bbb-web-ready"), not "aaa-native-only"
+        #expect(manifest.matrix["default"]?.route == "bbb-web-ready")
+        #expect(manifest.matrix["default"]?.target == "web")
+
+        // Malformed faber.routes.json must fail explicitly instead of silently shadowing
+        let badTmp = try makeTempDir(prefix: "faber-repo-init-bad-routes")
+        defer { try? FileManager.default.removeItem(at: badTmp) }
+        try writeText("{ broken json", to: badTmp.appendingPathComponent("contracts/faber.routes.json"))
+        #expect(throws: CLIError.self) {
+            _ = try RepoInitAnalyzer.analyze(directory: badTmp.path, write: false, force: false)
+        }
+    }
+
+    @Test("faber skill install rejects dangling intermediate symlinks in preflight and deduplicates symlinked roots")
+    func skillInstallDanglingIntermediateSymlinkAndSymlinkDeduplication() throws {
+        // 1. Dangling intermediate symlink (.claude/skills -> missing) must abort before touching agy or codex
+        let danglingHome = try makeTempDir(prefix: "faber-skill-dangling-mid")
+        defer { try? FileManager.default.removeItem(at: danglingHome) }
+        let claudeDir = danglingHome.appendingPathComponent(".claude", isDirectory: true)
+        try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: claudeDir.appendingPathComponent("skills").path,
+            withDestinationPath: "/nonexistent/dangling/skills-dir"
+        )
+
+        #expect(throws: CLIError.self) {
+            _ = try SkillCommands.run(
+                .install(targets: SkillTarget.allCases, customDir: nil, force: false, json: true),
+                homeDirectory: danglingHome
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: SkillTarget.agy.skillFileURL(homeDirectory: danglingHome).path))
+        #expect(!FileManager.default.fileExists(atPath: SkillTarget.codex.skillFileURL(homeDirectory: danglingHome).path))
+
+        // 2. Two agent roots sharing one physical directory via symlink must succeed without failing .withoutOverwriting
+        let sharedHome = try makeTempDir(prefix: "faber-skill-shared-roots")
+        defer { try? FileManager.default.removeItem(at: sharedHome) }
+        let sharedSkillsDir = sharedHome.appendingPathComponent("shared-skills", isDirectory: true)
+        try FileManager.default.createDirectory(at: sharedSkillsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sharedHome.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sharedHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: sharedHome.appendingPathComponent(".codex/skills").path,
+            withDestinationPath: sharedSkillsDir.path
+        )
+        try FileManager.default.createSymbolicLink(
+            atPath: sharedHome.appendingPathComponent(".claude/skills").path,
+            withDestinationPath: sharedSkillsDir.path
+        )
+
+        let res = try SkillCommands.run(
+            .install(targets: SkillTarget.allCases, customDir: nil, force: false, json: true),
+            homeDirectory: sharedHome
+        )
+        #expect(res.exitCode == 0)
+        let receipt = try JSONDecoder().decode(SkillInstallReceipt.self, from: Data(res.stdout.utf8))
+        #expect(receipt.results.count == 4)
+        #expect(receipt.results.allSatisfy { $0.status == "installed" })
+        #expect(FileManager.default.fileExists(atPath: sharedSkillsDir.appendingPathComponent("faber/SKILL.md").path))
     }
 
     @Test("faber skill print, status, and install lifecycle works cleanly with --dir")

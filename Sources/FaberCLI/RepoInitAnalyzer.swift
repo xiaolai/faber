@@ -60,6 +60,7 @@ enum RepoInitAnalyzer {
     private static let maxScanDepth = 6
     private static let maxVisitedFiles = 20_000
     private static let maxReadBytes = 256 * 1024
+    private static let maxRoutesReadBytes = 16 * 1024 * 1024
 
     // Precompiled regular expressions (zero per-file recompilation)
     private static let swiftPackageNameRegex = try! NSRegularExpression(pattern: #"name:\s*"([^"]+)""#)
@@ -104,6 +105,7 @@ enum RepoInitAnalyzer {
 
         var routesFileCandidate: (priority: Int, relativePath: String)?
         var routesManifestInfo: (priority: Int, info: RoutesJSONInfo)?
+        var detectedNextJS = false
 
         var projectYmlName: String?
         var slnOrXcodeprojName: String?
@@ -130,7 +132,7 @@ enum RepoInitAnalyzer {
                     prio = rel == "contracts/routes.json" ? 4 : (rel == "routes.json" ? 5 : 6)
                 }
                 updateRouteCandidate(&routesFileCandidate, priority: prio, path: rel)
-                if let info = parseRoutesJSON(at: url) {
+                if let info = try parseRoutesJSON(at: url, strictLegacy: lowerName == "faber.routes.json") {
                     if let scheme = info.deepLinkScheme, isValidCustomScheme(scheme) {
                         deepLinkSchemes.insert(scheme.lowercased())
                     }
@@ -254,11 +256,17 @@ enum RepoInitAnalyzer {
                 || lowerName.hasPrefix("svelte.config.")
                 || lowerName.hasPrefix("astro.config.")
             {
+                if lowerName.hasPrefix("next.config.") {
+                    detectedNextJS = true
+                }
                 recordPlatform(.web, topDir: topDir)
             } else if lowerName == "package.json" {
                 if let pkg = parsePackageJSON(at: url) {
                     if rel == "package.json", rootPackageJSONName == nil {
                         rootPackageJSONName = pkg.name
+                    }
+                    if pkg.hasNextJS {
+                        detectedNextJS = true
                     }
                     if pkg.hasWebMarkers {
                         recordPlatform(.web, topDir: topDir)
@@ -371,7 +379,8 @@ enum RepoInitAnalyzer {
             tokenPrefixes: tokenPrefixes,
             primaryScheme: authoritativeScheme,
             routesInfo: bestRoutesInfo,
-            legacyManifest: legacyManifest
+            legacyManifest: legacyManifest,
+            detectedNextJS: detectedNextJS
         )
 
         // Guarantee generated YAML round-trips cleanly through BOTH FaberManifest and requirePlatformEras()
@@ -534,14 +543,42 @@ enum RepoInitAnalyzer {
         let legacyManifest: FaberManifest?
     }
 
-    private static func parseRoutesJSON(at url: URL) -> RoutesJSONInfo? {
-        guard let data = readSmallData(at: url),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
+    private static func parseRoutesJSON(at url: URL, strictLegacy: Bool) throws -> RoutesJSONInfo? {
+        guard let data = try readRoutesData(at: url, strict: strictLegacy) else {
+            return nil
+        }
+        let parsedObj: Any
+        do {
+            parsedObj = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            if strictLegacy {
+                throw CLIError.runtime("Invalid JSON in '\(url.path)': \(error.localizedDescription)")
+            }
+            return nil
+        }
+        guard let obj = parsedObj as? [String: Any] else {
+            if strictLegacy {
+                throw CLIError.runtime("Expected top-level JSON object in '\(url.path)'.")
+            }
             return nil
         }
         let rawTargets = obj["targets"] as? [String: String] ?? [:]
-        let legacyManifest = try? FaberManifest(legacyJSON: data)
+
+        let legacyManifest: FaberManifest?
+        let hasRoutesArray = (obj["routes"] as? [Any])?.isEmpty == false
+        if strictLegacy && (obj["version"] != nil || hasRoutesArray) {
+            if hasRoutesArray {
+                do {
+                    legacyManifest = try FaberManifest(legacyJSON: data)
+                } catch {
+                    throw CLIError.runtime("Failed to parse legacy route manifest '\(url.path)': \(error.localizedDescription)")
+                }
+            } else {
+                legacyManifest = try? FaberManifest(legacyJSON: data)
+            }
+        } else {
+            legacyManifest = try? FaberManifest(legacyJSON: data)
+        }
 
         let rawWebURL = trimmedNonEmpty(obj["webBaseURL"] as? String) ?? trimmedNonEmpty(rawTargets["webBaseURL"])
         let normalizedWebURL = normalizeWebBaseURL(rawWebURL)
@@ -559,6 +596,23 @@ enum RepoInitAnalyzer {
         )
     }
 
+    private static func readRoutesData(at url: URL, strict: Bool) throws -> Data? {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isSymbolicLink != true,
+              values.isRegularFile == true,
+              let size = values.fileSize
+        else {
+            return nil
+        }
+        if size > maxRoutesReadBytes {
+            if strict {
+                throw CLIError.runtime("Route manifest '\(url.path)' exceeds \(maxRoutesReadBytes) bytes limit.")
+            }
+            return nil
+        }
+        return try Data(contentsOf: url)
+    }
+
     private static func normalizeWebBaseURL(_ url: String?) -> String? {
         guard let url = trimmedNonEmpty(url) else { return nil }
         if url.contains("://") { return url }
@@ -572,6 +626,7 @@ enum RepoInitAnalyzer {
     private struct PackageJSONInfo {
         let name: String?
         let hasWebMarkers: Bool
+        let hasNextJS: Bool
     }
 
     private static func parsePackageJSON(at url: URL) -> PackageJSONInfo? {
@@ -592,6 +647,7 @@ enum RepoInitAnalyzer {
         ]
         let webScriptTokens = ["vite", "next ", "nuxt", "svelte-kit", "astro", "react-scripts", "webpack", "ng serve"]
 
+        let hasNextJS = deps.keys.contains("next") || scripts.values.contains { $0.lowercased().contains("next ") }
         let hasWebDep = deps.keys.contains { webDeps.contains($0) }
         let hasWebScript = scripts.values.contains { script in
             let lower = script.lowercased()
@@ -599,7 +655,8 @@ enum RepoInitAnalyzer {
         }
         return PackageJSONInfo(
             name: name,
-            hasWebMarkers: hasWebDep || hasWebScript
+            hasWebMarkers: hasWebDep || hasWebScript,
+            hasNextJS: hasNextJS
         )
     }
 
@@ -711,7 +768,8 @@ enum RepoInitAnalyzer {
         tokenPrefixes: [String],
         primaryScheme: String?,
         routesInfo: RoutesJSONInfo?,
-        legacyManifest: FaberManifest?
+        legacyManifest: FaberManifest?,
+        detectedNextJS: Bool
     ) -> String {
         var lines: [String] = []
         lines.append("version: 1")
@@ -735,6 +793,7 @@ enum RepoInitAnalyzer {
         }
 
         lines.append("targets:")
+        var webHasAppURL = false
         for platform in effectivePlatforms {
             let key = platform.rawValue
             lines.append("  \(key):")
@@ -743,9 +802,11 @@ enum RepoInitAnalyzer {
             if let app = resolvedTargetApp(
                 platform: platform,
                 routesInfo: routesInfo,
-                legacyManifest: legacyManifest
+                legacyManifest: legacyManifest,
+                detectedNextJS: detectedNextJS
             ) {
                 lines.append("    app: \(yamlQuoted(app))")
+                if platform == .web { webHasAppURL = true }
             }
 
             if let paths = sourcePaths[platform], !paths.isEmpty {
@@ -781,13 +842,18 @@ enum RepoInitAnalyzer {
 
             lines.append("routes:")
             let sortedRouteIDs = legacyManifest.routes.keys.sorted()
+            var firstWebRoute: String?
+            var firstFallbackRoute: (routeID: String, targetID: String)?
             for routeID in sortedRouteIDs {
                 guard let route = legacyManifest.routes[routeID] else { continue }
                 lines.append("  \(yamlKey(routeID)):")
                 lines.append("    title: \(yamlQuoted(route.title))")
                 let sortedTargetIDs = route.targets.keys.sorted()
-                if matrixDefaultRoute == nil, let chosenTarget = sortedTargetIDs.contains("web") ? "web" : sortedTargetIDs.first {
-                    matrixDefaultRoute = (routeID, chosenTarget)
+                if firstWebRoute == nil, webHasAppURL, sortedTargetIDs.contains("web") {
+                    firstWebRoute = routeID
+                }
+                if firstFallbackRoute == nil, let firstTarget = sortedTargetIDs.first {
+                    firstFallbackRoute = (routeID, firstTarget)
                 }
                 for targetID in sortedTargetIDs {
                     guard let binding = route.targets[targetID] else { continue }
@@ -812,6 +878,11 @@ enum RepoInitAnalyzer {
                         }
                     }
                 }
+            }
+            if let firstWebRoute {
+                matrixDefaultRoute = (firstWebRoute, "web")
+            } else {
+                matrixDefaultRoute = firstFallbackRoute
             }
 
             if !legacyManifest.flows.isEmpty {
@@ -942,19 +1013,20 @@ enum RepoInitAnalyzer {
     private static func resolvedTargetApp(
         platform: FaberPlatform,
         routesInfo: RoutesJSONInfo?,
-        legacyManifest: FaberManifest?
+        legacyManifest: FaberManifest?,
+        detectedNextJS: Bool
     ) -> String? {
         if let legacyApp = trimmedNonEmpty(legacyManifest?.targets[platform.rawValue]?.app) {
             return legacyApp
         }
-        guard let routesInfo else { return nil }
         switch platform {
-        case .web: return routesInfo.webBaseURL
-        case .macos: return routesInfo.macOSBundleID
-        case .ios: return routesInfo.iosBundleID
-        case .android: return routesInfo.androidPackage
-        case .windows: return routesInfo.windowsProcess
-        case .harmony: return routesInfo.harmonyBundleID
+        case .web:
+            return routesInfo?.webBaseURL ?? (detectedNextJS ? "http://127.0.0.1:3000" : "http://127.0.0.1:5173")
+        case .macos: return routesInfo?.macOSBundleID
+        case .ios: return routesInfo?.iosBundleID
+        case .android: return routesInfo?.androidPackage
+        case .windows: return routesInfo?.windowsProcess
+        case .harmony: return routesInfo?.harmonyBundleID
         case .linux: return nil
         }
     }

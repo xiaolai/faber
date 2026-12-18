@@ -20,6 +20,9 @@ faber init --dir <repo> --json
 
 # Write faber.yaml (refuses to overwrite existing file without --force)
 faber init --dir <repo> --write --json
+
+# Lock the guideline release pin (creates faber.lock.json required by faber audit)
+faber spec lock --project <repo> --json
 ```
 
 ### 2. Pull JIT Design Atlas Rules (`faber hig brief`)

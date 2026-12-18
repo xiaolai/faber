@@ -238,10 +238,21 @@ enum SkillCommands {
             let expectedHash = bundledSkillSHA256
 
             // Phase 1: Pre-flight ALL destinations before mutating any file on disk.
-            var plan: [(label: String, url: URL, action: PlannedAction)] = []
+            var plan: [(label: String, url: URL, canonicalURL: URL, action: PlannedAction, isAlias: Bool)] = []
+            var plannedByCanonicalPath: [String: PlannedAction] = [:]
+
             for dest in destinations {
+                let canonicalURL = try preflightAndCanonicalize(fileURL: dest.url)
+                let canonicalKey = canonicalURL.path
+
+                if let existingAction = plannedByCanonicalPath[canonicalKey] {
+                    plan.append((dest.label, dest.url, canonicalURL, existingAction, true))
+                    continue
+                }
+
                 var st = stat()
-                if lstat(dest.url.path, &st) == 0 {
+                let action: PlannedAction
+                if lstat(canonicalURL.path, &st) == 0 {
                     let mode = st.st_mode & S_IFMT
                     if mode == S_IFLNK {
                         throw CLIError.runtime("Refusing to overwrite symlink at '\(dest.url.path)'.")
@@ -252,25 +263,27 @@ enum SkillCommands {
                     if mode != S_IFREG {
                         throw CLIError.runtime("Destination '\(dest.url.path)' is not a regular file.")
                     }
-                    let existingData = try Data(contentsOf: dest.url)
+                    let existingData = try Data(contentsOf: canonicalURL)
                     let existingHash = PureSwiftSHA256.hexDigest(of: existingData)
                     if existingHash == expectedHash {
-                        plan.append((dest.label, dest.url, .upToDate))
+                        action = .upToDate
                     } else if !force {
                         throw CLIError.runtime(
                             "Existing skill at '\(dest.url.path)' differs from bundled skill. Pass --force to overwrite."
                         )
                     } else {
-                        plan.append((dest.label, dest.url, .update))
+                        action = .update
                     }
                 } else {
                     let err = errno
                     guard err == ENOENT else {
                         throw CLIError.runtime("Cannot inspect '\(dest.url.path)': \(String(cString: strerror(err))).")
                     }
-                    try preflightParentDirectory(for: dest.url)
-                    plan.append((dest.label, dest.url, .install))
+                    action = .install
                 }
+
+                plannedByCanonicalPath[canonicalKey] = action
+                plan.append((dest.label, dest.url, canonicalURL, action, false))
             }
 
             // Phase 2: Execute planned writes only after all targets pass pre-flight.
@@ -281,12 +294,16 @@ enum SkillCommands {
                 case .upToDate:
                     status = "up_to_date"
                 case .update:
-                    try payload.write(to: item.url, options: .atomic)
+                    if !item.isAlias {
+                        try payload.write(to: item.canonicalURL, options: .atomic)
+                    }
                     status = "updated"
                 case .install:
-                    try fm.createDirectory(at: item.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let writeOptions: Data.WritingOptions = force ? .atomic : .withoutOverwriting
-                    try payload.write(to: item.url, options: writeOptions)
+                    if !item.isAlias {
+                        try fm.createDirectory(at: item.canonicalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        let writeOptions: Data.WritingOptions = force ? .atomic : .withoutOverwriting
+                        try payload.write(to: item.canonicalURL, options: writeOptions)
+                    }
                     status = "installed"
                 }
                 results.append(SkillTargetInstallResult(
@@ -358,29 +375,68 @@ enum SkillCommands {
         }
     }
 
-    private static func preflightParentDirectory(for fileURL: URL) throws {
-        var dir = fileURL.deletingLastPathComponent().standardizedFileURL
-        while true {
-            var st = stat()
-            if stat(dir.path, &st) == 0 {
-                guard (st.st_mode & S_IFMT) == S_IFDIR else {
-                    throw CLIError.runtime("Cannot create skill directory beneath non-directory '\(dir.path)'.")
-                }
-                guard access(dir.path, W_OK | X_OK) == 0 else {
-                    throw CLIError.runtime("Parent directory '\(dir.path)' is not writable.")
-                }
-                return
-            }
-            let err = errno
-            guard err == ENOENT else {
-                throw CLIError.runtime("Cannot inspect parent directory '\(dir.path)': \(String(cString: strerror(err))).")
-            }
-            let parent = dir.deletingLastPathComponent()
-            if parent.path == dir.path {
-                throw CLIError.runtime("No existing parent directory found for '\(fileURL.path)'.")
-            }
-            dir = parent
+    /// Walks every ancestor component of `fileURL`'s parent directory using `lstat` so dangling
+    /// or non-directory intermediate symlinks fail preflight immediately, checks writability on the
+    /// deepest existing directory, and returns the canonicalized destination URL for deduplication.
+    private static func preflightAndCanonicalize(fileURL: URL) throws -> URL {
+        let parentURL = fileURL.deletingLastPathComponent().standardizedFileURL
+        let components = parentURL.pathComponents
+        guard !components.isEmpty else {
+            throw CLIError.runtime("Invalid destination path '\(fileURL.path)'.")
         }
+
+        var currentPath = ""
+        var deepestExistingDir: String?
+        var missingTail: [String] = []
+
+        for (index, comp) in components.enumerated() {
+            if !missingTail.isEmpty {
+                missingTail.append(comp)
+                continue
+            }
+            if index == 0 && comp == "/" {
+                currentPath = "/"
+            } else if currentPath == "/" {
+                currentPath = "/" + comp
+            } else {
+                currentPath = currentPath.isEmpty ? comp : "\(currentPath)/\(comp)"
+            }
+
+            var st = stat()
+            if lstat(currentPath, &st) == 0 {
+                let mode = st.st_mode & S_IFMT
+                if mode == S_IFLNK {
+                    var targetSt = stat()
+                    guard stat(currentPath, &targetSt) == 0, (targetSt.st_mode & S_IFMT) == S_IFDIR else {
+                        throw CLIError.runtime("Dangling or non-directory symlink at '\(currentPath)'.")
+                    }
+                    deepestExistingDir = currentPath
+                } else if mode == S_IFDIR {
+                    deepestExistingDir = currentPath
+                } else {
+                    throw CLIError.runtime("Cannot create skill directory beneath non-directory '\(currentPath)'.")
+                }
+            } else {
+                let err = errno
+                guard err == ENOENT else {
+                    throw CLIError.runtime("Cannot inspect parent directory '\(currentPath)': \(String(cString: strerror(err))).")
+                }
+                missingTail.append(comp)
+            }
+        }
+
+        guard let existingDir = deepestExistingDir else {
+            throw CLIError.runtime("No existing parent directory found for '\(fileURL.path)'.")
+        }
+        guard access(existingDir, W_OK | X_OK) == 0 else {
+            throw CLIError.runtime("Parent directory '\(existingDir)' is not writable.")
+        }
+
+        var canonical = URL(fileURLWithPath: existingDir, isDirectory: true).resolvingSymlinksInPath()
+        for tail in missingTail {
+            canonical = canonical.appendingPathComponent(tail, isDirectory: true)
+        }
+        return canonical.appendingPathComponent(fileURL.lastPathComponent, isDirectory: false)
     }
 
     private static func resolveDestinations(
