@@ -83,6 +83,9 @@ struct MediaSocketFrameView: View {
     var onHoverNormalized: ((Double, Double)?) -> Void = { _ in }
     var onPinTap: ((Double, Double) -> Void)? = nil
     var onInteractiveTap: ((Double, Double) -> Void)? = nil
+    var onViewportReadoutChange: ((String?) -> Void)? = nil
+
+    @Environment(\.displayScale) private var displayScale
 
     private var activeImage: NSImage? {
         frame?.image ?? fallbackImage
@@ -114,11 +117,16 @@ struct MediaSocketFrameView: View {
     @ViewBuilder
     private func scaledFrameCanvas(image: NSImage) -> some View {
         if scaleMode == .oneToOne {
+            let pixelSize = frame?.pixelSize ?? LiveSurfaceCoordinateMapper.nativePixelSize(of: image) ?? image.size
+            let oneToOnePoints = FaberStageGeometryCalculator.oneToOnePointSize(
+                pixelSize: pixelSize,
+                displayScale: displayScale
+            )
             ScrollView([.horizontal, .vertical], showsIndicators: true) {
                 frameImageContent(image: image, fitToContainer: false)
                     .frame(
-                        width: max(image.size.width, 1),
-                        height: max(image.size.height, 1)
+                        width: oneToOnePoints.width,
+                        height: oneToOnePoints.height
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -137,6 +145,12 @@ struct MediaSocketFrameView: View {
                     let fittedRect = fitToContainer
                         ? LiveSurfaceCoordinateMapper.aspectFitRect(containerSize: proxy.size, imageSize: displaySize)
                         : CGRect(origin: .zero, size: proxy.size)
+                    let liveReadout = FaberStageGeometryCalculator.liveResolutionReadout(
+                        pixelSize: imagePixelSize,
+                        fittedRectWidth: fittedRect.width,
+                        displayScale: displayScale,
+                        isOneToOne: !fitToContainer
+                    )
 
                     ZStack(alignment: .topLeading) {
                         if fitToContainer {
@@ -172,6 +186,12 @@ struct MediaSocketFrameView: View {
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                     .contentShape(Rectangle())
+                    .onAppear {
+                        onViewportReadoutChange?(liveReadout)
+                    }
+                    .onChange(of: liveReadout) { _, newReadout in
+                        onViewportReadoutChange?(newReadout)
+                    }
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let pt):
@@ -348,6 +368,9 @@ struct MediaSocketFrameView: View {
                 .padding(.horizontal, LiveWallMetrics.spaceMD)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            onViewportReadoutChange?(nil)
+        }
     }
 
     private var applyingOverlay: some View {

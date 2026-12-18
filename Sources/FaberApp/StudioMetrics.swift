@@ -5,10 +5,10 @@ import Foundation
 /// Keeping all numeric constants here enforces zero hand-rolled magic numbers across SwiftUI views.
 enum StudioMetrics {
     // MARK: - Window & Pane Dimensions
-    static let windowDefaultWidth: CGFloat = 1380
-    static let windowDefaultHeight: CGFloat = 940
+    static let windowDefaultWidth: CGFloat = 1624
+    static let windowDefaultHeight: CGFloat = 780
     static let windowMinWidth: CGFloat = 1080
-    static let windowMinHeight: CGFloat = 720
+    static let windowMinHeight: CGFloat = 640
 
     static let sidebarWidth: CGFloat = 304
     static let sidebarMinWidth: CGFloat = 260
