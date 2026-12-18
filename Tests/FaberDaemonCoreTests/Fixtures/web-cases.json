@@ -1,0 +1,548 @@
+{
+  "version": 2,
+  "kind": "proposal.synthetic.web-matrix",
+  "required": {
+    "targets": {
+      "web-safari": [
+        "safari",
+        "safaridriver"
+      ],
+      "web-chrome": [
+        "chrome",
+        "chromedriver"
+      ],
+      "web-firefox": [
+        "firefox",
+        "geckodriver"
+      ]
+    },
+    "scenes": [
+      "list",
+      "filter-dialog"
+    ],
+    "viewportCSS": [
+      1024,
+      720
+    ],
+    "fixture": "demo-200",
+    "checks": [
+      "layout",
+      "keyboard",
+      "action"
+    ],
+    "bundles": {
+      "A": "bundle-A",
+      "B": "bundle-B"
+    },
+    "versions": {
+      "web-safari": [
+        "s1",
+        "sd1"
+      ],
+      "web-chrome": [
+        "c1",
+        "cd1"
+      ],
+      "web-firefox": [
+        "f1",
+        "fd1"
+      ]
+    },
+    "run": "run-1"
+  },
+  "cases": [
+    {
+      "id": "all-confirmed",
+      "mutations": [],
+      "expected": {
+        "pass": 6,
+        "fail": 0,
+        "incomplete": 0
+      },
+      "expectedExit": 0
+    },
+    {
+      "id": "webkit-is-not-safari",
+      "mutations": [
+        [
+          0,
+          "B",
+          {
+            "product": "webkit",
+            "driver": "playwright"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "chromium-is-not-chrome",
+      "mutations": [
+        [
+          2,
+          "B",
+          {
+            "product": "chromium",
+            "driver": "playwright"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "patched-firefox",
+      "mutations": [
+        [
+          4,
+          "B",
+          {
+            "driver": "playwright"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "safari-offline",
+      "mutations": [
+        [
+          0,
+          "B",
+          null
+        ],
+        [
+          1,
+          "B",
+          null
+        ]
+      ],
+      "expected": {
+        "pass": 4,
+        "fail": 0,
+        "incomplete": 2
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "version-missing",
+      "mutations": [
+        [
+          2,
+          "B",
+          {
+            "observedVersion": ""
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "wrong-build",
+      "mutations": [
+        [
+          4,
+          "B",
+          {
+            "bundle": "bundle-A"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "viewport-mismatch",
+      "mutations": [
+        [
+          1,
+          "B",
+          {
+            "viewportCSS": [
+              1018,
+              720
+            ]
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "fallback-screenshot",
+      "mutations": [
+        [
+          1,
+          "B",
+          {
+            "freshCapture": false
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "unknown-keyboard",
+      "mutations": [
+        [
+          1,
+          "B",
+          {
+            "keyboard": "unknown"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "firefox-clipping",
+      "mutations": [
+        [
+          5,
+          "B",
+          {
+            "layout": "failed"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 1,
+        "incomplete": 0
+      },
+      "expectedExit": 1
+    },
+    {
+      "id": "failure-and-gap",
+      "mutations": [
+        [
+          5,
+          "B",
+          {
+            "action": "failed"
+          }
+        ],
+        [
+          0,
+          "B",
+          null
+        ]
+      ],
+      "expected": {
+        "pass": 4,
+        "fail": 1,
+        "incomplete": 1
+      },
+      "expectedExit": 1
+    },
+    {
+      "id": "duplicated-cell",
+      "mutations": [
+        [
+          5,
+          "B",
+          {
+            "target": "web-chrome"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 4,
+        "fail": 0,
+        "incomplete": 2
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "stale-fixture",
+      "mutations": [
+        [
+          4,
+          "B",
+          {
+            "fixture": "demo-50"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "no-baseline",
+      "mutations": [
+        [
+          0,
+          "A",
+          null
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "nonempty-version-drift",
+      "mutations": [
+        [
+          2,
+          "B",
+          {
+            "observedVersion": "c2"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "baseline-driver-drift",
+      "mutations": [
+        [
+          4,
+          "A",
+          {
+            "driverVersion": "fd2"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "candidate-as-baseline",
+      "mutations": [
+        [
+          3,
+          "A",
+          {
+            "bundle": "bundle-B"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "old-run",
+      "mutations": [
+        [
+          3,
+          "B",
+          {
+            "run": "run-0"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "duplicate-failing-side",
+      "mutations": [],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3,
+      "append": [
+        [
+          5,
+          "B",
+          {
+            "layout": "failed"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "additional-undeclared-target",
+      "mutations": [],
+      "expected": {
+        "pass": 6,
+        "fail": 0,
+        "incomplete": 0
+      },
+      "expectedExit": 2,
+      "append": [
+        [
+          5,
+          "B",
+          {
+            "target": "web-other"
+          }
+        ]
+      ],
+      "expectedRejected": 1
+    },
+    {
+      "id": "confirmed-failure-without-A",
+      "mutations": [
+        [
+          0,
+          "A",
+          null
+        ],
+        [
+          0,
+          "B",
+          {
+            "keyboard": "failed"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 1,
+        "incomplete": 0
+      },
+      "expectedExit": 1,
+      "expectedGapCount": 1
+    },
+    {
+      "id": "baseline-fails",
+      "mutations": [
+        [
+          1,
+          "A",
+          {
+            "keyboard": "failed"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "same-capture-for-A-and-B",
+      "mutations": [
+        [
+          0,
+          "B",
+          {
+            "capture": "A-0"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 0,
+        "incomplete": 1
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "failure-and-unknown-check",
+      "mutations": [
+        [
+          5,
+          "B",
+          {
+            "keyboard": "unknown",
+            "action": "failed"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 5,
+        "fail": 1,
+        "incomplete": 0
+      },
+      "expectedExit": 1,
+      "expectedGapCount": 1
+    },
+    {
+      "id": "reused-capture-between-scenes",
+      "mutations": [
+        [
+          1,
+          "B",
+          {
+            "capture": "B-0"
+          }
+        ]
+      ],
+      "expected": {
+        "pass": 4,
+        "fail": 0,
+        "incomplete": 2
+      },
+      "expectedExit": 3
+    },
+    {
+      "id": "unresolved-job-after-six-pairs",
+      "mutations": [],
+      "jobOutcome": "unknown",
+      "expected": {
+        "pass": 6,
+        "fail": 0,
+        "incomplete": 0
+      },
+      "expectedExit": 5
+    }
+  ]
+}

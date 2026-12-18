@@ -146,7 +146,10 @@ let package = Package(
         .testTarget(
             name: "FaberDaemonCoreTests",
             dependencies: ["FaberDaemonCore", "FaberProtocol", "FaberRuntime", "FaberCore"],
-            path: "Tests/FaberDaemonCoreTests"
+            path: "Tests/FaberDaemonCoreTests",
+            resources: [
+                .copy("Fixtures"),
+            ]
         ),
     ]
 )
