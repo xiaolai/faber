@@ -463,6 +463,7 @@ final class DaemonRouter: Sendable {
         let usage = governor.usage
         return .object([
             "pid": .integer(Int64(getpid())), "version": .string("0.3.5"),
+            "profile": .string(FaberRuntimeProfile.current.kind.rawValue),
             "uptimeMs": .integer(Int64((DispatchTime.now().uptimeNanoseconds - boot) / 1_000_000)),
             "memoryCeilingBytes": .unsigned(usage.memoryCeilingBytes),
             "usedMemoryBytes": .unsigned(usage.reservedBytes),

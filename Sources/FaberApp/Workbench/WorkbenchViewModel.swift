@@ -66,8 +66,8 @@ final class WorkbenchViewModel {
     }
 
     static var pendingUpdatePinsURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".faber/pending-update-workbench-pins.json", isDirectory: false)
+        FaberRuntimeProfile.current.dataDir
+            .appendingPathComponent("pending-update-workbench-pins.json", isDirectory: false)
     }
 
     static func clearPendingUpdatePinsSnapshot(at url: URL = WorkbenchViewModel.pendingUpdatePinsURL) {

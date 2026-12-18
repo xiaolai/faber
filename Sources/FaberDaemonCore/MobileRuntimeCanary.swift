@@ -173,8 +173,16 @@ struct MobileRuntimeCanary {
         }
         let adb = URL(fileURLWithPath: sdk).appending(path: "platform-tools/adb").path
         let devices = try command(adb, ["devices", "-l"])
+        let preferredPorts = FaberRuntimeProfile.current.isDev
+            ? Array(stride(from: 5570, through: 5584, by: 2))
+            : Array(stride(from: 5554, through: 5584, by: 2))
+        let fallbackPorts = FaberRuntimeProfile.current.isDev
+            ? Array(stride(from: 5554, through: 5568, by: 2))
+            : []
+        let freePreferred = preferredPorts.filter { !devices.contains("emulator-\($0)") }
+        let freeFallback = fallbackPorts.filter { !devices.contains("emulator-\($0)") }
         guard devices.hasPrefix("List of devices attached"),
-              let port = (5554...5584).filter({ $0.isMultiple(of: 2) && !devices.contains("emulator-\($0)") }).randomElement()
+              let port = freePreferred.randomElement() ?? freeFallback.randomElement()
         else { throw DoctorFailure.unavailable("No free Android emulator port.") }
         let serial = "emulator-\(port)"
         let child = Process()

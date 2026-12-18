@@ -95,8 +95,8 @@ extension WorkbenchViewModel {
                 node: chosenNode,
                 measuredRuleIds: measuredRules,
                 note: finalNote,
-                nodeCrop: "~/.faber/pins/\(pinID)/node.png",
-                contextCrop: "~/.faber/pins/\(pinID)/context-256.png",
+                nodeCrop: "~/\(FaberRuntimeProfile.current.dataDirName)/pins/\(pinID)/node.png",
+                contextCrop: "~/\(FaberRuntimeProfile.current.dataDirName)/pins/\(pinID)/context-256.png",
                 reproduce: reproduce,
                 status: .open,
                 createdAt: ISO8601DateFormatter().string(from: Date())

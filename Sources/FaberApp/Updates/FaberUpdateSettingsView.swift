@@ -32,48 +32,50 @@ struct FaberUpdateSettingsView: View {
                     }
                 }
 
-                if let lastCheckedAt = controller.lastCheckedAt {
-                    LabeledContent("Last Checked") {
-                        Text(lastCheckedAt, style: .relative)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if let update = controller.availableUpdate,
-                   let notes = update.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !notes.isEmpty {
-                    DisclosureGroup("Release Notes (\(update.displayVersion))") {
-                        ScrollView {
-                            Text(notes)
-                                .font(.callout)
+                if controller.selfUpdateEnabled {
+                    if let lastCheckedAt = controller.lastCheckedAt {
+                        LabeledContent("Last Checked") {
+                            Text(lastCheckedAt, style: .relative)
                                 .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
                         }
-                        .frame(maxHeight: 120)
                     }
-                }
 
-                HStack {
-                    Spacer()
+                    if let update = controller.availableUpdate,
+                       let notes = update.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !notes.isEmpty {
+                        DisclosureGroup("Release Notes (\(update.displayVersion))") {
+                            ScrollView {
+                                Text(notes)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(maxHeight: 120)
+                        }
+                    }
 
-                    if let update = controller.availableUpdate {
-                        Button("Check Again") {
-                            Task { await controller.checkForUpdates(manual: true) }
-                        }
-                        .disabled(controller.state.isBusy)
+                    HStack {
+                        Spacer()
 
-                        Button(update.trayMenuTitle) {
-                            Task { await controller.installAvailableUpdateAndRestart() }
+                        if let update = controller.availableUpdate {
+                            Button("Check Again") {
+                                Task { await controller.checkForUpdates(manual: true) }
+                            }
+                            .disabled(controller.state.isBusy)
+
+                            Button(update.trayMenuTitle) {
+                                Task { await controller.installAvailableUpdateAndRestart() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(controller.state.isBusy)
+                        } else {
+                            Button("Check for Updates") {
+                                Task { await controller.checkForUpdates(manual: true) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(controller.state.isBusy)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(controller.state.isBusy)
-                    } else {
-                        Button("Check for Updates") {
-                            Task { await controller.checkForUpdates(manual: true) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(controller.state.isBusy)
                     }
                 }
             }

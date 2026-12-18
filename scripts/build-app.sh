@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 APP_STORE_MODE=0
+PROFILE="stable"
 INSTALL_DIR="${HOME}/Applications"
 CLI_INSTALL_DIR="${HOME}/.local/bin"
 INSTALL_CLI=1
@@ -20,6 +21,22 @@ while [[ $# -gt 0 ]]; do
             APP_STORE_MODE=1
             INSTALL_CLI=0
             shift
+            ;;
+        --dev)
+            PROFILE="dev"
+            shift
+            ;;
+        --profile)
+            if [[ $# -lt 2 ]]; then
+                echo "ERROR: --profile requires 'dev' or 'stable'." >&2
+                exit 1
+            fi
+            PROFILE="$2"
+            if [[ "${PROFILE}" != "dev" && "${PROFILE}" != "stable" ]]; then
+                echo "ERROR: Unknown --profile '${PROFILE}'. Expected 'dev' or 'stable'." >&2
+                exit 1
+            fi
+            shift 2
             ;;
         --no-cli)
             INSTALL_CLI=0
@@ -62,6 +79,8 @@ while [[ $# -gt 0 ]]; do
 Usage: scripts/build-app.sh [options] [install_dir]
 
 Options:
+  --profile <dev|stable>     Build profile (default: stable). 'dev' builds Faber Dev.app (-DFABER_DEV).
+  --dev                      Shorthand for --profile dev.
   --app-store                Build a sandbox-entitled Mac App Store Faber.app (-DFABER_APP_STORE).
   --no-cli                   Skip installing command-line helpers outside the app bundle.
   --cli-dir <dir>            Destination for faber and faberd (default: ~/.local/bin).
@@ -83,17 +102,41 @@ USAGE
     esac
 done
 
+if [[ "${APP_STORE_MODE}" -eq 1 && "${PROFILE}" == "dev" ]]; then
+    echo "ERROR: --app-store cannot be combined with --profile dev." >&2
+    exit 1
+fi
+
 cd "${REPO_ROOT}"
 
-APP_NAME="Faber.app"
+SWIFT_EXTRA_FLAGS=()
+if [[ "${PROFILE}" == "dev" ]]; then
+    SWIFT_EXTRA_FLAGS+=(-Xswiftc -DFABER_DEV)
+    APP_NAME="Faber Dev.app"
+    BUNDLE_ID="review.faber.app.dev"
+    BUNDLE_SHORT_NAME="Faber Dev"
+    SELF_ICON_PROJECT="${REPO_ROOT}/Assets/FaberSelfIcon/faber-dev.json"
+    SHARE_DIR_NAME="faber-dev"
+    HELPER_SUFFIX="-dev"
+else
+    APP_NAME="Faber.app"
+    BUNDLE_ID="review.faber.app"
+    BUNDLE_SHORT_NAME="Faber"
+    SELF_ICON_PROJECT="${REPO_ROOT}/Assets/FaberSelfIcon/faber.json"
+    SHARE_DIR_NAME="faber"
+    HELPER_SUFFIX=""
+fi
+
 APP_BUNDLE="${INSTALL_DIR}/${APP_NAME}"
-SELF_ICON_PROJECT="${REPO_ROOT}/Assets/FaberSelfIcon/faber.json"
 HELPERS=(faber)
 ASSET_DIRS=(conformance stacks guidelines schemas)
 
 if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
     ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberAppStore.entitlements"
     DISPLAY_NAME="Faber Review"
+elif [[ "${PROFILE}" == "dev" ]]; then
+    ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberDirect.entitlements"
+    DISPLAY_NAME="Faber Dev"
 else
     ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberDirect.entitlements"
     DISPLAY_NAME="Faber"
@@ -113,9 +156,9 @@ build_faber_release() {
     swift build -c release --manifest-cache none --disable-build-manifest-caching "$@"
 }
 
-echo "==> Building faber CLI (release, used for self-icon dogfooding)..."
-build_faber_release --product faber
-CLI_BIN_DIR="$(build_faber_release --show-bin-path)"
+echo "==> Building faber CLI (release, profile: ${PROFILE}, used for self-icon dogfooding)..."
+build_faber_release "${SWIFT_EXTRA_FLAGS[@]}" --product faber
+CLI_BIN_DIR="$(build_faber_release "${SWIFT_EXTRA_FLAGS[@]}" --show-bin-path)"
 FABER_CLI="${CLI_BIN_DIR}/faber"
 if [[ ! -x "${FABER_CLI}" ]]; then
     echo "ERROR: Release CLI binary not found at ${FABER_CLI}" >&2
@@ -130,8 +173,8 @@ else
     # Track 1B supplies both source directories. Never package a stale binary
     # from a different checkout when building the protocol track by itself.
     if [[ -d Sources/FaberDaemonCore && -d Sources/FaberDaemon ]]; then
-        echo "==> Building faberd (release)..."
-        build_faber_release --product faberd
+        echo "==> Building faberd (release, profile: ${PROFILE})..."
+        build_faber_release "${SWIFT_EXTRA_FLAGS[@]}" --product faberd
         HELPERS+=(faberd)
     elif [[ -d Sources/FaberDaemonCore || -d Sources/FaberDaemon ]]; then
         echo "ERROR: faberd requires both Sources/FaberDaemonCore and Sources/FaberDaemon." >&2
@@ -152,8 +195,8 @@ else
             exit 1
         fi
     done
-    echo "==> Building FaberApp (release, Direct Studio)..."
-    build_faber_release --product FaberApp
+    echo "==> Building FaberApp (release, Direct Studio, profile: ${PROFILE})..."
+    build_faber_release "${SWIFT_EXTRA_FLAGS[@]}" --product FaberApp
     APP_BIN_DIR="${CLI_BIN_DIR}"
 fi
 
@@ -208,7 +251,7 @@ fi
 if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
     mkdir -p "${STAGED_BUNDLE}/Contents/Helpers"
     for helper in "${HELPERS[@]}"; do
-        install -m 755 "${CLI_BIN_DIR}/${helper}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}"
+        install -m 755 "${CLI_BIN_DIR}/${helper}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
     done
     for asset_dir in "${ASSET_DIRS[@]}"; do
         if [[ -d "${REPO_ROOT}/${asset_dir}" ]]; then
@@ -234,11 +277,11 @@ cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<PLIST
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>review.faber.app</string>
+    <string>${BUNDLE_ID}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Faber</string>
+    <string>${BUNDLE_SHORT_NAME}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -289,7 +332,7 @@ if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
         HELPER_SIGN_ARGS+=(--options runtime --timestamp)
     fi
     for helper in "${HELPERS[@]}"; do
-        codesign "${HELPER_SIGN_ARGS[@]}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}"
+        codesign "${HELPER_SIGN_ARGS[@]}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
     done
 fi
 codesign "${CODESIGN_ARGS[@]}" "${STAGED_BUNDLE}"
@@ -365,9 +408,13 @@ if [[ -n "${DMG_OUTPUT}" ]]; then
 fi
 
 if [[ "${INSTALL_CLI}" -eq 1 ]]; then
-    echo "==> Installing ${HELPERS[*]} to ${CLI_INSTALL_DIR}..."
+    INSTALLED_HELPERS=()
+    for helper in "${HELPERS[@]}"; do
+        INSTALLED_HELPERS+=("${helper}${HELPER_SUFFIX}")
+    done
+    echo "==> Installing ${INSTALLED_HELPERS[*]} to ${CLI_INSTALL_DIR}..."
     mkdir -p "${CLI_INSTALL_DIR}"
-    CLI_SHARE_DIR="$(cd "${CLI_INSTALL_DIR}/.." && pwd)/share/faber"
+    CLI_SHARE_DIR="$(cd "${CLI_INSTALL_DIR}/.." && pwd)/share/${SHARE_DIR_NAME}"
     mkdir -p "${CLI_SHARE_DIR}"
     for asset_dir in "${ASSET_DIRS[@]}"; do
         if [[ -d "${APP_BUNDLE}/Contents/Resources/${asset_dir}" ]]; then
@@ -376,17 +423,20 @@ if [[ "${INSTALL_CLI}" -eq 1 ]]; then
         fi
     done
     for helper in "${HELPERS[@]}"; do
-        CLI_STAGED="$(mktemp "${CLI_INSTALL_DIR}/.${helper}.stage.XXXXXX")"
-        install -m 755 "${APP_BUNDLE}/Contents/Helpers/${helper}" "${CLI_STAGED}"
-        mv -f "${CLI_STAGED}" "${CLI_INSTALL_DIR}/${helper}"
+        helper_name="${helper}${HELPER_SUFFIX}"
+        CLI_STAGED="$(mktemp "${CLI_INSTALL_DIR}/.${helper_name}.stage.XXXXXX")"
+        install -m 755 "${APP_BUNDLE}/Contents/Helpers/${helper_name}" "${CLI_STAGED}"
+        mv -f "${CLI_STAGED}" "${CLI_INSTALL_DIR}/${helper_name}"
     done
-    # One-time cleanup of legacy LaunchAgents so existing machines never run duplicate daemons/radar jobs.
-    UID_NUM="$(id -u)"
-    for legacy_label in com.lixiaolai.faber.daemon com.lixiaolai.faber.radar; do
-        /bin/launchctl bootout "gui/${UID_NUM}/${legacy_label}" 2>/dev/null || true
-        rm -f "${HOME}/.faber/daemon/${legacy_label}.plist" "${HOME}/Library/LaunchAgents/${legacy_label}.plist" 2>/dev/null || true
-    done
-    echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}) and installed ${HELPERS[*]}"
+    if [[ "${PROFILE}" == "stable" ]]; then
+        # One-time cleanup of legacy LaunchAgents so existing machines never run duplicate daemons/radar jobs.
+        UID_NUM="$(id -u)"
+        for legacy_label in com.lixiaolai.faber.daemon com.lixiaolai.faber.radar; do
+            /bin/launchctl bootout "gui/${UID_NUM}/${legacy_label}" 2>/dev/null || true
+            rm -f "${HOME}/.faber/daemon/${legacy_label}.plist" "${HOME}/Library/LaunchAgents/${legacy_label}.plist" 2>/dev/null || true
+        done
+    fi
+    echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}) and installed ${INSTALLED_HELPERS[*]}"
 else
     echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}, entitlements: $(basename "${ENTITLEMENTS_FILE}"))"
     ls -lh "${APP_BUNDLE}/Contents/Resources/Assets.car" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"

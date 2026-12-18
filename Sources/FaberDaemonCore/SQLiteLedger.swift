@@ -77,9 +77,10 @@ public final class SQLiteLedger: @unchecked Sendable {
             } else {
                 guard let row = try query("SELECT COALESCE(MAX(rowid),0) FROM sessions").first,
                       let raw = row[0], var sequence = UInt64(raw) else { throw Failure.corruptRecord }
+                let sessionPrefix = FaberRuntimeProfile.current.sessionPrefix
                 repeat { sequence += 1 }
-                while try !query("SELECT 1 FROM sessions WHERE session_id=?", ["s\(sequence)"]).isEmpty
-                id = "s\(sequence)"
+                while try !query("SELECT 1 FROM sessions WHERE session_id=?", ["\(sessionPrefix)s\(sequence)"]).isEmpty
+                id = "\(sessionPrefix)s\(sequence)"
             }
             let now = String(nowMs())
             let status = unverified ? "unverified" : "running"

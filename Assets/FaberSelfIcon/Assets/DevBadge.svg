@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="devBadgeBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFB300"/>
+      <stop offset="100%" stop-color="#E67E00"/>
+    </linearGradient>
+  </defs>
+  <!-- High-contrast amber-gold DEV capsule positioned inside the macOS HIG optical safe zone -->
+  <rect x="488" y="684" width="408" height="196" rx="98" ry="98" fill="url(#devBadgeBg)" stroke="#1C1917" stroke-width="16"/>
+  <!-- Crisp vector letterforms for "DEV" (no system font dependency) -->
+  <!-- D -->
+  <path d="M558 730 H604 C638 730 660 752 660 782 C660 812 638 834 604 834 H558 Z M584 754 V810 H602 C621 810 634 799 634 782 C634 765 621 754 602 754 Z" fill="#1C1917" fill-rule="evenodd"/>
+  <!-- E -->
+  <path d="M682 730 H756 V754 H708 V770 H750 V793 H708 V810 H758 V834 H682 Z" fill="#1C1917"/>
+  <!-- V -->
+  <path d="M770 730 H798 L818 801 L838 730 H866 L832 834 H804 Z" fill="#1C1917"/>
+</svg>

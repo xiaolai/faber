@@ -3,8 +3,9 @@ import Foundation
 import FaberProtocol
 
 public struct DaemonPaths: Sendable, Equatable {
-    public static let standard = DaemonPaths(rootURL: FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".faber", isDirectory: true))
+    public static var standard: DaemonPaths {
+        DaemonPaths(rootURL: FaberRuntimeProfile.current.dataDir)
+    }
     public let rootURL: URL
     private let customControlURL: URL?
     private let customMediaURL: URL?

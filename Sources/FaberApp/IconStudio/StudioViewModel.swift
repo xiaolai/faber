@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import FaberCore
+import FaberProtocol
 import Observation
 import SwiftUI
 
@@ -924,8 +925,8 @@ final class StudioViewModel {
     }
 
     static var pendingUpdateRecoveryDirectoryURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".faber/pending-update-studio-session", isDirectory: true)
+        FaberRuntimeProfile.current.dataDir
+            .appendingPathComponent("pending-update-studio-session", isDirectory: true)
     }
 
     static func clearPendingUpdateRecoverySnapshot(

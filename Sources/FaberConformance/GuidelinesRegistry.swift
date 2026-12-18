@@ -1,4 +1,5 @@
 @_exported import FaberPortableCore
+import FaberProtocol
 import FaberSpecRegistry
 import Foundation
 
@@ -179,7 +180,11 @@ public struct GuidelinesRegistry: Sendable {
             let parentDir = binDir.deletingLastPathComponent()
             candidates.append(binDir.appendingPathComponent("guidelines", isDirectory: true))
             candidates.append(parentDir.appendingPathComponent("Resources").appendingPathComponent("guidelines", isDirectory: true))
-            candidates.append(parentDir.appendingPathComponent("share/faber/guidelines", isDirectory: true))
+            let shareDirName = FaberRuntimeProfile.current.shareDirName
+            candidates.append(parentDir.appendingPathComponent("share/\(shareDirName)/guidelines", isDirectory: true))
+            if shareDirName != "faber" {
+                candidates.append(parentDir.appendingPathComponent("share/faber/guidelines", isDirectory: true))
+            }
         }
 
         var cwd = URL(fileURLWithPath: fm.currentDirectoryPath).standardizedFileURL
@@ -190,10 +195,18 @@ public struct GuidelinesRegistry: Sendable {
             cwd = parent
         }
 
+        let profile = FaberRuntimeProfile.current
         let home = fm.homeDirectoryForCurrentUser
-        candidates.append(home.appendingPathComponent(".local/share/faber/guidelines", isDirectory: true))
-        candidates.append(URL(fileURLWithPath: "/Applications/Faber.app/Contents/Resources/guidelines", isDirectory: true))
-        candidates.append(home.appendingPathComponent("Applications/Faber.app/Contents/Resources/guidelines", isDirectory: true))
+        candidates.append(home.appendingPathComponent(".local/share/\(profile.shareDirName)/guidelines", isDirectory: true))
+        if profile.shareDirName != "faber" {
+            candidates.append(home.appendingPathComponent(".local/share/faber/guidelines", isDirectory: true))
+        }
+        candidates.append(URL(fileURLWithPath: "/Applications/\(profile.appBundleName)/Contents/Resources/guidelines", isDirectory: true))
+        candidates.append(home.appendingPathComponent("Applications/\(profile.appBundleName)/Contents/Resources/guidelines", isDirectory: true))
+        if profile.appBundleName != "Faber.app" {
+            candidates.append(URL(fileURLWithPath: "/Applications/Faber.app/Contents/Resources/guidelines", isDirectory: true))
+            candidates.append(home.appendingPathComponent("Applications/Faber.app/Contents/Resources/guidelines", isDirectory: true))
+        }
 
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

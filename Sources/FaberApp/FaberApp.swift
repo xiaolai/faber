@@ -1,5 +1,6 @@
 import AppKit
 import FaberCore
+import FaberProtocol
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -200,12 +201,18 @@ struct FaberApp: App {
             Foundation.exit(2)
         }
         self.fixtureLaunchConfig = config
-        let defaults: UserDefaults = config.isExportSheetFixture
-            ? FaberDesignFixtureLaunchConfig.makeIsolatedDefaults().defaults
-            : .standard
+        let defaults: UserDefaults
+        if config.isExportSheetFixture {
+            defaults = FaberDesignFixtureLaunchConfig.makeIsolatedDefaults().defaults
+        } else if let suite = FaberRuntimeProfile.current.userDefaultsSuiteName,
+                  let scoped = UserDefaults(suiteName: suite) {
+            defaults = scoped
+        } else {
+            defaults = .standard
+        }
         self.appStorageDefaults = defaults
         #if DirectStudio && !FABER_APP_STORE
-        let initialWorkbench = WorkbenchViewModel()
+        let initialWorkbench = WorkbenchViewModel(userDefaults: defaults)
         if config.isExportSheetFixture {
             defaults.set(WorkbenchMode.workbench.rawValue, forKey: "faber.ui.activeWorkspace")
             initialWorkbench.selectLens(.icon)
@@ -455,7 +462,7 @@ struct FaberApp: App {
         )
         .commands {
             CommandGroup(after: .appInfo) {
-                if !fixtureLaunchConfig.isExportSheetFixture {
+                if !fixtureLaunchConfig.isExportSheetFixture, updateController.selfUpdateEnabled {
                     if let update = updateController.availableUpdate {
                         Button(update.trayMenuTitle) {
                             Task {
@@ -587,6 +594,7 @@ struct FaberApp: App {
 
         MenuBarExtra {
             if !fixtureLaunchConfig.isExportSheetFixture,
+               updateController.selfUpdateEnabled,
                let update = updateController.availableUpdate {
                 Button(update.trayMenuTitle) {
                     Task {
@@ -602,12 +610,12 @@ struct FaberApp: App {
                 Divider()
             }
 
-            Button("Open Faber") {
+            Button("Open \(FaberRuntimeProfile.current.appName)") {
                 NSApp?.activate(ignoringOtherApps: true)
                 openWindow(id: "workbench")
             }
 
-            if !fixtureLaunchConfig.isExportSheetFixture {
+            if !fixtureLaunchConfig.isExportSheetFixture, updateController.selfUpdateEnabled {
                 Button("Check for Updates…") {
                     NSApp?.activate(ignoringOtherApps: true)
                     openSettings()
@@ -622,12 +630,12 @@ struct FaberApp: App {
                 Text("Settings…")
             }
 
-            Button("Quit Faber") {
+            Button("Quit \(FaberRuntimeProfile.current.appName)") {
                 NSApp?.terminate(nil)
             }
         } label: {
             Image(nsImage: updateController.menuBarIcon)
-                .renderingMode(updateController.badgeState.showsBadge ? .original : .template)
+                .renderingMode((updateController.badgeState.showsBadge || updateController.isDevProfile) ? .original : .template)
                 .accessibilityLabel(updateController.menuBarAccessibilityLabel)
         }
 
@@ -1090,6 +1098,27 @@ struct FaberMainWindowView: View {
                     .help(mode.toolbarTooltip)
                     .accessibilityLabel(mode.displayName)
                 }
+            }
+
+            if FaberRuntimeProfile.current.isDev {
+                ToolbarItem(placement: .navigation) {
+                    Text("DEV")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Color.orange)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.orange.opacity(0.16))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.75)
+                        )
+                        .help("Faber Dev (isolated profile: ~/.faber-dev)")
+                        .accessibilityLabel("Faber Dev Profile")
+                }
+                .sharedBackgroundVisibility(.hidden)
             }
 
             // Native Apple HIG 4-lens Workbench switcher (Focus | Compare | Review | App Icon).

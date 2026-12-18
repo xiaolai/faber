@@ -67,7 +67,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
         #if !DirectStudio || FABER_APP_STORE
         "Faber Review"
         #else
-        "Faber"
+        FaberRuntimeProfile.current.appName
         #endif
     }
 

@@ -60,6 +60,7 @@ let package = Package(
         ),
         .target(
             name: "FaberCore",
+            dependencies: ["FaberProtocol"],
             path: "Sources/FaberCore"
         ),
         .target(
@@ -69,7 +70,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "FaberDaemon",
-            dependencies: ["FaberDaemonCore"],
+            dependencies: ["FaberDaemonCore", "FaberProtocol"],
             path: "Sources/FaberDaemon"
         ),
         .executableTarget(
@@ -128,7 +129,7 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberCoreTests",
-            dependencies: ["FaberCore"],
+            dependencies: ["FaberCore", "FaberProtocol"],
             path: "Tests/FaberCoreTests"
         ),
         .testTarget(
@@ -140,6 +141,7 @@ let package = Package(
             name: "FaberAppTests",
             dependencies: [
                 "FaberApp",
+                "FaberProtocol",
                 "FaberCore",
                 .target(name: "FaberRuntime", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),

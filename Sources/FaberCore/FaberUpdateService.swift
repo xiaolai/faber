@@ -1,4 +1,5 @@
 #if !FABER_APP_STORE
+import FaberProtocol
 import Foundation
 #if canImport(CryptoKit)
 import CryptoKit
@@ -547,8 +548,8 @@ public final class FaberUpdateChecker {
 
 /// Cryptographic, publisher-identity, LaunchAgent plist, and atomic swap helpers for Direct Faber.app updates (Decision #272).
 public enum FaberUpdateVerifier {
-    public static let expectedBundleIdentifier = "review.faber.app"
-    public static let daemonLaunchAgentLabel = "review.faber.daemon"
+    public static var expectedBundleIdentifier: String { FaberRuntimeProfile.current.bundleIdentifier }
+    public static var daemonLaunchAgentLabel: String { FaberRuntimeProfile.current.daemonLabel }
     public static let legacyDaemonLaunchAgentLabel = "com.lixiaolai.faber.daemon"
     public static let legacyRadarLaunchAgentLabel = "com.lixiaolai.faber.radar"
     public static let lastUpdateErrorFilename = "last-update-error.txt"
@@ -1338,8 +1339,8 @@ public final class FaberMacUpdateInstaller {
         try FaberUpdateVerifier.validateTargetBundleWritable(targetAppURL)
 
         let resolvedDaemonPlist = daemonPlistURL
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".faber/daemon/\(FaberUpdateVerifier.daemonLaunchAgentLabel).plist")
+            ?? FaberRuntimeProfile.current.dataDir
+                .appendingPathComponent("daemon/\(FaberUpdateVerifier.daemonLaunchAgentLabel).plist")
         let cliInstallDir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".local/bin").path
 
