@@ -12,6 +12,8 @@ public struct DesktopObservationDriver: NativeObservationDriver {
     }
 
     public func frame(_ session: LiveSession) throws -> NativeFrame {
+        let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
+        guard meta.observationDriver == .desktop else { throw unsupported(session) }
         let command: RuntimeCommandSpec
         let scale: Double
         switch session.platform {
@@ -55,7 +57,8 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             scale = 1
             // The guest synthesizes a desktop container in multi-app mode.
             // Its bounds are not measured and must never acquire an @e ref.
-            if root.automationId == "linux-desktop", root.controlType == "desktop" {
+            let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
+            if root.automationId == meta.syntheticRootAutomationId, root.controlType == "desktop" {
                 return root.children.map { node($0, scale: scale, fontCJKVerified: root.fontCJKVerified) }
             }
         case .windows:
@@ -95,25 +98,26 @@ public struct DesktopObservationDriver: NativeObservationDriver {
     }
 
     public func send(_ action: LiveInputAction, session: LiveSession) throws {
+        let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
+        guard meta.observationDriver == .desktop else { throw unsupported(session) }
+        let mappedAction = meta.resolvedBackKey(for: action)
         let command: RuntimeCommandSpec
         switch session.platform {
         case .macos:
             let payload = try macInput(action)
             command = try mac(session, ["input", payload] + bundleArguments(session))
         case .linux:
-            let input = action == .key(name: "back") ? LiveInputAction.key(name: "XF86Back") : action
             command = try LinuxLiveAdapter().buildInputCommand(
-                instance: lima(session), action: scaled(input, by: 1), host: remoteHost(session))
+                instance: lima(session), action: scaled(mappedAction, by: 1), host: remoteHost(session))
         case .windows:
             let target = try windows(session)
-            let input = action == .key(name: "back") ? LiveInputAction.key(name: "BrowserBack") : action
             let scale: Double
-            switch input {
+            switch mappedAction {
             case .tap, .swipe: scale = try dpi(target)
             default: scale = 1
             }
             command = try WindowsLiveAdapter().buildInputCommand(
-                action: scaled(input, by: scale), process: session.metadata["process"] ?? session.metadata["bundleId"],
+                action: scaled(mappedAction, by: scale), process: session.metadata["process"] ?? session.metadata["bundleId"],
                 host: target.host, port: target.port, proxyJump: target.proxyJump)
         default: throw unsupported(session)
         }

@@ -1,0 +1,363 @@
+import Darwin
+import Foundation
+import Synchronization
+
+/// Multi-process-safe persistence and lookup store for active `LiveSession` records (`~/.faber/live-sessions.json`).
+public final class LiveSessionStore: Sendable {
+    public let sessionsFileURL: URL
+    public let runnerRegistry: RunnerProfileRegistry
+    private let sessionsLock = Mutex<Void>(())
+
+    public init(sessionsFileURL: URL, runnerRegistry: RunnerProfileRegistry) {
+        self.sessionsFileURL = sessionsFileURL.standardizedFileURL
+        self.runnerRegistry = runnerRegistry
+    }
+
+    public func loadActiveSessions() -> [LiveSession] {
+        (try? loadSessions()) ?? []
+    }
+
+    public func sessionsModificationToken() -> String? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: sessionsFileURL.path) else {
+            return nil
+        }
+        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        return "\(mtime):\(size)"
+    }
+
+    package func loadSessions() throws -> [LiveSession] {
+        try sessionsLock.withLock { _ in
+            try withFileLock(exclusive: false) { try loadSessionsUnlocked() }
+        }
+    }
+
+    package func mutateSessions(_ transform: ([LiveSession]) throws -> [LiveSession]) throws {
+        try sessionsLock.withLock { _ in
+            try withFileLock(exclusive: true) {
+                let updated = try transform(loadSessionsUnlocked())
+                try saveSessionsUnlocked(updated)
+            }
+        }
+    }
+
+    /// Merges field-level updates into a persisted session strictly by `sessionId` so concurrent
+    /// `start()` calls, `posture` / `navigate` updates, and `stop()` calls never clobber
+    /// or resurrect each other. Insertion is permitted only for newly synthesized sessions.
+    package func updateExistingSession(
+        sessionId: String,
+        platform: LivePlatform,
+        synthesizedFallback: LiveSession,
+        allowInsert: Bool = false,
+        merge: (LiveSession) -> LiveSession
+    ) throws {
+        try mutateSessions { current in
+            if let idx = current.firstIndex(where: { $0.sessionId == sessionId && $0.platform == platform }) {
+                var next = current
+                next[idx] = merge(current[idx])
+                return next
+            }
+            if allowInsert, !current.contains(where: { $0.sessionId == sessionId }) {
+                return current + [merge(synthesizedFallback)]
+            }
+            return current
+        }
+    }
+
+    /// Replace the exact driver registration we verified before checkpointing.
+    /// Never revive a session removed or rebound while the hypervisor was busy.
+    package func recordCheckpoint(_ live: LiveSession, suspended: Bool, pid: pid_t? = nil) throws {
+        try mutateSessions { current in
+            guard let index = current.firstIndex(of: live) else {
+                throw LiveRuntimeError.sessionNotFound(platform: live.platform)
+            }
+            var metadata = live.metadata
+            if let pid { metadata["vmPID"] = String(pid) }
+            var next = current
+            next[index] = LiveSession(
+                sessionId: live.sessionId, platform: live.platform, device: live.device,
+                posture: live.posture, host: live.host, status: suspended ? "suspended" : "running",
+                startedAt: live.startedAt, metadata: metadata
+            )
+            return next
+        }
+    }
+
+    /// The daemon also calls this after the VM owner has verified shutdown.
+    /// At that point the in-guest adapter is no longer reachable.
+    package func forgetStoppedSession(platform: LivePlatform, sessionId: String) throws {
+        try mutateSessions { current in
+            current.filter { $0.platform != platform || $0.sessionId != sessionId }
+        }
+    }
+
+    /// Older adapters can omit the id. Always pin subsequent flow actions to the
+    /// selected session and reject a receipt that explicitly identifies a peer.
+    package func checkedReceipt(
+        _ receipt: LiveActionReceipt,
+        for session: LiveSession,
+        prefixCommands: [String] = []
+    ) throws -> LiveActionReceipt {
+        guard receipt.platform == session.platform, receipt.sessionId == nil || receipt.sessionId == session.sessionId else {
+            throw LiveRuntimeError.invalidInput("Adapter acknowledged a different session.")
+        }
+        return LiveActionReceipt(
+            ok: receipt.ok, platform: receipt.platform, sessionId: session.sessionId,
+            action: receipt.action, detail: receipt.detail,
+            commands: prefixCommands + receipt.commands, artifactPath: receipt.artifactPath
+        )
+    }
+
+    /// An explicit id is never a hint. In particular, a stale id must never target a peer.
+    package func selectedSession(
+        in sessions: [LiveSession],
+        platform: LivePlatform,
+        sessionId: String?,
+        host: String?,
+        device: String? = nil
+    ) throws -> LiveSession? {
+        let requestedHost = try Self.normalizedExplicitHost(host)
+        let requestedDevice = try Self.normalizedOptional(device).map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let matches = sessions.filter { session in
+            session.platform == platform && (sessionId == nil || session.sessionId == sessionId)
+                && (requestedHost == nil || session.host == requestedHost)
+                && (requestedDevice == nil || session.device == requestedDevice)
+        }
+        guard matches.count <= 1 else {
+            throw LiveRuntimeError.invalidInput("Multiple active \(platform.rawValue) sessions. Specify a session id.")
+        }
+        if matches.isEmpty, sessionId != nil || sessions.contains(where: { $0.platform == platform }) {
+            throw LiveRuntimeError.sessionNotFound(platform: platform)
+        }
+        return matches.first
+    }
+
+    package func effectiveSession(
+        for platform: LivePlatform,
+        sessionId: String? = nil,
+        host: String?,
+        device: String?,
+        port: Int? = nil,
+        proxyJump: String? = nil,
+        allowHostWindow: Bool = false
+    ) throws -> (session: LiveSession, isNewlySynthesized: Bool) {
+        let existing = try selectedSession(
+            in: loadSessions(), platform: platform, sessionId: sessionId, host: host, device: device
+        )
+        let resolvedHost: String = try {
+            if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return try runnerRegistry.resolvedHost(for: platform, explicitHost: host) ?? "local"
+            }
+            if let existingHost = existing?.host, !existingHost.isEmpty {
+                return existingHost
+            }
+            return try runnerRegistry.resolvedHost(for: platform, explicitHost: nil) ?? "local"
+        }()
+        let resolvedDevice: String? = try {
+            if let device, !device.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return try RuntimeInputSanitizer.validateDeviceIdentifier(device)
+            }
+            if let existingDevice = existing?.device, !existingDevice.isEmpty {
+                return existingDevice
+            }
+            return try runnerRegistry.resolvedDevice(for: platform, explicitDevice: nil)
+        }()
+
+        var meta = existing?.metadata ?? [:]
+        if allowHostWindow {
+            meta["allowHostWindow"] = "1"
+        }
+        if let port {
+            guard (1...65535).contains(port) else {
+                throw LiveRuntimeError.invalidInput("Invalid SSH port '\(port)': expected 1...65535.")
+            }
+            meta["port"] = "\(port)"
+        }
+        if let proxyJump, !proxyJump.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            meta["proxyJump"] = try RuntimeInputSanitizer.validateRemoteHost(proxyJump)
+        }
+
+        let session = LiveSession(
+            sessionId: existing?.sessionId ?? "\(platform.rawValue)-ephemeral-\(UUID().uuidString.prefix(8).lowercased())",
+            platform: platform,
+            device: resolvedDevice,
+            posture: existing?.posture,
+            host: resolvedHost,
+            status: existing?.status ?? "ephemeral",
+            startedAt: existing?.startedAt ?? ISO8601DateFormatter().string(from: Date()),
+            metadata: meta
+        )
+        return (session, existing == nil)
+    }
+
+    // MARK: - Workspace Sync
+
+    package func openWorkspace(
+        repoURL: URL,
+        webBaseURL: String? = nil,
+        bundleId: String? = nil,
+        routeId: String? = nil,
+        theme: LiveTheme? = nil,
+        fixture: String? = nil,
+        posture: DevicePosture? = nil,
+        host: String? = nil,
+        platforms: [LivePlatform]? = nil,
+        allowHostWindow: Bool = false,
+        source: String = "cli",
+        liveWallStateStore: LiveWallStateStore
+    ) throws -> LiveOpenWorkspaceReceipt {
+        let manifestURL: URL
+        let resolvedRepoURL: URL
+        if repoURL.pathExtension.lowercased() == "json" {
+            manifestURL = repoURL.standardizedFileURL
+            resolvedRepoURL = manifestURL.deletingLastPathComponent().deletingLastPathComponent()
+        } else {
+            resolvedRepoURL = repoURL.standardizedFileURL
+            manifestURL = RouteManifest.manifestURL(inRepo: resolvedRepoURL)
+        }
+
+        do {
+            let manifest = try RouteManifest.load(from: manifestURL)
+            let resolvedRoute: RouteDefinition? = try {
+                if let routeId = Self.normalizedOptional(routeId) {
+                    guard let match = manifest.route(id: routeId) else { throw LiveRuntimeError.routeNotFound(routeId) }
+                    return match
+                }
+                return manifest.routes.first
+            }()
+            let resolvedBaseURL = RouteManifest.normalizedWebBaseURL(webBaseURL) ?? manifest.effectiveDefaultWebBaseURL
+            let resolvedBundleId = try Self.normalizedBundleId(bundleId) ?? manifest.effectiveDefaultMacOSBundleID
+            let resolvedHostValue = try Self.normalizedExplicitHost(host)
+
+            let existing = liveWallStateStore.loadIfExists()
+            let isSameRepo = existing?.repoPath == resolvedRepoURL.path
+            let finalBaseURL = resolvedBaseURL ?? (isSameRepo ? existing?.webBaseURL : nil)
+            let finalBundleId = resolvedBundleId ?? (isSameRepo ? existing?.targetBundleId : nil)
+            let finalPlatforms: [LivePlatform] = {
+                if let platforms, !platforms.isEmpty { return platforms }
+                let routePlatforms = resolvedRoute?.platforms ?? manifest.routes.flatMap(\.platforms)
+                var deduped: [LivePlatform] = []
+                for p in routePlatforms where !deduped.contains(p) { deduped.append(p) }
+                return deduped.isEmpty ? LivePlatform.allCases : deduped
+            }()
+
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.repoPath = resolvedRepoURL.path
+                    state.selectedRouteId = resolvedRoute?.id
+                    state.selectedFlowId = manifest.flows.first?.id
+                    if let theme { state.appearance = theme }
+                    if let fixture = Self.normalizedOptional(fixture) { state.fixture = fixture }
+                    if let posture { state.posture = posture }
+                    if let finalBaseURL { state.webBaseURL = finalBaseURL }
+                    if let finalBundleId { state.targetBundleId = finalBundleId }
+                    state.allowHostWindow = allowHostWindow
+                    if let resolvedHostValue { state.remoteHost = resolvedHostValue == "local" ? "" : resolvedHostValue }
+                    state.activePlatforms = finalPlatforms
+                    state.clearBannerErrorIfMatching(platform: nil)
+                    state.lastActionMessage = "Opened workspace '\(manifest.app)' (\(manifest.routes.count) routes)"
+                }
+            }
+
+            return LiveOpenWorkspaceReceipt(
+                ok: true, repoPath: resolvedRepoURL.path, manifestPath: manifestURL.path, app: manifest.app,
+                stateFilePath: liveWallStateStore.fileURL.path, selectedRouteId: resolvedRoute?.id,
+                webBaseURL: finalBaseURL, targetBundleId: finalBundleId, platforms: finalPlatforms
+            )
+        } catch {
+            if source != "studio" {
+                _ = try? liveWallStateStore.update { state in
+                    state.recordError(
+                        platform: nil, source: source, action: "open",
+                        message: error.localizedDescription, updateFrameError: false
+                    )
+                }
+            }
+            throw error
+        }
+    }
+
+    // MARK: - Shared Normalization Helpers
+
+    package static func normalizedOptional(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    package static func normalizedExplicitHost(_ raw: String?) throws -> String? {
+        guard let trimmed = normalizedOptional(raw) else { return nil }
+        if trimmed == "local" { return "local" }
+        return try SSHConnectionSpec.parse(trimmed).canonicalHostString
+    }
+
+    package static func normalizedBundleId(_ raw: String?) throws -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return try RuntimeInputSanitizer.validateBundleIdentifier(trimmed)
+    }
+
+    package static func validatedSettleMs(_ raw: Int?) throws -> Int {
+        guard let raw else { return 0 }
+        guard raw >= 0, raw <= 30_000 else {
+            throw LiveRuntimeError.invalidInput("Invalid --settle-ms '\(raw)': expected an integer in 0...30000.")
+        }
+        return raw
+    }
+
+    package static func sessionWithBundleId(_ session: LiveSession, bundleId: String?) -> LiveSession {
+        guard let bundleId else { return session }
+        var meta = session.metadata
+        meta["bundleId"] = bundleId
+        return LiveSession(
+            sessionId: session.sessionId,
+            platform: session.platform,
+            device: session.device,
+            posture: session.posture,
+            host: session.host,
+            status: session.status,
+            startedAt: session.startedAt,
+            metadata: meta
+        )
+    }
+
+    // MARK: - File Locking & IO
+
+    private func loadSessionsUnlocked() throws -> [LiveSession] {
+        do {
+            return try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: sessionsFileURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        } catch {
+            throw LiveRuntimeError.ioFailed("Could not read the live session registry. Existing sessions were left intact.")
+        }
+    }
+
+    private func saveSessionsUnlocked(_ sessions: [LiveSession]) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: sessionsFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(sessions)
+        try data.write(to: sessionsFileURL, options: .atomic)
+    }
+
+    private func withFileLock<T>(exclusive: Bool, _ body: () throws -> T) throws -> T {
+        let fm = FileManager.default
+        let dir = sessionsFileURL.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let lockPath = sessionsFileURL.path + ".lock"
+        let fd = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
+        guard fd >= 0 else {
+            throw LiveRuntimeError.ioFailed("Could not open the live session registry lock.")
+        }
+        defer { _ = close(fd) }
+        let lockOp = exclusive ? LOCK_EX : LOCK_SH
+        while flock(fd, lockOp) != 0 {
+            if errno != EINTR { throw LiveRuntimeError.ioFailed("Could not lock the live session registry.") }
+        }
+        defer { _ = flock(fd, LOCK_UN) }
+        return try body()
+    }
+}

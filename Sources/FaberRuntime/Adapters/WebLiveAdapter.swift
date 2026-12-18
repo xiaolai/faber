@@ -12,14 +12,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
     public let usePersistentDaemon: Bool
 
     public static var defaultDaemonDirectory: URL {
-        if let env = ProcessInfo.processInfo.environment["FABER_WEB_DAEMON_DIR"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !env.isEmpty {
-            return URL(fileURLWithPath: env).standardizedFileURL
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".faber", isDirectory: true)
-            .appendingPathComponent("web-daemon", isDirectory: true)
+        FaberPaths.webDaemonDirectory
     }
 
     public init(
