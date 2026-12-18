@@ -1,0 +1,114 @@
+"""Perceptual dHash computation and Layer 3 same-OS baseline diff grading."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover - Pillow is optional fallback
+    Image = None  # type: ignore[assignment]
+
+if __package__ in (None, ""):
+    from geometry import GraderFinding, Verdict  # type: ignore[import-not-found]
+else:
+    from .geometry import GraderFinding, Verdict
+
+
+def compute_dhash(image_path: Path, hash_size: int = 8) -> int:
+    """Compute a 64-bit horizontal difference hash (dHash) for an image."""
+    if Image is None:
+        raise RuntimeError("Pillow (PIL) is required to compute perceptual dHash.")
+    with Image.open(image_path) as img:
+        resized = img.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
+        get_data = getattr(resized, "get_flattened_data", None) or resized.getdata
+        pixels = list(get_data())
+    bits = 0
+    stride = hash_size + 1
+    for row in range(hash_size):
+        row_start = row * stride
+        for col in range(hash_size):
+            bits <<= 1
+            if pixels[row_start + col] > pixels[row_start + col + 1]:
+                bits |= 1
+    return bits
+
+
+def hamming_distance(hash_a: int, hash_b: int) -> int:
+    return (hash_a ^ hash_b).bit_count()
+
+
+def grade_layer3_dhash(
+    candidate_image: Path,
+    baseline_image: Optional[Path],
+    *,
+    candidate_os: str,
+    baseline_os: Optional[str] = None,
+    cell_id: str = "",
+    max_pass_distance: int = 6,
+    max_review_distance: int = 12,
+) -> Tuple[Verdict, List[GraderFinding], Dict[str, Any]]:
+    """Compare candidate screenshot against a same-OS baseline using 64-bit dHash."""
+    if baseline_image is None or not baseline_image.is_file():
+        return Verdict.SKIPPED, [], {"reason": "NO_BASELINE", "candidate_os": candidate_os}
+
+    if baseline_os and baseline_os.lower() != candidate_os.lower():
+        finding = GraderFinding(
+            layer=3,
+            code="VIS-DHASH-OS-MISMATCH",
+            severity="REVIEW_REQUIRED",
+            cell_id=cell_id,
+            message=(
+                f"Cross-OS baseline diff refused: candidate_os={candidate_os!r} "
+                f"!= baseline_os={baseline_os!r}. Same-OS baseline required."
+            ),
+            metrics={"candidate_os": candidate_os, "baseline_os": baseline_os},
+            confidence="measured",
+        )
+        return Verdict.REVIEW_REQUIRED, [finding], {
+            "reason": "CROSS_OS_MISMATCH",
+            "candidate_os": candidate_os,
+            "baseline_os": baseline_os,
+        }
+
+    cand_hash = compute_dhash(candidate_image)
+    base_hash = compute_dhash(baseline_image)
+    dist = hamming_distance(cand_hash, base_hash)
+    meta = {
+        "candidate_dhash": f"{cand_hash:016x}",
+        "baseline_dhash": f"{base_hash:016x}",
+        "hamming_distance": dist,
+        "candidate_os": candidate_os,
+        "baseline_os": baseline_os or candidate_os,
+    }
+
+    if dist <= max_pass_distance:
+        return Verdict.PASS, [], meta
+    if dist <= max_review_distance:
+        finding = GraderFinding(
+            layer=3,
+            code="VIS-DHASH-DRIFT",
+            severity="REVIEW_REQUIRED",
+            cell_id=cell_id,
+            message=(
+                f"Perceptual dHash drift {dist}/64 exceeds pass threshold {max_pass_distance} "
+                f"(within review band <= {max_review_distance})."
+            ),
+            metrics=meta,
+            confidence="measured",
+        )
+        return Verdict.REVIEW_REQUIRED, [finding], meta
+
+    finding = GraderFinding(
+        layer=3,
+        code="VIS-DHASH-FAIL",
+        severity="FAIL",
+        cell_id=cell_id,
+        message=(
+            f"Perceptual dHash regression {dist}/64 exceeds maximum threshold {max_review_distance}."
+        ),
+        metrics=meta,
+        confidence="measured",
+    )
+    return Verdict.FAIL, [finding], meta
