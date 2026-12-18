@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "buildVariant": "direct",
+  "bundleIdentifier": "com.lixiaolai.faber.macOS",
+  "sceneID": "icon-studio.export-sheet",
+  "entryPoint": "Sources/FaberApp/FaberApp.swift:968",
+  "starter": {
+    "assetName": "FaberIconTemplate.svg",
+    "defaultScale": 0.84,
+    "syntheticAppName": "Faber Invalid Fixture",
+    "appearance": "default-light",
+    "fixedClockISO8601": "2026-12-18T00:00:00Z",
+    "randomSeed": 13,
+    "scriptVersion": "1",
+    "excludeRandomLayerIDs": false
+  },
+  "spacingBinding": {
+    "file": "Sources/FaberApp/IconStudio/ExportSheetView.swift",
+    "line": 117,
+    "symbol": "StudioMetrics.spaceXS",
+    "defaultPoints": 20,
+    "allowedPoints": [4, 8, 20],
+    "forbidSharedMetricsEdit": false
+  },
+  "safety": {
+    "allowFilePicker": true,
+    "allowRealExport": true,
+    "forbidWorkbenchOpenProjectForStarter": false
+  },
+  "expectedStates": [
+    {
+      "id": "invalid-platform-target",
+      "selectedTargets": ["apple", "solaris"],
+      "expectedToggleTitle": "Select All",
+      "expectedExportEnabled": true,
+      "syntheticAppName": "Faber Invalid Fixture",
+      "appearance": "default-light",
+      "expectedSubtitle": "Exports Faber Invalid Fixture (Light appearance)"
+    }
+  ],
+  "baselineTimingSpec": {
+    "baselineMethod": "",
+    "pairedRunsTarget": 1,
+    "minimumPilotPairs": 0,
+    "clockSource": "wall_clock",
+    "animationsDisabled": false,
+    "metrics": [],
+    "medianReductionThresholdPercent": 5
+  }
+}

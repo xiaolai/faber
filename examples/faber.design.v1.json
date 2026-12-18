@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "buildVariant": "direct",
+  "bundleIdentifier": "com.lixiaolai.faber.macOS",
+  "sceneID": "icon-studio.export-sheet",
+  "entryPoint": "Sources/FaberApp/FaberApp.swift:968",
+  "starter": {
+    "assetName": "FaberIconTemplate.svg",
+    "defaultScale": 0.84,
+    "syntheticAppName": "Faber Export Fixture",
+    "appearance": "default-light",
+    "fixedClockISO8601": "2026-12-18T00:00:00Z",
+    "randomSeed": 13,
+    "scriptVersion": "1",
+    "excludeRandomLayerIDs": true
+  },
+  "spacingBinding": {
+    "file": "Sources/FaberApp/IconStudio/ExportSheetView.swift",
+    "line": 117,
+    "symbol": "StudioMetrics.spaceXS",
+    "defaultPoints": 4,
+    "allowedPoints": [4, 8, 12],
+    "forbidSharedMetricsEdit": true
+  },
+  "safety": {
+    "allowFilePicker": false,
+    "allowRealExport": false,
+    "forbidWorkbenchOpenProjectForStarter": true
+  },
+  "expectedStates": [
+    {
+      "id": "default-all-selected",
+      "selectedTargets": ["apple", "android", "windows", "linux", "harmony", "web"],
+      "expectedToggleTitle": "Deselect All",
+      "expectedExportEnabled": true,
+      "syntheticAppName": "Faber Export Fixture",
+      "appearance": "default-light",
+      "expectedSubtitle": "Exports Faber Export Fixture (Light appearance)"
+    },
+    {
+      "id": "empty-selection",
+      "selectedTargets": [],
+      "expectedToggleTitle": "Select All",
+      "expectedExportEnabled": false,
+      "syntheticAppName": "Faber Export Fixture",
+      "appearance": "default-light",
+      "expectedSubtitle": "Exports Faber Export Fixture (Light appearance)"
+    },
+    {
+      "id": "partial-selection-a",
+      "selectedTargets": ["apple", "android", "web"],
+      "expectedToggleTitle": "Select All",
+      "expectedExportEnabled": true,
+      "syntheticAppName": "Faber Export Fixture",
+      "appearance": "default-light",
+      "expectedSubtitle": "Exports Faber Export Fixture (Light appearance)"
+    },
+    {
+      "id": "partial-selection-b",
+      "selectedTargets": ["windows", "linux", "harmony"],
+      "expectedToggleTitle": "Select All",
+      "expectedExportEnabled": true,
+      "syntheticAppName": "Faber Export Fixture",
+      "appearance": "default-light",
+      "expectedSubtitle": "Exports Faber Export Fixture (Light appearance)"
+    },
+    {
+      "id": "reopen-restores-default",
+      "selectedTargets": ["apple", "android", "windows", "linux", "harmony", "web"],
+      "expectedToggleTitle": "Deselect All",
+      "expectedExportEnabled": true,
+      "syntheticAppName": "Faber Export Fixture",
+      "appearance": "default-light",
+      "expectedSubtitle": "Exports Faber Export Fixture (Light appearance)"
+    },
+    {
+      "id": "overlong-synthetic-name-dark",
+      "selectedTargets": ["apple", "android", "windows", "linux", "harmony", "web"],
+      "expectedToggleTitle": "Deselect All",
+      "expectedExportEnabled": true,
+      "syntheticAppName": "Faber Synthetic Verification Studio Project With Deliberately Overlong Multi Segment Application Name 0123456789 Alpha Beta Gamma Delta",
+      "appearance": "dark",
+      "expectedSubtitle": "Exports Faber Synthetic Verification Studio Project With Deliberately Overlong Multi Segment Application Name 0123456789 Alpha Beta Gamma Delta (Dark appearance)"
+    }
+  ],
+  "baselineTimingSpec": {
+    "baselineMethod": "SwiftUI Preview or lightweight snapshot test plus automated scene-entry script on the same idle remote test Mac and isolated guest",
+    "pairedRunsTarget": 5,
+    "minimumPilotPairs": 1,
+    "clockSource": "local_monotonic_clock_host_rtt",
+    "animationsDisabled": true,
+    "metrics": [
+      "first_visible_candidate_ms",
+      "three_way_compare_and_verify_ms",
+      "manual_navigation_count",
+      "one_time_setup_seconds"
+    ],
+    "medianReductionThresholdPercent": 30
+  }
+}

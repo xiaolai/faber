@@ -8,10 +8,12 @@ struct ExportSheetView: View {
     @Bindable var viewModel: StudioViewModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedTargets: Set<PlatformTarget> = Set(PlatformTarget.allCases)
-    @State private var isChoosingFolder = false
-    @State private var exportError: String?
-    @State private var exportResult: StudioExportSummary?
+    @State private var state: ExportSheetSelectionState
+
+    init(viewModel: StudioViewModel, fixtureMode: Bool = false) {
+        self.viewModel = viewModel
+        _state = State(initialValue: ExportSheetSelectionState(fixtureMode: fixtureMode))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,19 +42,15 @@ struct ExportSheetView: View {
                     HStack {
                         Text("Platform Targets")
                         Spacer()
-                        Button(selectedTargets.count == PlatformTarget.allCases.count ? "Deselect All" : "Select All") {
-                            if selectedTargets.count == PlatformTarget.allCases.count {
-                                selectedTargets.removeAll()
-                            } else {
-                                selectedTargets = Set(PlatformTarget.allCases)
-                            }
+                        Button(state.toggleAllButtonTitle) {
+                            state.toggleAll()
                         }
                         .controlSize(.small)
                         .buttonStyle(.borderless)
                     }
                 }
 
-                if let exportError {
+                if let exportError = state.exportError {
                     Section("Error") {
                         Text(exportError)
                             .font(.callout)
@@ -60,7 +58,7 @@ struct ExportSheetView: View {
                     }
                 }
 
-                if let exportResult {
+                if let exportResult = state.exportResult {
                     Section("Export Complete") {
                         VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
                             Text("Exported \(exportResult.totalFiles) files across \(exportResult.exportedPlatforms.count) platforms.")
@@ -100,7 +98,7 @@ struct ExportSheetView: View {
             idealHeight: StudioMetrics.exportSheetIdealHeight
         )
         .fileImporter(
-            isPresented: $isChoosingFolder,
+            isPresented: $state.isChoosingFolder,
             allowedContentTypes: [.folder],
             allowsMultipleSelection: false
         ) { result in
@@ -109,7 +107,7 @@ struct ExportSheetView: View {
                 guard let folderURL = urls.first else { return }
                 runExport(to: folderURL)
             case .failure(let error):
-                exportError = error.localizedDescription
+                state.exportError = error.localizedDescription
             }
         }
     }
@@ -119,7 +117,10 @@ struct ExportSheetView: View {
             VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
                 Text("Export All Platforms")
                     .font(.title3.weight(.semibold))
-                Text("Exports \(viewModel.project.name) (\(viewModel.selectedAppearance.displayName) appearance)")
+                Text(ExportSheetSelectionState.headerSubtitle(
+                    projectName: viewModel.project.name,
+                    appearance: viewModel.selectedAppearance
+                ))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -144,41 +145,35 @@ struct ExportSheetView: View {
             }
 
             Button {
-                isChoosingFolder = true
+                _ = state.requestFolderPicker()
             } label: {
                 Label("Choose Folder & Export…", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
-            .disabled(selectedTargets.isEmpty || viewModel.isExporting)
+            .disabled(state.isExportDisabled(isExporting: viewModel.isExporting))
         }
         .padding(StudioMetrics.spaceLG)
     }
 
     private func binding(for target: PlatformTarget) -> Binding<Bool> {
         Binding(
-            get: { selectedTargets.contains(target) },
+            get: { state.selectedTargets.contains(target) },
             set: { included in
-                if included {
-                    selectedTargets.insert(target)
-                } else {
-                    selectedTargets.remove(target)
-                }
+                state.setTarget(target, selected: included)
             }
         )
     }
 
     private func runExport(to directory: URL) {
-        exportError = nil
-        exportResult = nil
-        let targetsToExport = selectedTargets
+        guard let targetsToExport = state.beginExportIfAuthorized() else { return }
 
         Task {
             do {
                 let summary = try await viewModel.exportPlatforms(targetsToExport, to: directory, revealInFinder: true)
-                exportResult = summary
+                state.exportResult = summary
             } catch {
-                exportError = error.localizedDescription
+                state.exportError = error.localizedDescription
             }
         }
     }
