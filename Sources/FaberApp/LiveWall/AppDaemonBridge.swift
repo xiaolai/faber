@@ -1,71 +1,22 @@
 #if !FABER_APP_STORE
-import AppKit
-import CoreGraphics
-import Darwin
 import FaberDaemonCore
 import FaberProtocol
 import Foundation
-import ImageIO
 
-// MARK: - Decoded Binary FBM1 Media Frame
+// MARK: - Shared DTO Helpers & App-Specific RPC Envelopes
 
-/// Decoded binary media frame delivered over `faberd`'s `media.sock` (`FBM1` 48-byte LE header + image payload).
-struct DecodedMediaFrame: @unchecked Sendable {
-    let header: MediaFrameHeader
-    let sessionId: String?
-    let image: NSImage
-    let cgImage: CGImage
-    let receivedAt: Date
-
-    var pixelSize: CGSize {
-        CGSize(width: cgImage.width, height: cgImage.height)
+extension DaemonSessionSummary {
+    var resolvedPlatform: FaberPlatform? {
+        FaberPlatform(rawValue: platform)
     }
 
-    var declaredHeaderSize: CGSize {
-        CGSize(width: Int(header.width), height: Int(header.height))
+    var resolvedCaptureKind: CaptureKind {
+        captureKind ?? .continuousVideo
     }
 
-    nonisolated static func decode(from frame: MediaFrame, sessionId: String? = nil) -> DecodedMediaFrame? {
-        switch frame.header.codec {
-        case .png, .jpeg:
-            guard let source = CGImageSourceCreateWithData(frame.payload as CFData, nil),
-                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                return nil
-            }
-            let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-            return DecodedMediaFrame(
-                header: frame.header,
-                sessionId: sessionId,
-                image: nsImage,
-                cgImage: cgImage,
-                receivedAt: Date()
-            )
-        case .h264AnnexB:
-            return nil
-        }
+    var resolvedStatus: String {
+        status ?? "live"
     }
-}
-
-// MARK: - Daemon RPC Response Models
-
-struct DaemonHealthStatus: Codable, Equatable, Sendable {
-    let pid: Int
-    let version: String
-    let uptimeMs: UInt64
-    let memoryCeilingBytes: UInt64?
-    let activeHeavyVMs: Int?
-    let sessionsCount: Int?
-}
-
-struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
-    let session: String
-    let targetId: String
-    let platform: FaberPlatform
-    let posture: FaberPosture?
-    let status: String
-    let captureKind: CaptureKind
-    let epoch: UInt64
-    let viewport: [Int]?
 }
 
 struct TargetSetSessionResult: Codable, Equatable, Sendable {
@@ -146,9 +97,9 @@ enum DaemonClientError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-// MARK: - Daemon Client Protocol
+// MARK: - App Daemon Bridge Protocol
 
-protocol FaberDaemonClientProtocol: Sendable {
+protocol AppDaemonBridgeProtocol: Sendable {
     var mediaFrames: AsyncStream<MediaFrame> { get }
     func health() async throws -> DaemonHealthStatus
     func listSessions(targetId: String?, platform: FaberPlatform?) async throws -> [DaemonSessionSummary]
@@ -202,7 +153,7 @@ protocol FaberDaemonClientProtocol: Sendable {
     func stopMediaStreamListener()
 }
 
-extension FaberDaemonClientProtocol {
+extension AppDaemonBridgeProtocol {
     func addPin(
         projectId: String,
         session: String,
@@ -236,30 +187,18 @@ extension FaberDaemonClientProtocol {
     }
 }
 
-// MARK: - FaberDaemonCore Adapter (On-Demand LaunchAgent + Custom Socket Overrides + Token-Bound FBM1)
+// MARK: - Thin App Bridge over FaberDaemonCore.FaberDaemonClient / FaberDaemonAsyncClient
 
-/// Async Workbench client backed by `FaberDaemonCore.FaberDaemonClient`:
-/// - Uses `DaemonPaths.standard` by default so first RPC starts `faberd` on demand via `DaemonLaunchAgent`.
-/// - Retains explicit `controlSocketURL` / `mediaSocketURL` and `FABER_DAEMON_DIR` overrides without launching global `faberd`.
-/// - Speaks token-bound `media.subscribe` + `MediaStream` (`FBM1` 48B-LE) without polling or post-dispatch replay.
-final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
+/// Thin App-side bridge delegating control RPCs and FBM1 media streams directly to `FaberDaemonCore`.
+struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     let daemonPaths: DaemonPaths
     var controlSocketURL: URL { daemonPaths.controlURL }
     var mediaSocketURL: URL { daemonPaths.mediaURL }
+    let mediaFrames: AsyncStream<MediaFrame>
 
     private let coreClient: FaberDaemonCore.FaberDaemonClient
-    private let streamLock = NSLock()
-    private var mediaStreamContinuation: AsyncStream<MediaFrame>.Continuation?
-    private let underlyingMediaFrames: AsyncStream<MediaFrame>
-    private var activeStreams: [String: StreamPump] = [:]
-    private var isListeningMedia = false
-
-    private final class StreamPump: @unchecked Sendable {
-        let id = UUID()
-        let stream: MediaStream
-        var isReading = false
-        init(stream: MediaStream) { self.stream = stream }
-    }
+    private let asyncClient: FaberDaemonCore.FaberDaemonAsyncClient
+    private let mediaHub: MediaStreamHub
 
     static var defaultDaemonDirectory: URL {
         if let envDir = ProcessInfo.processInfo.environment["FABER_DAEMON_DIR"]?
@@ -272,21 +211,8 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
 
     static func resolvePaths(controlSocketURL: URL? = nil, mediaSocketURL: URL? = nil) -> DaemonPaths {
         if controlSocketURL == nil && mediaSocketURL == nil {
-            if let envDir = ProcessInfo.processInfo.environment["FABER_DAEMON_DIR"]?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !envDir.isEmpty {
-                let dirURL = URL(fileURLWithPath: envDir, isDirectory: true).standardizedFileURL
-                if dirURL == DaemonPaths.standard.directory.standardizedFileURL {
-                    return .standard
-                }
-                return DaemonPaths(
-                    controlURL: dirURL.appendingPathComponent("control.sock"),
-                    mediaURL: dirURL.appendingPathComponent("media.sock")
-                )
-            }
-            return .standard
+            return DaemonPaths.fromEnvironment()
         }
-
         let fallbackDir = defaultDaemonDirectory
         let resolvedControl = (controlSocketURL ?? fallbackDir.appendingPathComponent("control.sock")).standardizedFileURL
         let resolvedMedia = (mediaSocketURL ?? fallbackDir.appendingPathComponent("media.sock")).standardizedFileURL
@@ -304,40 +230,35 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
     ) {
         let paths = Self.resolvePaths(controlSocketURL: controlSocketURL, mediaSocketURL: mediaSocketURL)
         self.daemonPaths = paths
-        self.coreClient = FaberDaemonCore.FaberDaemonClient(paths: paths, timeout: timeout)
+        let client = FaberDaemonCore.FaberDaemonClient(paths: paths, timeout: timeout)
+        self.coreClient = client
+        self.asyncClient = FaberDaemonCore.FaberDaemonAsyncClient(client: client)
 
         var capturedContinuation: AsyncStream<MediaFrame>.Continuation?
-        self.underlyingMediaFrames = AsyncStream<MediaFrame>(
+        self.mediaFrames = AsyncStream<MediaFrame>(
             bufferingPolicy: .bufferingNewest(LiveWallMetrics.mediaFrameMaxBufferDepth * 8)
         ) { continuation in
             capturedContinuation = continuation
         }
-        self.mediaStreamContinuation = capturedContinuation
-    }
-
-    deinit {
-        stopMediaStreamListener()
-        mediaStreamContinuation?.finish()
-    }
-
-    var mediaFrames: AsyncStream<MediaFrame> {
-        underlyingMediaFrames
+        self.mediaHub = MediaStreamHub(continuation: capturedContinuation!)
     }
 
     // MARK: - Control Channel RPCs
 
     func health() async throws -> DaemonHealthStatus {
-        let value = try await call(method: "daemon.health", params: .object([:]))
-        return try decodeValue(DaemonHealthStatus.self, from: value)
+        do {
+            return try await asyncClient.health()
+        } catch {
+            throw Self.mapClientError(error, socketPath: controlSocketURL.path)
+        }
     }
 
     func listSessions(targetId: String? = nil, platform: FaberPlatform? = nil) async throws -> [DaemonSessionSummary] {
-        var params: [String: JSONValue] = [:]
-        if let targetId { params["targetId"] = .string(targetId) }
-        if let platform { params["platform"] = .string(platform.rawValue) }
-        let value = try await call(method: "session.list", params: .object(params))
-        struct Envelope: Codable { let sessions: [DaemonSessionSummary] }
-        return try decodeValue(Envelope.self, from: value).sessions
+        do {
+            return try await asyncClient.listSessions(targetId: targetId, platform: platform)
+        } catch {
+            throw Self.mapClientError(error, socketPath: controlSocketURL.path)
+        }
     }
 
     func startSession(
@@ -371,11 +292,12 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
         return DaemonSessionSummary(
             session: decoded.session,
             targetId: targetId,
-            platform: platform,
+            platform: platform.rawValue,
             posture: decoded.posture ?? posture,
             status: decoded.status ?? "live",
             captureKind: decoded.captureKind,
             epoch: decoded.epoch,
+            snapshot: nil,
             viewport: viewport
         )
     }
@@ -413,14 +335,12 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
     }
 
     func inspect(request: InspectRequest) async throws -> InspectObservation {
-        let params = try JSONValue(encoding: request)
-        let value = try await call(method: "inspect", params: params)
+        let value = try await call(method: "inspect", params: try JSONValue(encoding: request))
         return try decodeValue(InspectObservation.self, from: value)
     }
 
     func act(request: ActRequest) async throws -> ActReceipt {
-        let params = try JSONValue(encoding: request)
-        let value = try await call(method: "act", params: params)
+        let value = try await call(method: "act", params: try JSONValue(encoding: request))
         return try decodeValue(ActReceipt.self, from: value)
     }
 
@@ -434,8 +354,7 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
         if let targets { params["targets"] = .array(targets.map(JSONValue.string)) }
         if let scenarios { params["scenarios"] = .array(scenarios.map(JSONValue.string)) }
         if let routes { params["routes"] = .array(routes.map(JSONValue.string)) }
-        let value = try await call(method: "matrix.run", params: .object(params))
-        return try decodeValue(MatrixRunResult.self, from: value)
+        return try decodeValue(MatrixRunResult.self, from: try await call(method: "matrix.run", params: .object(params)))
     }
 
     func runDiff(beforePath: String, afterPath: String) async throws -> DiffRunResult {
@@ -443,8 +362,7 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
             "beforePath": .string(beforePath),
             "afterPath": .string(afterPath),
         ])
-        let value = try await call(method: "diff.run", params: params)
-        return try decodeValue(DiffRunResult.self, from: value)
+        return try decodeValue(DiffRunResult.self, from: try await call(method: "diff.run", params: params))
     }
 
     func runAudit(
@@ -461,40 +379,20 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
         if let targetPath { params["targetPath"] = .string(targetPath) }
         if let session { params["session"] = .string(session) }
         if let snapshot { params["snapshot"] = .string(snapshot) }
-        let value = try await call(method: "audit.run", params: .object(params))
-        return try decodeValue(FaberProtocol.AuditReceipt.self, from: value)
+        return try decodeValue(FaberProtocol.AuditReceipt.self, from: try await call(method: "audit.run", params: .object(params)))
     }
 
     func subscribeMedia(session: String, codecPref: String = "jpeg", maxFps: Int = 30) async throws -> MediaSubscribeReceipt {
         let client = coreClient
         let socketPath = controlSocketURL.path
-        let stream: MediaStream = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    let attached = try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps)
-                    continuation.resume(returning: attached)
-                } catch {
-                    continuation.resume(throwing: Self.mapClientError(error, socketPath: socketPath))
-                }
+        let stream: MediaStream = try await Task.detached(priority: .userInitiated) {
+            do {
+                return try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps)
+            } catch {
+                throw Self.mapClientError(error, socketPath: socketPath)
             }
-        }
-
-        let pump = StreamPump(stream: stream)
-        var shouldStartReading = false
-        let replaced: StreamPump? = streamLock.withLock {
-            let old = activeStreams[session]
-            activeStreams[session] = pump
-            if isListeningMedia {
-                pump.isReading = true
-                shouldStartReading = true
-            }
-            return old
-        }
-        replaced?.stream.close()
-
-        if shouldStartReading {
-            startPumpLoop(session: session, pump: pump)
-        }
+        }.value
+        await mediaHub.attach(session: session, stream: stream)
         return MediaSubscribeReceipt(streamToken: "token-bound", generation: stream.generation)
     }
 
@@ -544,9 +442,8 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
     func listPins(projectId: String? = nil) async throws -> [PinRecord] {
         var params: [String: JSONValue] = ["op": .string("list")]
         if let projectId { params["projectId"] = .string(projectId) }
-        let value = try await call(method: "pins.op", params: .object(params))
         struct Envelope: Codable { let pins: [PinRecord] }
-        return try decodeValue(Envelope.self, from: value).pins
+        return try decodeValue(Envelope.self, from: try await call(method: "pins.op", params: .object(params))).pins
     }
 
     func verifyPin(pinId: String) async throws -> PinRecord? {
@@ -565,75 +462,23 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
         return try? value.decode(PinRecord.self)
     }
 
-    // MARK: - Media Channel Subscription Reader
-
     func startMediaStreamListener() {
-        let pumpsToStart: [(String, StreamPump)] = streamLock.withLock {
-            isListeningMedia = true
-            var list: [(String, StreamPump)] = []
-            for (session, pump) in activeStreams where !pump.isReading {
-                pump.isReading = true
-                list.append((session, pump))
-            }
-            return list
-        }
-        for (session, pump) in pumpsToStart {
-            startPumpLoop(session: session, pump: pump)
-        }
+        let hub = mediaHub
+        Task { await hub.start() }
     }
 
     func stopMediaStreamListener() {
-        let streamsToClose: [StreamPump] = streamLock.withLock {
-            isListeningMedia = false
-            let drained = Array(activeStreams.values)
-            activeStreams.removeAll()
-            return drained
-        }
-        for pump in streamsToClose {
-            pump.stream.close()
-        }
+        let hub = mediaHub
+        Task { await hub.stop() }
     }
 
-    private func startPumpLoop(session: String, pump: StreamPump) {
-        let continuation = mediaStreamContinuation
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            defer {
-                self?.streamLock.withLock {
-                    if self?.activeStreams[session]?.id == pump.id {
-                        self?.activeStreams.removeValue(forKey: session)
-                    }
-                }
-                pump.stream.close()
-            }
-            while true {
-                let keepGoing = self?.streamLock.withLock {
-                    self?.isListeningMedia == true && self?.activeStreams[session]?.id == pump.id
-                } ?? false
-                if !keepGoing { break }
-                do {
-                    let frame = try pump.stream.readFrame()
-                    continuation?.yield(frame)
-                } catch {
-                    break
-                }
-            }
-        }
-    }
-
-    // MARK: - Control RPC Execution via FaberDaemonCore
+    // MARK: - Helpers
 
     private func call(method: String, params: JSONValue) async throws -> JSONValue {
-        let client = coreClient
-        let socketPath = controlSocketURL.path
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    let result = try client.call(method, params: params)
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: Self.mapClientError(error, socketPath: socketPath))
-                }
-            }
+        do {
+            return try await asyncClient.call(method, params: params)
+        } catch {
+            throw Self.mapClientError(error, socketPath: controlSocketURL.path)
         }
     }
 
@@ -646,21 +491,11 @@ final class FaberDaemonClient: FaberDaemonClientProtocol, @unchecked Sendable {
     }
 
     private nonisolated static func mapClientError(_ error: Error, socketPath: String) -> DaemonClientError {
-        if let clientError = error as? DaemonClientError {
-            return clientError
-        }
-        if let failure = error as? AgentFailure {
-            return .agentFailure(failure)
-        }
-        if let rpcError = error as? JSONRPCError {
-            return .rpcError(code: rpcError.code, message: rpcError.message)
-        }
-        if let posix = error as? POSIXError {
-            return .daemonUnavailable(socketPath: socketPath, reason: posix.localizedDescription)
-        }
-        if let wire = error as? WireCodecError {
-            return .invalidResponse("\(wire)")
-        }
+        if let clientError = error as? DaemonClientError { return clientError }
+        if let failure = error as? AgentFailure { return .agentFailure(failure) }
+        if let rpcError = error as? JSONRPCError { return .rpcError(code: rpcError.code, message: rpcError.message) }
+        if let posix = error as? POSIXError { return .daemonUnavailable(socketPath: socketPath, reason: posix.localizedDescription) }
+        if let wire = error as? WireCodecError { return .invalidResponse("\(wire)") }
         return .invalidResponse(error.localizedDescription)
     }
 }

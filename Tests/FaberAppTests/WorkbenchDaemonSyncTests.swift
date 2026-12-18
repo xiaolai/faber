@@ -468,12 +468,12 @@ struct WorkbenchDaemonSyncTests {
 
     @Test("Default socket resolves DaemonPaths.standard for on-demand faberd startup while custom socket overrides stay isolated")
     func defaultSocketUsesStandardPathsAndCustomOverridesStayIsolated() {
-        let defaultResolved = FaberDaemonClient.resolvePaths()
+        let defaultResolved = AppDaemonBridge.resolvePaths()
         #expect(defaultResolved == DaemonPaths.standard)
 
         let customControl = URL(fileURLWithPath: "/tmp/custom-faber/c.sock")
         let customMedia = URL(fileURLWithPath: "/tmp/custom-faber/m.sock")
-        let customResolved = FaberDaemonClient.resolvePaths(controlSocketURL: customControl, mediaSocketURL: customMedia)
+        let customResolved = AppDaemonBridge.resolvePaths(controlSocketURL: customControl, mediaSocketURL: customMedia)
         #expect(customResolved != DaemonPaths.standard)
         #expect(customResolved.controlURL == customControl.standardizedFileURL)
         #expect(customResolved.mediaURL == customMedia.standardizedFileURL)
@@ -522,7 +522,7 @@ struct WorkbenchDaemonSyncTests {
             harmonyPhone: { open: "mochie://inbox" }
         """
         let manifest = try FaberManifest.parse(yaml: yaml)
-        let client = FaberDaemonClient(
+        let client = AppDaemonBridge(
             controlSocketURL: server.controlSocketURL,
             mediaSocketURL: server.mediaSocketURL
         )
@@ -608,7 +608,7 @@ struct WorkbenchDaemonSyncTests {
             title: "Inbox"
             webDesktop: { open: "/inbox" }
         """
-        let client = FaberDaemonClient(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
+        let client = AppDaemonBridge(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
         let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: client)
 
         await vm.connectAndSyncWithDaemon()
@@ -650,7 +650,7 @@ struct WorkbenchDaemonSyncTests {
             title: "Inbox"
             webDesktop: { open: "/inbox" }
         """
-        let client = FaberDaemonClient(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
+        let client = AppDaemonBridge(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
         let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: client)
 
         await vm.connectAndSyncWithDaemon()
@@ -753,7 +753,7 @@ struct WorkbenchDaemonSyncTests {
             title: "Inbox"
             webDesktop: { open: "/inbox" }
         """
-        let appClient = FaberDaemonClient(controlSocketURL: paths.controlURL, mediaSocketURL: paths.mediaURL)
+        let appClient = AppDaemonBridge(controlSocketURL: paths.controlURL, mediaSocketURL: paths.mediaURL)
         let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: appClient)
 
         await vm.connectAndSyncWithDaemon()

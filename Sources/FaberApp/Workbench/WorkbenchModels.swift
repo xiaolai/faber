@@ -1,0 +1,339 @@
+import Foundation
+import SwiftUI
+#if !FABER_APP_STORE
+import FaberConformance
+import FaberProtocol
+#endif
+
+// MARK: - Top-Level Application Distribution Mode
+
+/// Distribution split between the sandboxed Mac App Store Icon Studio build (`-DFABER_APP_STORE`)
+/// and the Direct single-window Faber shell (Workbench + Icon Studio + Design Atlas).
+enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case workbench
+    case iconStudio
+    case designAtlas
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .workbench: "Workbench"
+        case .iconStudio: "Icon Studio"
+        case .designAtlas: "Design Atlas"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .workbench: "macwindow.on.rectangle"
+        case .iconStudio: "app.dashed"
+        case .designAtlas: "book.closed"
+        }
+    }
+
+    static var isAppStoreBuild: Bool {
+        #if FABER_APP_STORE
+        true
+        #else
+        false
+        #endif
+    }
+
+    static var availableModes: [WorkbenchMode] {
+        #if FABER_APP_STORE
+        [.iconStudio]
+        #else
+        [.workbench, .iconStudio, .designAtlas]
+        #endif
+    }
+
+    static var applicationDisplayTitle: String {
+        #if FABER_APP_STORE
+        "Faber - an icon smith"
+        #else
+        "Faber"
+        #endif
+    }
+}
+
+#if !FABER_APP_STORE
+
+// MARK: - Operate Workbench Enums & Models
+
+/// Three calm Stage Lenses in Faber Workbench (`⌘1`, `⌘2`, `⌘3`).
+enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case focus
+    case compare
+    case review
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .focus: "Focus"
+        case .compare: "Compare"
+        case .review: "Review"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .focus: "rectangle.inset.filled"
+        case .compare: "rectangle.split.2x1"
+        case .review: "square.grid.3x2"
+        }
+    }
+
+    var shortcutKey: KeyEquivalent {
+        switch self {
+        case .focus: "1"
+        case .compare: "2"
+        case .review: "3"
+        }
+    }
+}
+
+/// Device class boundary enforcing same-class comparisons (`Desktop` vs `Phone`).
+enum WorkbenchDeviceClass: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case desktop
+    case phone
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .desktop: "Desktop"
+        case .phone: "Phone"
+        }
+    }
+
+    var pinDeviceClass: PinRecord.DeviceClass {
+        switch self {
+        case .desktop: .desktop
+        case .phone: .phone
+        }
+    }
+
+    static func classify(platform: FaberPlatform, posture: FaberPosture?) -> WorkbenchDeviceClass {
+        switch platform {
+        case .macos, .windows, .linux:
+            return .desktop
+        case .ios, .android, .harmony:
+            return .phone
+        case .web:
+            switch posture {
+            case .phone, .tablet, .folded, .halfOpen, .unfolded:
+                return .phone
+            case .desktop, .none:
+                return .desktop
+            }
+        }
+    }
+}
+
+enum ScenarioAppearance: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case light = "Light"
+    case dark = "Dark"
+    case increaseContrast = "Increase Contrast"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+
+    var themeParam: String {
+        switch self {
+        case .light: "light"
+        case .dark: "dark"
+        case .increaseContrast: "dark"
+        }
+    }
+
+    var contrastParam: String {
+        switch self {
+        case .increaseContrast: "increased"
+        case .light, .dark: "normal"
+        }
+    }
+}
+
+enum ScenarioTypeScale: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case `default` = "Default"
+    case large = "Large"
+    case larger = "Larger"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+
+    var scaleMultiplier: Double {
+        switch self {
+        case .default: WorkbenchMetrics.typeScaleDefault
+        case .large: WorkbenchMetrics.typeScaleLarge
+        case .larger: WorkbenchMetrics.typeScaleLarger
+        }
+    }
+}
+
+enum ApplyScope: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case thisPlatform = "This platform"
+    case visiblePeers = "Visible peers"
+    case allTargets = "All targets"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+
+    var wireValue: String {
+        switch self {
+        case .thisPlatform: "single"
+        case .visiblePeers: "visible"
+        case .allTargets: "all"
+        }
+    }
+}
+
+enum DiffViewMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case splitWipe = "Split Wipe"
+    case onionSkin = "Onion-Skin"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+}
+
+/// Visible review label for a new finding. Era adoption uses `era-shift` and never the word regression.
+enum ReviewFindingTag: String, Hashable, Sendable {
+    case none
+    case eraShift = "era-shift"
+}
+
+enum PinVerifyBadge {
+    static func title(_ state: PinRecord.Verification) -> String {
+        switch state {
+        case .stillFailing: "Still failing"
+        case .cleared: "Cleared"
+        case .needsALook: "Needs a look"
+        }
+    }
+}
+
+struct WorkbenchLocaleOption: Identifiable, Hashable, Sendable {
+    let code: String
+    let displayName: String
+    let isPinned: Bool
+
+    var id: String { code }
+
+    static let defaultLocales: [WorkbenchLocaleOption] = [
+        WorkbenchLocaleOption(code: "en-US", displayName: "English (US)", isPinned: false),
+        WorkbenchLocaleOption(code: "zh-Hans", displayName: "中文", isPinned: true),
+        WorkbenchLocaleOption(code: "ar", displayName: "العربية", isPinned: true),
+        WorkbenchLocaleOption(code: "ja-JP", displayName: "日本語", isPinned: false),
+    ]
+}
+
+struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
+    let id: String
+    let platform: FaberPlatform
+    let deviceClass: WorkbenchDeviceClass
+    var posture: FaberPosture?
+    var declaredFoldablePostures: [FaberPosture]
+    var viewport: [Int]
+    var sessionId: String?
+    var epoch: UInt64
+    var captureKind: CaptureKind
+    var statusWord: TargetTileStatusWord
+    var isApplying: Bool
+    var isAsleep: Bool
+    var lastGoodFrame: DecodedMediaFrame?
+    var fallbackImagePath: String?
+    var frameGeneration: UInt64
+    var frameSeq: UInt64
+    var latestObservation: InspectObservation?
+    var contrastReport: GraderContrastReport?
+    var auditReceipt: FaberProtocol.AuditReceipt?
+    var unverifiedSettings: [String] = []
+    var lastError: String?
+}
+
+struct PendingPinDraft: Equatable, Sendable {
+    let targetId: String
+    let nx: Double
+    let ny: Double
+    let candidateNodes: [InspectNode]
+    /// `nil` selects `"Area / Human Taste"` instead of a specific DOM/AX node.
+    var selectedNodeIndex: Int?
+    var note: String
+
+    var selectedNode: InspectNode? {
+        guard let idx = selectedNodeIndex, candidateNodes.indices.contains(idx) else {
+            return nil
+        }
+        return candidateNodes[idx]
+    }
+}
+
+struct ReviewScenarioCell: Identifiable, Hashable, Sendable {
+    let id: String
+    let targetId: String
+    let platform: FaberPlatform
+    let screenId: String
+    let screenTitle: String
+    let scenarioName: String
+    let appearance: ScenarioAppearance
+    let beforeImagePath: String?
+    let afterImagePath: String?
+    let heatmapImagePath: String?
+    let passed: Bool
+    let ssim: Double?
+    let observation: InspectObservation?
+    var findingTag: ReviewFindingTag
+
+    init(
+        id: String,
+        targetId: String,
+        platform: FaberPlatform,
+        screenId: String,
+        screenTitle: String,
+        scenarioName: String,
+        appearance: ScenarioAppearance,
+        beforeImagePath: String? = nil,
+        afterImagePath: String? = nil,
+        heatmapImagePath: String? = nil,
+        passed: Bool,
+        ssim: Double? = nil,
+        observation: InspectObservation? = nil,
+        findingTag: ReviewFindingTag = .none
+    ) {
+        self.id = id
+        self.targetId = targetId
+        self.platform = platform
+        self.screenId = screenId
+        self.screenTitle = screenTitle
+        self.scenarioName = scenarioName
+        self.appearance = appearance
+        self.beforeImagePath = beforeImagePath
+        self.afterImagePath = afterImagePath
+        self.heatmapImagePath = heatmapImagePath
+        self.passed = passed
+        self.ssim = ssim
+        self.observation = observation
+        self.findingTag = findingTag
+    }
+}
+
+struct DiffComparisonState: Equatable, Sendable {
+    var cell: ReviewScenarioCell
+    var mode: DiffViewMode = .splitWipe
+    var splitRatio: Double = WorkbenchMetrics.diffDefaultSplit
+    var onionOpacity: Double = WorkbenchMetrics.diffDefaultOnionOpacity
+    var showHeatmap: Bool = false
+    var showStructuralBounds: Bool = false
+}
+
+struct RunLedgerEntry: Identifiable, Hashable, Sendable {
+    let id: String
+    let timestamp: String
+    let kind: String
+    let verdict: String
+    let detail: String
+}
+
+#endif
