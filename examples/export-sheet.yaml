@@ -3,7 +3,7 @@ project: {id: export-pilot, name: Faber Export Pilot}
 targets:
   export:
     platform: macos
-    app: com.lixiaolai.faber.macOS
+    app: review.faber.app
     launchArgs: ["--design-scene", "icon-studio.export-sheet", "--design-fixture-app-name", "Faber Export Fixture", "--design-fixture-appearance", "default-light", "--design-fixture-selection", "apple,web"]
 routes:
   exportSheet:

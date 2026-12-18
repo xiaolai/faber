@@ -106,7 +106,7 @@ public struct LiveRunnerRegistry: Sendable {
         } else {
             let results = Mutex<[LivePlatform: LiveCapabilityStatus]>([:])
             let group = DispatchGroup()
-            let queue = DispatchQueue(label: "com.lixiaolai.faber.live.probe", attributes: .concurrent)
+            let queue = DispatchQueue(label: "review.faber.live.probe", attributes: .concurrent)
 
             for platform in orderedPlatforms {
                 guard let adapter = adapters[platform] else { continue }
@@ -155,7 +155,7 @@ public struct LiveRunnerRegistry: Sendable {
         let ordered = platforms.isEmpty ? LivePlatform.allCases : platforms
         let results = Mutex<[LivePlatform: RunnerInspectionEntry]>([:])
         let group = DispatchGroup()
-        let queue = DispatchQueue(label: "com.lixiaolai.faber.runners.probe", attributes: .concurrent)
+        let queue = DispatchQueue(label: "review.faber.runners.probe", attributes: .concurrent)
 
         for platform in ordered {
             let profile = runnerRegistry.profile(for: platform)

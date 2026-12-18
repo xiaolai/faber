@@ -9,7 +9,7 @@ struct NativeSceneEvidenceTests {
     private static let allPlatforms = ["apple", "android", "windows", "linux", "harmony", "web"]
     private static let partialA: Set<String> = ["apple", "android", "web"]
     private static let partialB: Set<String> = ["windows", "linux", "harmony"]
-    private static let expectedBundle = "com.lixiaolai.faber.macOS"
+    private static let expectedBundle = "review.faber.app"
     private static let expectedRoute = "studio.export-sheet"
     private static let expectedFixture = "Exports SyntheticIcon (Light appearance)"
     private static let expectedBinaryPath = "/tmp/faber-staging/Faber.app/Contents/MacOS/FaberApp"

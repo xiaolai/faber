@@ -1,6 +1,6 @@
 # Faber Architecture
 
-**Faber** (macOS App Store title: **`Faber - an icon smith`**, bundle ID: `com.lixiaolai.faber.macOS`) unifies Icon Studio, Conformance Gate / Design Atlas, and the CLI-first Multi-OS Operate Workbench on one shared Swift + Python core so the macOS SwiftUI Studio and the headless `faber` CLI / `faberd` daemon execute the exact same pipelines.
+**Faber** (macOS App Store title: **`Faber Review`** — *A workbench for Producers*, bundle ID: `review.faber.app`, website: `https://faber.review`) unifies Icon Studio, Conformance Gate / Design Atlas, and the CLI-first Multi-OS Operate Workbench on one shared Swift + Python core so the macOS SwiftUI Studio and the headless `faber` CLI / `faberd` daemon execute the exact same pipelines.
 
 ```text
 +-----------------------------------------------------------------------------+
@@ -49,4 +49,4 @@
    - Icon export under `-DFABER_APP_STORE` uses pure-CoreGraphics `.icon`, `.appiconset`, `MenuBarIcon.imageset`, and binary PNG-chunk `.icns` encoding without invoking `xcrun actool`, `ictool`, or `iconutil`.
 4. **21-Scar AST Conformance Gate & Ratchet:** `conformance/gate.py` combines `tree-sitter` AST parsing with platform-specific rules (including Apple HIG checks) and ratchet baselines so regressions fail CI immediately.
 5. **CLI-First Multi-OS Verification:** Every live launch, screenshot capture, inspect/act cycle, perceptual diff, and remote runner probe is executable headlessly via `faber ... --json` and surfaced in the Direct Studio's unified **Workbench**.
-6. **Read-Only Spec Drift Harvesting:** `conformance/harvest.py --check` runs monthly (1st at 02:30 local time via `packaging/com.lixiaolai.faber.harvest.plist` and `.github/workflows/spec-harvest.yml`) to report SDK/spec drift without mutating `stacks/*/pins.lock.json`.
+6. **Read-Only Spec Drift Harvesting:** `conformance/harvest.py --check` runs monthly (1st at 02:30 local time via `packaging/review.faber.harvest.plist` and `.github/workflows/spec-harvest.yml`) to report SDK/spec drift without mutating `stacks/*/pins.lock.json`.

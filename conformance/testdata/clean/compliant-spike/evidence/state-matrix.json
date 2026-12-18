@@ -1,5 +1,5 @@
 {
-  "bundleId": "com.lixiaolai.faber.macOS",
+  "bundleId": "review.faber.app",
   "windowTitle": "Faber Studio",
   "touchedToggles": [
     "showKeylineOverlay"

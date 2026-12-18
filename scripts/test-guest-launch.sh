@@ -9,7 +9,7 @@ swiftc -typecheck "$helper"
     sed -n '/^func forwardedArguments(/,/^func performCleanLaunch(/{ /^func performCleanLaunch(/!p; }' "$helper"
     cat <<'SWIFT'
 let path = "/Applications/Faber.app"
-let bundle = "com.lixiaolai.faber.macOS"
+let bundle = "review.faber.app"
 func build(_ input: [String]?) -> [String]? {
     openArguments(bundleId: bundle, appPath: path, launch: input)
 }

@@ -32,7 +32,7 @@ struct FullBleedMaskInspectorTests {
     func fullBleedMaskSnapshotAcrossAllPlatforms() throws {
         let project = IconProject(
             name: "MaskTest",
-            bundleIdentifier: "com.lixiaolai.faber.test",
+            bundleIdentifier: "review.faber.test",
             background: .proceduralMaterial(.editorialPaper),
             foregroundLayers: []
         )

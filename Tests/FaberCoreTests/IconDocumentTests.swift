@@ -6,7 +6,7 @@ import Testing
 struct IconDocumentTests {
     @Test("Default document includes all six platforms and validates cleanly")
     func defaultDocumentValidates() throws {
-        let doc = IconDocument(name: "Faber", bundleIdentifier: "com.lixiaolai.faber.macOS")
+        let doc = IconDocument(name: "Faber", bundleIdentifier: "review.faber.app")
         #expect(doc.schemaVersion == IconDocument.currentSchemaVersion)
         #expect(doc.targets.count == 6)
         #expect(doc.validate().isEmpty)

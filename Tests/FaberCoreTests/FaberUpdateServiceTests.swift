@@ -409,7 +409,7 @@ struct FaberUpdateServiceTests {
         #expect(leftoversAfterReject.isEmpty)
 
         // 2. Acceptance path: staged bundle satisfies exact Developer ID + TeamIdentifier requirement.
-        let expectedRequirement = "=anchor apple generic and identifier \"com.lixiaolai.faber.macOS\" and certificate leaf[subject.OU] = \"TEAM_FABER1\""
+        let expectedRequirement = "=anchor apple generic and identifier \"review.faber.app\" and certificate leaf[subject.OU] = \"TEAM_FABER1\""
         let acceptingInstaller = FaberMacUpdateInstaller(session: session) { exe, args in
             if exe == "/usr/bin/codesign" {
                 if args.first == "-dvv" {
@@ -564,7 +564,7 @@ struct FaberUpdateServiceTests {
 
         let validCodesign = """
         Executable=/Applications/Faber.app/Contents/MacOS/FaberApp
-        Identifier=com.lixiaolai.faber.macOS
+        Identifier=review.faber.app
         TeamIdentifier=ABC123XYZ9
         """
         #expect(FaberUpdateVerifier.parseTeamIdentifier(fromCodesignInfo: validCodesign) == "ABC123XYZ9")
@@ -578,7 +578,7 @@ struct FaberUpdateServiceTests {
             options: [],
             format: nil
         ) as? [String: Any]
-        #expect(parsed?["Label"] as? String == "com.lixiaolai.faber.daemon")
+        #expect(parsed?["Label"] as? String == "review.faber.daemon")
         #expect((parsed?["ProgramArguments"] as? [String]) == ["/Applications/Faber & Studio.app/Contents/Helpers/faberd"])
 
         let fm = FileManager.default
@@ -796,7 +796,7 @@ private struct SwapScriptTestFixture {
         let stagingRoot = appsDir.appendingPathComponent(".faber-update-stage-test", isDirectory: true)
         let stagedApp = stagingRoot.appendingPathComponent("Faber.app", isDirectory: true)
         let daemonDir = root.appendingPathComponent("daemon", isDirectory: true)
-        let daemonPlist = daemonDir.appendingPathComponent("com.lixiaolai.faber.daemon.plist")
+        let daemonPlist = daemonDir.appendingPathComponent("review.faber.daemon.plist")
         let failureLog = daemonDir.appendingPathComponent(FaberUpdateVerifier.lastUpdateErrorFilename)
         let localRoot = root.appendingPathComponent("local", isDirectory: true)
         let cliBinDir = localRoot.appendingPathComponent("bin", isDirectory: true)

@@ -5,7 +5,7 @@
     <!-- Replace __FABERD_PATH__ with an absolute path before bootstrapping.
          FaberDaemonClient generates this job on demand for the current login. -->
     <key>Label</key>
-    <string>com.lixiaolai.faber.daemon</string>
+    <string>review.faber.daemon</string>
     <key>ProgramArguments</key>
     <array>
         <string>__FABERD_PATH__</string>

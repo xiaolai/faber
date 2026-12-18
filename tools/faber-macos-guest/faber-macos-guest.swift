@@ -366,7 +366,7 @@ func performCleanQuit(bundleId: String, expectedPID: Int32? = nil, generation: S
 
     let pids = targets.map { Int32($0.processIdentifier) }
     if let generation {
-        guard bundleId == "com.lixiaolai.faber.macOS",
+        guard bundleId == "review.faber.app",
               let pid = expectedPID, let app = targets.first, !generation.isEmpty,
               app.bundleURL?.standardizedFileURL.path == "/Applications/Faber.app",
               app.launchDate != nil, launchGenerationToken(for: app) == generation,
@@ -430,7 +430,7 @@ func openArguments(bundleId: String, appPath: String, launch: [String]?) -> [Str
     guard let launch else { return nil }
     let args = ["-n", appPath]
     if launch.isEmpty { return args }
-    guard bundleId == "com.lixiaolai.faber.macOS", appPath == "/Applications/Faber.app",
+    guard bundleId == "review.faber.app", appPath == "/Applications/Faber.app",
           [4, 6, 8].contains(launch.count),
           launch[0] == "--design-scene", launch[1] == "icon-studio.export-sheet",
           launch[2] == "--design-fixture-app-name",

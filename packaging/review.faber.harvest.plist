@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.lixiaolai.faber.harvest</string>
+    <string>review.faber.harvest</string>
 
     <!--
       Template LaunchAgent for monthly read-only macOS SDK and SwiftUI drift checks.

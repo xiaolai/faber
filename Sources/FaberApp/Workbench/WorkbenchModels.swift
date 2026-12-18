@@ -65,11 +65,16 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     static var applicationDisplayTitle: String {
         #if !DirectStudio || FABER_APP_STORE
-        "Faber - an icon smith"
+        "Faber Review"
         #else
         "Faber"
         #endif
     }
+
+    static let applicationSubtitle = "A workbench for Producers"
+    static let websiteURL = URL(string: "https://faber.review")!
+    static let supportURL = URL(string: "https://faber.review/support")!
+    static let privacyURL = URL(string: "https://faber.review/privacy")!
 }
 
 #if DirectStudio && !FABER_APP_STORE

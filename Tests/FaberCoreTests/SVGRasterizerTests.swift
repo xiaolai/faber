@@ -64,7 +64,7 @@ struct SVGRasterizerTests {
         let data = Data(Self.sampleSVG.utf8)
         let project = IconProject(
             name: "FaberSVGTest",
-            bundleIdentifier: "com.lixiaolai.faber.test",
+            bundleIdentifier: "review.faber.test",
             background: .proceduralMaterial(.editorialPaper),
             foregroundLayers: [
                 ForegroundLayer(

@@ -3,13 +3,14 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.lixiaolai.faber.radar</string>
+    <string>review.faber.radar</string>
 
     <!--
       Wave 3 radar LaunchAgent. Equivalent of:
         faber spec refresh --due --auto-promote-safe --json
       Replace __FABER_REPO_ROOT__, __FABER_HOME__, and __FABER_LOG_DIR__
       before `launchctl bootstrap`.
+      Migration: unload any legacy `com.lixiaolai.faber.radar` plist before bootstrapping.
       Cadence: RunAtLoad, every 6h, daily 03:15, Sunday 04:00, and the 1st at 02:30.
       The refresh is report-only. It never rewrites rules.yaml or pins.lock.json.
       A second overlapping run takes the SQLite advisory lock and exits quietly.

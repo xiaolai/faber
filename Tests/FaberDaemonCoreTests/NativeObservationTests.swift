@@ -285,7 +285,7 @@ struct NativeObservationTests {
             expectation: NativeSceneExpectation(
                 expectedRoute: "studio.export-sheet",
                 expectedFixture: "Exports SyntheticIcon (Light appearance)",
-                expectedBundleID: "com.lixiaolai.faber.macOS",
+                expectedBundleID: "review.faber.app",
                 expectedItemIDs: ["apple"],
                 expectedSelectedIDs: ["apple"]
             )

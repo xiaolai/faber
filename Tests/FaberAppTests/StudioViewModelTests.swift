@@ -159,8 +159,8 @@ struct StudioViewModelTests {
         #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("web/favicon.svg").path))
         #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("windows/app.ico").path))
         #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("windows/tray.ico").path))
-        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("linux/hicolor/22x22/status/com.lixiaolai.faber.macOS-symbolic.png").path))
-        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("linux/hicolor/scalable/status/com.lixiaolai.faber.macOS-symbolic.svg").path))
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("linux/hicolor/22x22/status/review.faber.app-symbolic.png").path))
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("linux/hicolor/scalable/status/review.faber.app-symbolic.svg").path))
     }
 
     @Test("Tray spec updates refresh live tray previews cleanly")

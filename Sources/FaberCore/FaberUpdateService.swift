@@ -547,8 +547,10 @@ public final class FaberUpdateChecker {
 
 /// Cryptographic, publisher-identity, LaunchAgent plist, and atomic swap helpers for Direct Faber.app updates (Decision #272).
 public enum FaberUpdateVerifier {
-    public static let expectedBundleIdentifier = "com.lixiaolai.faber.macOS"
-    public static let daemonLaunchAgentLabel = "com.lixiaolai.faber.daemon"
+    public static let expectedBundleIdentifier = "review.faber.app"
+    public static let daemonLaunchAgentLabel = "review.faber.daemon"
+    public static let legacyDaemonLaunchAgentLabel = "com.lixiaolai.faber.daemon"
+    public static let legacyRadarLaunchAgentLabel = "com.lixiaolai.faber.radar"
     public static let lastUpdateErrorFilename = "last-update-error.txt"
     public static let cliAssetDirectories = ["conformance", "stacks", "guidelines", "schemas"]
 
@@ -656,7 +658,7 @@ public enum FaberUpdateVerifier {
         }
     }
 
-    /// Generates the `com.lixiaolai.faber.daemon` LaunchAgent XML plist matching `DaemonLaunchAgent.job`.
+    /// Generates the `review.faber.daemon` LaunchAgent XML plist matching `DaemonLaunchAgent.job`.
     public static func buildDaemonLaunchAgentPlistXML(
         executablePath: String,
         label: String = daemonLaunchAgentLabel
@@ -691,10 +693,10 @@ public enum FaberUpdateVerifier {
     /// `daemon.health` readiness verification, and persistent post-termination failure logging:
     /// 1. `trap cleanup_staging EXIT` removes temporary staging & script; preserves recovery backups if rollback failed!
     /// 2. Waits for `parentPID` to exit cleanly; ABORTS without modifying anything if still alive at timeout.
-    /// 3. Boots out `com.lixiaolai.faber.daemon` (verifying unload if loaded) and records `BOOTED_OUT=1`.
+    /// 3. Boots out `review.faber.daemon` (and cleans up any legacy `com.lixiaolai.faber.daemon` / `com.lixiaolai.faber.radar` plist) and records `BOOTED_OUT=1`.
     /// 4. Moves `targetAppPath` to a unique backup path and moves same-volume `stagedAppPath` into place.
     /// 5. Only refreshes standalone `cliInstallDir/{faber,faberd}` files that match `${BACKUP}/Contents/Helpers/{faber,faberd}` (never overwrites user-owned wrappers!) and transactionally backs up/restores both binaries and `share/faber/{conformance,stacks,guidelines,schemas}` (including removing newly added dirs on rollback).
-    /// 6. Atomically writes the updated `com.lixiaolai.faber.daemon` LaunchAgent plist, bootstraps it, kickstarts it, and verifies bounded `faber daemon status --json` (`daemon.health`) readiness — rolling back on ANY failure.
+    /// 6. Atomically writes the updated `review.faber.daemon` LaunchAgent plist, bootstraps it, kickstarts it, and verifies bounded `faber daemon status --json` (`daemon.health`) readiness — rolling back on ANY failure.
     /// 7. Relaunches `Faber.app` (`open -n`); persists failure diagnostics to `failureLogPath` on rollback so the reopened app surfaces why the update failed.
     public static func buildAtomicSwapScript(
         parentPID: Int32,
@@ -1099,6 +1101,11 @@ public enum FaberUpdateVerifier {
         fi
         mkdir -p "$DAEMON_DIR" || { fail_and_rollback "Failed to create daemon directory."; exit 1; }
         chmod 700 "$DAEMON_DIR" 2>/dev/null || true
+        # One-time cleanup of legacy LaunchAgents so migrated machines never run duplicate daemons or radar jobs.
+        for legacy_label in \(shellQuote(legacyDaemonLaunchAgentLabel)) \(shellQuote(legacyRadarLaunchAgentLabel)); do
+          "$LAUNCHCTL" bootout "${DOMAIN}/${legacy_label}" 2>/dev/null || true
+          rm -f "${DAEMON_DIR}/${legacy_label}.plist" "${HOME}/Library/LaunchAgents/${legacy_label}.plist" 2>/dev/null || true
+        done
         if [ -e "$DAEMON_PLIST" ]; then
           cp "$DAEMON_PLIST" "$DAEMON_PLIST_BACKUP" || { fail_and_rollback "Failed to back up daemon LaunchAgent plist."; exit 1; }
         fi

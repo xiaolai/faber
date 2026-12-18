@@ -223,7 +223,7 @@ struct SidebarWindowCalculatorTests {
     @Test("Sidebar preferences default to collapsed on fresh launch and persist across relaunches")
     @MainActor
     func sidebarPreferencesPersistenceAndCoordinatorRestore() throws {
-        let suiteName = "com.lixiaolai.faber.tests.sidebar.\(UUID().uuidString)"
+        let suiteName = "review.faber.tests.sidebar.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

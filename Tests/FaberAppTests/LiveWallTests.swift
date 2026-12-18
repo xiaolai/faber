@@ -53,7 +53,7 @@ private final class StubLiveWallExecutor: RuntimeCommandExecutor, @unchecked Sen
 @Suite("Faber Studio Live Wall Tests (Phase 2, #1691)")
 struct LiveWallTests {
     private func makeIsolatedDefaults() -> (defaults: UserDefaults, suiteName: String) {
-        let suite = "com.lixiaolai.faber.tests.\(UUID().uuidString)"
+        let suite = "review.faber.tests.\(UUID().uuidString)"
         let ud = UserDefaults(suiteName: suite)!
         ud.removePersistentDomain(forName: suite)
         return (ud, suite)

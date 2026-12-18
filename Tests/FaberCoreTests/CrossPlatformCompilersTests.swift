@@ -169,7 +169,7 @@ struct CrossPlatformCompilersTests {
         let dir = try makeTempDirectory(prefix: "linux")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let source = try makeTestSource(appId: "com.lixiaolai.faber")
+        let source = try makeTestSource(appId: "review.faber.app")
         let report = try CrossPlatformExporter.export(target: .linux, source: source, outputDirectory: dir)
 
         #expect(report.target == .linux)
@@ -177,32 +177,32 @@ struct CrossPlatformCompilersTests {
         #expect(report.generatedFiles.count == 19)
 
         for size in [16, 24, 32, 48, 64, 128, 256, 512] {
-            let iconURL = dir.appendingPathComponent("hicolor/\(size)x\(size)/apps/com.lixiaolai.faber.png")
+            let iconURL = dir.appendingPathComponent("hicolor/\(size)x\(size)/apps/review.faber.app.png")
             try expectPNGDimensions(at: iconURL, width: size, height: size)
         }
         // Default GNOME Adwaita / Freedesktop hicolor icon must be freeform transparent foreground (no forced plate)
-        let hicolor256 = try decodePNG(at: dir.appendingPathComponent("hicolor/256x256/apps/com.lixiaolai.faber.png"))
+        let hicolor256 = try decodePNG(at: dir.appendingPathComponent("hicolor/256x256/apps/review.faber.app.png"))
         #expect(try pixelRGBA(in: hicolor256, x: 0, y: 0).a == 0)
         #expect(try pixelRGBA(in: hicolor256, x: 128, y: 128).a == 255)
 
         // Verify symbolic & attention-symbolic status PNGs across 16/22/24/32/44px + scalable SVG
         for size in [16, 22, 24, 32, 44] {
             try expectPNGDimensions(
-                at: dir.appendingPathComponent("hicolor/\(size)x\(size)/status/com.lixiaolai.faber-symbolic.png"),
+                at: dir.appendingPathComponent("hicolor/\(size)x\(size)/status/review.faber.app-symbolic.png"),
                 width: size,
                 height: size
             )
             try expectPNGDimensions(
-                at: dir.appendingPathComponent("hicolor/\(size)x\(size)/status/com.lixiaolai.faber-attention-symbolic.png"),
+                at: dir.appendingPathComponent("hicolor/\(size)x\(size)/status/review.faber.app-attention-symbolic.png"),
                 width: size,
                 height: size
             )
         }
-        let attention44 = try decodePNG(at: dir.appendingPathComponent("hicolor/44x44/status/com.lixiaolai.faber-attention-symbolic.png"))
+        let attention44 = try decodePNG(at: dir.appendingPathComponent("hicolor/44x44/status/review.faber.app-attention-symbolic.png"))
         let dotPixel = try pixelRGBA(in: attention44, x: 36, y: 36)
         #expect(dotPixel.a > 200 && dotPixel.r > 200 && dotPixel.g < 120)
 
-        let symbolicSVGData = try Data(contentsOf: dir.appendingPathComponent("hicolor/scalable/status/com.lixiaolai.faber-symbolic.svg"))
+        let symbolicSVGData = try Data(contentsOf: dir.appendingPathComponent("hicolor/scalable/status/review.faber.app-symbolic.svg"))
         let symbolicSVG = try #require(String(data: symbolicSVGData, encoding: .utf8))
         #expect(symbolicSVG.contains("<svg"))
         #expect(symbolicSVG.contains("viewBox=\"0 0 22 22\""))
@@ -355,7 +355,7 @@ struct CrossPlatformCompilersTests {
 
         let project = IconProject(
             name: "Faber",
-            bundleIdentifier: "com.lixiaolai.faber.macOS",
+            bundleIdentifier: "review.faber.app",
             background: .proceduralMaterial(.obsidian),
             foregroundLayers: [
                 ForegroundLayer(name: "Mark", assetPath: "fg_mark.png", scale: 0.78),

@@ -260,8 +260,8 @@ def test_radar_is_report_only_and_honors_six_hour_due(tmp_path: Path) -> None:
 
 
 def test_radar_plist_cadence() -> None:
-    text = (REPO / "packaging" / "com.lixiaolai.faber.radar.plist").read_text(encoding="utf-8")
-    assert "<string>com.lixiaolai.faber.radar</string>" in text
+    text = (REPO / "packaging" / "review.faber.radar.plist").read_text(encoding="utf-8")
+    assert "<string>review.faber.radar</string>" in text
     assert "<key>RunAtLoad</key>" in text
     assert "<true/>" in text
     assert "<integer>21600</integer>" in text

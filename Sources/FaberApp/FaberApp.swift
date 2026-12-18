@@ -156,7 +156,7 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
     /// Creates an ephemeral isolated `UserDefaults` domain for fixture launches so prior runs
     /// never leak persisted preferences into fixture mode and fixture runs never mutate standard defaults.
     static func makeIsolatedDefaults(suiteName: String? = nil) -> (suiteName: String, defaults: UserDefaults) {
-        let resolvedSuite = suiteName ?? "com.lixiaolai.faber.fixture.\(ProcessInfo.processInfo.processIdentifier).\(UUID().uuidString)"
+        let resolvedSuite = suiteName ?? "review.faber.fixture.\(ProcessInfo.processInfo.processIdentifier).\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: resolvedSuite) ?? UserDefaults()
         defaults.removePersistentDomain(forName: resolvedSuite)
         return (resolvedSuite, defaults)
@@ -172,7 +172,7 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
 }
 
 /// Pure declarative SwiftUI macOS 26+ Faber application shell.
-/// Under `-DFABER_APP_STORE`: compiles strictly Icon Studio (`"Faber - an icon smith"`) with zero daemon/runtime coupling.
+/// Under `-DFABER_APP_STORE`: compiles strictly Icon Studio (`"Faber Review"`) with zero daemon/runtime coupling.
 /// Direct build: single-window 3-column shell switching in-place between Workbench (`⌘0`, with Focus/Compare/Review/App Icon lenses) and Design Atlas (`⇧⌘H`).
 @main
 struct FaberApp: App {

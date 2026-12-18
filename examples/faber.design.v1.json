@@ -1,7 +1,7 @@
 {
   "version": 1,
   "buildVariant": "direct",
-  "bundleIdentifier": "com.lixiaolai.faber.macOS",
+  "bundleIdentifier": "review.faber.app",
   "sceneID": "icon-studio.export-sheet",
   "entryPoint": "Sources/FaberApp/FaberApp.swift#ExportSheetView(viewModel:fixtureMode:)",
   "starter": {

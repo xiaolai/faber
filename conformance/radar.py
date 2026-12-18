@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local radar refresh used by com.lixiaolai.faber.radar.
+"""Local radar refresh used by review.faber.radar.
 
 This is the Wave 3 clock. It reports STALE_CITATION and records whether a
 candidate would be eligible. It does not modify rules.yaml or any
@@ -12,7 +12,9 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -23,6 +25,38 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from conformance.stale_citation import evaluate, load_ledger, scan_rule_citations
+
+RADAR_LABEL = "review.faber.radar"
+LEGACY_RADAR_LABELS = ("com.lixiaolai.faber.radar",)
+
+
+def cleanup_legacy_radar_agents(launch_agents_dir: Optional[Path] = None) -> list[str]:
+    """Best-effort one-time cleanup of legacy radar LaunchAgent plists on macOS."""
+    if sys.platform != "darwin":
+        return []
+    target_dir = launch_agents_dir or (Path.home() / "Library" / "LaunchAgents")
+    cleaned: list[str] = []
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    for legacy_label in LEGACY_RADAR_LABELS:
+        legacy_plist = target_dir / f"{legacy_label}.plist"
+        if uid is not None:
+            try:
+                subprocess.run(
+                    ["/bin/launchctl", "bootout", f"gui/{uid}/{legacy_label}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=5,
+                )
+            except Exception:
+                pass
+        if legacy_plist.exists():
+            try:
+                legacy_plist.unlink()
+                cleaned.append(legacy_label)
+            except OSError:
+                pass
+    return cleaned
 
 INTERVAL_SECONDS = 21600
 CADENCE = {
@@ -169,6 +203,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--limit", type=int, default=20, help="Maximum items per list in compact mode (default: 20)")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    cleanup_legacy_radar_agents()
     try:
         observed = _parse_observed(args.observe)
         report = refresh(

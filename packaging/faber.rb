@@ -4,9 +4,9 @@ cask "faber" do
 
   url "https://github.com/xiaolai/faber/releases/download/v#{version}/Faber-#{version}-arm64.dmg",
       verified: "github.com/xiaolai/faber/"
-  name "Faber"
-  desc "Universal all-platform icon studio, UI spike compiler, and multi-OS live verifier"
-  homepage "https://github.com/xiaolai/faber"
+  name "Faber Review"
+  desc "A workbench for Producers — universal icon studio, UI conformance gate, and multi-OS live verifier"
+  homepage "https://faber.review"
 
   livecheck do
     url :url
@@ -20,10 +20,22 @@ cask "faber" do
   binary "#{appdir}/Faber.app/Contents/Helpers/faber", target: "faber"
   binary "#{appdir}/Faber.app/Contents/Helpers/faberd", target: "faberd"
 
-  uninstall launchctl: "com.lixiaolai.faber.daemon",
-            quit:      "com.lixiaolai.faber.macOS"
+  uninstall launchctl: [
+              "review.faber.daemon",
+              "review.faber.radar",
+              "com.lixiaolai.faber.daemon",
+              "com.lixiaolai.faber.radar",
+            ],
+            quit:      [
+              "review.faber.app",
+              "com.lixiaolai.faber.macOS",
+            ]
 
   zap trash: [
+    "~/Library/Application Support/review.faber.app",
+    "~/Library/Caches/review.faber.app",
+    "~/Library/Preferences/review.faber.app.plist",
+    "~/Library/Saved Application State/review.faber.app.savedState",
     "~/Library/Application Support/com.lixiaolai.faber.macOS",
     "~/Library/Caches/com.lixiaolai.faber.macOS",
     "~/Library/Preferences/com.lixiaolai.faber.macOS.plist",

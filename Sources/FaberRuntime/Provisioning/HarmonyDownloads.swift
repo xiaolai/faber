@@ -69,7 +69,7 @@ enum HarmonyDownloads {
             0.5, FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)) else {
             throw POSIXError(.EIO)
         }
-        FSEventStreamSetDispatchQueue(stream, DispatchQueue(label: "com.lixiaolai.faber.downloads"))
+        FSEventStreamSetDispatchQueue(stream, DispatchQueue(label: "review.faber.downloads"))
         defer { FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
         guard FSEventStreamStart(stream) else { throw POSIXError(.EIO) }
         defer { FSEventStreamStop(stream) }

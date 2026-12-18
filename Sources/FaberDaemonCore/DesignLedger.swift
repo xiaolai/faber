@@ -2350,7 +2350,7 @@ public final class DesignJobCoordinator: @unchecked Sendable {
     public typealias JobExecutor = @Sendable (_ jobId: String, _ request: DesignRequest, _ isCancelled: @Sendable () -> Bool) -> DesignJobState
 
     public let ledger: SQLiteLedger
-    private let workerQueue = DispatchQueue(label: "com.lixiaolai.faber.design.jobs", qos: .userInitiated, attributes: .concurrent)
+    private let workerQueue = DispatchQueue(label: "review.faber.design.jobs", qos: .userInitiated, attributes: .concurrent)
 
     public init(ledger: SQLiteLedger) {
         self.ledger = ledger

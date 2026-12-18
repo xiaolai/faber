@@ -6,8 +6,8 @@ import Foundation
 // MARK: - MCP JSON-RPC 2.0 Stdio Transport & Framing
 
 enum MCPTransport {
-    private static let toolQueue = DispatchQueue(label: "com.lixiaolai.faber.mcp.tools", qos: .userInitiated)
-    private static let controlQueue = DispatchQueue(label: "com.lixiaolai.faber.mcp.control", qos: .userInitiated, attributes: .concurrent)
+    private static let toolQueue = DispatchQueue(label: "review.faber.mcp.tools", qos: .userInitiated)
+    private static let controlQueue = DispatchQueue(label: "review.faber.mcp.control", qos: .userInitiated, attributes: .concurrent)
 
     struct ExtractedFrame: Sendable {
         let payload: Data

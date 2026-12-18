@@ -6,7 +6,7 @@ import Foundation
 /// An opt-in fixture for the direct build installed inside the managed macOS guest.
 struct ExportSheetPilot {
     static let app = "/Applications/Faber.app"
-    static let bundle = "com.lixiaolai.faber.macOS"
+    static let bundle = "review.faber.app"
     static let scene = DesktopObservationDriver.canonicalExportSheetSceneID
     static let items = ["apple", "android", "windows", "linux", "harmony", "web"]
     let name: String

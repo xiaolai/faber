@@ -130,7 +130,7 @@ def build_harness_app_command(spike_dir: str, app_bundle_path: str, product_name
         f"'<?xml version=\"1.0\" encoding=\"UTF-8\"?>' "
         f"'<plist version=\"1.0\"><dict>' "
         f"'<key>CFBundleExecutable</key><string>{product_name}</string>' "
-        f"'<key>CFBundleIdentifier</key><string>com.faber.harness.{product_name.lower()}</string>' "
+        f"'<key>CFBundleIdentifier</key><string>review.faber.harness.{product_name.lower()}</string>' "
         f"'<key>CFBundlePackageType</key><string>APPL</string>' "
         f"'</dict></plist>' > {q_app}/Contents/Info.plist"
     )
@@ -143,7 +143,7 @@ def capture_macos(
     remote_host: Optional[str] = None,
     on_remote_host: bool = False,
     product_name: str = "FaberHarness",
-    bundle_id: str = "com.faber.harness.app",
+    bundle_id: str = "review.faber.harness.app",
     window_title: str = "Faber Studio",
     cells: Optional[List[Dict[str, Any]]] = None,
     executor: Optional[ExecutorFn] = None,

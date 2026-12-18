@@ -7,7 +7,7 @@
       "_0" : "editorial-paper"
     }
   },
-  "bundleIdentifier" : "com.lixiaolai.faber.macOS",
+  "bundleIdentifier" : "review.faber.app",
   "canvasSize" : 1024,
   "foregroundLayers" : [
     {

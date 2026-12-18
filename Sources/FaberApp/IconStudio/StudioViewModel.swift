@@ -474,7 +474,7 @@ final class StudioViewModel {
         self.assets = starterAssets
         self.project = IconProject(
             name: "Faber",
-            bundleIdentifier: "com.lixiaolai.faber.macOS",
+            bundleIdentifier: "review.faber.app",
             background: .solid(BackgroundFillPalette.defaultSolidSwatch.srgb),
             foregroundLayers: starterLayers
         )

@@ -104,7 +104,7 @@ enum OrthogonalHelp {
               faber daemon status [--json]
 
             In daemon mode status reports resources, memory pressure, sessions and eviction errors.
-            In local mode it checks for the control socket. Manage faberd lifecycle via launchctl (com.lixiaolai.faber.daemon).
+            In local mode it checks for the control socket. Manage faberd lifecycle via launchctl (review.faber.daemon).
             Set FABER_CONTROL_MODE=daemon to forward operate verbs over control.sock.
             """
         default:

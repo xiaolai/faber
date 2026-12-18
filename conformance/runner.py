@@ -157,7 +157,7 @@ def _manifest_from_driver_receipt(
         "platform": target,
         "os": target,
         "status": "OK",
-        "bundleId": f"com.faber.{target}.{product_name.lower()}",
+        "bundleId": f"review.faber.{target}.{product_name.lower()}",
         "windowTitle": "Faber Studio",
         "driver": driver_receipt.get("driver", f"stacks/{target}/capture.py"),
         **({"font_cjk_verified": driver_receipt["font_cjk_verified"]}
@@ -574,7 +574,7 @@ class AuditRunner:
                             "platform": "macos",
                             "os": "macos",
                             "status": "OK",
-                            "bundleId": f"com.faber.harness.{product_name.lower()}",
+                            "bundleId": f"review.faber.harness.{product_name.lower()}",
                             "windowTitle": "Faber Studio",
                             "states": states_map,
                             "cells": captured_cells,
@@ -713,7 +713,7 @@ class AuditRunner:
                     "schemaVersion": "1.0",
                     "runId": rid,
                     "platform": target,
-                    "bundleId": manifest.get("bundleId", f"com.faber.{target}.app"),
+                    "bundleId": manifest.get("bundleId", f"review.faber.{target}.app"),
                     "windowTitle": manifest.get("windowTitle", "Faber Studio"),
                     "states": manifest.get("states", {}),
                     "contrast": grader_report.get(

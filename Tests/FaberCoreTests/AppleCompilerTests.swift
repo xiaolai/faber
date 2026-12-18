@@ -70,7 +70,7 @@ struct AppleCompilerTests {
         )
         let project = IconProject(
             name: "FaberTest",
-            bundleIdentifier: "com.lixiaolai.faber.test",
+            bundleIdentifier: "review.faber.test",
             canvasSize: 1024,
             background: .proceduralMaterial(.editorialPaper),
             foregroundLayers: [layer]

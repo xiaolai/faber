@@ -6,7 +6,7 @@ import Testing
 
 @Test func exportSceneBindsGuestGenerationAndRejectsOldHelper() throws {
     let args = ["--design-scene", "icon-studio.export-sheet"]
-    let bundle = "com.lixiaolai.faber.macOS"
+    let bundle = "review.faber.app"
     func parse(_ args: [String]) throws -> ExportSheetPilot? {
         try ExportSheetPilot(platform: .macos, bundle: bundle, arguments: args)
     }

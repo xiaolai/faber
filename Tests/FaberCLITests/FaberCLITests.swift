@@ -354,14 +354,14 @@ struct FaberCLITests {
             "build", projectDir.appendingPathComponent("faber.json").path,
             "--targets", "apple,android,windows,linux,harmony,web",
             "--out", outDir.path,
-            "--app-id", "com.lixiaolai.faber.universal",
+            "--app-id", "review.faber.universal",
             "--json",
         ])
         #expect(buildRes.exitCode == 0, "stderr: \(buildRes.stderr)")
 
         let receipt = try JSONSerialization.jsonObject(with: Data(buildRes.stdout.utf8)) as? [String: Any]
         #expect(receipt?["appName"] as? String == "Universal App")
-        #expect(receipt?["appId"] as? String == "com.lixiaolai.faber.universal")
+        #expect(receipt?["appId"] as? String == "review.faber.universal")
         let targetSummaries = receipt?["targets"] as? [[String: Any]] ?? []
         #expect(targetSummaries.count == 6)
 
@@ -384,8 +384,8 @@ struct FaberCLITests {
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("windows/tray-dark.ico").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("windows/BadgeLogo.scale-200.png").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("windows/Square44x44Logo.targetsize-48_altform-unplated.png").path))
-        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("linux/hicolor/512x512/apps/com.lixiaolai.faber.universal.png").path))
-        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("linux/hicolor/24x24/status/com.lixiaolai.faber.universal-attention-symbolic.png").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("linux/hicolor/512x512/apps/review.faber.universal.png").path))
+        #expect(fm.fileExists(atPath: outDir.appendingPathComponent("linux/hicolor/24x24/status/review.faber.universal-attention-symbolic.png").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("harmony/layered_image.json").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("harmony/foreground.png").path))
         #expect(fm.fileExists(atPath: outDir.appendingPathComponent("harmony/background.png").path))
@@ -403,7 +403,7 @@ struct FaberCLITests {
             "build", appleIconBundle.path,
             "--targets", "web,windows",
             "--out", bundleOutDir.path,
-            "--app-id", "com.lixiaolai.faber.bundle",
+            "--app-id", "review.faber.bundle",
             "--json",
         ])
         #expect(buildBundleRes.exitCode == 0, "stderr: \(buildBundleRes.stderr)")

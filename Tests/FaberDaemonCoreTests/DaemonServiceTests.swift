@@ -110,10 +110,44 @@ struct DaemonServiceTests {
     func agentTemplate() throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-        let template = repo.appendingPathComponent("packaging/com.lixiaolai.faber.daemon.plist")
+        let template = repo.appendingPathComponent("packaging/review.faber.daemon.plist")
         let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: template), format: nil)
         let job = try #require(plist as? NSDictionary)
         #expect(job == DaemonLaunchAgent.job(executable: "__FABERD_PATH__") as NSDictionary)
+    }
+
+    @Test("Legacy LaunchAgent cleanup unloads and removes com.lixiaolai.faber.daemon plists")
+    func legacyAgentCleanup() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("faber-legacy-agent-\(UUID().uuidString)", isDirectory: true)
+        let daemonDir = tmp.appendingPathComponent("daemon", isDirectory: true)
+        let launchAgentsDir = tmp.appendingPathComponent("LaunchAgents", isDirectory: true)
+        try fm.createDirectory(at: daemonDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: launchAgentsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let legacyDaemonPlist = daemonDir.appendingPathComponent("com.lixiaolai.faber.daemon.plist")
+        let legacyUserPlist = launchAgentsDir.appendingPathComponent("com.lixiaolai.faber.daemon.plist")
+        let currentDaemonPlist = daemonDir.appendingPathComponent("review.faber.daemon.plist")
+        try Data("legacy".utf8).write(to: legacyDaemonPlist)
+        try Data("legacy-user".utf8).write(to: legacyUserPlist)
+        try Data("current".utf8).write(to: currentDaemonPlist)
+
+        var recordedCommands: [[String]] = []
+        DaemonLaunchAgent.cleanupLegacyAgents(
+            domain: "gui/501",
+            daemonDirectory: daemonDir,
+            userLaunchAgentsDirectory: launchAgentsDir,
+            runLaunchctl: { args in
+                recordedCommands.append(args)
+                return true
+            }
+        )
+
+        #expect(recordedCommands == [["bootout", "gui/501/com.lixiaolai.faber.daemon"]])
+        #expect(!fm.fileExists(atPath: legacyDaemonPlist.path))
+        #expect(!fm.fileExists(atPath: legacyUserPlist.path))
+        #expect(fm.fileExists(atPath: currentDaemonPlist.path))
     }
 }
 #endif

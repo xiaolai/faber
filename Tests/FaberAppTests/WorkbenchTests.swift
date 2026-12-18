@@ -16,7 +16,7 @@ struct WorkbenchTests {
         #if FABER_APP_STORE
         #expect(WorkbenchMode.isAppStoreBuild == true)
         #expect(WorkbenchMode.availableModes == [.iconStudio])
-        #expect(WorkbenchMode.applicationDisplayTitle == "Faber - an icon smith")
+        #expect(WorkbenchMode.applicationDisplayTitle == "Faber Review")
         #else
         #expect(WorkbenchMode.isAppStoreBuild == false)
         #expect(WorkbenchMode.availableModes == [.workbench, .designAtlas])
@@ -24,6 +24,10 @@ struct WorkbenchTests {
         #expect(WorkbenchMode.designAtlas.displayName == "Design Atlas")
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber")
         #endif
+        #expect(WorkbenchMode.applicationSubtitle == "A workbench for Producers")
+        #expect(WorkbenchMode.websiteURL.absoluteString == "https://faber.review")
+        #expect(WorkbenchMode.supportURL.absoluteString == "https://faber.review/support")
+        #expect(WorkbenchMode.privacyURL.absoluteString == "https://faber.review/privacy")
 
         // Static hygiene invariant across Sources/FaberApp/:
         // 1. Zero Process() calls

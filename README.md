@@ -3,8 +3,9 @@
 **Unified All-Platform Icon Studio (`FaberCore`), 21-Scar Conformance Gate & Living Spec Registry (`FaberSpecRegistry` / `FaberConformance`), and CLI-First Multi-OS Live Verifier / Daemon Workbench (`FaberRuntime` / `FaberDaemonCore`).**
 
 - **App Name:** `Faber`
-- **macOS App Store Title:** `Faber - an icon smith` (sandboxed Icon Studio only, `-DFABER_APP_STORE`, zero subprocess spawns)
-- **macOS Bundle ID:** `com.lixiaolai.faber.macOS`
+- **macOS App Store Title:** `Faber Review` — *A workbench for Producers* (sandboxed Icon Studio only, `-DFABER_APP_STORE`, zero subprocess spawns)
+- **macOS Bundle ID:** `review.faber.app`
+- **Website / Support / Privacy:** `https://faber.review`
 
 ---
 
@@ -30,7 +31,7 @@ Runs, captures, inspects, diffs, and grades real native apps across local and re
 - **CLI-First Workflows:** `faber target`, `faber app`, `faber inspect`, `faber act`, `faber matrix`, `faber hig`, `faber pins`, `faber gate`, `faber audit`, `faber diff`, `faber baseline`, `faber contact-sheet`, `faber spec`, and `faber mcp`
 - **Dual Distribution Split (`#if FABER_APP_STORE`):**
   - **Direct / Developer ID (`Faber.app` + `faber` + `faberd`):** Unified Studio with **Workbench**, **Icon Studio**, and **Design Atlas** + CLI & daemon
-  - **Mac App Store (`Faber - an icon smith`):** Sandboxed **Icon Studio** only with pure-CoreGraphics `.icon` / `.appiconset` / `.icns` export and zero `Process()` calls
+  - **Mac App Store (`Faber Review`):** Sandboxed **Icon Studio** only with pure-CoreGraphics `.icon` / `.appiconset` / `.icns` export and zero `Process()` calls
 
 ---
 
@@ -85,5 +86,5 @@ faber live runners --json
 - [Runtime doctor and verified fallbacks](docs/RUNTIME-DOCTOR.md)
 - [Project eras and reproducible guideline releases](docs/GUIDELINES-LOCK.md)
 - Architecture overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Entitlements & distribution templates: `packaging/FaberAppStore.entitlements`, `packaging/FaberDirect.entitlements`, `packaging/faber.rb`, `packaging/com.lixiaolai.faber.harvest.plist`
+- Entitlements & distribution templates: `packaging/FaberAppStore.entitlements`, `packaging/FaberDirect.entitlements`, `packaging/faber.rb`, `packaging/review.faber.daemon.plist`, `packaging/review.faber.radar.plist`, `packaging/review.faber.harvest.plist`
 - CI & monthly spec drift workflows: `.github/workflows/ci.yml`, `.github/workflows/spec-harvest.yml`

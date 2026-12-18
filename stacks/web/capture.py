@@ -268,7 +268,7 @@ def capture_web(
         "os": "web",
         "browser": browser_name,
         "status": "OK",
-        "bundleId": "com.faber.web.spike",
+        "bundleId": "review.faber.web.spike",
         "windowTitle": "Faber Web App",
         "states": states_captured,
         "axeViolationCount": total_axe_violations,

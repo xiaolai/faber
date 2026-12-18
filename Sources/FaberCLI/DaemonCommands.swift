@@ -19,7 +19,7 @@ enum OrthogonalCommands {
         guard let daemonVersion, !daemonVersion.isEmpty, daemonVersion != cliVersion else {
             return (false, nil)
         }
-        let hint = "launchctl kickstart -k gui/\(getuid())/com.lixiaolai.faber.daemon"
+        let hint = "launchctl kickstart -k gui/\(getuid())/review.faber.daemon"
         return (true, "faberd version (\(daemonVersion)) differs from faber CLI (\(cliVersion)). Restart faberd via: \(hint)")
     }
 
@@ -193,7 +193,7 @@ extension CLIParser {
         switch verb {
         case "status": return .daemon(.status(json: json))
         case "start", "stop":
-            throw CLIError.usage("faber daemon \(verb) is not supported. Manage faberd via launchctl (com.lixiaolai.faber.daemon) or run 'faber daemon status'.")
+            throw CLIError.usage("faber daemon \(verb) is not supported. Manage faberd via launchctl (review.faber.daemon) or run 'faber daemon status'.")
         default: throw CLIError.usage("Unknown daemon verb '\(verb)'. Valid verb: status.")
         }
     }

@@ -93,7 +93,7 @@ ASSET_DIRS=(conformance stacks guidelines schemas)
 
 if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
     ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberAppStore.entitlements"
-    DISPLAY_NAME="Faber - an icon smith"
+    DISPLAY_NAME="Faber Review"
 else
     ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberDirect.entitlements"
     DISPLAY_NAME="Faber"
@@ -234,7 +234,7 @@ cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<PLIST
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.lixiaolai.faber.macOS</string>
+    <string>review.faber.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -379,6 +379,12 @@ if [[ "${INSTALL_CLI}" -eq 1 ]]; then
         CLI_STAGED="$(mktemp "${CLI_INSTALL_DIR}/.${helper}.stage.XXXXXX")"
         install -m 755 "${APP_BUNDLE}/Contents/Helpers/${helper}" "${CLI_STAGED}"
         mv -f "${CLI_STAGED}" "${CLI_INSTALL_DIR}/${helper}"
+    done
+    # One-time cleanup of legacy LaunchAgents so existing machines never run duplicate daemons/radar jobs.
+    UID_NUM="$(id -u)"
+    for legacy_label in com.lixiaolai.faber.daemon com.lixiaolai.faber.radar; do
+        /bin/launchctl bootout "gui/${UID_NUM}/${legacy_label}" 2>/dev/null || true
+        rm -f "${HOME}/.faber/daemon/${legacy_label}.plist" "${HOME}/Library/LaunchAgents/${legacy_label}.plist" 2>/dev/null || true
     done
     echo "OK: Built and verified ${APP_BUNDLE} (${DISPLAY_NAME} ${APP_VERSION}) and installed ${HELPERS[*]}"
 else
