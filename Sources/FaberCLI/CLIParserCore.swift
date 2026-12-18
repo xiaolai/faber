@@ -155,6 +155,7 @@ enum CLICommand: Equatable, Sendable {
     case pins(PinsVerb)
     case daemon(DaemonVerb)
     case status(json: Bool)
+    case design(DesignCommand)
 }
 
 enum CLIParser {
@@ -238,6 +239,8 @@ enum CLIParser {
             return try parseContactSheet(Array(arguments.dropFirst()))
         case "mcp":
             return try parseMCP(Array(arguments.dropFirst()))
+        case "design":
+            return try DesignCommands.parse(Array(arguments.dropFirst()))
         default:
             throw CLIError.usage("Unknown command '\(first)'. Run '\(CLIConstants.toolName) --help' for usage.")
         }

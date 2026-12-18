@@ -305,6 +305,8 @@ enum CLIRunner {
                 return try OrthogonalCommands.daemon(verb)
             case .status(let json):
                 return try OrthogonalCommands.status(json: json)
+            case .design(let command):
+                return DesignCommands.run(command)
             }
         } catch let error as ResourceGovernor.Refusal {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: 3, json: wantsJSON)
