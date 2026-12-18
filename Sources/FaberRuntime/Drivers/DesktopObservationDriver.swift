@@ -1,10 +1,32 @@
 import FaberProtocol
 import Foundation
 
+/// Resolution result when decoding a `NativeSceneExpectation` from `LiveSession.metadata`.
+public enum NativeSceneExpectationResolution: Equatable, Sendable {
+    case absent
+    case valid(NativeSceneExpectation)
+    case malformed(String)
+}
+
 /// Native inspect/act transport. All three guests use screen coordinates, so
 /// observation must never use the legacy app-window crops or re-open a route
 /// while trying to capture it. These one-shot images are sampled previews.
 public struct DesktopObservationDriver: NativeObservationDriver {
+    public static let canonicalExportSheetSceneID = "icon-studio.export-sheet"
+    public static let canonicalExportFixtureAppName = "Faber Export Fixture"
+    public static let acceptedExportSheetSceneIDs: Set<String> = [
+        canonicalExportSheetSceneID,
+        "studio.export-sheet",
+        "export-sheet",
+    ]
+    public static let acceptedFixtureAppearances: Set<String> = [
+        "default-light",
+        "light",
+        "dark",
+        "clear",
+        "tinted",
+    ]
+
     private let executor: any RuntimeCommandExecutor
 
     public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
@@ -221,18 +243,174 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         return try MacOSLiveAdapter.parseIdentityJSON(output.stdout, exitCode: output.exitCode)
     }
 
+    /// Builds canonical CLI launch arguments for a design scene/fixture launch, rejecting unknown
+    /// scene IDs or appearance values explicitly rather than silently falling back.
+    public static func canonicalDesignLaunchArguments(
+        sceneID: String,
+        fixtureAppName: String? = nil,
+        fixtureAppearance: String? = nil
+    ) throws -> [String] {
+        let trimmedScene = sceneID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedScene.isEmpty, acceptedExportSheetSceneIDs.contains(trimmedScene.lowercased()) else {
+            throw LiveRuntimeError.invalidInput(
+                "Unknown design scene/fixture '\(sceneID)'. Expected '\(canonicalExportSheetSceneID)'."
+            )
+        }
+        var result = ["--design-scene", canonicalExportSheetSceneID]
+        let trimmedName = fixtureAppName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (trimmedName?.isEmpty == false) ? trimmedName! : canonicalExportFixtureAppName
+        result += ["--design-fixture-app-name", resolvedName]
+        if let rawAppearance = fixtureAppearance?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawAppearance.isEmpty {
+            let normalized = rawAppearance.lowercased()
+            guard acceptedFixtureAppearances.contains(normalized) else {
+                throw LiveRuntimeError.invalidInput(
+                    "Unknown design fixture appearance '\(rawAppearance)'."
+                )
+            }
+            result += ["--design-fixture-appearance", normalized]
+        }
+        return result
+    }
+
+    /// Returns `true` when `metadata` enables mandatory native scene evidence enforcement.
+    public static func isSceneEvidenceEnforced(metadata: [String: String]) -> Bool {
+        if let raw = metadata["enforceSceneEvidence"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+           ["1", "true", "yes", "required"].contains(raw) {
+            return true
+        }
+        if let mode = metadata["sceneEnforcement"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+           ["mandatory", "required", "strict"].contains(mode) {
+            return true
+        }
+        return false
+    }
+
+    /// Resolves a `NativeSceneExpectation` from `LiveSession.metadata`, distinguishing
+    /// `.absent` from `.malformed` so mandatory enforcement never falls back to plain observation.
+    public static func resolveSceneExpectation(metadata: [String: String]) -> NativeSceneExpectationResolution {
+        if let rawJSON = metadata["sceneExpectation"] {
+            let trimmed = rawJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
+                return .malformed("sceneExpectation is empty")
+            }
+            do {
+                let decoded = try JSONDecoder().decode(NativeSceneExpectation.self, from: data)
+                return .valid(decoded)
+            } catch {
+                return .malformed("invalid sceneExpectation JSON")
+            }
+        }
+
+        let rawRoute = metadata["expectedRoute"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawFixture = metadata["expectedFixture"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPartialFlatFields = (rawRoute?.isEmpty == false) || (rawFixture?.isEmpty == false)
+        guard let expectedRoute = rawRoute, !expectedRoute.isEmpty,
+              let expectedFixture = rawFixture, !expectedFixture.isEmpty,
+              let expectedBundleID = metadata["bundleId"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !expectedBundleID.isEmpty else {
+            return hasPartialFlatFields
+                ? .malformed("incomplete expectedRoute/expectedFixture/bundleId metadata")
+                : .absent
+        }
+
+        let itemIDs = (metadata["expectedItemIDs"] ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let selectedIDs = Set(
+            (metadata["expectedSelectedIDs"] ?? "")
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        return .valid(NativeSceneExpectation(
+            expectedRoute: expectedRoute,
+            expectedFixture: expectedFixture,
+            expectedBundleID: expectedBundleID,
+            expectedBinaryPath: metadata["expectedBinaryPath"],
+            expectedBinarySHA256: metadata["expectedBinarySHA256"],
+            previousPID: metadata["previousPID"].flatMap(Int32.init),
+            expectedWindowTitle: metadata["expectedWindowTitle"],
+            requireSheet: metadata["requireSheet"] != "0",
+            expectedViewport: nil,
+            expectedItemIDs: itemIDs,
+            expectedSelectedIDs: selectedIDs,
+            minimumHelperProtocolVersion: metadata["minimumHelperProtocolVersion"].flatMap(Int.init) ?? 2
+        ))
+    }
+
+    /// Checks the mandatory enforcement flag BEFORE decoding expectations.
+    /// When enforcement is enabled and the expectation payload is missing or malformed,
+    /// immediately throws `MISSING_EVIDENCE` (never falling back to plain observation).
+    public static func requireMandatorySceneExpectation(metadata: [String: String]) throws -> NativeSceneExpectation? {
+        let enforced = isSceneEvidenceEnforced(metadata: metadata)
+        let resolution = resolveSceneExpectation(metadata: metadata)
+        if enforced {
+            switch resolution {
+            case .valid(let expectation):
+                return expectation
+            case .absent:
+                throw LiveRuntimeError.invalidInput(
+                    "MISSING_EVIDENCE: Mandatory native scene enforcement is enabled, but scene expectation is missing."
+                )
+            case .malformed(let detail):
+                throw LiveRuntimeError.invalidInput(
+                    "MISSING_EVIDENCE: Mandatory native scene enforcement is enabled, but scene expectation is malformed (\(detail))."
+                )
+            }
+        }
+        if case .valid(let expectation) = resolution {
+            return expectation
+        }
+        return nil
+    }
+
     /// Performs a verified clean launch of a whitelisted app bundle inside the isolated macOS guest,
-    /// refusing stale PIDs, dual PIDs, or binary digest mismatches.
+    /// refusing stale PIDs, dual PIDs, or binary digest mismatches, and forwarding canonical scene/fixture launch args.
     public func cleanLaunch(
         _ session: LiveSession,
         appPath: String,
         expectedSHA256: String? = nil,
-        previousPID: Int32? = nil
+        previousPID: Int32? = nil,
+        sceneID: String? = nil,
+        fixtureAppName: String? = nil,
+        fixtureAppearance: String? = nil,
+        launchArguments: [String] = []
     ) throws -> GuestProcessIdentity {
         guard session.platform == .macos else { throw unsupported(session) }
         var args = ["clean-launch"] + (try bundleArguments(session)) + ["--app-path", appPath]
         if let expectedSHA256 { args += ["--expected-sha256", expectedSHA256] }
         if let previousPID { args += ["--previous-pid", "\(previousPID)"] }
+
+        let resolvedScene = sceneID
+            ?? session.metadata["designScene"]
+            ?? session.metadata["sceneID"]
+            ?? session.metadata["designFixture"]
+        let resolvedAppName = fixtureAppName
+            ?? session.metadata["designFixtureAppName"]
+            ?? session.metadata["syntheticAppName"]
+        let resolvedAppearance = fixtureAppearance
+            ?? session.metadata["designFixtureAppearance"]
+            ?? session.metadata["appearance"]
+
+        var forwardedArgs: [String] = []
+        if let resolvedScene {
+            forwardedArgs += try Self.canonicalDesignLaunchArguments(
+                sceneID: resolvedScene,
+                fixtureAppName: resolvedAppName,
+                fixtureAppearance: resolvedAppearance
+            )
+        }
+        forwardedArgs += launchArguments
+        for launchArg in forwardedArgs {
+            args += ["--launch-arg", launchArg]
+        }
+
         let output = try executor.execute(try mac(session, args))
         return try MacOSLiveAdapter.parseIdentityJSON(output.stdout, exitCode: output.exitCode)
     }

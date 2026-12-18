@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 enum ExportSheetAccessibilityID {
     static let sheet = "export.sheet"
     static let route = "faber.route"
-    static let routeValue = "studio.export-sheet"
+    static let routeValue = "icon-studio.export-sheet"
     static let fixture = "faber.fixture"
     static let subtitle = "export.subtitle"
     static let toggleAll = "export.toggleAll"

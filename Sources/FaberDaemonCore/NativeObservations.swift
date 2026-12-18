@@ -24,8 +24,49 @@ final class NativeObservations: Sendable {
         self.desktop = desktop
     }
 
+    struct EnforcedSceneObservation: Sendable {
+        let observation: InspectObservation
+        let report: NativeSceneReport
+    }
+
     func latestSceneReport(for sessionId: String) -> NativeSceneReport? {
         sceneReports.withLock { $0[sessionId] }
+    }
+
+    func cleanLaunch(
+        _ live: LiveSession,
+        appPath: String,
+        expectedSHA256: String? = nil,
+        previousPID: Int32? = nil,
+        sceneID: String? = nil,
+        fixtureAppName: String? = nil,
+        fixtureAppearance: String? = nil,
+        launchArguments: [String] = []
+    ) throws -> GuestProcessIdentity {
+        guard let desktopDriver = driver(live) as? DesktopObservationDriver else {
+            throw JSONRPCError.offline("Clean launch requires DesktopObservationDriver on macOS.")
+        }
+        bindings.withLock { $0[live.sessionId] = nil }
+        sceneReports.withLock { $0[live.sessionId] = nil }
+        return try desktopDriver.cleanLaunch(
+            live,
+            appPath: appPath,
+            expectedSHA256: expectedSHA256,
+            previousPID: previousPID,
+            sceneID: sceneID,
+            fixtureAppName: fixtureAppName,
+            fixtureAppearance: fixtureAppearance,
+            launchArguments: launchArguments
+        )
+    }
+
+    func cleanQuit(_ live: LiveSession, expectedPID: Int32? = nil) throws -> [Int32] {
+        guard let desktopDriver = driver(live) as? DesktopObservationDriver else {
+            throw JSONRPCError.offline("Clean quit requires DesktopObservationDriver on macOS.")
+        }
+        bindings.withLock { $0[live.sessionId] = nil }
+        sceneReports.withLock { $0[live.sessionId] = nil }
+        return try desktopDriver.cleanQuit(live, expectedPID: expectedPID)
     }
 
     private func driver(_ live: LiveSession) -> any NativeObservationDriver {
@@ -40,6 +81,11 @@ final class NativeObservations: Sendable {
         bindings.withLock { $0[live.sessionId] = nil }
         tails.withLock { $0[live.sessionId] = nil }
         sceneReports.withLock { $0[live.sessionId] = nil }
+        if live.platform == .macos,
+           live.metadata["cleanQuitOnClose"] == "1",
+           let desktopDriver = driver(live) as? DesktopObservationDriver {
+            _ = try? desktopDriver.cleanQuit(live, expectedPID: live.metadata["expectedPID"].flatMap(Int32.init))
+        }
         driver(live).close(live)
     }
 
@@ -184,18 +230,68 @@ final class NativeObservations: Sendable {
     }
 
     func inspect(_ request: InspectRequest, live: LiveSession) throws -> InspectObservation {
+        // Check mandatory enforcement flag BEFORE decoding/falling back so missing or malformed
+        // expectations immediately return MISSING_EVIDENCE instead of falling back to plain observation.
+        let enforced = DesktopObservationDriver.isSceneEvidenceEnforced(metadata: live.metadata)
+        let resolution = DesktopObservationDriver.resolveSceneExpectation(metadata: live.metadata)
+        let expectation: NativeSceneExpectation?
+        if enforced {
+            switch resolution {
+            case .valid(let decoded):
+                expectation = decoded
+            case .absent:
+                throw JSONRPCError.offline(
+                    "MISSING_EVIDENCE: Mandatory native scene enforcement is enabled, but scene expectation is missing."
+                )
+            case .malformed(let detail):
+                throw JSONRPCError.offline(
+                    "MISSING_EVIDENCE: Mandatory native scene enforcement is enabled, but scene expectation is malformed (\(detail))."
+                )
+            }
+        } else {
+            if case .valid(let decoded) = resolution {
+                expectation = decoded
+            } else {
+                expectation = nil
+            }
+        }
+
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
         let sampled = try sample(live, until: deadline, retry: false)
         let observed = try observation(sampled, request: request, live: live)
-        if let expectation = Self.sceneExpectation(from: live) {
+        if let expectation {
             let report = evaluateSample(sampled, observed: observed, sessionId: live.sessionId, expectation: expectation)
-            if live.metadata["enforceSceneEvidence"] == "1" && !report.isPass {
+            if enforced && !report.isPass {
                 let details = report.incomparableReasons.map(\.rawValue) + report.failureReasons
                 let suffix = details.isEmpty ? report.verdict.rawValue : details.joined(separator: ",")
-                throw JSONRPCError.offline("Native scene evidence \(report.verdict.rawValue): \(suffix)")
+                let prefix = report.verdict == .incomparable ? "MISSING_EVIDENCE: " : ""
+                throw JSONRPCError.offline("\(prefix)Native scene evidence \(report.verdict.rawValue): \(suffix)")
             }
         }
         return observed
+    }
+
+    /// Runs an enforced native scene inspection and returns both the observation and the recorded `latestSceneReport`.
+    func inspectEnforcedScene(_ request: InspectRequest, live: LiveSession) throws -> EnforcedSceneObservation {
+        var metadata = live.metadata
+        if !DesktopObservationDriver.isSceneEvidenceEnforced(metadata: metadata) {
+            metadata["enforceSceneEvidence"] = "1"
+        }
+        let enforcedLive = LiveSession(
+            sessionId: live.sessionId,
+            platform: live.platform,
+            device: live.device,
+            posture: live.posture,
+            host: live.host,
+            status: live.status,
+            startedAt: live.startedAt,
+            metadata: metadata
+        )
+        let obs = try inspect(request, live: enforcedLive)
+        guard let report = latestSceneReport(for: live.sessionId) else {
+            throw JSONRPCError.offline("MISSING_EVIDENCE: Enforced native scene inspection did not record a scene report.")
+        }
+        return EnforcedSceneObservation(observation: obs, report: report)
     }
 
     private func evaluateSample(
@@ -216,40 +312,10 @@ final class NativeObservations: Sendable {
     /// Decodes an optional `NativeSceneExpectation` from `LiveSession.metadata` so production
     /// `inspect` calls automatically evaluate native scene evidence via `evaluateScene`.
     static func sceneExpectation(from live: LiveSession) -> NativeSceneExpectation? {
-        if let rawJSON = live.metadata["sceneExpectation"],
-           let data = rawJSON.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode(NativeSceneExpectation.self, from: data) {
-            return decoded
+        if case .valid(let expectation) = DesktopObservationDriver.resolveSceneExpectation(metadata: live.metadata) {
+            return expectation
         }
-        guard let expectedRoute = live.metadata["expectedRoute"], !expectedRoute.isEmpty,
-              let expectedFixture = live.metadata["expectedFixture"], !expectedFixture.isEmpty,
-              let expectedBundleID = live.metadata["bundleId"], !expectedBundleID.isEmpty else {
-            return nil
-        }
-        let itemIDs = (live.metadata["expectedItemIDs"] ?? "")
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        let selectedIDs = Set(
-            (live.metadata["expectedSelectedIDs"] ?? "")
-                .split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-        )
-        return NativeSceneExpectation(
-            expectedRoute: expectedRoute,
-            expectedFixture: expectedFixture,
-            expectedBundleID: expectedBundleID,
-            expectedBinaryPath: live.metadata["expectedBinaryPath"],
-            expectedBinarySHA256: live.metadata["expectedBinarySHA256"],
-            previousPID: live.metadata["previousPID"].flatMap(Int32.init),
-            expectedWindowTitle: live.metadata["expectedWindowTitle"],
-            requireSheet: live.metadata["requireSheet"] != "0",
-            expectedViewport: nil,
-            expectedItemIDs: itemIDs,
-            expectedSelectedIDs: selectedIDs,
-            minimumHelperProtocolVersion: live.metadata["minimumHelperProtocolVersion"].flatMap(Int.init) ?? 2
-        )
+        return nil
     }
 
     /// Evaluates a native scene against `expectation` using strictly independent observations.

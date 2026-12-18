@@ -849,7 +849,8 @@ struct NativeSceneEvidenceTests {
             encoding: .utf8
         )
         #expect(nativeObsSource.contains("evaluateSample("))
-        #expect(nativeObsSource.contains("sceneExpectation(from: live)"))
+        #expect(nativeObsSource.contains("isSceneEvidenceEnforced(metadata: live.metadata)"))
+        #expect(nativeObsSource.contains("resolveSceneExpectation(metadata: live.metadata)"))
         #expect(nativeObsSource.contains("latestSceneReport(for "))
         #expect(nativeObsSource.contains("observedEvidence(live, normalizedNodes: normalizedNodes)"))
 
@@ -859,15 +860,182 @@ struct NativeSceneEvidenceTests {
         )
         #expect(faberAppSource.contains("--design-fixture"))
         #expect(faberAppSource.contains("FABER_DESIGN_FIXTURE"))
+        #expect(faberAppSource.contains("icon-studio.export-sheet"))
+        #expect(faberAppSource.contains("Faber Export Fixture"))
+        #expect(faberAppSource.contains("makeIsolatedDefaults"))
+        #expect(faberAppSource.contains(".defaultAppStorage("))
         #expect(faberAppSource.contains("ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)"))
+        #expect(nativeObsSource.contains("MISSING_EVIDENCE"))
+        #expect(nativeObsSource.contains("inspectEnforcedScene("))
+        #expect(nativeObsSource.contains("func cleanLaunch("))
+        #expect(nativeObsSource.contains("func cleanQuit("))
 
         let exportSheetSource = try String(
             contentsOf: repoRoot.appendingPathComponent("Sources/FaberApp/IconStudio/ExportSheetView.swift"),
             encoding: .utf8
         )
         #expect(exportSheetSource.contains("faber.route"))
-        #expect(exportSheetSource.contains("studio.export-sheet"))
+        #expect(exportSheetSource.contains("icon-studio.export-sheet"))
         #expect(exportSheetSource.contains("export.subtitle"))
         #expect(exportSheetSource.contains("ExportSheetAccessibilityID.platformToggle(target)"))
+    }
+
+    // MARK: - Re-Audit Track R4 Regressions (High 4a, 4b, 4c)
+
+    @Test("Canonical icon-studio.export-sheet launch mapping forwards args in cleanLaunch and rejects unknown scene/appearance")
+    func canonicalExportSheetLaunchMappingAndRejection() throws {
+        // 1. Canonical sceneID + default fixture name
+        let canonicalArgs = try DesktopObservationDriver.canonicalDesignLaunchArguments(
+            sceneID: "icon-studio.export-sheet"
+        )
+        #expect(canonicalArgs == [
+            "--design-scene", "icon-studio.export-sheet",
+            "--design-fixture-app-name", "Faber Export Fixture",
+        ])
+
+        // 2. Custom app name + dark appearance
+        let darkArgs = try DesktopObservationDriver.canonicalDesignLaunchArguments(
+            sceneID: "icon-studio.export-sheet",
+            fixtureAppName: "Faber Export Fixture",
+            fixtureAppearance: "dark"
+        )
+        #expect(darkArgs == [
+            "--design-scene", "icon-studio.export-sheet",
+            "--design-fixture-app-name", "Faber Export Fixture",
+            "--design-fixture-appearance", "dark",
+        ])
+
+        // 3. Unknown sceneID and unknown appearance are explicitly rejected
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try DesktopObservationDriver.canonicalDesignLaunchArguments(sceneID: "unknown.scene")
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try DesktopObservationDriver.canonicalDesignLaunchArguments(
+                sceneID: "icon-studio.export-sheet",
+                fixtureAppearance: "neon-rainbow"
+            )
+        }
+
+        // 4. DesktopObservationDriver.cleanLaunch forwards canonical launch args from session metadata
+        let identityJSON = """
+        {"ok":true,"detail":"Verified","protocolVersion":2,"bundleIdentifier":"\(Self.expectedBundle)",
+         "pid":5300,"launchGeneration":"5300-1700000003000000","executablePath":"\(Self.expectedBinaryPath)",
+         "binarySHA256":"\(Self.expectedBinarySHA)","isFrontmost":true,"foregroundWindowTitle":"Faber — Export",
+         "foregroundWindowOwnerPID":5300,"foregroundWindowID":89,"hasActiveSheet":true,
+         "sheetTitle":"Export Icons","sheetOwnerPID":5300,"matchingPIDs":[5300]}
+        """
+        let guest = MockGuestExecutor([.init(exitCode: 0, stdoutString: identityJSON)])
+        let driver = DesktopObservationDriver(executor: guest)
+        let session = makeSession(metadata: [
+            "sceneID": "icon-studio.export-sheet",
+            "syntheticAppName": "Faber Export Fixture",
+            "appearance": "default-light",
+        ])
+        let launched = try driver.cleanLaunch(
+            session,
+            appPath: "/tmp/faber-staging/Faber.app",
+            expectedSHA256: Self.expectedBinarySHA,
+            previousPID: 5200
+        )
+        #expect(launched.pid == 5300)
+        let sentArgs = try #require(guest.history.first?.arguments)
+        #expect(sentArgs.contains("--launch-arg"))
+        #expect(sentArgs.contains("--design-scene"))
+        #expect(sentArgs.contains("icon-studio.export-sheet"))
+        #expect(sentArgs.contains("Faber Export Fixture"))
+        #expect(sentArgs.contains("default-light"))
+
+        // 5. cleanLaunch rejects unknown scene metadata before executing guest command
+        let badSession = makeSession(metadata: ["sceneID": "bogus.scene"])
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try driver.cleanLaunch(badSession, appPath: "/tmp/faber-staging/Faber.app")
+        }
+        #expect(guest.history.count == 1)
+    }
+
+    @Test("Mandatory scene enforcement rejects missing or malformed expectations with MISSING_EVIDENCE before fallback")
+    func mandatorySceneEnforcementMissingAndMalformedExpectations() throws {
+        // 1. Missing expectation under enforceSceneEvidence=1 -> throws MISSING_EVIDENCE
+        do {
+            _ = try DesktopObservationDriver.requireMandatorySceneExpectation(
+                metadata: ["enforceSceneEvidence": "1", "bundleId": Self.expectedBundle]
+            )
+            Issue.record("Expected MISSING_EVIDENCE error when expectation is missing under mandatory enforcement")
+        } catch let error as LiveRuntimeError {
+            #expect(error.localizedDescription.contains("MISSING_EVIDENCE"))
+        }
+
+        // 2. Malformed JSON sceneExpectation under enforceSceneEvidence=1 -> throws MISSING_EVIDENCE
+        do {
+            _ = try DesktopObservationDriver.requireMandatorySceneExpectation(
+                metadata: [
+                    "enforceSceneEvidence": "1",
+                    "sceneExpectation": "{not valid json",
+                    "expectedRoute": "icon-studio.export-sheet",
+                    "expectedFixture": "Exports Faber Export Fixture (Light appearance)",
+                    "bundleId": Self.expectedBundle,
+                ]
+            )
+            Issue.record("Expected MISSING_EVIDENCE error when sceneExpectation JSON is malformed")
+        } catch let error as LiveRuntimeError {
+            #expect(error.localizedDescription.contains("MISSING_EVIDENCE"))
+            #expect(error.localizedDescription.contains("malformed"))
+        }
+
+        // 3. Partial flat metadata (missing expectedFixture) under sceneEnforcement=mandatory -> throws MISSING_EVIDENCE
+        do {
+            _ = try DesktopObservationDriver.requireMandatorySceneExpectation(
+                metadata: [
+                    "sceneEnforcement": "mandatory",
+                    "expectedRoute": "icon-studio.export-sheet",
+                    "bundleId": Self.expectedBundle,
+                ]
+            )
+            Issue.record("Expected MISSING_EVIDENCE error when flat metadata is incomplete")
+        } catch let error as LiveRuntimeError {
+            #expect(error.localizedDescription.contains("MISSING_EVIDENCE"))
+        }
+
+        // 4. Valid JSON expectation under enforceSceneEvidence=1 -> succeeds
+        let validExpectation = try makeExpectation()
+        let encoded = String(decoding: try JSONEncoder().encode(validExpectation), as: UTF8.self)
+        let resolved = try DesktopObservationDriver.requireMandatorySceneExpectation(
+            metadata: ["enforceSceneEvidence": "1", "sceneExpectation": encoded]
+        )
+        #expect(resolved == validExpectation)
+
+        // 5. Non-enforced missing expectation -> returns nil cleanly
+        let nonEnforced = try DesktopObservationDriver.requireMandatorySceneExpectation(
+            metadata: ["bundleId": Self.expectedBundle]
+        )
+        #expect(nonEnforced == nil)
+    }
+
+    @Test("examples/faber.design.v1.json spacingBinding locator matches ExportSheetView.swift:148 uniquely")
+    func designManifestSpacingLocatorSync() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let manifestData = try Data(contentsOf: repoRoot.appendingPathComponent("examples/faber.design.v1.json"))
+        let manifestJSON = try #require(try JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
+        let binding = try #require(manifestJSON["spacingBinding"] as? [String: Any])
+        let file = try #require(binding["file"] as? String)
+        let line = try #require(binding["line"] as? Int)
+        let symbol = try #require(binding["symbol"] as? String)
+
+        #expect(file == "Sources/FaberApp/IconStudio/ExportSheetView.swift")
+        #expect(line == 148)
+        #expect(symbol == "StudioMetrics.spaceXS")
+
+        let source = try String(contentsOf: repoRoot.appendingPathComponent(file), encoding: .utf8)
+        let lines = source.components(separatedBy: .newlines)
+        #expect(lines.count >= line)
+        #expect(lines[line - 1].contains(symbol))
+
+        // Verify unique symbol binding in ExportSheetView.swift
+        let matchingLines = lines.enumerated().filter { $0.element.contains(symbol) }.map { $0.offset + 1 }
+        #expect(matchingLines == [148])
     }
 }

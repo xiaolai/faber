@@ -3,24 +3,43 @@ import FaberCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Restricted fixture launch configuration parsed from CLI flags (`--design-fixture`)
-/// or environment (`FABER_DESIGN_FIXTURE`). Never enables real filesystem export or pickers.
+/// Validation error thrown when an unknown design scene, fixture, or appearance is supplied.
+enum FaberDesignFixtureLaunchError: Error, Equatable, LocalizedError {
+    case unknownSceneOrFixture(String)
+    case unknownAppearance(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unknownSceneOrFixture(let raw):
+            return "Unknown design scene/fixture '\(raw)'. Expected '\(FaberDesignFixtureLaunchConfig.canonicalExportSheetSceneID)'."
+        case .unknownAppearance(let raw):
+            return "Unknown design fixture appearance '\(raw)'. Expected one of: default-light, light, dark, clear, tinted."
+        }
+    }
+}
+
+/// Restricted fixture launch configuration parsed from CLI flags (`--design-scene` / `--design-fixture`)
+/// or environment (`FABER_DESIGN_SCENE` / `FABER_DESIGN_FIXTURE`). Never enables real filesystem export or pickers.
 struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
+    static let canonicalExportSheetSceneID = "icon-studio.export-sheet"
+    static let canonicalExportFixtureAppName = "Faber Export Fixture"
+
+    /// Accepted identifiers for the export-sheet scene, with canonical `icon-studio.export-sheet` first.
+    /// Any non-empty scene/fixture value outside this set is explicitly rejected via `validationError`.
     static let exportSheetIdentifiers: Set<String> = [
-        "export-sheet",
+        canonicalExportSheetSceneID,
         "studio.export-sheet",
-        "export",
-        "1",
-        "true",
+        "export-sheet",
     ]
 
     let fixtureID: String?
+    let canonicalSceneID: String?
     let syntheticAppName: String
     let appearance: IconAppearance
+    let validationError: String?
 
     var isExportSheetFixture: Bool {
-        guard let fixtureID else { return false }
-        return Self.exportSheetIdentifiers.contains(fixtureID.lowercased())
+        validationError == nil && canonicalSceneID == Self.canonicalExportSheetSceneID
     }
 
     static func current() -> FaberDesignFixtureLaunchConfig {
@@ -28,6 +47,20 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
             arguments: ProcessInfo.processInfo.arguments,
             environment: ProcessInfo.processInfo.environment
         )
+    }
+
+    static func parseStrict(
+        arguments: [String],
+        environment: [String: String]
+    ) throws -> FaberDesignFixtureLaunchConfig {
+        let parsed = parse(arguments: arguments, environment: environment)
+        if let err = parsed.validationError {
+            if err.contains("appearance") {
+                throw FaberDesignFixtureLaunchError.unknownAppearance(err)
+            }
+            throw FaberDesignFixtureLaunchError.unknownSceneOrFixture(parsed.fixtureID ?? err)
+        }
+        return parsed
     }
 
     static func parse(
@@ -43,7 +76,7 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
                     if idx + 1 < arguments.count, !arguments[idx + 1].hasPrefix("--") {
                         return arguments[idx + 1]
                     }
-                    return "studio.export-sheet"
+                    return canonicalExportSheetSceneID
                 }
                 if arg.hasPrefix(prefix) {
                     return String(arg.dropFirst(prefix.count))
@@ -53,29 +86,72 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
             return nil
         }
 
-        let rawFixture = (cliOption("--design-fixture") ?? environment["FABER_DESIGN_FIXTURE"])?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawFixture = (
+            cliOption("--design-scene")
+                ?? cliOption("--design-fixture")
+                ?? environment["FABER_DESIGN_SCENE"]
+                ?? environment["FABER_DESIGN_FIXTURE"]
+        )?.trimmingCharacters(in: .whitespacesAndNewlines)
         let fixtureID = (rawFixture?.isEmpty == false) ? rawFixture : nil
 
-        let rawAppName = (cliOption("--design-fixture-app-name") ?? environment["FABER_DESIGN_FIXTURE_APP_NAME"])?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let appName = (rawAppName?.isEmpty == false) ? rawAppName! : "SyntheticIcon"
+        var canonicalSceneID: String?
+        var validationError: String?
+        if let fixtureID {
+            if Self.exportSheetIdentifiers.contains(fixtureID.lowercased()) {
+                canonicalSceneID = Self.canonicalExportSheetSceneID
+            } else {
+                validationError = FaberDesignFixtureLaunchError.unknownSceneOrFixture(fixtureID).localizedDescription
+            }
+        }
 
-        let rawAppearance = (cliOption("--design-fixture-appearance") ?? environment["FABER_DESIGN_FIXTURE_APPEARANCE"])?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawAppName = (
+            cliOption("--design-fixture-app-name")
+                ?? environment["FABER_DESIGN_FIXTURE_APP_NAME"]
+        )?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appName = (rawAppName?.isEmpty == false) ? rawAppName! : Self.canonicalExportFixtureAppName
+
+        let rawAppearance = (
+            cliOption("--design-fixture-appearance")
+                ?? environment["FABER_DESIGN_FIXTURE_APPEARANCE"]
+        )?.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        let appearance: IconAppearance = switch rawAppearance {
-        case "dark": .dark
-        case "clear": .clear
-        case "tinted": .tinted
-        default: .defaultLight
+        let appearance: IconAppearance
+        if let rawAppearance, !rawAppearance.isEmpty {
+            switch rawAppearance {
+            case "default-light", "light":
+                appearance = .defaultLight
+            case "dark":
+                appearance = .dark
+            case "clear":
+                appearance = .clear
+            case "tinted":
+                appearance = .tinted
+            default:
+                appearance = .defaultLight
+                if validationError == nil {
+                    validationError = FaberDesignFixtureLaunchError.unknownAppearance(rawAppearance).localizedDescription
+                }
+            }
+        } else {
+            appearance = .defaultLight
         }
 
         return FaberDesignFixtureLaunchConfig(
             fixtureID: fixtureID,
+            canonicalSceneID: canonicalSceneID,
             syntheticAppName: appName,
-            appearance: appearance
+            appearance: appearance,
+            validationError: validationError
         )
+    }
+
+    /// Creates an ephemeral isolated `UserDefaults` domain for fixture launches so prior runs
+    /// never leak persisted preferences into fixture mode and fixture runs never mutate standard defaults.
+    static func makeIsolatedDefaults(suiteName: String? = nil) -> (suiteName: String, defaults: UserDefaults) {
+        let resolvedSuite = suiteName ?? "com.lixiaolai.faber.fixture.\(ProcessInfo.processInfo.processIdentifier).\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: resolvedSuite) ?? UserDefaults()
+        defaults.removePersistentDomain(forName: resolvedSuite)
+        return (resolvedSuite, defaults)
     }
 
     @MainActor
@@ -92,20 +168,59 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
 /// Direct build: single-window 3-column shell switching in-place between Workbench (`⌘0`), Icon Studio (`⇧⌘I`), and Design Atlas (`⇧⌘H`).
 @main
 struct FaberApp: App {
-    private let fixtureLaunchConfig = FaberDesignFixtureLaunchConfig.current()
+    private let fixtureLaunchConfig: FaberDesignFixtureLaunchConfig
+    private let appStorageDefaults: UserDefaults
     @State private var viewModel = StudioViewModel()
     #if DirectStudio && !FABER_APP_STORE
     @State private var workbenchViewModel = WorkbenchViewModel()
     @State private var atlasViewModel = HIGAtlasViewModel()
-    @AppStorage("faber.ui.activeWorkspace") private var activeWorkspaceRaw: String = WorkbenchMode.workbench.rawValue
+    @AppStorage private var activeWorkspaceRaw: String
     #endif
-    @AppStorage(FaberSidebarPreferences.leftSidebarVisibleKey)
-    private var leftSidebarVisible: Bool = FaberSidebarPreferences.defaultLeftSidebarVisible
-    @AppStorage(FaberSidebarPreferences.rightInspectorVisibleKey)
-    private var isInspectorPresented: Bool = FaberSidebarPreferences.defaultRightInspectorVisible
-    @AppStorage("faber.ui.toolbarDisplayMode") private var toolbarDisplayModeRaw: String = FaberToolbarDisplayMode.iconOnly.rawValue
-    @AppStorage("faber.ui.userCustomizedWindowFrame") private var userCustomizedWindowFrame: Bool = false
+    @AppStorage private var leftSidebarVisible: Bool
+    @AppStorage private var isInspectorPresented: Bool
+    @AppStorage private var toolbarDisplayModeRaw: String
+    @AppStorage private var userCustomizedWindowFrame: Bool
     @State private var resetStageRequestCount: Int = 0
+
+    init() {
+        let config = FaberDesignFixtureLaunchConfig.current()
+        if let validationError = config.validationError {
+            FileHandle.standardError.write(Data("FaberApp: \(validationError)\n".utf8))
+            Foundation.exit(2)
+        }
+        self.fixtureLaunchConfig = config
+        let defaults: UserDefaults = config.isExportSheetFixture
+            ? FaberDesignFixtureLaunchConfig.makeIsolatedDefaults().defaults
+            : .standard
+        self.appStorageDefaults = defaults
+        #if DirectStudio && !FABER_APP_STORE
+        _activeWorkspaceRaw = AppStorage(
+            wrappedValue: config.isExportSheetFixture ? WorkbenchMode.iconStudio.rawValue : WorkbenchMode.workbench.rawValue,
+            "faber.ui.activeWorkspace",
+            store: defaults
+        )
+        #endif
+        _leftSidebarVisible = AppStorage(
+            wrappedValue: FaberSidebarPreferences.defaultLeftSidebarVisible,
+            FaberSidebarPreferences.leftSidebarVisibleKey,
+            store: defaults
+        )
+        _isInspectorPresented = AppStorage(
+            wrappedValue: FaberSidebarPreferences.defaultRightInspectorVisible,
+            FaberSidebarPreferences.rightInspectorVisibleKey,
+            store: defaults
+        )
+        _toolbarDisplayModeRaw = AppStorage(
+            wrappedValue: FaberToolbarDisplayMode.iconOnly.rawValue,
+            "faber.ui.toolbarDisplayMode",
+            store: defaults
+        )
+        _userCustomizedWindowFrame = AppStorage(
+            wrappedValue: false,
+            "faber.ui.userCustomizedWindowFrame",
+            store: defaults
+        )
+    }
 
     #if DirectStudio && !FABER_APP_STORE
     private var activeWorkspace: WorkbenchMode {
@@ -178,6 +293,7 @@ struct FaberApp: App {
             .onAppear {
                 fixtureLaunchConfig.applyIfActive(to: viewModel)
             }
+            .defaultAppStorage(appStorageDefaults)
             .frame(
                 minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
                 minHeight: StudioMetrics.windowMinHeight
@@ -272,6 +388,7 @@ struct FaberApp: App {
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 }
             }
+            .defaultAppStorage(appStorageDefaults)
             .frame(
                 minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
                 minHeight: WorkbenchMetrics.windowMinHeight

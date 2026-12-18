@@ -324,15 +324,47 @@ public struct PortableMCPServer: Sendable {
         }
     }
 
+    private final class ProtocolSessionState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var currentVersion: String
+
+        init(initialVersion: String) {
+            self.currentVersion = initialVersion
+        }
+
+        var protocolVersion: String {
+            lock.lock()
+            defer { lock.unlock() }
+            return currentVersion
+        }
+
+        func setProtocolVersion(_ version: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            currentVersion = version
+        }
+    }
+
+    public static func supportsStructuredOutput(for protocolVersion: String) -> Bool {
+        protocolVersion >= "2025-06-18"
+    }
+
     public let store: PortableGuidelinesStore
     public let environment: HostEnvironment
+    private let sessionState: ProtocolSessionState
+
+    public var negotiatedProtocolVersion: String {
+        sessionState.protocolVersion
+    }
 
     public init(
         store: PortableGuidelinesStore = PortableGuidelinesStore(),
-        environment: HostEnvironment = .currentPortable
+        environment: HostEnvironment = .currentPortable,
+        initialProtocolVersion: String = PortableMCPServer.defaultProtocolVersion
     ) {
         self.store = store
         self.environment = environment
+        self.sessionState = ProtocolSessionState(initialVersion: initialProtocolVersion)
     }
 
     public func runStdio(
@@ -392,6 +424,7 @@ public struct PortableMCPServer: Sendable {
             let negotiated = (requested != nil && Self.supportedProtocolVersions.contains(requested!))
                 ? requested!
                 : Self.defaultProtocolVersion
+            sessionState.setProtocolVersion(negotiated)
             let result: PortableJSONValue = .object([
                 "protocolVersion": .string(negotiated),
                 "capabilities": .object([
@@ -412,7 +445,7 @@ public struct PortableMCPServer: Sendable {
 
         case "tools/list":
             let result: PortableJSONValue = .object([
-                "tools": .array(Self.toolDefinitions()),
+                "tools": .array(Self.toolDefinitions(protocolVersion: sessionState.protocolVersion)),
             ])
             return isNotification ? nil : Self.resultResponse(id: id!, result: result).serialize()
 
@@ -528,12 +561,14 @@ public struct PortableMCPServer: Sendable {
                 let receipt = try store.listCompact(platform: platform, limit: limit, offset: offset)
                 text = try PortableProbeCLI.encodeJSON(receipt)
             }
-            let structured = try PortableJSONValue.parse(Data(text.utf8))
-            return .object([
+            var payload: [String: PortableJSONValue] = [
                 "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
-                "structuredContent": structured,
                 "isError": .bool(false),
-            ])
+            ]
+            if Self.supportsStructuredOutput(for: sessionState.protocolVersion) {
+                payload["structuredContent"] = try PortableJSONValue.parse(Data(text.utf8))
+            }
+            return .object(payload)
         } catch let error as PortableGuidelinesError {
             return toolError(error.localizedDescription, exitCode: 2)
         } catch {
@@ -592,12 +627,14 @@ public struct PortableMCPServer: Sendable {
         )
         do {
             let text = try PortableProbeCLI.encodeJSON(receipt)
-            let structured = try PortableJSONValue.parse(Data(text.utf8))
-            return .object([
+            var payload: [String: PortableJSONValue] = [
                 "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
-                "structuredContent": structured,
                 "isError": .bool(false),
-            ])
+            ]
+            if Self.supportsStructuredOutput(for: sessionState.protocolVersion) {
+                payload["structuredContent"] = try PortableJSONValue.parse(Data(text.utf8))
+            }
+            return .object(payload)
         } catch {
             return toolError(error.localizedDescription, code: "RUNTIME_ERROR", exitCode: 1)
         }
@@ -623,141 +660,188 @@ public struct PortableMCPServer: Sendable {
             "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
             "isError": .bool(true),
         ]
-        if let structured = try? PortableJSONValue.parse(Data(text.utf8)) {
+        if Self.supportsStructuredOutput(for: sessionState.protocolVersion),
+           let structured = try? PortableJSONValue.parse(Data(text.utf8)) {
             payload["structuredContent"] = structured
         }
         return .object(payload)
     }
 
-    public static func toolDefinitions() -> [PortableJSONValue] {
-        let platforms: [PortableJSONValue] = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"].map { .string($0) }
-        return [
-            .object([
-                "name": .string("faber_hig"),
-                "description": .string("List verified offline HIG guidelines in-process without a host daemon."),
-                "inputSchema": .object([
+    private static var errorOutputBranchSchema: PortableJSONValue {
+        .object([
+            "type": .string("object"),
+            "properties": .object([
+                "ok": .object(["type": .string("boolean"), "const": .bool(false)]),
+                "error": .object([
                     "type": .string("object"),
+                    "properties": .object([
+                        "code": .object(["type": .string("string")]),
+                        "message": .object(["type": .string("string")]),
+                        "hint": .object(["type": .string("string")]),
+                        "retryable": .object(["type": .string("boolean")]),
+                    ]),
+                    "required": .array([.string("code"), .string("message"), .string("retryable")]),
                     "additionalProperties": .bool(false),
-                    "required": .array([.string("op")]),
-                    "properties": .object([
-                        "op": .object([
-                            "type": .string("string"),
-                            "enum": .array([.string("list")]),
-                            "description": .string("Offline portable HIG operation ('list' only)."),
-                        ]),
-                        "platform": .object([
-                            "type": .string("string"),
-                            "enum": .array(platforms),
-                            "description": .string("Optional platform filter."),
-                        ]),
-                        "limit": .object([
-                            "type": .string("integer"),
-                            "minimum": .int(1),
-                            "maximum": .int(500),
-                            "default": .int(50),
-                            "description": .string("Maximum rules returned (1...500)."),
-                        ]),
-                        "offset": .object([
-                            "type": .string("integer"),
-                            "minimum": .int(0),
-                            "default": .int(0),
-                            "description": .string("Zero-based pagination offset (>= 0)."),
-                        ]),
-                        "compact": .object([
-                            "type": .string("boolean"),
-                            "default": .bool(true),
-                            "description": .string("Return compact rule summaries."),
-                        ]),
-                        "full": .object([
-                            "type": .string("boolean"),
-                            "default": .bool(false),
-                            "description": .string("Return full guideline records."),
-                        ]),
-                    ]),
                 ]),
-                "outputSchema": .object([
-                    "type": .string("object"),
-                    "properties": .object([
-                        "ok": .object(["type": .string("boolean")]),
-                        "mode": .object(["type": .string("string")]),
-                        "total": .object(["type": .string("integer")]),
-                        "count": .object(["type": .string("integer")]),
-                        "offset": .object(["type": .string("integer")]),
-                        "limit": .object(["type": .string("integer")]),
-                        "truncated": .object(["type": .string("boolean")]),
-                        "compact": .object(["type": .string("boolean")]),
-                        "rules": .object(["type": .string("array")]),
+                "exitCode": .object(["type": .string("integer")]),
+            ]),
+            "required": .array([.string("ok"), .string("error"), .string("exitCode")]),
+            "additionalProperties": .bool(false),
+        ])
+    }
+
+    public static func toolDefinitions(protocolVersion: String = defaultProtocolVersion) -> [PortableJSONValue] {
+        let includeOutputSchema = supportsStructuredOutput(for: protocolVersion)
+        let platforms: [PortableJSONValue] = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"].map { .string($0) }
+
+        var higTool: [String: PortableJSONValue] = [
+            "name": .string("faber_hig"),
+            "description": .string("List verified offline HIG guidelines in-process without a host daemon."),
+            "inputSchema": .object([
+                "type": .string("object"),
+                "additionalProperties": .bool(false),
+                "required": .array([.string("op")]),
+                "properties": .object([
+                    "op": .object([
+                        "type": .string("string"),
+                        "enum": .array([.string("list")]),
+                        "description": .string("Offline portable HIG operation ('list' only)."),
                     ]),
-                    "required": .array([
-                        .string("ok"), .string("mode"), .string("total"), .string("count"),
-                        .string("offset"), .string("limit"), .string("truncated"), .string("compact"), .string("rules"),
+                    "platform": .object([
+                        "type": .string("string"),
+                        "enum": .array(platforms),
+                        "description": .string("Optional platform filter."),
                     ]),
-                    "additionalProperties": .bool(true),
-                ]),
-                "annotations": .object([
-                    "readOnlyHint": .bool(true),
-                    "idempotentHint": .bool(true),
-                    "destructiveHint": .bool(false),
-                    "openWorldHint": .bool(false),
+                    "limit": .object([
+                        "type": .string("integer"),
+                        "minimum": .int(1),
+                        "maximum": .int(500),
+                        "default": .int(50),
+                        "description": .string("Maximum rules returned (1...500)."),
+                    ]),
+                    "offset": .object([
+                        "type": .string("integer"),
+                        "minimum": .int(0),
+                        "default": .int(0),
+                        "description": .string("Zero-based pagination offset (>= 0)."),
+                    ]),
+                    "compact": .object([
+                        "type": .string("boolean"),
+                        "default": .bool(true),
+                        "description": .string("Return compact rule summaries."),
+                    ]),
+                    "full": .object([
+                        "type": .string("boolean"),
+                        "default": .bool(false),
+                        "description": .string("Return full guideline records."),
+                    ]),
                 ]),
             ]),
-            .object([
-                "name": .string("faber_design_read"),
-                "description": .string("Describe controller, executor, and target capabilities offline without launching host services."),
-                "inputSchema": .object([
-                    "type": .string("object"),
-                    "additionalProperties": .bool(false),
-                    "required": .array([.string("op")]),
-                    "properties": .object([
-                        "op": .object([
-                            "type": .string("string"),
-                            "enum": .array([.string("describe")]),
-                            "description": .string("Offline read-only design operation ('describe' only)."),
-                        ]),
-                        "target": .object([
-                            "type": .string("string"),
-                            "description": .string("Optional target identifier to evaluate."),
-                        ]),
-                        "product": .object([
-                            "type": .string("string"),
-                            "description": .string("Optional product identifier (e.g. safari, chrome, firefox, macos-native)."),
-                        ]),
-                        "operation": .object([
-                            "type": .string("string"),
-                            "description": .string("Optional operation name to evaluate."),
-                        ]),
-                    ]),
-                ]),
-                "outputSchema": .object([
-                    "type": .string("object"),
-                    "properties": .object([
-                        "ok": .object(["type": .string("boolean")]),
-                        "mode": .object(["type": .string("string")]),
-                        "controllerOS": .object(["type": .string("string")]),
-                        "controllerArch": .object(["type": .string("string")]),
-                        "executorOS": .object(["type": .string("string")]),
-                        "isolation": .object(["type": .string("string")]),
-                        "guidelinesRelease": .object(["type": .string("string")]),
-                        "guidelinesSHA256": .object(["type": .string("string")]),
-                        "supportedOperations": .object(["type": .string("array")]),
-                        "capabilities": .object(["type": .string("array")]),
-                        "observed": .object(["type": .string("array")]),
-                    ]),
-                    "required": .array([
-                        .string("ok"), .string("mode"), .string("controllerOS"), .string("controllerArch"),
-                        .string("executorOS"), .string("isolation"), .string("guidelinesRelease"),
-                        .string("guidelinesSHA256"), .string("supportedOperations"), .string("capabilities"), .string("observed"),
-                    ]),
-                    "additionalProperties": .bool(true),
-                ]),
-                "annotations": .object([
-                    "readOnlyHint": .bool(true),
-                    "idempotentHint": .bool(true),
-                    "destructiveHint": .bool(false),
-                    "openWorldHint": .bool(false),
-                ]),
+            "annotations": .object([
+                "readOnlyHint": .bool(true),
+                "idempotentHint": .bool(true),
+                "destructiveHint": .bool(false),
+                "openWorldHint": .bool(false),
             ]),
         ]
+
+        if includeOutputSchema {
+            higTool["outputSchema"] = .object([
+                "type": .string("object"),
+                "required": .array([.string("ok")]),
+                "oneOf": .array([
+                    .object([
+                        "type": .string("object"),
+                        "properties": .object([
+                            "ok": .object(["type": .string("boolean"), "const": .bool(true)]),
+                            "mode": .object(["type": .string("string")]),
+                            "total": .object(["type": .string("integer")]),
+                            "count": .object(["type": .string("integer")]),
+                            "offset": .object(["type": .string("integer")]),
+                            "limit": .object(["type": .string("integer")]),
+                            "truncated": .object(["type": .string("boolean")]),
+                            "compact": .object(["type": .string("boolean")]),
+                            "rules": .object(["type": .string("array")]),
+                        ]),
+                        "required": .array([
+                            .string("ok"), .string("mode"), .string("total"), .string("count"),
+                            .string("offset"), .string("limit"), .string("truncated"), .string("compact"), .string("rules"),
+                        ]),
+                        "additionalProperties": .bool(true),
+                    ]),
+                    errorOutputBranchSchema,
+                ]),
+            ])
+        }
+
+        var designReadTool: [String: PortableJSONValue] = [
+            "name": .string("faber_design_read"),
+            "description": .string("Describe controller, executor, and target capabilities offline without launching host services."),
+            "inputSchema": .object([
+                "type": .string("object"),
+                "additionalProperties": .bool(false),
+                "required": .array([.string("op")]),
+                "properties": .object([
+                    "op": .object([
+                        "type": .string("string"),
+                        "enum": .array([.string("describe")]),
+                        "description": .string("Offline read-only design operation ('describe' only)."),
+                    ]),
+                    "target": .object([
+                        "type": .string("string"),
+                        "description": .string("Optional target identifier to evaluate."),
+                    ]),
+                    "product": .object([
+                        "type": .string("string"),
+                        "description": .string("Optional product identifier (e.g. safari, chrome, firefox, macos-native)."),
+                    ]),
+                    "operation": .object([
+                        "type": .string("string"),
+                        "description": .string("Optional operation name to evaluate."),
+                    ]),
+                ]),
+            ]),
+            "annotations": .object([
+                "readOnlyHint": .bool(true),
+                "idempotentHint": .bool(true),
+                "destructiveHint": .bool(false),
+                "openWorldHint": .bool(false),
+            ]),
+        ]
+
+        if includeOutputSchema {
+            designReadTool["outputSchema"] = .object([
+                "type": .string("object"),
+                "required": .array([.string("ok")]),
+                "oneOf": .array([
+                    .object([
+                        "type": .string("object"),
+                        "properties": .object([
+                            "ok": .object(["type": .string("boolean"), "const": .bool(true)]),
+                            "mode": .object(["type": .string("string")]),
+                            "controllerOS": .object(["type": .string("string")]),
+                            "controllerArch": .object(["type": .string("string")]),
+                            "executorOS": .object(["type": .string("string")]),
+                            "isolation": .object(["type": .string("string")]),
+                            "guidelinesRelease": .object(["type": .string("string")]),
+                            "guidelinesSHA256": .object(["type": .string("string")]),
+                            "supportedOperations": .object(["type": .string("array")]),
+                            "capabilities": .object(["type": .string("array")]),
+                            "observed": .object(["type": .string("array")]),
+                        ]),
+                        "required": .array([
+                            .string("ok"), .string("mode"), .string("controllerOS"), .string("controllerArch"),
+                            .string("executorOS"), .string("isolation"), .string("guidelinesRelease"),
+                            .string("guidelinesSHA256"), .string("supportedOperations"), .string("capabilities"), .string("observed"),
+                        ]),
+                        "additionalProperties": .bool(true),
+                    ]),
+                    errorOutputBranchSchema,
+                ]),
+            ])
+        }
+
+        return [.object(higTool), .object(designReadTool)]
     }
 
     private static func resultResponse(id: PortableJSONValue, result: PortableJSONValue) -> PortableJSONValue {

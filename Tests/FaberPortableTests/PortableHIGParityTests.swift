@@ -400,6 +400,145 @@ struct PortableHIGParityTests {
         #expect(errStructured["exitCode"]?.intValue == 2)
     }
 
+    /// Minimal JSON Schema validator for `outputSchema` (`type`, `const`, `required`, `properties`, `additionalProperties`, `oneOf`).
+    private func matchesOutputSchema(_ value: PortableJSONValue, schema: PortableJSONValue) -> Bool {
+        guard let schemaObj = schema.objectValue else { return false }
+
+        if let expectedConst = schemaObj["const"], value != expectedConst {
+            return false
+        }
+
+        if let expectedType = schemaObj["type"]?.stringValue {
+            switch expectedType {
+            case "object":
+                guard value.objectValue != nil else { return false }
+            case "array":
+                guard value.arrayValue != nil else { return false }
+            case "string":
+                guard value.stringValue != nil else { return false }
+            case "boolean":
+                guard value.boolValue != nil else { return false }
+            case "integer":
+                guard value.intValue != nil else { return false }
+            default:
+                return false
+            }
+        }
+
+        if let obj = value.objectValue {
+            if let required = schemaObj["required"]?.arrayValue {
+                for reqKey in required {
+                    guard let key = reqKey.stringValue, obj[key] != nil else { return false }
+                }
+            }
+            let props = schemaObj["properties"]?.objectValue ?? [:]
+            for (k, propSchema) in props {
+                if let propVal = obj[k], !matchesOutputSchema(propVal, schema: propSchema) {
+                    return false
+                }
+            }
+            if schemaObj["additionalProperties"]?.boolValue == false {
+                let allowed = Set(props.keys)
+                if !Set(obj.keys).isSubset(of: allowed) {
+                    return false
+                }
+            }
+        }
+
+        if let oneOf = schemaObj["oneOf"]?.arrayValue {
+            let matchCount = oneOf.filter { matchesOutputSchema(value, schema: $0) }.count
+            guard matchCount == 1 else { return false }
+        }
+
+        return true
+    }
+
+    @Test("Negotiated legacy protocol 2025-03-26 omits outputSchema in tools/list and structuredContent in tools/call (success & error)")
+    func mcpLegacyProtocol20250326OmitsStructuredFields() throws {
+        let messages: [String] = [
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"legacy-client","version":"1.0"}}}"#,
+            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"faber_hig","arguments":{"op":"list","platform":"macos","limit":2,"offset":0}}}"#,
+            #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"faber_hig","arguments":{"op":"list","limit":0}}}"#,
+            #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"faber_design_read","arguments":{"op":"describe"}}}"#,
+            #"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"faber_design_read","arguments":{"op":"open"}}}"#,
+        ]
+
+        let responses = try runStdioSession(messages: messages, framedWithContentLength: false)
+        #expect(responses.count == 6)
+
+        // 1. Negotiated version is 2025-03-26
+        let initResult = try #require(responses[0].objectValue?["result"]?.objectValue)
+        #expect(initResult["protocolVersion"]?.stringValue == "2025-03-26")
+
+        // 2. tools/list omits outputSchema on every tool
+        let tools = try #require(responses[1].objectValue?["result"]?.objectValue?["tools"]?.arrayValue)
+        #expect(tools.count == 2)
+        for tool in tools {
+            let obj = try #require(tool.objectValue)
+            #expect(obj["outputSchema"] == nil, "Legacy 2025-03-26 tools/list must omit outputSchema")
+        }
+
+        // 3-6. tools/call omits structuredContent on both success and failure for both tools
+        for idx in 2...5 {
+            let result = try #require(responses[idx].objectValue?["result"]?.objectValue)
+            #expect(result["structuredContent"] == nil, "Legacy 2025-03-26 tools/call[\(idx)] must omit structuredContent")
+            let text = try #require(result["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue)
+            #expect(!text.isEmpty)
+        }
+        #expect(responses[2].objectValue?["result"]?.objectValue?["isError"]?.boolValue == false)
+        #expect(responses[3].objectValue?["result"]?.objectValue?["isError"]?.boolValue == true)
+        #expect(responses[4].objectValue?["result"]?.objectValue?["isError"]?.boolValue == false)
+        #expect(responses[5].objectValue?["result"]?.objectValue?["isError"]?.boolValue == true)
+    }
+
+    @Test("Negotiated 2025-06-18 protocol conforms both success AND failure structuredContent to declared outputSchema")
+    func mcp20250618SuccessAndFailureConformToOutputSchema() throws {
+        let messages: [String] = [
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"modern-client","version":"1.0"}}}"#,
+            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"faber_hig","arguments":{"op":"list","platform":"macos","limit":2,"offset":0}}}"#,
+            #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"faber_hig","arguments":{"op":"list","limit":0}}}"#,
+            #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"faber_design_read","arguments":{"op":"describe"}}}"#,
+            #"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"faber_design_read","arguments":{"op":"open"}}}"#,
+        ]
+
+        let responses = try runStdioSession(messages: messages, framedWithContentLength: false)
+        #expect(responses.count == 6)
+
+        let tools = try #require(responses[1].objectValue?["result"]?.objectValue?["tools"]?.arrayValue)
+        var schemasByName: [String: PortableJSONValue] = [:]
+        for tool in tools {
+            let obj = try #require(tool.objectValue)
+            let name = try #require(obj["name"]?.stringValue)
+            let schema = try #require(obj["outputSchema"])
+            schemasByName[name] = schema
+        }
+
+        let higSchema = try #require(schemasByName["faber_hig"])
+        let designSchema = try #require(schemasByName["faber_design_read"])
+
+        let higSuccess = try #require(responses[2].objectValue?["result"]?.objectValue?["structuredContent"])
+        let higFailure = try #require(responses[3].objectValue?["result"]?.objectValue?["structuredContent"])
+        let designSuccess = try #require(responses[4].objectValue?["result"]?.objectValue?["structuredContent"])
+        let designFailure = try #require(responses[5].objectValue?["result"]?.objectValue?["structuredContent"])
+
+        #expect(matchesOutputSchema(higSuccess, schema: higSchema), "faber_hig success must conform to outputSchema")
+        #expect(matchesOutputSchema(higFailure, schema: higSchema), "faber_hig failure must conform to outputSchema")
+        #expect(matchesOutputSchema(designSuccess, schema: designSchema), "faber_design_read success must conform to outputSchema")
+        #expect(matchesOutputSchema(designFailure, schema: designSchema), "faber_design_read failure must conform to outputSchema")
+
+        // Negative check: malformed payload (ok=true missing required fields, or ok=false missing error) must fail schema
+        let malformedSuccess: PortableJSONValue = .object(["ok": .bool(true)])
+        let malformedError: PortableJSONValue = .object(["ok": .bool(false)])
+        #expect(!matchesOutputSchema(malformedSuccess, schema: higSchema))
+        #expect(!matchesOutputSchema(malformedError, schema: higSchema))
+        #expect(!matchesOutputSchema(malformedSuccess, schema: designSchema))
+        #expect(!matchesOutputSchema(malformedError, schema: designSchema))
+    }
+
     @Test("Embedded FaberSpecRegistry bundle matches authoritative guidelines SHA-256, rule counts, LF line endings, and rejects corrupt bundles")
     func canonicalBundleParityLFAndCorruptRejection() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
