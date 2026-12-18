@@ -8,7 +8,7 @@ struct ContextNavigationRegressionTests {
     @Test("All 8 context tabs switch cleanly to and from Web without locking state")
     @MainActor
     func allEightTabsSwitchRoundTripThroughWeb() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = StudioViewModel(enableDebouncedIctool: false)
         let allModes = ContextMode.allCases
         #expect(allModes == [.studio, .macOS, .windows, .linux, .iOS, .android, .web, .optical])
 

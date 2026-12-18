@@ -161,7 +161,7 @@ enum StarterArtwork {
         return try LayerNormalizer.pngData(from: trimmed)
     }
 
-    /// Wraps a `CGImage` into an `NSImage` for the minimal `NSApplication.shared.applicationIconImage` Dock bridge.
+    /// Wraps a `CGImage` into an `NSImage` at the requested point size.
     static func makeNSImage(from cgImage: CGImage, pointSize: CGFloat = StudioMetrics.dockAppIconPoints) -> NSImage {
         NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
     }

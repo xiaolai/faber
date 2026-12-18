@@ -9,7 +9,7 @@ struct FullBleedMaskInspectorTests {
     @Test("StudioViewModel exposes pure unmasked 1024×1024 fullBleedCanvasImage alongside studioPreviewImage")
     @MainActor
     func studioViewModelExposesPure1024FullBleedCanvas() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = StudioViewModel(enableDebouncedIctool: false)
 
         guard let fullBleed = vm.fullBleedCanvasImage else {
             Issue.record("Expected non-nil fullBleedCanvasImage on StudioViewModel")
@@ -121,7 +121,7 @@ struct FullBleedMaskInspectorTests {
     @Test("Inspector mode transitions, Split Wipe clamping, keyline toggle, and CenterStageView render cleanly")
     @MainActor
     func inspectorStateTransitionsAndViewInstantiation() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = StudioViewModel(enableDebouncedIctool: false)
 
         #expect(vm.maskInspectionMode == .osMasked)
         #expect(vm.selectedMaskPlatform == .appleSquircle)

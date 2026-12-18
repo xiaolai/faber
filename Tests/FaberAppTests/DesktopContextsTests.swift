@@ -78,7 +78,7 @@ struct DesktopContextsTests {
     @Test("Desktop context views instantiate cleanly across all StageEnvironmentBar modes and metrics invariants")
     @MainActor
     func desktopContextViewsInstantiateWithLiveViewModel() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = StudioViewModel(enableDebouncedIctool: false)
         #expect(vm.previewImage != nil)
         #expect(vm.fullBleedPreviewImage != nil)
         #expect(vm.trayPreviewLight != nil)
@@ -154,7 +154,7 @@ struct DesktopContextsTests {
             enableSessionAutosave: true,
             sessionAutosaveDebounceNanoseconds: 20_000_000,
             sessionDirectoryURL: tempSession
-        ) { _ in }
+        )
         vm.project.name = "Mochie"
         vm.setBackgroundStyle(.platedBackground, for: .windows)
 

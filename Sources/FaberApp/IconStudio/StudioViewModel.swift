@@ -261,7 +261,7 @@ struct StudioExportSummary: Equatable, Sendable {
 }
 
 /// Central `@Observable` studio state driving the 3-column SwiftUI workspace,
-/// immediate calibrated Dock sync, and debounced `ictool` macOS 27 Liquid Glass refinement.
+/// immediate calibrated in-app previews, and debounced `ictool` macOS 27 Liquid Glass refinement.
 @MainActor
 @Observable
 final class StudioViewModel {
@@ -275,14 +275,41 @@ final class StudioViewModel {
     /// Tracks manual Inspector edits so Workbench project sync does not overwrite user overrides.
     var hasManualProjectNameOverride: Bool = false
     var hasManualBundleIDOverride: Bool = false
+    /// Linked Workbench project repository root, when synced with an opened project.
+    var linkedProjectURL: URL?
+    /// Discovered per-platform app & tray icons in the currently linked project repository.
+    private(set) var discoveredProjectIcons: [DiscoveredProjectIcon] = []
+    /// Identifier (`relativePath`) of the currently loaded project app icon, if any.
+    private(set) var activeProjectIconID: String?
+    /// Identifier (`relativePath`) of the currently loaded project tray icon, if any.
+    private(set) var activeTrayProjectIconID: String?
 
-    func syncFromWorkbenchProject(name: String, bundleIdentifier: String?) {
+    func syncFromWorkbenchProject(
+        name: String,
+        bundleIdentifier: String?,
+        projectURL: URL? = nil,
+        forceReloadIcons: Bool = false
+    ) {
+        let normalizedURL = projectURL?.standardizedFileURL
+        let didChangeRepo = normalizedURL != nil && normalizedURL != linkedProjectURL
         isStandaloneIconMode = false
+
+        if didChangeRepo {
+            hasManualProjectNameOverride = false
+            hasManualBundleIDOverride = false
+        }
+
         if !hasManualProjectNameOverride {
             project.name = name
         }
         if !hasManualBundleIDOverride, let bundleIdentifier, !bundleIdentifier.isEmpty {
             project.bundleIdentifier = bundleIdentifier
+        }
+
+        guard let repoURL = normalizedURL else { return }
+        if didChangeRepo || forceReloadIcons || activeProjectIconID == nil {
+            linkedProjectURL = repoURL
+            importDiscoveredIcons(from: repoURL)
         }
     }
 
@@ -290,9 +317,255 @@ final class StudioViewModel {
         isStandaloneIconMode = true
         hasManualProjectNameOverride = false
         hasManualBundleIDOverride = false
-        project.name = "Untitled Icon"
-        project.bundleIdentifier = nil
-        scheduleSessionAutosave()
+        discoveredProjectIcons = []
+        activeProjectIconID = nil
+        activeTrayProjectIconID = nil
+        loadNeutralStarterCanvas(projectName: "Untitled Icon", bundleIdentifier: nil)
+    }
+
+    /// Scans `repoURL` for real project app & tray icons and loads the primary app icon
+    /// (or a neutral blank canvas if the project genuinely has zero icon files — never Faber's sample icon).
+    @discardableResult
+    func importDiscoveredIcons(from repoURL: URL) -> ProjectIconDiscoveryResult {
+        let result = ProjectIconDiscovery.discover(in: repoURL)
+        discoveredProjectIcons = result.discoveredIcons
+
+        if let primary = result.primaryAppIcon {
+            loadDiscoveredProjectIcon(primary, trayIcon: result.primaryTrayIcon)
+        } else {
+            activeProjectIconID = nil
+            activeTrayProjectIconID = nil
+            loadNeutralStarterCanvas(
+                projectName: project.name,
+                bundleIdentifier: project.bundleIdentifier
+            )
+            if let tray = result.primaryTrayIcon {
+                applyDiscoveredTrayIcon(tray)
+                scheduleLiveRender()
+            }
+            statusMessage = "No app icons found in \(repoURL.lastPathComponent) — using neutral canvas"
+        }
+        return result
+    }
+
+    /// Loads any discovered project icon (app icon or tray icon) into the Studio canvas.
+    func selectDiscoveredProjectIcon(_ icon: DiscoveredProjectIcon) {
+        if icon.isTray {
+            applyDiscoveredTrayIcon(icon)
+            scheduleLiveRender()
+        } else {
+            loadDiscoveredProjectIcon(icon, trayIcon: nil)
+        }
+    }
+
+    private func loadNeutralStarterCanvas(projectName: String, bundleIdentifier: String?) {
+        let neutralColor = BackgroundFillPalette.defaultSolidSwatch.srgb
+        assets = [:]
+        hiddenLayerIDs = []
+        selectedLayerID = nil
+        customTrayAssetName = nil
+        sampledTextureName = nil
+        lastSampledTextureAssetPath = nil
+        project = IconProject(
+            name: projectName,
+            bundleIdentifier: bundleIdentifier,
+            background: .solid(neutralColor),
+            foregroundLayers: []
+        )
+        backgroundFillMode = .solid
+        syncBackgroundEditorControls(with: project.background)
+        errorMessage = nil
+        scheduleLiveRender()
+    }
+
+    private func loadDiscoveredProjectIcon(
+        _ icon: DiscoveredProjectIcon,
+        trayIcon: DiscoveredProjectIcon?
+    ) {
+        let preservedName = project.name
+        let preservedBundleID = project.bundleIdentifier
+        let preservedTray = project.trayIcon
+        let preservedTrayAssetName = customTrayAssetName
+        let preservedTrayAssetData: (String, Data)? = {
+            if case .customAsset(let path) = preservedTray.source, let data = assets[path] {
+                return (path, data)
+            }
+            return nil
+        }()
+
+        do {
+            switch icon.kind {
+            case .appleIconBundle:
+                let bundle = try AppleIconBundleCodec.read(from: icon.url)
+                var reconstructed = AppleIconBundleCodec.reconstructProject(
+                    from: bundle,
+                    name: preservedName,
+                    canvasSize: project.canvasSize
+                )
+                reconstructed.bundleIdentifier = preservedBundleID
+                reconstructed.trayIcon = preservedTray
+
+                var nextAssets = bundle.assets
+                if let (trayPath, trayData) = preservedTrayAssetData, nextAssets[trayPath] == nil {
+                    nextAssets[trayPath] = trayData
+                }
+
+                assets = nextAssets
+                project = reconstructed
+                hiddenLayerIDs = []
+                selectedLayerID = reconstructed.foregroundLayers.first?.id
+                syncFillMode(for: reconstructed.background)
+                sampledTextureName = nil
+
+            case .appIconSet, .rasterImage, .vectorSVG, .macICNS:
+                let rawData = try Data(contentsOf: icon.url)
+                let decodedImage: CGImage
+                let assetData: Data
+                let assetExt: String
+
+                if icon.kind == .macICNS {
+                    guard let icnsImage = ProjectIconDiscovery.decodeHighestResolutionICNS(from: rawData) else {
+                        throw LayerNormalizerError.imageDecodingFailed
+                    }
+                    decodedImage = icnsImage
+                    assetData = try LayerNormalizer.pngData(from: icnsImage)
+                    assetExt = "png"
+                } else if icon.kind == .vectorSVG {
+                    decodedImage = try LayerNormalizer.cgImage(from: rawData)
+                    assetData = rawData
+                    assetExt = "svg"
+                } else {
+                    decodedImage = try LayerNormalizer.cgImage(from: rawData)
+                    assetData = try LayerNormalizer.pngData(from: decodedImage)
+                    assetExt = "png"
+                }
+
+                let isTransparentSubject = Self.hasTransparentPerimeter(decodedImage)
+                let safeAssetName = "project_icon_\(UUID().uuidString.prefix(8).lowercased()).\(assetExt)"
+                let layer = ForegroundLayer(
+                    name: icon.displayName,
+                    assetPath: safeAssetName,
+                    scale: isTransparentSubject ? StudioMetrics.defaultLayerScale : 1.0,
+                    offsetX: 0,
+                    offsetY: 0,
+                    rotationDegrees: 0,
+                    opacity: 1.0,
+                    glass: isTransparentSubject,
+                    specular: false,
+                    contactShadow: isTransparentSubject ? .defaultContact : .none
+                )
+
+                var nextAssets: [String: Data] = [safeAssetName: assetData]
+                if let (trayPath, trayData) = preservedTrayAssetData {
+                    nextAssets[trayPath] = trayData
+                }
+
+                assets = nextAssets
+                project = IconProject(
+                    name: preservedName,
+                    bundleIdentifier: preservedBundleID,
+                    background: .solid(BackgroundFillPalette.defaultSolidSwatch.srgb),
+                    foregroundLayers: [layer],
+                    trayIcon: preservedTray
+                )
+                hiddenLayerIDs = []
+                selectedLayerID = layer.id
+                backgroundFillMode = .solid
+                syncBackgroundEditorControls(with: project.background)
+                sampledTextureName = nil
+                lastSampledTextureAssetPath = nil
+            }
+
+            customTrayAssetName = preservedTrayAssetName
+            activeProjectIconID = icon.id
+
+            if let trayIcon {
+                applyDiscoveredTrayIcon(trayIcon)
+            }
+
+            errorMessage = nil
+            statusMessage = "Loaded \(icon.displayName) (\(icon.platform.displayName))"
+            scheduleLiveRender()
+        } catch {
+            errorMessage = "Could not load project icon '\(icon.displayName)': \(error.localizedDescription)"
+            loadNeutralStarterCanvas(projectName: preservedName, bundleIdentifier: preservedBundleID)
+        }
+    }
+
+    private func applyDiscoveredTrayIcon(_ trayIcon: DiscoveredProjectIcon) {
+        guard let rawData = try? Data(contentsOf: trayIcon.url) else { return }
+        let assetName: String
+        let payload: Data
+        if trayIcon.kind == .vectorSVG, SafeFileIO.isValidSVGData(rawData) {
+            assetName = "tray_project_\(UUID().uuidString.prefix(8).lowercased()).svg"
+            payload = rawData
+        } else if let cg = try? LayerNormalizer.cgImage(from: rawData),
+                  let png = try? LayerNormalizer.pngData(from: cg) {
+            assetName = "tray_project_\(UUID().uuidString.prefix(8).lowercased()).png"
+            payload = png
+        } else {
+            return
+        }
+        assets[assetName] = payload
+        project.trayIcon.source = .customAsset(assetPath: assetName)
+        customTrayAssetName = trayIcon.displayName
+        activeTrayProjectIconID = trayIcon.id
+    }
+
+    private func syncFillMode(for spec: BackgroundSpec) {
+        switch spec {
+        case .solid:
+            backgroundFillMode = .solid
+        case .gradient:
+            backgroundFillMode = .gradient
+        case .proceduralMaterial, .fullBleedImage:
+            backgroundFillMode = .texture
+        }
+        syncBackgroundEditorControls(with: spec)
+    }
+
+    /// Returns `true` when the corners/perimeter of `image` contain transparent pixels,
+    /// distinguishing floating foreground glyphs from opaque full-bleed square app icons.
+    private static func hasTransparentPerimeter(_ image: CGImage) -> Bool {
+        let w = image.width
+        let h = image.height
+        guard w > 0, h > 0 else { return false }
+        let alphaInfo = image.alphaInfo
+        if alphaInfo == .none || alphaInfo == .noneSkipFirst || alphaInfo == .noneSkipLast {
+            return false
+        }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let ok = pixels.withUnsafeMutableBytes { buf -> Bool in
+            guard let base = buf.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: w,
+                      height: h,
+                      bitsPerComponent: 8,
+                      bytesPerRow: w * 4,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                  ) else {
+                return false
+            }
+            ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return false }
+        let samplePoints: [(Int, Int)] = [
+            (0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1),
+            (w / 2, 0), (w / 2, h - 1), (0, h / 2), (w - 1, h / 2),
+        ]
+        var transparentCount = 0
+        for (x, y) in samplePoints {
+            let alpha = pixels[(y * w + x) * 4 + 3]
+            if alpha < 245 {
+                transparentCount += 1
+            }
+        }
+        return transparentCount >= 4
     }
 
     // MARK: - Stage & Appearance State
@@ -340,7 +613,8 @@ final class StudioViewModel {
     var customTrayAssetName: String?
 
     // MARK: - Preview & Sync Telemetry
-    /// Dock-padded `(100, 100, 824, 824)` macOS icon strictly for `NSApp.applicationIconImage` and `MacOSContextView`.
+    /// Dock-padded `(100, 100, 824, 824)` macOS icon strictly for in-app `MacOSContextView` & sidebar previews
+    /// (never overrides `Faber.app`'s own `NSApp.applicationIconImage`).
     private(set) var previewImage: CGImage?
     /// Pure edge-to-edge Studio & Optical preview (`fullBleed` immediately -> raw untouched `ictool` on debounce).
     private(set) var studioPreviewImage: CGImage?
@@ -401,8 +675,6 @@ final class StudioViewModel {
     private let sessionAutosaveDebounceNanoseconds: UInt64
     @ObservationIgnored
     private let sessionDirectoryURL: URL
-    @ObservationIgnored
-    private let dockIconUpdater: @MainActor (CGImage) -> Void
 
     /// Default live Studio session directory (`$FABER_STUDIO_SESSION_DIR` or `~/Library/Application Support/Faber/session`).
     static var defaultSessionDirectoryURL: URL {
@@ -424,17 +696,13 @@ final class StudioViewModel {
         ictoolDebounceNanoseconds: UInt64 = StudioMetrics.ictoolDebounceNanoseconds,
         enableSessionAutosave: Bool? = nil,
         sessionAutosaveDebounceNanoseconds: UInt64 = 300_000_000,
-        sessionDirectoryURL: URL? = nil,
-        dockIconUpdater: (@MainActor (CGImage) -> Void)? = nil
+        sessionDirectoryURL: URL? = nil
     ) {
         self.enableDebouncedIctool = enableDebouncedIctool
         self.ictoolDebounceNanoseconds = ictoolDebounceNanoseconds
         self.enableSessionAutosave = enableSessionAutosave ?? enableDebouncedIctool
         self.sessionAutosaveDebounceNanoseconds = sessionAutosaveDebounceNanoseconds
         self.sessionDirectoryURL = sessionDirectoryURL ?? Self.defaultSessionDirectoryURL
-        self.dockIconUpdater = dockIconUpdater ?? { cgImage in
-            NSApplication.shared.applicationIconImage = StarterArtwork.makeNSImage(from: cgImage)
-        }
 
         var starterAssets: [String: Data] = [:]
         var starterLayers: [ForegroundLayer] = []
@@ -1280,7 +1548,6 @@ final class StudioViewModel {
                 project: snapshotProject,
                 assets: snapshotAssets
             )
-            dockIconUpdater(fittedDock)
             errorMessage = nil
             scheduleSessionAutosave()
         } catch {
@@ -1369,7 +1636,6 @@ final class StudioViewModel {
                 }
                 self.isIctoolSynced = true
                 self.usedNativeIctool = rendered.usedIctool
-                self.dockIconUpdater(rendered.dockImage)
             }
             self.isSyncingIctool = false
         }

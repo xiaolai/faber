@@ -12,6 +12,9 @@ struct SidebarView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: StudioMetrics.sectionSpacing) {
+                if !viewModel.discoveredProjectIcons.isEmpty {
+                    projectIconsSection
+                }
                 backgroundSection
                 foregroundLayersSection
                 traySourceSection
@@ -35,6 +38,82 @@ struct SidebarView: View {
             .font(.caption.weight(.semibold))
             .textCase(.uppercase)
             .foregroundStyle(.secondary)
+    }
+
+    // MARK: - Discovered Project Icons (Multi-Platform Repo Assets)
+
+    private var projectIconsSection: some View {
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+            HStack(spacing: StudioMetrics.spaceXS) {
+                sectionHeader("Project Icons (\(viewModel.discoveredProjectIcons.count))")
+                Spacer(minLength: 0)
+                if let repoURL = viewModel.linkedProjectURL {
+                    Button {
+                        viewModel.importDiscoveredIcons(from: repoURL)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .frame(width: StudioMetrics.controlIconWidth)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("Rescan Project Icons")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help("Rescan Project Repository for Icon Assets")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
+                ForEach(viewModel.discoveredProjectIcons) { icon in
+                    discoveredProjectIconRow(icon)
+                }
+            }
+        }
+    }
+
+    private func discoveredProjectIconRow(_ icon: DiscoveredProjectIcon) -> some View {
+        let isActive = icon.isTray
+            ? (viewModel.activeTrayProjectIconID == icon.id)
+            : (viewModel.activeProjectIconID == icon.id)
+
+        return Button {
+            viewModel.selectDiscoveredProjectIcon(icon)
+        } label: {
+            HStack(spacing: StudioMetrics.spaceSM) {
+                Image(systemName: icon.platform.systemImage)
+                    .font(.caption)
+                    .foregroundStyle(isActive ? Color.accentColor : .secondary)
+                    .frame(width: StudioMetrics.controlIconWidth)
+
+                VStack(alignment: .leading, spacing: StudioMetrics.spaceXXS) {
+                    Text(icon.displayName)
+                        .font(.callout.weight(isActive ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("\(icon.platform.displayName) · \(icon.detailSubtitle)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: StudioMetrics.spaceXS)
+
+                if isActive {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, StudioMetrics.spaceSM)
+            .padding(.vertical, StudioMetrics.spaceXS)
+            .background(
+                isActive ? Color.accentColor.opacity(0.12) : Color.clear,
+                in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(icon.relativePath)
     }
 
     // MARK: - Compact Background Fill Studio (Solid | Gradient | Texture)

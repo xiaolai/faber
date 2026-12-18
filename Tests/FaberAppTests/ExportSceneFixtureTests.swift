@@ -27,8 +27,7 @@ struct ExportSceneFixtureTests {
         let vm = StudioViewModel(
             enableDebouncedIctool: false,
             enableSessionAutosave: false,
-            sessionDirectoryURL: dir,
-            dockIconUpdater: { _ in }
+            sessionDirectoryURL: dir
         )
         vm.project.name = syntheticName
         vm.selectedAppearance = appearance

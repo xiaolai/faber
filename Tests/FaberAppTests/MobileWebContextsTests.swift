@@ -58,7 +58,7 @@ struct MobileWebContextsTests {
     @Test("iOS context uses real Apple system icons, editorial wallpapers, and 60/29/20pt scale metrics")
     @MainActor
     func iosContextStatesAndMetrics() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = StudioViewModel(enableDebouncedIctool: false)
         #expect(IOSNeighborApp.allCases.count == 7)
         #expect(MobileWebMetrics.iosAppIconSize == 60)
         #expect(MobileWebMetrics.iosSettingsIconSize == 29)
@@ -104,7 +104,7 @@ struct MobileWebContextsTests {
             .path(in: CGRect(x: 0, y: 0, width: 180, height: 32))
         #expect(!tabPath.isEmpty)
 
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = StudioViewModel(enableDebouncedIctool: false)
         #expect(vm.fullBleedPreviewImage != nil)
         #expect(vm.favicon16PreviewImage != nil)
         #expect(vm.favicon16PreviewImage?.width == 16)
@@ -120,7 +120,7 @@ struct MobileWebContextsTests {
     @Test("Android/HarmonyOS context uses split foreground/background layers, Material You wallpapers, and centralized ViewModel state")
     @MainActor
     func androidHarmonyViewInitialization() {
-        let vm = StudioViewModel(enableDebouncedIctool: false) { _ in }
+        let vm = StudioViewModel(enableDebouncedIctool: false)
         #expect(AndroidNeighborApp.allCases.count == 7)
         #expect(abs(MobileWebMetrics.androidSafeZoneRatio - (66.0 / 108.0)) < 0.0001)
         #expect(vm.backgroundOnlyPreviewImage != nil)

@@ -336,15 +336,20 @@ struct FaberApp: App {
                     workbenchViewModel.selectLens(.icon)
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
+                    var restoredStudio = false
                     #if DirectStudio && !FABER_APP_STORE
-                    viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
+                    restoredStudio = viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
                     workbenchViewModel.restorePendingUpdatePinsIfPresent()
                     #endif
-                    if workbenchViewModel.projectURL != nil {
+                    if let projectURL = workbenchViewModel.projectURL {
                         viewModel.syncFromWorkbenchProject(
                             name: workbenchViewModel.projectDisplayName,
-                            bundleIdentifier: workbenchViewModel.primaryBundleIdentifier
+                            bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
+                            projectURL: projectURL,
+                            forceReloadIcons: !restoredStudio
                         )
+                    } else if !restoredStudio {
+                        viewModel.enterStandaloneIconMode()
                     }
                     #if DirectStudio && !FABER_APP_STORE
                     updateController.onBeforeTermination = { [viewModel, workbenchViewModel] in
@@ -1132,7 +1137,9 @@ struct FaberMainWindowView: View {
                 Task { await workbenchViewModel.connectAndSyncWithDaemon() }
                 studioViewModel.syncFromWorkbenchProject(
                     name: workbenchViewModel.projectDisplayName,
-                    bundleIdentifier: workbenchViewModel.primaryBundleIdentifier
+                    bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
+                    projectURL: workbenchViewModel.projectURL,
+                    forceReloadIcons: true
                 )
                 reloadAtlasDigest()
             }
@@ -1179,6 +1186,18 @@ struct FaberMainWindowView: View {
             Menu {
                 if isLinkedToWorkbenchProject {
                     Text("Linked to \(workbenchViewModel.projectDisplayName)")
+                    Divider()
+                } else if let projectURL = workbenchViewModel.projectURL {
+                    Button {
+                        studioViewModel.syncFromWorkbenchProject(
+                            name: workbenchViewModel.projectDisplayName,
+                            bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
+                            projectURL: projectURL,
+                            forceReloadIcons: true
+                        )
+                    } label: {
+                        Label("Link to \(workbenchViewModel.projectDisplayName)", systemImage: "link")
+                    }
                     Divider()
                 }
                 Button {

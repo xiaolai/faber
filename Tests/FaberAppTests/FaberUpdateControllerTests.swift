@@ -178,8 +178,7 @@ struct FaberUpdateControllerTests {
 
         let originalVM = StudioViewModel(
             enableDebouncedIctool: false,
-            enableSessionAutosave: false,
-            dockIconUpdater: { _ in }
+            enableSessionAutosave: false
         )
         originalVM.project.name = "My Unexported Icon"
         originalVM.selectPreset(.emeraldGlow)
@@ -200,8 +199,7 @@ struct FaberUpdateControllerTests {
 
         let relaunchedVM = StudioViewModel(
             enableDebouncedIctool: false,
-            enableSessionAutosave: false,
-            dockIconUpdater: { _ in }
+            enableSessionAutosave: false
         )
         #expect(relaunchedVM.project.name != "My Unexported Icon")
         // Same-PID restore must be ignored so cancelled updates cannot overwrite live edits.
