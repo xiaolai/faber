@@ -993,10 +993,28 @@ public enum FaberUpdateVerifier {
               exit 1
             fi
           fi
+          HAS_RES_TABLE="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='guest_reservations' LIMIT 1;" 2>/dev/null)" || {
+            record_failure "Aborted update: unable to verify guest reservations before daemon restart."
+            "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+            exit 1
+          }
+          if [ "$HAS_RES_TABLE" = "1" ]; then
+            ACTIVE_RES="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT COUNT(*) FROM guest_reservations WHERE state NOT IN ('stopped','released','failed','expired');" 2>/dev/null)" || {
+              record_failure "Aborted update: unable to query active guest reservations before daemon restart."
+              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+              exit 1
+            }
+            if [ "$ACTIVE_RES" != "0" ]; then
+              record_failure "Aborted update before daemon restart because a guest VM/runtime launch or reservation is active."
+              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+              exit 1
+            fi
+          fi
         fi
         if "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
+          PRE_LA_PID="$("$LAUNCHCTL" print "$SERVICE" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \\([0-9][0-9]*\\).*/\\1/p' | head -n 1)"
           OLD_FABER="${TARGET}/Contents/Helpers/faber"
-          if [ -x "$OLD_FABER" ]; then
+          if [ -n "$PRE_LA_PID" ] && [ -x "$OLD_FABER" ]; then
             PRE_HEALTH_TMP="${DAEMON_DIR}/.pre-bootout-probe.$$"
             rm -f "$PRE_HEALTH_TMP" 2>/dev/null || true
             /usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$OLD_FABER" status --json > "$PRE_HEALTH_TMP" 2>/dev/null &
@@ -1017,7 +1035,11 @@ public enum FaberUpdateVerifier {
               PRE_OUT="$(cat "$PRE_HEALTH_TMP" 2>/dev/null || true)"
               case "$PRE_OUT" in
                 *'"sessions":[]'*|*'"sessions": []'*)
-                  PRE_STATUS_OK=1
+                  case "$PRE_OUT" in
+                    *'"sessionsCount":0'*|*'"sessionsCount": 0'*)
+                      PRE_STATUS_OK=1
+                      ;;
+                  esac
                   ;;
               esac
             fi
@@ -1256,12 +1278,13 @@ public final class FaberMacUpdateInstaller {
 
             try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
 
-            let ext = downloadURL.pathExtension.lowercased()
-            let downloadedFile = stagingRoot.appendingPathComponent("update.\(ext.isEmpty ? "dmg" : ext)")
+            let rawExt = downloadURL.pathExtension.lowercased()
+            let effectiveExt = rawExt.isEmpty ? "dmg" : rawExt
+            let downloadedFile = stagingRoot.appendingPathComponent("update.\(effectiveExt)")
             try data.write(to: downloadedFile, options: .atomic)
 
             let extractedAppURL: URL
-            if ext == "dmg" {
+            if effectiveExt == "dmg" {
                 extractedAppURL = try Self.extractAppFromDMG(downloadedFile, into: stagingRoot, runTool: runner)
             } else {
                 extractedAppURL = try Self.extractAppFromZip(downloadedFile, into: stagingRoot, runTool: runner)

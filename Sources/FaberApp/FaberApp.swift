@@ -401,6 +401,8 @@ struct FaberApp: App {
                 } else {
                     viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
                     updateController.onBeforeTermination = { [viewModel, workbenchViewModel] in
+                        let livePinIDs = Set(workbenchViewModel.pins.map(\.pinId))
+                        workbenchViewModel.unsyncedPinIDs.formIntersection(livePinIDs)
                         if !workbenchViewModel.unsyncedPinIDs.isEmpty
                             || workbenchViewModel.pins.contains(where: { $0.session.hasPrefix("offline-") }) {
                             throw FaberUpdateError.daemonBusy("Export or sync unsaved Workbench pins before installing the update and restarting.")

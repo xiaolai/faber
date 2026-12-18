@@ -232,10 +232,12 @@ extension WorkbenchViewModel {
             resolvedSha: old.afterSha256
         ) else { return }
         pins[idx] = updated
+        unsyncedPinIDs.insert(id)
         if daemonConnected {
             let client = daemonClient
             Task { @MainActor [weak self] in
                 if let synced = try? await client.resolvePin(pinId: id) {
+                    self?.unsyncedPinIDs.remove(id)
                     self?.replacePin(synced)
                 }
             }

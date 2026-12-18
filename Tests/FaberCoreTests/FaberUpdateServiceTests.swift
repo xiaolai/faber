@@ -826,7 +826,7 @@ private struct SwapScriptTestFixture {
         )
         try "0.3.5".write(to: stagedApp.appendingPathComponent("VERSION_MARKER"), atomically: true, encoding: .utf8)
 
-        let oldFaberScript = "#!/bin/sh\nif [ \"$1\" = \"status\" ] && [ \"$2\" = \"--json\" ]; then\n  echo '{\"mode\":\"daemon\",\"sessions\":[]}'\n  exit 0\nfi\necho OLD_FABER\nexit 0\n"
+        let oldFaberScript = "#!/bin/sh\nif [ \"$1\" = \"status\" ] && [ \"$2\" = \"--json\" ]; then\n  echo '{\"mode\":\"daemon\",\"sessions\":[],\"daemon\":{\"sessionsCount\":0}}'\n  exit 0\nfi\necho OLD_FABER\nexit 0\n"
         let oldFaberdScript = "#!/bin/sh\necho OLD_FABERD\nexit 0\n"
         let oldTargetFaber = targetApp.appendingPathComponent("Contents/Helpers/faber")
         let oldTargetFaberd = targetApp.appendingPathComponent("Contents/Helpers/faberd")

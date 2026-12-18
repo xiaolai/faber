@@ -996,9 +996,20 @@ final class StudioViewModel {
             }
             let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
             guard fm.fileExists(atPath: assetURL.path),
-                  let data = try? Data(contentsOf: assetURL) else {
+                  let data = try? Data(contentsOf: assetURL),
+                  !data.isEmpty else {
                 // Fail closed and preserve recovery directory intact if any referenced asset is missing/unreadable.
                 return false
+            }
+            // Verify asset decodes cleanly BEFORE replacing live state or deleting the recovery directory.
+            if assetName.lowercased().hasSuffix(".svg") {
+                guard SafeFileIO.isValidSVGData(data) else { return false }
+            } else {
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      CGImageSourceGetCount(source) > 0,
+                      CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
+                    return false
+                }
             }
             restoredAssets[assetName] = data
         }
