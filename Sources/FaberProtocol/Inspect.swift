@@ -146,6 +146,7 @@ public struct InspectNode: Codable, Hashable, Sendable {
     public var fgColor, bgColor: String?
     public var isLargeText, isUIComponent: Bool?
     public var fontCJKVerified: Bool?
+    public var toggleState: ToggleState?
 
     public init(ref: String? = nil, role: String, name: String, nativeId: String? = nil, bounds: AgentRect,
                 hit: AgentRect? = nil, interactive: Bool, enabled: Bool) {
@@ -189,6 +190,7 @@ public struct InspectNode: Codable, Hashable, Sendable {
         isLargeText = try c.decodeIfPresent(Bool.self, forKey: .isLargeText)
         isUIComponent = try c.decodeIfPresent(Bool.self, forKey: .isUIComponent)
         fontCJKVerified = try c.decodeIfPresent(Bool.self, forKey: .fontCJKVerified)
+        toggleState = try c.decodeIfPresent(ToggleState.self, forKey: .toggleState)
     }
 }
 

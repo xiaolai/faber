@@ -258,5 +258,42 @@ struct NativeObservationTests {
         #expect(observed.frame.clean.px == [240, 320])
         #expect(observed.consistency == .unstable && observed.settle == .timeout && !observed.isGradable)
     }
+
+    @Test("NativeObservations separates dispatched route from observed route and returns INCOMPARABLE when missing")
+    func dispatchedVsObservedRoute() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.macos)
+        let live = LiveSession(
+            sessionId: session.session,
+            platform: .macos,
+            device: session.device,
+            posture: .desktop,
+            host: "local",
+            status: "running",
+            startedAt: "",
+            metadata: ["routeId": "studio.export-sheet", "fixture": "requested-only"]
+        )
+        let req = try InspectRequest(session: session.session, epoch: session.epoch, timeoutMs: 5_000)
+        let obs = try h.runtime.native.inspect(req, live: live)
+        // Dispatched LiveSession metadata["routeId"] MUST NEVER be copied into routeObserved.
+        #expect(obs.routeObserved == nil)
+
+        let report = h.runtime.native.evaluateScene(
+            req,
+            live: live,
+            expectation: NativeSceneExpectation(
+                expectedRoute: "studio.export-sheet",
+                expectedFixture: "Exports SyntheticIcon (Light appearance)",
+                expectedBundleID: "com.lixiaolai.faber.macOS",
+                expectedItemIDs: ["apple"],
+                expectedSelectedIDs: ["apple"]
+            )
+        )
+        #expect(report.verdict == .incomparable)
+        #expect(report.incomparableReasons.contains(.unknownRoute))
+        #expect(report.incomparableReasons.contains(.unverifiedCleanLaunch))
+        #expect(!report.isPass)
+    }
 }
 #endif

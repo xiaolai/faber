@@ -1,14 +1,18 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CryptoKit
+import Darwin
 import Foundation
-import ScreenCaptureKit
 import OSLog
+import ScreenCaptureKit
 
-// MARK: - Faber macOS Isolated Guest Runner
+// MARK: - Faber macOS Isolated Guest Runner (Protocol v2)
 // Compiles cleanly with `swiftc faber-macos-guest.swift -o faber-macos-guest` inside an isolated
 // macOS Tart/VZ VM and services VirtioFSMailbox (`--mailbox <dir>`) or single-shot JSON CLI verbs:
-// `ax-tree`, `input` (base64 JSON), `logs`, `capture --output -`.
+// `ax-tree`, `input` (base64 JSON), `logs`, `capture --output -`, `identity`, `clean-launch`, `clean-quit`.
+
+let guestProtocolVersion = 2
 
 struct BoundsJSON: Codable {
     let x: Int
@@ -25,7 +29,38 @@ struct AXNodeJSON: Codable {
     let isEnabled: Bool
     let hasKeyboardFocus: Bool
     let isInteractive: Bool?
+    let toggleState: String?
     let children: [AXNodeJSON]
+}
+
+struct GuestIdentityJSON: Codable {
+    let ok: Bool
+    let errorCode: String?
+    let detail: String?
+    let protocolVersion: Int
+    let bundleIdentifier: String
+    let pid: Int32
+    let launchGeneration: String
+    let executablePath: String
+    let binarySHA256: String
+    let isFrontmost: Bool
+    let foregroundWindowTitle: String?
+    let foregroundWindowOwnerPID: Int32?
+    let foregroundWindowID: Int?
+    let hasActiveSheet: Bool
+    let sheetTitle: String?
+    let sheetOwnerPID: Int32?
+    let matchingPIDs: [Int32]
+}
+
+struct CleanQuitJSON: Codable {
+    let ok: Bool
+    let errorCode: String?
+    let detail: String
+    let protocolVersion: Int
+    let bundleIdentifier: String
+    let terminatedPIDs: [Int32]
+    let verifiedGone: Bool
 }
 
 struct MailboxReq: Codable {
@@ -45,6 +80,452 @@ struct MailboxResp: Codable {
     let artifactRelativePath: String?
     let metadata: [String: String]
     let timestamp: String
+}
+
+enum TargetResolutionError: Error {
+    case notRunning(String)
+    case ambiguousPID(String, [Int32])
+}
+
+// MARK: - Strict Process, Binary & Window Identity Verification
+
+func activeRunningApps(bundleId: String) -> [NSRunningApplication] {
+    NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+        .filter { !$0.isTerminated && $0.processIdentifier > 0 }
+}
+
+/// Strictly resolves a single target process. Refuses multiple PIDs for the same bundle
+/// rather than silently picking `.first`.
+func resolveSingleTargetApp(bundleId: String?) -> Result<NSRunningApplication, TargetResolutionError> {
+    if let bundleId, !bundleId.isEmpty {
+        let apps = activeRunningApps(bundleId: bundleId)
+        if apps.isEmpty {
+            return .failure(.notRunning(bundleId))
+        }
+        if apps.count > 1 {
+            return .failure(.ambiguousPID(bundleId, apps.map(\.processIdentifier).sorted()))
+        }
+        return .success(apps[0])
+    }
+    guard let front = NSWorkspace.shared.frontmostApplication, !front.isTerminated else {
+        return .failure(.notRunning("frontmost"))
+    }
+    return .success(front)
+}
+
+func targetPID(bundleId: String?) -> pid_t? {
+    switch resolveSingleTargetApp(bundleId: bundleId) {
+    case .success(let app):
+        return app.processIdentifier
+    case .failure:
+        return nil
+    }
+}
+
+func resolveProcPIDPath(_ pid: pid_t) -> String? {
+    var buffer = [CChar](repeating: 0, count: 4096)
+    let len = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+    guard len > 0 else { return nil }
+    let bytes = buffer.prefix(Int(len)).map { UInt8(bitPattern: $0) }
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+func sha256Hex(filePath: String) -> String? {
+    guard let handle = FileHandle(forReadingAtPath: filePath) else { return nil }
+    defer { try? handle.close() }
+    var hasher = SHA256()
+    while true {
+        let chunk = handle.readData(ofLength: 65_536)
+        if chunk.isEmpty { break }
+        hasher.update(data: chunk)
+    }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+func launchGenerationToken(for app: NSRunningApplication) -> String {
+    let micros: Int64 = app.launchDate.map { Int64(($0.timeIntervalSince1970 * 1_000_000).rounded()) } ?? 0
+    return "\(app.processIdentifier)-\(micros)"
+}
+
+func isPIDAlive(_ pid: pid_t) -> Bool {
+    guard pid > 0 else { return false }
+    if kill(pid, 0) == 0 { return true }
+    return errno != ESRCH
+}
+
+func inspectForegroundWindowAndSheet(pid: pid_t) -> (title: String?, ownerPID: Int32?, windowID: Int?, hasSheet: Bool, sheetTitle: String?, sheetOwnerPID: Int32?) {
+    var windowTitle: String?
+    var windowOwnerPID: Int32?
+    var windowID: Int?
+    if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        let normalWindows = list.filter { info in
+            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                  let bounds = info[kCGWindowBounds as String] as? [String: Double],
+                  (bounds["Width"] ?? 0) > 10, (bounds["Height"] ?? 0) > 10 else {
+                return false
+            }
+            return true
+        }
+        if let top = normalWindows.first {
+            windowOwnerPID = top[kCGWindowOwnerPID as String] as? Int32
+            windowID = top[kCGWindowNumber as String] as? Int
+            if let name = top[kCGWindowName as String] as? String, !name.isEmpty {
+                windowTitle = name
+            }
+        }
+    }
+
+    var hasSheet = false
+    var sheetTitle: String?
+    var sheetOwnerPID: Int32?
+    if AXIsProcessTrusted() {
+        let appEl = AXUIElementCreateApplication(pid)
+        var focusedWinRef: CFTypeRef?
+        var targetWindow: AXUIElement?
+        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &focusedWinRef) == .success,
+           let win = focusedWinRef, CFGetTypeID(win) == AXUIElementGetTypeID() {
+            targetWindow = unsafeDowncast(win, to: AXUIElement.self)
+        } else {
+            var winsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &winsRef) == .success,
+               let wins = winsRef as? [AXUIElement] {
+                targetWindow = wins.first
+            }
+        }
+        if let win = targetWindow {
+            var titleRef: CFTypeRef?
+            if windowTitle == nil,
+               AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleRef) == .success,
+               let t = titleRef as? String, !t.isEmpty {
+                windowTitle = t
+            }
+            var sheetsRef: CFTypeRef?
+            let sheetCandidate: AXUIElement? = {
+                if AXUIElementCopyAttributeValue(win, "AXSheets" as CFString, &sheetsRef) == .success,
+                   let sheets = sheetsRef as? [AXUIElement], let first = sheets.first {
+                    return first
+                }
+                var chRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(win, kAXChildrenAttribute as CFString, &chRef) == .success,
+                   let children = chRef as? [AXUIElement] {
+                    return children.first { el in
+                        var roleRef: CFTypeRef?
+                        return AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef) == .success
+                            && (roleRef as? String) == "AXSheet"
+                    }
+                }
+                return nil
+            }()
+            if let firstSheet = sheetCandidate {
+                var owner: pid_t = 0
+                if AXUIElementGetPid(firstSheet, &owner) == .success {
+                    hasSheet = true
+                    sheetOwnerPID = owner
+                    var stRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(firstSheet, kAXTitleAttribute as CFString, &stRef) == .success,
+                       let st = stRef as? String, !st.isEmpty {
+                        sheetTitle = st
+                    }
+                }
+            }
+        }
+    }
+    return (windowTitle, windowOwnerPID, windowID, hasSheet, sheetTitle, sheetOwnerPID)
+}
+
+func buildIdentityReport(
+    bundleId: String,
+    expectedPID: Int32? = nil,
+    expectedBinaryPath: String? = nil,
+    expectedSHA256: String? = nil,
+    expectedWindowTitle: String? = nil,
+    requireSheet: Bool = false
+) -> GuestIdentityJSON {
+    switch resolveSingleTargetApp(bundleId: bundleId) {
+    case .failure(.notRunning(let bid)):
+        return GuestIdentityJSON(
+            ok: false, errorCode: "process_not_running",
+            detail: "No running process for bundle '\(bid)'.",
+            protocolVersion: guestProtocolVersion,
+            bundleIdentifier: bid, pid: 0, launchGeneration: "",
+            executablePath: "", binarySHA256: "", isFrontmost: false,
+            foregroundWindowTitle: nil, foregroundWindowOwnerPID: nil, foregroundWindowID: nil,
+            hasActiveSheet: false, sheetTitle: nil, sheetOwnerPID: nil, matchingPIDs: []
+        )
+    case .failure(.ambiguousPID(let bid, let pids)):
+        return GuestIdentityJSON(
+            ok: false, errorCode: "ambiguous_pid",
+            detail: "Refused ambiguous bundle '\(bid)' with multiple PIDs: \(pids).",
+            protocolVersion: guestProtocolVersion,
+            bundleIdentifier: bid, pid: 0, launchGeneration: "",
+            executablePath: "", binarySHA256: "", isFrontmost: false,
+            foregroundWindowTitle: nil, foregroundWindowOwnerPID: nil, foregroundWindowID: nil,
+            hasActiveSheet: false, sheetTitle: nil, sheetOwnerPID: nil, matchingPIDs: pids
+        )
+    case .success(let app):
+        let pid = app.processIdentifier
+        let procPath = resolveProcPIDPath(pid) ?? app.executableURL?.standardizedFileURL.path ?? ""
+        let sha = procPath.isEmpty ? "" : (sha256Hex(filePath: procPath) ?? "")
+        let isFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        let winInfo = inspectForegroundWindowAndSheet(pid: pid)
+
+        var errorCode: String?
+        var detail: String?
+        if let expectedPID, Int32(pid) != expectedPID {
+            errorCode = "stale_process"
+            detail = "Observed PID \(pid) does not match expected PID \(expectedPID)."
+        } else if let expectedBinaryPath, procPath != expectedBinaryPath {
+            errorCode = "stale_process"
+            detail = "Loaded binary '\(procPath)' does not match expected '\(expectedBinaryPath)'."
+        } else if let expectedSHA256, !expectedSHA256.isEmpty, sha.lowercased() != expectedSHA256.lowercased() {
+            errorCode = "stale_process"
+            detail = "Loaded binary SHA-256 '\(sha)' does not match expected '\(expectedSHA256)'."
+        } else if let expectedWindowTitle, !expectedWindowTitle.isEmpty, winInfo.title != expectedWindowTitle {
+            errorCode = "window_mismatch"
+            detail = "Foreground window '\(winInfo.title ?? "nil")' does not match '\(expectedWindowTitle)'."
+        } else if requireSheet && (!winInfo.hasSheet || winInfo.sheetOwnerPID != Int32(pid)) {
+            errorCode = "window_mismatch"
+            detail = "Required active sheet owned by PID \(pid) was not observed."
+        }
+
+        return GuestIdentityJSON(
+            ok: errorCode == nil,
+            errorCode: errorCode,
+            detail: detail ?? "Verified identity for '\(bundleId)' (pid=\(pid)).",
+            protocolVersion: guestProtocolVersion,
+            bundleIdentifier: app.bundleIdentifier ?? bundleId,
+            pid: Int32(pid),
+            launchGeneration: launchGenerationToken(for: app),
+            executablePath: procPath,
+            binarySHA256: sha,
+            isFrontmost: isFrontmost,
+            foregroundWindowTitle: winInfo.title,
+            foregroundWindowOwnerPID: winInfo.ownerPID,
+            foregroundWindowID: winInfo.windowID,
+            hasActiveSheet: winInfo.hasSheet,
+            sheetTitle: winInfo.sheetTitle,
+            sheetOwnerPID: winInfo.sheetOwnerPID,
+            matchingPIDs: [Int32(pid)]
+        )
+    }
+}
+
+func isAllowedAppBundlePath(_ path: String) -> Bool {
+    guard !path.isEmpty, path.hasPrefix("/"), path.hasSuffix(".app"), !path.contains("..") else { return false }
+    let allowedPrefixes = ["/Applications/", "/Users/", "/tmp/faber-staging/"]
+    guard allowedPrefixes.contains(where: { path.hasPrefix($0) }) else { return false }
+    var st = stat()
+    if lstat(path, &st) != 0 || (st.st_mode & S_IFMT) == S_IFLNK { return false }
+    return true
+}
+
+func performCleanQuit(bundleId: String, expectedPID: Int32? = nil) -> CleanQuitJSON {
+    let apps = activeRunningApps(bundleId: bundleId)
+    if apps.isEmpty {
+        if let expectedPID, isPIDAlive(expectedPID) {
+            return CleanQuitJSON(
+                ok: false, errorCode: "stale_process",
+                detail: "Expected PID \(expectedPID) is still alive outside runningApplications.",
+                protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+                terminatedPIDs: [], verifiedGone: false
+            )
+        }
+        return CleanQuitJSON(
+            ok: true, errorCode: nil,
+            detail: "No running process for '\(bundleId)'.",
+            protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+            terminatedPIDs: [], verifiedGone: true
+        )
+    }
+    if expectedPID != nil, apps.count > 1 {
+        return CleanQuitJSON(
+            ok: false, errorCode: "ambiguous_pid",
+            detail: "Refused clean-quit for '\(bundleId)': multiple PIDs running (\(apps.map(\.processIdentifier))).",
+            protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+            terminatedPIDs: [], verifiedGone: false
+        )
+    }
+    let targets: [NSRunningApplication]
+    if let expectedPID {
+        targets = apps.filter { $0.processIdentifier == expectedPID }
+        if targets.isEmpty {
+            return CleanQuitJSON(
+                ok: false, errorCode: "stale_process",
+                detail: "Expected PID \(expectedPID) not found among active processes for '\(bundleId)'.",
+                protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+                terminatedPIDs: [], verifiedGone: false
+            )
+        }
+    } else {
+        targets = apps
+    }
+
+    let pids = targets.map { Int32($0.processIdentifier) }
+    for app in targets {
+        _ = app.terminate()
+    }
+    let deadline = Date().addingTimeInterval(5.0)
+    while Date() < deadline {
+        let anyAlive = pids.contains { isPIDAlive($0) }
+        let anyInWorkspace = !activeRunningApps(bundleId: bundleId).filter { pids.contains(Int32($0.processIdentifier)) }.isEmpty
+        if !anyAlive && !anyInWorkspace {
+            return CleanQuitJSON(
+                ok: true, errorCode: nil,
+                detail: "Cleanly quit '\(bundleId)' and verified PID(s) \(pids) exited.",
+                protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+                terminatedPIDs: pids, verifiedGone: true
+            )
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    return CleanQuitJSON(
+        ok: false, errorCode: "stale_process",
+        detail: "Old PID(s) \(pids) for '\(bundleId)' did not exit before timeout.",
+        protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+        terminatedPIDs: pids, verifiedGone: false
+    )
+}
+
+func performCleanLaunch(
+    bundleId: String,
+    appPath: String,
+    expectedSHA256: String? = nil,
+    previousPID: Int32? = nil
+) -> GuestIdentityJSON {
+    guard isAllowedAppBundlePath(appPath) else {
+        return GuestIdentityJSON(
+            ok: false, errorCode: "unverified_clean_launch",
+            detail: "Rejected disallowed or symlinked app bundle path '\(appPath)'.",
+            protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+            pid: 0, launchGeneration: "", executablePath: "", binarySHA256: "",
+            isFrontmost: false, foregroundWindowTitle: nil, foregroundWindowOwnerPID: nil,
+            foregroundWindowID: nil, hasActiveSheet: false, sheetTitle: nil,
+            sheetOwnerPID: nil, matchingPIDs: []
+        )
+    }
+    let existing = activeRunningApps(bundleId: bundleId)
+    if !existing.isEmpty {
+        return GuestIdentityJSON(
+            ok: false, errorCode: existing.count > 1 ? "ambiguous_pid" : "stale_process",
+            detail: "Refused clean-launch: '\(bundleId)' already has running PID(s) \(existing.map(\.processIdentifier)).",
+            protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+            pid: 0, launchGeneration: "", executablePath: "", binarySHA256: "",
+            isFrontmost: false, foregroundWindowTitle: nil, foregroundWindowOwnerPID: nil,
+            foregroundWindowID: nil, hasActiveSheet: false, sheetTitle: nil,
+            sheetOwnerPID: nil, matchingPIDs: existing.map(\.processIdentifier)
+        )
+    }
+    if let previousPID, isPIDAlive(previousPID) {
+        return GuestIdentityJSON(
+            ok: false, errorCode: "stale_process",
+            detail: "Refused clean-launch: previous PID \(previousPID) is still alive.",
+            protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+            pid: 0, launchGeneration: "", executablePath: "", binarySHA256: "",
+            isFrontmost: false, foregroundWindowTitle: nil, foregroundWindowOwnerPID: nil,
+            foregroundWindowID: nil, hasActiveSheet: false, sheetTitle: nil,
+            sheetOwnerPID: nil, matchingPIDs: [previousPID]
+        )
+    }
+    guard runShell("/usr/bin/open", ["-n", appPath]) == 0 else {
+        return GuestIdentityJSON(
+            ok: false, errorCode: "unverified_clean_launch",
+            detail: "open -n '\(appPath)' failed.",
+            protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+            pid: 0, launchGeneration: "", executablePath: "", binarySHA256: "",
+            isFrontmost: false, foregroundWindowTitle: nil, foregroundWindowOwnerPID: nil,
+            foregroundWindowID: nil, hasActiveSheet: false, sheetTitle: nil,
+            sheetOwnerPID: nil, matchingPIDs: []
+        )
+    }
+    let deadline = Date().addingTimeInterval(10.0)
+    while Date() < deadline {
+        let report = buildIdentityReport(bundleId: bundleId, expectedSHA256: expectedSHA256)
+        if report.matchingPIDs.count > 1 {
+            return report
+        }
+        if report.pid > 0 {
+            if let previousPID, report.pid == previousPID {
+                return GuestIdentityJSON(
+                    ok: false, errorCode: "stale_process",
+                    detail: "Launched process reused stale PID \(previousPID).",
+                    protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+                    pid: report.pid, launchGeneration: report.launchGeneration,
+                    executablePath: report.executablePath, binarySHA256: report.binarySHA256,
+                    isFrontmost: report.isFrontmost, foregroundWindowTitle: report.foregroundWindowTitle,
+                    foregroundWindowOwnerPID: report.foregroundWindowOwnerPID,
+                    foregroundWindowID: report.foregroundWindowID, hasActiveSheet: report.hasActiveSheet,
+                    sheetTitle: report.sheetTitle, sheetOwnerPID: report.sheetOwnerPID,
+                    matchingPIDs: report.matchingPIDs
+                )
+            }
+            let normalizedBundlePrefix = URL(fileURLWithPath: appPath).standardizedFileURL.path + "/"
+            if !report.executablePath.hasPrefix(normalizedBundlePrefix) {
+                return GuestIdentityJSON(
+                    ok: false, errorCode: "stale_process",
+                    detail: "Launched binary '\(report.executablePath)' is outside '\(appPath)'.",
+                    protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+                    pid: report.pid, launchGeneration: report.launchGeneration,
+                    executablePath: report.executablePath, binarySHA256: report.binarySHA256,
+                    isFrontmost: report.isFrontmost, foregroundWindowTitle: report.foregroundWindowTitle,
+                    foregroundWindowOwnerPID: report.foregroundWindowOwnerPID,
+                    foregroundWindowID: report.foregroundWindowID, hasActiveSheet: report.hasActiveSheet,
+                    sheetTitle: report.sheetTitle, sheetOwnerPID: report.sheetOwnerPID,
+                    matchingPIDs: report.matchingPIDs
+                )
+            }
+            return report
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    return GuestIdentityJSON(
+        ok: false, errorCode: "unverified_clean_launch",
+        detail: "Timed out waiting for clean launch of '\(bundleId)' from '\(appPath)'.",
+        protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+        pid: 0, launchGeneration: "", executablePath: "", binarySHA256: "",
+        isFrontmost: false, foregroundWindowTitle: nil, foregroundWindowOwnerPID: nil,
+        foregroundWindowID: nil, hasActiveSheet: false, sheetTitle: nil,
+        sheetOwnerPID: nil, matchingPIDs: []
+    )
+}
+
+// MARK: - AX Tree Extraction (Preserving Numeric 0/1/Mixed Checkbox States)
+
+func isToggleControl(role: String, subrole: String) -> Bool {
+    let r = role.lowercased()
+    let sr = subrole.lowercased()
+    return r == "axcheckbox" || r == "axswitch" || r == "axradiobutton" || r == "axtoggle"
+        || sr == "axswitch" || sr == "axtoggle"
+}
+
+/// Extracts explicit `on` | `off` | `unknown` state from `kAXValueAttribute`.
+/// Handles CFBoolean, NSNumber (0 / 1 / 2 mixed), and String values without dropping numeric states.
+/// Missing or mixed values ALWAYS return `"unknown"`, NEVER `"off"` or `"on"`.
+func extractToggleState(_ element: AXUIElement, role: String, subrole: String) -> String? {
+    guard isToggleControl(role: role, subrole: subrole) else { return nil }
+    var ref: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &ref) == .success,
+          let value = ref else {
+        return "unknown"
+    }
+    if CFGetTypeID(value) == CFBooleanGetTypeID() {
+        let boolVal = (value as? Bool) ?? false
+        return boolVal ? "on" : "off"
+    }
+    if let number = value as? NSNumber {
+        switch number.intValue {
+        case 1: return "on"
+        case 0: return "off"
+        default: return "unknown"
+        }
+    }
+    if let str = value as? String {
+        switch str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "1", "true", "on": return "on"
+        case "0", "false", "off": return "off"
+        default: return "unknown"
+        }
+    }
+    return "unknown"
 }
 
 func dumpAXNode(_ element: AXUIElement, depth: Int, maxDepth: Int) -> AXNodeJSON {
@@ -85,46 +566,66 @@ func dumpAXNode(_ element: AXUIElement, depth: Int, maxDepth: Int) -> AXNodeJSON
     let title = str(kAXTitleAttribute as CFString)
     let desc = str(kAXDescriptionAttribute as CFString)
     let val = str(kAXValueAttribute as CFString)
+    let role = str(kAXRoleAttribute as CFString)
+    let subrole = str(kAXSubroleAttribute as CFString)
+    let toggle = extractToggleState(element, role: role, subrole: subrole)
     return AXNodeJSON(
         automationId: str(kAXIdentifierAttribute as CFString),
         name: !title.isEmpty ? title : (!desc.isEmpty ? desc : val),
-        controlType: str(kAXRoleAttribute as CFString),
+        controlType: role,
         bounds: bounds,
         isEnabled: isEnabled,
         hasKeyboardFocus: hasFocus,
         isInteractive: supportsPress ? true : nil,
+        toggleState: toggle,
         children: children
     )
 }
 
-func targetPID(bundleId: String?) -> pid_t? {
-    if let bundleId, !bundleId.isEmpty {
-        return NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first?.processIdentifier
+func runAXTree(bundleId: String?, maxDepth: Int) -> Result<Data, TargetResolutionError> {
+    guard AXIsProcessTrusted() else { return .failure(.notRunning("ax-untrusted")) }
+    switch resolveSingleTargetApp(bundleId: bundleId) {
+    case .failure(let err):
+        return .failure(err)
+    case .success(let app):
+        let root = dumpAXNode(AXUIElementCreateApplication(app.processIdentifier), depth: 1, maxDepth: maxDepth)
+        guard let data = try? JSONEncoder().encode(root) else {
+            return .failure(.notRunning(bundleId ?? "encode-failed"))
+        }
+        return .success(data)
     }
-    return NSWorkspace.shared.frontmostApplication?.processIdentifier
 }
 
-func runAXTree(bundleId: String?, maxDepth: Int) -> Data? {
-    guard AXIsProcessTrusted(), let pid = targetPID(bundleId: bundleId) else { return nil }
-    let root = dumpAXNode(AXUIElementCreateApplication(pid), depth: 1, maxDepth: maxDepth)
-    return try? JSONEncoder().encode(root)
+// MARK: - Input Injection with Strict Single-PID & Mid-Input Focus Verification
+
+func isTargetStillFrontmost(expectedPID: pid_t?) -> Bool {
+    guard let expectedPID else { return true }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier == expectedPID
 }
 
-func postClick(x: Double, y: Double) {
+func postClick(x: Double, y: Double, expectedPID: pid_t?) -> Bool {
+    guard isTargetStillFrontmost(expectedPID: expectedPID) else { return false }
     let pt = CGPoint(x: x, y: y)
     let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)
     let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left)
     let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left)
     move?.post(tap: .cghidEventTap)
+    guard isTargetStillFrontmost(expectedPID: expectedPID) else { return false }
     down?.post(tap: .cghidEventTap)
     up?.post(tap: .cghidEventTap)
+    return isTargetStillFrontmost(expectedPID: expectedPID)
 }
 
-func postDrag(x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Int = 200) {
+func postDrag(x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Int = 200, expectedPID: pid_t?) -> Bool {
+    guard isTargetStillFrontmost(expectedPID: expectedPID) else { return false }
     let steps = max(1, min(120, durationMs / 16))
     let p1 = CGPoint(x: x1, y: y1)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p1, mouseButton: .left)?.post(tap: .cghidEventTap)
     for i in 1...steps {
+        guard isTargetStillFrontmost(expectedPID: expectedPID) else {
+            CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p1, mouseButton: .left)?.post(tap: .cghidEventTap)
+            return false
+        }
         let t = Double(i) / Double(steps)
         let cur = CGPoint(x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t)
         CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: cur, mouseButton: .left)?.post(tap: .cghidEventTap)
@@ -132,11 +633,13 @@ func postDrag(x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Int = 
     }
     let p2 = CGPoint(x: x2, y: y2)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p2, mouseButton: .left)?.post(tap: .cghidEventTap)
+    return isTargetStillFrontmost(expectedPID: expectedPID)
 }
 
-func postUnicodeText(_ text: String) {
+func postUnicodeText(_ text: String, expectedPID: pid_t?) -> Bool {
     let src = CGEventSource(stateID: .hidSystemState)
     for scalar in text.unicodeScalars {
+        guard isTargetStillFrontmost(expectedPID: expectedPID) else { return false }
         var utf16 = Array(String(scalar).utf16)
         let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true)
         let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false)
@@ -145,6 +648,7 @@ func postUnicodeText(_ text: String) {
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
     }
+    return isTargetStillFrontmost(expectedPID: expectedPID)
 }
 
 func captureScreenCaptureKit(to url: URL?) -> Bool {
@@ -196,10 +700,21 @@ func runShell(_ executable: String, _ args: [String]) -> Int32 {
 }
 
 /// Match mailbox and CLI input, with all payload validation before the
-/// first CGEvent. Never post to another application after focus changes.
+/// first CGEvent. Refuses ambiguous multi-PID bundles and focus changes mid-input.
 func sendInput(_ action: String, payload: [String: String], bundle: String?) -> Bool {
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { return false }
-    if let bundle, NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle { return false }
+    var expectedPID: pid_t?
+    if let bundle, !bundle.isEmpty {
+        switch resolveSingleTargetApp(bundleId: bundle) {
+        case .success(let app):
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+                return false
+            }
+            expectedPID = app.processIdentifier
+        case .failure:
+            return false
+        }
+    }
     func point(_ x: String, _ y: String) -> CGPoint? {
         guard let a = Double(payload[x] ?? ""), let b = Double(payload[y] ?? ""), a.isFinite, b.isFinite,
               CGDisplayBounds(CGMainDisplayID()).contains(CGPoint(x: a, y: b)) else { return nil }
@@ -208,10 +723,10 @@ func sendInput(_ action: String, payload: [String: String], bundle: String?) -> 
     switch action {
     case "tap":
         guard let p = point("x", "y") else { return false }
-        postClick(x: p.x, y: p.y)
+        return postClick(x: p.x, y: p.y, expectedPID: expectedPID)
     case "type":
         guard let text = payload["text"] else { return false }
-        postUnicodeText(text)
+        return postUnicodeText(text, expectedPID: expectedPID)
     case "key":
         let keys: [String: CGKeyCode] = [
             "back": 33, "return": 36, "enter": 36, "tab": 48, "space": 49, "backspace": 51, "delete": 117,
@@ -219,23 +734,23 @@ func sendInput(_ action: String, payload: [String: String], bundle: String?) -> 
             "left": 123, "right": 124, "down": 125, "up": 126,
             "arrowleft": 123, "arrowright": 124, "arrowdown": 125, "arrowup": 126,
         ]
-        guard let key = payload["key"] else { return false }
+        guard let key = payload["key"], isTargetStillFrontmost(expectedPID: expectedPID) else { return false }
         if let code = keys[key.lowercased()] {
             guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
                   let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return false }
             if key.lowercased() == "back" { down.flags = .maskCommand; up.flags = .maskCommand }
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
+            return isTargetStillFrontmost(expectedPID: expectedPID)
         } else if key.count == 1 {
-            postUnicodeText(key)
+            return postUnicodeText(key, expectedPID: expectedPID)
         } else { return false }
     case "swipe":
         guard let start = point("x1", "y1"), let end = point("x2", "y2"),
               let ms = Int(payload["durationMs"] ?? "200"), (0...30_000).contains(ms) else { return false }
-        postDrag(x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationMs: ms)
+        return postDrag(x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationMs: ms, expectedPID: expectedPID)
     default: return false
     }
-    return true
 }
 
 func printLogTail(pid: pid_t) throws {
@@ -252,12 +767,15 @@ func printLogTail(pid: pid_t) throws {
     for line in tail.reversed() { print(line) }
 }
 
+// MARK: - CLI & Mailbox Entrypoint
+
 let args = Array(CommandLine.arguments.dropFirst())
 func argument(_ name: String) -> String? {
     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
     return args[i + 1]
 }
 let targetBundle = argument("--bundle-id") ?? ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"]
+
 if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
     let root = URL(fileURLWithPath: args[mbIdx + 1], isDirectory: true)
     let reqDir = root.appendingPathComponent("requests", isDirectory: true)
@@ -278,7 +796,7 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
             var ok = true
             var detail = "Executed \(req.action)"
             var relArt: String?
-            var stdoutText: String?
+            var metadata: [String: String] = ["protocolVersion": "\(guestProtocolVersion)"]
 
             switch req.action {
             case "theme":
@@ -289,8 +807,51 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
                     ok = runShell("/usr/bin/open", [link]) == 0
                 }
             case "install":
-                if let appPath = req.payload?["appPath"] {
+                if let appPath = req.payload?["appPath"], isAllowedAppBundlePath(appPath) {
                     ok = runShell("/usr/bin/open", [appPath]) == 0
+                } else {
+                    ok = false
+                    detail = "Rejected unwhitelisted or symlinked appPath"
+                }
+            case "identity":
+                let bid = req.payload?["bundleId"] ?? targetBundle ?? ""
+                let report = buildIdentityReport(
+                    bundleId: bid,
+                    expectedPID: req.payload?["expectedPid"].flatMap(Int32.init),
+                    expectedBinaryPath: req.payload?["expectedBinaryPath"],
+                    expectedSHA256: req.payload?["expectedSha256"],
+                    expectedWindowTitle: req.payload?["expectedWindowTitle"],
+                    requireSheet: req.payload?["requireSheet"] == "true"
+                )
+                ok = report.ok
+                detail = report.detail ?? detail
+                if let encoded = try? JSONEncoder().encode(report), let text = String(data: encoded, encoding: .utf8) {
+                    metadata["stdout"] = text
+                }
+            case "clean-launch":
+                let bid = req.payload?["bundleId"] ?? targetBundle ?? ""
+                let appPath = req.payload?["appPath"] ?? ""
+                let report = performCleanLaunch(
+                    bundleId: bid,
+                    appPath: appPath,
+                    expectedSHA256: req.payload?["expectedSha256"],
+                    previousPID: req.payload?["previousPid"].flatMap(Int32.init)
+                )
+                ok = report.ok
+                detail = report.detail ?? detail
+                if let encoded = try? JSONEncoder().encode(report), let text = String(data: encoded, encoding: .utf8) {
+                    metadata["stdout"] = text
+                }
+            case "clean-quit":
+                let bid = req.payload?["bundleId"] ?? targetBundle ?? ""
+                let report = performCleanQuit(
+                    bundleId: bid,
+                    expectedPID: req.payload?["expectedPid"].flatMap(Int32.init)
+                )
+                ok = report.ok
+                detail = report.detail
+                if let encoded = try? JSONEncoder().encode(report), let text = String(data: encoded, encoding: .utf8) {
+                    metadata["stdout"] = text
                 }
             case "capture":
                 let name = "\(req.id).png"
@@ -300,13 +861,19 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
                 else { detail = "ScreenCaptureKit capture failed" }
             case "tap", "type", "key", "swipe":
                 ok = sendInput(req.action, payload: req.payload ?? [:], bundle: req.payload?["bundleId"])
-                if !ok { detail = "Invalid input, inaccessible guest or changed foreground app" }
+                if !ok { detail = "Invalid input, ambiguous PID, inaccessible guest or changed foreground app" }
             case "ax-tree":
                 let depth = Int(req.payload?["maxDepth"] ?? "8") ?? 8
-                if let json = runAXTree(bundleId: req.payload?["bundleId"], maxDepth: depth) {
-                    stdoutText = String(data: json, encoding: .utf8)
-                } else {
-                    ok = false; detail = "No matching macOS process for AX inspection"
+                switch runAXTree(bundleId: req.payload?["bundleId"], maxDepth: depth) {
+                case .success(let json):
+                    metadata["stdout"] = String(data: json, encoding: .utf8)
+                case .failure(.ambiguousPID(let bid, let pids)):
+                    ok = false
+                    detail = "Refused ambiguous AX inspection for '\(bid)': multiple PIDs \(pids)"
+                    metadata["errorCode"] = "ambiguous_pid"
+                case .failure(.notRunning):
+                    ok = false
+                    detail = "No matching macOS process for AX inspection"
                 }
             default:
                 ok = false; detail = "Unsupported action '\(req.action)'"
@@ -317,7 +884,7 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
                 ok: ok,
                 detail: detail,
                 artifactRelativePath: relArt,
-                metadata: stdoutText.map { ["stdout": $0] } ?? [:],
+                metadata: metadata,
                 timestamp: ISO8601DateFormatter().string(from: Date())
             )
             if let encoded = try? JSONEncoder().encode(resp) {
@@ -326,6 +893,48 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
         }
         Thread.sleep(forTimeInterval: 0.1)
     }
+} else if args.first == "identity" {
+    guard let bid = targetBundle, !bid.isEmpty else {
+        fputs("identity requires --bundle-id.\n", stderr)
+        exit(2)
+    }
+    let report = buildIdentityReport(
+        bundleId: bid,
+        expectedPID: argument("--expected-pid").flatMap(Int32.init),
+        expectedBinaryPath: argument("--expected-binary-path"),
+        expectedSHA256: argument("--expected-sha256"),
+        expectedWindowTitle: argument("--expected-window-title"),
+        requireSheet: argument("--require-sheet") == "true"
+    )
+    if let encoded = try? JSONEncoder().encode(report), let text = String(data: encoded, encoding: .utf8) {
+        print(text)
+    }
+    exit(report.ok ? 0 : 1)
+} else if args.first == "clean-launch" {
+    guard let bid = targetBundle, !bid.isEmpty, let appPath = argument("--app-path") else {
+        fputs("clean-launch requires --bundle-id and --app-path.\n", stderr)
+        exit(2)
+    }
+    let report = performCleanLaunch(
+        bundleId: bid,
+        appPath: appPath,
+        expectedSHA256: argument("--expected-sha256"),
+        previousPID: argument("--previous-pid").flatMap(Int32.init)
+    )
+    if let encoded = try? JSONEncoder().encode(report), let text = String(data: encoded, encoding: .utf8) {
+        print(text)
+    }
+    exit(report.ok ? 0 : 1)
+} else if args.first == "clean-quit" {
+    guard let bid = targetBundle, !bid.isEmpty else {
+        fputs("clean-quit requires --bundle-id.\n", stderr)
+        exit(2)
+    }
+    let report = performCleanQuit(bundleId: bid, expectedPID: argument("--expected-pid").flatMap(Int32.init))
+    if let encoded = try? JSONEncoder().encode(report), let text = String(data: encoded, encoding: .utf8) {
+        print(text)
+    }
+    exit(report.ok ? 0 : 1)
 } else if args.first == "capture" {
     var output = "/tmp/faber-frame.png"
     var backend = "screencapturekit"
@@ -352,13 +961,20 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
     exit(1)
 } else if args.first == "ax-tree" {
     let depth = Int(argument("--max-depth") ?? ProcessInfo.processInfo.environment["FABER_AX_MAX_DEPTH"] ?? "8") ?? 8
-    if let data = runAXTree(bundleId: targetBundle, maxDepth: max(1, min(16, depth))),
-       let str = String(data: data, encoding: .utf8) {
-        print(str)
-        exit(0)
+    switch runAXTree(bundleId: targetBundle, maxDepth: max(1, min(16, depth))) {
+    case .success(let data):
+        if let str = String(data: data, encoding: .utf8) {
+            print(str)
+            exit(0)
+        }
+        exit(1)
+    case .failure(.ambiguousPID(let bid, let pids)):
+        fputs("ambiguous_pid: multiple PIDs \(pids) for bundle '\(bid)'.\n", stderr)
+        exit(3)
+    case .failure(.notRunning):
+        fputs("No matching macOS application for AX inspection.\n", stderr)
+        exit(1)
     }
-    fputs("No matching macOS application for AX inspection.\n", stderr)
-    exit(1)
 } else if args.first == "logs" {
     guard let pid = targetPID(bundleId: targetBundle) else { exit(1) }
     do { try printLogTail(pid: pid) }
@@ -367,11 +983,11 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
     guard args.count >= 2, let json = Data(base64Encoded: args[1]),
           let payload = try? JSONDecoder().decode([String: String].self, from: json),
           let action = payload["action"], sendInput(action, payload: payload, bundle: targetBundle) else {
-        fputs("Invalid input, inaccessible guest or changed foreground app.\n", stderr)
+        fputs("Invalid input, ambiguous PID, inaccessible guest or changed foreground app.\n", stderr)
         exit(1)
     }
     print("ok")
 } else {
-    fputs("Expected capture, ax-tree, logs, input, or --mailbox.\n", stderr)
+    fputs("Expected capture, ax-tree, logs, input, identity, clean-launch, clean-quit, or --mailbox.\n", stderr)
     exit(2)
 }

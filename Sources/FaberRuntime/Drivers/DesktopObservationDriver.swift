@@ -127,6 +127,73 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         }
     }
 
+    public func observedEvidence(_ session: LiveSession) throws -> NativeObservationMetadata? {
+        guard session.platform == .macos, session.metadata["observeIdentity"] == "1" else { return nil }
+        let identity = try verifyIdentity(session)
+        return NativeObservationMetadata(
+            routeObserved: nil,
+            fixtureObserved: nil,
+            processIdentity: identity,
+            occluded: false,
+            helperProtocolVersion: identity.protocolVersion,
+            fieldEvidence: [
+                ObservedFieldEvidence(
+                    field: "processPID",
+                    requested: session.metadata["bundleId"],
+                    observed: "\(identity.pid)",
+                    verified: identity.matchingPIDs.count == 1 && identity.pid > 0,
+                    reason: identity.matchingPIDs.count > 1 ? .ambiguousPID : nil
+                ),
+            ]
+        )
+    }
+
+    /// Queries the isolated macOS guest helper for strict process, binary SHA-256,
+    /// launch generation, foreground window, and sheet ownership verification.
+    public func verifyIdentity(
+        _ session: LiveSession,
+        expectedPID: Int32? = nil,
+        expectedBinaryPath: String? = nil,
+        expectedSHA256: String? = nil,
+        expectedWindowTitle: String? = nil,
+        requireSheet: Bool = false
+    ) throws -> GuestProcessIdentity {
+        guard session.platform == .macos else { throw unsupported(session) }
+        var args = ["identity"] + (try bundleArguments(session))
+        if let expectedPID { args += ["--expected-pid", "\(expectedPID)"] }
+        if let expectedBinaryPath { args += ["--expected-binary-path", expectedBinaryPath] }
+        if let expectedSHA256 { args += ["--expected-sha256", expectedSHA256] }
+        if let expectedWindowTitle { args += ["--expected-window-title", expectedWindowTitle] }
+        if requireSheet { args += ["--require-sheet", "true"] }
+        let output = try executor.execute(try mac(session, args))
+        return try MacOSLiveAdapter.parseIdentityJSON(output.stdout, exitCode: output.exitCode)
+    }
+
+    /// Performs a verified clean launch of a whitelisted app bundle inside the isolated macOS guest,
+    /// refusing stale PIDs, dual PIDs, or binary digest mismatches.
+    public func cleanLaunch(
+        _ session: LiveSession,
+        appPath: String,
+        expectedSHA256: String? = nil,
+        previousPID: Int32? = nil
+    ) throws -> GuestProcessIdentity {
+        guard session.platform == .macos else { throw unsupported(session) }
+        var args = ["clean-launch"] + (try bundleArguments(session)) + ["--app-path", appPath]
+        if let expectedSHA256 { args += ["--expected-sha256", expectedSHA256] }
+        if let previousPID { args += ["--previous-pid", "\(previousPID)"] }
+        let output = try executor.execute(try mac(session, args))
+        return try MacOSLiveAdapter.parseIdentityJSON(output.stdout, exitCode: output.exitCode)
+    }
+
+    /// Cleanly terminates the target app inside the isolated macOS guest and verifies the old PID exited.
+    public func cleanQuit(_ session: LiveSession, expectedPID: Int32? = nil) throws -> [Int32] {
+        guard session.platform == .macos else { throw unsupported(session) }
+        var args = ["clean-quit"] + (try bundleArguments(session))
+        if let expectedPID { args += ["--expected-pid", "\(expectedPID)"] }
+        let output = try executor.execute(try mac(session, args))
+        return try MacOSLiveAdapter.parseCleanQuitJSON(output.stdout, exitCode: output.exitCode)
+    }
+
     /// Guest failures must not echo input text, host addresses, log contents
     /// or even the encoded command back into daemon error receipts.
     private func run(_ command: RuntimeCommandSpec) throws -> Data {
@@ -238,6 +305,8 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             "tab", "tabitem", "pagetab", "menuitem", "menu", "popupbutton", "listitem", "cell", "row",
             "disclosuretriangle", "spinbutton", "stepper", "toolbarbutton", "scrollbar"
         ].contains(role)
+        let resolvedToggleState: ToggleState? = item.toggleState
+            ?? (AXNormalizer.isToggleRole(item.controlType) ? .unknown : nil)
         return RawAccessibilityNode(
             role: item.controlType, name: item.name, nativeId: item.automationId.isEmpty ? nil : item.automationId,
             x: Double(rect.x) / scale, y: Double(rect.y) / scale,
@@ -245,7 +314,8 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             interactive: (item.isInteractive ?? interactive) && visible, enabled: item.isEnabled,
             children: item.children.map { node($0, scale: scale, fontCJKVerified: verified) },
             rowGroup: item.rowGroup, visible: visible, fontSizePt: item.fontSizePt,
-            fgColor: item.fgColor, bgColor: item.bgColor, fontCJKVerified: verified)
+            fgColor: item.fgColor, bgColor: item.bgColor, fontCJKVerified: verified,
+            toggleState: resolvedToggleState)
     }
 
     private func unsupported(_ session: LiveSession) -> LiveRuntimeError {

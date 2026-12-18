@@ -22,6 +22,7 @@ public struct RawAccessibilityNode: Sendable, Equatable {
     public var fgColor, bgColor: String?
     public var isLargeText, isUIComponent: Bool?
     public var fontCJKVerified: Bool?
+    public var toggleState: ToggleState?
 
     public init(
         role: String,
@@ -58,7 +59,8 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         bgColor: String? = nil,
         isLargeText: Bool? = nil,
         isUIComponent: Bool? = nil,
-        fontCJKVerified: Bool? = nil
+        fontCJKVerified: Bool? = nil,
+        toggleState: ToggleState? = nil
     ) {
         self.role = role
         self.name = name
@@ -95,6 +97,7 @@ public struct RawAccessibilityNode: Sendable, Equatable {
         self.isLargeText = isLargeText
         self.isUIComponent = isUIComponent
         self.fontCJKVerified = fontCJKVerified
+        self.toggleState = toggleState
     }
 }
 
@@ -146,6 +149,7 @@ public enum AXNormalizer {
             inspect.isLargeText = node.isLargeText
             inspect.isUIComponent = node.isUIComponent
             inspect.fontCJKVerified = node.fontCJKVerified
+            inspect.toggleState = node.toggleState ?? (Self.isToggleRole(node.role) ? .unknown : nil)
             nodes.append(inspect)
             for child in node.children {
                 try visit(child, parent: ref, level: level + 1)
@@ -155,6 +159,14 @@ public enum AXNormalizer {
             try visit(root, parent: nil, level: 1)
         }
         return nodes
+    }
+
+    /// Returns true when the accessibility role represents a toggle/checkbox/switch control
+    /// whose missing state must explicitly normalize to `.unknown` (never `.off` or `.on`).
+    public static func isToggleRole(_ rawRole: String) -> Bool {
+        let letters = rawRole.lowercased().filter(\.isLetter)
+        let role = letters.hasPrefix("ax") ? String(letters.dropFirst(2)) : letters
+        return ["checkbox", "switch", "togglebutton", "toggle", "radiobutton"].contains(role)
     }
 }
 

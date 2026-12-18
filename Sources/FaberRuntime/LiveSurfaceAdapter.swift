@@ -1,5 +1,6 @@
 import FaberSpecRegistry
 import FaberConformance
+import FaberProtocol
 import Foundation
 
 // MARK: - Core Live Runtime Types
@@ -368,6 +369,9 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
     public let rowGroup, fgColor, bgColor: String?
     public let fontSizePt: Double?
     public let fontCJKVerified: Bool?
+    /// Explicit per-item toggle/checkbox state (`on` | `off` | `unknown`).
+    /// Legacy guest helpers omit this key; consumers must treat missing toggle state on toggle controls as `.unknown`.
+    public let toggleState: ToggleState?
     public let children: [LiveAXNode]
 
     public init(
@@ -384,6 +388,7 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
         bgColor: String? = nil,
         fontSizePt: Double? = nil,
         fontCJKVerified: Bool? = nil,
+        toggleState: ToggleState? = nil,
         children: [LiveAXNode] = []
     ) {
         self.automationId = automationId
@@ -399,6 +404,7 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
         self.bgColor = bgColor
         self.fontSizePt = fontSizePt
         self.fontCJKVerified = fontCJKVerified
+        self.toggleState = toggleState
         self.children = children
     }
 
@@ -415,6 +421,7 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
             isInteractive: isInteractive,
             rowGroup: rowGroup, fgColor: fgColor, bgColor: bgColor,
             fontSizePt: fontSizePt, fontCJKVerified: fontCJKVerified,
+            toggleState: toggleState,
             children: maxDepth <= 1 ? [] : children.map { $0.clipped(toMaxDepth: maxDepth - 1) }
         )
     }

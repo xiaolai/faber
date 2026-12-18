@@ -64,6 +64,8 @@ final class NativeObservations: Sendable {
         let bracketed: Bool
         let skewMs: UInt
         let stable: Bool
+        let routeObserved: String?
+        let evidence: NativeObservationMetadata?
     }
 
     private func dimensions(_ frame: NativeFrame) throws -> [Int] {
@@ -106,8 +108,14 @@ final class NativeObservations: Sendable {
             let matched = try sameGeometry && tree == next && similar(first.png, last.png, px: px)
             let stable = matched && clock.now <= deadline
             if !retry || stable || clock.now >= deadline {
-                return Sample(frame: last, px: px, nodes: try AXNormalizer.normalize(next), bracketed: exact,
-                              skewMs: UInt((skew + 999_999) / 1_000_000), stable: stable)
+                let normalizedNodes = try AXNormalizer.normalize(next)
+                let evidence = try source.observedEvidence(live)
+                // Strictly derive routeObserved from independent guest/AX observation —
+                // never copy dispatched route/fixture parameters from LiveSession metadata.
+                let routeObserved = evidence?.routeObserved ?? AXNormalizer.extractObservedRoute(from: normalizedNodes)
+                return Sample(frame: last, px: px, nodes: normalizedNodes, bracketed: exact,
+                              skewMs: UInt((skew + 999_999) / 1_000_000), stable: stable,
+                              routeObserved: routeObserved, evidence: evidence)
             }
             began = beforeFrame
             first = last
@@ -144,7 +152,7 @@ final class NativeObservations: Sendable {
         let page = try request.logs.map { try logs($0, live: live) }
         let revision = DispatchTime.now().uptimeNanoseconds
         let result = try InspectObservation(session: request.session, epoch: request.epoch, snapshot: "p\(revision)",
-            revision: revision, platform: platform, frame: frame, nodes: nodes,
+            revision: revision, platform: platform, routeObserved: sample.routeObserved, frame: frame, nodes: nodes,
             consistency: sample.bracketed ? .bracketed : .unstable, settle: sample.stable ? .stable : .timeout,
             viewport: AgentRect(x: 0, y: 0, width: Double(px[0]) / scale, height: Double(px[1]) / scale),
             skewBoundMs: sample.skewMs, logs: page)
@@ -156,6 +164,53 @@ final class NativeObservations: Sendable {
     func inspect(_ request: InspectRequest, live: LiveSession) throws -> InspectObservation {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
         return try observation(sample(live, until: deadline, retry: false), request: request, live: live)
+    }
+
+    /// Evaluates a native scene against `expectation` using strictly independent observations.
+    /// Transport failures, missing signals, or ambiguous identity always yield `.incomparable`
+    /// with a structured `IncomparableReason` (never upgrading unknown to pass).
+    func evaluateScene(
+        _ request: InspectRequest,
+        live: LiveSession,
+        expectation: NativeSceneExpectation
+    ) -> NativeSceneReport {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
+        do {
+            let sampled = try sample(live, until: deadline, retry: false)
+            let observed = try observation(sampled, request: request, live: live)
+            return NativeSceneEvidenceEvaluator.evaluate(
+                observation: observed,
+                evidence: sampled.evidence,
+                expectation: expectation
+            )
+        } catch let error as LiveRuntimeError {
+            let desc = error.localizedDescription.lowercased()
+            let reason: IncomparableReason
+            if desc.contains("ambiguous_pid") {
+                reason = .ambiguousPID
+            } else if desc.contains("stale_helper") {
+                reason = .staleHelper
+            } else if desc.contains("stale_process") {
+                reason = .staleProcess
+            } else if desc.contains("timeout") || desc.contains("lost") || desc.contains("no response") {
+                reason = .lostResponse
+            } else {
+                reason = .guestUnavailable
+            }
+            return NativeSceneEvidenceEvaluator.evaluate(
+                observation: nil,
+                evidence: nil,
+                expectation: expectation,
+                transportFailure: reason
+            )
+        } catch {
+            return NativeSceneEvidenceEvaluator.evaluate(
+                observation: nil,
+                evidence: nil,
+                expectation: expectation,
+                transportFailure: .guestUnavailable
+            )
+        }
     }
 
     func preview(_ live: LiveSession) throws -> NativeFrame {

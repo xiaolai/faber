@@ -6,6 +6,7 @@ import ApplicationServices
 #endif
 import CoreGraphics
 import Darwin
+import FaberProtocol
 import Foundation
 #if !FABER_APP_STORE && canImport(Virtualization)
 import Virtualization
@@ -520,7 +521,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 platform: .macos,
                 sessionId: session?.sessionId,
                 action: "navigate",
-                detail: "Enqueued macOS VirtioFS mailbox navigation for route '\(route.id)' -> '\(deepLink)'.",
+                detail: "Dispatched (unobserved) macOS VirtioFS mailbox navigation for route '\(route.id)' -> '\(deepLink)'.",
                 commands: [],
                 artifactPath: reqURL.path
             )
@@ -1095,11 +1096,109 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         }
     }
 
+    private struct GuestIdentityEnvelope: Decodable {
+        let ok: Bool
+        let errorCode: String?
+        let detail: String?
+        let protocolVersion: Int?
+        let bundleIdentifier: String
+        let pid: Int32
+        let launchGeneration: String
+        let executablePath: String
+        let binarySHA256: String
+        let isFrontmost: Bool
+        let foregroundWindowTitle: String?
+        let foregroundWindowOwnerPID: Int32?
+        let foregroundWindowID: Int?
+        let hasActiveSheet: Bool
+        let sheetTitle: String?
+        let sheetOwnerPID: Int32?
+        let matchingPIDs: [Int32]
+    }
+
+    private struct GuestCleanQuitEnvelope: Decodable {
+        let ok: Bool
+        let errorCode: String?
+        let detail: String
+        let protocolVersion: Int?
+        let bundleIdentifier: String
+        let terminatedPIDs: [Int32]
+        let verifiedGone: Bool
+    }
+
+    /// Decodes a `faber-macos-guest identity` or `clean-launch` JSON payload, refusing
+    /// ambiguous multi-PID matches, legacy helpers without protocolVersion >= 2, or failed checks.
+    public static func parseIdentityJSON(_ data: Data, exitCode: Int32 = 0) throws -> GuestProcessIdentity {
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}") else {
+            throw LiveRuntimeError.ioFailed("macOS guest identity output did not contain JSON (exit \(exitCode)).")
+        }
+        let jsonData = Data(trimmed[start...end].utf8)
+        let envelope: GuestIdentityEnvelope
+        do {
+            envelope = try JSONDecoder().decode(GuestIdentityEnvelope.self, from: jsonData)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Failed to decode macOS guest identity JSON: \(error.localizedDescription)")
+        }
+        if envelope.matchingPIDs.count > 1 || envelope.errorCode == IncomparableReason.ambiguousPID.rawValue {
+            throw LiveRuntimeError.invalidInput(
+                "ambiguous_pid: multiple macOS processes (\(envelope.matchingPIDs)) matched bundle '\(envelope.bundleIdentifier)'."
+            )
+        }
+        let version = envelope.protocolVersion ?? 1
+        guard version >= 2 else {
+            throw LiveRuntimeError.invalidInput(
+                "stale_helper: macOS guest helper protocolVersion=\(version) is below required v2."
+            )
+        }
+        guard envelope.ok && exitCode == 0 else {
+            let code = envelope.errorCode ?? IncomparableReason.unverifiedCleanLaunch.rawValue
+            throw LiveRuntimeError.ioFailed("\(code): \(envelope.detail ?? "macOS guest identity verification failed.")")
+        }
+        return GuestProcessIdentity(
+            protocolVersion: version,
+            bundleIdentifier: envelope.bundleIdentifier,
+            pid: envelope.pid,
+            launchGeneration: envelope.launchGeneration,
+            executablePath: envelope.executablePath,
+            binarySHA256: envelope.binarySHA256,
+            isFrontmost: envelope.isFrontmost,
+            foregroundWindowTitle: envelope.foregroundWindowTitle,
+            foregroundWindowOwnerPID: envelope.foregroundWindowOwnerPID,
+            foregroundWindowID: envelope.foregroundWindowID,
+            hasActiveSheet: envelope.hasActiveSheet,
+            sheetTitle: envelope.sheetTitle,
+            sheetOwnerPID: envelope.sheetOwnerPID,
+            matchingPIDs: envelope.matchingPIDs
+        )
+    }
+
+    /// Decodes a `faber-macos-guest clean-quit` JSON payload and verifies the old PID exited.
+    public static func parseCleanQuitJSON(_ data: Data, exitCode: Int32 = 0) throws -> [Int32] {
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}") else {
+            throw LiveRuntimeError.ioFailed("macOS guest clean-quit output did not contain JSON (exit \(exitCode)).")
+        }
+        let jsonData = Data(trimmed[start...end].utf8)
+        let envelope = try JSONDecoder().decode(GuestCleanQuitEnvelope.self, from: jsonData)
+        guard envelope.ok && envelope.verifiedGone && exitCode == 0 else {
+            let code = envelope.errorCode ?? IncomparableReason.staleProcess.rawValue
+            throw LiveRuntimeError.ioFailed("\(code): \(envelope.detail)")
+        }
+        return envelope.terminatedPIDs
+    }
+
     public static func nativeLocalAXTree(bundleId: String?, title: String?, maxDepth: Int) -> LiveAXNode? {
         #if canImport(AppKit) && canImport(ApplicationServices)
         let pid: pid_t? = {
             if let bundleId, !bundleId.isEmpty {
-                return NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first?.processIdentifier
+                let matches = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+                    .filter { !$0.isTerminated && $0.processIdentifier > 0 }
+                // Refuse ambiguous dual-PID bundles rather than silently picking `.first`.
+                guard matches.count == 1 else { return nil }
+                return matches[0].processIdentifier
             }
             return NSWorkspace.shared.frontmostApplication?.processIdentifier
         }()
@@ -1108,6 +1207,26 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             func str(_ attr: CFString) -> String {
                 var r: CFTypeRef?
                 return (AXUIElementCopyAttributeValue(el, attr, &r) == .success) ? ((r as? String) ?? "") : ""
+            }
+            func toggle(_ role: String, _ subrole: String) -> ToggleState? {
+                guard AXNormalizer.isToggleRole(role) || AXNormalizer.isToggleRole(subrole) else { return nil }
+                var r: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &r) == .success,
+                      let val = r else { return .unknown }
+                if CFGetTypeID(val) == CFBooleanGetTypeID() {
+                    return ((val as? Bool) ?? false) ? .on : .off
+                }
+                if let num = val as? NSNumber {
+                    switch num.intValue {
+                    case 1: return .on
+                    case 0: return .off
+                    default: return .unknown
+                    }
+                }
+                if let s = val as? String {
+                    return ToggleState.fromRawAXValue(s)
+                }
+                return .unknown
             }
             var b = LiveAXBounds(x: 0, y: 0, width: 0, height: 0)
             var pR: CFTypeRef?; var sR: CFTypeRef?
@@ -1133,13 +1252,16 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             let titleStr = str(kAXTitleAttribute as CFString)
             let descStr = str(kAXDescriptionAttribute as CFString)
             let valStr = str(kAXValueAttribute as CFString)
+            let roleStr = str(kAXRoleAttribute as CFString)
+            let subroleStr = str(kAXSubroleAttribute as CFString)
             return LiveAXNode(
                 automationId: str(kAXIdentifierAttribute as CFString),
                 name: !titleStr.isEmpty ? titleStr : (!descStr.isEmpty ? descStr : valStr),
-                controlType: str(kAXRoleAttribute as CFString),
+                controlType: roleStr,
                 bounds: b,
                 isEnabled: en,
                 hasKeyboardFocus: foc,
+                toggleState: toggle(roleStr, subroleStr),
                 children: ch
             )
         }

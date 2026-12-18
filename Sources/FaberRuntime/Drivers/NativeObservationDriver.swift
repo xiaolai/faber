@@ -23,9 +23,11 @@ public protocol NativeObservationDriver: Sendable {
     func tree(_ session: LiveSession) throws -> [RawAccessibilityNode]
     func logs(_ session: LiveSession) throws -> [WebConsoleLine]
     func send(_ action: LiveInputAction, session: LiveSession) throws
+    func observedEvidence(_ session: LiveSession) throws -> NativeObservationMetadata?
     func close(_ session: LiveSession)
 }
 
 public extension NativeObservationDriver {
+    func observedEvidence(_ session: LiveSession) throws -> NativeObservationMetadata? { nil }
     func close(_ session: LiveSession) {}
 }
