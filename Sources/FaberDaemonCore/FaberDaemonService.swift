@@ -422,7 +422,7 @@ final class DaemonRouter: Sendable {
         else { throw JSONRPCError.invalid("Unsupported target setting or scope") }
         let posture = try fields["posture"]?.decode(FaberPosture.self)
         return try serialized(id) {
-            defer { governor.touch(id) }
+            defer { governor.touch(governorGuestKey(forSession: id)) }
             guard let current = try ledger.sessions().first(where: { $0.session == id }) else {
                 throw JSONRPCError.invalid("Unknown session")
             }
@@ -446,7 +446,7 @@ final class DaemonRouter: Sendable {
 
     private func withSession(_ id: String, method: String, value: JSONValue) throws -> JSONValue {
         try serialized(id) {
-            defer { governor.touch(id) }
+            defer { governor.touch(governorGuestKey(forSession: id)) }
             // Resolve durable outcomes even for stopped sessions. A new action
             // cannot be reserved without a live, current snapshot.
             if method == "act" {
@@ -492,7 +492,7 @@ final class DaemonRouter: Sendable {
             case "target.activity":
                 struct Activity: Decodable { let background: Bool; let priority: Int? }
                 let activity = try value.decode(Activity.self)
-                governor.touch(id, background: activity.background, priority: activity.priority)
+                governor.touch(governorGuestKey(forSession: id), background: activity.background, priority: activity.priority)
                 return .object(["ok": .bool(true), "session": .string(id), "background": .bool(activity.background)])
             case "target.snapshot", "target.restore", "target.suspend", "target.resume":
                 guard let op = CheckpointOperation(rawValue: String(method.dropFirst("target.".count))) else {

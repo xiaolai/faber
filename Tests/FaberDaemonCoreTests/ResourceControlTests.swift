@@ -16,7 +16,7 @@ struct ResourceControlTests {
         let failed = Mutex<String?>(nil)
         func start(_ request: SessionStart) throws -> LiveSession {
             events.withLock { $0.append("start") }
-            if failed.withLock({ $0 == "start" }) { throw JSONRPCError.offline("Boot failed") }
+            if failed.withLock({ $0 == "start" }) { throw JSONRPCError.invalid("Invalid boot config") }
             return LiveSession(sessionId: request.targetId, platform: .linux, device: "vm", posture: .desktop,
                                host: "local", status: "running", startedAt: "")
         }

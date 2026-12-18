@@ -159,11 +159,13 @@ struct SessionRPCTests {
             "targetId": .string("webPhone"), "platform": .string("web"),
             "baseURL": .string("http://fixture.test/phone"), "viewport": .array([.integer(180), .integer(320)])
         ])).decode(Session.self)
-        #expect(desktop.captureKind == .continuousVideo)
-        #expect(phone.captureKind == .continuousVideo)
+        #expect(desktop.captureKind == .sampledPreview)
+        #expect(phone.captureKind == .sampledPreview)
 
         let dObs = try inspect(client, desktop)
         let pObs = try inspect(client, phone)
+        #expect(dObs.frame.captureKind == .continuousVideo)
+        #expect(pObs.frame.captureKind == .continuousVideo)
         #expect(dObs.consistency == .instrumented && dObs.settle == .stable)
         #expect(dObs.nodes.first?.role == "button")
         #expect(pObs.nodes.first?.name == "PhoneGo")

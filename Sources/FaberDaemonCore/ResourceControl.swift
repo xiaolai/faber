@@ -58,6 +58,33 @@ extension DaemonRouter {
         try routerSchedulerEntry().scheduler
     }
 
+    /// Resolve the canonical `ResourceGovernor` key for a `SQLiteLedger` session ID,
+    /// falling back to `sessionId` for legacy sessions that predate `GuestReservationStore`.
+    func governorGuestKey(forSession sessionId: String) -> String {
+        guard let entry = try? routerSchedulerEntry() else { return sessionId }
+        if let leaseId = entry.leaseBySession.withLock({ $0[sessionId] }),
+           let rec = try? entry.scheduler.store.record(leaseId: leaseId) {
+            return GuestScheduler.guestKey(host: rec.host, guest: rec.guest)
+        }
+        if let active = (try? entry.scheduler.store.activeRecords())?.first(where: {
+            $0.processIdentity == sessionId || $0.guest == sessionId
+        }) {
+            return GuestScheduler.guestKey(host: active.host, guest: active.guest)
+        }
+        return sessionId
+    }
+
+    /// Resolve a `ResourceGovernor` victim/guest key back to the `SQLiteLedger` session ID.
+    func sessionId(forGovernorGuestKey guestKey: String) -> String {
+        guard let entry = try? routerSchedulerEntry() else { return guestKey }
+        if let active = (try? entry.scheduler.store.activeRecords())?.first(where: {
+            GuestScheduler.guestKey(host: $0.host, guest: $0.guest) == guestKey
+        }) {
+            return active.processIdentity ?? active.guest
+        }
+        return guestKey
+    }
+
     private func routerSchedulerEntry() throws -> RouterSchedulerEntry {
         let key = ObjectIdentifier(self)
         if let existing = routerSchedulerRegistry.withLock({ map -> RouterSchedulerEntry? in
@@ -245,6 +272,26 @@ extension DaemonRouter {
         let sessionById = Dictionary(uniqueKeysWithValues: sessions.map { ($0.session, $0) })
 
         // Re-probe actual live processes, VMs, and adapter registrations instead of trusting SQLite alone.
+        let preRecoveryRecords = (try? scheduler.store.activeRecords()) ?? []
+        // Reconcile interrupted resumes: if `SQLiteLedger.beginResume` recorded `"unverified"`
+        // before a crash while `GuestReservationStore` still held `.suspended`, promote the
+        // reservation to `.unverified` BEFORE `scheduler.recover` so full RAM remains reserved.
+        for rec in preRecoveryRecords where rec.state == .suspended {
+            let matchedSession = rec.processIdentity.flatMap { sessionById[$0] } ?? sessionById[rec.guest]
+            if let matchedSession, matchedSession.status == "unverified" {
+                let ram = matchedSession.ramReservedBytes > 0 ? matchedSession.ramReservedBytes : rec.ramReservedBytes
+                _ = try? scheduler.store.updateState(
+                    leaseId: rec.leaseId,
+                    state: .unverified,
+                    ramReservedBytes: ram
+                )
+                _ = try? scheduler.store.updateGuestInstanceState(
+                    host: rec.host,
+                    guest: rec.guest,
+                    state: .unverified
+                )
+            }
+        }
         let runtimeSessions = runtime as? RuntimeSessions
         let liveRegistrations = (try? runtimeSessions?.registrations()) ?? []
         let liveRegistrationBySessionId = Dictionary(
@@ -252,7 +299,8 @@ extension DaemonRouter {
             uniquingKeysWith: { _, latest in latest }
         )
         var vmStateByGuestKey: [String: String] = [:]
-        if let runtimeSessions {
+        let hasTrackedVM = preRecoveryRecords.contains { [.macos, .linux, .windows].contains($0.platform) }
+        if let runtimeSessions, hasTrackedVM {
             for vm in runtimeSessions.windows.list().vms {
                 let faberPlatform = PlatformCapabilityMetadata.descriptor(for: vm.platform).faberPlatform
                 let key = LocalVMManager.canonicalGuestKey(platform: faberPlatform, vmName: vm.vmName)
@@ -383,9 +431,10 @@ extension DaemonRouter {
 
     func evict(_ victim: ResourceGovernor.Eviction) {
         do {
-            try serialized(victim.id) {
+            let targetSessionId = sessionId(forGovernorGuestKey: victim.id)
+            try serialized(targetSessionId) {
                 guard governor.isCurrent(victim),
-                      let current = try ledger.sessions().first(where: { $0.session == victim.id }) else { return }
+                      let current = try ledger.sessions().first(where: { $0.session == targetSessionId }) else { return }
                 if victim.pressure == .warning {
                     _ = try checkpoint(.suspend, current)
                 } else if victim.pressure == .critical {
@@ -413,6 +462,7 @@ extension DaemonRouter {
                 throw JSONRPCError.offline("Guest exit was not verified. The RAM reservation remains active.")
             }
         }
+        let govKey = governorGuestKey(forSession: current.session)
         try ledger.stopSession(current.session)
         if let entry = try? routerSchedulerEntry() {
             var leaseId = entry.leaseBySession.withLock { $0.removeValue(forKey: current.session) }
@@ -429,7 +479,10 @@ extension DaemonRouter {
                 )
             }
         }
-        governor.release(current.session)
+        governor.release(govKey)
+        if govKey != current.session {
+            governor.release(current.session)
+        }
         media.end(session: current.session)
         if outcome == .detached {
             return .object(["ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)])
@@ -453,20 +506,29 @@ extension DaemonRouter {
             ((op == .suspend || op == .resume) ? "-sleep" : "-snapshot")
         let entry = try? routerSchedulerEntry()
         let leaseId = entry?.leaseBySession.withLock { $0[id] }
+            ?? (try? entry?.scheduler.store.activeRecords())?.first(where: {
+                $0.processIdentity == id || $0.guest == id
+            })?.leaseId
+        let leaseRec = leaseId.flatMap { try? entry?.scheduler.store.record(leaseId: $0) }
+        let govKey = leaseRec.map { GuestScheduler.guestKey(host: $0.host, guest: $0.guest) } ?? id
         if op == .resume {
-            try governor.reserveResume(id)
+            try governor.reserveResume(govKey)
             do { try ledger.beginResume(id) }
-            catch { governor.markSuspended(id); throw error }
+            catch { governor.markSuspended(govKey); throw error }
             do { try runtime.checkpoint(op, session: session, tag: tag) }
             catch CheckpointFailure.resumeUnverified {
                 if let leaseId {
                     _ = try? entry?.scheduler.store.updateState(leaseId: leaseId, state: .unverified)
-                    _ = try? entry?.scheduler.store.updateGuestInstanceState(host: "local", guest: id, state: .unverified)
+                    _ = try? entry?.scheduler.store.updateGuestInstanceState(
+                        host: leaseRec?.host ?? "local",
+                        guest: leaseRec?.guest ?? id,
+                        state: .unverified
+                    )
                 }
                 throw JSONRPCError.offline("Resume was not confirmed. RAM remains reserved until a verified stop.")
             } catch {
                 try ledger.finishResume(id, running: false)
-                governor.markSuspended(id)
+                governor.markSuspended(govKey)
                 throw error
             }
             try ledger.finishResume(id, running: true)
@@ -476,7 +538,11 @@ extension DaemonRouter {
                     state: .running,
                     ramReservedBytes: session.ramReservedBytes
                 )
-                _ = try? entry?.scheduler.store.updateGuestInstanceState(host: "local", guest: id, state: .running)
+                _ = try? entry?.scheduler.store.updateGuestInstanceState(
+                    host: leaseRec?.host ?? "local",
+                    guest: leaseRec?.guest ?? id,
+                    state: .running
+                )
             }
         } else {
             try governor.checkDiskHeadroom()
@@ -490,7 +556,7 @@ extension DaemonRouter {
                 if let leaseId {
                     try? entry?.scheduler.confirmSuspended(leaseId: leaseId)
                 } else {
-                    governor.markSuspended(id)
+                    governor.markSuspended(govKey)
                 }
             }
         }
