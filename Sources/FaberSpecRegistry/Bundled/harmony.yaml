@@ -1,1 +1,299 @@
-../../../guidelines/harmony/rules.yaml
+schema_version: "1.0"
+platform: harmony
+rules:
+  - id: harmony.layout.tokens
+    tier: static
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: TOK-001
+    title: "ArkUI layout tokens"
+    description: "Use the project spacing and type scale so component dimensions change together."
+    applies_when: "The ArkUI source contains a raw or computed layout metric outside the token definitions."
+    skip_when: "The metric is an approved design token or a permitted neutral value."
+    official_citation: harmony-grid
+    native_fix: "Use .padding($r('app.float.space_md')) and define missing values in the source for Generated/DSTokens.ets."
+    threshold: "0 violations"
+    golden_snippet: ".padding($r('app.float.space_md'))"
+    legacy_aliases: []
+
+  - id: harmony.color.semantic
+    tier: static
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: TOK-002
+    title: "Appearance-aware colors"
+    description: "Use a color role that adapts to the active appearance and preserves foreground contrast."
+    applies_when: "A view supplies a literal color or a hard-coded focus treatment."
+    skip_when: "The color is a theme resource or comes from Generated/DSTokens.ets."
+    official_citation: harmony-theme
+    native_fix: "Apply .fontColor($r('sys.color.font_primary')) for primary content. Use adaptive foreground and background resources from the same color mode."
+    threshold: "0 violations"
+    golden_snippet: ".fontColor($r('sys.color.font_primary'))"
+    legacy_aliases: []
+
+  - id: harmony.layout.semantic-separator
+    tier: static
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: TOK-003
+    title: "Separators with a purpose"
+    description: "Reserve a separator for a meaningful boundary between groups."
+    applies_when: "A view introduces Divider() outside an approved boundary."
+    skip_when: "A faber-allow: semantic-separator annotation explains the grouping."
+    official_citation: harmony-grid
+    native_fix: "Use native section spacing or document why the boundary needs a separator."
+    threshold: "0 violations"
+    golden_snippet: "faber-allow: semantic-separator Separate account actions from deletion"
+    legacy_aliases: []
+
+  - id: harmony.input.ime-composition
+    tier: static
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: STA-001
+    title: "Preserve marked text"
+    description: "Leave candidate selection and deletion to the input method while composition is active."
+    applies_when: "An editor key handler intercepts a commit or editing key."
+    skip_when: "The native editor owns the event or the handler checks composition before dispatch."
+    official_citation: harmony-ime
+    native_fix: "Check isComposing derived from the current preview text before handling the shortcut and defer the action during composition."
+    threshold: "0 violations"
+    golden_snippet: "isComposing derived from the current preview text"
+    legacy_aliases: []
+
+  - id: harmony.status.placeholder
+    tier: static
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: OPT-003
+    title: "Meaningful empty states"
+    description: "Use a contextual empty state or the real item name in a shipped view."
+    applies_when: "A visible identity or message contains known filler copy."
+    skip_when: "The source is a test fixture or the text is a supported input prompt."
+    official_citation: harmony-nav
+    native_fix: "Name the missing content and tell the user how to add or retrieve it."
+    threshold: "0 violations"
+    golden_snippet: "No saved items"
+    legacy_aliases: []
+
+  - id: harmony.target.hit-area
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    title: "Effective hit area in vp"
+    description: "The Faber profile checks an effective target of at least 48 by 48 vp."
+    applies_when: "An enabled action has a measured hit region in logical coordinates."
+    skip_when: "The action is hidden, disabled, inline or lacks a measured hit region."
+    official_citation: harmony-target
+    native_fix: "Expand the interactive region to 48 by 48 vp without enlarging the artwork."
+    threshold: "each side >= 48 vp"
+    golden_snippet: "hit: {x: 0, y: 0, width: 48, height: 48}"
+    legacy_aliases: []
+
+  - id: harmony.a11y.name
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: a11y.name.missing
+    title: "Accessible names in ArkUI accessibility"
+    description: "Expose an action or a meaningful image with a nonempty name in the ArkUI accessibility tree."
+    applies_when: "A visible, enabled control or image is exposed to assistive technology."
+    skip_when: "An image is decorative or the element is hidden or disabled."
+    official_citation: harmony-access
+    native_fix: "Use a localized text label or accessibilityText on the action."
+    threshold: "name length after trimming > 0"
+    golden_snippet: "name: \"Send\""
+    legacy_aliases: []
+
+  - id: harmony.layout.clip
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: layout.clip
+    title: "Visible content within bounds"
+    description: "Keep essential content visible at the current viewport size. Report the outermost clipped container once."
+    applies_when: "A visible node exposes bounds or content and client extents."
+    skip_when: "Scrolling is intentional on the overflowing axis or a clipped ancestor already explains it."
+    official_citation: harmony-grid
+    native_fix: "Adapt with GridRow with responsive GridCol spans and allow labels to wrap before reducing the usable width."
+    threshold: "unintended overflow <= 0.5 vp"
+    golden_snippet: "{scrollWidth: 320, clientWidth: 320}"
+    legacy_aliases: []
+
+  - id: harmony.layout.row-alignment
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: layout.row-alignment
+    title: "Aligned command rows"
+    description: "Align the vertical centers of controls assigned to the same horizontal row."
+    applies_when: "At least two visible members with bounds share a declared row group."
+    skip_when: "The row is inferred from proximity or has fewer than two measured members."
+    official_citation: harmony-grid
+    native_fix: "Use Row().alignItems(VerticalAlign.Center) and symmetric vertical padding on sibling actions."
+    threshold: "max(midY) - min(midY) <= 1 vp"
+    golden_snippet: "{rowGroup: actions, bounds: {x: 0, y: 4, width: 48, height: 48}}"
+    legacy_aliases: []
+
+  - id: harmony.layout.cjk-truncation
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: layout.cjk-truncation
+    title: "Complete CJK labels"
+    description: "Keep localized labels complete when text length changes."
+    applies_when: "A visible CJK label reports truncation, a full-text mismatch or unintentional text overflow."
+    skip_when: "The title has an accessible navigation name or the text contains no CJK characters."
+    official_citation: w3c-cjk-typography
+    native_fix: "Use Text with enough width and lines for localized content and let the parent grow when the translation needs another line."
+    threshold: "0 truncated CJK labels"
+    golden_snippet: "{truncated: false, scrollWidth: 160, clientWidth: 160}"
+    legacy_aliases: []
+
+  - id: harmony.layout.cjk-leading
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: layout.cjk-leading
+    title: "CJK line spacing"
+    description: "Faber reserves at least 1.35 times the font size for a CJK line."
+    applies_when: "A visible CJK label supplies both line height and a positive font size."
+    skip_when: "The line metrics are unavailable or the label contains no CJK characters."
+    official_citation: w3c-cjk-typography
+    native_fix: "Use Text with fp fontSize and proportional lineHeight and remeasure at the largest supported text size."
+    threshold: "lineHeight / fontSize >= 1.35"
+    golden_snippet: "{fontSizePt: 16, lineHeightPt: 24}"
+    legacy_aliases: []
+
+  - id: harmony.contrast.text
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: contrast.wcag-aa.text
+    title: "WCAG contrast for body text"
+    description: "Faber applies a 4.5:1 contrast floor to body text in each measured appearance."
+    applies_when: "The active appearance exposes a resolved color pair or a measurable flattened background for body text."
+    skip_when: "The foreground is fully transparent or the color pair is missing or unverifiable over a varied background."
+    official_citation: wcag22-sc-1-4-3
+    native_fix: "Use adaptive foreground and background resources from the same color mode. Recheck the resolved ratio."
+    threshold: "contrast ratio >= 4.5:1"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\"}"
+    legacy_aliases: []
+
+  - id: harmony.contrast.apca-text
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: contrast.apca.text
+    title: "Perceptual contrast for body text"
+    description: "Faber supplements the WCAG check with an APCA lightness contrast floor for body text."
+    applies_when: "The active appearance exposes a resolved color pair or a measurable flattened background for body text."
+    skip_when: "The foreground is fully transparent or the color pair is missing or unverifiable over a varied background."
+    official_citation: apca-w3
+    native_fix: "Use adaptive foreground and background resources from the same color mode. Increase the lightness difference until the APCA check passes."
+    threshold: "absolute Lc >= 60"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\"}"
+    legacy_aliases: []
+
+  - id: harmony.contrast.ui
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: contrast.wcag-aa.ui
+    title: "WCAG contrast for large text and controls"
+    description: "Faber applies a 3:1 contrast floor to large text and controls in each measured appearance."
+    applies_when: "The active appearance exposes a resolved color pair or a measurable flattened background for large text and controls."
+    skip_when: "The foreground is fully transparent or the color pair is missing or unverifiable over a varied background."
+    official_citation: wcag22-sc-1-4-11
+    native_fix: "Use adaptive foreground and background resources from the same color mode. Recheck the resolved ratio."
+    threshold: "contrast ratio >= 3:1"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\", isUIComponent: true}"
+    legacy_aliases: []
+
+  - id: harmony.contrast.apca-ui
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: contrast.apca.ui
+    title: "Perceptual contrast for large text and controls"
+    description: "Faber supplements the WCAG check with an APCA lightness contrast floor for large text and controls."
+    applies_when: "The active appearance exposes a resolved color pair or a measurable flattened background for large text and controls."
+    skip_when: "The foreground is fully transparent or the color pair is missing or unverifiable over a varied background."
+    official_citation: apca-w3
+    native_fix: "Use adaptive foreground and background resources from the same color mode. Increase the lightness difference until the APCA check passes."
+    threshold: "absolute Lc >= 45"
+    golden_snippet: "{fgColor: \"#161616\", bgColor: \"#FFFFFF\", isUIComponent: true}"
+    legacy_aliases: []
+
+  - id: harmony.layout.safe-area
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: layout.safe-area
+    title: "Reachable controls near system edges"
+    description: "Keep the effective action region inside the declared safe area and clear of known obstructions."
+    applies_when: "A measured action has a safe-area rectangle or explicit occlusion geometry."
+    skip_when: "The action is disabled or inline, or its declared layout permits extending beyond the safe area."
+    official_citation: harmony-grid
+    native_fix: "Adapt the active pane to the fold and use UIContext.setKeyboardAvoidMode for the keyboard."
+    threshold: "intrusion <= 0.5 vp"
+    golden_snippet: "{safeAreaInsets: {top: 20, right: 0, bottom: 0, left: 0}}"
+    legacy_aliases: []
+
+  - id: harmony.layout.sibling-overlap
+    tier: runtime
+    severity: error
+    confidence: measured
+    since: "5.0.0"
+    engine_id: layout.sibling-overlap
+    title: "Distinct controls in each row"
+    description: "Keep the bounds of neighboring controls from obscuring each other."
+    applies_when: "Visible actions have the same parent and explicit row group."
+    skip_when: "An intentional overlap is declared or there is no measured sibling pair."
+    official_citation: harmony-grid
+    native_fix: "Reflow actions into a second row at a narrower breakpoint."
+    threshold: "no intersection wider and taller than 0.5 vp"
+    golden_snippet: "{rowGroup: commands, bounds: {x: 0, y: 4, width: 48, height: 48}}"
+    legacy_aliases: []
+
+  - id: harmony.rubric.posture
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "5.0.0"
+    title: "Responsive content hierarchy"
+    description: "Does the current column layout keep related labels and controls together across the fold?"
+    applies_when: "A foldable, tablet or resized multi-column window is visible."
+    skip_when: "There is no responsive layout evidence."
+    official_citation: harmony-grid
+    native_fix: "Cite the split region and adjust GridCol spans or collapse the detail destination."
+    legacy_aliases: []
+
+  - id: harmony.rubric.navigation
+    tier: rubric
+    severity: info
+    confidence: advisory
+    since: "5.0.0"
+    title: "Destination and action clarity"
+    description: "Does the title bar make the current destination and its available actions clear?"
+    applies_when: "Navigation, a bound sheet or destination-specific actions are visible."
+    skip_when: "A transient system surface hides the destination."
+    official_citation: harmony-nav
+    native_fix: "Quote the title or action region and remove duplicate controls from the page body."
+    legacy_aliases: []

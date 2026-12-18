@@ -270,6 +270,33 @@ enum MCPTransport {
         return nil
     }
 
+    /// Strict integer extractor for pagination parameters: rejects booleans, floats, and numeric strings.
+    static func strictIntArg(_ value: Any?, name: String) throws -> Int? {
+        guard let value else { return nil }
+        if value is NSNull {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer (got null).")
+        }
+        if value is String {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a string.")
+        }
+        guard let number = value as? NSNumber else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer.")
+        }
+        if CFGetTypeID(number) == CFBooleanGetTypeID() {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a boolean.")
+        }
+        let objCType = String(cString: number.objCType)
+        if objCType == "d" || objCType == "f" {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a floating-point number.")
+        }
+        let doubleVal = number.doubleValue
+        let intVal = number.intValue
+        guard doubleVal.isFinite, doubleVal == Double(intVal) else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer.")
+        }
+        return intVal
+    }
+
     static func uintArg(_ value: Any?) -> UInt? {
         guard let n = intArg(value), n >= 0 else { return nil }
         return UInt(n)

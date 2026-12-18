@@ -45,11 +45,14 @@ public struct FaberSpecRegistry: Sendable {
         if pin.guidelinesSHA256 == RegistryInputs.digest(RegistryInputs.bundled.lock) {
             return try resolve(expected: pin)
         }
-        do {
-            return try Self(inputs: .archived(pin: pin, objects: objects), expected: pin)
-        } catch CocoaError.fileReadNoSuchFile {
+        guard pin.guidelinesSHA256.wholeMatch(of: /[a-f0-9]{64}/) != nil else {
+            throw GuidelinesLockError.invalid("SHA-256 object name")
+        }
+        let manifestURL = objects.appending(path: pin.guidelinesSHA256)
+        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
             throw GuidelinesLockError.unavailable(pin)
         }
+        return try Self(inputs: .archived(pin: pin, objects: objects), expected: pin)
     }
 
     private init(inputs: RegistryInputs, expected: GuidelinesPin?) throws {
