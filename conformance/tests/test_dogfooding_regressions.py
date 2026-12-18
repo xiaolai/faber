@@ -477,3 +477,71 @@ def test_status_placeholder_allows_hotkey_unassigned_label():
     assert any(f.rule_id == "OPT-003" for f in analyze_swift(Path("OwnerCard.swift"), card_swift))
 
 
+def test_codex_round1_edge_cases_2159(tmp_path: Path):
+    # 1. Direct test-file / test-dir target & repo-level guards in tests/ must be skipped
+    (tmp_path / ".git").mkdir()
+    fixture_swift = tmp_path / "Tests" / "Fixtures" / "Card.swift"
+    fixture_swift.parent.mkdir(parents=True)
+    fixture_swift.write_text('import SwiftUI\nstruct C: View { var body: some View { Text("Unassigned") } }\n', encoding="utf-8")
+    test_tauri = tmp_path / "tests" / "fixtures" / "tauri.conf.json"
+    test_tauri.parent.mkdir(parents=True, exist_ok=True)
+    test_tauri.write_text("{}", encoding="utf-8")
+    assert run_gate(fixture_swift, strict=True)["files_scanned"] == 0
+    assert run_gate(tmp_path / "Tests", strict=True)["files_scanned"] == 0
+    assert run_gate(tmp_path, strict=True)["verdict"] == "PASS"
+
+    # 2. Explicit #if os(iOS) guard wins over Mac* filename; MacAddressView.swift is NOT macOS-only;
+    #    disjunctive `#if os(macOS) && DEBUG || os(iOS)` is NOT macOS-only
+    mac_compat = tmp_path / "Sources" / "MacCompatibility.swift"
+    mac_compat.parent.mkdir(parents=True)
+    mac_compat.write_text("import SwiftUI\n#if os(iOS)\nstruct V: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+    mac_addr = tmp_path / "Sources" / "MacAddressView.swift"
+    mac_addr.write_text("import SwiftUI\nstruct MacAddressView: View { var body: some View { Divider() } }\n", encoding="utf-8")
+    disj = tmp_path / "Sources" / "Disjunctive.swift"
+    disj.write_text("import SwiftUI\n#if os(macOS) && DEBUG || os(iOS)\nstruct D: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+    ios_paths = {f["path"] for f in run_unified_audit(target_path=tmp_path, platform="ios", static=True)["findings"]}
+    mac_paths = {f["path"] for f in run_unified_audit(target_path=tmp_path, platform="macos", static=True)["findings"]}
+    assert "Sources/MacCompatibility.swift" in ios_paths
+    assert "Sources/MacCompatibility.swift" not in mac_paths
+    assert "Sources/MacAddressView.swift" in ios_paths
+    assert "Sources/Disjunctive.swift" in ios_paths
+
+    # 3. Hotkey camelCase (`currentShortcut`) works on same line; nearby `.keyboardShortcut` does NOT exempt identity placeholder;
+    #    repeated Swift literals on same line use exact byte offsets
+    camel_hotkey = 'import SwiftUI\nstruct Row: View { var body: some View { Text(currentShortcut ?? "Unassigned") } }\n'
+    assert not any(f.rule_id == "OPT-003" for f in analyze_swift(Path("Row.swift"), camel_hotkey))
+
+    nearby_kbd = (
+        'import SwiftUI\nstruct Card: View {\n  var body: some View {\n'
+        '    Text(owner ?? "Unassigned")\n'
+        '    Button("Save", action: save).keyboardShortcut("s")\n'
+        '  }\n}\n'
+    )
+    assert any(f.rule_id == "OPT-003" for f in analyze_swift(Path("Card.swift"), nearby_kbd))
+
+    repeated_lit = 'import SwiftUI\nstruct Dup: View { var body: some View { if owner == "Unassigned" { Text("Unassigned") } } }\n'
+    assert any(f.rule_id == "OPT-003" for f in analyze_swift(Path("Dup.swift"), repeated_lit))
+
+    # 4. CSS edge cases: static box-shadow, overridden/!important box-shadow: none, ancestor :not(:focus-visible),
+    #    :not(:invalid) + mixed selectors, fallback border-field inside accent var(), unquoted & data-name meta
+    css_cases = """
+    button { outline: none; box-shadow: 0 2px 6px var(--elevation); }
+    .imp:focus-visible { outline: none; box-shadow: none !important; }
+    .ovr:focus-visible { outline: none; box-shadow: var(--focus); box-shadow: none; }
+    .group:not(:focus-visible) button:focus { outline: none; }
+    input:not(:invalid):focus { border-color: var(--danger); }
+    input:focus { border-color: var(--accent-primary, var(--ds-border-field)); }
+    """
+    css_f = analyze_css(Path("edge.css"), css_cases)
+    outline_f = [f for f in css_f if f.rule_id == "web.focus.outline-none"]
+    tok2_f = [f for f in css_f if f.rule_id == "TOK-002"]
+    assert len(outline_f) == 4, outline_f
+    assert len(tok2_f) == 2, tok2_f
+
+    html_edge = '<meta name=theme-color content="#112233"><meta data-name="theme-color" content="#445566">'
+    html_f = [f for f in analyze_ts_html(Path("edge.html"), html_edge) if f.rule_id == "TOK-002"]
+    assert len(html_f) == 1
+    assert "#445566" in html_f[0].snippet
+
+
+

@@ -274,10 +274,20 @@ extension OrthogonalCommands {
             let item: StaticPlatformTarget
             var findings: [[String: Any]]
             var repoRelPaths: [String]
-            var platformExit: Int32
+            var hadFail: Bool
+            var hadInfra: Bool
+            var hadError: Bool
+            var firstErrorExit: Int32?
             var lastObj: [String: Any]
             var deduplicatedSharedCount: Int = 0
             var deduplicatedAgainst: String? = nil
+
+            var effectiveExit: Int32 {
+                if hadError { return firstErrorExit ?? 2 }
+                if hadFail { return 1 }
+                if hadInfra { return 3 }
+                return 0
+            }
         }
 
         var collected: [CollectedPlatformResult] = []
@@ -285,8 +295,11 @@ extension OrthogonalCommands {
         for item in targets {
             var mergedFindings: [[String: Any]] = []
             var mergedRelPaths: [String] = []
-            var seenWithinPlatform = Set<String>()
-            var platformExit: Int32 = 0
+            var scannedFilePaths = Set<String>()
+            var hadFail = false
+            var hadInfra = false
+            var hadError = false
+            var firstErrorExit: Int32?
             var lastObj: [String: Any] = [:]
 
             for dir in item.dirs {
@@ -298,11 +311,12 @@ extension OrthogonalCommands {
 
                 let output = try higAudit(subCommand)
                 if output.exitCode == 1 {
-                    if platformExit == 0 { platformExit = 1 }
+                    hadFail = true
                 } else if output.exitCode == 3 {
-                    if platformExit == 0 { platformExit = 3 }
+                    hadInfra = true
                 } else if output.exitCode != 0 {
-                    platformExit = output.exitCode
+                    hadError = true
+                    if firstErrorExit == nil { firstErrorExit = output.exitCode }
                 }
 
                 let data = Data(output.stdout.utf8)
@@ -314,14 +328,18 @@ extension OrthogonalCommands {
                 ]
                 lastObj = obj
                 if let fs = obj["findings"] as? [[String: Any]] {
+                    // Only deduplicate overlapping files across distinct `dirs`; preserve exact multiplicity within one scan.
+                    var currentDirPaths = Set<String>()
                     for f in fs {
                         let relPath = repoRelativeFindingPath((f["path"] as? String) ?? "", dir: dir, baseDir: baseDir)
-                        let fp = appleDedupFingerprint(f, repoRelPath: relPath)
-                        if seenWithinPlatform.insert(fp).inserted {
-                            mergedFindings.append(f)
-                            mergedRelPaths.append(relPath)
+                        if !relPath.isEmpty && scannedFilePaths.contains(relPath) {
+                            continue
                         }
+                        if !relPath.isEmpty { currentDirPaths.insert(relPath) }
+                        mergedFindings.append(f)
+                        mergedRelPaths.append(relPath)
                     }
+                    scannedFilePaths.formUnion(currentDirPaths)
                 }
             }
 
@@ -329,25 +347,30 @@ extension OrthogonalCommands {
                 item: item,
                 findings: mergedFindings,
                 repoRelPaths: mergedRelPaths,
-                platformExit: platformExit,
+                hadFail: hadFail,
+                hadInfra: hadInfra,
+                hadError: hadError,
+                firstErrorExit: firstErrorExit,
                 lastObj: lastObj
             ))
         }
 
-        // Deduplicate identical shared-file findings across macOS and iOS so repo-wide totals
-        // never double-count shared Apple targets (single-platform `--platform ios` is unaffected).
+        // Deduplicate identical shared-file findings across macOS and iOS (preserving multiset multiplicity)
+        // so repo-wide totals never double-count shared Apple targets (single-platform `--platform ios` is unaffected).
         if let macIndex = collected.firstIndex(where: { $0.item.platform == .macos }),
            let iosIndex = collected.firstIndex(where: { $0.item.platform == .ios }) {
-            let macFingerprints = Set(
-                zip(collected[macIndex].findings, collected[macIndex].repoRelPaths).map { finding, relPath in
-                    appleDedupFingerprint(finding, repoRelPath: relPath)
-                }
-            )
+            var macFingerprintCounts: [String: Int] = [:]
+            for (finding, relPath) in zip(collected[macIndex].findings, collected[macIndex].repoRelPaths) {
+                let fp = appleDedupFingerprint(finding, repoRelPath: relPath)
+                macFingerprintCounts[fp, default: 0] += 1
+            }
             var uniqueIOSFindings: [[String: Any]] = []
             var uniqueIOSPaths: [String] = []
             var dupCount = 0
             for (finding, relPath) in zip(collected[iosIndex].findings, collected[iosIndex].repoRelPaths) {
-                if macFingerprints.contains(appleDedupFingerprint(finding, repoRelPath: relPath)) {
+                let fp = appleDedupFingerprint(finding, repoRelPath: relPath)
+                if let remaining = macFingerprintCounts[fp], remaining > 0 {
+                    macFingerprintCounts[fp] = remaining - 1
                     dupCount += 1
                 } else {
                     uniqueIOSFindings.append(finding)
@@ -359,8 +382,8 @@ extension OrthogonalCommands {
                 collected[iosIndex].repoRelPaths = uniqueIOSPaths
                 collected[iosIndex].deduplicatedSharedCount = dupCount
                 collected[iosIndex].deduplicatedAgainst = "macos"
-                if collected[iosIndex].platformExit == 1 && uniqueIOSFindings.filter({ $0["mutedReason"] == nil }).isEmpty {
-                    collected[iosIndex].platformExit = 0
+                if collected[iosIndex].hadFail && uniqueIOSFindings.filter({ $0["mutedReason"] == nil }).isEmpty {
+                    collected[iosIndex].hadFail = false
                 }
             }
         }
@@ -376,15 +399,13 @@ extension OrthogonalCommands {
 
         for entry in collected {
             let item = entry.item
-            let platformExit = entry.platformExit
-            if platformExit == 1 {
-                anyFail = true
-            } else if platformExit == 3 {
-                anySkipped = true
-            } else if platformExit != 0 {
+            let platformExit = entry.effectiveExit
+            if entry.hadError {
                 anyError = true
-                if firstErrorExit == nil { firstErrorExit = platformExit }
+                if firstErrorExit == nil { firstErrorExit = entry.firstErrorExit ?? platformExit }
             }
+            if entry.hadFail { anyFail = true }
+            if entry.hadInfra { anySkipped = true }
 
             let unmutedCount = entry.findings.filter { $0["mutedReason"] == nil }.count
             var platformObj = entry.lastObj

@@ -81,21 +81,6 @@ TEST_DIR_NAMES = frozenset({
     "unittests",
 })
 
-TEST_FILE_SUFFIXES = (
-    "tests.cs",
-    "test.cs",
-    "tests.swift",
-    "test.swift",
-    "_test.rs",
-    "_tests.rs",
-    "tests.kt",
-    "test.kt",
-    ".test.ts",
-    ".test.tsx",
-    ".spec.ts",
-    ".spec.tsx",
-)
-
 # Case-insensitive for dotted/underscored test markers (*.test.*, *.spec.*, *_test.*);
 # case-sensitive PascalCase for *Test(s).{swift,kt,cs,ets} so words like Latest.swift are never skipped.
 _DOTTED_OR_SNAKE_TEST_FILE_RE = re.compile(
@@ -107,10 +92,10 @@ _PASCAL_TEST_FILE_RE = re.compile(
 )
 
 HOTKEY_CONTEXT_RE = re.compile(
-    r"\b(?:hot[-_]?key\w*|key[-_]?shortcut\w*|keyboard[-_]?shortcut\w*|shortcut\w*|"
-    r"keyEquivalent\w*|keyCombo\w*|keyBinding\w*|keybind\w*|accelerator\w*|chord\w*)\b",
+    r"[A-Za-z0-9_]*(?:hot[-_]?key|shortcut|keyEquivalent|keyCombo|keyBinding|keybind|accelerator)[A-Za-z0-9_]*",
     re.IGNORECASE,
 )
+_SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE = re.compile(r"\.\s*keyboardShortcut\s*\(", re.IGNORECASE)
 
 SANITIZER_CALL_BEFORE_RE = re.compile(
     r"(?:"
@@ -367,22 +352,36 @@ def walk_files(
     return collected
 
 
+def is_test_dir_name(name: str) -> bool:
+    """Return True if a single directory segment name represents a test directory."""
+    low = name.lower()
+    return low in TEST_DIR_NAMES or low.endswith((".tests", ".test"))
+
+
+def find_project_root(path: Path) -> Optional[Path]:
+    """Locate nearest enclosing project root (.git or faber.yaml) for relative path checks."""
+    cur = path.resolve() if path.is_dir() else path.resolve().parent
+    for candidate in (cur, *cur.parents):
+        if (candidate / ".git").exists() or (candidate / "faber.yaml").is_file():
+            return candidate
+    return None
+
+
 def is_test_file(path: Path, *, root: Optional[Path] = None) -> bool:
     """Return True if path belongs to a unit/integration test directory or test file."""
     dir_parts: Sequence[str]
+    resolved = path.resolve()
     if root is not None:
         try:
-            rel = path.resolve().relative_to(root.resolve())
+            rel = resolved.relative_to(root.resolve())
             dir_parts = rel.parts[:-1]
         except ValueError:
             dir_parts = path.parts[:-1]
     else:
         dir_parts = path.parts[:-1]
 
-    for part in dir_parts:
-        low = part.lower()
-        if low in TEST_DIR_NAMES or low.endswith((".tests", ".test")):
-            return True
+    if any(is_test_dir_name(part) for part in dir_parts):
+        return True
     name = path.name
     if _DOTTED_OR_SNAKE_TEST_FILE_RE.search(name):
         return True
@@ -707,10 +706,19 @@ def is_hotkey_unassigned_context(lines: Sequence[str], line_no: int, lit: str) -
         return False
     if re.search(r"\b(?:Lorem\s+ipsum|Placeholder)\b", lit, re.IGNORECASE):
         return False
-    start_idx = max(0, line_no - 6)
-    end_idx = min(len(lines), line_no + 4)
-    window = "\n".join(lines[start_idx:end_idx])
-    return bool(HOTKEY_CONTEXT_RE.search(window))
+    idx = line_no - 1
+    if not (0 <= idx < len(lines)):
+        return False
+    # Check the same line and up to 4 immediately preceding lines in the same block
+    # (never lines after `line_no`, and never SwiftUI `.keyboardShortcut(...)` action modifiers).
+    window_lines: List[str] = []
+    for i in range(idx, max(-1, idx - 5), -1):
+        ln = lines[i]
+        if i != idx and not ln.strip():
+            break
+        cleaned = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", ln)
+        window_lines.append(cleaned)
+    return bool(HOTKEY_CONTEXT_RE.search("\n".join(window_lines)))
 
 
 def find_placeholders(code: str) -> List[Tuple[int, str]]:

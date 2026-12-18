@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import FaberCLI
 
-@Suite("Dogfooding v0.3.3 Regression Tests (#2156)")
+@Suite("Dogfooding v0.3.3 Regression Tests (#2156)", .serialized)
 struct DogfoodingRegressionTests {
     @Test("AuditFinding preserves path, line, snippet, and legacyAlias across JSON round-trip")
     func auditFindingPreservesLocations() throws {
@@ -51,12 +51,7 @@ struct DogfoodingRegressionTests {
     #if !FABER_APP_STORE
     @Test("Repo-wide static audit without --platform fans out across all declared platforms")
     func repoWideStaticAuditMultiPlatform() throws {
-        let prevMode = getenv("FABER_CONTROL_MODE").map { String(cString: $0) }
         setenv("FABER_CONTROL_MODE", "local", 1)
-        defer {
-            if let prevMode { setenv("FABER_CONTROL_MODE", prevMode, 1) }
-            else { unsetenv("FABER_CONTROL_MODE") }
-        }
 
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("faber-multi-os-\(UUID().uuidString)", isDirectory: true)
@@ -98,12 +93,7 @@ struct DogfoodingRegressionTests {
 
     @Test("Repo-wide static audit deduplicates shared Apple findings across macOS and iOS (#2159)")
     func repoWideMultiPlatformDeduplicatesSharedAppleFindings() throws {
-        let prevMode = getenv("FABER_CONTROL_MODE").map { String(cString: $0) }
         setenv("FABER_CONTROL_MODE", "local", 1)
-        defer {
-            if let prevMode { setenv("FABER_CONTROL_MODE", prevMode, 1) }
-            else { unsetenv("FABER_CONTROL_MODE") }
-        }
 
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("faber-apple-dedup-\(UUID().uuidString)", isDirectory: true)
@@ -154,6 +144,14 @@ struct DogfoodingRegressionTests {
         #expect(byPlat["ios"]?["deduplicatedSharedCount"] as? Int == 1)
         let firstIOS = try #require(iosFindings.first)
         #expect((firstIOS["path"] as? String)?.hasSuffix("SampleIOSDeckView.swift") == true)
+
+        // Verify --baseline round-trip on unchanged repo passes cleanly for BOTH macOS and iOS (Codex P0)
+        let baselineURL = root.appendingPathComponent("baseline.json")
+        try Data(output.stdout.utf8).write(to: baselineURL)
+        let rerun = CLIRunner.run(arguments: ["audit", root.path, "--static", "--baseline", baselineURL.path, "--json"])
+        #expect(rerun.exitCode == 0)
+        let rerunObj = try #require(JSONSerialization.jsonObject(with: Data(rerun.stdout.utf8)) as? [String: Any])
+        #expect(rerunObj["totalFindings"] as? Int == 0)
     }
     #endif
 }

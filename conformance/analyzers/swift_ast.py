@@ -47,12 +47,14 @@ SWIFT_TOKEN_PREFIXES = ("DS.", "DSTokens.", "FaberTokens.", "Tokens.")
 
 _MACOS_PATH_DIRS = frozenset({"macos", "mac", "appkit"})
 _IOS_PATH_DIRS = frozenset({"ios", "uikit", "iphone", "ipad"})
-_MACOS_TOKEN_RE = re.compile(r"(?<![A-Za-z])(?:macOS|MacOS|macos|mac_os)(?![a-z])|(?:^|[^A-Za-z]|[a-z])Mac(?=$|[^a-z])")
+_MACOS_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z])(?:macOS|MacOS|macos|mac_os)(?![a-z])|(?:^|[^A-Za-z]|[a-z])Mac(?!Address(?=$|[^a-z]))(?=$|[^a-z])"
+)
 _IOS_TOKEN_RE = re.compile(r"(?<![A-Za-z])ios(?![a-z])|(?:^|[^A-Za-z]|[a-z])(?:iOS|IOS)(?=$|[^a-z])")
 
 
 def _top_level_os_guard(source: str) -> Optional[str]:
-    """Return 'macos' or 'ios' if the entire non-import file body is guarded by `#if os(macOS)` / `#if os(iOS)` without `#else`/`#elseif`."""
+    """Return 'macos' or 'ios' if the entire non-import file body is guarded by `#if os(macOS)` / `#if os(iOS)` without `||` or `#else`/`#elseif`."""
     stripped = strip_c_comments(source, nested_block=True)
     lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
     start_idx = 0
@@ -61,7 +63,10 @@ def _top_level_os_guard(source: str) -> Optional[str]:
     body_lines = lines[start_idx:]
     if len(body_lines) < 2:
         return None
-    m = re.match(r"^#\s*if\s+os\(\s*(macOS|iOS)\s*\)(?:\s*&&.*)?$", body_lines[0])
+    first = body_lines[0]
+    if "||" in first:
+        return None
+    m = re.match(r"^#\s*if\s+os\(\s*(macOS|iOS)\s*\)(?:\s*&&.*)?$", first)
     if not m or not re.match(r"^#\s*endif\b", body_lines[-1]):
         return None
     depth = 0
@@ -92,6 +97,11 @@ def is_swift_file_for_platform(
     if plat not in ("macos", "ios"):
         return True
 
+    # Explicit compiler platform guard takes precedence over filename heuristics.
+    guard = _top_level_os_guard(source)
+    if guard is not None:
+        return plat == guard
+
     if root is not None:
         try:
             rel_parts = path.resolve().relative_to(root.resolve()).parts
@@ -116,10 +126,6 @@ def is_swift_file_for_platform(
         return plat == "macos"
     if has_ios_path and not has_macos_path:
         return plat == "ios"
-
-    guard = _top_level_os_guard(source)
-    if guard is not None:
-        return plat == guard
 
     return True
 
@@ -787,13 +793,14 @@ def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos")
                     continue
                 if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
                     continue
-                line_text = raw_lines[line_no - 1] if 0 <= line_no - 1 < len(raw_lines) else ""
-                idx_in_line = line_text.find(lit)
-                if idx_in_line != -1:
-                    before = line_text[:idx_in_line]
-                    after = line_text[idx_in_line + len(lit) :]
-                    if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
-                        continue
+                line_start_b = source_bytes.rfind(b"\n", 0, start_b) + 1
+                line_end_b = source_bytes.find(b"\n", end_b)
+                if line_end_b == -1:
+                    line_end_b = len(source_bytes)
+                before = source_bytes[line_start_b:start_b].decode("utf-8", errors="replace")
+                after = source_bytes[end_b:line_end_b].decode("utf-8", errors="replace")
+                if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
+                    continue
                 findings.append(
                     make_finding(
                         "OPT-003",

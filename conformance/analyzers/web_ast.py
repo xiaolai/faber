@@ -81,12 +81,16 @@ INLINE_HTML_OUTLINE_NONE_RE = re.compile(
 )
 _NOT_PSEUDO_RE = re.compile(r":not\([^)]*\)", re.IGNORECASE)
 _NOT_FOCUS_VISIBLE_RE = re.compile(r":not\(\s*:focus-visible\s*\)", re.IGNORECASE)
-_BORDER_FIELD_VAR_RE = re.compile(r"var\s*\(\s*--[A-Za-z0-9_-]*border[-_]field\b", re.IGNORECASE)
+_BORDER_FIELD_VAR_RE = re.compile(r"^\s*var\s*\(\s*--[A-Za-z0-9_-]*border[-_]field\b", re.IGNORECASE)
 _INVALID_FOCUS_SEL_RE = re.compile(r"(?:aria-invalid\s*=\s*[\"']?true[\"']?|:invalid\b)", re.IGNORECASE)
-_SEMANTIC_ERROR_VAR_RE = re.compile(r"var\s*\(\s*--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)\b", re.IGNORECASE)
+_SEMANTIC_ERROR_VAR_RE = re.compile(r"^\s*var\s*\(\s*--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)\b", re.IGNORECASE)
 _META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_META_THEME_COLOR_NAME_RE = re.compile(r"""\bname\s*=\s*["']theme-color["']""", re.IGNORECASE)
+_META_THEME_COLOR_NAME_RE = re.compile(
+    r"""(?<=\s)name\s*=\s*(?:["']theme-color["']|theme-color(?=[\s/>]))""",
+    re.IGNORECASE,
+)
 _INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inherit"})
+_IMPORTANT_RE = re.compile(r"\s*!important\s*$", re.IGNORECASE)
 
 
 def _strip_css_comments(source: str) -> str:
@@ -105,10 +109,78 @@ def _strip_html_comments(source: str) -> str:
     return re.sub(r"<!--.*?-->", _repl, source, flags=re.DOTALL)
 
 
+def _split_top_level_selectors(selector: str) -> List[str]:
+    """Split a CSS selector list by top-level commas (outside `(...)` and `[...]`)."""
+    parts: List[str] = []
+    buf: List[str] = []
+    depth_p = depth_b = 0
+    for ch in selector:
+        if ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p = max(0, depth_p - 1)
+        elif ch == "[":
+            depth_b += 1
+        elif ch == "]":
+            depth_b = max(0, depth_b - 1)
+        elif ch == "," and depth_p == 0 and depth_b == 0:
+            part = "".join(buf).strip()
+            if part:
+                parts.append(part)
+            buf = []
+            continue
+        buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _selector_subject(single_selector: str) -> str:
+    """Return the subject (rightmost compound selector after top-level combinators) of a CSS selector."""
+    depth_p = depth_b = 0
+    last_comb = -1
+    for idx, ch in enumerate(single_selector):
+        if ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p = max(0, depth_p - 1)
+        elif ch == "[":
+            depth_b += 1
+        elif ch == "]":
+            depth_b = max(0, depth_b - 1)
+        elif depth_p == 0 and depth_b == 0 and ch in (" ", "\t", "\n", ">", "+", "~"):
+            last_comb = idx
+    return single_selector[last_comb + 1 :].strip()
+
+
 def _is_pointer_only_focus_selector(selector: str) -> bool:
-    """Return True when every comma-separated selector targets `:focus:not(:focus-visible)`."""
-    parts = [s.strip() for s in selector.split(",") if s.strip()]
-    return bool(parts) and all(bool(_NOT_FOCUS_VISIBLE_RE.search(p)) for p in parts)
+    """Return True when every comma-separated selector's subject targets `:focus:not(:focus-visible)`."""
+    parts = _split_top_level_selectors(selector)
+    return bool(parts) and all(bool(_NOT_FOCUS_VISIBLE_RE.search(_selector_subject(p))) for p in parts)
+
+
+def _is_invalid_focus_selector(selector: str) -> bool:
+    """Return True only when every comma-separated selector targets an invalid state outside `:not(...)`."""
+    parts = _split_top_level_selectors(selector)
+    if not parts:
+        return False
+    return all(bool(_INVALID_FOCUS_SEL_RE.search(_NOT_PSEUDO_RE.sub("", p))) for p in parts)
+
+
+def _effective_box_shadow_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) -> bool:
+    """Evaluate CSS cascade within a single rule block (`!important` and last-declaration-wins) for `box-shadow`."""
+    eff_val: Optional[str] = None
+    eff_important = False
+    for prop, val, _ in parsed_decls:
+        if prop != "box-shadow":
+            continue
+        is_imp = bool(_IMPORTANT_RE.search(val))
+        clean_val = _IMPORTANT_RE.sub("", val).strip().lower()
+        if is_imp or not eff_important:
+            eff_val = clean_val
+            eff_important = is_imp
+    return eff_val is not None and eff_val not in _INVISIBLE_SHADOW_VALS
 
 
 def _has_focus_visible_selector(selector: str) -> bool:
@@ -118,19 +190,27 @@ def _has_focus_visible_selector(selector: str) -> bool:
 
 
 def _has_focus_visible_indicator(code: str) -> bool:
-    """Return True if stylesheet defines a visible :focus-visible outline, box-shadow, or border."""
+    """Return True if stylesheet defines a visible (effective) :focus-visible outline, box-shadow, or border."""
+    indicator_props = {"outline", "outline-width", "box-shadow", "border", "border-color"}
     for m in re.finditer(r"([^{}]*:focus-visible[^{}]*)\{", code, re.IGNORECASE):
         if not _has_focus_visible_selector(m.group(1)):
             continue
         body, _ = extract_brace_block(code, m.end() - 1)
+        effective: Dict[str, tuple[str, bool]] = {}
         for decl in body.split(";"):
             if ":" not in decl:
                 continue
             prop, val = decl.split(":", 1)
             p = prop.strip().lower()
-            v = val.strip().lower()
-            if p in {"outline", "outline-width", "box-shadow", "border", "border-color"} and v not in _INVISIBLE_SHADOW_VALS:
-                return True
+            if p not in indicator_props:
+                continue
+            is_imp = bool(_IMPORTANT_RE.search(val))
+            clean_v = _IMPORTANT_RE.sub("", val).strip().lower()
+            prev = effective.get(p)
+            if prev is None or is_imp or not prev[1]:
+                effective[p] = (clean_v, is_imp)
+        if any(v not in _INVISIBLE_SHADOW_VALS for v, _ in effective.values()):
+            return True
     return False
 
 
@@ -214,10 +294,7 @@ def analyze_css(
             decl_offset += len(decl) + 1
             parsed_decls.append((prop, val, line_no))
 
-        block_has_visible_box_shadow = any(
-            p == "box-shadow" and v.strip().lower() not in _INVISIBLE_SHADOW_VALS
-            for p, v, _ in parsed_decls
-        )
+        block_has_visible_focus_box_shadow = is_focus_selector and _effective_box_shadow_is_visible(parsed_decls)
 
         for prop, val, line_no in parsed_decls:
 
@@ -281,10 +358,10 @@ def analyze_css(
                     )
 
             # web.focus.outline-none: outline: none/0 without :focus-visible indicator
-            if prop in {"outline", "outline-width"} and val.lower() in {"none", "0", "0px"}:
+            if prop in {"outline", "outline-width"} and _IMPORTANT_RE.sub("", val).strip().lower() in {"none", "0", "0px"}:
                 if (
                     not is_pointer_only_focus_sel
-                    and not block_has_visible_box_shadow
+                    and not block_has_visible_focus_box_shadow
                     and (is_focus_visible_sel or not has_focus_visible_fallback)
                     and not has_allow_comment(
                         raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)
@@ -323,9 +400,9 @@ def analyze_css(
                         )
                     )
                 if prop == "border-color":
-                    is_field_border_var = bool(_BORDER_FIELD_VAR_RE.search(val))
+                    is_field_border_var = bool(_BORDER_FIELD_VAR_RE.match(val))
                     is_invalid_semantic_err = bool(
-                        _INVALID_FOCUS_SEL_RE.search(selector) and _SEMANTIC_ERROR_VAR_RE.search(val)
+                        _is_invalid_focus_selector(selector) and _SEMANTIC_ERROR_VAR_RE.match(val)
                     )
                     if not is_field_border_var and not is_invalid_semantic_err and not has_allow_comment(
                         raw_lines, line_no, "raw-color", aliases=("TOK-002", "web.color.semantic")

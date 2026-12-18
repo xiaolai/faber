@@ -39,6 +39,8 @@ if __package__ in (None, ""):
     )
     from conformance.analyzers.common import (  # type: ignore[import-not-found]
         IGNORED_DIRS,
+        find_project_root,
+        is_test_dir_name,
         is_test_file,
         is_token_definition_file,
         load_faber_yaml_config,
@@ -62,7 +64,15 @@ else:
         analyze_ts_html,
         analyze_xaml,
     )
-    from .analyzers.common import IGNORED_DIRS, is_test_file, is_token_definition_file, load_faber_yaml_config, walk_files
+    from .analyzers.common import (
+        IGNORED_DIRS,
+        find_project_root,
+        is_test_dir_name,
+        is_test_file,
+        is_token_definition_file,
+        load_faber_yaml_config,
+        walk_files,
+    )
     from .analyzers.ts_backend import get_backend_name
     from .provenance import verify_provenance
     from .rules import ALL_RULES, Finding, make_finding
@@ -209,9 +219,16 @@ def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] =
     findings: List[Finding] = []
     if not root.is_dir():
         return findings
+    if is_test_dir_name(root.name):
+        return findings
 
     cfg = load_faber_yaml_config(root)
+    proj_root = cfg["manifest_dir"] or find_project_root(root) or root
+    if is_test_file(root, root=proj_root):
+        return findings
     for p in walk_files(root, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
+        if is_test_file(p, root=proj_root):
+            continue
         if changed_paths is not None and p.resolve() not in changed_paths:
             continue
         if p.name == "tauri.conf.json":
@@ -282,17 +299,23 @@ def _collect_source_files(target: Path, *, changed_paths: Optional[Set[Path]] = 
     if target.is_file():
         if target.suffix.lower() not in EXTENSION_ANALYZERS:
             return []
-        if is_test_file(target, root=target.parent):
+        proj_root = find_project_root(target)
+        if is_test_file(target, root=proj_root):
             return []
         if changed_paths is not None and target.resolve() not in changed_paths:
             return []
         return [target]
+    if is_test_dir_name(target.name):
+        return []
     cfg = load_faber_yaml_config(target)
+    proj_root = cfg["manifest_dir"] or find_project_root(target) or target
+    if is_test_file(target, root=proj_root):
+        return []
     files: List[Path] = []
     for p in walk_files(target, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
         if p.suffix.lower() not in EXTENSION_ANALYZERS:
             continue
-        if is_test_file(p, root=target):
+        if is_test_file(p, root=proj_root):
             continue
         if changed_paths is not None and p.resolve() not in changed_paths:
             continue
