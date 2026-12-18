@@ -144,21 +144,39 @@ extension DaemonRouter {
 
     /// Freezes a server-side web A/B matrix run into the immutable `ArtifactStore` so
     /// `matrix.web.evaluate` with `runId` can perform formal evaluation without trusting caller-supplied counts.
+    /// Write-once per `runId`: attempting to overwrite an existing `runId` pointer is rejected.
+    /// Every capture artifact MUST decode as a real PNG image with positive dimensions via `ImageIO`.
     @discardableResult
     public func freezeWebMatrixRun(_ record: FrozenWebMatrixRun) throws -> String {
         let sanitizedId = try Self.sanitizeWebMatrixRunId(record.runId)
+        let specErrors = WebMatrixEvaluator.validateSpec(record.required)
+        guard specErrors.isEmpty else {
+            throw JSONRPCError.invalid("Frozen web matrix required spec is invalid: \(specErrors.joined(separator: "; "))")
+        }
+        let runsDir = paths.directory.appendingPathComponent("web-matrix-runs", isDirectory: true)
+        try FileManager.default.createDirectory(at: runsDir, withIntermediateDirectories: true)
+        let pointerURL = runsDir.appendingPathComponent("\(sanitizedId).sha256", isDirectory: false)
+        if FileManager.default.fileExists(atPath: pointerURL.path) {
+            throw JSONRPCError.invalid("Frozen web matrix runId '\(record.runId)' already exists (write-once).")
+        }
         for (captureId, digest) in record.captureArtifacts {
             guard !captureId.isEmpty else {
                 throw JSONRPCError.invalid("Frozen web matrix capture ID must be non-empty.")
             }
-            _ = try artifacts.read(digest)
+            let data = try artifacts.read(digest)
+            guard ReviewEvidenceAvailability.validateDecodablePNG(data) != nil else {
+                throw JSONRPCError.invalid(
+                    "Frozen web matrix capture '\(captureId)' is not a valid decodable PNG image with positive dimensions."
+                )
+            }
         }
         let encoded = try JSONEncoder().encode(record)
         let recordDigest = try artifacts.put(encoded)
-        let runsDir = paths.directory.appendingPathComponent("web-matrix-runs", isDirectory: true)
-        try FileManager.default.createDirectory(at: runsDir, withIntermediateDirectories: true)
-        let pointerURL = runsDir.appendingPathComponent("\(sanitizedId).sha256", isDirectory: false)
-        try Data(recordDigest.utf8).write(to: pointerURL, options: .atomic)
+        do {
+            try Data(recordDigest.utf8).write(to: pointerURL, options: .withoutOverwriting)
+        } catch {
+            throw JSONRPCError.invalid("Frozen web matrix runId '\(record.runId)' already exists (write-once).")
+        }
         return recordDigest
     }
 
@@ -205,15 +223,17 @@ extension DaemonRouter {
             guard frozen.runId == rawRunId else {
                 throw JSONRPCError.invalid("Frozen web matrix runId mismatch.")
             }
-            // Verify every row's capture exists in the immutable artifact store with intact SHA-256.
+            // Verify every row's capture exists in the immutable artifact store with intact SHA-256
+            // AND decodes as a real PNG image with positive pixel dimensions.
             var verifiedRows: [WebMatrixObservationRow] = []
             verifiedRows.reserveCapacity(frozen.rows.count)
             for row in frozen.rows {
                 if let captureId = row.capture, !captureId.isEmpty {
                     guard let digest = frozen.captureArtifacts[captureId],
-                          (try? artifacts.read(digest)) != nil
+                          let data = try? artifacts.read(digest),
+                          ReviewEvidenceAvailability.validateDecodablePNG(data) != nil
                     else {
-                        // Missing/corrupted immutable artifact invalidates this capture.
+                        // Missing, corrupted, or non-PNG artifact invalidates this capture.
                         verifiedRows.append(WebMatrixObservationRow(
                             run: row.run,
                             fixture: row.fixture,

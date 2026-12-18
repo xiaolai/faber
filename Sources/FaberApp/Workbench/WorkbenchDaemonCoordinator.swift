@@ -346,8 +346,8 @@ extension WorkbenchViewModel {
     ) -> ReviewScenarioCell {
         let captureStatus = (cell.captureStatus ?? cell.status)?.uppercased()
         let rawVerdict = cell.verificationVerdict?.uppercased()
-        let hasBefore = !(cell.beforePath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasAfter = !(cell.afterPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasBefore = ReviewEvidenceAvailability.isReadableImage(at: cell.beforePath)
+        let hasAfter = ReviewEvidenceAvailability.isReadableImage(at: cell.afterPath)
         let missingReason = cell.missingProductReason ?? cell.error
 
         let inferredProduct = cell.browserProduct ?? Self.inferredBrowserProduct(for: cell.target)
@@ -438,30 +438,26 @@ extension WorkbenchViewModel {
     }
 
     /// Summarizes ledger verdict and detail for a matrix run.
-    /// Empty sets and capture-only runs NEVER produce a `"PASS"` verdict.
+    /// Uses the shared `ReviewEvidenceAvailability` check so deleting/corrupting Baseline (A)
+    /// or Candidate (B) on disk marks summary and ledger history INCOMPARABLE in lockstep with cards and detail.
     static func summarizeMatrixRunVerdict(
         cells: [ReviewScenarioCell],
         captureOnly: Bool
     ) -> (verdict: String, detail: String) {
-        guard !cells.isEmpty else {
-            return ("INCOMPARABLE", "0 cells — empty matrix cannot pass")
+        let states = cells.map { cell in
+            ReviewEvidenceAvailability.evaluateCell(
+                passed: cell.passed,
+                evidenceStatus: cell.evidenceStatus,
+                incomparableReason: cell.incomparableReason,
+                beforeImagePath: cell.beforeImagePath,
+                afterImagePath: cell.afterImagePath
+            )
         }
-        if captureOnly {
-            let observedCount = cells.filter { $0.evidenceStatus == "observed" }.count
-            let skippedCount = cells.count - observedCount
-            let verdict = skippedCount == 0 ? "OBSERVED" : "INCOMPLETE"
-            return (verdict, "\(observedCount)/\(cells.count) cells observed (capture-only, unverified)")
-        }
-        let failCount = cells.filter { $0.evidenceStatus == "fail" }.count
-        let passCount = cells.filter { $0.passed && $0.incomparableReason == nil }.count
-        let incompleteCount = cells.count - failCount - passCount
-        if failCount > 0 {
-            return ("FAIL", "\(passCount)/\(cells.count) passed, \(failCount) failed, \(incompleteCount) incomplete")
-        }
-        if incompleteCount > 0 {
-            return ("INCOMPARABLE", "\(passCount)/\(cells.count) passed, \(incompleteCount) incomparable/incomplete")
-        }
-        return ("PASS", "\(passCount)/\(cells.count) cells formally verified")
+        return ReviewEvidenceAvailability.summarizeVerdict(
+            states: states,
+            evidenceStatuses: cells.map(\.evidenceStatus),
+            captureOnly: captureOnly
+        )
     }
 
     private static func inferredBrowserProduct(for targetId: String) -> String? {

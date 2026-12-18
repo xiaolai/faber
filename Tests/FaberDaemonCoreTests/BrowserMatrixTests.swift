@@ -1,9 +1,40 @@
+import CoreGraphics
 import FaberDaemonCore
 import FaberProtocol
 import FaberRuntime
 import Foundation
+import ImageIO
 import Testing
 @testable import FaberDaemonCore
+
+/// Encodes a real 2×2 RGBA PNG image via ImageIO so tests exercise real PNG decoding.
+private func makeValidTestPNG(r: UInt8 = 12, g: UInt8 = 34, b: UInt8 = 56) -> Data {
+    let width = 2
+    let height = 2
+    var pixels: [UInt8] = Array(repeating: 0, count: width * height * 4)
+    for i in 0..<(width * height) {
+        pixels[i * 4 + 0] = r
+        pixels[i * 4 + 1] = g
+        pixels[i * 4 + 2] = b
+        pixels[i * 4 + 3] = 255
+    }
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let ctx = CGContext(
+        data: &pixels,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: width * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    let cgImage = ctx.makeImage()!
+    let data = NSMutableData()
+    let dest = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, cgImage, nil)
+    CGImageDestinationFinalize(dest)
+    return data as Data
+}
 
 @Suite("6-Cell A/B Web Browser Matrix Evaluator & 27-Case Spec Verification (WI-008)")
 struct BrowserMatrixTests {
@@ -358,12 +389,13 @@ struct BrowserMatrixTests {
         let fixture = try loadFixture()
         let rows = try buildRows(required: fixture.required, caseDict: [:])
 
-        // Store 12 immutable capture blobs in ArtifactStore
+        // Store 12 immutable, real decodable PNG capture blobs in ArtifactStore.
+        // Identical A/B pixels are allowed as long as each capture has unique provenance.
+        let sharedValidPNG = makeValidTestPNG(r: 20, g: 120, b: 220)
         var captureArtifacts: [String: String] = [:]
         for row in rows {
             if let cap = row.capture {
-                let blob = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(cap.utf8)
-                captureArtifacts[cap] = try router.artifacts.put(blob)
+                captureArtifacts[cap] = try router.artifacts.put(sharedValidPNG)
             }
         }
         #expect(captureArtifacts.count == 12)
@@ -376,6 +408,11 @@ struct BrowserMatrixTests {
             jobOutcome: "known"
         )
         _ = try router.freezeWebMatrixRun(frozen)
+
+        // 0. Write-once enforcement: overwriting an existing runId pointer MUST be rejected.
+        #expect(throws: JSONRPCError.self) {
+            _ = try router.freezeWebMatrixRun(frozen)
+        }
 
         // 1. Formal runId evaluation succeeds with exit 0
         let formalReply = try router.handle("matrix.web.evaluate", .object(["runId": .string("run-formal-001")]))
@@ -412,6 +449,90 @@ struct BrowserMatrixTests {
         let omittedResult = try omittedOutcomeReply.decode(WebMatrixEvaluationResult.self)
         #expect(omittedResult.exitCode == 5)
         #expect(omittedResult.jobOutcome == "unknown")
+    }
+
+    @Test("Blocker 2: freezeWebMatrixRun rejects 8-byte PNG stubs, JSON receipts, and duplicate product/driver specs")
+    func blocker2RejectsStubsJsonAndAliasedSpecs() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-matrix-b2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let router = try DaemonRouter(paths: paths, runtime: RuntimeSessions(paths: paths))
+        let fixture = try loadFixture()
+        let rows = try buildRows(required: fixture.required, caseDict: [:])
+
+        // 1. 8-byte PNG signature + ASCII stub MUST be rejected
+        var stubArtifacts: [String: String] = [:]
+        for row in rows {
+            if let cap = row.capture {
+                let stub = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(cap.utf8)
+                stubArtifacts[cap] = try router.artifacts.put(stub)
+            }
+        }
+        #expect(throws: JSONRPCError.self) {
+            _ = try router.freezeWebMatrixRun(DaemonRouter.FrozenWebMatrixRun(
+                runId: "run-stub-001",
+                required: fixture.required,
+                rows: rows,
+                captureArtifacts: stubArtifacts,
+                jobOutcome: "known"
+            ))
+        }
+
+        // 2. JSON receipt blob impersonating a PNG MUST be rejected
+        var jsonArtifacts: [String: String] = [:]
+        for row in rows {
+            if let cap = row.capture {
+                let jsonBlob = Data("{\"ok\":true,\"capture\":\"\(cap)\"}".utf8)
+                jsonArtifacts[cap] = try router.artifacts.put(jsonBlob)
+            }
+        }
+        #expect(throws: JSONRPCError.self) {
+            _ = try router.freezeWebMatrixRun(DaemonRouter.FrozenWebMatrixRun(
+                runId: "run-json-001",
+                required: fixture.required,
+                rows: rows,
+                captureArtifacts: jsonArtifacts,
+                jobOutcome: "known"
+            ))
+        }
+
+        // 3. Aliased 3-target spec where all 3 keys bind to chrome/chromedriver MUST be rejected (exit 2)
+        let aliasedSpec = WebMatrixRequiredSpec(
+            targets: [
+                "web-safari": ["chrome", "chromedriver"],
+                "web-chrome": ["chrome", "chromedriver"],
+                "web-firefox": ["chrome", "chromedriver"],
+            ],
+            scenes: fixture.required.scenes,
+            viewportCSS: fixture.required.viewportCSS,
+            fixture: fixture.required.fixture,
+            checks: fixture.required.checks,
+            bundles: fixture.required.bundles,
+            versions: fixture.required.versions,
+            run: fixture.required.run
+        )
+        let aliasedEval = WebMatrixEvaluator.evaluate(required: aliasedSpec, rows: rows)
+        #expect(aliasedEval.exitCode == 2)
+        #expect(aliasedEval.ok == false)
+        #expect(aliasedEval.specErrors.contains { $0.contains("canonical") || $0.contains("duplicate") })
+
+        // Freezing an aliased spec MUST also throw
+        let validPNG = makeValidTestPNG()
+        var validArtifacts: [String: String] = [:]
+        for row in rows {
+            if let cap = row.capture {
+                validArtifacts[cap] = try router.artifacts.put(validPNG)
+            }
+        }
+        #expect(throws: JSONRPCError.self) {
+            _ = try router.freezeWebMatrixRun(DaemonRouter.FrozenWebMatrixRun(
+                runId: "run-aliased-001",
+                required: aliasedSpec,
+                rows: rows,
+                captureArtifacts: validArtifacts,
+                jobOutcome: "known"
+            ))
+        }
     }
 
     // MARK: - High 2: Real 3-Browser W3C Pool Wiring & Unavailable Product Isolation
@@ -457,7 +578,11 @@ struct BrowserMatrixTests {
         #expect(chrome.available == true)
         #expect(chrome.browserVersion == "134.0.6998.89")
         #expect(chrome.driverVersion == "134.0.6998.89")
-        #expect(chrome.captureIds.count == 2)
+        #expect(chrome.sidesVerified == ["A", "B"])
+        #expect(chrome.sessionIdsBySide["A"] != nil)
+        #expect(chrome.sessionIdsBySide["B"] != nil)
+        #expect(chrome.sessionIdsBySide["A"] != chrome.sessionIdsBySide["B"])
+        #expect(chrome.captureIds.count == 4)
         #expect(chrome.keyboardVerified == true)
         #expect(chrome.pointerVerified == true)
         #expect(chrome.sessionClosed == true)
@@ -466,7 +591,11 @@ struct BrowserMatrixTests {
         #expect(firefox.available == true)
         #expect(firefox.browserVersion == "136.0")
         #expect(firefox.driverVersion == "0.36.0")
-        #expect(firefox.captureIds.count == 2)
+        #expect(firefox.sidesVerified == ["A", "B"])
+        #expect(firefox.sessionIdsBySide["A"] != nil)
+        #expect(firefox.sessionIdsBySide["B"] != nil)
+        #expect(firefox.sessionIdsBySide["A"] != firefox.sessionIdsBySide["B"])
+        #expect(firefox.captureIds.count == 4)
         #expect(firefox.keyboardVerified == true)
         #expect(firefox.pointerVerified == true)
         #expect(firefox.sessionClosed == true)
@@ -474,16 +603,226 @@ struct BrowserMatrixTests {
         // Zero leaked sessions after pool finishes
         #expect(await client.activeSessionIds().isEmpty)
     }
+
+    @Test("Blocker 3: unprobed default RuntimeSessions rejects unconfigured guest drivers and no-op input fails verification")
+    func unprobedDefaultsAndNoOpInputRejected() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-unprobed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+
+        // 1. Default RuntimeSessions without explicit guest probe proof MUST NOT assume driverAvailable=true
+        let defaultRuntime = RuntimeSessions(paths: paths)
+        let defaultOutcomes = await defaultRuntime.verifyThreeBrowserMatrix(
+            scenes: [(id: "list", url: "http://127.0.0.1:4173/list", selectors: ["#list-root"])],
+            viewportCSS: [1024, 720]
+        )
+        #expect(defaultOutcomes.count == 3)
+        #expect(defaultOutcomes.allSatisfy { $0.available == false && $0.errorCode == "DRIVER_UNAVAILABLE" })
+
+        // 2. When keyboard/pointer actions produce NO observable DOM/focus/click change, verification MUST fail
+        let noOpTransport = PoolMockW3CTransport(simulateInputEffects: false)
+        let noOpClient = W3CWebDriverClient(transport: noOpTransport)
+        let runtime = RuntimeSessions(
+            paths: paths,
+            w3cClient: noOpClient,
+            w3cEndpoints: [.chrome: URL(string: "http://127.0.0.1:9515")!],
+            w3cGuestBundles: [.chrome: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true)]
+        )
+        let outcomes = await runtime.verifyThreeBrowserMatrix(
+            scenes: [(id: "list", url: "http://127.0.0.1:4173/list", selectors: ["#list-root"])],
+            viewportCSS: [1024, 720],
+            products: [.chrome]
+        )
+        let chrome = try #require(outcomes.first)
+        #expect(chrome.available == false)
+        #expect(chrome.keyboardVerified == false)
+        #expect(chrome.pointerVerified == false)
+        #expect(chrome.sessionClosed == true)
+        #expect(await noOpClient.activeSessionIds().isEmpty)
+    }
+
+    @Test("Blocker 3: cold-start W3C session persists through start -> apply -> inspect -> daemon restart -> stop")
+    func coldStartW3CSessionStartApplyInspectRestartStop() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-w3c-restart-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let transport = PoolMockW3CTransport()
+        let endpoints: [WebBrowserProduct: URL] = [.chrome: URL(string: "http://127.0.0.1:9515")!]
+        let bundles: [WebBrowserProduct: WebGuestBundleInfo] = [
+            .chrome: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true),
+        ]
+
+        // Boot 1: start -> apply -> inspect
+        let client1 = W3CWebDriverClient(transport: transport)
+        let runtime1 = RuntimeSessions(
+            paths: paths,
+            w3cClient: client1,
+            w3cEndpoints: endpoints,
+            w3cGuestBundles: bundles
+        )
+        let startReq = SessionStart(
+            targetId: "web-chrome",
+            platform: .web,
+            device: "chrome",
+            posture: nil,
+            viewport: [1024, 720],
+            baseURL: "http://127.0.0.1:4173",
+            bundleId: nil,
+            manifestPath: nil
+        )
+        let live = try runtime1.start(startReq)
+        #expect(live.metadata["w3cSessionId"] != nil)
+        #expect(live.metadata["w3cEndpoint"] == "http://127.0.0.1:9515")
+        #expect(live.metadata["browserProduct"] == "Google Chrome")
+        #expect(live.metadata["captureMode"] == "screenshot-only")
+
+        // Verify persisted in LiveSessionManager
+        let regsBeforeRestart = try runtime1.registrations()
+        #expect(regsBeforeRestart.contains { $0.sessionId == live.sessionId })
+
+        let session = Session(
+            session: live.sessionId,
+            targetId: "web-chrome",
+            platform: .web,
+            device: "chrome",
+            posture: nil,
+            captureKind: .settledStill,
+            epoch: 1,
+            status: "live",
+            manifestPath: nil
+        )
+
+        // Apply (navigate) MUST find the live W3C session
+        let update = try runtime1.prepareTarget(["routeId": .string("/list")], session: session)
+        try update.perform()
+
+        // Inspect MUST find the live W3C session (never "Missing live web session")
+        let inspectReq = try InspectRequest(
+            session: session.session,
+            epoch: 2,
+            timeoutMs: 5000
+        )
+        let observation = try runtime1.inspect(inspectReq, session: Session(
+            session: session.session,
+            targetId: session.targetId,
+            platform: session.platform,
+            device: session.device,
+            posture: nil,
+            captureKind: .settledStill,
+            epoch: 2,
+            status: session.status,
+            manifestPath: nil
+        ))
+        #expect(observation.routeObserved == "http://127.0.0.1:4173/list")
+        #expect(ReviewEvidenceAvailability.isReadableImage(at: observation.frame.clean.image))
+
+        // Boot 2: Simulate daemon restart (fresh W3CWebDriverClient + fresh RuntimeSessions, empty in-memory bindings)
+        let client2 = W3CWebDriverClient(transport: transport)
+        let runtime2 = RuntimeSessions(
+            paths: paths,
+            w3cClient: client2,
+            w3cEndpoints: endpoints,
+            w3cGuestBundles: bundles
+        )
+        #expect(await client2.activeSessionIds().isEmpty)
+
+        // Post-restart inspect still locates & rehydrates the W3C session
+        let postRestartObs = try runtime2.inspect(inspectReq, session: session)
+        #expect(postRestartObs.routeObserved == "http://127.0.0.1:4173/list")
+
+        // Post-restart stop sends real DELETE /session/{w3cSessionId} and removes registration
+        let stopOutcome = try runtime2.stop(session)
+        #expect(stopOutcome == .stopped)
+        let deletedIds = await transport.deletedSessionIds
+        #expect(deletedIds == [live.metadata["w3cSessionId"]!])
+        #expect(try runtime2.registrations().isEmpty)
+        #expect(await client2.activeSessionIds().isEmpty)
+    }
+
+    @Test("Med 2: deleting Baseline (A) image marks card, detail, summary, and ledger history INCOMPARABLE in lockstep")
+    func deletedBaselineAMarksAllFourSurfacesIncomparable() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-med2-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let beforeURL = dir.appendingPathComponent("baseline-A.png")
+        let afterURL = dir.appendingPathComponent("candidate-B.png")
+        try makeValidTestPNG(r: 10, g: 20, b: 30).write(to: beforeURL)
+        try makeValidTestPNG(r: 10, g: 20, b: 30).write(to: afterURL)
+
+        // Before deletion: both A & B decode cleanly -> PASS across all 4 surfaces
+        let initialState = ReviewEvidenceAvailability.evaluateCell(
+            passed: true,
+            evidenceStatus: "pass",
+            incomparableReason: nil,
+            beforeImagePath: beforeURL.path,
+            afterImagePath: afterURL.path
+        )
+        #expect(initialState.hasReadableBefore == true)
+        #expect(initialState.hasReadableAfter == true)
+        #expect(initialState.isFormallyPassed == true)
+        #expect(initialState.isIncomparable == false)
+        #expect(initialState.badgeLabel == "Pass")
+        #expect(initialState.incomparableReason == nil)
+
+        let initialSummary = ReviewEvidenceAvailability.summarizeVerdict(
+            states: [initialState],
+            evidenceStatuses: ["pass"],
+            captureOnly: false
+        )
+        #expect(initialSummary.verdict == "PASS")
+
+        // Delete Baseline (A) image from disk
+        try FileManager.default.removeItem(at: beforeURL)
+
+        // After deletion: card, detail, summary, and history MUST ALL report INCOMPARABLE (never PASS)
+        let afterDeleteState = ReviewEvidenceAvailability.evaluateCell(
+            passed: true,
+            evidenceStatus: "pass",
+            incomparableReason: nil,
+            beforeImagePath: beforeURL.path,
+            afterImagePath: afterURL.path
+        )
+        #expect(afterDeleteState.hasReadableBefore == false)
+        #expect(afterDeleteState.hasReadableAfter == true)
+        #expect(afterDeleteState.isFormallyPassed == false)
+        #expect(afterDeleteState.isIncomparable == true)
+        #expect(afterDeleteState.badgeLabel == "Incomparable")
+        #expect(afterDeleteState.incomparableReason?.contains("Baseline (A)") == true)
+
+        let afterDeleteSummary = ReviewEvidenceAvailability.summarizeVerdict(
+            states: [afterDeleteState],
+            evidenceStatuses: ["pass"],
+            captureOnly: false
+        )
+        #expect(afterDeleteSummary.verdict == "INCOMPARABLE")
+    }
 }
 
 private actor PoolMockW3CTransport: WebDriverHTTPTransport {
     private var sessionCounter = 0
+    private let simulateInputEffects: Bool
+    private var currentURLBySession: [String: String] = [:]
+    private var keyCountBySession: [String: Int] = [:]
+    private var clickCountBySession: [String: Int] = [:]
+    private(set) var deletedSessionIds: [String] = []
+
+    init(simulateInputEffects: Bool = true) {
+        self.simulateInputEffects = simulateInputEffects
+    }
 
     func send(_ request: WebDriverHTTPRequest) async throws -> WebDriverHTTPResponse {
         let path = request.url.path
         let port = request.url.port ?? 0
+        let parts = path.split(separator: "/").map(String.init)
+        let sessionId = (parts.count >= 2 && parts[0] == "session") ? parts[1] : ""
+
         if request.method == "POST" && path == "/session" {
             sessionCounter += 1
+            let sid = "pool-wd-\(sessionCounter)"
+            currentURLBySession[sid] = "about:blank"
+            keyCountBySession[sid] = 0
+            clickCountBySession[sid] = 0
             let caps: [String: Any]
             if port == 9515 {
                 caps = [
@@ -498,12 +837,51 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
                     "moz:geckodriverVersion": "0.36.0",
                 ]
             }
-            return try jsonResponse(["value": ["sessionId": "pool-wd-\(sessionCounter)", "capabilities": caps]])
+            return try jsonResponse(["value": ["sessionId": sid, "capabilities": caps]])
+        }
+        if request.method == "DELETE" && parts.count == 2 && parts[0] == "session" {
+            deletedSessionIds.append(sessionId)
+            return try jsonResponse(["value": NSNull()])
+        }
+        if request.method == "POST" && path.hasSuffix("/url") {
+            if let body = request.body,
+               let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               let url = obj["url"] as? String {
+                currentURLBySession[sessionId] = url
+            }
+            return try jsonResponse(["value": NSNull()])
         }
         if request.method == "GET" && path.hasSuffix("/url") {
-            return try jsonResponse(["value": "http://127.0.0.1:4173/list"])
+            return try jsonResponse(["value": currentURLBySession[sessionId] ?? "http://127.0.0.1:4173/list"])
+        }
+        if request.method == "POST" && path.hasSuffix("/actions") {
+            if simulateInputEffects,
+               let body = request.body,
+               let text = String(data: body, encoding: .utf8) {
+                if text.contains("\"type\":\"key\"") || text.contains("\"type\": \"key\"") {
+                    keyCountBySession[sessionId, default: 0] += 1
+                }
+                if text.contains("\"type\":\"pointer\"") || text.contains("\"type\": \"pointer\"") {
+                    clickCountBySession[sessionId, default: 0] += 1
+                }
+            }
+            return try jsonResponse(["value": NSNull()])
         }
         if request.method == "POST" && path.hasSuffix("/execute/sync") {
+            let bodyText = request.body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            if bodyText.contains("__faberInteractionProbeInstalled") {
+                let keys = keyCountBySession[sessionId, default: 0]
+                let clicks = clickCountBySession[sessionId, default: 0]
+                return try jsonResponse([
+                    "value": [
+                        "url": currentURLBySession[sessionId] ?? "http://127.0.0.1:4173/list",
+                        "activeElement": keys > 0 ? "button#focus-\(keys)" : "body",
+                        "keyCount": keys,
+                        "clickCount": clicks,
+                        "lastClicked": clicks > 0 ? "button#clicked-\(clicks)" : "",
+                    ],
+                ])
+            }
             return try jsonResponse([
                 "value": [
                     "readyState": "complete",
@@ -516,9 +894,27 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
             ])
         }
         if request.method == "POST" && path.hasSuffix("/execute/async") {
+            var selectors: [String] = []
+            if let body = request.body,
+               let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               let args = obj["args"] as? [Any],
+               let first = args.first as? [String] {
+                selectors = first
+            }
+            let elements: [[String: Any]] = selectors.map { sel in
+                [
+                    "selector": sel,
+                    "found": true,
+                    "x": 16.0,
+                    "y": 16.0,
+                    "width": 200.0,
+                    "height": 44.0,
+                    "visible": true,
+                ]
+            }
             return try jsonResponse([
                 "value": [
-                    "url": "http://127.0.0.1:4173/list",
+                    "url": currentURLBySession[sessionId] ?? "http://127.0.0.1:4173/list",
                     "readyState": "complete",
                     "fontsStatus": "loaded",
                     "stableAcrossTwoFrames": true,
@@ -529,12 +925,12 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
                         "outerHeight": 800,
                         "devicePixelRatio": 2.0,
                     ],
-                    "elements": [],
+                    "elements": elements,
                 ],
             ])
         }
         if request.method == "GET" && path.hasSuffix("/screenshot") {
-            let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D])
+            let png = makeValidTestPNG(r: 40, g: 80, b: 120)
             return try jsonResponse(["value": png.base64EncodedString()])
         }
         return try jsonResponse(["value": NSNull()])

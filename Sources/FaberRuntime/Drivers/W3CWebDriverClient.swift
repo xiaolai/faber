@@ -118,6 +118,7 @@ public enum WebBrowserIdentityError: Error, Equatable, Sendable, LocalizedError 
     case nonLoopbackEndpoint(String)
     case protocolError(String)
     case transportError(String)
+    case teardownFailed(sessionId: String, underlyingReason: String, teardownError: String)
 
     public var code: String {
         switch self {
@@ -139,6 +140,8 @@ public enum WebBrowserIdentityError: Error, Equatable, Sendable, LocalizedError 
             return "WEBDRIVER_PROTOCOL_ERROR"
         case .transportError:
             return "WEBDRIVER_TRANSPORT_ERROR"
+        case .teardownFailed:
+            return "TEARDOWN_FAILED"
         }
     }
 
@@ -148,7 +151,7 @@ public enum WebBrowserIdentityError: Error, Equatable, Sendable, LocalizedError 
             return 2
         case .driverUnavailable, .permissionRequired, .identityMismatch, .versionDrift, .capabilityViolation, .unreachableViewport:
             return 3
-        case .protocolError, .transportError:
+        case .protocolError, .transportError, .teardownFailed:
             return 5
         }
     }
@@ -172,6 +175,8 @@ public enum WebBrowserIdentityError: Error, Equatable, Sendable, LocalizedError 
             return "Inspect WebDriver server logs: \(msg)"
         case .transportError(let msg):
             return "Ensure the guest WebDriver server is running on loopback: \(msg)"
+        case .teardownFailed(let sessionId, let underlyingReason, let teardownError):
+            return "Session '\(sessionId)' failed verification (\(underlyingReason)) and DELETE teardown failed (\(teardownError)). Retry deleteSession to prevent a leaked browser session."
         }
     }
 
@@ -197,6 +202,8 @@ public enum WebBrowserIdentityError: Error, Equatable, Sendable, LocalizedError 
             return "WEBDRIVER_PROTOCOL_ERROR: \(msg)"
         case .transportError(let msg):
             return "WEBDRIVER_TRANSPORT_ERROR: \(msg)"
+        case .teardownFailed(let sessionId, let underlyingReason, let teardownError):
+            return "TEARDOWN_FAILED: Session '\(sessionId)' failed verification (\(underlyingReason)) and DELETE teardown failed (\(teardownError))."
         }
     }
 }
@@ -550,6 +557,28 @@ public struct W3CWebDriverSession: Equatable, Sendable {
     }
 }
 
+public struct W3CInteractionState: Codable, Equatable, Sendable {
+    public let url: String
+    public let activeElementDescriptor: String
+    public let keyCount: Int
+    public let clickCount: Int
+    public let lastClickedDescriptor: String
+
+    public init(
+        url: String,
+        activeElementDescriptor: String,
+        keyCount: Int,
+        clickCount: Int,
+        lastClickedDescriptor: String
+    ) {
+        self.url = url
+        self.activeElementDescriptor = activeElementDescriptor
+        self.keyCount = keyCount
+        self.clickCount = clickCount
+        self.lastClickedDescriptor = lastClickedDescriptor
+    }
+}
+
 public struct W3CViewportMetrics: Codable, Equatable, Sendable {
     public let innerWidth: Int
     public let innerHeight: Int
@@ -725,13 +754,97 @@ public actor W3CWebDriverClient {
             return session
         } catch {
             // Immediately tear down a misidentified or drifted session.
-            _ = try? await sendRaw(
-                method: "DELETE",
-                url: endpoint.appendingPathComponent("session").appendingPathComponent(sessionId),
-                bodyObject: nil
-            )
+            // Never silently discard DELETE failure: track the leaked session in ownedSessions
+            // and surface the teardown error so callers can retry cleanup and preserve accounting.
+            do {
+                _ = try await sendRaw(
+                    method: "DELETE",
+                    url: endpoint.appendingPathComponent("session").appendingPathComponent(sessionId),
+                    bodyObject: nil
+                )
+            } catch let teardownError {
+                let unverifiedProof = WebProductIdentityProof(
+                    targetId: product.targetId,
+                    product: product,
+                    driver: handshake.driverName,
+                    browserVersion: handshake.browserVersion,
+                    driverVersion: handshake.driverVersion,
+                    bundleIdentifier: guestBundle.bundleIdentifier ?? "unknown",
+                    captureMode: capabilities.captureMode,
+                    accessibilitySource: capabilities.accessibilitySource,
+                    capabilities: capabilities,
+                    verified: false
+                )
+                ownedSessions[sessionId] = W3CWebDriverSession(
+                    sessionId: sessionId,
+                    endpoint: endpoint,
+                    proof: unverifiedProof
+                )
+                throw WebBrowserIdentityError.teardownFailed(
+                    sessionId: sessionId,
+                    underlyingReason: error.localizedDescription,
+                    teardownError: teardownError.localizedDescription
+                )
+            }
             throw error
         }
+    }
+
+    /// Re-attaches a previously persisted W3C session (e.g., after a daemon restart) so
+    /// subsequent navigate, inspect, act, and deleteSession calls operate on the live session.
+    public func reattachPersistedSession(_ session: W3CWebDriverSession) throws {
+        try Self.validateLoopbackEndpoint(session.endpoint)
+        if ownedSessions[session.sessionId] == nil {
+            ownedSessions[session.sessionId] = session
+        }
+    }
+
+    /// Probes the current page's focus, keyboard, and pointer click state via synchronous script execution.
+    /// Installs lightweight passive capture listeners once per document so subsequent keyboard/pointer actions
+    /// can be verified by actual state change rather than assumed from transport success.
+    public func probeInteractionState(sessionId: String) async throws -> W3CInteractionState {
+        let session = try requireOwnedSession(sessionId)
+        let script = """
+        if (!window.__faberInteractionProbeInstalled) {
+          window.__faberInteractionProbeInstalled = true;
+          window.__faberKeyCount = 0;
+          window.__faberClickCount = 0;
+          window.__faberLastClicked = '';
+          const describe = (el) => {
+            if (!el) return '';
+            const tag = (el.tagName || '').toLowerCase();
+            const id = el.id ? '#' + el.id : '';
+            const role = el.getAttribute && el.getAttribute('role') ? '[role=' + el.getAttribute('role') + ']' : '';
+            return tag + id + role;
+          };
+          document.addEventListener('keydown', () => { window.__faberKeyCount += 1; }, true);
+          document.addEventListener('click', (e) => {
+            window.__faberClickCount += 1;
+            window.__faberLastClicked = describe(e.target);
+          }, true);
+        }
+        const el = document.activeElement;
+        const active = el ? ((el.tagName || '').toLowerCase() + (el.id ? '#' + el.id : '')) : '';
+        return {
+          url: window.location.href || '',
+          activeElement: active,
+          keyCount: window.__faberKeyCount || 0,
+          clickCount: window.__faberClickCount || 0,
+          lastClicked: window.__faberLastClicked || ''
+        };
+        """
+        let raw = try await requestJSON(
+            method: "POST",
+            url: sessionURL(session, suffix: "execute/sync"),
+            bodyObject: ["script": script, "args": []]
+        )
+        return W3CInteractionState(
+            url: raw["url"] as? String ?? "",
+            activeElementDescriptor: raw["activeElement"] as? String ?? "",
+            keyCount: (raw["keyCount"] as? NSNumber)?.intValue ?? 0,
+            clickCount: (raw["clickCount"] as? NSNumber)?.intValue ?? 0,
+            lastClickedDescriptor: raw["lastClicked"] as? String ?? ""
+        )
     }
 
     public func sessionProof(sessionId: String) throws -> WebProductIdentityProof {
