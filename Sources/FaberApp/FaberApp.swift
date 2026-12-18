@@ -16,6 +16,7 @@ struct FaberApp: App {
     #endif
     @AppStorage("faber.ui.leftSidebarVisible") private var leftSidebarVisible: Bool = true
     @AppStorage("faber.ui.inspectorPresented") private var isInspectorPresented: Bool = true
+    @AppStorage("faber.ui.toolbarDisplayMode") private var toolbarDisplayModeRaw: String = FaberToolbarDisplayMode.iconOnly.rawValue
 
     #if !FABER_APP_STORE
     private var activeWorkspace: WorkbenchMode {
@@ -30,15 +31,10 @@ struct FaberApp: App {
     }
     #endif
 
-    private var animatedInspectorBinding: Binding<Bool> {
+    private var toolbarDisplayModeBinding: Binding<FaberToolbarDisplayMode> {
         Binding(
-            get: { isInspectorPresented },
-            set: { newValue in
-                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(reduceMotion ? nil : .default) {
-                    isInspectorPresented = newValue
-                }
-            }
+            get: { FaberToolbarDisplayMode(rawValue: toolbarDisplayModeRaw) ?? .iconOnly },
+            set: { toolbarDisplayModeRaw = $0.rawValue }
         )
     }
 
@@ -48,10 +44,11 @@ struct FaberApp: App {
             StudioWorkspaceView(
                 viewModel: viewModel,
                 leftSidebarVisible: $leftSidebarVisible,
-                isInspectorPresented: $isInspectorPresented
+                isInspectorPresented: $isInspectorPresented,
+                toolbarDisplayMode: toolbarDisplayModeBinding
             )
             .frame(
-                minWidth: StudioMetrics.windowMinWidth,
+                minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
                 minHeight: StudioMetrics.windowMinHeight
             )
         }
@@ -62,8 +59,6 @@ struct FaberApp: App {
             height: StudioMetrics.windowDefaultHeight
         )
         .commands {
-            SidebarCommands()
-
             CommandGroup(after: .newItem) {
                 Button("Import Foreground…") {
                     viewModel.isImportingForeground = true
@@ -84,8 +79,19 @@ struct FaberApp: App {
             }
 
             CommandGroup(after: .toolbar) {
-                Toggle("Show Inspector", isOn: animatedInspectorBinding)
+                Toggle("Show Sidebar", isOn: $leftSidebarVisible)
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+
+                Toggle("Show Inspector", isOn: $isInspectorPresented)
                     .keyboardShortcut("i", modifiers: [.command, .option])
+
+                Divider()
+
+                Picker("Toolbar Style", selection: toolbarDisplayModeBinding) {
+                    ForEach(FaberToolbarDisplayMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
 
                 Divider()
 
@@ -110,10 +116,11 @@ struct FaberApp: App {
                 studioViewModel: viewModel,
                 atlasViewModel: atlasViewModel,
                 leftSidebarVisible: $leftSidebarVisible,
-                isInspectorPresented: $isInspectorPresented
+                isInspectorPresented: $isInspectorPresented,
+                toolbarDisplayMode: toolbarDisplayModeBinding
             )
             .frame(
-                minWidth: WorkbenchMetrics.windowMinWidth,
+                minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
                 minHeight: WorkbenchMetrics.windowMinHeight
             )
         }
@@ -124,8 +131,6 @@ struct FaberApp: App {
             height: WorkbenchMetrics.windowDefaultHeight
         )
         .commands {
-            SidebarCommands()
-
             CommandGroup(after: .newItem) {
                 Button("Open Project…") {
                     activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
@@ -155,8 +160,19 @@ struct FaberApp: App {
             }
 
             CommandGroup(after: .toolbar) {
-                Toggle("Show Inspector", isOn: animatedInspectorBinding)
+                Toggle("Show Sidebar", isOn: $leftSidebarVisible)
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+
+                Toggle("Show Inspector", isOn: $isInspectorPresented)
                     .keyboardShortcut("i", modifiers: [.command, .option])
+
+                Divider()
+
+                Picker("Toolbar Style", selection: toolbarDisplayModeBinding) {
+                    ForEach(FaberToolbarDisplayMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
 
                 Divider()
 
@@ -222,10 +238,12 @@ struct FaberApp: App {
     }
 }
 
-/// Shared pure-SwiftUI 3-column workspace shell using native `NavigationSplitView` + `.inspector(isPresented:)`.
+/// Shared 3-column workspace shell with zero-jitter outward-expanding left & right sidebars
+/// driven in `CADisplayLink` lockstep with `NSWindow.frame` (1.0s smooth cubic animation).
 struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: View {
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
+    @Binding var toolbarDisplayMode: FaberToolbarDisplayMode
     var sidebarMinWidth: CGFloat = StudioMetrics.sidebarMinWidth
     var sidebarIdealWidth: CGFloat = StudioMetrics.sidebarWidth
     var sidebarMaxWidth: CGFloat = StudioMetrics.sidebarMaxWidth
@@ -235,50 +253,295 @@ struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: View>: V
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let detail: () -> Detail
     @ViewBuilder let inspector: () -> Inspector
+
+    @State private var coordinator = FaberSidebarWindowCoordinator()
+    @State private var leadingWidth: CGFloat
+    @State private var trailingWidth: CGFloat
+    @State private var isDraggingLeadingGutter = false
+    @State private var isHoveringLeadingGutter = false
+    @State private var leadingDragStartWidth: CGFloat?
+    @State private var isDraggingTrailingGutter = false
+    @State private var isHoveringTrailingGutter = false
+    @State private var trailingDragStartWidth: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var columnVisibilityBinding: Binding<NavigationSplitViewVisibility> {
-        Binding(
-            get: { leftSidebarVisible ? .all : .detailOnly },
-            set: { newValue in
-                leftSidebarVisible = (newValue != .detailOnly)
-            }
-        )
+    init(
+        leftSidebarVisible: Binding<Bool>,
+        isInspectorPresented: Binding<Bool>,
+        toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly),
+        sidebarMinWidth: CGFloat = StudioMetrics.sidebarMinWidth,
+        sidebarIdealWidth: CGFloat = StudioMetrics.sidebarWidth,
+        sidebarMaxWidth: CGFloat = StudioMetrics.sidebarMaxWidth,
+        inspectorMinWidth: CGFloat = StudioMetrics.inspectorMinWidth,
+        inspectorIdealWidth: CGFloat = StudioMetrics.inspectorWidth,
+        inspectorMaxWidth: CGFloat = StudioMetrics.inspectorMaxWidth,
+        @ViewBuilder sidebar: @escaping () -> Sidebar,
+        @ViewBuilder detail: @escaping () -> Detail,
+        @ViewBuilder inspector: @escaping () -> Inspector
+    ) {
+        self._leftSidebarVisible = leftSidebarVisible
+        self._isInspectorPresented = isInspectorPresented
+        self._toolbarDisplayMode = toolbarDisplayMode
+        self.sidebarMinWidth = sidebarMinWidth
+        self.sidebarIdealWidth = sidebarIdealWidth
+        self.sidebarMaxWidth = sidebarMaxWidth
+        self.inspectorMinWidth = inspectorMinWidth
+        self.inspectorIdealWidth = inspectorIdealWidth
+        self.inspectorMaxWidth = inspectorMaxWidth
+        self.sidebar = sidebar
+        self.detail = detail
+        self.inspector = inspector
+        self._leadingWidth = State(initialValue: sidebarIdealWidth)
+        self._trailingWidth = State(initialValue: inspectorIdealWidth)
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: columnVisibilityBinding) {
-            sidebar()
-                .navigationSplitViewColumnWidth(
-                    min: sidebarMinWidth,
-                    ideal: sidebarIdealWidth,
-                    max: sidebarMaxWidth
-                )
-        } detail: {
-            detail()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        GeometryReader { proxy in
+            let divider = StudioMetrics.sidebarDividerWidth
+            let showLeading = coordinator.presentedLeadingVisible || coordinator.isCollapsingLeading
+            let showTrailing = coordinator.presentedTrailingVisible || coordinator.isCollapsingTrailing
+
+            let effectiveLeadingSlot: CGFloat = {
+                if let revealed = coordinator.revealedLeadingSlotWidth {
+                    return max(0, min(revealed, proxy.size.width))
+                }
+                return showLeading ? min(leadingWidth + divider, proxy.size.width) : 0
+            }()
+
+            let effectiveTrailingSlot: CGFloat = {
+                let remaining = max(0, proxy.size.width - effectiveLeadingSlot)
+                if let revealed = coordinator.revealedTrailingSlotWidth {
+                    return max(0, min(revealed, remaining))
+                }
+                return showTrailing ? min(trailingWidth + divider, remaining) : 0
+            }()
+
+            let effectiveCenterWidth: CGFloat = {
+                let available = max(0, proxy.size.width - effectiveLeadingSlot - effectiveTrailingSlot)
+                if let locked = coordinator.lockedCenterWidth {
+                    return min(locked, available)
+                }
+                return available
+            }()
+
+            let leadingClipWidth = max(0, effectiveLeadingSlot - divider)
+            let leadingInnerWidth = coordinator.animatingLeadingContentWidth ?? leadingWidth
+            let leadingOpacity: Double = {
+                guard coordinator.animatingLeadingContentWidth != nil else { return 1 }
+                let span = max(1, min(StudioMetrics.sidebarRevealFadeSpan, leadingInnerWidth))
+                return min(1, max(0, Double(leadingClipWidth / span)))
+            }()
+
+            let trailingClipWidth = max(0, effectiveTrailingSlot - divider)
+            let trailingInnerWidth = coordinator.animatingTrailingContentWidth ?? trailingWidth
+            let trailingOpacity: Double = {
+                guard coordinator.animatingTrailingContentWidth != nil else { return 1 }
+                let span = max(1, min(StudioMetrics.sidebarRevealFadeSpan, trailingInnerWidth))
+                return min(1, max(0, Double(trailingClipWidth / span)))
+            }()
+
+            ZStack(alignment: .leading) {
+                // Center stage — pinned in screen coordinates during outward sidebar animations.
+                detail()
+                    .frame(width: effectiveCenterWidth)
+                    .frame(maxHeight: .infinity)
+                    .clipped()
+                    .offset(x: effectiveLeadingSlot)
+
+                // Left sidebar — glides outward to the left without squishing inner content.
+                if showLeading {
+                    ZStack(alignment: .trailing) {
+                        sidebar()
+                            .frame(width: leadingInnerWidth, alignment: .trailing)
+                            .frame(maxHeight: .infinity)
+                    }
+                    .frame(width: leadingClipWidth, alignment: .trailing)
+                    .frame(maxHeight: .infinity)
+                    .background(.bar)
+                    .clipped()
+                    .opacity(leadingOpacity)
+                    .allowsHitTesting(coordinator.presentedLeadingVisible && !coordinator.isAnimatingWindow)
+
+                    Rectangle()
+                        .fill(
+                            (isDraggingLeadingGutter || isHoveringLeadingGutter)
+                                ? Color.accentColor.opacity(StudioMetrics.sidebarGutterHoverOpacity)
+                                : Color(nsColor: .separatorColor)
+                        )
+                        .frame(width: divider)
+                        .frame(maxHeight: .infinity)
+                        .opacity(leadingOpacity)
+                        .allowsHitTesting(false)
+                        .offset(x: leadingClipWidth)
+
+                    if coordinator.presentedLeadingVisible && !coordinator.isAnimatingWindow {
+                        FaberSidebarResizeHandle(
+                            onHoverChanged: { isHoveringLeadingGutter = $0 },
+                            onDragChanged: { deltaX in
+                                if !isDraggingLeadingGutter {
+                                    isDraggingLeadingGutter = true
+                                    leadingDragStartWidth = leadingWidth
+                                }
+                                let base = leadingDragStartWidth ?? leadingWidth
+                                leadingWidth = min(max(base + deltaX, sidebarMinWidth), sidebarMaxWidth).rounded()
+                            },
+                            onDragEnded: {
+                                isDraggingLeadingGutter = false
+                                leadingDragStartWidth = nil
+                            },
+                            onDoubleClick: {
+                                leadingWidth = sidebarIdealWidth
+                            }
+                        )
+                        .frame(width: StudioMetrics.sidebarGutterHitWidth)
+                        .frame(maxHeight: .infinity)
+                        .offset(x: leadingClipWidth + (divider - StudioMetrics.sidebarGutterHitWidth) * 0.5)
+                    }
+                }
+
+                // Right inspector — full-height, glides outward to the right without squishing inner content.
+                if showTrailing {
+                    let trailingDividerX = effectiveLeadingSlot + effectiveCenterWidth
+
+                    Rectangle()
+                        .fill(
+                            (isDraggingTrailingGutter || isHoveringTrailingGutter)
+                                ? Color.accentColor.opacity(StudioMetrics.sidebarGutterHoverOpacity)
+                                : Color(nsColor: .separatorColor)
+                        )
+                        .frame(width: divider)
+                        .frame(maxHeight: .infinity)
+                        .opacity(trailingOpacity)
+                        .allowsHitTesting(false)
+                        .offset(x: trailingDividerX)
+
+                    ZStack(alignment: .leading) {
+                        inspector()
+                            .frame(width: trailingInnerWidth, alignment: .leading)
+                            .frame(maxHeight: .infinity)
+                    }
+                    .frame(width: trailingClipWidth, alignment: .leading)
+                    .frame(maxHeight: .infinity)
+                    .background(.bar)
+                    .clipped()
+                    .opacity(trailingOpacity)
+                    .allowsHitTesting(coordinator.presentedTrailingVisible && !coordinator.isAnimatingWindow)
+                    .offset(x: trailingDividerX + divider)
+
+                    if coordinator.presentedTrailingVisible && !coordinator.isAnimatingWindow {
+                        FaberSidebarResizeHandle(
+                            onHoverChanged: { isHoveringTrailingGutter = $0 },
+                            onDragChanged: { deltaX in
+                                if !isDraggingTrailingGutter {
+                                    isDraggingTrailingGutter = true
+                                    trailingDragStartWidth = trailingWidth
+                                }
+                                let base = trailingDragStartWidth ?? trailingWidth
+                                trailingWidth = min(max(base - deltaX, inspectorMinWidth), inspectorMaxWidth).rounded()
+                            },
+                            onDragEnded: {
+                                isDraggingTrailingGutter = false
+                                trailingDragStartWidth = nil
+                            },
+                            onDoubleClick: {
+                                trailingWidth = inspectorIdealWidth
+                            }
+                        )
+                        .frame(width: StudioMetrics.sidebarGutterHitWidth)
+                        .frame(maxHeight: .infinity)
+                        .offset(x: trailingDividerX + (divider - StudioMetrics.sidebarGutterHitWidth) * 0.5)
+                    }
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
         }
-        .inspector(isPresented: $isInspectorPresented) {
-            inspector()
-                .inspectorColumnWidth(
-                    min: inspectorMinWidth,
-                    ideal: inspectorIdealWidth,
-                    max: inspectorMaxWidth
-                )
+        .background(
+            FaberWindowBridge(
+                coordinator: coordinator,
+                leadingVisible: leftSidebarVisible,
+                trailingVisible: isInspectorPresented,
+                toolbarDisplayMode: toolbarDisplayMode,
+                onToolbarDisplayModeChanged: { observed in
+                    if toolbarDisplayMode != observed {
+                        toolbarDisplayMode = observed
+                    }
+                }
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        )
+        .onChange(of: leftSidebarVisible) { _, newValue in
+            let otherSlot = coordinator.presentedTrailingVisible
+                ? Double(trailingWidth + StudioMetrics.sidebarDividerWidth)
+                : 0
+            coordinator.handleSidebarChange(
+                edge: .leading,
+                isVisible: newValue,
+                sidebarWidth: Double(leadingWidth),
+                otherSidebarSlotWidth: otherSlot,
+                reduceMotion: reduceMotion
+            )
+        }
+        .onChange(of: isInspectorPresented) { _, newValue in
+            let otherSlot = coordinator.presentedLeadingVisible
+                ? Double(leadingWidth + StudioMetrics.sidebarDividerWidth)
+                : 0
+            coordinator.handleSidebarChange(
+                edge: .trailing,
+                isVisible: newValue,
+                sidebarWidth: Double(trailingWidth),
+                otherSidebarSlotWidth: otherSlot,
+                reduceMotion: reduceMotion
+            )
+        }
+        .onChange(of: toolbarDisplayMode) { _, newValue in
+            coordinator.applyToolbarDisplayMode(newValue)
         }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    withAnimation(reduceMotion ? nil : .default) {
-                        isInspectorPresented.toggle()
-                    }
+                    isInspectorPresented.toggle()
                 } label: {
-                    Label("Toggle Inspector", systemImage: "sidebar.right")
+                    Label("Inspector", systemImage: "sidebar.right")
                 }
                 .help("Toggle Inspector (⌥⌘I)")
+                .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")
             }
         }
+    }
+}
+
+/// Interactive resize gutter handle between sidebar/inspector and center stage.
+private struct FaberSidebarResizeHandle: View {
+    let onHoverChanged: (Bool) -> Void
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
+    let onDoubleClick: () -> Void
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                onHoverChanged(hovering)
+                if hovering {
+                    NSCursor.resizeLeftRight.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        onDragChanged(value.translation.width)
+                    }
+                    .onEnded { _ in
+                        onDragEnded()
+                    }
+            )
+            .onTapGesture(count: StudioMetrics.sidebarResetTapCount) {
+                onDoubleClick()
+            }
     }
 }
 
@@ -291,15 +554,16 @@ struct FaberMainWindowView: View {
     @Bindable var atlasViewModel: HIGAtlasViewModel
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
+    var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly)
 
     @State private var selectedAtlasPlatformFilter: String?
     @State private var pendingEraAdoption: FaberEraTargetEditor.Adoption?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         FaberSplitWorkspaceShell(
             leftSidebarVisible: $leftSidebarVisible,
             isInspectorPresented: $isInspectorPresented,
+            toolbarDisplayMode: toolbarDisplayMode,
             sidebarMinWidth: WorkbenchMetrics.sidebarMinWidth,
             sidebarIdealWidth: WorkbenchMetrics.sidebarWidth,
             sidebarMaxWidth: WorkbenchMetrics.sidebarMaxWidth,
@@ -342,17 +606,31 @@ struct FaberMainWindowView: View {
             }
         }
         .toolbar {
+            // Leading native Apple HIG Sidebar toggle + Workspace switcher (Sidebar first next to traffic lights).
             ToolbarItem(placement: .navigation) {
-                Picker("Workspace", selection: $activeWorkspace) {
-                    ForEach(WorkbenchMode.availableModes) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+                Button {
+                    leftSidebarVisible.toggle()
+                } label: {
+                    Label("Sidebar", systemImage: "sidebar.left")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.regular)
+                .help("Toggle Sidebar (⌃⌘S)")
+                .accessibilityLabel(leftSidebarVisible ? "Hide Sidebar" : "Show Sidebar")
             }
 
+            ToolbarItemGroup(placement: .navigation) {
+                ForEach(WorkbenchMode.availableModes) { mode in
+                    Toggle(isOn: Binding(
+                        get: { activeWorkspace == mode },
+                        set: { if $0 { activeWorkspace = mode } }
+                    )) {
+                        Label(mode.displayName, systemImage: mode.symbolName)
+                    }
+                    .help(mode.toolbarTooltip)
+                    .accessibilityLabel(mode.displayName)
+                }
+            }
+
+            // Native Apple HIG icon buttons for center stage mode / platform context.
             if activeWorkspace == .designAtlas {
                 ToolbarItem(placement: .principal) {
                     Color.clear
@@ -361,65 +639,63 @@ struct FaberMainWindowView: View {
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
-                ToolbarItem(placement: .principal) {
+                ToolbarItemGroup(placement: .principal) {
                     switch activeWorkspace {
                     case .workbench:
-                        Picker("Stage Lens", selection: Binding(
-                            get: { workbenchViewModel.activeLens },
-                            set: { workbenchViewModel.selectLens($0) }
-                        )) {
-                            ForEach(WorkbenchLens.allCases) { lens in
+                        ForEach(WorkbenchLens.allCases) { lens in
+                            Toggle(isOn: Binding(
+                                get: { workbenchViewModel.activeLens == lens },
+                                set: { if $0 { workbenchViewModel.selectLens(lens) } }
+                            )) {
                                 Label(lens.displayName, systemImage: lens.symbolName)
-                                    .accessibilityLabel(lens.displayName)
-                                    .tag(lens)
                             }
+                            .help(lens.toolbarTooltip)
+                            .accessibilityLabel(lens.displayName)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.regular)
                     case .iconStudio:
-                        Picker("Platform Context", selection: $studioViewModel.contextMode) {
-                            ForEach(ContextMode.allCases) { mode in
-                                Text(mode.displayName).tag(mode)
+                        ForEach(ContextMode.allCases) { mode in
+                            Toggle(isOn: Binding(
+                                get: { studioViewModel.contextMode == mode },
+                                set: { if $0 { studioViewModel.contextMode = mode } }
+                            )) {
+                                Label(mode.displayName, systemImage: mode.systemImage)
                             }
+                            .help(mode.toolbarTooltip)
+                            .accessibilityLabel(mode.displayName)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.regular)
                     case .designAtlas:
                         EmptyView()
                     }
                 }
             }
 
+            // Native Apple HIG trailing action icon buttons (zero text-pill clutter in Icon Only mode).
             ToolbarItemGroup(placement: .automatic) {
                 switch activeWorkspace {
                 case .workbench:
-                    Picker("Scale Mode", selection: $workbenchViewModel.scaleMode) {
-                        ForEach(StageScaleMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
+                    Toggle(isOn: Binding(
+                        get: { workbenchViewModel.scaleMode == .oneToOne },
+                        set: { workbenchViewModel.scaleMode = $0 ? .oneToOne : .fit }
+                    )) {
+                        Label(
+                            workbenchViewModel.scaleMode == .oneToOne ? "1:1 Scale" : "Fit Stage",
+                            systemImage: workbenchViewModel.scaleMode == .oneToOne
+                                ? "1.square"
+                                : "arrow.up.left.and.arrow.down.right"
+                        )
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
+                    .help(workbenchViewModel.scaleMode == .oneToOne ? "Switch to Fit Stage" : "Switch to 1:1 Pixel Scale")
+                    .accessibilityLabel(workbenchViewModel.scaleMode == .oneToOne ? "1:1 Pixel Scale" : "Fit to Stage")
                 case .iconStudio:
                     EmptyView()
                 case .designAtlas:
                     Button {
-                        withAnimation(reduceMotion ? nil : .default) {
-                            isInspectorPresented.toggle()
-                        }
+                        isInspectorPresented.toggle()
                     } label: {
-                        HStack(spacing: WorkbenchMetrics.spaceXS) {
-                            Image(systemName: "clock")
-                            Text("Era & Runtime")
-                            if atlasViewModel.atlasNeedsAttention {
-                                Circle()
-                                    .fill(Color.accentColor)
-                                    .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                            }
-                        }
+                        Label(
+                            "Era & Runtime",
+                            systemImage: atlasViewModel.atlasNeedsAttention ? "clock.badge" : "clock"
+                        )
                     }
                     .help("Toggle Era & Runtime Inspector")
                     .accessibilityLabel(atlasViewModel.atlasNeedsAttention ? "Era & Runtime, needs attention" : "Era & Runtime")
@@ -489,11 +765,13 @@ struct StudioWorkspaceView: View {
     @Bindable var viewModel: StudioViewModel
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
+    var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly)
 
     var body: some View {
         FaberSplitWorkspaceShell(
             leftSidebarVisible: $leftSidebarVisible,
-            isInspectorPresented: $isInspectorPresented
+            isInspectorPresented: $isInspectorPresented,
+            toolbarDisplayMode: toolbarDisplayMode
         ) {
             SidebarView(viewModel: viewModel)
         } detail: {
@@ -502,15 +780,27 @@ struct StudioWorkspaceView: View {
             InspectorView(viewModel: viewModel)
         }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Platform Context", selection: $viewModel.contextMode) {
-                    ForEach(ContextMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    leftSidebarVisible.toggle()
+                } label: {
+                    Label("Sidebar", systemImage: "sidebar.left")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.regular)
+                .help("Toggle Sidebar (⌃⌘S)")
+                .accessibilityLabel(leftSidebarVisible ? "Hide Sidebar" : "Show Sidebar")
+            }
+
+            ToolbarItemGroup(placement: .principal) {
+                ForEach(ContextMode.allCases) { mode in
+                    Toggle(isOn: Binding(
+                        get: { viewModel.contextMode == mode },
+                        set: { if $0 { viewModel.contextMode = mode } }
+                    )) {
+                        Label(mode.displayName, systemImage: mode.systemImage)
+                    }
+                    .help(mode.toolbarTooltip)
+                    .accessibilityLabel(mode.displayName)
+                }
             }
         }
         .modifier(StudioDialogsModifier(viewModel: viewModel))
@@ -568,5 +858,42 @@ private struct StudioDialogsModifier: ViewModifier {
             .sheet(isPresented: $viewModel.isShowingExportSheet) {
                 ExportSheetView(viewModel: viewModel)
             }
+    }
+}
+
+private extension WorkbenchMode {
+    var toolbarTooltip: String {
+        switch self {
+        case .workbench: "Workbench (⌘0)"
+        case .iconStudio: "Icon Studio (⇧⌘I)"
+        case .designAtlas: "Design Atlas (⇧⌘H)"
+        }
+    }
+}
+
+#if !FABER_APP_STORE
+private extension WorkbenchLens {
+    var toolbarTooltip: String {
+        switch self {
+        case .focus: "Focus Lens (⌘1)"
+        case .compare: "Compare Lens (⌘2)"
+        case .review: "Review Lens (⌘3)"
+        }
+    }
+}
+#endif
+
+private extension ContextMode {
+    var toolbarTooltip: String {
+        switch self {
+        case .studio: "Studio (⌘1)"
+        case .macOS: "macOS (⌘2)"
+        case .windows: "Windows (⌘3)"
+        case .linux: "Linux (⌘4)"
+        case .iOS: "iOS (⌘5)"
+        case .android: "Android (⌘6)"
+        case .web: "Web (⌘7)"
+        case .optical: "Optical Sizes (⌘8)"
+        }
     }
 }
