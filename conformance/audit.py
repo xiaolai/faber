@@ -256,30 +256,9 @@ def _load_unified_baseline(baseline_path: Path, platform: str) -> Counter[Tuple[
                 None,
             )
             entries: List[Any] = list((matched.get("findings") or []) if isinstance(matched, dict) else [])
-            # Preserve baseline round-trips when multi-platform output deduplicated shared Apple findings.
-            if isinstance(matched, dict) and matched.get("deduplicatedAgainst"):
-                against_plat = platform_key(str(matched["deduplicatedAgainst"]))
-                against_entry = next(
-                    (
-                        entry
-                        for entry in data["results"]
-                        if isinstance(entry, dict)
-                        and entry.get("platform")
-                        and platform_key(str(entry["platform"])) == against_plat
-                    ),
-                    None,
-                )
-                if isinstance(against_entry, dict):
-                    src_prefix = f"{against_plat}."
-                    dst_prefix = f"{platform}."
-                    for item in against_entry.get("findings") or []:
-                        if not isinstance(item, dict):
-                            continue
-                        remapped = dict(item)
-                        rid = str(remapped.get("ruleId") or "")
-                        if rid.startswith(src_prefix):
-                            remapped["ruleId"] = dst_prefix + rid[len(src_prefix):]
-                        entries.append(remapped)
+            # Preserve exact baseline round-trips for shared Apple findings deduplicated in multi-platform output.
+            if isinstance(matched, dict) and isinstance(matched.get("deduplicatedFindings"), list):
+                entries.extend(matched["deduplicatedFindings"])
             data = entries
         else:
             if data.get("platform") and platform_key(data["platform"]) != platform:

@@ -279,6 +279,7 @@ extension OrthogonalCommands {
             var hadError: Bool
             var firstErrorExit: Int32?
             var lastObj: [String: Any]
+            var deduplicatedFindings: [[String: Any]] = []
             var deduplicatedSharedCount: Int = 0
             var deduplicatedAgainst: String? = nil
 
@@ -366,21 +367,22 @@ extension OrthogonalCommands {
             }
             var uniqueIOSFindings: [[String: Any]] = []
             var uniqueIOSPaths: [String] = []
-            var dupCount = 0
+            var dedupedIOSFindings: [[String: Any]] = []
             for (finding, relPath) in zip(collected[iosIndex].findings, collected[iosIndex].repoRelPaths) {
                 let fp = appleDedupFingerprint(finding, repoRelPath: relPath)
                 if let remaining = macFingerprintCounts[fp], remaining > 0 {
                     macFingerprintCounts[fp] = remaining - 1
-                    dupCount += 1
+                    dedupedIOSFindings.append(finding)
                 } else {
                     uniqueIOSFindings.append(finding)
                     uniqueIOSPaths.append(relPath)
                 }
             }
-            if dupCount > 0 {
+            if !dedupedIOSFindings.isEmpty {
                 collected[iosIndex].findings = uniqueIOSFindings
                 collected[iosIndex].repoRelPaths = uniqueIOSPaths
-                collected[iosIndex].deduplicatedSharedCount = dupCount
+                collected[iosIndex].deduplicatedFindings = dedupedIOSFindings
+                collected[iosIndex].deduplicatedSharedCount = dedupedIOSFindings.count
                 collected[iosIndex].deduplicatedAgainst = "macos"
                 if collected[iosIndex].hadFail && uniqueIOSFindings.filter({ $0["mutedReason"] == nil }).isEmpty {
                     collected[iosIndex].hadFail = false
@@ -421,6 +423,7 @@ extension OrthogonalCommands {
             }
             if entry.deduplicatedSharedCount > 0 {
                 platformObj["deduplicatedSharedCount"] = entry.deduplicatedSharedCount
+                platformObj["deduplicatedFindings"] = entry.deduplicatedFindings
                 if let against = entry.deduplicatedAgainst {
                     platformObj["deduplicatedAgainst"] = against
                 }

@@ -92,7 +92,7 @@ _PASCAL_TEST_FILE_RE = re.compile(
 )
 
 HOTKEY_CONTEXT_RE = re.compile(
-    r"[A-Za-z0-9_]*(?:hot[-_]?key|shortcut|keyEquivalent|keyCombo|keyBinding|keybind|accelerator)[A-Za-z0-9_]*",
+    r"[A-Za-z0-9_]*(?:hot[-_]?key|shortcut|keyEquivalent|keyCombo|keyBinding|keybind|accelerator|chord)[A-Za-z0-9_]*",
     re.IGNORECASE,
 )
 _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE = re.compile(r"\.\s*keyboardShortcut\s*\(", re.IGNORECASE)
@@ -371,17 +371,20 @@ def is_test_file(path: Path, *, root: Optional[Path] = None) -> bool:
     """Return True if path belongs to a unit/integration test directory or test file."""
     dir_parts: Sequence[str]
     resolved = path.resolve()
+    is_dir = path.is_dir()
     if root is not None:
         try:
             rel = resolved.relative_to(root.resolve())
-            dir_parts = rel.parts[:-1]
+            dir_parts = rel.parts if is_dir else rel.parts[:-1]
         except ValueError:
-            dir_parts = path.parts[:-1]
+            dir_parts = path.parts if is_dir else path.parts[:-1]
     else:
-        dir_parts = path.parts[:-1]
+        dir_parts = path.parts if is_dir else path.parts[:-1]
 
     if any(is_test_dir_name(part) for part in dir_parts):
         return True
+    if is_dir:
+        return False
     name = path.name
     if _DOTTED_OR_SNAKE_TEST_FILE_RE.search(name):
         return True
@@ -709,16 +712,24 @@ def is_hotkey_unassigned_context(lines: Sequence[str], line_no: int, lit: str) -
     idx = line_no - 1
     if not (0 <= idx < len(lines)):
         return False
-    # Check the same line and up to 4 immediately preceding lines in the same block
-    # (never lines after `line_no`, and never SwiftUI `.keyboardShortcut(...)` action modifiers).
-    window_lines: List[str] = []
-    for i in range(idx, max(-1, idx - 5), -1):
+    # 1. Same-line match (excluding SwiftUI `.keyboardShortcut(...)` button modifiers)
+    same_line = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", lines[idx])
+    if HOTKEY_CONTEXT_RE.search(same_line):
+        return True
+    # 2. Enclosing block header up to 4 lines above: only inspect lines that open an unclosed
+    #    brace block (`{` count > `}` count) so preceding closed sibling statements never leak context.
+    brace_balance = 0
+    for i in range(idx - 1, max(-1, idx - 5), -1):
         ln = lines[i]
-        if i != idx and not ln.strip():
+        if not ln.strip():
             break
         cleaned = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", ln)
-        window_lines.append(cleaned)
-    return bool(HOTKEY_CONTEXT_RE.search("\n".join(window_lines)))
+        opens = cleaned.count("{")
+        closes = cleaned.count("}")
+        brace_balance += opens - closes
+        if opens > closes and brace_balance > 0 and HOTKEY_CONTEXT_RE.search(cleaned):
+            return True
+    return False
 
 
 def find_placeholders(code: str) -> List[Tuple[int, str]]:

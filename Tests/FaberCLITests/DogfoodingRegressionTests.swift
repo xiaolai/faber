@@ -1,9 +1,12 @@
+#if !FABER_APP_STORE
+import FaberDaemonCore
+#endif
 import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberCLI
 
-@Suite("Dogfooding v0.3.3 Regression Tests (#2156)", .serialized)
+@Suite("Dogfooding v0.3.3 Regression Tests (#2156)")
 struct DogfoodingRegressionTests {
     @Test("AuditFinding preserves path, line, snippet, and legacyAlias across JSON round-trip")
     func auditFindingPreservesLocations() throws {
@@ -51,8 +54,7 @@ struct DogfoodingRegressionTests {
     #if !FABER_APP_STORE
     @Test("Repo-wide static audit without --platform fans out across all declared platforms")
     func repoWideStaticAuditMultiPlatform() throws {
-        setenv("FABER_CONTROL_MODE", "local", 1)
-
+        try FaberDaemonClient.$controlModeOverride.withValue("local") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("faber-multi-os-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
@@ -89,12 +91,12 @@ struct DogfoodingRegressionTests {
             #expect((findings[0]["line"] as? Int ?? 0) > 0)
             #expect((findings[0]["snippet"] as? String)?.isEmpty == false)
         }
+        }
     }
 
     @Test("Repo-wide static audit deduplicates shared Apple findings across macOS and iOS (#2159)")
     func repoWideMultiPlatformDeduplicatesSharedAppleFindings() throws {
-        setenv("FABER_CONTROL_MODE", "local", 1)
-
+        try FaberDaemonClient.$controlModeOverride.withValue("local") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("faber-apple-dedup-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
@@ -152,6 +154,7 @@ struct DogfoodingRegressionTests {
         #expect(rerun.exitCode == 0)
         let rerunObj = try #require(JSONSerialization.jsonObject(with: Data(rerun.stdout.utf8)) as? [String: Any])
         #expect(rerunObj["totalFindings"] as? Int == 0)
+        }
     }
     #endif
 }

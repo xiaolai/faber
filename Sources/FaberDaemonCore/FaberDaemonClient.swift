@@ -169,9 +169,14 @@ public struct FaberDaemonClient: Sendable {
             && info.st_uid == geteuid()
     }
 
+    @TaskLocal public static var controlModeOverride: String?
+
     public static func controlMode(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
+        if let override = controlModeOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return override.lowercased()
+        }
         if let mode = environment["FABER_CONTROL_MODE"]?.trimmingCharacters(in: .whitespacesAndNewlines), !mode.isEmpty {
             return mode.lowercased()
         }

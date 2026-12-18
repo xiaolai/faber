@@ -54,7 +54,7 @@ _IOS_TOKEN_RE = re.compile(r"(?<![A-Za-z])ios(?![a-z])|(?:^|[^A-Za-z]|[a-z])(?:i
 
 
 def _top_level_os_guard(source: str) -> Optional[str]:
-    """Return 'macos' or 'ios' if the entire non-import file body is guarded by `#if os(macOS)` / `#if os(iOS)` without `||` or `#else`/`#elseif`."""
+    """Return 'macos', 'ios', or 'both' if the entire non-import file body is guarded by `#if os(...)`."""
     stripped = strip_c_comments(source, nested_block=True)
     lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
     start_idx = 0
@@ -64,24 +64,31 @@ def _top_level_os_guard(source: str) -> Optional[str]:
     if len(body_lines) < 2:
         return None
     first = body_lines[0]
-    if "||" in first:
+    if not re.match(r"^#\s*if\b", first) or not re.match(r"^#\s*endif\b", body_lines[-1]):
         return None
-    m = re.match(r"^#\s*if\s+os\(\s*(macOS|iOS)\s*\)(?:\s*&&.*)?$", first)
-    if not m or not re.match(r"^#\s*endif\b", body_lines[-1]):
-        return None
+    has_top_branch = False
     depth = 0
     for idx, ln in enumerate(body_lines):
         if re.match(r"^#\s*if\b", ln):
             depth += 1
         elif re.match(r"^#\s*(?:else|elseif)\b", ln):
             if depth == 1:
-                return None
+                has_top_branch = True
         elif re.match(r"^#\s*endif\b", ln):
             depth -= 1
             if depth == 0 and idx != len(body_lines) - 1:
                 return None
     if depth != 0:
         return None
+    mentions_macos = bool(re.search(r"\bos\(\s*macOS\s*\)", first))
+    mentions_ios = bool(re.search(r"\bos\(\s*iOS\s*\)", first))
+    if not (mentions_macos or mentions_ios):
+        return None
+    if has_top_branch or "||" in first or (mentions_macos and mentions_ios):
+        return "both"
+    m = re.match(r"^#\s*if\s+os\(\s*(macOS|iOS)\s*\)(?:\s*&&.*)?$", first)
+    if not m:
+        return "both"
     return "macos" if m.group(1) == "macOS" else "ios"
 
 
@@ -99,6 +106,8 @@ def is_swift_file_for_platform(
 
     # Explicit compiler platform guard takes precedence over filename heuristics.
     guard = _top_level_os_guard(source)
+    if guard == "both":
+        return True
     if guard is not None:
         return plat == guard
 

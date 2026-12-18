@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
@@ -85,12 +86,58 @@ _BORDER_FIELD_VAR_RE = re.compile(r"^\s*var\s*\(\s*--[A-Za-z0-9_-]*border[-_]fie
 _INVALID_FOCUS_SEL_RE = re.compile(r"(?:aria-invalid\s*=\s*[\"']?true[\"']?|:invalid\b)", re.IGNORECASE)
 _SEMANTIC_ERROR_VAR_RE = re.compile(r"^\s*var\s*\(\s*--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)\b", re.IGNORECASE)
 _META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_META_THEME_COLOR_NAME_RE = re.compile(
-    r"""(?<=\s)name\s*=\s*(?:["']theme-color["']|theme-color(?=[\s/>]))""",
+_INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inherit"})
+_IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
+_TRANSPARENT_SHADOW_COLOR_RE = re.compile(
+    r"(?:\btransparent\b|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?\s*\)|#(?:0{4}|0{8})\b)",
     re.IGNORECASE,
 )
-_INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inherit"})
-_IMPORTANT_RE = re.compile(r"\s*!important\s*$", re.IGNORECASE)
+
+
+def _strip_functional_pseudos(sel: str, names: Sequence[str]) -> str:
+    """Strip balanced functional pseudo-classes like `:is(...)`, `:where(...)`, `:not(...)`."""
+    out: List[str] = []
+    i = 0
+    n = len(sel)
+    lower = sel.lower()
+    prefixes = tuple(f":{name}(" for name in names)
+    while i < n:
+        matched_prefix = next((p for p in prefixes if lower.startswith(p, i)), None)
+        if matched_prefix is not None:
+            depth = 1
+            j = i + len(matched_prefix)
+            while j < n and depth > 0:
+                if sel[j] == "(":
+                    depth += 1
+                elif sel[j] == ")":
+                    depth -= 1
+                j += 1
+            i = j
+            continue
+        out.append(sel[i])
+        i += 1
+    return "".join(out)
+
+
+def _is_meta_theme_color_tag(tag_html: str) -> bool:
+    """Parse a `<meta ...>` tag via stdlib HTMLParser to check for `name="theme-color"` accurately."""
+    matched = False
+
+    class _MetaAttrParser(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: List[tuple[str, Optional[str]]]) -> None:
+            nonlocal matched
+            if tag.lower() == "meta":
+                for k, v in attrs:
+                    if k.lower() == "name" and (v or "").strip().lower() == "theme-color":
+                        matched = True
+
+    parser = _MetaAttrParser()
+    try:
+        parser.feed(tag_html)
+        parser.close()
+    except Exception:
+        return False
+    return matched
 
 
 def _strip_css_comments(source: str) -> str:
@@ -155,17 +202,51 @@ def _selector_subject(single_selector: str) -> str:
 
 
 def _is_pointer_only_focus_selector(selector: str) -> bool:
-    """Return True when every comma-separated selector's subject targets `:focus:not(:focus-visible)`."""
-    parts = _split_top_level_selectors(selector)
-    return bool(parts) and all(bool(_NOT_FOCUS_VISIBLE_RE.search(_selector_subject(p))) for p in parts)
-
-
-def _is_invalid_focus_selector(selector: str) -> bool:
-    """Return True only when every comma-separated selector targets an invalid state outside `:not(...)`."""
+    """Return True when every comma-separated selector's subject directly targets `:not(:focus-visible)`."""
     parts = _split_top_level_selectors(selector)
     if not parts:
         return False
-    return all(bool(_INVALID_FOCUS_SEL_RE.search(_NOT_PSEUDO_RE.sub("", p))) for p in parts)
+    for p in parts:
+        subj = _strip_functional_pseudos(_selector_subject(p), ("is", "where", "has"))
+        if not _NOT_FOCUS_VISIBLE_RE.search(subj):
+            return False
+    return True
+
+
+def _all_selectors_are_focus(selector: str) -> bool:
+    """Return True only when every comma-separated selector branch targets a `:focus*` state outside `:not(...)`."""
+    parts = _split_top_level_selectors(selector)
+    if not parts:
+        return False
+    return all(":focus" in _strip_functional_pseudos(p, ("not",)).lower() for p in parts)
+
+
+def _is_invalid_focus_selector(selector: str) -> bool:
+    """Return True only when every comma-separated selector's subject targets an invalid state outside `:not/:is/:where`."""
+    parts = _split_top_level_selectors(selector)
+    if not parts:
+        return False
+    for p in parts:
+        subj = _strip_functional_pseudos(_selector_subject(p), ("not", "is", "where"))
+        if not _INVALID_FOCUS_SEL_RE.search(subj):
+            return False
+    return True
+
+
+def _is_visible_shadow_value(clean_val: str) -> bool:
+    """Return True when a normalized CSS `box-shadow` value has at least one visible (non-transparent) layer."""
+    if not clean_val or clean_val in _INVISIBLE_SHADOW_VALS:
+        return False
+    layers = _split_top_level_selectors(clean_val)
+    if not layers:
+        return False
+    for layer in layers:
+        if layer in _INVISIBLE_SHADOW_VALS:
+            continue
+        if _TRANSPARENT_SHADOW_COLOR_RE.search(layer):
+            continue
+        return True
+    return False
 
 
 def _effective_box_shadow_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) -> bool:
@@ -180,7 +261,7 @@ def _effective_box_shadow_is_visible(parsed_decls: Sequence[tuple[str, str, int]
         if is_imp or not eff_important:
             eff_val = clean_val
             eff_important = is_imp
-    return eff_val is not None and eff_val not in _INVISIBLE_SHADOW_VALS
+    return eff_val is not None and _is_visible_shadow_value(eff_val)
 
 
 def _has_focus_visible_selector(selector: str) -> bool:
@@ -209,8 +290,12 @@ def _has_focus_visible_indicator(code: str) -> bool:
             prev = effective.get(p)
             if prev is None or is_imp or not prev[1]:
                 effective[p] = (clean_v, is_imp)
-        if any(v not in _INVISIBLE_SHADOW_VALS for v, _ in effective.values()):
-            return True
+        for p, (v, _) in effective.items():
+            if p == "box-shadow":
+                if _is_visible_shadow_value(v):
+                    return True
+            elif v not in _INVISIBLE_SHADOW_VALS and not _TRANSPARENT_SHADOW_COLOR_RE.search(v):
+                return True
     return False
 
 
@@ -294,7 +379,7 @@ def analyze_css(
             decl_offset += len(decl) + 1
             parsed_decls.append((prop, val, line_no))
 
-        block_has_visible_focus_box_shadow = is_focus_selector and _effective_box_shadow_is_visible(parsed_decls)
+        block_has_visible_focus_box_shadow = _all_selectors_are_focus(selector) and _effective_box_shadow_is_visible(parsed_decls)
 
         for prop, val, line_no in parsed_decls:
 
@@ -707,7 +792,7 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
         theme_color_spans = [
             (tm.start(), tm.end())
             for tm in _META_TAG_RE.finditer(code_markup)
-            if _META_THEME_COLOR_NAME_RE.search(tm.group(0))
+            if _is_meta_theme_color_tag(tm.group(0))
         ]
         for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']', code_markup):
             if any(start <= m.start() and m.end() <= end for start, end in theme_color_spans):

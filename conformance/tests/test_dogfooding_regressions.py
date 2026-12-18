@@ -544,4 +544,51 @@ def test_codex_round1_edge_cases_2159(tmp_path: Path):
     assert "#445566" in html_f[0].snippet
 
 
+def test_codex_round2_edge_cases_2159(tmp_path: Path):
+    # 1. Directly targeted Tests/Fixtures subdir WITHOUT .git or faber.yaml still skipped
+    standalone = tmp_path / "standalone" / "Tests" / "Fixtures"
+    standalone.mkdir(parents=True)
+    (standalone / "Card.swift").write_text('import SwiftUI\nstruct C: View { var body: some View { Text("Unassigned") } }\n', encoding="utf-8")
+    (standalone / "tauri.conf.json").write_text("{}", encoding="utf-8")
+    assert run_gate(standalone, strict=True)["files_scanned"] == 0
+    assert run_gate(standalone, strict=True)["verdict"] == "PASS"
+
+    # 2. Disjunctive `#if os(macOS) && DEBUG || os(iOS)` wins over Mac* filename
+    disj_mac = tmp_path / "app" / "MacCompatibility.swift"
+    disj_mac.parent.mkdir(parents=True)
+    disj_mac.write_text("import SwiftUI\n#if os(macOS) && DEBUG || os(iOS)\nstruct V: View { var body: some View { Divider() } }\n#endif\n", encoding="utf-8")
+    assert "MacCompatibility.swift" in {f["path"] for f in run_unified_audit(target_path=disj_mac.parent, platform="ios", static=True)["findings"]}
+
+    # 3. Preceding sibling shortcut statement does NOT exempt subsequent identity placeholder; `chord` IS exempt
+    sibling_swift = (
+        'import SwiftUI\nstruct V: View {\n  var body: some View {\n'
+        '    Text(currentShortcut ?? "Unassigned")\n'
+        '    Text(owner ?? "Unassigned")\n'
+        '  }\n}\n'
+    )
+    opt3_hits = [f for f in analyze_swift(Path("V.swift"), sibling_swift) if f.rule_id == "OPT-003"]
+    assert len(opt3_hits) == 1 and opt3_hits[0].line == 5
+
+    chord_swift = 'import SwiftUI\nstruct C: View { var body: some View { Text(chord?.displayString ?? "Unassigned") } }\n'
+    assert not any(f.rule_id == "OPT-003" for f in analyze_swift(Path("C.swift"), chord_swift))
+
+    # 4. CSS Round 2 edge cases: mixed static+focus, transparent shadow, `! important`, nested `:is()`,
+    #    ancestor `form:invalid input:focus`, `input:is(:valid,:invalid):focus`, and `<meta title="name=theme-color">`
+    css_r2 = """
+    button, a:focus { outline: none; box-shadow: 0 2px 6px var(--elevation); }
+    .t:focus-visible { outline: none; box-shadow: 0 0 0 transparent; }
+    .sp:focus-visible { outline: none; box-shadow: none ! important; }
+    :is(.group:not(:focus-visible) button):focus { outline: none; }
+    form:invalid input:focus { border-color: var(--danger); }
+    input:is(:valid,:invalid):focus { border-color: var(--danger); }
+    """
+    r2_f = analyze_css(Path("r2.css"), css_r2)
+    assert len([f for f in r2_f if f.rule_id == "web.focus.outline-none"]) == 4
+    assert len([f for f in r2_f if f.rule_id == "TOK-002"]) == 2
+
+    tricky_meta = '<meta name="description" title="use name=theme-color here" content="#123456">'
+    assert len([f for f in analyze_ts_html(Path("tricky.html"), tricky_meta) if f.rule_id == "TOK-002"]) == 1
+
+
+
 

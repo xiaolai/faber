@@ -223,7 +223,7 @@ def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] =
         return findings
 
     cfg = load_faber_yaml_config(root)
-    proj_root = cfg["manifest_dir"] or find_project_root(root) or root
+    proj_root = cfg["manifest_dir"] or find_project_root(root)
     if is_test_file(root, root=proj_root):
         return findings
     for p in walk_files(root, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
@@ -308,7 +308,7 @@ def _collect_source_files(target: Path, *, changed_paths: Optional[Set[Path]] = 
     if is_test_dir_name(target.name):
         return []
     cfg = load_faber_yaml_config(target)
-    proj_root = cfg["manifest_dir"] or find_project_root(target) or target
+    proj_root = cfg["manifest_dir"] or find_project_root(target)
     if is_test_file(target, root=proj_root):
         return []
     files: List[Path] = []
