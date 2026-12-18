@@ -251,6 +251,7 @@ APPKIT_WINDOW_CHROME_RE = re.compile(
     r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
     r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?NSWindow\b"
     r"|\b(?:AppKit\.)?NSWindow(?:\.init)?\s*\("
+    r"|\b(?:let|var)\s+[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:AppKit\.)?NSWindow\s*=\s*\.init\s*\("
 )
 
 APPKIT_HOSTING_VIEW_RE = re.compile(
@@ -270,9 +271,30 @@ MAIN_WINDOW_TARGET_RE = re.compile(
 
 
 def _has_direct_non_activating_nspanel_call(text: str) -> bool:
-    """Return True if `text` directly constructs `NSPanel(...)` with `.nonactivatingPanel` (handling nested calls like `NSRect(...)`)."""
-    for call in extract_balanced_calls(text, {"NSPanel"}):
-        if ".nonactivatingPanel" in call.args_text:
+    """Return True if `text` directly constructs `NSPanel(...)` or `NSPanel.init(...)` with `.nonactivatingPanel`."""
+    n = len(text)
+    for m in re.finditer(r"\b(?:AppKit\.)?NSPanel(?:\.init)?\s*\(", text):
+        open_idx = m.end() - 1
+        depth = 1
+        j = open_idx + 1
+        in_str: Optional[str] = None
+        while j < n and depth > 0:
+            c = text[j]
+            if in_str:
+                if c == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if c == in_str:
+                    in_str = None
+            else:
+                if c in ('"', "'"):
+                    in_str = c
+                elif c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+            j += 1
+        if depth == 0 and ".nonactivatingPanel" in text[open_idx + 1 : j - 1]:
             return True
     return False
 
@@ -342,23 +364,26 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
     if not scopes:
         return bool(_has_direct_non_activating_nspanel_call(code) and not MAIN_WINDOW_TARGET_RE.search(code))
 
-    # Collect enclosing function/control-flow scopes up to (but not crossing) the enclosing type declaration.
+    # Collect enclosing function/control-flow scopes up to (but not crossing) the enclosing type declaration,
+    # and retain the enclosing type scope (if any) so stored `NSWindow` properties (`self.parent.contentView = ...`) are tracked.
     func_scopes: List[str] = []
+    enclosing_type_scope: Optional[str] = None
     enclosing_is_panel_subclass = False
     for scope in scopes:
         header = scope.split("{", 1)[0]
         type_match = _TYPE_DECL_HEADER_RE.search(header)
         if type_match:
+            enclosing_type_scope = scope
             enclosing_is_panel_subclass = bool(panel_names and type_match.group(1) in panel_names)
             break
         func_scopes.append(scope)
 
-    # Collect window parameter/variable names AND inferred aliases (`let win = parent` / `NSApp.mainWindow`).
-    # Check whether THIS hosting/effect view expression is assigned to a window's contentView (directly,
-    # including multiline `parent.contentView =\n NSHostingView(...)`, or via a local variable `let h = NSHostingView(...); win.contentView = h`).
+    # Collect window parameter/variable names AND stored properties AND inferred aliases (`let win = parent` / `NSApp.mainWindow`).
     outermost_func = func_scopes[-1] if func_scopes else scopes[0]
     innermost = scopes[0]
     win_vars = {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(outermost_func)}
+    if enclosing_type_scope:
+        win_vars |= {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(enclosing_type_scope)}
     for wm in re.finditer(
         r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*\??\.\s*)*(?:mainWindow|keyWindow|window)\b",
         outermost_func,

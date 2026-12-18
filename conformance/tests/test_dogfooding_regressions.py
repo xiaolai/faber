@@ -1707,6 +1707,75 @@ def test_codex_round10_hardening_2166():
     assert [f for f in analyze_swift(Path("R10Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
 
 
+def test_codex_round11_hardening_2166(tmp_path: Path):
+    # 1. Empty web/Generated does NOT bypass root faber.ui.json or packages/ui/styles.css (P0)
+    empty_gen_root = tmp_path / "empty_gen"
+    (empty_gen_root / "web" / "Generated").mkdir(parents=True)
+    (empty_gen_root / "packages" / "ui").mkdir(parents=True)
+    (empty_gen_root / "packages" / "ui" / "styles.css").write_text(".card { color: #112233; }\n", encoding="utf-8")
+    eg_res = run_gate(empty_gen_root, strict=True, platform="web")
+    assert eg_res["verdict"] == "FAIL"
+    assert any(f["path"] == "packages/ui/styles.css" for f in eg_res["findings"])
+
+    # 2. CSS: overlapping @media screen + @media (min-width:700px) revocation; conditional general rule overriding direct-child;
+    #    @layer < unlayered cascade; nested :is() inside :has() preserving invalid ancestry
+    css_bad = """
+    @media screen {
+      .f:has(:focus-visible) { outline: solid; }
+      .f input:focus-visible { outline: none; }
+    }
+    @media (min-width: 700px) {
+      .f:has(:focus-visible) { outline-style: none; }
+    }
+
+    .d:has(> :focus-visible) { outline: solid; }
+    .d > input:focus-visible { outline: none; }
+    @media screen {
+      .d:has(:focus-visible) { outline-style: none; }
+    }
+
+    .lay:has(:focus-visible) { outline-style: none; }
+    @layer base { .lay:has(:focus-visible) { outline: solid; } }
+    .lay input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("r11_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 3
+
+    css_good = ".f:has(:is([aria-invalid] > input:focus-visible)) { border-color: var(--error); }\n"
+    assert [f for f in analyze_css(Path("r11_good.css"), css_good) if f.rule_id == "TOK-002"] == []
+
+    # 3. Swift: stored parent: NSWindow property tracked; NSPanel.init(...) exempt; `let main: NSWindow = .init(...)` flagged
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    final class Holder {
+        var parent: NSWindow!
+        func sneaky() {
+            let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            self.parent.contentView = NSHostingView(rootView: Text("Main"))
+        }
+    }
+
+    func shorthandInit() {
+        let main: NSWindow = .init(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
+        _ = main
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R11Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
+
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    func explicitPanelInit() {
+        let panel = NSPanel.init(contentRect: .zero, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
+        panel.contentView = NSHostingView(rootView: Text("HUD"))
+    }
+    """
+    assert [f for f in analyze_swift(Path("R11Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+
+
 
 
 

@@ -492,6 +492,16 @@ def run_gate(
 
     # --- Tier 0: Schema & Hash-Locked Provenance ---
     tier0_findings, provenance_info = verify_provenance(root) if target.is_dir() else ([], {})
+    if target.is_dir() and norm_platform is not None and not provenance_info.get("lockfile_found"):
+        # If the workspace root has no lockfile, still verify provenance under `<root>/<platform>/Generated`
+        # when that child platform directory contains generated DS files without a lockfile.
+        plat_dir_names = (norm_platform, "harmonyos") if norm_platform == "harmony" else (norm_platform,)
+        for pdir_name in plat_dir_names:
+            pdir = root / pdir_name
+            if pdir.is_dir() and (pdir / "Generated").is_dir():
+                sub_t0, _ = verify_provenance(pdir)
+                tier0_findings.extend(sub_t0)
+                break
 
     # --- Tier 1: AST / Structural Scar Lint ---
     tier1_findings: List[Finding] = []
