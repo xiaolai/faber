@@ -12,6 +12,36 @@ enum DaemonVerb: Equatable, Sendable {
 }
 
 enum OrthogonalCommands {
+    static func daemonVersionDrift(
+        daemonVersion: String?,
+        cliVersion: String = CLIConstants.version
+    ) -> (mismatch: Bool, warning: String?) {
+        guard let daemonVersion, !daemonVersion.isEmpty, daemonVersion != cliVersion else {
+            return (false, nil)
+        }
+        let hint = "launchctl kickstart -k gui/\(getuid())/com.lixiaolai.faber.daemon"
+        return (true, "faberd version (\(daemonVersion)) differs from faber CLI (\(cliVersion)). Restart faberd via: \(hint)")
+    }
+
+    static func annotateDaemonVersionDrift(_ output: CLIOutput, daemonVersion: String?) -> CLIOutput {
+        let drift = daemonVersionDrift(daemonVersion: daemonVersion)
+        guard drift.mismatch, let warning = drift.warning else { return output }
+        var stdout = output.stdout
+        if let data = stdout.data(using: .utf8),
+           var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            obj["cliVersion"] = CLIConstants.version
+            obj["daemonVersion"] = daemonVersion
+            obj["daemonVersionMismatch"] = true
+            obj["warning"] = warning
+            if let encoded = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) {
+                stdout = String(decoding: encoded, as: UTF8.self) + "\n"
+            }
+        }
+        let warningLine = "WARNING: \(warning)\n"
+        let stderr = output.stderr.isEmpty ? warningLine : (output.stderr + (output.stderr.hasSuffix("\n") ? "" : "\n") + warningLine)
+        return CLIOutput(stdout: stdout, stderr: stderr, exitCode: output.exitCode)
+    }
+
     static func status(json: Bool) throws -> CLIOutput {
         if FaberDaemonClient.controlMode() == "daemon" {
             let healthResult = try daemonCallResult(method: "daemon.health", params: [:])
@@ -20,6 +50,8 @@ enum OrthogonalCommands {
                 return CLIOutput(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", exitCode: healthResult.exitCode)
             }
             let healthObj = (try? JSONSerialization.jsonObject(with: healthResult.data)) as? [String: Any] ?? [:]
+            let daemonVersion = healthObj["version"] as? String
+            let drift = daemonVersionDrift(daemonVersion: daemonVersion)
             var sessionsArray: [Any] = []
             if let listResult = try? daemonCallResult(method: "session.list", params: [:]),
                listResult.exitCode == 0,
@@ -27,20 +59,28 @@ enum OrthogonalCommands {
                let rawSessions = listObj["sessions"] as? [Any] {
                 sessionsArray = rawSessions
             }
-            let payload: [String: Any] = [
+            var payload: [String: Any] = [
                 "ok": true,
                 "mode": "daemon",
-                "version": (healthObj["version"] as? String) ?? CLIConstants.version,
+                "version": daemonVersion ?? CLIConstants.version,
+                "cliVersion": CLIConstants.version,
+                "daemonVersion": daemonVersion ?? NSNull(),
+                "daemonVersionMismatch": drift.mismatch,
                 "transport": "daemon",
                 "daemon": healthObj,
                 "sessions": sessionsArray,
                 "targets": sessionsArray,
             ]
+            if let warning = drift.warning {
+                payload["warning"] = warning
+            }
+            let warningStderr = drift.warning.map { "WARNING: \($0)\n" } ?? ""
             if json {
                 let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-                return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+                return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: warningStderr, exitCode: 0)
             }
-            return CLIOutput(stdout: "mode=daemon sessions=\(sessionsArray.count)\n", stderr: "", exitCode: 0)
+            let mismatchSuffix = drift.mismatch ? " daemonVersionMismatch=true" : ""
+            return CLIOutput(stdout: "mode=daemon sessions=\(sessionsArray.count)\(mismatchSuffix)\n", stderr: warningStderr, exitCode: 0)
         }
         let plane = try SharedWebControl.plane()
         let slots = try SyncBridge.wait { await plane.list() }
@@ -69,7 +109,14 @@ enum OrthogonalCommands {
 
     static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, json: Bool) throws -> CLIOutput {
         let params: [String: Any] = ["platform": platform?.rawValue ?? "all", "deep": deep, "fix": fix]
-        if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) { return result }
+        if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) {
+            if let healthResult = try? daemonCallResult(method: "daemon.health", params: [:]),
+               healthResult.exitCode == 0,
+               let healthObj = (try? JSONSerialization.jsonObject(with: healthResult.data)) as? [String: Any] {
+                return annotateDaemonVersionDrift(result, daemonVersion: healthObj["version"] as? String)
+            }
+            return result
+        }
         #if FABER_APP_STORE
         let receipt = CLIErrorReceipt.make(message: "Runtime canaries require the direct build.", exitCode: 3)
         return emit(receipt, exit: 3, json: json, plain: receipt.error.message)
@@ -90,7 +137,10 @@ enum OrthogonalCommands {
     static func daemon(_ verb: DaemonVerb) throws -> CLIOutput {
         switch verb {
         case .status(let json):
-            if let forwarded = try forward(method: "daemon.health", params: [:]) { return forwarded }
+            if let forwarded = try forward(method: "daemon.health", params: [:]) {
+                let healthObj = (try? JSONSerialization.jsonObject(with: Data(forwarded.stdout.utf8))) as? [String: Any]
+                return annotateDaemonVersionDrift(forwarded, daemonVersion: healthObj?["version"] as? String)
+            }
             let path = DaemonPaths.controlSocketPath()
             let exists = FileManager.default.fileExists(atPath: path)
             let receipt = DaemonReceipt(ok: exists, socket: path, mode: FaberDaemonClient.controlMode(), detail: exists ? "control socket is present" : "control socket is absent")

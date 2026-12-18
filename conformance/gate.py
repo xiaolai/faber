@@ -37,6 +37,12 @@ if __package__ in (None, ""):
         analyze_ts_html,
         analyze_xaml,
     )
+    from conformance.analyzers.common import (  # type: ignore[import-not-found]
+        IGNORED_DIRS,
+        is_token_definition_file,
+        load_faber_yaml_config,
+        walk_files,
+    )
     from conformance.analyzers.ts_backend import get_backend_name  # type: ignore[import-not-found]
     from conformance.provenance import verify_provenance  # type: ignore[import-not-found]
     from conformance.rules import ALL_RULES, Finding, make_finding  # type: ignore[import-not-found]
@@ -55,23 +61,11 @@ else:
         analyze_ts_html,
         analyze_xaml,
     )
+    from .analyzers.common import IGNORED_DIRS, is_token_definition_file, load_faber_yaml_config, walk_files
     from .analyzers.ts_backend import get_backend_name
     from .provenance import verify_provenance
     from .rules import ALL_RULES, Finding, make_finding
     from .tier2 import evaluate_tier2
-
-IGNORED_DIRS = frozenset({
-    ".git",
-    ".build",
-    ".wt",
-    ".factory",
-    "node_modules",
-    "target",
-    "__pycache__",
-    ".pytest_cache",
-    "dist",
-    "build",
-})
 
 EXTENSION_ANALYZERS = {
     ".swift": analyze_swift,
@@ -215,10 +209,8 @@ def _check_repo_level_guards(root: Path, *, changed_paths: Optional[Set[Path]] =
     if not root.is_dir():
         return findings
 
-    for p in sorted(root.rglob("*")):
-        rel_parts = p.relative_to(root).parts
-        if any(part in IGNORED_DIRS for part in rel_parts):
-            continue
+    cfg = load_faber_yaml_config(root)
+    for p in walk_files(root, extra_excludes=cfg["exclude"]):
         if changed_paths is not None and p.resolve() not in changed_paths:
             continue
         if p.name == "tauri.conf.json":
@@ -292,13 +284,9 @@ def _collect_source_files(target: Path, *, changed_paths: Optional[Set[Path]] = 
         if changed_paths is not None and target.resolve() not in changed_paths:
             return []
         return [target]
+    cfg = load_faber_yaml_config(target)
     files: List[Path] = []
-    for p in sorted(target.rglob("*")):
-        if not p.is_file():
-            continue
-        rel_parts = p.relative_to(target).parts
-        if any(part in IGNORED_DIRS for part in rel_parts):
-            continue
+    for p in walk_files(target, extra_excludes=cfg["exclude"]):
         if p.suffix.lower() not in EXTENSION_ANALYZERS:
             continue
         if changed_paths is not None and p.resolve() not in changed_paths:
@@ -398,6 +386,8 @@ def run_gate(
     tier1_findings: List[Finding] = []
     tier1_findings.extend(_check_repo_level_guards(target, changed_paths=changed_paths))
     files = _collect_source_files(target, changed_paths=changed_paths)
+    faber_cfg = load_faber_yaml_config(root)
+    extra_token_files = faber_cfg["token_files"]
     observed_backends: Dict[str, str] = dict(default_backends)
     used_backends: Set[str] = set()
 
@@ -414,13 +404,15 @@ def run_gate(
         if ext in META_ANALYZERS:
             lang_key, meta_fn = META_ANALYZERS[ext]
             f_list, meta = meta_fn(fpath, src)
-            tier1_findings.extend(f_list)
             b_name = str(meta.get("parser_backend", "fallback"))
             observed_backends[lang_key] = b_name
             used_backends.add(b_name)
         else:
             analyzer = EXTENSION_ANALYZERS[ext]
-            tier1_findings.extend(analyzer(fpath, src))
+            f_list = analyzer(fpath, src)
+        if extra_token_files and is_token_definition_file(fpath, src, extra_token_files):
+            f_list = [f for f in f_list if f.rule_id != "TOK-002"]
+        tier1_findings.extend(f_list)
 
     if used_backends:
         parser_backend = "tree-sitter" if used_backends == {"tree-sitter"} else "fallback"

@@ -14,6 +14,8 @@ from .common import (
     find_placeholders,
     has_allow_comment,
     has_token_arithmetic,
+    is_non_color_hex_literal,
+    is_token_definition_file,
     line_at_offset,
     split_top_level_args,
     strip_c_comments,
@@ -140,16 +142,19 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
             )
 
     # TOK-002: Raw hex colors or Color.Blue
-    for m in re.finditer(r"['\"]#[0-9a-fA-F]{3,8}['\"]|0x[0-9a-fA-F]{6,8}\b|\bColor\.Blue\b", code):
-        findings.append(
-            make_finding(
-                "TOK-002",
-                f"Raw color '{m.group(0)}' forbidden in ArkTS; use $r('sys.color.*') or DSTokens.",
-                path=file_str,
-                line=line_at_offset(code, m.start()),
-                snippet=m.group(0),
+    if not is_token_definition_file(path, source):
+        for m in re.finditer(r"['\"]#[0-9a-fA-F]{3,8}['\"]|0x[0-9a-fA-F]{6,8}\b|\bColor\.Blue\b", code):
+            if is_non_color_hex_literal(code, m.start(), m.end(), m.group(0)):
+                continue
+            findings.append(
+                make_finding(
+                    "TOK-002",
+                    f"Raw color '{m.group(0)}' forbidden in ArkTS; use $r('sys.color.*') or DSTokens.",
+                    path=file_str,
+                    line=line_at_offset(code, m.start()),
+                    snippet=m.group(0),
+                )
             )
-        )
 
     # TOK-003: Stray Divider()
     for m in re.finditer(r"\bDivider\s*\(\s*\)", code):

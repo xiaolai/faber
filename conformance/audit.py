@@ -53,6 +53,10 @@ if __package__ in (None, ""):
         grade_bundle,
         grade_inspect_payload,
     )
+    from conformance.analyzers.common import (  # type: ignore[import-not-found]
+        is_token_definition_file,
+        load_faber_yaml_config,
+    )
     from conformance.analyzers.rust_ast import analyze_gtk_css
     from conformance.rubric import build_rubric, MAX_SCREENS
     from conformance.guidelines import PLATFORMS, get_rule_metadata_map, platform_key  # type: ignore[import-not-found]
@@ -86,6 +90,7 @@ else:
         grade_bundle,
         grade_inspect_payload,
     )
+    from .analyzers.common import is_token_definition_file, load_faber_yaml_config
     from .analyzers.rust_ast import analyze_gtk_css
     from .rubric import build_rubric, MAX_SCREENS
     from .guidelines import PLATFORMS, get_rule_metadata_map, platform_key
@@ -336,6 +341,8 @@ def run_unified_audit(
             files = [f for f in files if f.suffix.lower() in allowed_exts]
         files_scanned = len(files)
 
+        faber_cfg = load_faber_yaml_config(root)
+        extra_token_files = faber_cfg["token_files"]
         inline = {}
         for fpath in files:
             for item in _scan_inline_allows(fpath, root):
@@ -345,11 +352,14 @@ def run_unified_audit(
             src = fpath.read_text(encoding="utf-8")
             ext = fpath.suffix.lower()
             if ext == ".swift":
-                raw_static.extend(analyze_swift(fpath, src, platform=platform))
+                file_findings = analyze_swift(fpath, src, platform=platform)
             elif platform == "linux" and ext == ".css":
-                raw_static.extend(analyze_gtk_css(fpath, src))
+                file_findings = analyze_gtk_css(fpath, src)
             else:
-                raw_static.extend(EXTENSION_ANALYZERS[ext](fpath, src))
+                file_findings = EXTENSION_ANALYZERS[ext](fpath, src)
+            if extra_token_files and is_token_definition_file(fpath, src, extra_token_files):
+                file_findings = [f for f in file_findings if f.rule_id != "TOK-002"]
+            raw_static.extend(file_findings)
 
         for sf in raw_static:
             if sf.rule_id in excluded or sf.legacy_alias in excluded:

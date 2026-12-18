@@ -11,10 +11,51 @@ Replaces brittle single-line regexes with:
 from __future__ import annotations
 
 import ast
+import fnmatch
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+IGNORED_DIRS = frozenset({
+    ".git",
+    ".build",
+    ".wt",
+    ".factory",
+    ".swiftpm",
+    "node_modules",
+    "target",
+    "__pycache__",
+    ".pytest_cache",
+    "dist",
+    "build",
+    "out",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".turbo",
+    ".vercel",
+    ".output",
+    ".cache",
+    ".parcel-cache",
+    ".angular",
+    ".expo",
+    ".storybook-static",
+    ".dart_tool",
+    "DerivedData",
+    ".gradle",
+    "hvigor",
+    ".hvigor",
+    "oh_modules",
+    "bin",
+    "obj",
+    "coverage",
+    ".venv",
+    "venv",
+    "Pods",
+    "Carthage",
+})
 
 PLACEHOLDER_PATTERNS = (
     re.compile(r"\bUnassigned\b"),
@@ -78,6 +119,185 @@ def is_generated_token_file(path: Path, source: str) -> bool:
         return True
     header = "\n".join(source.splitlines()[:10])
     return bool(GENERATED_HEADER_RE.search(header))
+
+
+TOKEN_DEF_STEM_RE = re.compile(
+    r"(?:^|[-_.])(?:design[-_]?)?(?:tokens?|palette|color[-_]?tokens?)$"
+    r"|[a-z0-9](?:Tokens?|Palette)$",
+)
+
+CODE_THEME_STEM_RE = re.compile(
+    r"(?:^|[-_.])theme$|[a-z0-9]Theme$",
+)
+
+_UNICODE_BOUNDARY_HEX = frozenset({
+    "0x10ffff",
+    "0x010000",
+    "0x10000",
+    "0xffff",
+    "0x0000",
+    "0xd800",
+    "0xdfff",
+    "0xfeff",
+    "0xfffd",
+})
+
+_NON_COLOR_CONTEXT_RE = re.compile(
+    r"\b(?:FourCharCode|OSType|ResType|AEKeyword|EventHotKeyID|signature|kEvent\w*|kAE\w*|"
+    r"fourcc|unicode|codepoint|code_point|codePoint|scalar|fromCodePoint|charCode|"
+    r"utf8|utf16|utf32|surrogate|bitmask|mask)\b",
+    re.IGNORECASE,
+)
+
+_COLOR_CTOR_BEFORE_RE = re.compile(
+    r"\b(?:Color|NSColor|UIColor|Color\.FromArgb|rgb|rgba|argb)\s*\([^()\n]*$",
+    re.IGNORECASE,
+)
+
+_COLOR_PROP_CONTEXT_RE = re.compile(
+    r"\b(?:color|fill|stroke|background|foreground|tint|accent|border|shadow|highlight|brush)\b",
+    re.IGNORECASE,
+)
+
+_BITWISE_BEFORE_RE = re.compile(r"(?:[&|^~]|<<|>>)\s*$")
+_BITWISE_AFTER_RE = re.compile(r"^\s*(?:[&|^]|<<|>>)")
+
+
+def is_token_definition_file(
+    path: Path,
+    source: str,
+    extra_token_files: Sequence[str] = (),
+) -> bool:
+    """Return True for canonical design-token / theme definition files (app-agnostic)."""
+    if is_generated_token_file(path, source):
+        return True
+    stem = path.stem
+    if TOKEN_DEF_STEM_RE.search(stem):
+        return True
+    if path.suffix.lower() != ".css" and CODE_THEME_STEM_RE.search(stem):
+        return True
+    if extra_token_files:
+        posix = path.as_posix()
+        name = path.name
+        for pat in extra_token_files:
+            cleaned = pat.strip().lstrip("./")
+            if not cleaned:
+                continue
+            if fnmatch.fnmatch(name, cleaned) or fnmatch.fnmatch(posix, cleaned) or fnmatch.fnmatch(posix, f"*/{cleaned}"):
+                return True
+    return False
+
+
+def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -> bool:
+    """Return True when a 0x... hex literal is clearly non-color (Unicode, FourCharCode, bitmask)."""
+    low = match_text.lower()
+    if not low.startswith("0x"):
+        return False
+    line_start = code.rfind("\n", 0, start) + 1
+    line_end = code.find("\n", end)
+    if line_end == -1:
+        line_end = len(code)
+    before = code[line_start:start]
+    after = code[end:line_end]
+    line_text = code[line_start:line_end]
+
+    # Explicit color constructors are always colors
+    if _COLOR_CTOR_BEFORE_RE.search(before):
+        return False
+
+    # Bitwise masks / shifts
+    if _BITWISE_BEFORE_RE.search(before) or _BITWISE_AFTER_RE.search(after):
+        return True
+
+    # Apple FourCharCode / OSType / Carbon event / Unicode scalar / bitmask context
+    if _NON_COLOR_CONTEXT_RE.search(line_text):
+        return True
+
+    # Well-known Unicode codepoint bounds outside color-related lines
+    if low in _UNICODE_BOUNDARY_HEX and not _COLOR_PROP_CONTEXT_RE.search(line_text):
+        return True
+
+    return False
+
+
+def load_faber_yaml_config(root: Path) -> Dict[str, List[str]]:
+    """Read optional `exclude` and `token_files` lists from the nearest faber.yaml."""
+    result: Dict[str, List[str]] = {"exclude": [], "token_files": []}
+    cur = root.resolve() if root.is_dir() else root.resolve().parent
+    yaml_path: Optional[Path] = None
+    for candidate in (cur, *cur.parents):
+        p = candidate / "faber.yaml"
+        if p.is_file():
+            yaml_path = p
+            break
+        if (candidate / ".git").exists():
+            break
+    if yaml_path is None:
+        return result
+    try:
+        from ..yaml_compat import loads_yaml
+
+        parsed = loads_yaml(yaml_path.read_text(encoding="utf-8"))
+        if not isinstance(parsed, dict):
+            return result
+        for key in ("exclude", "excludes", "ignore"):
+            raw = parsed.get(key)
+            if isinstance(raw, list):
+                result["exclude"].extend(str(item).strip() for item in raw if isinstance(item, str) and item.strip())
+        for key in ("token_files", "tokenFiles"):
+            raw = parsed.get(key)
+            if isinstance(raw, list):
+                result["token_files"].extend(str(item).strip() for item in raw if isinstance(item, str) and item.strip())
+    except Exception:
+        return result
+    return result
+
+
+def is_path_excluded(
+    rel_posix: str,
+    rel_parts: Sequence[str],
+    extra_excludes: Sequence[str] = (),
+) -> bool:
+    """Return True if a relative path matches built-in IGNORED_DIRS or user-configured faber.yaml excludes."""
+    if any(part in IGNORED_DIRS for part in rel_parts):
+        return True
+    for raw_pat in extra_excludes:
+        pat = raw_pat.strip().strip("/")
+        if not pat:
+            continue
+        if pat in rel_parts:
+            return True
+        if rel_posix == pat or rel_posix.startswith(f"{pat}/"):
+            return True
+        if fnmatch.fnmatch(rel_posix, pat) or any(fnmatch.fnmatch(part, pat) for part in rel_parts):
+            return True
+    return False
+
+
+def walk_files(root: Path, extra_excludes: Sequence[str] = ()) -> List[Path]:
+    """Deterministically walk files under `root`, pruning ignored & excluded directories in place."""
+    if not root.is_dir():
+        return [root] if root.is_file() else []
+    collected: List[Path] = []
+    root_resolved = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root_resolved):
+        cur_dir = Path(dirpath)
+        rel_dir = cur_dir.relative_to(root_resolved)
+        rel_dir_parts = rel_dir.parts
+        kept_dirs: List[str] = []
+        for d in sorted(dirnames):
+            child_parts = (*rel_dir_parts, d)
+            child_posix = "/".join(child_parts)
+            if not is_path_excluded(child_posix, child_parts, extra_excludes):
+                kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+        for fname in sorted(filenames):
+            file_parts = (*rel_dir_parts, fname)
+            file_posix = "/".join(file_parts)
+            if is_path_excluded(file_posix, file_parts, extra_excludes):
+                continue
+            collected.append(cur_dir / fname)
+    return collected
 
 
 def is_test_file(path: Path) -> bool:

@@ -224,9 +224,10 @@
       "type": "object", "additionalProperties": false,
       "required": ["ruleId", "tier", "severity", "confidence", "message"],
       "properties": {
-        "ruleId": { "$ref": "#/$defs/id" }, "message": { "type": "string" },
+        "ruleId": { "$ref": "#/$defs/id" }, "legacyAlias": { "type": "string" }, "message": { "type": "string" },
         "tier": { "enum": ["static", "runtime", "rubric"] }, "severity": { "enum": ["error", "warning", "info"] },
         "confidence": { "enum": ["measured", "inferred", "advisory"] },
+        "path": { "type": "string" }, "line": { "type": "integer", "minimum": 0 }, "snippet": { "type": "string" },
         "ref": { "$ref": "#/$defs/ref" }, "bounds": { "$ref": "#/$defs/AgentRect" },
         "mutedReason": { "type": "string", "pattern": "\\S" }, "officialCitation": { "type": "string" }, "nativeFix": { "type": "string" }
       },

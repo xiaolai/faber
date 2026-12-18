@@ -20,7 +20,9 @@ from .common import (
     find_placeholders,
     has_allow_comment,
     has_token_arithmetic,
+    is_non_color_hex_literal,
     is_test_file,
+    is_token_definition_file,
     line_at_offset,
     split_top_level_args,
     strip_c_comments,
@@ -647,17 +649,20 @@ def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos")
                 )
 
     # TOK-002: Raw hex colors (Color/NSColor/UIColor) & hardcoded blue focus rings
-    for m in re.finditer(r'(?:Color|NSColor|UIColor)\s*\(\s*hex\s*:|"#[0-9a-fA-F]{3,8}"|0x[0-9a-fA-F]{6,8}\b', code):
-        line_no = line_at_offset(code, m.start())
-        findings.append(
-            make_finding(
-                "TOK-002",
-                f"Raw hex color literal '{m.group(0)}' forbidden; use semantic DS color tokens.",
-                path=file_str,
-                line=line_no,
-                snippet=m.group(0),
+    if not is_token_definition_file(path, source):
+        for m in re.finditer(r'(?:Color|NSColor|UIColor)\s*\(\s*hex\s*:|"#[0-9a-fA-F]{3,8}"|0x[0-9a-fA-F]{6,8}\b', code):
+            if is_non_color_hex_literal(code, m.start(), m.end(), m.group(0)):
+                continue
+            line_no = line_at_offset(code, m.start())
+            findings.append(
+                make_finding(
+                    "TOK-002",
+                    f"Raw hex color literal '{m.group(0)}' forbidden; use semantic DS color tokens.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
+                )
             )
-        )
     for m in re.finditer(r"\.overlay\s*\([^)]*Color\.blue|\.border\s*\(\s*Color\.blue", code):
         line_no = line_at_offset(code, m.start())
         findings.append(

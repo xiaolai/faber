@@ -14,6 +14,7 @@ from .common import (
     find_placeholders,
     has_allow_comment,
     has_token_arithmetic,
+    is_token_definition_file,
     line_at_offset,
     split_top_level_args,
     strip_c_comments,
@@ -144,16 +145,17 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
                 )
 
     # TOK-002: Raw hex Color(0xFF...) or Color.Blue
-    for m in re.finditer(r"\bColor\s*\(\s*0x[0-9a-fA-F]{6,8}[lLuU]?\s*\)|\bColor\.Blue\b", code):
-        findings.append(
-            make_finding(
-                "TOK-002",
-                f"Raw color literal '{m.group(0)}' forbidden; use DSTokens color tokens.",
-                path=file_str,
-                line=line_at_offset(code, m.start()),
-                snippet=m.group(0),
+    if not is_token_definition_file(path, source):
+        for m in re.finditer(r"\bColor\s*\(\s*0x[0-9a-fA-F]{6,8}[lLuU]?\s*\)|\bColor\.Blue\b", code):
+            findings.append(
+                make_finding(
+                    "TOK-002",
+                    f"Raw color literal '{m.group(0)}' forbidden; use DSTokens color tokens.",
+                    path=file_str,
+                    line=line_at_offset(code, m.start()),
+                    snippet=m.group(0),
+                )
             )
-        )
 
     # TOK-003: Stray HorizontalDivider / Divider
     for m in re.finditer(r"\b(?:HorizontalDivider|VerticalDivider|Divider)\s*\(", code):

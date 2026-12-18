@@ -11,6 +11,8 @@ public struct FaberManifest: Codable, Equatable, Sendable {
     public let project: Project
     public let platforms: PlatformEras?
     public let tokenPrefixes: [String]?
+    public let exclude: [String]?
+    public let tokenFiles: [String]?
     public let targets: [String: Target]
     public let fixtures: [String: [String: Fixture]]
     public let routes: [String: Route]
@@ -21,6 +23,8 @@ public struct FaberManifest: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case version, project, platforms
         case tokenPrefixes = "token_prefixes"
+        case exclude
+        case tokenFiles = "token_files"
         case targets, fixtures, routes, flows, matrix, diff
     }
 
@@ -162,6 +166,8 @@ extension FaberManifest {
         project = try fields.decode(Project.self, forKey: .project)
         platforms = try fields.decodeIfPresent(PlatformEras.self, forKey: .platforms)
         tokenPrefixes = try fields.decodeIfPresent([String].self, forKey: .tokenPrefixes)
+        exclude = try fields.decodeIfPresent([String].self, forKey: .exclude)
+        tokenFiles = try fields.decodeIfPresent([String].self, forKey: .tokenFiles)
         targets = try fields.decode([String: Target].self, forKey: .targets)
         fixtures = try fields.decodeIfPresent([String: [String: Fixture]].self, forKey: .fixtures) ?? [:]
         routes = try fields.decodeIfPresent([String: Route].self, forKey: .routes) ?? [:]
@@ -177,6 +183,12 @@ extension FaberManifest {
         guard !project.id.isBlank, !project.name.isBlank else { throw ManifestError("A project needs an id and name") }
         guard tokenPrefixes?.contains(where: \.isBlank) != true else {
             throw ManifestError("token_prefixes entries must be non-blank")
+        }
+        guard exclude?.contains(where: \.isBlank) != true else {
+            throw ManifestError("exclude entries must be non-blank")
+        }
+        guard tokenFiles?.contains(where: \.isBlank) != true else {
+            throw ManifestError("token_files entries must be non-blank")
         }
         guard !targets.isEmpty else { throw ManifestError("At least one target is required") }
         for (id, target) in targets {

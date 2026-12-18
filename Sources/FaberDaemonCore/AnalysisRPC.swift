@@ -231,14 +231,22 @@ extension DaemonRouter {
             return try AuditFinding(
                 ruleId: item.ruleId, tier: tier,
                 severity: report.strict && confidence == .measured && severity == .warning ? .error : severity,
-                confidence: confidence, message: item.message, ref: rect == nil ? nil : item.elementId,
+                confidence: confidence, message: item.message,
+                path: item.path.isEmpty ? nil : item.path,
+                line: item.line > 0 ? item.line : nil,
+                snippet: item.snippet.isEmpty ? nil : item.snippet,
+                legacyAlias: item.legacyAlias,
+                ref: rect == nil ? nil : item.elementId,
                 bounds: rect, officialCitation: item.officialCitation, nativeFix: item.nativeFix
             )
         }
         for muted in report.suppressed {
             findings.append(try AuditFinding(
                 ruleId: muted.ruleId, tier: muted.source == "live" ? .runtime : .static,
-                severity: .info, confidence: .advisory, message: muted.reason, mutedReason: muted.reason
+                severity: .info, confidence: .advisory, message: muted.reason,
+                path: muted.path.isEmpty ? nil : muted.path,
+                line: muted.line > 0 ? muted.line : nil,
+                mutedReason: muted.reason
             ))
         }
         let receipt = try FaberProtocol.AuditReceipt(

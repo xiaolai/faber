@@ -15,6 +15,7 @@ from .common import (
     has_allow_comment,
     is_generated_token_file,
     is_test_file,
+    is_token_definition_file,
     line_at_offset,
     strip_c_comments,
     try_fold_numeric_expr,
@@ -67,7 +68,8 @@ UNSAFE_MINMAX_RE = re.compile(r"minmax\(\s*(\d+)px\s*,\s*1fr\s*\)", re.IGNORECAS
 USER_SELECT_PROSE_RE = re.compile(r"^(?:body|main|article|p)(?:[.#\[:].*)?$", re.IGNORECASE)
 DIV_SPAN_CLICK_RE = re.compile(r"<(?:div|span)\b[^>]*(?:onClick|onclick|@click|on:click)\s*=[^>]*>")
 IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE | re.DOTALL)
-ONPASTE_BLOCK_RE = re.compile(r"onPaste\s*=\s*\{[^}]*preventDefault\s*\(\s*\)", re.IGNORECASE | re.DOTALL)
+ONPASTE_START_RE = re.compile(r"\bonPaste\s*=\s*\{", re.IGNORECASE)
+CLIPBOARD_READ_RE = re.compile(r"\b(?:clipboardData\b|navigator\.clipboard\b|getData\s*\()", re.IGNORECASE)
 STYLE_BLOCK_RE = re.compile(r"<style\b[^>]*>(.*?)</style>", re.IGNORECASE | re.DOTALL)
 INLINE_HTML_OUTLINE_NONE_RE = re.compile(
     r"""style\s*=\s*["'][^"']*\boutline\s*:\s*(?:none|0(?:px)?)\b[^"']*["']""",
@@ -120,7 +122,7 @@ def analyze_css(
     if path.name in {"tokens.css", "gtk-tokens.css"} and "Generated" in path.parts:
         return findings
 
-    exempt_tok002 = is_generated_token_file(path, source)
+    exempt_tok002 = is_token_definition_file(path, source)
     raw_lines = raw_lines_override if raw_lines_override is not None else source.splitlines()
     code = _strip_css_comments(source)
     is_gtk_css = bool(
@@ -554,8 +556,13 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
                 )
             )
 
-    # web.a11y.block-paste
-    for m in ONPASTE_BLOCK_RE.finditer(code_markup):
+    # web.a11y.block-paste: flag preventDefault() only when handler does NOT read clipboardData (e.g. OTP paste distribution)
+    for m in ONPASTE_START_RE.finditer(code_markup):
+        body, _ = extract_brace_block(code_markup, m.end() - 1)
+        if not re.search(r"\bpreventDefault\s*\(\s*\)", body):
+            continue
+        if CLIPBOARD_READ_RE.search(body):
+            continue
         line_no = line_at_offset(code_markup, m.start())
         if not has_allow_comment(raw_lines, line_no, "web.a11y.block-paste", aliases=("WEB-BLOCK-PASTE",)):
             findings.append(
@@ -564,23 +571,24 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
                     "Blocking paste via onPaste preventDefault() harms accessibility and password managers.",
                     path=file_str,
                     line=line_no,
-                    snippet=m.group(0)[:120],
+                    snippet=f"onPaste={body}"[:120],
                 )
             )
 
     # TOK-002: Raw hex colors in TSX/HTML
-    for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']', code_markup):
-        line_no = line_at_offset(code_markup, m.start())
-        if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):
-            findings.append(
-                make_finding(
-                    "TOK-002",
-                    f"Raw hex color '{m.group(1)}' forbidden in TS/HTML; use semantic CSS custom properties.",
-                    path=file_str,
-                    line=line_no,
-                    snippet=m.group(0),
+    if not is_token_definition_file(path, source):
+        for m in re.finditer(r'["\'](#[0-9a-fA-F]{3,8})["\']', code_markup):
+            line_no = line_at_offset(code_markup, m.start())
+            if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):
+                findings.append(
+                    make_finding(
+                        "TOK-002",
+                        f"Raw hex color '{m.group(1)}' forbidden in TS/HTML; use semantic CSS custom properties.",
+                        path=file_str,
+                        line=line_no,
+                        snippet=m.group(0),
+                    )
                 )
-            )
 
     # TOK-003: Stray <hr> dividers
     for m in re.finditer(r"<hr\b[^>]*>", code_markup, re.IGNORECASE):

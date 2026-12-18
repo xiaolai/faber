@@ -19,6 +19,12 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from conformance.analyzers.common import load_faber_yaml_config, walk_files  # type: ignore[import-not-found]
+else:
+    from .analyzers.common import load_faber_yaml_config, walk_files
+
 TRIM_ALPHA = 12
 INK_MIN = 0.72
 INK_MAX = 0.86
@@ -249,25 +255,148 @@ def _rel(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix().lower()
 
 
+def _inside_icon_bundle(path: Path, root: Path) -> bool:
+    try:
+        parts = path.relative_to(root).parts[:-1]
+    except ValueError:
+        parts = path.parts[:-1]
+    return any(part.lower().endswith(".icon") for part in parts)
+
+
+def _is_background_name(name: str) -> bool:
+    low = name.lower()
+    stem = Path(low).stem
+    return (
+        "background" in low
+        or stem == "bg"
+        or stem.startswith(("bg_", "bg-"))
+        or stem.endswith(("_bg", "-bg"))
+    )
+
+
+def _icon_bundle_platforms(icon_json: Path) -> Tuple[bool, bool]:
+    """Return (supports_macos, supports_ios) from an Apple .icon bundle's icon.json."""
+    try:
+        payload = json.loads(icon_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return (True, True)
+    if not isinstance(payload, dict):
+        return (True, True)
+    sp = payload.get("supported-platforms")
+    if not isinstance(sp, dict):
+        return (True, True)
+    squares = sp.get("squares")
+    if squares == "shared" or squares is None:
+        return (True, True)
+    if isinstance(squares, list):
+        lowered = {str(item).lower() for item in squares}
+        return ("macos" in lowered, "ios" in lowered)
+    if isinstance(squares, str):
+        low = squares.lower()
+        return ("macos" in low or low == "shared", "ios" in low or low == "shared")
+    return (True, True)
+
+
+def _is_web_icon_path(rel: str, name: str) -> bool:
+    ext = Path(name).suffix.lower()
+    if ext not in {".png", ".ico", ".svg"}:
+        return False
+    if name in {"favicon.png", "favicon.ico", "favicon.svg"} or name.startswith("apple-touch-icon"):
+        return True
+    rel_slash = f"/{rel}"
+    if any(seg in rel_slash for seg in ("/public/icons/", "/public/brand/", "/static/icons/", "/static/brand/")):
+        return True
+    if rel_slash.startswith("/app/icon") or "/app/icon" in rel_slash:
+        return True
+    if "/web/" in rel_slash and ext == ".png":
+        return True
+    if rel.startswith(("public/", "static/")) and any(
+        tok in name for tok in ("favicon", "icon", "apple-touch-icon", "maskable", "pwa", "logo")
+    ):
+        return True
+    return False
+
+
+def _is_harmony_icon_path(rel: str, name: str) -> bool:
+    if name == "layered_image.json":
+        return True
+    if name not in {"foreground.png", "background.png", "app_icon.png", "app_icon_512.png"}:
+        return False
+    rel_slash = f"/{rel}"
+    return (
+        "harmony" in rel
+        or "/appscope/resources/base/media/" in rel_slash
+        or "/entry/src/main/resources/base/media/" in rel_slash
+        or "/resources/base/media/" in rel_slash
+    )
+
+
+def _manifest_web_icons(manifest_path: Path, root: Path) -> List[Path]:
+    icons: List[Path] = []
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return icons
+    if not isinstance(payload, dict) or not isinstance(payload.get("icons"), list):
+        return icons
+    search_bases = [manifest_path.parent, root / "public", root]
+    for entry in payload["icons"]:
+        if not isinstance(entry, dict):
+            continue
+        src = entry.get("src")
+        if not isinstance(src, str) or not src.strip():
+            continue
+        cleaned = src.strip().lstrip("/")
+        for base in search_bases:
+            candidate = (base / cleaned).resolve()
+            if candidate.is_file():
+                icons.append(candidate)
+                break
+    return icons
+
+
 def discover(root: Path) -> Dict[str, List[Path]]:
     found: Dict[str, List[Path]] = {name: [] for name in PLATFORMS}
     found["tray"] = []
     if not root.is_dir():
         return found
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = _rel(path, root)
+    root_resolved = root.resolve()
+    cfg = load_faber_yaml_config(root_resolved)
+    web_seen: set[Path] = set()
+
+    def add_web(p: Path) -> None:
+        resolved = p.resolve()
+        if resolved not in web_seen:
+            web_seen.add(resolved)
+            found["web"].append(p)
+
+    for path in walk_files(root_resolved, extra_excludes=cfg["exclude"]):
+        rel = _rel(path, root_resolved)
         name = path.name.lower()
-        if name.endswith(".ico"):
+        if name in {"manifest.webmanifest", "manifest.json"}:
+            for icon_path in _manifest_web_icons(path, root_resolved):
+                add_web(icon_path)
+            continue
+        if path.parent.name.lower().endswith(".icon") and name == "icon.json":
+            has_macos, has_ios = _icon_bundle_platforms(path)
+            if has_macos:
+                found["macos"].append(path)
+            if has_ios:
+                found["ios"].append(path)
+            continue
+        if _inside_icon_bundle(path, root_resolved):
+            if name.endswith(".png") and ("tray" in name or "menubar" in name):
+                found["tray"].append(path)
+            continue
+        if _is_web_icon_path(rel, name):
+            add_web(path)
+        elif name.endswith(".ico"):
             found["windows"].append(path)
         elif "hicolor" in rel and name.endswith(".svg"):
             found["linux"].append(path)
-        elif name == "favicon.png" or (name.endswith(".png") and "/web/" in f"/{rel}"):
-            found["web"].append(path)
         elif name.endswith(".png") and "foreground" in name and any(token in rel for token in ("android", "mipmap", "adaptive")):
             found["android"].append(path)
-        elif "harmony" in rel and (name in {"foreground.png", "background.png", "layered_image.json"}):
+        elif _is_harmony_icon_path(rel, name):
             found["harmonyos"].append(path)
         elif name.endswith(".png") and ("/ios/" in f"/{rel}" or "appiconset" in rel):
             found["ios"].append(path)
@@ -278,8 +407,6 @@ def discover(root: Path) -> Dict[str, List[Path]]:
                 found["macos"].append(path)
         elif name.endswith(".png") and ("tray" in name or "menubar" in name):
             found["tray"].append(path)
-        elif path.parent.name.endswith(".icon") and name == "icon.json":
-            found["macos"].append(path)
     return found
 
 
@@ -383,6 +510,39 @@ def _audit_apple_dock(paths: Sequence[Path], checks: List[Dict[str, Any]], platf
             _check(checks, check_id="APPLE-ICON-BEZEL-RIM", platform=platform, path=path, ok=False, detail="Bezel rim artwork is baked into the icon.")
 
 
+def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple[Optional[Path], float]:
+    """Resolve the frontmost non-background foreground PNG and optional position.scale from icon.json."""
+    bundle_dir = icon_json.parent
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        group_name = str(group.get("name", ""))
+        if _is_background_name(group_name):
+            continue
+        layers = group.get("layers")
+        if not isinstance(layers, list):
+            continue
+        for layer in layers:
+            if not isinstance(layer, dict):
+                continue
+            layer_name = str(layer.get("name", ""))
+            image_name = layer.get("image-name")
+            if not isinstance(image_name, str) or not image_name.strip():
+                continue
+            if _is_background_name(layer_name) or _is_background_name(image_name) or "bezel" in image_name.lower():
+                continue
+            for candidate in (bundle_dir / "Assets" / image_name, bundle_dir / image_name):
+                if candidate.is_file():
+                    scale = 1.0
+                    pos = layer.get("position")
+                    if isinstance(pos, dict) and isinstance(pos.get("scale"), (int, float)):
+                        raw_scale = float(pos["scale"])
+                        if 0.0 < raw_scale <= 1.0:
+                            scale = raw_scale
+                    return candidate, scale
+    return _first_png(bundle_dir), 1.0
+
+
 def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: str, check_id: str) -> None:
     try:
         payload = json.loads(icon_json.read_text(encoding="utf-8"))
@@ -396,11 +556,11 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
     names = " ".join(str(group.get("name", "")) for group in groups if isinstance(group, dict)).lower()
     if "bezel" in names or "titanium bezel" in names:
         _check(checks, check_id="APPLE-ICON-BEZEL-RIM", platform=platform, path=icon_json, ok=False, detail="icon.json contains a bezel group.")
-    foreground = _first_png(icon_json.parent)
+    foreground, scale = _resolve_icon_bundle_foreground(icon_json, groups)
     if foreground is None:
         _check(checks, check_id=check_id, platform=platform, path=icon_json, ok=False, detail="icon bundle has no foreground PNG.")
         return
-    ratio = optical_ink_ratio(_open_rgba(foreground))
+    ratio = min(1.0, optical_ink_ratio(_open_rgba(foreground)) * scale)
     _check(
         checks, check_id=check_id, platform=platform, path=foreground,
         ok=_ink_ok(ratio), metric=ratio,
@@ -412,7 +572,14 @@ def _first_png(directory: Path) -> Optional[Path]:
     preferred = sorted(directory.rglob("foreground.png"))
     if preferred:
         return preferred[0]
-    pngs = [path for path in sorted(directory.rglob("*.png")) if "bezel" not in path.name.lower()]
+    pngs = [
+        path
+        for path in sorted(directory.rglob("*.png"))
+        if "bezel" not in path.name.lower()
+        and not _is_background_name(path.name)
+        and "tray" not in path.name.lower()
+        and "menubar" not in path.name.lower()
+    ]
     return pngs[0] if pngs else None
 
 
@@ -458,6 +625,19 @@ def _audit_android(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
         )
 
 
+def _resolve_harmony_layer(directory: Path, ref: str) -> Optional[Path]:
+    ref = ref.strip()
+    if ref.startswith("$media:"):
+        stem = ref.split(":", 1)[1].strip()
+        for ext in (".png", ".svg", ".webp", ".jpg"):
+            candidate = directory / f"{stem}{ext}"
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return candidate
+        return None
+    candidate = directory / ref
+    return candidate if candidate.is_file() and candidate.stat().st_size > 0 else None
+
+
 def _audit_harmony(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
     grouped: Dict[Path, List[Path]] = {}
     for path in paths:
@@ -472,10 +652,16 @@ def _audit_harmony(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
                 payload = json.loads(layered_json.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 payload = None
-            if isinstance(payload, dict) and payload.get("foreground") and payload.get("background"):
-                fg = directory / str(payload["foreground"])
-                bg = directory / str(payload["background"])
-                ok = fg.is_file() and bg.is_file() and fg.stat().st_size > 0 and bg.stat().st_size > 0
+            layer_map = None
+            if isinstance(payload, dict):
+                if isinstance(payload.get("layered-image"), dict):
+                    layer_map = payload["layered-image"]
+                elif payload.get("foreground") and payload.get("background"):
+                    layer_map = payload
+            if isinstance(layer_map, dict) and layer_map.get("foreground") and layer_map.get("background"):
+                fg = _resolve_harmony_layer(directory, str(layer_map["foreground"]))
+                bg = _resolve_harmony_layer(directory, str(layer_map["background"]))
+                ok = fg is not None and bg is not None
                 detail = "layered_image.json resolves both layers" if ok else "layered_image.json names a missing layer"
         if not ok and "foreground.png" in names and "background.png" in names:
             ok = True
@@ -501,9 +687,32 @@ def _audit_linux(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
 
 def _audit_web(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
     for path in paths:
-        if path.suffix.lower() != ".png":
+        ext = path.suffix.lower()
+        if ext == ".svg":
+            text = path.read_text(encoding="utf-8", errors="replace")
+            ok = svg_is_scalable(text)
+            _check(
+                checks, check_id="WEB-FAVICON-SVG", platform="web", path=path,
+                ok=ok, detail="scalable SVG icon" if ok else "SVG icon needs a viewBox or width and height",
+            )
             continue
-        coverage = web_ink_coverage(_open_rgba(path))
+        if ext == ".ico":
+            try:
+                image = _ico_frame(path)
+            except ValueError:
+                try:
+                    image = _open_rgba(path)
+                except OSError as error:
+                    _check(checks, check_id="WEB-FAVICON-INK", platform="web", path=path, ok=False, detail=str(error))
+                    continue
+            except OSError as error:
+                _check(checks, check_id="WEB-FAVICON-INK", platform="web", path=path, ok=False, detail=str(error))
+                continue
+        elif ext == ".png":
+            image = _open_rgba(path)
+        else:
+            continue
+        coverage = web_ink_coverage(image)
         ok = coverage >= WEB_COVERAGE_MIN
         _check(
             checks, check_id="WEB-FAVICON-INK", platform="web", path=path,

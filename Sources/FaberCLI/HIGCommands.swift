@@ -16,6 +16,7 @@ struct HIGAuditCommand: Equatable, Sendable {
     var imagePath: String? = nil
     var includeInferred = false
     var platform: String
+    var platformExplicit: Bool = false
     var staticAudit: Bool
     var liveAudit: Bool
     var rubric: Bool
@@ -36,6 +37,36 @@ extension OrthogonalCommands {
     static func higAudit(_ command: HIGAuditCommand) throws -> CLIOutput {
         // Explicit evidence files belong to the caller, never substitute a daemon's latest frame.
         let suppliedEvidence = command.geometryJSON != nil || command.bundlePath != nil || command.imagePath != nil
+
+        let resolvedBaseDir: URL? = if let path = command.targetPath {
+            URL(fileURLWithPath: path).standardizedFileURL
+        } else if let manifest = command.manifestPath {
+            URL(fileURLWithPath: manifest).standardizedFileURL.deletingLastPathComponent()
+        } else if command.staticAudit {
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).standardizedFileURL
+        } else {
+            nil
+        }
+
+        // Repo-wide multi-platform static audit when --platform is omitted.
+        if command.staticAudit && !command.liveAudit && !command.rubric && !command.platformExplicit && !suppliedEvidence,
+           let baseDir = resolvedBaseDir {
+            let discovered = discoverStaticAuditPlatforms(at: baseDir, manifestPath: command.manifestPath)
+            if discovered.count > 1 {
+                return try runMultiPlatformStaticAudit(
+                    baseDir: baseDir,
+                    targets: discovered,
+                    command: command
+                )
+            } else if let single = discovered.first {
+                var narrowed = command
+                narrowed.platform = single.platform.rawValue
+                narrowed.platformExplicit = true
+                narrowed.targetPath = single.dir.path
+                return try higAudit(narrowed)
+            }
+        }
+
         if FaberDaemonClient.controlMode() == "daemon" && !suppliedEvidence {
             var resolvedStaticDir = command.targetPath.map { URL(fileURLWithPath: $0).path }
                 ?? command.manifestPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
@@ -135,6 +166,142 @@ extension OrthogonalCommands {
             }
         }
         return emit(receipt, exit: exit, json: command.json, plain: lines.joined(separator: "\n"))
+    }
+
+    private struct StaticPlatformTarget {
+        let platform: FaberPlatform
+        let dir: URL
+    }
+
+    private static func conventionalSubdir(for platform: FaberPlatform, under baseDir: URL) -> URL {
+        let fm = FileManager.default
+        let candidates: [String]
+        switch platform {
+        case .macos: candidates = ["macos", "apple"]
+        case .ios: candidates = ["ios", "apple"]
+        case .windows: candidates = ["windows", "win"]
+        case .android: candidates = ["android"]
+        case .harmony: candidates = ["harmony", "harmonyos"]
+        case .linux: candidates = ["linux"]
+        case .web: candidates = ["web", "frontend"]
+        }
+        for name in candidates {
+            let child = baseDir.appendingPathComponent(name, isDirectory: true)
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: child.path, isDirectory: &isDir), isDir.boolValue {
+                return child
+            }
+        }
+        return baseDir
+    }
+
+    private static func discoverStaticAuditPlatforms(at baseDir: URL, manifestPath: String?) -> [StaticPlatformTarget] {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: baseDir.path, isDirectory: &isDir), isDir.boolValue else {
+            return []
+        }
+
+        // 1. Prefer declared platforms in faber.yaml / legacy manifest if present.
+        let loadedManifest: FaberManifest? = if let manifestPath {
+            try? FaberManifest.load(from: URL(fileURLWithPath: manifestPath))
+        } else {
+            try? FaberManifest.load(fromRepo: baseDir)
+        }
+        if let manifest = loadedManifest {
+            var byPlatform: [FaberPlatform: URL] = [:]
+            for target in manifest.targets.values {
+                if byPlatform[target.platform] != nil { continue }
+                if let firstSource = target.sourcePaths?.first {
+                    let candidate = baseDir.appendingPathComponent(firstSource).standardizedFileURL
+                    var srcIsDir: ObjCBool = false
+                    if fm.fileExists(atPath: candidate.path, isDirectory: &srcIsDir), srcIsDir.boolValue {
+                        byPlatform[target.platform] = candidate
+                        continue
+                    }
+                }
+                byPlatform[target.platform] = conventionalSubdir(for: target.platform, under: baseDir)
+            }
+            if !byPlatform.isEmpty {
+                return byPlatform.keys
+                    .sorted { $0.rawValue < $1.rawValue }
+                    .map { StaticPlatformTarget(platform: $0, dir: byPlatform[$0] ?? baseDir) }
+            }
+        }
+
+        // 2. Fallback: auto-detect platforms via RepoInitAnalyzer.
+        if let report = try? RepoInitAnalyzer.analyze(directory: baseDir.path, write: false, force: false) {
+            var seen = Set<FaberPlatform>()
+            var out: [StaticPlatformTarget] = []
+            for raw in report.detectedPlatforms {
+                let normalized = raw.lowercased() == "harmonyos" ? "harmony" : raw.lowercased()
+                guard let platform = FaberPlatform(rawValue: normalized), !seen.contains(platform) else { continue }
+                seen.insert(platform)
+                out.append(StaticPlatformTarget(platform: platform, dir: conventionalSubdir(for: platform, under: baseDir)))
+            }
+            return out.sorted { $0.platform.rawValue < $1.platform.rawValue }
+        }
+        return []
+    }
+
+    private static func runMultiPlatformStaticAudit(
+        baseDir: URL,
+        targets: [StaticPlatformTarget],
+        command: HIGAuditCommand
+    ) throws -> CLIOutput {
+        var resultObjects: [Any] = []
+        var totalFindings = 0
+        var anyFail = false
+        var anySkipped = false
+        var plainLines: [String] = []
+
+        for item in targets {
+            var subCommand = command
+            subCommand.platform = item.platform.rawValue
+            subCommand.platformExplicit = true
+            subCommand.targetPath = item.dir.path
+            subCommand.json = true
+
+            let output = try higAudit(subCommand)
+            if output.exitCode == 1 { anyFail = true }
+            else if output.exitCode == 3 { anySkipped = true }
+
+            let data = Data(output.stdout.utf8)
+            var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [
+                "platform": item.platform.rawValue,
+                "status": output.exitCode == 0 ? "PASS" : (output.exitCode == 3 ? "SKIPPED" : "FAIL"),
+                "exitCode": Int(output.exitCode),
+                "findings": [] as [Any],
+            ]
+            obj["target"] = item.dir.path
+            let count = (obj["findings"] as? [Any])?.count ?? 0
+            obj["findingCount"] = count
+            totalFindings += count
+            resultObjects.append(obj)
+
+            let verdictLabel = (obj["status"] as? String) ?? (obj["verdict"] as? String) ?? (output.exitCode == 0 ? "PASS" : "FAIL")
+            plainLines.append("  [\(item.platform.rawValue)] \(verdictLabel) findings=\(count) (\(item.dir.path))")
+        }
+
+        let overallVerdict = anyFail ? "FAIL" : (anySkipped ? "SKIPPED" : "PASS")
+        let overallExit: Int32 = anyFail ? 1 : (anySkipped ? 3 : 0)
+        let payload: [String: Any] = [
+            "schemaVersion": "1.0",
+            "mode": "multi-platform",
+            "target": baseDir.path,
+            "platforms": targets.map(\.platform.rawValue),
+            "status": overallVerdict,
+            "verdict": overallVerdict,
+            "exitCode": Int(overallExit),
+            "totalFindings": totalFindings,
+            "results": resultObjects,
+        ]
+        if command.json {
+            let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+            return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: overallExit)
+        }
+        let header = "STATIC AUDIT \(overallVerdict) (\(targets.count) platforms, \(totalFindings) findings): \(baseDir.path)"
+        return CLIOutput(stdout: ([header] + plainLines).joined(separator: "\n") + "\n", stderr: "", exitCode: overallExit)
     }
 
     static func hig(_ verb: HIGVerb) throws -> CLIOutput {
@@ -239,6 +406,7 @@ extension CLIParser {
         var imagePath: String?
         var includeInferred = false
         var platform = "web"
+        var platformExplicit = false
         var staticAudit = false
         var liveAudit = false
         var rubric = false
@@ -259,7 +427,9 @@ extension CLIParser {
             if arg == "-h" || arg == "--help" { return .help(subcommand: "audit") }
             if let (flag, inline) = splitFlag(arg) {
                 switch flag {
-                case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--platform":
+                    platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    platformExplicit = true
                 case "--baseline": baseline = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--path": targetPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
@@ -300,6 +470,7 @@ extension CLIParser {
             imagePath: imagePath,
             includeInferred: includeInferred,
             platform: platform,
+            platformExplicit: platformExplicit,
             staticAudit: staticAudit,
             liveAudit: liveAudit,
             rubric: rubric,

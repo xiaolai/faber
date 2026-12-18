@@ -4,10 +4,14 @@ public struct AuditFinding: Codable, Hashable, Sendable {
     public enum Confidence: String, Codable, Sendable { case measured, inferred, advisory }
 
     public let ruleId: String
+    public let legacyAlias: String?
     public let tier: Tier
     public let severity: Severity
     public let confidence: Confidence
     public let message: String
+    public let path: String?
+    public let line: Int?
+    public let snippet: String?
     public let ref: String?
     public let bounds: AgentRect?
     public let mutedReason, officialCitation, nativeFix: String?
@@ -17,18 +21,24 @@ public struct AuditFinding: Codable, Hashable, Sendable {
     }
 
     public init(ruleId: String, tier: Tier, severity: Severity, confidence: Confidence, message: String,
+                path: String? = nil, line: Int? = nil, snippet: String? = nil, legacyAlias: String? = nil,
                 ref: String? = nil, bounds: AgentRect? = nil, mutedReason: String? = nil,
                 officialCitation: String? = nil, nativeFix: String? = nil) throws {
         guard !ruleId.isEmpty, ref.map(isElementRef) != false,
+              (line == nil || line! >= 0),
               mutedReason?.allSatisfy(\.isWhitespace) != true,
               tier != .rubric || confidence == .advisory else {
             throw AgentContractError.invalid("invalid audit identity, suppression reason or rubric confidence")
         }
         self.ruleId = ruleId
+        self.legacyAlias = legacyAlias
         self.tier = tier
         self.severity = severity
         self.confidence = confidence
         self.message = message
+        self.path = path
+        self.line = line
+        self.snippet = snippet
         self.ref = ref
         self.bounds = bounds
         self.mutedReason = mutedReason
@@ -41,7 +51,12 @@ public struct AuditFinding: Codable, Hashable, Sendable {
         try self.init(
             ruleId: c.decode(String.self, forKey: .ruleId), tier: c.decode(Tier.self, forKey: .tier),
             severity: c.decode(Severity.self, forKey: .severity), confidence: c.decode(Confidence.self, forKey: .confidence),
-            message: c.decode(String.self, forKey: .message), ref: c.decodeIfPresent(String.self, forKey: .ref),
+            message: c.decode(String.self, forKey: .message),
+            path: c.decodeIfPresent(String.self, forKey: .path),
+            line: c.decodeIfPresent(Int.self, forKey: .line),
+            snippet: c.decodeIfPresent(String.self, forKey: .snippet),
+            legacyAlias: c.decodeIfPresent(String.self, forKey: .legacyAlias),
+            ref: c.decodeIfPresent(String.self, forKey: .ref),
             bounds: c.decodeIfPresent(AgentRect.self, forKey: .bounds),
             mutedReason: c.decodeIfPresent(String.self, forKey: .mutedReason),
             officialCitation: c.decodeIfPresent(String.self, forKey: .officialCitation),

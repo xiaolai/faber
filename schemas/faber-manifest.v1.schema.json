@@ -63,6 +63,16 @@
       "type": "array",
       "items": { "$ref": "#/$defs/nonBlank" }
     },
+    "exclude": {
+      "description": "Additional directory names or glob patterns excluded from static and asset scanning.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/nonBlank" }
+    },
+    "token_files": {
+      "description": "Additional canonical design-token definition file patterns exempt from raw-color TOK-002 checks.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/nonBlank" }
+    },
     "targets": {
       "type": "object",
       "minProperties": 1,

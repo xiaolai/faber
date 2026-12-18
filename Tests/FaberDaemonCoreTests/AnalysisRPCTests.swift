@@ -166,7 +166,10 @@ struct AnalysisRPCTests {
             "static": .bool(true), "targetPath": .string(html.path), "platform": .string("web")
         ])).decode(AuditReceipt.self)
         #expect(result.exitCode == 1)
-        #expect(result.findings.contains { $0.ruleId == "web.a11y.div-click" })
+        let finding = try #require(result.findings.first { $0.ruleId == "web.a11y.div-click" })
+        #expect(finding.path == "index.html")
+        #expect(finding.line == 1)
+        #expect(finding.snippet?.contains("onClick") == true)
     }
 }
 #endif
