@@ -113,16 +113,17 @@ def evaluate_tier2(
         findings.append(make_finding("VIS-001", "Tier 2 evidence root must be a JSON object.", path=file_str))
         return "FAIL", findings, {"evidence_found": True}
 
+    raw_plat = str(data.get("platform") or data.get("os") or "").strip()
+    norm_plat = platform_key(raw_plat.lower()) if raw_plat else ""
+
     if platform is not None:
-        raw_obs = str(data.get("platform") or data.get("os") or "").strip()
-        if raw_obs:
-            obs_norm = platform_key(raw_obs.lower())
-            if obs_norm != platform:
+        if norm_plat:
+            if norm_plat != platform:
                 mismatch = make_finding(
                     "PROV-002",
-                    f"Tier 2 evidence platform '{raw_obs}' does not match requested --platform '{platform}'.",
+                    f"Tier 2 evidence platform '{raw_plat}' does not match requested --platform '{platform}'.",
                     path=file_str,
-                    snippet=raw_obs,
+                    snippet=raw_plat,
                 )
                 return "FAIL", [mismatch], {"evidence_found": True, "platform_mismatch": True}
         elif require_tier2:
@@ -133,7 +134,7 @@ def evaluate_tier2(
             )
             return "FAIL", [missing_plat], {"evidence_found": True, "platform_mismatch": True}
 
-    reason = observation_infra_reason(data, str(data.get("platform", "")))
+    reason = observation_infra_reason(data, norm_plat)
     # VIS-003: Zero Gallery-Only Sign-Off
     bundle_id = str(data.get("bundleId") or data.get("applicationId") or "").strip()
     window_title = str(data.get("windowTitle") or "").strip()
@@ -262,7 +263,7 @@ def evaluate_tier2(
             findings.append(make_finding("layout.sibling-overlap", "Overlapping non-layered sibling controls detected.", path=file_str))
 
     # GTK restoration uses a two-pixel allowance. Other window probes use one point.
-    linux = data.get("platform") == "linux"
+    linux = norm_plat == "linux"
     limit = 2.0 if linux else 1.0
     if data.get("relaunchFrameDeltaPt") is not None and abs(float(data["relaunchFrameDeltaPt"])) > limit:
         findings.append(make_finding(

@@ -1368,6 +1368,79 @@ def test_codex_round5_hardening_2166(tmp_path: Path):
     assert mc_res["verdict"] == "PASS"
 
 
+def test_codex_round6_final_p1_hardening_2166(tmp_path: Path):
+    # 1. CSS: later global visible shadow beats earlier @media box-shadow:none;
+    #    @media revocation after global shadow flags global child outline:none;
+    #    !important outline beats normal outline-style:unset;
+    #    :nth-child(1 of :is(:invalid), .ok) is rejected
+    css_order = """
+    @media (max-width: 600px) {
+      .later:has(:focus-visible) { box-shadow: none; }
+      .later input:focus-visible { outline: none; }
+    }
+    .later:has(:focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+
+    .imp:has(:focus-visible) { outline: 2px solid red !important; outline-style: unset; }
+    .imp input:focus-visible { outline: none; }
+    """
+    assert [f for f in analyze_css(Path("r6_good.css"), css_order) if f.rule_id == "web.focus.outline-none"] == []
+
+    css_bad = """
+    .rev:has(:focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+    .rev input:focus-visible { outline: none; }
+    @media (max-width: 600px) {
+      .rev:has(:focus-visible) { box-shadow: none; }
+    }
+
+    .nth2:has(:nth-child(1 of :is(:invalid), .ok)):focus-visible { border-color: var(--error); }
+    """
+    r6_bad = analyze_css(Path("r6_bad.css"), css_bad)
+    assert len([f for f in r6_bad if f.rule_id == "web.focus.outline-none"]) == 1
+    assert len([f for f in r6_bad if f.rule_id == "TOK-002"]) == 1
+
+    # 2. Swift: formUnion(mask.subtracting(.fullSizeContentView)) ignored; nested else block in panel function exempt
+    swift_r6 = """
+    import AppKit
+    import SwiftUI
+
+    func safeUnion(w: NSWindow, mask: NSWindow.StyleMask) {
+        w.styleMask.formUnion(mask.subtracting(.fullSizeContentView))
+    }
+
+    func nestedPanelAssign(flag: Bool) {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        if flag {
+            panel.orderOut(nil)
+        } else {
+            panel.contentView = NSHostingView(rootView: Text("HUD"))
+        }
+    }
+    """
+    assert [f for f in analyze_swift(Path("R6.swift"), swift_r6, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    # 3. Tier 2: mixed-case "Linux" gets Linux 2pt settle tolerance consistently
+    linux_ev = tmp_path / "linux_mixed_case"
+    (linux_ev / "evidence").mkdir(parents=True)
+    (linux_ev / "evidence" / "state-matrix.json").write_text(
+        json.dumps({
+            "platform": "Linux",
+            "bundleId": "com.example.demo",
+            "windowTitle": "Demo",
+            "relaunchFrameDeltaPt": 1.5,
+            "states": {
+                "multi_view": True,
+                "populated_scrolled": True,
+                "interactive": True,
+                "light_mode": True,
+                "dark_mode": True,
+            },
+        }),
+        encoding="utf-8",
+    )
+    assert run_gate(linux_ev, strict=True, require_tier2=True, platform="linux")["verdict"] == "PASS"
+
+
+
 
 
 

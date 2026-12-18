@@ -245,7 +245,7 @@ CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001"
 
 APPKIT_WINDOW_CHROME_RE = re.compile(
     r"\btitlebarAppearsTransparent\s*=(?!=)\s*(?!false\b)\S+"
-    r"|\.styleMask\.(?:insert|formUnion)\s*\([^)]*\.fullSizeContentView\b"
+    r"|\.styleMask\.(?:insert|formUnion)\s*\((?:(?!\b(?:subtracting|remove)\b)[^)])*\.fullSizeContentView\b"
     r"|\.styleMask\.remove\s*\([^)]*\.titled\b"
     r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:\[[^\]]*\.fullSizeContentView\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*\.fullSizeContentView\b)"
     r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
@@ -320,6 +320,9 @@ def _enclosing_brace_scopes(code: str, pos: int) -> List[str]:
     return scopes
 
 
+_TYPE_DECL_HEADER_RE = re.compile(r"\b(?:class|struct|enum|actor|extension|protocol)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+
+
 def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> bool:
     """Return True only when the hosting/effect view at `pos` is inside a non-activating NSPanel overlay scope (never a main/NSWindow scope)."""
     scopes = _enclosing_brace_scopes(code, pos)
@@ -330,22 +333,18 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
         if panel_names
         else None
     )
-    inner = scopes[0]
-    if MAIN_WINDOW_TARGET_RE.search(inner):
-        return False
-    if _has_direct_non_activating_nspanel_call(inner):
-        return True
-    if panel_re is not None and panel_re.search(inner):
-        return True
-    # Only allow outer enclosing scope if that scope IS itself a non-activating NSPanel subclass declaration
-    # (never because a sibling method in an unrelated controller happened to construct a panel).
-    if len(scopes) >= 2 and panel_names:
-        outer = scopes[1]
-        if MAIN_WINDOW_TARGET_RE.search(outer):
+    # Walk outward from innermost control-flow block (`if`/`else`/etc.) up through the enclosing function/init,
+    # stopping at the enclosing type declaration (which only qualifies if ITSELF is a non-activating NSPanel subclass).
+    for scope in scopes:
+        if MAIN_WINDOW_TARGET_RE.search(scope):
             return False
-        outer_header = outer.split("{", 1)[0]
-        m = re.search(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\b", outer_header)
-        if m and m.group(1) in panel_names:
+        header = scope.split("{", 1)[0]
+        type_match = _TYPE_DECL_HEADER_RE.search(header)
+        if type_match:
+            return bool(panel_names and type_match.group(1) in panel_names)
+        if _has_direct_non_activating_nspanel_call(scope):
+            return True
+        if panel_re is not None and panel_re.search(scope):
             return True
     return False
 
