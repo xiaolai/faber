@@ -103,4 +103,121 @@ struct ResourceGovernorTests {
         }
         #expect(!FileManager.default.fileExists(atPath: root.path))
     }
+
+    @Test func sixTierRAMCapacitySlots() throws {
+        let tiers: [(UInt64, Int)] = [
+            (16, 0),
+            (24, 1),
+            (32, 1),
+            (48, 2),
+            (64, 2),
+            (128, 2),
+        ]
+        // 1. Formula verification across all 6 tiers.
+        let computed = tiers.map { ResourceGovernor.defaultDesktopGuestSlots(physicalRAM: $0.0 * gib) }
+        #expect(computed == [0, 1, 1, 2, 2, 2])
+
+        // 2. Live admission verification: admit default 8 GiB macOS guests until refused.
+        for (ramGiB, expectedSlots) in tiers {
+            let governor = ResourceGovernor(physicalRAM: ramGiB * gib, capacity: { _ in .max })
+            #expect(governor.defaultDesktopGuestSlots == expectedSlots)
+            var admitted = 0
+            for idx in 0..<4 {
+                if (try? governor.admit(.init(platform: .macos), id: "guest-\(idx)")) != nil {
+                    admitted += 1
+                }
+            }
+            #expect(admitted == expectedSlots)
+        }
+    }
+
+    @Test func diskUnknownAndUnmeasuredZeroWebRejected() throws {
+        // Unknown disk capacity must fail closed with .unavailable + remediation.
+        let unknownDiskGovernor = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in nil })
+        let native = ResourceGovernor.WorkloadBudget(
+            workloadId: "w-native",
+            guestId: "faber-macos",
+            kind: .native
+        )
+        let preflight = unknownDiskGovernor.dryRun(native)
+        #expect(preflight.availability == .unavailable)
+        #expect(preflight.displayState == .unavailable)
+        #expect(preflight.remediation?.isEmpty == false)
+        #expect(throws: ResourceGovernor.Refusal.self) {
+            try unknownDiskGovernor.admitWorkload(native)
+        }
+
+        // Unmeasured Web workload must NEVER pretend to be zero-cost.
+        let healthyGovernor = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 100 * gib })
+        let zeroWeb = ResourceGovernor.WorkloadBudget(
+            workloadId: "w-zero-web",
+            guestId: "faber-macos",
+            kind: .browserSafari,
+            guestInternalRAMBytes: 0,
+            guestInternalDiskBytes: 0,
+            measured: false
+        )
+        let webPreflight = healthyGovernor.dryRun(zeroWeb)
+        #expect(webPreflight.availability == .unavailable)
+        #expect(webPreflight.remediation?.isEmpty == false)
+        #expect(throws: ResourceGovernor.Refusal.self) {
+            try healthyGovernor.admitWorkload(zeroWeb)
+        }
+    }
+
+    @Test func dryRunZeroSideEffectsAndTwoLayerAccounting() throws {
+        let governor = ResourceGovernor(physicalRAM: 32 * gib, capacity: { _ in 100 * gib })
+        let usageBefore = governor.usage
+        let guestBefore = governor.guestInternalUsage(for: "faber-macos")
+
+        let native = ResourceGovernor.WorkloadBudget(
+            workloadId: "job-native",
+            guestId: "faber-macos",
+            kind: .native
+        )
+        let firstDry = governor.dryRun(native)
+        #expect(firstDry.availability == .available)
+        #expect(firstDry.reusedGuestId == nil)
+        #expect(firstDry.incrementalHostRAMBytes == 9 * gib)
+        #expect(firstDry.incrementalHostDiskBytes == 10 * gib)
+        #expect(firstDry.incrementalGuestRAMBytes == 512 * ResourceGovernor.mib)
+        #expect(firstDry.incrementalGuestDiskBytes == 256 * ResourceGovernor.mib)
+
+        // Zero side effects proof: governor state is completely unchanged after dryRun.
+        #expect(governor.usage == usageBefore)
+        #expect(governor.guestInternalUsage(for: "faber-macos") == guestBefore)
+        #expect(!governor.hasHostGuest("faber-macos"))
+
+        // Admit native workload on faber-macos (host charges 9 GiB once, guest internal charges 512 MiB).
+        _ = try governor.admitWorkload(native)
+        #expect(governor.usage.reservedBytes == 11 * gib) // 2 GiB base + 9 GiB VM (NOT 11.5 GiB!)
+        #expect(governor.usage.activeHeavyVMs == 1)
+        #expect(governor.guestInternalUsage(for: "faber-macos").internalRAMReservedBytes == 512 * ResourceGovernor.mib)
+
+        // Dry-run Safari on the SAME guest while native holds foreground:
+        // must show reusedGuestId, 0 incremental host RAM/disk, and queued due to foreground lock.
+        let safari = ResourceGovernor.WorkloadBudget(
+            workloadId: "job-safari",
+            guestId: "faber-macos",
+            kind: .browserSafari
+        )
+        let safariDry = governor.dryRun(safari, activeForegroundJob: "job-native")
+        #expect(safariDry.availability == .queued)
+        #expect(safariDry.reusedGuestId == "faber-macos")
+        #expect(safariDry.incrementalHostRAMBytes == 0)
+        #expect(safariDry.incrementalHostDiskBytes == 0)
+        #expect(safariDry.exclusiveDisplayLockedBy == "job-native")
+        #expect(safariDry.queueReason != nil)
+
+        // Still zero side effects from safariDry.
+        #expect(governor.guestInternalUsage(for: "faber-macos").activeWorkloadIds == ["job-native"])
+
+        // Pause keeps host RAM + guest internal RAM; suspend refunds RAM while keeping disk.
+        governor.updateWorkloadState("job-native", on: "faber-macos", state: .paused)
+        #expect(governor.usage.reservedBytes == 11 * gib)
+        #expect(governor.usage.cloneGrowthBytes == 10 * gib)
+        governor.updateWorkloadState("job-native", on: "faber-macos", state: .suspended)
+        #expect(governor.usage.reservedBytes == 2 * gib)
+        #expect(governor.usage.cloneGrowthBytes == 10 * gib)
+    }
 }

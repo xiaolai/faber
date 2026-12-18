@@ -8,12 +8,149 @@ import Synchronization
 public final class ResourceGovernor: Sendable {
     public static let shared = ResourceGovernor()
     public static let gib: UInt64 = 1 << 30
+    public static let mib: UInt64 = 1 << 20
     public static let baselineBytes = 2 * gib
     public static let diskFloorBytes = 16 * gib
+    public static let defaultDesktopGuestBytes = 9 * gib
+    public static let defaultGuestInternalRAMBudgetBytes = 4 * gib
+    public static let defaultGuestInternalDiskBudgetBytes = 2 * gib
 
     public enum Pressure: String, Codable, Sendable { case normal, warning, critical }
     public enum State: String, Codable, Sendable { case running, paused, suspended }
-    public struct Reservation: Equatable, Sendable {
+
+    public enum DisplayState: String, Codable, Sendable {
+        case live, sampled, historical, queued, suspended, unavailable
+    }
+
+    public enum Availability: String, Codable, Sendable {
+        case available, queued, unavailable, rejected
+    }
+
+    public enum WorkloadKind: String, Codable, Sendable {
+        case vmGuest
+        case native
+        case browserSafari
+        case browserChrome
+        case browserFirefox
+        case browserPreview
+
+        public var isBrowser: Bool {
+            switch self {
+            case .browserSafari, .browserChrome, .browserFirefox, .browserPreview:
+                return true
+            case .vmGuest, .native:
+                return false
+            }
+        }
+    }
+
+    /// Two-layer guest-internal budget (counted inside the guest, never added onto host RAM).
+    public struct GuestInternalLimits: Codable, Equatable, Sendable {
+        public let ramBudgetBytes: UInt64
+        public let tempDiskBudgetBytes: UInt64
+
+        public init(
+            ramBudgetBytes: UInt64 = ResourceGovernor.defaultGuestInternalRAMBudgetBytes,
+            tempDiskBudgetBytes: UInt64 = ResourceGovernor.defaultGuestInternalDiskBudgetBytes
+        ) {
+            self.ramBudgetBytes = ramBudgetBytes
+            self.tempDiskBudgetBytes = tempDiskBudgetBytes
+        }
+    }
+
+    /// Guest-internal usage snapshot for a single physical guest.
+    public struct GuestInternalUsage: Codable, Equatable, Sendable {
+        public let guestId: String
+        public let internalRAMReservedBytes: UInt64
+        public let internalRAMBudgetBytes: UInt64
+        public let internalDiskReservedBytes: UInt64
+        public let internalDiskBudgetBytes: UInt64
+        public let activeWorkloadIds: [String]
+    }
+
+    /// A workload scheduled onto a physical guest (e.g. native app or Safari/Chrome/Firefox inside a shared macOS VM).
+    public struct WorkloadBudget: Codable, Equatable, Sendable {
+        public let workloadId: String
+        public let guestId: String
+        public let kind: WorkloadKind
+        public let hostGuestReservation: Reservation
+        public let guestInternalRAMBytes: UInt64
+        public let guestInternalDiskBytes: UInt64
+        public let requiresExclusiveForeground: Bool
+        public let measured: Bool
+
+        public init(
+            workloadId: String,
+            guestId: String,
+            kind: WorkloadKind,
+            hostGuestReservation: Reservation = Reservation(platform: .macos),
+            guestInternalRAMBytes: UInt64? = nil,
+            guestInternalDiskBytes: UInt64? = nil,
+            requiresExclusiveForeground: Bool = true,
+            measured: Bool = false
+        ) {
+            self.workloadId = workloadId
+            self.guestId = guestId
+            self.kind = kind
+            self.hostGuestReservation = hostGuestReservation
+            self.guestInternalRAMBytes = guestInternalRAMBytes ?? Self.defaultInternalRAM(for: kind)
+            self.guestInternalDiskBytes = guestInternalDiskBytes ?? Self.defaultInternalDisk(for: kind)
+            self.requiresExclusiveForeground = requiresExclusiveForeground
+            self.measured = measured
+        }
+
+        public static func defaultInternalRAM(for kind: WorkloadKind) -> UInt64 {
+            switch kind {
+            case .browserSafari, .browserChrome, .browserFirefox:
+                return 1 * ResourceGovernor.gib
+            case .browserPreview:
+                return 768 * ResourceGovernor.mib
+            case .native:
+                return 512 * ResourceGovernor.mib
+            case .vmGuest:
+                return 256 * ResourceGovernor.mib
+            }
+        }
+
+        public static func defaultInternalDisk(for kind: WorkloadKind) -> UInt64 {
+            switch kind {
+            case .browserSafari, .browserChrome, .browserFirefox:
+                return 512 * ResourceGovernor.mib
+            case .browserPreview:
+                return 384 * ResourceGovernor.mib
+            case .native:
+                return 256 * ResourceGovernor.mib
+            case .vmGuest:
+                return 256 * ResourceGovernor.mib
+            }
+        }
+    }
+
+    public struct ReclaimableItem: Codable, Equatable, Sendable {
+        public let id: String
+        public let guestId: String
+        public let action: String
+        public let reclaimableRAMBytes: UInt64
+        public let reclaimableDiskBytes: UInt64
+    }
+
+    /// Result of a zero-side-effect `dryRun` preflight check.
+    public struct PreflightResult: Codable, Equatable, Sendable {
+        public let availability: Availability
+        public let displayState: DisplayState
+        public let reusedGuestId: String?
+        public let incrementalHostRAMBytes: UInt64
+        public let incrementalHostDiskBytes: UInt64
+        public let incrementalGuestRAMBytes: UInt64
+        public let incrementalGuestDiskBytes: UInt64
+        public let exclusiveDisplayLockedBy: String?
+        public let queueReason: String?
+        public let remediation: String?
+        public let reclaimable: [ReclaimableItem]
+        public let usageSnapshot: Usage
+    }
+
+    public struct Reservation: Codable, Equatable, Sendable {
         public let platform: FaberPlatform
         public let ramBytes, growthBytes: UInt64
         public var heavy: Bool { [.macos, .windows, .linux].contains(platform) }
@@ -28,11 +165,36 @@ public final class ResourceGovernor: Sendable {
                 ramBytes = (guestRAMBytes ?? 2 * gib).addingSaturated(gib / 2)
                 growthBytes = 4 * gib
             case .web:
-                // Shared Playwright process is included in the daemon baseline.
+                // Legacy single-layer compatibility: shared Playwright preview process.
+                // Formal browser workloads use WorkloadBudget with non-zero conservative guest ceilings.
                 ramBytes = 0
                 growthBytes = 0
             }
         }
+    }
+
+    /// Exact host RAM budget policy:
+    /// limit = max(0, min(ram * 0.6, ram - 10 GiB)),
+    /// 2 GiB base overhead, 9 GiB per default 8 GiB desktop guest, max 2 heavy concurrent guests.
+    /// Produces [0, 1, 1, 2, 2, 2] for 16, 24, 32, 48, 64, 128 GiB.
+    public static func memoryCeilingBytes(for physicalRAM: UInt64) -> UInt64 {
+        min(physicalRAM / 5 * 3 + physicalRAM % 5 * 3 / 5, physicalRAM - min(physicalRAM, 10 * gib))
+    }
+
+    public static func defaultDesktopGuestSlots(physicalRAM: UInt64, maxActiveHeavyVMs: Int = 2) -> Int {
+        let cap = min(2, max(0, maxActiveHeavyVMs))
+        let limit = memoryCeilingBytes(for: physicalRAM)
+        guard limit > baselineBytes else { return 0 }
+        let usable = limit - baselineBytes
+        let slots = Int(usable / defaultDesktopGuestBytes)
+        return min(cap, max(0, slots))
+    }
+
+    public var defaultDesktopGuestSlots: Int {
+        let limit = ceilingBytes
+        guard limit > Self.baselineBytes else { return 0 }
+        let usable = limit - Self.baselineBytes
+        return min(maxActiveHeavyVMs, max(0, Int(usable / Self.defaultDesktopGuestBytes)))
     }
 
     public struct Usage: Codable, Equatable, Sendable {
@@ -60,8 +222,14 @@ public final class ResourceGovernor: Sendable {
         var priority = 0
         var lastUse: UInt64 = 0
     }
+    private struct WorkloadEntry {
+        let workload: WorkloadBudget
+        var state: State = .running
+    }
     private struct Inventory {
         var entries: [String: Entry] = [:]
+        var guestLimits: [String: GuestInternalLimits] = [:]
+        var guestWorkloads: [String: [String: WorkloadEntry]] = [:]
         var pressure: Pressure = .normal
         var clock: UInt64 = 0
     }
@@ -74,10 +242,465 @@ public final class ResourceGovernor: Sendable {
     public init(physicalRAM: UInt64 = ProcessInfo.processInfo.physicalMemory, maxActiveHeavyVMs: Int = 2,
                 volume: URL = LocalVMManager.defaultVMRootDirectory,
                 capacity: @escaping @Sendable (URL) -> UInt64? = ResourceGovernor.availableCapacity) {
-        ceilingBytes = min(physicalRAM / 5 * 3 + physicalRAM % 5 * 3 / 5, physicalRAM - min(physicalRAM, 10 * Self.gib))
+        ceilingBytes = Self.memoryCeilingBytes(for: physicalRAM)
         self.maxActiveHeavyVMs = min(2, max(1, maxActiveHeavyVMs))
         self.capacity = capacity
         self.volume = volume
+    }
+
+    public func configureGuestLimits(_ limits: GuestInternalLimits, for guestId: String) {
+        inventory.withLock { state in
+            state.guestLimits[guestId] = limits
+        }
+    }
+
+    private func guestUsage(_ state: Inventory, guestId: String) -> GuestInternalUsage {
+        let limits = state.guestLimits[guestId] ?? GuestInternalLimits()
+        let workloads = state.guestWorkloads[guestId] ?? [:]
+        var ram: UInt64 = 0
+        var disk: UInt64 = 0
+        var ids: [String] = []
+        for (id, entry) in workloads {
+            disk = disk.addingSaturated(entry.workload.guestInternalDiskBytes)
+            if entry.state != .suspended {
+                ram = ram.addingSaturated(entry.workload.guestInternalRAMBytes)
+            }
+            ids.append(id)
+        }
+        ids.sort()
+        return GuestInternalUsage(
+            guestId: guestId,
+            internalRAMReservedBytes: ram,
+            internalRAMBudgetBytes: limits.ramBudgetBytes,
+            internalDiskReservedBytes: disk,
+            internalDiskBudgetBytes: limits.tempDiskBudgetBytes,
+            activeWorkloadIds: ids
+        )
+    }
+
+    public func guestInternalUsage(for guestId: String) -> GuestInternalUsage {
+        inventory.withLock { guestUsage($0, guestId: guestId) }
+    }
+
+    public func hasHostGuest(_ guestId: String) -> Bool {
+        inventory.withLock { $0.entries[guestId] != nil }
+    }
+
+    public func hostGuestState(_ guestId: String) -> State? {
+        inventory.withLock { $0.entries[guestId]?.state }
+    }
+
+    private func reclaimableItems(_ state: Inventory, excludingGuest: String? = nil) -> [ReclaimableItem] {
+        var items: [ReclaimableItem] = []
+        for (id, entry) in state.entries {
+            if id == excludingGuest { continue }
+            if entry.state == .running || entry.state == .paused {
+                items.append(ReclaimableItem(
+                    id: id,
+                    guestId: id,
+                    action: entry.background ? "suspend" : "stop",
+                    reclaimableRAMBytes: entry.reservation.ramBytes,
+                    reclaimableDiskBytes: entry.background ? 0 : entry.reservation.growthBytes
+                ))
+            } else if entry.state == .suspended, entry.reservation.growthBytes > 0 {
+                items.append(ReclaimableItem(
+                    id: id,
+                    guestId: id,
+                    action: "stop",
+                    reclaimableRAMBytes: 0,
+                    reclaimableDiskBytes: entry.reservation.growthBytes
+                ))
+            }
+        }
+        return items.sorted { $0.id < $1.id }
+    }
+
+    /// Pure zero-side-effect preflight. Never mutates state or holds any reservation.
+    public func dryRun(
+        _ workload: WorkloadBudget,
+        at url: URL? = nil,
+        activeForegroundJob: String? = nil
+    ) -> PreflightResult {
+        inventory.withLock { state in
+            evaluatePreflight(state, workload: workload, at: url, activeForegroundJob: activeForegroundJob)
+        }
+    }
+
+    private func evaluatePreflight(
+        _ state: Inventory,
+        workload: WorkloadBudget,
+        at url: URL?,
+        activeForegroundJob: String?
+    ) -> PreflightResult {
+        let current = usage(state)
+        let existingGuest = state.entries[workload.guestId]
+        let reusedGuestId: String? = existingGuest != nil ? workload.guestId : nil
+        let guestInternal = guestUsage(state, guestId: workload.guestId)
+
+        // Incremental host cost: counted ONCE per physical guest.
+        let incrementalHostRAM: UInt64
+        let incrementalHostDisk: UInt64
+        let addsHeavyVM: Bool
+        if let existing = existingGuest {
+            switch existing.state {
+            case .running, .paused:
+                incrementalHostRAM = 0
+                incrementalHostDisk = 0
+                addsHeavyVM = false
+            case .suspended:
+                incrementalHostRAM = existing.reservation.ramBytes
+                incrementalHostDisk = 0
+                addsHeavyVM = existing.reservation.heavy
+            }
+        } else {
+            incrementalHostRAM = workload.hostGuestReservation.ramBytes
+            incrementalHostDisk = workload.hostGuestReservation.growthBytes
+            addsHeavyVM = workload.hostGuestReservation.heavy
+        }
+
+        let reclaimable = reclaimableItems(state, excludingGuest: reusedGuestId)
+
+        // 1. Unmeasured workload must never pretend to be zero-cost.
+        if !workload.measured && (workload.guestInternalRAMBytes == 0 || workload.guestInternalDiskBytes == 0) {
+            return PreflightResult(
+                availability: .unavailable,
+                displayState: .unavailable,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: nil,
+                remediation: "Unmeasured workload requires a non-zero conservative RAM and disk ceiling before admission.",
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+
+        // 2. Permanent hard-ceiling rejections (must reject immediately, never queue).
+        let hostUsableRAM = ceilingBytes > Self.baselineBytes ? ceilingBytes - Self.baselineBytes : 0
+        if existingGuest == nil {
+            if workload.hostGuestReservation.ramBytes > hostUsableRAM {
+                return PreflightResult(
+                    availability: .rejected,
+                    displayState: .unavailable,
+                    reusedGuestId: nil,
+                    incrementalHostRAMBytes: incrementalHostRAM,
+                    incrementalHostDiskBytes: incrementalHostDisk,
+                    incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                    incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                    exclusiveDisplayLockedBy: activeForegroundJob,
+                    queueReason: nil,
+                    remediation: "Requested guest RAM (\(workload.hostGuestReservation.ramBytes) bytes) permanently exceeds host usable RAM ceiling (\(hostUsableRAM) bytes). Reduce guest memory or use a host with more RAM.",
+                    reclaimable: reclaimable,
+                    usageSnapshot: current
+                )
+            }
+            if workload.hostGuestReservation.heavy && maxActiveHeavyVMs == 0 {
+                return PreflightResult(
+                    availability: .rejected,
+                    displayState: .unavailable,
+                    reusedGuestId: nil,
+                    incrementalHostRAMBytes: incrementalHostRAM,
+                    incrementalHostDiskBytes: incrementalHostDisk,
+                    incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                    incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                    exclusiveDisplayLockedBy: activeForegroundJob,
+                    queueReason: nil,
+                    remediation: "Host policy allows 0 heavy desktop VMs.",
+                    reclaimable: reclaimable,
+                    usageSnapshot: current
+                )
+            }
+        }
+        if workload.guestInternalRAMBytes > guestInternal.internalRAMBudgetBytes {
+            return PreflightResult(
+                availability: .rejected,
+                displayState: .unavailable,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: nil,
+                remediation: "Workload internal RAM (\(workload.guestInternalRAMBytes) bytes) exceeds guest hard ceiling (\(guestInternal.internalRAMBudgetBytes) bytes).",
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+        if workload.guestInternalDiskBytes > guestInternal.internalDiskBudgetBytes {
+            return PreflightResult(
+                availability: .rejected,
+                displayState: .unavailable,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: nil,
+                remediation: "Workload temp disk (\(workload.guestInternalDiskBytes) bytes) exceeds guest temp disk ceiling (\(guestInternal.internalDiskBudgetBytes) bytes).",
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+
+        // 3. Disk headroom MUST be known and sufficient before admitting heavy or formal workloads.
+        let requiredDisk = Self.diskFloorBytes
+            .addingSaturated(current.cloneGrowthBytes)
+            .addingSaturated(incrementalHostDisk)
+            .addingSaturated(workload.guestInternalDiskBytes)
+        let availableDisk = capacity(url ?? volume)
+        guard let availableDisk else {
+            return PreflightResult(
+                availability: .unavailable,
+                displayState: .unavailable,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: nil,
+                remediation: "Disk headroom is unknown; verify APFS volume availability before launching heavy or browser jobs.",
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+        if availableDisk < requiredDisk {
+            return PreflightResult(
+                availability: .unavailable,
+                displayState: .unavailable,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: nil,
+                remediation: "Insufficient disk headroom (\(availableDisk) < \(requiredDisk) bytes). Free disk space or stop suspended clones.",
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+
+        // 4. Critical memory pressure blocks new starts.
+        if state.pressure == .critical {
+            return PreflightResult(
+                availability: .unavailable,
+                displayState: .unavailable,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: nil,
+                remediation: "Critical host memory pressure; suspend or stop active guests and retry.",
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+
+        // 5. Temporary shortages -> queue (never preempt active session).
+        if workload.requiresExclusiveForeground, let holder = activeForegroundJob, holder != workload.workloadId {
+            return PreflightResult(
+                availability: .queued,
+                displayState: .queued,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: holder,
+                queueReason: "Foreground display lock on guest '\(workload.guestId)' is held by '\(holder)'",
+                remediation: nil,
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+        if addsHeavyVM && current.activeHeavyVMs >= maxActiveHeavyVMs {
+            return PreflightResult(
+                availability: .queued,
+                displayState: .queued,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: "Heavy VM concurrency limit (\(maxActiveHeavyVMs)) temporarily reached",
+                remediation: nil,
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+        if current.reservedBytes.addingSaturated(incrementalHostRAM) > ceilingBytes {
+            return PreflightResult(
+                availability: .queued,
+                displayState: .queued,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: "Host RAM ceiling temporarily reached by other active guests",
+                remediation: nil,
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+        if guestInternal.internalRAMReservedBytes.addingSaturated(workload.guestInternalRAMBytes) > guestInternal.internalRAMBudgetBytes {
+            return PreflightResult(
+                availability: .queued,
+                displayState: .queued,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: "Guest '\(workload.guestId)' internal RAM budget temporarily exhausted",
+                remediation: nil,
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+        if guestInternal.internalDiskReservedBytes.addingSaturated(workload.guestInternalDiskBytes) > guestInternal.internalDiskBudgetBytes {
+            return PreflightResult(
+                availability: .queued,
+                displayState: .queued,
+                reusedGuestId: reusedGuestId,
+                incrementalHostRAMBytes: incrementalHostRAM,
+                incrementalHostDiskBytes: incrementalHostDisk,
+                incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+                incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+                exclusiveDisplayLockedBy: activeForegroundJob,
+                queueReason: "Guest '\(workload.guestId)' temp disk budget temporarily exhausted",
+                remediation: nil,
+                reclaimable: reclaimable,
+                usageSnapshot: current
+            )
+        }
+
+        // 6. Ready for immediate atomic admission.
+        return PreflightResult(
+            availability: .available,
+            displayState: existingGuest?.state == .suspended ? .suspended : .live,
+            reusedGuestId: reusedGuestId,
+            incrementalHostRAMBytes: incrementalHostRAM,
+            incrementalHostDiskBytes: incrementalHostDisk,
+            incrementalGuestRAMBytes: workload.guestInternalRAMBytes,
+            incrementalGuestDiskBytes: workload.guestInternalDiskBytes,
+            exclusiveDisplayLockedBy: activeForegroundJob,
+            queueReason: nil,
+            remediation: nil,
+            reclaimable: reclaimable,
+            usageSnapshot: current
+        )
+    }
+
+    /// Atomically re-check and reserve host guest (counted once) + guest-internal workload budget.
+    @discardableResult
+    public func admitWorkload(
+        _ workload: WorkloadBudget,
+        at url: URL? = nil,
+        activeForegroundJob: String? = nil
+    ) throws -> PreflightResult {
+        try inventory.withLock { state in
+            guard !workload.workloadId.isEmpty, !workload.guestId.isEmpty else {
+                throw LiveRuntimeError.invalidInput("Workload and guest IDs must be non-empty")
+            }
+            if state.guestWorkloads[workload.guestId]?[workload.workloadId] != nil {
+                throw LiveRuntimeError.invalidInput("Duplicate workload admission")
+            }
+            let preflight = evaluatePreflight(state, workload: workload, at: url, activeForegroundJob: activeForegroundJob)
+            guard preflight.availability == .available else {
+                throw Refusal(
+                    reason: preflight.remediation ?? preflight.queueReason ?? "Workload admission refused",
+                    usage: preflight.usageSnapshot,
+                    requestedBytes: preflight.incrementalHostRAMBytes > 0
+                        ? preflight.incrementalHostRAMBytes : workload.guestInternalRAMBytes,
+                    requiredDiskBytes: Self.diskFloorBytes
+                        .addingSaturated(preflight.usageSnapshot.cloneGrowthBytes)
+                        .addingSaturated(preflight.incrementalHostDiskBytes)
+                        .addingSaturated(workload.guestInternalDiskBytes),
+                    availableDiskBytes: capacity(url ?? volume)
+                )
+            }
+            state.clock &+= 1
+            if let existing = state.entries[workload.guestId] {
+                if existing.state == .suspended {
+                    state.entries[workload.guestId]?.state = .running
+                }
+                state.entries[workload.guestId]?.lastUse = state.clock
+            } else {
+                state.entries[workload.guestId] = Entry(
+                    reservation: workload.hostGuestReservation,
+                    state: .running,
+                    lastUse: state.clock
+                )
+            }
+            var guestMap = state.guestWorkloads[workload.guestId] ?? [:]
+            guestMap[workload.workloadId] = WorkloadEntry(workload: workload, state: .running)
+            state.guestWorkloads[workload.guestId] = guestMap
+            return preflight
+        }
+    }
+
+    /// Idempotently recover a workload + its host guest on daemon restart without double-deducting.
+    public func recoverWorkload(_ workload: WorkloadBudget, state status: State) {
+        inventory.withLock { state in
+            state.clock &+= 1
+            if let existing = state.entries[workload.guestId] {
+                // Keep the more resource-conservative host state (running/paused over suspended).
+                let mergedState: State = (existing.state == .running || status == .running) ? .running
+                    : (existing.state == .paused || status == .paused) ? .paused : .suspended
+                state.entries[workload.guestId]?.state = mergedState
+                state.entries[workload.guestId]?.lastUse = state.clock
+            } else {
+                state.entries[workload.guestId] = Entry(
+                    reservation: workload.hostGuestReservation,
+                    state: status,
+                    lastUse: state.clock
+                )
+            }
+            var guestMap = state.guestWorkloads[workload.guestId] ?? [:]
+            guestMap[workload.workloadId] = WorkloadEntry(workload: workload, state: status)
+            state.guestWorkloads[workload.guestId] = guestMap
+        }
+    }
+
+    public func updateWorkloadState(_ workloadId: String, on guestId: String, state status: State) {
+        inventory.withLock { state in
+            state.guestWorkloads[guestId]?[workloadId]?.state = status
+            if let guestMap = state.guestWorkloads[guestId], !guestMap.isEmpty {
+                let allSuspended = guestMap.values.allSatisfy { $0.state == .suspended }
+                let anyRunning = guestMap.values.contains { $0.state == .running }
+                if allSuspended {
+                    state.entries[guestId]?.state = .suspended
+                } else if anyRunning {
+                    state.entries[guestId]?.state = .running
+                } else {
+                    state.entries[guestId]?.state = .paused
+                }
+            }
+        }
+    }
+
+    public func releaseWorkload(_ workloadId: String, on guestId: String, releaseHostIfIdle: Bool = false) {
+        inventory.withLock { state in
+            state.guestWorkloads[guestId]?[workloadId] = nil
+            if state.guestWorkloads[guestId]?.isEmpty == true {
+                state.guestWorkloads[guestId] = nil
+                if releaseHostIfIdle {
+                    state.entries[guestId] = nil
+                }
+            }
+        }
     }
 
     public static func availableCapacity(at url: URL) -> UInt64? {
