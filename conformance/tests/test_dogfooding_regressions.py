@@ -2036,6 +2036,76 @@ def test_codex_round15_hardening_2166():
     assert [f for f in analyze_swift(Path("R15Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
 
 
+def test_codex_round16_final_p1_hardening_2166():
+    # 1. CSS: `! important` whitespace, bare `!important` specificity < focus `!important`,
+    #    control inside nested `@layer base { @layer controls { ... } }`, nested `@layer a, b;`, sibling `.f + .wrap input`
+    css_bad = """
+    .f1:has(:focus-visible) { outline: solid; }
+    .f1 { outline-style: none ! important; }
+    .f1 input:focus-visible { outline: none; }
+
+    .f2:has(:focus-visible) { outline-style: none !important; }
+    .f2 { outline: solid !important; }
+    .f2 input:focus-visible { outline: none; }
+
+    @layer base, overrides;
+    @layer base {
+      @layer controls {
+        .f3:has(:focus-visible) { outline: solid; }
+        .f3 input:focus-visible { outline: none; }
+      }
+    }
+    @layer overrides { .f3:has(:focus-visible) { outline-style: none; } }
+
+    @layer grp {
+      @layer a, b;
+      @layer b { .f4:has(:focus-visible) { outline-style: none; } }
+      @layer a { .f4:has(:focus-visible) { outline: solid; } }
+    }
+    .f4 input:focus-visible { outline: none; }
+
+    .f5:has(:focus-visible) { outline: solid; }
+    .f5 + .wrapper input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("r16_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 5
+
+    # 2. Swift: `.insert(.borderless)` / `.formUnion([.borderless, .resizable])` benign;
+    #    two stored panels (hud nonactivating + normal titled) -> normal flagged;
+    #    stored panel + `let v = NSVisualEffectView(); w.contentView?.addSubview(v)` flagged
+    swift_good = """
+    import AppKit
+    func benignBorderlessMask(w: NSWindow) {
+        w.styleMask.insert(.borderless)
+        w.styleMask.formUnion([.borderless, .resizable])
+    }
+    """
+    assert [f for f in analyze_swift(Path("R16Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    final class DualPanels {
+        let normal: NSPanel
+        let hud: NSPanel
+        init() {
+            self.normal = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            self.hud = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        }
+        func show() {
+            normal.contentView = NSHostingView(rootView: Text("Normal"))
+        }
+        func leak(w: NSWindow) {
+            hud.orderFront(nil)
+            let v = NSVisualEffectView()
+            w.contentView?.addSubview(v)
+        }
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R16Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
+
+
+
 
 
 

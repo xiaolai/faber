@@ -910,18 +910,48 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
 
 
 def _parse_layer_order(code: str) -> Dict[str, int]:
-    """Parse `@layer a, b, c;` and `@layer name {` declarations into hierarchical top-level ranks (so `base.controls` < `overrides`)."""
+    """Parse `@layer a, b, c;` and nested `@layer name { ... }` declarations into hierarchical cascade priority ranks."""
     top_order: Dict[str, int] = {}
     sub_order: Dict[str, int] = {}
-    for m in re.finditer(r"@layer\s+([^{;]+?)\s*([;{])", code):
-        names = [n.strip() for n in m.group(1).split(",") if n.strip()]
-        for name in names:
-            top = name.split(".", 1)[0]
-            if top not in top_order:
-                top_order[top] = len(top_order)
-            if name not in sub_order:
-                # Sub-layers (`base.controls`) rank before their parent layer's direct rules (`base`) in CSS Cascade L5.
-                sub_order[name] = top_order[top] * 1000 + (len(sub_order) if "." in name else 999)
+
+    def _register(full_name: str) -> None:
+        top = full_name.split(".", 1)[0]
+        if top not in top_order:
+            top_order[top] = len(top_order)
+        if full_name not in sub_order:
+            sub_order[full_name] = top_order[top] * 1000 + (len(sub_order) if "." in full_name else 999)
+
+    stack: List[tuple[int, int, Optional[str]]] = [(0, len(code), None)]
+    while stack:
+        start, end, prefix = stack.pop()
+        i = start
+        while i < end:
+            m = re.search(r"@layer\b", code[i:end])
+            if not m:
+                break
+            pos = i + m.end()
+            # Find next `;` or `{`
+            semi = code.find(";", pos, end)
+            brace = code.find("{", pos, end)
+            if semi != -1 and (brace == -1 or semi < brace):
+                raw_names = code[pos:semi]
+                for raw in raw_names.split(","):
+                    name = raw.strip()
+                    if name:
+                        _register(f"{prefix}.{name}" if prefix else name)
+                i = semi + 1
+            elif brace != -1:
+                raw_name = code[pos:brace].strip()
+                full_name = f"{prefix}.{raw_name}" if (prefix and raw_name) else (raw_name or prefix)
+                if full_name:
+                    _register(full_name)
+                _, close_idx = extract_brace_block(code, brace)
+                if close_idx + 1 < end:
+                    stack.append((close_idx + 1, end, prefix))
+                stack.append((brace + 1, close_idx, full_name))
+                break
+            else:
+                break
     return sub_order
 
 
@@ -981,7 +1011,9 @@ def _collect_composite_focus_parent_decls(
             if selector.startswith("@"):
                 continue
             has_focus_sel = ":focus-within" in selector.lower() or ":focus-visible" in selector.lower()
-            has_imp_ring = "!important" in body.lower() and any(p in body.lower() for p in ("outline", "box-shadow"))
+            has_imp_ring = bool(re.search(r"!\s*important\b", body, re.IGNORECASE)) and any(
+                p in body.lower() for p in ("outline", "box-shadow")
+            )
             if not has_focus_sel and not has_imp_ring:
                 continue
             parsed_decls: List[tuple[str, str, int]] = []
@@ -1005,7 +1037,11 @@ def _collect_composite_focus_parent_decls(
             if not parsed_decls:
                 continue
             if not has_focus_sel:
-                imp_ring_decls = [t for t in parsed_decls if t[0] in _RING_PROPS and _IMPORTANT_RE.search(t[1])]
+                # Bare selector (e.g. `.f`) has lower specificity than `.f:has(:focus-visible)`, so apply -500_000
+                # specificity bias: bare `!important` still beats normal focus rules, but loses to `!important` focus rules.
+                imp_ring_decls = [
+                    (p, v, off - 500_000) for p, v, off in parsed_decls if p in _RING_PROPS and _IMPORTANT_RE.search(v)
+                ]
                 if imp_ring_decls:
                     for part in _split_top_level_selectors(selector):
                         norm_p = _normalize_css_selector(part)
@@ -1195,6 +1231,9 @@ def _is_composite_inner_field_with_parent_ring(
                 depth_b += 1
             elif ch == "]":
                 depth_b = max(0, depth_b - 1)
+            elif depth_p == 0 and depth_b == 0 and ch in ("+", "~"):
+                # Sibling combinators break ancestor-descendant containment (`.f + .wrap input` is NOT inside `.f`).
+                comb_positions = []
             elif depth_p == 0 and depth_b == 0 and ch in (" ", "\t", "\n", ">"):
                 comb_positions.append(idx)
         if not comb_positions:
@@ -1375,9 +1414,10 @@ def analyze_css(
             Dict[str, tuple[int, bool]],
             bool,
             Optional[int],
+            Optional[str],
         ]
     ] = [
-        (0, len(code), composite_any_decls, composite_direct_decls, top_rev_any, top_rev_direct, False, None)
+        (0, len(code), composite_any_decls, composite_direct_decls, top_rev_any, top_rev_direct, False, None, None)
     ]
     while region_stack:
         (
@@ -1389,6 +1429,7 @@ def analyze_css(
             revoked_direct_map,
             cur_in_layer,
             cur_layer_rank,
+            cur_layer_name,
         ) = region_stack.pop()
         revoked_any = _effective_revoked_set(revoked_any_map, active_any_decls)
         revoked_direct = _effective_revoked_set(revoked_direct_map, active_direct_decls)
@@ -1409,16 +1450,23 @@ def analyze_css(
             if selector.startswith(("@media", "@container", "@supports", "@layer")):
                 if selector.startswith("@layer"):
                     child_in_layer = True
-                    lname = _layer_name_from_at_rule(selector)
-                    child_layer_rank: Optional[int] = _layer_rank_for(lname, stylesheet_layer_order)
+                    raw_lname = _layer_name_from_at_rule(selector)
+                    child_layer_name: Optional[str] = (
+                        f"{cur_layer_name}.{raw_lname}"
+                        if (cur_layer_name and raw_lname)
+                        else (raw_lname or cur_layer_name)
+                    )
+                    child_layer_rank: Optional[int] = _layer_rank_for(child_layer_name, stylesheet_layer_order)
                 else:
                     child_in_layer = cur_in_layer
+                    child_layer_name = cur_layer_name
                     child_layer_rank = cur_layer_rank
                 local_any_d, local_direct_d = _collect_composite_focus_parent_decls(
                     body,
                     base_offset=block_start_offset,
                     in_layer=child_in_layer,
                     layer_rank=child_layer_rank,
+                    layer_name=child_layer_name,
                     layer_order=stylesheet_layer_order,
                 )
                 merged_any_d = _merge_parent_decls(active_any_decls, local_any_d)
@@ -1438,6 +1486,7 @@ def analyze_css(
                             revoked_direct_map,
                             cur_in_layer,
                             cur_layer_rank,
+                            cur_layer_name,
                         )
                     )
                 region_stack.append(
@@ -1450,6 +1499,7 @@ def analyze_css(
                         eff_child_rev_direct,
                         child_in_layer,
                         child_layer_rank,
+                        child_layer_name,
                     )
                 )
                 break

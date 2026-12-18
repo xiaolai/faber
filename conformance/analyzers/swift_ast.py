@@ -245,9 +245,10 @@ CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001"
 
 APPKIT_WINDOW_CHROME_RE = re.compile(
     r"\btitlebarAppearsTransparent\s*=(?!=)\s*(?!false\b)\S+"
-    r"|\.styleMask\.(?:insert|formUnion)\s*\((?:(?!\b(?:subtracting|remove)\b)[^)])*(?:\.fullSizeContentView|\.borderless)\b"
+    r"|\.styleMask\.(?:insert|formUnion)\s*\((?:(?!\b(?:subtracting|remove)\b)[^)])*\.fullSizeContentView\b"
     r"|\.styleMask\.(?:remove|subtract)\s*\([^)]*\.titled\b"
-    r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:\[[^\]]*(?:\.fullSizeContentView|\.borderless)\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*(?:\.fullSizeContentView|\.borderless)\b)"
+    r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:\[[^\]]*\.fullSizeContentView\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*\.fullSizeContentView\b)"
+    r"|\bstyleMask\s*=(?!=)\s*(?:\[[^\]]*\.borderless\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*\.borderless\b)"
     r"|\bstandardWindowButton\s*\([^)]*\)\s*[?!]?\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
     r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?NSWindow\b"
     r"|\b(?:AppKit\.)?NSWindow(?:\.init)?\s*\("
@@ -271,31 +272,35 @@ MAIN_WINDOW_TARGET_RE = re.compile(
 )
 
 
+def _nspanel_call_at_is_nonactivating(text: str, open_idx: int) -> bool:
+    """Return True if the `(...)` call starting at `open_idx` contains `.nonactivatingPanel`."""
+    n = len(text)
+    depth = 1
+    j = open_idx + 1
+    in_str: Optional[str] = None
+    while j < n and depth > 0:
+        c = text[j]
+        if in_str:
+            if c == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if c == in_str:
+                in_str = None
+        else:
+            if c in ('"', "'"):
+                in_str = c
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+        j += 1
+    return depth == 0 and ".nonactivatingPanel" in text[open_idx + 1 : j - 1]
+
+
 def _has_direct_non_activating_nspanel_call(text: str) -> bool:
     """Return True if `text` directly constructs `NSPanel(...)` or `NSPanel.init(...)` with `.nonactivatingPanel`."""
-    n = len(text)
     for m in re.finditer(r"\b(?:AppKit\.)?NSPanel(?:\.init)?\s*\(", text):
-        open_idx = m.end() - 1
-        depth = 1
-        j = open_idx + 1
-        in_str: Optional[str] = None
-        while j < n and depth > 0:
-            c = text[j]
-            if in_str:
-                if c == "\\" and j + 1 < n:
-                    j += 2
-                    continue
-                if c == in_str:
-                    in_str = None
-            else:
-                if c in ('"', "'"):
-                    in_str = c
-                elif c == "(":
-                    depth += 1
-                elif c == ")":
-                    depth -= 1
-            j += 1
-        if depth == 0 and ".nonactivatingPanel" in text[open_idx + 1 : j - 1]:
+        if _nspanel_call_at_is_nonactivating(text, m.end() - 1):
             return True
     return False
 
@@ -405,8 +410,14 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             combined_type,
         ):
             pname = pm.group(1)
-            if _has_direct_non_activating_nspanel_call(combined_type):
-                stored_nonactivating_panels.add(pname)
+            # Only exempt `pname` if `pname` ITSELF is assigned a nonactivating NSPanel constructor!
+            for am in re.finditer(
+                rf"\b(?:self\s*\.\s*)?{re.escape(pname)}\s*=\s*(?:AppKit\.)?NSPanel(?:\.init)?\s*\(",
+                combined_type,
+            ):
+                if _nspanel_call_at_is_nonactivating(combined_type, am.end() - 1):
+                    stored_nonactivating_panels.add(pname)
+                    break
     local_decls_in_func = {
         m.group(1)
         for m in re.finditer(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b", outermost_func)
@@ -469,18 +480,21 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             bound_var = var_m.group(1)
     if bound_var:
         if re.search(
-            rf"(?:\b(?:mainWindow|keyWindow)\s*\??\.\s*contentView|\.\s*window\s*\??\.\s*contentView)\s*=\s*{re.escape(bound_var)}\b",
+            rf"(?:\b(?:mainWindow|keyWindow)\s*[?!]?\.\s*contentView|\.\s*window\s*[?!]?\.\s*contentView)(?:\s*=\s*|\s*[?!]?\.\s*addSubview\s*\(\s*){re.escape(bound_var)}\b",
             innermost,
         ):
             return False
         for sp in stored_win_props:
             if re.search(
-                rf"\bself\s*\??\.\s*{re.escape(sp)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b",
+                rf"\bself\s*[?!]?\.\s*{re.escape(sp)}\s*[?!]?\.\s*contentView(?:\s*=\s*|\s*[?!]?\.\s*addSubview\s*\(\s*){re.escape(bound_var)}\b",
                 innermost,
             ):
                 return False
         for wv in win_vars:
-            if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b", innermost):
+            if re.search(
+                rf"\b{re.escape(wv)}\s*[?!]?\.\s*contentView(?:\s*=\s*|\s*[?!]?\.\s*addSubview\s*\(\s*){re.escape(bound_var)}\b",
+                innermost,
+            ):
                 return False
 
     if enclosing_is_panel_subclass:
