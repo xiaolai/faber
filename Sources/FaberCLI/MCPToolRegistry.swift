@@ -10,6 +10,13 @@ enum MCPToolRegistry {
         "faber_icon", "faber_spec",
     ]
 
+    static let reviewToolNames = ["faber_review_read", "faber_review_run"]
+
+    static func reviewTool(for op: ReviewOp) -> String? {
+        guard !ReviewReceipt.descriptionReceipt.humanOnly.contains(op) else { return nil }
+        return op.isReadOnly ? "faber_review_read" : "faber_review_run"
+    }
+
     static let allDesignToolNames = DesignToolGroup.allCases.map(\.rawValue)
 
     static func designToolNames(for profile: DesignBuildProfile) -> [String] {
@@ -23,7 +30,7 @@ enum MCPToolRegistry {
         case .offlinePortable:
             return ["faber_hig"] + designToolNames(for: profile)
         case .macDesignPilot, .macDesignEnabled:
-            return legacyMacToolNames + designToolNames(for: profile)
+            return legacyMacToolNames + designToolNames(for: profile) + reviewToolNames
         }
     }
 
@@ -39,9 +46,13 @@ enum MCPToolRegistry {
 
     /// Maps `(command, op)` pairs for enabled operations in a given build profile.
     static func cliOpToMCPToolMap(for profile: DesignBuildProfile) -> [CLIOpMapping] {
-        DesignOp.descriptors(for: profile)
+        let design = DesignOp.descriptors(for: profile)
             .filter(\.enabled)
             .map { CLIOpMapping(command: "design", op: $0.op.rawValue, tool: $0.tool.rawValue) }
+        guard profile == .macDesignEnabled || profile == .macDesignPilot else { return design }
+        return design + ReviewOp.allCases.compactMap { op in
+            reviewTool(for: op).map { CLIOpMapping(command: "review", op: op.rawValue, tool: $0) }
+        }
     }
 
     /// Maps `(command, op)` pairs for multi-tool CLI commands in the default active profile.
@@ -99,7 +110,7 @@ enum MCPToolRegistry {
         case .macDesignDisabled:
             rawTools = legacyToolDefinitions()
         case .macDesignPilot, .macDesignEnabled:
-            rawTools = legacyToolDefinitions() + designToolDefinitions(for: profile)
+            rawTools = legacyToolDefinitions() + designToolDefinitions(for: profile) + reviewToolDefinitions()
         case .offlinePortable:
             rawTools = [
                 tool(
@@ -124,6 +135,42 @@ enum MCPToolRegistry {
             let name = entry["name"] as? String ?? ""
             copy["outputSchema"] = outputSchema(for: name)
             return copy
+        }
+    }
+
+    private static func reviewToolDefinitions() -> [[String: Any]] {
+        reviewToolNames.map { name in
+            let read = name == "faber_review_read"
+            let ops = ReviewOp.allCases.filter { reviewTool(for: $0) == name }.map(\.rawValue)
+            var properties: [String: [String: Any]] = [
+                "op": enumProp(ops, "Review operation."),
+                "outputId": stringProp("Identifier of an output already granted by the producer."),
+                "revisionId": stringProp("Immutable revision identifier."),
+            ]
+            if read {
+                properties["after"] = intProp("Events cursor from the previous receipt.", min: 0)
+                properties["offset"] = intProp("History offset from the previous get, context or export receipt.", min: 0)
+            } else {
+                properties["issueId"] = stringProp("Review issue identifier.")
+                properties["operationId"] = stringProp("Unique write key. Reuse it only to retry the same request.")
+                properties["note"] = stringProp("Producer note or agent reply in the original wording.")
+                properties["x"] = numberProp("Horizontal coordinate normalized to the image.", min: 0, max: 1)
+                properties["y"] = numberProp("Vertical coordinate normalized to the image.", min: 0, max: 1)
+                properties["agent"] = stringProp("Agent identifier for the claim.")
+                properties["generation"] = intProp("Current claim generation.", min: 1)
+                properties["digest"] = stringProp("Lowercase SHA-256 digest of the delivered PNG.")
+                properties["foreground"] = ["type": "boolean", "description": "Follow only while clients poll status."]
+                properties["zoom"] = numberProp("Review magnification.", min: 1, max: 8)
+            }
+            return tool(
+                name,
+                read
+                    ? "Discover local review operations or read authorized PNG revisions, issues and events."
+                    : "Follow a granted PNG, annotate a revision, manage a claim, report delivery or observe the result.",
+                properties,
+                required: read ? ["op"] : ["op", "operationId", "outputId"],
+                annotations: annotations(readOnly: read, idempotent: read, destructive: false)
+            )
         }
     }
 
@@ -232,6 +279,20 @@ enum MCPToolRegistry {
     }
 
     private static func outputSchema(for toolName: String) -> [String: Any] {
+        if reviewToolNames.contains(toolName) {
+            return [
+                "type": "object",
+                "properties": [
+                    "ok": ["type": "boolean"],
+                    "code": ["type": "string"],
+                    "message": ["type": "string"],
+                    "retry": ["type": "boolean"],
+                    "recovery": ["type": "string"],
+                ],
+                "required": ["ok", "code", "message", "retry", "recovery"],
+                "additionalProperties": true,
+            ]
+        }
         if allDesignToolNames.contains(toolName) {
             return [
                 "type": "object",

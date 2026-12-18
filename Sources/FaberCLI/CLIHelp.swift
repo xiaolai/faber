@@ -7,6 +7,8 @@ extension CLIParser {
             return orthogonal
         }
         switch subcommand?.lowercased() {
+        case "review":
+            return ReviewCommands.helpText()
         case "design":
             return DesignCommands.helpText()
         case "init":
@@ -236,7 +238,7 @@ extension CLIParser {
               faber mcp
 
             Starts a stdio JSON-RPC 2.0 Model Context Protocol (MCP) server exposing Faber's
-            live runtime, perceptual SSIM diff, canonical baseline, and contact-sheet tools.
+            local review, live runtime, design, perceptual diff, and baseline tools.
             """
         case "hig-immunity":
             return """
@@ -274,6 +276,7 @@ extension CLIParser {
               faber audit --assets --path <dir> [--platform <os>] [--json]
 
             Operate Runtime & Verification Commands:
+              faber review <op> [--request <json|->] [--json]
               faber status [--json]
               faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
               faber target list|up|down|set|snapshot|restore|suspend|resume|provision|import [--id <target>] [--url <url>] [--json]
@@ -287,7 +290,7 @@ extension CLIParser {
               faber diff <before> <after> [--out <sheet.png>] [--heatmap <heatmap.png>] [--threshold <0.01>] [--min-ssim <0.95>] [--ignore <x,y,w,h>] [--json]
               faber baseline save | check | list [--platform <p>] [--name <n>] [--dir <root>] [--json]
               faber contact-sheet [<label=path.png>...] [--dir <dir>] [--from-live-state] --out <sheet.png> [--columns <n>] [--title <text>] [--json]
-              faber mcp                 Start stdio JSON-RPC 2.0 MCP server (14 tools)
+              faber mcp                 Start stdio JSON-RPC 2.0 MCP server
 
             Legacy Live & VM Commands (v3):
               faber routes init | list | validate --repo <path> [--json]

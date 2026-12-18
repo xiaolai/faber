@@ -67,7 +67,7 @@ struct CLIMCPParityGateTests {
         let toolNames = Set(MCPServer.toolDefinitions().compactMap { $0["name"] as? String })
         #expect(toolNames == Set(MCPToolRegistry.orthogonalToolNames))
         #expect(MCPToolRegistry.legacyMacToolNames.count == 14)
-        #expect(MCPToolRegistry.orthogonalToolNames.count == 16)
+        #expect(MCPToolRegistry.orthogonalToolNames.count == 18)
         for (cliCmd, mcpTool) in MCPToolRegistry.cliToMCPToolMap {
             #expect(toolNames.contains(mcpTool), "CLI '\(cliCmd)' maps to unknown MCP tool '\(mcpTool)'")
         }
@@ -87,9 +87,9 @@ struct CLIMCPParityGateTests {
         #expect(disabledTools.count == 14)
         #expect(disabledTools.compactMap { $0["name"] as? String } == MCPToolRegistry.legacyMacToolNames)
 
-        // 2. Mac design enabled -> 16 tools (14 legacy + 2 enabled design tools; unenabled faber_design_source excluded)
+        // 2. Default Mac catalog includes 14 legacy, 2 design and 2 review tools.
         let enabledTools = MCPToolRegistry.toolDefinitions(profile: .macDesignEnabled, includeOutputSchema: true)
-        #expect(enabledTools.count == 16)
+        #expect(enabledTools.count == 18)
         let byName = Dictionary(uniqueKeysWithValues: enabledTools.compactMap { def -> (String, [String: Any])? in
             guard let name = def["name"] as? String else { return nil }
             return (name, def)

@@ -6,6 +6,8 @@ import SQLite3
 /// Single connection per instance. All access is serialized by the lock. SQLite
 /// write transactions also serialize reservations across independent connections.
 public final class SQLiteLedger: @unchecked Sendable {
+    // Presence expires on daemon restart. Access only under the ledger transaction lock.
+    var reviewActivity: [String: ContinuousClock.Instant] = [:]
     public struct Session: Codable, Equatable, Sendable {
         public let session: String
         public let targetId: String
@@ -58,6 +60,9 @@ public final class SQLiteLedger: @unchecked Sendable {
         try transaction {
             guard sqlite3_exec(db, Self.schema, nil, nil, nil) == SQLITE_OK else { throw sqliteError }
             try migrateDesignSchemaLocked()
+            #if !FABER_APP_STORE
+            try migrateReviewSchemaLocked()
+            #endif
         }
     }
 

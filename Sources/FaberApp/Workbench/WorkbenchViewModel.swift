@@ -15,6 +15,8 @@ final class WorkbenchViewModel {
     var manifest: FaberManifest
     var projectLoadError: String?
     var isShowingProjectImporter: Bool = false
+    var pngReview: PNGReviewSession?
+    var canReplaceReview: Bool { pngReview?.canLeave ?? true }
     var targets: [WorkbenchTargetState] = []
 
     // MARK: - Stage Lenses & Selection
@@ -312,6 +314,16 @@ final class WorkbenchViewModel {
     }
 
     // MARK: - Lens, Device Class, Focus & Compare Actions
+
+    /// A Finder event alone must not grant local agents access to a new file.
+    @discardableResult
+    func openPNGIfSelected(_ url: URL, fromPicker: Bool) -> Bool {
+        guard url.isFileURL, url.host?.isEmpty != false, !url.hasDirectoryPath,
+              url.pathExtension.lowercased() == "png", canReplaceReview else { return false }
+        pngReview = PNGReviewSession(file: url, daemon: daemonClient, enableReview: fromPicker)
+        selectLens(.focus)
+        return true
+    }
 
     func selectLens(_ lens: WorkbenchLens) {
         activeLens = lens

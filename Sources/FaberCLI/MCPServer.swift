@@ -174,6 +174,10 @@ enum MCPServer {
             // Single source of truth: enforce session.profile on tool dispatch.
             let allowedTools = Set(MCPToolRegistry.orthogonalToolNames(for: profile))
             if !allowedTools.contains(name) {
+                if MCPToolRegistry.reviewToolNames.contains(name) {
+                    throw ReviewCommands.Failure(.failure("gap", "Review is unavailable in this profile.",
+                                                          recovery: "Call tools/list to inspect available tools."))
+                }
                 if isDesignTool {
                     return MCPTransport.mcpDesignToolError(
                         op: fallbackDesignOp,
@@ -211,6 +215,8 @@ enum MCPServer {
                 CLIRunner.execute(command, wantsJSON: true),
                 includeStructuredContent: includeStructuredContent
             )
+        } catch let error as ReviewCommands.Failure {
+            return MCPTransport.toolResult(ReviewCommands.output(error.receipt), includeStructuredContent: includeStructuredContent)
         } catch let error as DesignContractError {
             return MCPTransport.mcpDesignToolError(
                 op: fallbackDesignOp,
@@ -424,6 +430,9 @@ enum MCPServer {
 
         case "faber_spec":
             return try buildSpecCommand(arguments)
+
+        case "faber_review_read", "faber_review_run":
+            return .review(try ReviewCommands.decode(arguments, tool: name))
 
         case "faber_design_read":
             return .design(try DesignCommands.buildRequestFromMCP(

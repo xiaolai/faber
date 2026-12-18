@@ -16,7 +16,7 @@ enum MCPTransport {
 
     /// Runs the JSON-RPC 2.0 stdio loop until EOF on stdin.
     /// Fast protocol methods (`initialize`, `ping`, `tools/list`) respond immediately on the reader loop.
-    /// Fast control-plane `tools/call` requests (`faber_design_read`, `faber_design_run(op=cancel)`, `faber_status`)
+    /// Fast control-plane `tools/call` requests (`faber_design_read`, `faber_review_read`, `faber_design_run(op=cancel)`, `faber_status`)
     /// execute on a dedicated concurrent control queue so they NEVER block behind slow build/verify jobs
     /// running on `toolQueue`.
     static func runStdio(
@@ -98,7 +98,13 @@ enum MCPTransport {
         else {
             return false
         }
-        if name == "faber_design_read" || name == "faber_status" {
+        if name == "faber_design_read" || name == "faber_review_read" || name == "faber_status" {
+            return true
+        }
+        if name == "faber_review_run",
+           let args = params["arguments"] as? [String: Any],
+           let op = args["op"] as? String,
+           ["renew", "release", "stop", "unfollow"].contains(op) {
             return true
         }
         if name == "faber_design_run",

@@ -418,11 +418,12 @@ struct FaberApp: App {
             #endif
 
             CommandGroup(after: .newItem) {
-                Button("Open Project…") {
+                Button("Open Project or PNG…") {
                     activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
                     workbenchViewModel.isShowingProjectImporter = true
                 }
                 .keyboardShortcut("o", modifiers: .command)
+                .disabled(!workbenchViewModel.canReplaceReview)
 
                 Button("Run Static & Asset Audit") {
                     activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
@@ -959,6 +960,10 @@ struct FaberMainWindowView: View {
         activeWorkspace == .workbench && workbenchViewModel.activeLens == .icon
     }
 
+    private var focusedPNG: PNGReviewSession? {
+        workbenchViewModel.activeLens == .focus ? workbenchViewModel.pngReview : nil
+    }
+
     private var isLinkedToWorkbenchProject: Bool {
         workbenchViewModel.projectURL != nil && !studioViewModel.isStandaloneIconMode
     }
@@ -980,7 +985,11 @@ struct FaberMainWindowView: View {
         ) {
             switch activeWorkspace {
             case .workbench, .iconStudio:
-                if workbenchViewModel.activeLens == .icon {
+                if let focusedPNG {
+                    PNGReviewSidebar(session: focusedPNG) {
+                        workbenchViewModel.isShowingProjectImporter = true
+                    }
+                } else if workbenchViewModel.activeLens == .icon {
                     SidebarView(viewModel: studioViewModel)
                 } else {
                     FaberWorkbenchSidebarView(
@@ -994,7 +1003,10 @@ struct FaberMainWindowView: View {
         } detail: {
             switch activeWorkspace {
             case .workbench, .iconStudio:
-                if workbenchViewModel.activeLens == .icon {
+                if let focusedPNG {
+                    PNGReviewStage(session: focusedPNG) { workbenchViewModel.pngReview = nil }
+                        .id(focusedPNG.id)
+                } else if workbenchViewModel.activeLens == .icon {
                     VStack(spacing: 0) {
                         appIconLensHeaderBar
                         Divider()
@@ -1012,7 +1024,9 @@ struct FaberMainWindowView: View {
         } inspector: {
             switch activeWorkspace {
             case .workbench, .iconStudio:
-                if workbenchViewModel.activeLens == .icon {
+                if let focusedPNG {
+                    PNGReviewNotes(session: focusedPNG)
+                } else if workbenchViewModel.activeLens == .icon {
                     InspectorView(viewModel: studioViewModel)
                 } else {
                     HIGInspectorCard(viewModel: workbenchViewModel)
@@ -1055,8 +1069,8 @@ struct FaberMainWindowView: View {
                     Text("DEV")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(Color.orange)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, WorkbenchMetrics.spaceSMTight)
+                        .padding(.vertical, WorkbenchMetrics.spaceXXS)
                         .background(
                             Capsule(style: .continuous)
                                 .fill(Color.orange.opacity(0.16))
@@ -1098,7 +1112,15 @@ struct FaberMainWindowView: View {
             ToolbarItemGroup(placement: .automatic) {
                 switch activeWorkspace {
                 case .workbench, .iconStudio:
-                    if !isAppIconLensActive {
+                    if let focusedPNG {
+                        Button {
+                            isInspectorPresented.toggle()
+                        } label: {
+                            Label("Review Notes", systemImage: focusedPNG.issues.isEmpty ? "text.bubble" : "text.bubble.fill")
+                        }
+                        .accessibilityLabel("Review Notes")
+                        .help("Show or hide review notes and agent replies")
+                    } else if !isAppIconLensActive {
                         Toggle(isOn: Binding(
                             get: { workbenchViewModel.scaleMode == .oneToOne },
                             set: { workbenchViewModel.scaleMode = $0 ? .oneToOne : .fit }
@@ -1127,12 +1149,21 @@ struct FaberMainWindowView: View {
                 }
             }
         }
+        .task(id: workbenchViewModel.pngReview?.id) {
+            await workbenchViewModel.pngReview?.monitor()
+        }
+        .onOpenURL { url in
+            if workbenchViewModel.openPNGIfSelected(url, fromPicker: false) { activeWorkspace = .workbench }
+        }
         .fileImporter(
             isPresented: $workbenchViewModel.isShowingProjectImporter,
-            allowedContentTypes: [.folder, .yaml, .json],
+            allowedContentTypes: [.folder, .yaml, .json, .png],
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
+                guard workbenchViewModel.canReplaceReview else { return }
+                if workbenchViewModel.openPNGIfSelected(url, fromPicker: true) { return }
+                workbenchViewModel.pngReview = nil
                 workbenchViewModel.loadProject(at: url)
                 Task { await workbenchViewModel.connectAndSyncWithDaemon() }
                 studioViewModel.syncFromWorkbenchProject(
@@ -1176,7 +1207,8 @@ struct FaberMainWindowView: View {
             }
         }
         .onKeyPress { press in
-            guard activeWorkspace == .workbench && workbenchViewModel.activeLens != .icon else { return .ignored }
+            guard activeWorkspace == .workbench && workbenchViewModel.activeLens != .icon,
+                  focusedPNG == nil else { return .ignored }
             return FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: workbenchViewModel)
         }
     }
@@ -1208,8 +1240,9 @@ struct FaberMainWindowView: View {
                 Button {
                     workbenchViewModel.isShowingProjectImporter = true
                 } label: {
-                    Label("Open Project…", systemImage: "folder.badge.plus")
+                    Label("Open Project or PNG…", systemImage: "folder.badge.plus")
                 }
+                .disabled(!workbenchViewModel.canReplaceReview)
             } label: {
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
                     Image(systemName: isLinkedToWorkbenchProject ? "link" : "app.dashed")

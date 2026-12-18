@@ -11,6 +11,7 @@ public final class FaberDaemonService: Sendable {
     private let server: DaemonServer
     private let router: DaemonRouter
     private let monitor = Mutex<MemoryPressureMonitor?>(nil)
+    private let reviewWatcher = Mutex<ReviewWatcher?>(nil)
 
     public convenience init(paths: DaemonPaths = .standard) throws {
         try self.init(paths: paths, runtime: RuntimeSessions(paths: paths))
@@ -55,9 +56,11 @@ public final class FaberDaemonService: Sendable {
             try router.ledger.beginBoot()
             try router.recoverReservations()
             monitor.withLock { $0 = MemoryPressureMonitor(router: router) }
+            reviewWatcher.withLock { $0 = ReviewWatcher(engine: .init(ledger: router.ledger, artifacts: router.artifacts)) }
         }
     }
     public func stop() {
+        reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
         server.stop()
     }
@@ -219,6 +222,7 @@ final class DaemonRouter: Sendable {
             case "matrix.web.observe": return try observeWebMatrix(value)
             case "matrix.web.evaluate": return try webMatrixEvaluate(value)
             case "pins.op": return try pins(value)
+            case "review.run": return try review(value)
             case "target.set":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
                 let (observation, sha, unverified) = try applyTarget(fields, session: id)

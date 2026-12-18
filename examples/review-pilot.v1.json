@@ -1,0 +1,24 @@
+{
+  "schema": "review-pilot.v1",
+  "status": "synthetic",
+  "reviewSchema": "review.v1",
+  "source": {
+    "manifest": "export-sheet.yaml",
+    "version": 1,
+    "project": "export-pilot",
+    "target": "export",
+    "route": "exportSheet"
+  },
+  "artifacts": { "format": "png", "sameDimensions": true },
+  "prompt": "Make two versions. Put the selection count in the title in one, and emphasize the selected rows in the other. Keep Apple and Web selected in both.",
+  "followUp": "Use the title from B and the selection style from C. Give the explanation more space.",
+  "requiredSelection": ["apple", "web"],
+  "candidateArrivalOrder": ["C", "B"],
+  "cases": [
+    { "id": "A", "label": "Original", "selectionInImage": ["apple", "web"], "expected": "baseline" },
+    { "id": "B", "label": "Count in title", "selectionInImage": ["apple", "web"], "expected": "candidate" },
+    { "id": "C", "label": "Selected rows emphasized", "selectionInImage": ["apple", "web"], "expected": "candidate" },
+    { "id": "D", "label": "Combined design adds an Android selection", "selectionInImage": ["apple", "android", "web"], "expected": "returnForCorrection" },
+    { "id": "E", "label": "Corrected design with missing independent evidence for the companion deliverable", "selectionInImage": ["apple", "web"], "expected": "visualPassCompanionEvidenceMissing" }
+  ]
+}

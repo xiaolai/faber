@@ -179,7 +179,11 @@ enum DaemonClientError: Error, LocalizedError, Equatable, Sendable {
 
 // MARK: - App Daemon Bridge Protocol
 
-protocol AppDaemonBridgeProtocol: Sendable {
+protocol PNGReviewClient: Sendable {
+    func review(_ request: ReviewRequest) async throws -> ReviewReceipt
+}
+
+protocol AppDaemonBridgeProtocol: PNGReviewClient {
     var mediaFrames: AsyncStream<MediaFrame> { get }
     func health() async throws -> DaemonHealthStatus
     func listSessions(targetId: String?, platform: FaberPlatform?) async throws -> [DaemonSessionSummary]
@@ -237,6 +241,10 @@ protocol AppDaemonBridgeProtocol: Sendable {
 }
 
 extension AppDaemonBridgeProtocol {
+    func review(_ request: ReviewRequest) async throws -> ReviewReceipt {
+        .failure("unsupported", "This build supports PNG preview only.")
+    }
+
     func addPin(
         projectId: String,
         session: String,
@@ -328,6 +336,12 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     }
 
     // MARK: - Control Channel RPCs
+
+    func review(_ request: ReviewRequest) async throws -> ReviewReceipt {
+        try request.validate()
+        let value = try await call(method: "review.run", params: try JSONValue(encoding: request))
+        return try decodeValue(ReviewReceipt.self, from: value)
+    }
 
     func health() async throws -> DaemonHealthStatus {
         do {

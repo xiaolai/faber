@@ -164,6 +164,7 @@ enum CLICommand: Equatable, Sendable {
     case daemon(DaemonVerb)
     case status(json: Bool)
     case design(DesignCommand)
+    case review(ReviewRequest)
 }
 
 enum CLIParser {
@@ -247,6 +248,8 @@ enum CLIParser {
             return try parseContactSheet(Array(arguments.dropFirst()))
         case "mcp":
             return try parseMCP(Array(arguments.dropFirst()))
+        case "review":
+            return try ReviewCommands.parse(Array(arguments.dropFirst()))
         case "design":
             return try DesignCommands.parse(Array(arguments.dropFirst()))
         case "skill":

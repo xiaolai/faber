@@ -120,6 +120,8 @@ enum CLIRunner {
         let command: CLICommand
         do {
             command = try CLIParser.parse(arguments)
+        } catch let error as ReviewCommands.Failure {
+            return ReviewCommands.output(error.receipt)
         } catch let error as DesignCommands.ParseDomainError {
             let receipt = error.error.toReceipt(op: error.op)
             if wantsJSON {
@@ -326,6 +328,8 @@ enum CLIRunner {
                 return try OrthogonalCommands.daemon(verb)
             case .status(let json):
                 return try OrthogonalCommands.status(json: json)
+            case .review(let request):
+                return ReviewCommands.run(request)
             case .design(let command):
                 return DesignCommands.run(command)
             }

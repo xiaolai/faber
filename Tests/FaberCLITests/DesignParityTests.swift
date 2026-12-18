@@ -74,14 +74,14 @@ struct DesignParityTests {
         #expect(notifReply == nil)
         #expect(session618.initialized == true)
 
-        // tools/list includes 16 tools WITH outputSchema (14 legacy + faber_design_read + faber_design_run; faber_design_source NOT advertised)
+        // The default catalog includes 14 legacy, 2 design and 2 review tools with outputSchema.
         let listReply = try #require(try sendRPC([
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/list",
         ], session: session618))
         let tools = try #require((listReply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.count == 16)
+        #expect(tools.count == 18)
         #expect(!tools.contains { $0["name"] as? String == "faber_design_source" })
         let designRead = try #require(tools.first { $0["name"] as? String == "faber_design_read" })
         #expect((designRead["outputSchema"] as? [String: Any])?["type"] as? String == "object")

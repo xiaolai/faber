@@ -64,9 +64,10 @@ struct FaberWorkbenchSidebarView: View {
             Button {
                 viewModel.isShowingProjectImporter = true
             } label: {
-                Label("Open Project…", systemImage: "folder.badge.plus")
+                Label("Open Project or PNG…", systemImage: "folder.badge.plus")
                     .frame(maxWidth: .infinity)
             }
+            .disabled(!viewModel.canReplaceReview)
             .buttonStyle(.bordered)
             .controlSize(.small)
 

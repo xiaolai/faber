@@ -3,13 +3,19 @@
 **Unified All-Platform Icon Studio (`FaberCore`), 21-Scar Conformance Gate & Living Spec Registry (`FaberSpecRegistry` / `FaberConformance`), and CLI-First Multi-OS Live Verifier / Daemon Workbench (`FaberRuntime` / `FaberDaemonCore`).**
 
 - **App Name:** `Faber`
-- **macOS App Store Title:** `Faber Review` — *A workbench for Producers* (sandboxed Icon Studio only, `-DFABER_APP_STORE`, zero subprocess spawns)
+- **macOS App Store Title:** `Faber Review` — *A workbench for producers* (sandboxed, `-DFABER_APP_STORE`, zero subprocess spawns)
 - **macOS Bundle ID:** `review.faber.app`
 - **Website / Support / Privacy:** `https://faber.review`
 
 ---
 
 ## Unified Engine
+
+### Review a PNG
+
+Use **File → Open Project or PNG…** (⌘O) to watch a single PNG in Focus. The sandboxed app previews the selected file locally. The Direct build with a matching daemon also stores versions and shares that file’s review with local clients of the same profile. Click the image to pin a note. Press ⌘Return to save it against the version you were viewing. **Show Latest** catches up after an edit. Use **Remove Access** to end the grant.
+
+Agents can discover the contract offline with `faber review describe --json`. The [PNG walkthrough](examples/review-png.md) covers the command line, MCP, and the difference between reported delivery and a file Faber has actually observed. No project or VM is needed.
 
 ### Icon Smith (`FaberCore`, `FaberApp/IconStudio`, `faber`)
 Authors a single layered icon source document (native Apple `.icon` bundle + `faber.json`) and compiles pixel-accurate, HIG-compliant icons for every major platform:
@@ -31,7 +37,7 @@ Runs, captures, inspects, diffs, and grades real native apps across local and re
 - **CLI-First Workflows:** `faber target`, `faber app`, `faber inspect`, `faber act`, `faber matrix`, `faber hig`, `faber pins`, `faber gate`, `faber audit`, `faber diff`, `faber baseline`, `faber contact-sheet`, `faber spec`, and `faber mcp`
 - **Dual Distribution Split (`#if FABER_APP_STORE`):**
   - **Direct / Developer ID (`Faber.app` + `faber` + `faberd`):** Unified Studio with **Workbench**, **Icon Studio**, and **Design Atlas** + CLI & daemon
-  - **Mac App Store (`Faber Review`):** Sandboxed **Icon Studio** only with pure-CoreGraphics `.icon` / `.appiconset` / `.icns` export and zero `Process()` calls
+  - **Mac App Store (`Faber Review`):** Sandboxed Workbench, PNG preview, Icon Studio, Design Atlas and in-process audits with zero `Process()` calls
 
 ---
 
