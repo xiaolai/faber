@@ -254,4 +254,146 @@ struct StageGeometryCalculatorTests {
         )
         #expect(invalid == nil)
     }
+
+    @Test("Fresh launch with both sidebars collapsed gets full 1280x720 (16:9) live canvas on 5K and 16-inch MBP, and 1243x699 (16:9) on 14-inch MBP")
+    func collapsedDefaultFreshLaunchGeometry() {
+        #expect(FaberSidebarPreferences.defaultLeftSidebarVisible == false)
+        #expect(FaberSidebarPreferences.defaultRightInspectorVisible == false)
+
+        let studio5K = FaberWindowRect(x: 0, y: 0, width: 2560, height: 1402)
+        let frame5K = FaberStageGeometryCalculator.defaultWindowFrame(
+            visibleScreen: studio5K,
+            leftSidebarVisible: false,
+            rightInspectorVisible: false
+        )
+        #expect(frame5K.width == 1312)
+        #expect(frame5K.height == 889)
+        let canvas5K = FaberStageGeometryCalculator.liveCanvasSize(
+            for: frame5K,
+            leadingSlotWidth: 0,
+            trailingSlotWidth: 0
+        )
+        #expect(canvas5K == CGSize(width: 1280, height: 720))
+
+        // 16-inch MacBook Pro gets full 1280x720 canvas when both sidebars start collapsed!
+        let mbp16 = FaberWindowRect(x: 0, y: 0, width: 1728, height: 1079)
+        let frame16 = FaberStageGeometryCalculator.defaultWindowFrame(
+            visibleScreen: mbp16,
+            leftSidebarVisible: false,
+            rightInspectorVisible: false
+        )
+        #expect(frame16.width == 1312)
+        #expect(frame16.height == 889)
+        let canvas16 = FaberStageGeometryCalculator.liveCanvasSize(
+            for: frame16,
+            leadingSlotWidth: 0,
+            trailingSlotWidth: 0
+        )
+        #expect(canvas16 == CGSize(width: 1280, height: 720))
+
+        // 14-inch MacBook Pro gets crisp 1243x699 (16:9) live canvas inside 1275x868 window.
+        let mbp14 = FaberWindowRect(x: 0, y: 0, width: 1512, height: 944)
+        let frame14 = FaberStageGeometryCalculator.defaultWindowFrame(
+            visibleScreen: mbp14,
+            leftSidebarVisible: false,
+            rightInspectorVisible: false
+        )
+        #expect(frame14.width == 1275)
+        #expect(frame14.height == 868)
+        #expect(frame14.maxX <= mbp14.maxX)
+        #expect(frame14.maxY <= mbp14.maxY)
+        let canvas14 = FaberStageGeometryCalculator.liveCanvasSize(
+            for: frame14,
+            leadingSlotWidth: 0,
+            trailingSlotWidth: 0
+        )
+        #expect(canvas14 == CGSize(width: 1243, height: 699))
+        #expect(abs((canvas14.width / canvas14.height) - FaberStageGeometryCalculator.targetAspectRatio) < 0.01)
+    }
+
+    @Test("Outward expansion from collapsed-default preserves 1280x720 center with 0pt drift and clamps cleanly to visibleFrame")
+    func outwardExpansionFromCollapsedDefault() {
+        // 5K: full unclamped outward expansion left then right preserves exact 1280x720 center screen position.
+        let studio5K = FaberWindowRect(x: 0, y: 0, width: 2560, height: 1402)
+        let collapsedFrame = FaberStageGeometryCalculator.defaultWindowFrame(
+            visibleScreen: studio5K,
+            leftSidebarVisible: false,
+            rightInspectorVisible: false
+        )
+        let centerScreenX = collapsedFrame.x
+        let centerScreenMaxX = collapsedFrame.maxX
+
+        let expandLeft = FaberSidebarWindowCalculator.planExpand(
+            edge: .leading,
+            from: collapsedFrame,
+            sidebarWidth: Double(WorkbenchMetrics.sidebarWidth),
+            dividerWidth: Double(StudioMetrics.sidebarDividerWidth),
+            visibleScreen: studio5K
+        )
+        #expect(expandLeft.didExpandOutward == true)
+        #expect(expandLeft.targetFrame.x == centerScreenX - leadingSlot)
+        #expect(expandLeft.targetFrame.maxX == centerScreenMaxX)
+        #expect(expandLeft.targetFrame.width == collapsedFrame.width + leadingSlot)
+
+        let expandRight = FaberSidebarWindowCalculator.planExpand(
+            edge: .trailing,
+            from: expandLeft.targetFrame,
+            sidebarWidth: Double(WorkbenchMetrics.inspectorWidth),
+            dividerWidth: Double(StudioMetrics.sidebarDividerWidth),
+            visibleScreen: studio5K
+        )
+        #expect(expandRight.didExpandOutward == true)
+        #expect(expandRight.targetFrame.x == expandLeft.targetFrame.x)
+        #expect(expandRight.targetFrame.width == 1930)
+        let canvasBothOpen = FaberStageGeometryCalculator.liveCanvasSize(
+            for: expandRight.targetFrame,
+            leadingSlotWidth: leadingSlot,
+            trailingSlotWidth: trailingSlot
+        )
+        #expect(canvasBothOpen == CGSize(width: 1280, height: 720))
+
+        // 16-inch MBP: outward expansion from 1312pt collapsed window clamps cleanly inside 1728pt visibleScreen.
+        let mbp16 = FaberWindowRect(x: 0, y: 0, width: 1728, height: 1079)
+        let collapsed16 = FaberStageGeometryCalculator.defaultWindowFrame(
+            visibleScreen: mbp16,
+            leftSidebarVisible: false,
+            rightInspectorVisible: false
+        )
+        let expandLeft16 = FaberSidebarWindowCalculator.planExpand(
+            edge: .leading,
+            from: collapsed16,
+            sidebarWidth: Double(WorkbenchMetrics.sidebarWidth),
+            dividerWidth: Double(StudioMetrics.sidebarDividerWidth),
+            visibleScreen: mbp16
+        )
+        #expect(expandLeft16.targetFrame.minX >= mbp16.minX)
+        #expect(expandLeft16.targetFrame.maxX <= mbp16.maxX)
+
+        let expandRight16 = FaberSidebarWindowCalculator.planExpand(
+            edge: .trailing,
+            from: expandLeft16.targetFrame,
+            sidebarWidth: Double(WorkbenchMetrics.inspectorWidth),
+            dividerWidth: Double(StudioMetrics.sidebarDividerWidth),
+            visibleScreen: mbp16
+        )
+        #expect(expandRight16.targetFrame.minX >= mbp16.minX)
+        #expect(expandRight16.targetFrame.maxX <= mbp16.maxX)
+        #expect(expandRight16.targetFrame.width <= mbp16.width)
+    }
+
+    @Test("Restored user-customized frame clamps cleanly when persisted sidebars are open")
+    func restoredFrameClampingWithPersistedSidebars() {
+        let screen = FaberWindowRect(x: 0, y: 0, width: 1512, height: 944)
+        let tooNarrow = FaberWindowRect(x: 400, y: 100, width: 800, height: 700)
+        let clamped = FaberStageGeometryCalculator.clampedRestoredFrame(
+            tooNarrow,
+            visibleScreen: screen,
+            leadingSlotWidth: leadingSlot,
+            trailingSlotWidth: trailingSlot
+        )
+        let expectedMinWidth = leadingSlot + trailingSlot + Double(StudioMetrics.sidebarMinCenterWidth)
+        #expect(clamped.width == expectedMinWidth)
+        #expect(clamped.minX >= screen.minX)
+        #expect(clamped.maxX <= screen.maxX)
+    }
 }

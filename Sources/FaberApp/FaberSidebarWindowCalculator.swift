@@ -20,6 +20,38 @@ enum FaberSidebarEdge: String, CaseIterable, Sendable {
     case trailing
 }
 
+/// Persisted `UserDefaults` / `@AppStorage` contract for Faber's left sidebar and right inspector visibility.
+/// Fresh launches default to both collapsed (`false` / `false`) so Faber opens as a pure 16:9 stage window.
+enum FaberSidebarPreferences {
+    static let leftSidebarVisibleKey = "faber.ui.leftSidebarVisible"
+    static let rightInspectorVisibleKey = "faber.ui.rightInspectorVisible"
+    static let defaultLeftSidebarVisible = false
+    static let defaultRightInspectorVisible = false
+
+    static func loadLeftSidebarVisible(from defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: leftSidebarVisibleKey) != nil else {
+            return defaultLeftSidebarVisible
+        }
+        return defaults.bool(forKey: leftSidebarVisibleKey)
+    }
+
+    static func loadRightInspectorVisible(from defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: rightInspectorVisibleKey) != nil else {
+            return defaultRightInspectorVisible
+        }
+        return defaults.bool(forKey: rightInspectorVisibleKey)
+    }
+
+    static func save(
+        leftSidebarVisible: Bool,
+        rightInspectorVisible: Bool,
+        to defaults: UserDefaults = .standard
+    ) {
+        defaults.set(leftSidebarVisible, forKey: leftSidebarVisibleKey)
+        defaults.set(rightInspectorVisible, forKey: rightInspectorVisibleKey)
+    }
+}
+
 /// Recorded horizontal window-frame delta applied when expanding a sidebar outward,
 /// reversed when collapsing so the window restores its pre-expand geometry cleanly.
 struct FaberSidebarFrameDelta: Equatable, Sendable {
