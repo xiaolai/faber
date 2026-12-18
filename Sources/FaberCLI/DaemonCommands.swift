@@ -19,8 +19,9 @@ enum OrthogonalCommands {
         guard let daemonVersion, !daemonVersion.isEmpty, daemonVersion != cliVersion else {
             return (false, nil)
         }
-        let hint = "launchctl kickstart -k gui/\(getuid())/review.faber.daemon"
-        return (true, "faberd version (\(daemonVersion)) differs from faber CLI (\(cliVersion)). Restart faberd via: \(hint)")
+        let profile = FaberRuntimeProfile.current
+        let hint = "launchctl kickstart -k gui/\(getuid())/\(profile.daemonLabel)"
+        return (true, "\(profile.daemonName) version (\(daemonVersion)) differs from \(profile.cliName) CLI (\(cliVersion)). Restart \(profile.daemonName) via: \(hint)")
     }
 
     static func annotateDaemonVersionDrift(_ output: CLIOutput, daemonVersion: String?) -> CLIOutput {
@@ -62,6 +63,7 @@ enum OrthogonalCommands {
             var payload: [String: Any] = [
                 "ok": true,
                 "mode": "daemon",
+                "profile": FaberRuntimeProfile.current.kind.rawValue,
                 "version": daemonVersion ?? CLIConstants.version,
                 "cliVersion": CLIConstants.version,
                 "daemonVersion": daemonVersion ?? NSNull(),
@@ -93,6 +95,7 @@ enum OrthogonalCommands {
         let payload: [String: Any] = [
             "ok": true,
             "mode": "local",
+            "profile": FaberRuntimeProfile.current.kind.rawValue,
             "version": CLIConstants.version,
             "transport": transport,
             "browserLaunches": launches,
@@ -143,7 +146,7 @@ enum OrthogonalCommands {
             }
             let path = DaemonPaths.controlSocketPath()
             let exists = FileManager.default.fileExists(atPath: path)
-            let receipt = DaemonReceipt(ok: exists, socket: path, mode: FaberDaemonClient.controlMode(), detail: exists ? "control socket is present" : "control socket is absent")
+            let receipt = DaemonReceipt(ok: exists, profile: FaberRuntimeProfile.current.kind.rawValue, socket: path, mode: FaberDaemonClient.controlMode(), detail: exists ? "control socket is present" : "control socket is absent")
             return emit(receipt, exit: exists ? 0 : 3, json: json, plain: receipt.detail)
         }
     }
@@ -193,7 +196,8 @@ extension CLIParser {
         switch verb {
         case "status": return .daemon(.status(json: json))
         case "start", "stop":
-            throw CLIError.usage("faber daemon \(verb) is not supported. Manage faberd via launchctl (review.faber.daemon) or run 'faber daemon status'.")
+            let profile = FaberRuntimeProfile.current
+            throw CLIError.usage("\(profile.cliName) daemon \(verb) is not supported. Manage \(profile.daemonName) via launchctl (\(profile.daemonLabel)) or run '\(profile.cliName) daemon status'.")
         default: throw CLIError.usage("Unknown daemon verb '\(verb)'. Valid verb: status.")
         }
     }
@@ -390,6 +394,7 @@ struct InfraReceipt: Codable {
 
 struct DaemonReceipt: Codable {
     var ok: Bool
+    var profile: String
     var socket: String
     var mode: String
     var detail: String

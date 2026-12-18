@@ -2,6 +2,7 @@
 import AppKit
 import FaberCore
 import FaberDaemonCore
+import FaberProtocol
 import Foundation
 import Observation
 import SQLite3
@@ -14,6 +15,7 @@ final class FaberUpdateController {
     static let trayIconPointSize: CGFloat = 18
     static let redDotDiameter: CGFloat = 5.0
 
+    let profile: FaberRuntimeProfile
     private let checker: FaberUpdateChecker
     private let installer: FaberMacUpdateInstaller
     private let dockBadgeApplier: @MainActor (String?) -> Void
@@ -24,6 +26,7 @@ final class FaberUpdateController {
     private let targetAppURLProvider: () -> URL
     private let baseTrayIcon: NSImage
     private let badgedTrayIcon: NSImage
+    private let devTrayIcon: NSImage
 
     private(set) var state: FaberUpdateState = .idle
     private(set) var availableUpdate: FaberAvailableUpdate?
@@ -35,7 +38,10 @@ final class FaberUpdateController {
     private var isInstalling = false
     private var isFixtureMode = false
 
+    static let devUpdateDisabledMessage = "Dev build — update via scripts/install-local.sh"
+
     init(
+        profile: FaberRuntimeProfile = .current,
         checker: FaberUpdateChecker = FaberUpdateChecker(),
         installer: FaberMacUpdateInstaller = FaberMacUpdateInstaller(),
         daemonPlistURLProvider: @escaping () -> URL = {
@@ -52,6 +58,7 @@ final class FaberUpdateController {
         appTerminationRequester: (@MainActor () -> Void)? = nil,
         urlOpener: (@MainActor (URL) -> Void)? = nil
     ) {
+        self.profile = profile
         self.checker = checker
         self.installer = installer
         self.daemonPlistURLProvider = daemonPlistURLProvider
@@ -70,10 +77,19 @@ final class FaberUpdateController {
         let base = Self.loadTrayTemplateImage()
         self.baseTrayIcon = base
         self.badgedTrayIcon = Self.compositeTrayIconWithRedDot(base)
+        self.devTrayIcon = Self.compositeTrayIconWithAmberDot(base)
 
         self.checker.onStateChanged = { [weak self] newState, update in
             self?.applyCheckerTransition(newState: newState, available: update)
         }
+    }
+
+    var isDevProfile: Bool {
+        profile.isDev
+    }
+
+    var selfUpdateEnabled: Bool {
+        profile.selfUpdateEnabled
     }
 
     var currentVersion: FaberVersionIdentity {
@@ -81,24 +97,33 @@ final class FaberUpdateController {
     }
 
     var menuBarIcon: NSImage {
-        badgeState.showsBadge ? badgedTrayIcon : baseTrayIcon
+        if profile.isDev {
+            return devTrayIcon
+        }
+        return badgeState.showsBadge ? badgedTrayIcon : baseTrayIcon
     }
 
     var menuBarAccessibilityLabel: String {
-        if let update = availableUpdate {
-            return "Faber — Update \(update.displayVersion) Available"
+        if profile.isDev {
+            return profile.appName
         }
-        return "Faber"
+        if let update = availableUpdate {
+            return "\(profile.appName) — Update \(update.displayVersion) Available"
+        }
+        return profile.appName
     }
 
     var statusSummary: String {
+        if !profile.selfUpdateEnabled {
+            return Self.devUpdateDisabledMessage
+        }
         switch state {
         case .idle:
             return "Ready to check for updates"
         case .checking:
             return "Checking for updates…"
         case .upToDate:
-            return "Faber \(currentVersion.version) is up to date"
+            return "\(profile.appName) \(currentVersion.version) is up to date"
         case .available(let update):
             return "Update \(update.displayVersion) is available"
         case .downloading(let progress):
@@ -117,6 +142,7 @@ final class FaberUpdateController {
     }
 
     func startPeriodicChecksIfNeeded(fixtureMode: Bool = false, onPersistedFailure: (() -> Void)? = nil) {
+        guard profile.selfUpdateEnabled else { return }
         if fixtureMode {
             isFixtureMode = true
             return
@@ -154,7 +180,7 @@ final class FaberUpdateController {
     }
 
     func checkForUpdates(manual: Bool = true) async {
-        guard !isFixtureMode else { return }
+        guard profile.selfUpdateEnabled, !isFixtureMode else { return }
         _ = await checker.checkForUpdates(manual: manual)
         if manual && ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] != "1" {
             checker.startPeriodicChecks()
@@ -166,6 +192,10 @@ final class FaberUpdateController {
     }
 
     func installAvailableUpdateAndRestart() async {
+        guard profile.selfUpdateEnabled else {
+            checker.markState(.failed(Self.devUpdateDisabledMessage))
+            return
+        }
         guard !isFixtureMode, !isInstalling, !state.isBusy, let update = availableUpdate else { return }
         isInstalling = true
         defer { isInstalling = false }
@@ -361,6 +391,14 @@ final class FaberUpdateController {
     }
 
     static func compositeTrayIconWithRedDot(_ baseIcon: NSImage) -> NSImage {
+        compositeTrayIconWithDot(baseIcon, color: .systemRed)
+    }
+
+    static func compositeTrayIconWithAmberDot(_ baseIcon: NSImage) -> NSImage {
+        compositeTrayIconWithDot(baseIcon, color: .systemOrange)
+    }
+
+    private static func compositeTrayIconWithDot(_ baseIcon: NSImage, color: NSColor) -> NSImage {
         let size = baseIcon.size
         let composited = NSImage(size: size, flipped: false) { rect in
             // Render the base glyph in NSColor.labelColor so it stays crisp in Light and Dark menu bars.
@@ -379,7 +417,7 @@ final class FaberUpdateController {
                 width: dotDiameter,
                 height: dotDiameter
             )
-            NSColor.systemRed.setFill()
+            color.setFill()
             NSBezierPath(ovalIn: dotRect).fill()
             return true
         }

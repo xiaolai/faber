@@ -265,7 +265,7 @@ struct RuntimeSessions: SessionRuntime {
             device = "emulator:" + name
         }
         if platform == .web, let formalProduct = Self.formalWebProduct(targetId: request.targetId, device: device) {
-            let daemonSessionId = "w3c-\(formalProduct.productName)-\(UUID().uuidString.prefix(8))"
+            let daemonSessionId = "\(FaberRuntimeProfile.current.sessionPrefix)w3c-\(formalProduct.productName)-\(UUID().uuidString.prefix(8))"
             let baseURL = request.baseURL ?? target?.app ?? "http://127.0.0.1:3000"
             let pool = webPool
             let w3cSession = try RuntimeSync.wait {

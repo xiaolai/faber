@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 enum OrthogonalHelp {
@@ -99,12 +100,13 @@ enum OrthogonalHelp {
               faber pins export [--format agent-brief|json|markdown] [--json]
             """
         case "daemon":
+            let profile = FaberRuntimeProfile.current
             return """
             Usage:
-              faber daemon status [--json]
+              \(profile.cliName) daemon status [--json]
 
             In daemon mode status reports resources, memory pressure, sessions and eviction errors.
-            In local mode it checks for the control socket. Manage faberd lifecycle via launchctl (review.faber.daemon).
+            In local mode it checks for the control socket. Manage \(profile.daemonName) lifecycle via launchctl (\(profile.daemonLabel)).
             Set FABER_CONTROL_MODE=daemon to forward operate verbs over control.sock.
             """
         default:

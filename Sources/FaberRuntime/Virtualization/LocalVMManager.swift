@@ -9,7 +9,9 @@ import Synchronization
 /// `linux` (`limactl` / VZ), and `windows` (QEMU+HVF / UTM) per Decision #254.
 public struct LocalVMManager: Sendable {
     public static let supportedPlatforms: [LivePlatform] = PlatformCapabilityMetadata.localVMPlatforms
-    package static let checkpointableLinuxName = "faber-linux-qemu"
+    package static var checkpointableLinuxName: String {
+        "\(FaberRuntimeProfile.current.vmNamePrefix)faber-linux-qemu"
+    }
     public static let defaultMacOSImage = "ghcr.io/cirruslabs/macos-sequoia-base:latest"
     public static let defaultMacOSDisplay = "1920x1080"
 
@@ -72,7 +74,7 @@ public struct LocalVMManager: Sendable {
     }
 
     public static func defaultVMName(for platform: LivePlatform) -> String {
-        PlatformCapabilityMetadata.descriptor(for: platform).defaultVMName
+        "\(FaberRuntimeProfile.current.vmNamePrefix)\(PlatformCapabilityMetadata.descriptor(for: platform).defaultVMName)"
     }
 
     public static func validateVMPlatform(_ platform: LivePlatform) throws -> LivePlatform {

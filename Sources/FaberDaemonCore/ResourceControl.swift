@@ -615,7 +615,7 @@ public struct GuestJobRequest: Codable, Equatable, Sendable {
 
     public init(
         host: String = "local",
-        guest: String = "faber-macos",
+        guest: String = LocalVMManager.defaultVMName(for: .macos),
         platform: FaberPlatform = .macos,
         workloadKind: ResourceGovernor.WorkloadKind = .native,
         jobId: String,
@@ -1309,7 +1309,7 @@ public final class GuestScheduler: Sendable {
     public func recover(
         probe: @Sendable (GuestReservationStore.Record) -> LiveProcessStatus,
         legacyWebSessions: [SQLiteLedger.Session] = [],
-        defaultWebGuest: String = "faber-macos"
+        defaultWebGuest: String = LocalVMManager.defaultVMName(for: .macos)
     ) throws -> RecoveryReport {
         try stateLock.withLock {
             let bootGen = try store.advanceBootGeneration()

@@ -1,0 +1,74 @@
+{
+  "appearanceBackgrounds" : [
+
+  ],
+  "background" : {
+    "proceduralMaterial" : {
+      "_0" : "obsidian"
+    }
+  },
+  "bundleIdentifier" : "review.faber.app.dev",
+  "canvasSize" : 1024,
+  "foregroundLayers" : [
+    {
+      "assetPath" : "DevBadge.svg",
+      "contactShadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.35
+      },
+      "glass" : false,
+      "id" : "0F4B3E20-1609-4D06-9001-FABEB0000002",
+      "name" : "Dev Badge",
+      "offsetX" : 0,
+      "offsetY" : 0,
+      "opacity" : 1,
+      "rotationDegrees" : 0,
+      "scale" : 1.0,
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    },
+    {
+      "assetPath" : "FaberIconTemplate.svg",
+      "contactShadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.25
+      },
+      "glass" : true,
+      "id" : "0F4B3E20-1609-4D06-9001-FABEB0000001",
+      "name" : "Faber Icon",
+      "offsetX" : 0,
+      "offsetY" : 0,
+      "opacity" : 1,
+      "rotationDegrees" : 0,
+      "scale" : 0.84,
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "name" : "Faber Dev",
+  "schemaVersion" : 1,
+  "targets" : [
+    "apple",
+    "android",
+    "windows",
+    "linux",
+    "harmony",
+    "web"
+  ],
+  "trayIcon" : {
+    "alphaThreshold" : 0.15,
+    "renderingMode" : "template-monochrome",
+    "scale" : 0.84,
+    "source" : {
+      "autoFromForeground" : {
+
+      }
+    }
+  }
+}

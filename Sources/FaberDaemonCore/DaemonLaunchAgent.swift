@@ -1,14 +1,25 @@
 #if !FABER_APP_STORE
 import Darwin
+import FaberProtocol
 import Foundation
 
 enum DaemonLaunchAgent {
-    static let label = "review.faber.daemon"
-    static let legacyLabels = ["com.lixiaolai.faber.daemon"]
+    static var label: String { FaberRuntimeProfile.current.daemonLabel }
+    static var legacyLabels: [String] { FaberRuntimeProfile.current.legacyDaemonLabels }
 
     static func job(executable: String) -> [String: Any] {
-        ["Label": label, "ProgramArguments": [executable], "ProcessType": "Interactive",
-         "RunAtLoad": false, "Umask": 0o077, "ThrottleInterval": 1]
+        var plist: [String: Any] = [
+            "Label": label,
+            "ProgramArguments": [executable],
+            "ProcessType": "Interactive",
+            "RunAtLoad": false,
+            "Umask": 0o077,
+            "ThrottleInterval": 1,
+        ]
+        if FaberRuntimeProfile.current.isDev {
+            plist["EnvironmentVariables"] = ["FABER_PROFILE": FaberRuntimeProfile.Kind.dev.rawValue]
+        }
+        return plist
     }
 
     /// One-time cleanup of legacy LaunchAgent labels/plists so migrated machines
@@ -38,13 +49,14 @@ enum DaemonLaunchAgent {
         let directory = DaemonPaths.standard.directory
         cleanupLegacyAgents(domain: domain, daemonDirectory: directory)
         if try launchctl(["kickstart", service]) { return }
+        let daemonName = FaberRuntimeProfile.current.daemonName
         var candidates = [URL]()
         if let binary = Bundle.main.executableURL {
             let directory = binary.deletingLastPathComponent()
-            candidates.append(directory.appendingPathComponent("faberd"))
-            candidates.append(directory.deletingLastPathComponent().appendingPathComponent("Helpers/faberd"))
+            candidates.append(directory.appendingPathComponent(daemonName))
+            candidates.append(directory.deletingLastPathComponent().appendingPathComponent("Helpers/\(daemonName)"))
         }
-        candidates.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/faberd"))
+        candidates.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/\(daemonName)"))
         guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
         else { throw POSIXError(.ENOENT) }
 

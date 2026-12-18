@@ -521,7 +521,7 @@ extension SQLiteLedger {
                 }
                 sessionId = requestedSession
             } else {
-                sessionId = try nextSequenceIDLocked(prefix: "ds", table: "design_sessions", column: "id")
+                sessionId = try nextSequenceIDLocked(prefix: "\(FaberRuntimeProfile.current.sessionPrefix)ds", table: "design_sessions", column: "id")
             }
 
             let expiresAt = now + ttlMs
@@ -1285,7 +1285,7 @@ extension SQLiteLedger {
                 lease = loaded
             } else {
                 // Create an internal logical run session for suite-level async jobs (e.g. web verify).
-                sessionId = try nextSequenceIDLocked(prefix: "ds", table: "design_sessions", column: "id")
+                sessionId = try nextSequenceIDLocked(prefix: "\(FaberRuntimeProfile.current.sessionPrefix)ds", table: "design_sessions", column: "id")
                 let ownerId = request.ownerId ?? "agent"
                 let writerId = request.writerId ?? "job-runner"
                 let expiresAt = now + deadlineMs

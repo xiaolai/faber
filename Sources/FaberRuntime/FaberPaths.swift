@@ -1,17 +1,19 @@
+import FaberProtocol
 import Foundation
 
 /// Centralized resolver for Faber's local runtime directories and state files under `~/.faber/`.
 /// Honors environment variable overrides (`FABER_HOME`, `FABER_VM_ROOT`, `FABER_WEB_DAEMON_DIR`,
 /// `FABER_LIVE_SESSIONS_PATH`, `FABER_LIVE_WALL_STATE_PATH`, `FABER_RUNNERS_CONFIG_PATH`).
 public enum FaberPaths: Sendable {
-    /// Root Faber state directory (`~/.faber`, or `$FABER_HOME` when set).
+    /// Root Faber state directory (`~/.faber` in stable, `~/.faber-dev` in dev, or `$FABER_HOME` when set).
     public static var rootDirectory: URL {
-        if let env = nonEmptyEnv("FABER_HOME") {
-            return URL(fileURLWithPath: env).standardizedFileURL
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".faber", isDirectory: true)
-            .standardizedFileURL
+        FaberRuntimeProfile.current.dataDir
+    }
+
+    /// Read-only shared golden VM images / ISOs directory (`~/.faber/vms`, or `$FABER_VM_ROOT` when set).
+    /// Dev profile shares golden base images/ISOs read-only while keeping mutable VM runtime state under `rootDirectory`.
+    public static var sharedGoldenVMRootDirectory: URL {
+        FaberRuntimeProfile.current.sharedGoldenVMRootDir
     }
 
     /// Root directory for isolated local VMs (`~/.faber/vms`, or `$FABER_VM_ROOT` when set).
@@ -84,16 +86,26 @@ public enum FaberPaths: Sendable {
         if let res = Bundle.main.resourceURL {
             roots.append(res)
         }
+        let profile = FaberRuntimeProfile.current
         if let execURL = Bundle.main.executableURL {
             let dir = execURL.deletingLastPathComponent()
             roots.append(dir.appendingPathComponent("Resources", isDirectory: true))
             roots.append(dir.deletingLastPathComponent().appendingPathComponent("Resources", isDirectory: true))
-            roots.append(dir.deletingLastPathComponent().appendingPathComponent("share/faber", isDirectory: true))
+            roots.append(dir.deletingLastPathComponent().appendingPathComponent("share/\(profile.shareDirName)", isDirectory: true))
+            if profile.shareDirName != "faber" {
+                roots.append(dir.deletingLastPathComponent().appendingPathComponent("share/faber", isDirectory: true))
+            }
         }
         roots.append(
             fm.homeDirectoryForCurrentUser
-                .appendingPathComponent(".local/share/faber", isDirectory: true)
+                .appendingPathComponent(".local/share/\(profile.shareDirName)", isDirectory: true)
         )
+        if profile.shareDirName != "faber" {
+            roots.append(
+                fm.homeDirectoryForCurrentUser
+                    .appendingPathComponent(".local/share/faber", isDirectory: true)
+            )
+        }
         var walk = URL(fileURLWithPath: fm.currentDirectoryPath)
         for _ in 0..<6 {
             roots.append(walk)

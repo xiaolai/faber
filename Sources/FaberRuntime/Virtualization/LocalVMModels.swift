@@ -89,7 +89,7 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
     public let accelerator: String
 
     public init(
-        vmName: String = "faber-windows",
+        vmName: String = LocalVMManager.defaultVMName(for: .windows),
         diskImagePath: String,
         isoPath: String? = nil,
         firmwarePath: String? = nil,

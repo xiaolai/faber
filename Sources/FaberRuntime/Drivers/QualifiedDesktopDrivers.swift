@@ -113,7 +113,7 @@ public enum QualifiedDesktopDrivers {
         )
     }
 
-    public static func qualifyWindows(vmName: String = "faber-windows") throws -> DesktopDriverQualification {
+    public static func qualifyWindows(vmName: String = LocalVMManager.defaultVMName(for: .windows)) throws -> DesktopDriverQualification {
         _ = try RuntimeInputSanitizer.validateDeviceIdentifier(vmName)
         let adapter = WindowsLiveAdapter()
         let capture = try adapter.buildCaptureCommand(host: nil, backend: "wgc")
