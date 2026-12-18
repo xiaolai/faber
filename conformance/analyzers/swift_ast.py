@@ -368,35 +368,39 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
     # Collect enclosing function/control-flow scopes up to (but not crossing) the enclosing type declaration,
     # and retain the enclosing type scope (if any) so stored `NSWindow` properties (`self.parent.contentView = ...`) are tracked.
     func_scopes: List[str] = []
-    enclosing_type_scope: Optional[str] = None
+    enclosing_type_name: Optional[str] = None
     enclosing_is_panel_subclass = False
     for scope in scopes:
         header = scope.split("{", 1)[0]
         type_match = _TYPE_DECL_HEADER_RE.search(header)
         if type_match:
-            enclosing_type_scope = scope
-            enclosing_is_panel_subclass = bool(panel_names and type_match.group(1) in panel_names)
+            enclosing_type_name = type_match.group(1)
+            enclosing_is_panel_subclass = bool(panel_names and enclosing_type_name in panel_names)
             break
         func_scopes.append(scope)
 
     # Collect local/parameter window variables in `outermost_func` AND stored `let`/`var` window properties
-    # across the file (for `self.<prop>.contentView = ...`, including inside extensions, without picking up
-    # parameters from unrelated methods!).
+    # declared ONLY on the same enclosing type (including extensions of that same type, never unrelated classes!).
     outermost_func = func_scopes[-1] if func_scopes else scopes[0]
     innermost = scopes[0]
     win_vars = {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(outermost_func)}
-    stored_win_props = {
-        m.group(1)
-        for m in re.finditer(
-            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?(?:NSWindow|NSWindowController)\b",
+    stored_win_props: set[str] = set()
+    if enclosing_type_name:
+        for tm in re.finditer(
+            rf"\b(?:class|struct|enum|actor|extension)\s+{re.escape(enclosing_type_name)}\b[^{{]*\{{",
             code,
-        )
-    }
+        ):
+            tbody, _ = extract_brace_block(code, tm.end() - 1)
+            for pm in re.finditer(
+                r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?(?:NSWindow|NSWindowController)\b",
+                tbody,
+            ):
+                stored_win_props.add(pm.group(1))
     local_decls_in_func = {
         m.group(1)
         for m in re.finditer(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b", outermost_func)
     }
-    # Include unshadowed stored window properties so implicit `parent.contentView = ...` is also caught!
+    # Include unshadowed stored window properties of this type so implicit `parent.contentView = ...` is also caught!
     win_vars |= (stored_win_props - local_decls_in_func)
     for wm in re.finditer(
         r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*\??\.\s*)*(?:mainWindow|keyWindow|window)\b",
@@ -418,7 +422,12 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
                 win_vars.add(am.group(1))
                 changed = True
 
-    # Look backward from `pos` across whitespace/newlines to inspect the assignment LHS for this expression
+    # Look backward from `pos` across whitespace/newlines to inspect the assignment LHS for this expression,
+    # and also check typed shorthand declarations starting right at `pos` (`let effect: NSVisualEffectView = .init()`).
+    bound_var: Optional[str] = None
+    shorthand_m = re.match(r"(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b", code[pos : pos + 120])
+    if shorthand_m:
+        bound_var = shorthand_m.group(1)
     prefix_slice = code[max(0, pos - 240) : pos]
     assign_m = re.search(r"([^\n;{}]+?)\s*=\s*$", prefix_slice)
     if assign_m:
@@ -434,20 +443,21 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
         var_m = re.search(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?$", lhs)
         if var_m:
             bound_var = var_m.group(1)
+    if bound_var:
+        if re.search(
+            rf"(?:\b(?:mainWindow|keyWindow)\s*\??\.\s*contentView|\.\s*window\s*\??\.\s*contentView)\s*=\s*{re.escape(bound_var)}\b",
+            innermost,
+        ):
+            return False
+        for sp in stored_win_props:
             if re.search(
-                rf"(?:\b(?:mainWindow|keyWindow)\s*\??\.\s*contentView|\.\s*window\s*\??\.\s*contentView)\s*=\s*{re.escape(bound_var)}\b",
+                rf"\bself\s*\??\.\s*{re.escape(sp)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b",
                 innermost,
             ):
                 return False
-            for sp in stored_win_props:
-                if re.search(
-                    rf"\bself\s*\??\.\s*{re.escape(sp)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b",
-                    innermost,
-                ):
-                    return False
-            for wv in win_vars:
-                if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b", innermost):
-                    return False
+        for wv in win_vars:
+            if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b", innermost):
+                return False
 
     if enclosing_is_panel_subclass:
         return True

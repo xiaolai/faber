@@ -910,14 +910,30 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
 
 
 def _parse_layer_order(code: str) -> Dict[str, int]:
-    """Parse `@layer a, b, c;` and `@layer name {` declarations into 0-based cascade priority ranks."""
-    order: Dict[str, int] = {}
+    """Parse `@layer a, b, c;` and `@layer name {` declarations into hierarchical top-level ranks (so `base.controls` < `overrides`)."""
+    top_order: Dict[str, int] = {}
+    sub_order: Dict[str, int] = {}
     for m in re.finditer(r"@layer\s+([^{;]+?)\s*([;{])", code):
         names = [n.strip() for n in m.group(1).split(",") if n.strip()]
         for name in names:
-            if name not in order:
-                order[name] = len(order)
-    return order
+            top = name.split(".", 1)[0]
+            if top not in top_order:
+                top_order[top] = len(top_order)
+            if name not in sub_order:
+                # Sub-layers (`base.controls`) rank before their parent layer's direct rules (`base`) in CSS Cascade L5.
+                sub_order[name] = top_order[top] * 1000 + (len(sub_order) if "." in name else 999)
+    return sub_order
+
+
+def _layer_rank_for(lname: Optional[str], l_order: Dict[str, int]) -> int:
+    if not lname:
+        return (len(l_order) + 1) * 1000
+    if lname in l_order:
+        return l_order[lname]
+    top = lname.split(".", 1)[0]
+    if top in l_order:
+        return (l_order[top] // 1000) * 1000 + 500
+    return (len(l_order) + 1) * 1000
 
 
 def _layer_name_from_at_rule(selector: str) -> Optional[str]:
@@ -952,7 +968,7 @@ def _collect_composite_focus_parent_decls(
             # Recurse iteratively into unconditional @layer blocks (preserving DFS order & named layer priority)
             if selector.startswith("@layer"):
                 lname = _layer_name_from_at_rule(selector)
-                next_rank = l_order.get(lname, len(l_order)) if lname else len(l_order)
+                next_rank = _layer_rank_for(lname, l_order)
                 if i < end:
                     stack.append((i, end, cur_layer, cur_rank))
                 stack.append((block_start, close_idx, True, next_rank))
@@ -972,7 +988,7 @@ def _collect_composite_focus_parent_decls(
                     # CSS Cascade Level 5: earlier layer < later layer < unlayered (normal),
                     # and unlayered < later layer < earlier layer (!important).
                     if cur_layer:
-                        layer_bias = (1000 - eff_rank) * 1_000_000 if is_imp else (eff_rank - 1000) * 1_000_000
+                        layer_bias = (1_000_000 - eff_rank) * 10_000 if is_imp else (eff_rank - 1_000_000) * 10_000
                     else:
                         layer_bias = 0
                     parsed_decls.append(
@@ -1119,7 +1135,7 @@ def _find_conditionally_revoked_parents(
                 stack.append((block_start, close_idx, merged_any, merged_direct, cur_layer, cur_rank))
             elif selector.startswith("@layer"):
                 lname = _layer_name_from_at_rule(selector)
-                next_rank = l_order.get(lname, len(l_order)) if lname else len(l_order)
+                next_rank = _layer_rank_for(lname, l_order)
                 stack.append((block_start, close_idx, cur_any, cur_direct, True, next_rank))
     return revoked_any, revoked_direct
 
@@ -1282,20 +1298,22 @@ def analyze_css(
         top_rev_by_media = {None: ({}, {}), "screen": ({}, {}), "print": ({}, {})}
     top_rev_any, top_rev_direct = top_rev_by_media[None]
 
+    _RESTORE_PROPS = frozenset({"box-shadow", "outline", "outline-style"})
+
     def _effective_revoked_set(
         rev_map: Dict[str, tuple[int, bool]],
         local_decls: Dict[str, List[tuple[str, str, int]]],
     ) -> Set[str]:
         out: Set[str] = set()
         for k, (rev_off, rev_imp) in rev_map.items():
-            # Only ring-property declarations (respecting !important) can restore a revoked ring!
+            # Only style-defining ring properties (`box-shadow`, `outline`, `outline-style`) can restore a revoked ring!
             if k in local_decls and (
                 _effective_box_shadow_is_visible(local_decls[k]) or _effective_outline_is_visible(local_decls[k])
             ):
-                ring_decls = [t for t in local_decls[k] if t[0] in _RING_PROPS]
-                if ring_decls:
-                    local_imp = any(bool(_IMPORTANT_RE.search(t[1])) for t in ring_decls)
-                    max_ring_off = max(t[2] for t in ring_decls)
+                restore_decls = [t for t in local_decls[k] if t[0] in _RESTORE_PROPS]
+                if restore_decls:
+                    local_imp = any(bool(_IMPORTANT_RE.search(t[1])) for t in restore_decls)
+                    max_ring_off = max(t[2] for t in restore_decls)
                     if (local_imp and not rev_imp) or (local_imp == rev_imp and max_ring_off > rev_off):
                         continue
             out.add(k)
@@ -1359,11 +1377,7 @@ def analyze_css(
                 if selector.startswith("@layer"):
                     child_in_layer = True
                     lname = _layer_name_from_at_rule(selector)
-                    child_layer_rank: Optional[int] = (
-                        stylesheet_layer_order.get(lname, len(stylesheet_layer_order))
-                        if lname
-                        else len(stylesheet_layer_order)
-                    )
+                    child_layer_rank: Optional[int] = _layer_rank_for(lname, stylesheet_layer_order)
                 else:
                     child_in_layer = cur_in_layer
                     child_layer_rank = cur_layer_rank

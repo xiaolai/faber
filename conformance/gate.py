@@ -517,7 +517,10 @@ def run_gate(
                 if sub_verified:
                     vf_map = provenance_info.setdefault("verified_files", {})
                     for rel_k, rec_v in sub_verified.items():
-                        vf_map[f"{pdir_name}/{rel_k}"] = rec_v
+                        full_k = f"{pdir_name}/{rel_k}"
+                        existing = vf_map.get(full_k)
+                        if existing is None or existing.get("match") is not False:
+                            vf_map[full_k] = rec_v
 
     # --- Tier 1: AST / Structural Scar Lint ---
     tier1_findings: List[Finding] = []

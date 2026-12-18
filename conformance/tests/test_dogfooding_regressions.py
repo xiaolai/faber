@@ -1924,6 +1924,63 @@ def test_codex_round13_hardening_2166(tmp_path: Path):
     assert len([f for f in analyze_swift(Path("R13Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
 
 
+def test_codex_round14_final_p1_hardening_2166(tmp_path: Path):
+    # 1. Child provenance does not overwrite a failed root verification record (match=False preserved)
+    empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    r = tmp_path / "stale_root_lock"
+    (r / "web" / "Generated").mkdir(parents=True)
+    (r / "web" / "Generated" / "tokens.css").write_text("", encoding="utf-8")
+    (r / "faber.lock.json").write_text(json.dumps({"files": {"web/Generated/tokens.css": "0" * 64}}), encoding="utf-8")
+    (r / "web" / "faber.lock.json").write_text(json.dumps({"files": {"Generated/tokens.css": empty_sha}}), encoding="utf-8")
+    res = run_gate(r, strict=True, platform="web")
+    assert res["verdict"] == "FAIL"
+    assert res["provenance"]["verified_files"]["web/Generated/tokens.css"]["match"] is False
+
+    # 2. CSS: !important outline-width doesn't restore revoked outline-style; nested layer `base.controls` < `overrides`
+    css_bad = """
+    .w:has(:focus-visible) { outline: solid; outline-width: 2px !important; }
+    @media screen { .w:has(:focus-visible) { outline-style: none; } }
+    .w input:focus-visible { outline: none; }
+
+    @layer base, overrides;
+    @layer base.controls { .nl:has(:focus-visible) { outline: solid; } }
+    @layer overrides { .nl:has(:focus-visible) { outline-style: none; } }
+    .nl input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("r14_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 2
+
+    # 3. Swift: unrelated class `var panel: NSWindow!` does not break `class B { var panel: NSPanel! }`;
+    #    typed shorthand `let effect: NSVisualEffectView = .init(); window.contentView = effect` caught in mixed panel method
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    final class A { var panel: NSWindow! }
+    final class B {
+        var panel: NSPanel!
+        func noop() {}
+        func show() {
+            panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.contentView = NSHostingView(rootView: Text("HUD"))
+        }
+    }
+    """
+    assert [f for f in analyze_swift(Path("R14Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func mixedShorthand(window: NSWindow) {
+        let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let effect: NSVisualEffectView = .init()
+        window.contentView = effect
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R14Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
+
+
+
 
 
 
