@@ -73,6 +73,7 @@ struct FocusStageView: View {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(Color.accentColor)
                 }
+                TargetHeaderLifecycleControls(target: target, viewModel: viewModel)
             }
             .padding(.horizontal, WorkbenchMetrics.spaceMD)
             .frame(height: WorkbenchMetrics.headerHeight)
@@ -89,14 +90,25 @@ struct FocusStageView: View {
                 overlayMode: viewModel.inspectionOverlay,
                 isApplying: target.isApplying,
                 isAsleep: target.isAsleep,
+                isBusy: target.isBusy,
+                busyLabel: target.busyLabel,
+                needsProvisioning: target.needsProvisioning,
+                remediationMessage: target.runtimeRemediation,
+                errorMessage: target.lastError,
                 isHeld: viewModel.isLiveFrameHeld,
                 isPinModeEnabled: viewModel.isPinModeEnabled,
                 observation: target.latestObservation,
                 hoveredNode: viewModel.hoveredNode,
                 pins: targetPins,
-                emptyMessage: "Waiting for \(target.platform.displayTitle) stream from faberd",
+                emptyMessage: "Start a live \(target.platform.displayTitle) session via faberd.",
                 onWake: {
-                    Task { await viewModel.wakeTarget(target.id) }
+                    Task { await viewModel.startTarget(target.id) }
+                },
+                onStart: {
+                    Task { await viewModel.startTarget(target.id) }
+                },
+                onProvision: {
+                    Task { await viewModel.provisionTarget(target.id) }
                 },
                 onHoverNormalized: { point in
                     viewModel.updateHover(normalizedX: point?.0, normalizedY: point?.1, for: target.id)
@@ -125,20 +137,8 @@ struct FocusStageView: View {
             )
             .frame(minHeight: WorkbenchMetrics.focusStageMinHeight)
 
-            if let error = target.lastError {
-                HStack(spacing: WorkbenchMetrics.spaceXS) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                    Text(error)
-                        .font(.caption2)
-                        .foregroundStyle(.primary)
-                        .lineLimit(WorkbenchMetrics.compactLineLimit)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, WorkbenchMetrics.spaceMD)
-                .padding(.vertical, WorkbenchMetrics.spaceXS)
-                .background(Color.red.opacity(WorkbenchMetrics.errorFillOpacity))
+            if target.lastError != nil {
+                TargetErrorBannerView(target: target, viewModel: viewModel)
             }
         }
         .background(
@@ -256,6 +256,107 @@ struct FocusStageView: View {
             return nil
         }
         return NSImage(data: data)
+    }
+}
+
+/// Shared compact `.controlSize(.mini)` lifecycle controls for stage card headers.
+struct TargetHeaderLifecycleControls: View {
+    let target: WorkbenchTargetState
+    @Bindable var viewModel: WorkbenchViewModel
+
+    var body: some View {
+        HStack(spacing: WorkbenchMetrics.spaceXS) {
+            if target.isBusy {
+                ProgressView()
+                    .controlSize(.mini)
+                    .help(target.busyLabel ?? "Working on \(target.platform.displayTitle)…")
+                    .accessibilityLabel(target.busyLabel ?? "Working on \(target.platform.displayTitle)")
+            } else if target.sessionId == nil {
+                if target.needsProvisioning {
+                    Button {
+                        Task { await viewModel.provisionTarget(target.id) }
+                    } label: {
+                        Label("Provision", systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Provision \(target.platform.displayTitle) Runtime")
+                    .accessibilityLabel("Provision \(target.platform.displayTitle)")
+                } else {
+                    Button {
+                        Task { await viewModel.startTarget(target.id) }
+                    } label: {
+                        Label("Start", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Start \(target.platform.displayTitle)")
+                    .accessibilityLabel("Start \(target.platform.displayTitle)")
+                }
+            } else {
+                Button {
+                    Task { await viewModel.restartTarget(target.id) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.mini)
+                .help("Restart \(target.platform.displayTitle)")
+                .accessibilityLabel("Restart \(target.platform.displayTitle)")
+
+                Button {
+                    Task { await viewModel.stopTarget(target.id) }
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.caption2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.mini)
+                .help("Stop \(target.platform.displayTitle)")
+                .accessibilityLabel("Stop \(target.platform.displayTitle)")
+            }
+        }
+    }
+}
+
+/// Shared inline error banner with Retry / Provision actions for Focus, Compare, and Overflow cards.
+struct TargetErrorBannerView: View {
+    let target: WorkbenchTargetState
+    @Bindable var viewModel: WorkbenchViewModel
+
+    var body: some View {
+        if let error = target.lastError {
+            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.primary)
+                    .lineLimit(WorkbenchMetrics.compactLineLimit)
+                Spacer(minLength: 0)
+                if target.needsProvisioning {
+                    Button("Provision") {
+                        Task { await viewModel.provisionTarget(target.id) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(target.isBusy)
+                }
+                Button("Retry") {
+                    Task { await viewModel.startTarget(target.id) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(target.isBusy)
+            }
+            .padding(.horizontal, WorkbenchMetrics.spaceMD)
+            .padding(.vertical, WorkbenchMetrics.spaceXS)
+            .background(Color.red.opacity(WorkbenchMetrics.errorFillOpacity))
+        }
     }
 }
 #endif

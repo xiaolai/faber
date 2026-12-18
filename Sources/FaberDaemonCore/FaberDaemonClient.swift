@@ -119,6 +119,25 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct DaemonRuntimeCapability: Codable, Equatable, Hashable, Sendable {
+    public let status: String
+    public let remediation: String?
+    public let quarantined: [String]
+    public let checkedAt: String
+
+    public init(
+        status: String,
+        remediation: String? = nil,
+        quarantined: [String] = [],
+        checkedAt: String = ""
+    ) {
+        self.status = status
+        self.remediation = remediation
+        self.quarantined = quarantined
+        self.checkedAt = checkedAt
+    }
+}
+
 public struct DaemonCallResult: Sendable, Equatable {
     public let data: Data
     public let exitCode: Int32
@@ -185,16 +204,17 @@ public struct FaberDaemonClient: Sendable {
         return isControlSocketPresent(environment: environment) ? "daemon" : "local"
     }
 
-    private func connection(autoLaunch: Bool = true) throws -> UnixSocket {
+    private func connection(autoLaunch: Bool = true, timeout overrideTimeout: TimeInterval? = nil) throws -> UnixSocket {
+        let effectiveTimeout = overrideTimeout ?? timeout
         do {
-            return try UnixSocket.connect(to: paths.controlURL, timeout: timeout)
+            return try UnixSocket.connect(to: paths.controlURL, timeout: effectiveTimeout)
         } catch let error as POSIXError where autoLaunch && (error.code == .ENOENT || error.code == .ECONNREFUSED) {
             // Only a failed connect is safe to retry. Never retry a write or a read.
             try launch()
-            let deadline = ContinuousClock.now + .seconds(min(5, timeout))
+            let deadline = ContinuousClock.now + .seconds(min(5, effectiveTimeout))
             while true {
                 do {
-                    return try UnixSocket.connect(to: paths.controlURL, timeout: timeout)
+                    return try UnixSocket.connect(to: paths.controlURL, timeout: effectiveTimeout)
                 } catch let failure as POSIXError where failure.code == .ENOENT || failure.code == .ECONNREFUSED {
                     guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
                     Thread.sleep(forTimeInterval: 0.025)
@@ -226,10 +246,15 @@ public struct FaberDaemonClient: Sendable {
             .decode(DesignReceipt.self)
     }
 
-    public func call(_ method: String, params: JSONValue? = nil, autoLaunch: Bool = true) throws -> JSONValue {
+    public func call(
+        _ method: String,
+        params: JSONValue? = nil,
+        autoLaunch: Bool = true,
+        timeout overrideTimeout: TimeInterval? = nil
+    ) throws -> JSONValue {
         let id: JSONValue = .string(UUID().uuidString)
         let data = try JSONRPCCodec.encode(.request(id: id, method: method, params: params))
-        let socket = try connection(autoLaunch: autoLaunch)
+        let socket = try connection(autoLaunch: autoLaunch, timeout: overrideTimeout)
         do {
             try socket.write(data)
             switch try socket.readRPC() {
@@ -425,10 +450,10 @@ public actor FaberDaemonAsyncClient {
         }.value
     }
 
-    public func call(_ method: String, params: JSONValue? = nil) async throws -> JSONValue {
+    public func call(_ method: String, params: JSONValue? = nil, timeout: TimeInterval? = nil) async throws -> JSONValue {
         let client = self.client
         return try await Task.detached(priority: .userInitiated) {
-            try client.call(method, params: params)
+            try client.call(method, params: params, timeout: timeout)
         }.value
     }
 

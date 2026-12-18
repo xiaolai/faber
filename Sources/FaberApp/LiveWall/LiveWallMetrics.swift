@@ -76,6 +76,8 @@ enum LiveWallMetrics {
     static let asleepScrimOpacity: Double = 0.42
     static let overlayTintOpacity: Double = 0.22
     static let errorIconSize: CGFloat = 24
+    static let offlineCardMaxWidth: CGFloat = 340
+    static let remediationLineLimit: Int = 3
     static let tapSettleNanoseconds: UInt64 = 350_000_000
     static let mediaFrameMaxBufferDepth: Int = 2
     static let mediaRetryDelayNanoseconds: UInt64 = 250_000_000

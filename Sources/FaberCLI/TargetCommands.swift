@@ -149,6 +149,22 @@ extension OrthogonalCommands {
                 params: ["session": session.session, "background": background, "priority": priority])
             return CLIOutput(stdout: String(decoding: result.data, as: UTF8.self) + "\n", stderr: "", exitCode: result.exitCode)
         case .provision(let platform, let name, let channel, let fromLan, let dryRun, let json):
+            if FaberDaemonClient.controlMode() == "daemon" {
+                var params: [String: Any] = [
+                    "platform": platform,
+                    "channel": channel,
+                    "dryRun": dryRun,
+                ]
+                if let name { params["name"] = name }
+                if let fromLan { params["fromLan"] = fromLan }
+                let result = try daemonCallResult(method: "target.provision", params: params, timeoutMs: 600_000)
+                if !json, let receipt = try? JSONDecoder().decode(TargetProvisionReceipt.self, from: result.data) {
+                    return CLIOutput(stdout: provisionPlain(receipt) + "\n", stderr: "", exitCode: Int32(receipt.exitCode))
+                }
+                let text = String(decoding: result.data, as: UTF8.self)
+                let line = text.hasSuffix("\n") ? text : text + "\n"
+                return CLIOutput(stdout: line, stderr: "", exitCode: result.exitCode)
+            }
             let receipt = provisioner(platform).provision(
                 platform: platform, name: name, channel: channel, fromLan: fromLan, execute: !dryRun
             )

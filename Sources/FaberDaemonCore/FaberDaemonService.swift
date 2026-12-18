@@ -182,6 +182,10 @@ final class DaemonRouter: Sendable {
             switch method {
             case "daemon.health":
                 return try health()
+            case "runtime.capabilities":
+                return try runtimeCapabilities()
+            case "target.provision":
+                return try provisionTarget(value)
             case "session.start":
                 let request = try value.decode(SessionStart.self)
                 guard !request.targetId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -466,6 +470,45 @@ final class DaemonRouter: Sendable {
             "resources": try JSONValue(encoding: usage), "sessionsCount": .integer(Int64(all.count)),
             "evictionError": evictionError.withLock { $0.map(JSONValue.string) ?? .null }
         ])
+    }
+
+    private func runtimeCapabilities() throws -> JSONValue {
+        let capabilities = try ledger.cachedRuntimeCapabilities()
+        return .object(["capabilities": try JSONValue(encoding: capabilities)])
+    }
+
+    private func provisionTarget(_ value: JSONValue) throws -> JSONValue {
+        struct ProvisionParams: Decodable {
+            let platform: String
+            let name: String?
+            let channel: String?
+            let fromLan: String?
+            let dryRun: Bool?
+        }
+        let params = try value.decode(ProvisionParams.self)
+        let normalizedPlatform = params.platform.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedPlatform.isEmpty else {
+            throw JSONRPCError.invalid("platform is required")
+        }
+        let mobile = TargetProvisioner.mobilePlatforms.contains(normalizedPlatform.lowercased())
+        var provisioner = TargetProvisioner(vmRoot: mobile ? MobileTargetInstallation.defaultRoot : nil)
+        let daemonPaths = paths
+        provisioner.mobile.verify = { candidate in
+            guard let platform = FaberPlatform(rawValue: candidate.platform.rawValue) else {
+                return (5, nil, "Unsupported mobile platform.")
+            }
+            let report = try RuntimeDoctor(paths: daemonPaths, mobileCandidate: candidate)
+                .run(platform: platform, deep: true)
+            return (Int(report.exitCode), report.platforms.first?.fingerprint, report.remediation.first)
+        }
+        let receipt = provisioner.provision(
+            platform: normalizedPlatform,
+            name: params.name,
+            channel: params.channel ?? "stable",
+            fromLan: params.fromLan,
+            execute: !(params.dryRun ?? false)
+        )
+        return try JSONValue(encoding: receipt)
     }
 
     /// Matrix and interactive navigation must capture exactly the state

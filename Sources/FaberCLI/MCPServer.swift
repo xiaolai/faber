@@ -311,6 +311,7 @@ enum MCPServer {
                 platform: platform,
                 deep: (arguments["deep"] as? Bool) == true,
                 fix: (arguments["fix"] as? Bool) == true,
+                cached: (arguments["cached"] as? Bool) == true,
                 json: true
             )
 

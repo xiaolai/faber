@@ -145,6 +145,7 @@ struct CompareStageView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                TargetHeaderLifecycleControls(target: target, viewModel: viewModel)
                 if viewModel.compareTargetIds.count > 1 {
                     Button {
                         viewModel.removeCompareTarget(target.id)
@@ -180,14 +181,25 @@ struct CompareStageView: View {
                 overlayMode: viewModel.inspectionOverlay,
                 isApplying: target.isApplying,
                 isAsleep: target.isAsleep,
+                isBusy: target.isBusy,
+                busyLabel: target.busyLabel,
+                needsProvisioning: target.needsProvisioning,
+                remediationMessage: target.runtimeRemediation,
+                errorMessage: target.lastError,
                 isHeld: viewModel.isLiveFrameHeld && isFocused,
                 isPinModeEnabled: viewModel.isPinModeEnabled,
                 observation: target.latestObservation,
                 hoveredNode: isFocused ? viewModel.hoveredNode : nil,
                 pins: targetPins,
-                emptyMessage: "No stream for \(target.platform.displayTitle)",
+                emptyMessage: "Start a live \(target.platform.displayTitle) session via faberd.",
                 onWake: {
-                    Task { await viewModel.wakeTarget(target.id) }
+                    Task { await viewModel.startTarget(target.id) }
+                },
+                onStart: {
+                    Task { await viewModel.startTarget(target.id) }
+                },
+                onProvision: {
+                    Task { await viewModel.provisionTarget(target.id) }
                 },
                 onHoverNormalized: { point in
                     if isFocused {
@@ -221,6 +233,10 @@ struct CompareStageView: View {
                     }
                 }
             )
+
+            if target.lastError != nil {
+                TargetErrorBannerView(target: target, viewModel: viewModel)
+            }
         }
         .background(
             Color(nsColor: .textBackgroundColor),
@@ -296,6 +312,7 @@ struct CompareOverflowWindowView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
+                    TargetHeaderLifecycleControls(target: target, viewModel: viewModel)
                 }
                 .padding(.horizontal, WorkbenchMetrics.spaceMD)
                 .frame(height: WorkbenchMetrics.headerHeight)
@@ -311,9 +328,20 @@ struct CompareOverflowWindowView: View {
                     overlayMode: viewModel.inspectionOverlay,
                     isApplying: target.isApplying,
                     isAsleep: target.isAsleep,
+                    isBusy: target.isBusy,
+                    busyLabel: target.busyLabel,
+                    needsProvisioning: target.needsProvisioning,
+                    remediationMessage: target.runtimeRemediation,
+                    errorMessage: target.lastError,
                     observation: target.latestObservation,
                     onWake: {
-                        Task { await viewModel.wakeTarget(target.id) }
+                        Task { await viewModel.startTarget(target.id) }
+                    },
+                    onStart: {
+                        Task { await viewModel.startTarget(target.id) }
+                    },
+                    onProvision: {
+                        Task { await viewModel.provisionTarget(target.id) }
                     },
                     onViewportReadoutChange: { readout in
                         if overflowReadout != readout {
@@ -321,6 +349,10 @@ struct CompareOverflowWindowView: View {
                         }
                     }
                 )
+
+                if target.lastError != nil {
+                    TargetErrorBannerView(target: target, viewModel: viewModel)
+                }
             }
             .frame(minWidth: WorkbenchMetrics.compareOverflowWidth, minHeight: WorkbenchMetrics.compareOverflowHeight)
         } else {

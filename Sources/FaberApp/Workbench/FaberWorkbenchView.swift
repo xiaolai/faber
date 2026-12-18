@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct FaberWorkbenchSidebarView: View {
     @Bindable var viewModel: WorkbenchViewModel
     var studioViewModel: StudioViewModel? = nil
+    @State private var hoveredTargetId: String?
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -126,7 +127,28 @@ struct FaberWorkbenchSidebarView: View {
 
     private var targetsSection: some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            sectionHeader("Targets (\(viewModel.targets.count))")
+            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                sectionHeader("Targets (\(viewModel.targets.count))")
+                Spacer(minLength: 0)
+                Menu {
+                    Button("Start Ready Targets") {
+                        Task { await viewModel.startAllReadyTargets() }
+                    }
+                    Button("Refresh Sessions") {
+                        Task { await viewModel.connectAndSyncWithDaemon() }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Target Actions")
+                .accessibilityLabel("Target Actions")
+            }
 
             if !viewModel.desktopTargets.isEmpty {
                 targetGroup(title: "Desktop", targets: viewModel.desktopTargets)
@@ -148,32 +170,98 @@ struct FaberWorkbenchSidebarView: View {
 
             ForEach(targets) { target in
                 let isSelected = viewModel.focusedTargetId == target.id
-                Button {
-                    viewModel.focusTarget(target.id)
-                } label: {
-                    HStack(spacing: WorkbenchMetrics.spaceSM) {
-                        Image(systemName: target.platform.symbolName)
-                            .font(.caption)
-                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                            .frame(width: WorkbenchMetrics.targetIconWidth)
-                        Text(viewModel.targetDisplayTitle(for: target))
-                            .font(.callout.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Circle()
-                            .fill(target.statusWord.badgeColor)
-                            .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                let isHovered = hoveredTargetId == target.id
+                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                    Button {
+                        viewModel.focusTarget(target.id)
+                    } label: {
+                        HStack(spacing: WorkbenchMetrics.spaceSM) {
+                            Image(systemName: target.platform.symbolName)
+                                .font(.caption)
+                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                .frame(width: WorkbenchMetrics.targetIconWidth)
+                            Text(viewModel.targetDisplayTitle(for: target))
+                                .font(.callout.weight(isSelected ? .semibold : .regular))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, WorkbenchMetrics.spaceSM)
-                    .padding(.vertical, WorkbenchMetrics.spaceSMTight)
-                    .background(
-                        isSelected ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
-                    )
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+
+                    if target.isBusy {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else if isHovered {
+                        if target.isRunning {
+                            Button {
+                                Task { await viewModel.stopTarget(target.id) }
+                            } label: {
+                                Image(systemName: "stop.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Stop \(target.platform.displayTitle)")
+                            .accessibilityLabel("Stop \(target.platform.displayTitle)")
+                        } else {
+                            Button {
+                                Task { await viewModel.startTarget(target.id) }
+                            } label: {
+                                Image(systemName: "play.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Start \(target.platform.displayTitle)")
+                            .accessibilityLabel("Start \(target.platform.displayTitle)")
+                        }
+                    }
+
+                    Circle()
+                        .fill(target.statusWord.badgeColor)
+                        .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, WorkbenchMetrics.spaceSM)
+                .padding(.vertical, WorkbenchMetrics.spaceSMTight)
+                .background(
+                    isSelected ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                )
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    if hovering {
+                        hoveredTargetId = target.id
+                    } else if hoveredTargetId == target.id {
+                        hoveredTargetId = nil
+                    }
+                }
+                .contextMenu {
+                    Button("Start \(target.platform.displayTitle)") {
+                        Task { await viewModel.startTarget(target.id) }
+                    }
+                    .disabled(target.isRunning || target.isBusy)
+
+                    Button("Stop \(target.platform.displayTitle)") {
+                        Task { await viewModel.stopTarget(target.id) }
+                    }
+                    .disabled(target.sessionId == nil || target.isBusy)
+
+                    Button("Restart \(target.platform.displayTitle)") {
+                        Task { await viewModel.restartTarget(target.id) }
+                    }
+                    .disabled(target.sessionId == nil || target.isBusy)
+
+                    Divider()
+
+                    Button("Provision \(target.platform.displayTitle) Runtime…") {
+                        Task { await viewModel.provisionTarget(target.id) }
+                    }
+                    .disabled(target.isBusy)
+                }
                 .help("Focus \(viewModel.targetDisplayTitle(for: target)) (\(target.statusWord.rawValue))")
             }
         }
@@ -537,6 +625,7 @@ struct FaberWorkbenchView: View {
                     if accessed { url.stopAccessingSecurityScopedResource() }
                 }
                 viewModel.loadProject(at: url)
+                Task { await viewModel.connectAndSyncWithDaemon() }
             }
         }
         .task {

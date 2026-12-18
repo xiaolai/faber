@@ -149,7 +149,7 @@ enum CLICommand: Equatable, Sendable {
         json: Bool
     )
     case mcp
-    case doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, json: Bool)
+    case doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, cached: Bool = false, json: Bool)
     case target(TargetVerb)
     case app(AppVerb)
     case inspect(InspectCommand)

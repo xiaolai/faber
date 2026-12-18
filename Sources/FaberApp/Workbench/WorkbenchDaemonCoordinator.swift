@@ -12,6 +12,7 @@ extension WorkbenchViewModel {
         do {
             let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
             applyDaemonSessions(sessions, preservingErrors: false)
+            await refreshRuntimeCapabilities()
 
             for session in sessions where targets.contains(where: { $0.id == session.targetId }) {
                 _ = try? await daemonClient.subscribeMedia(session: session.session, codecPref: "jpeg", maxFps: 30)
@@ -26,6 +27,22 @@ extension WorkbenchViewModel {
         } catch {
             daemonConnected = false
             daemonError = error.localizedDescription
+        }
+    }
+
+    func refreshRuntimeCapabilities() async {
+        guard let capabilities = try? await daemonClient.runtimeCapabilities() else {
+            return
+        }
+        applyRuntimeCapabilities(capabilities)
+    }
+
+    private func applyRuntimeCapabilities(_ capabilities: [FaberPlatform: DaemonRuntimeCapability]) {
+        for idx in targets.indices {
+            if let capability = capabilities[targets[idx].platform] {
+                targets[idx].runtimeStatus = capability.status
+                targets[idx].runtimeRemediation = capability.remediation
+            }
         }
     }
 
@@ -74,6 +91,9 @@ extension WorkbenchViewModel {
         for idx in targets.indices where !matchedTargetIds.contains(targets[idx].id) {
             targets[idx].sessionId = nil
             targets[idx].isAsleep = false
+            if targets[idx].isBusy {
+                continue
+            }
             if preservingErrors && targets[idx].lastError != nil {
                 continue
             }
@@ -267,10 +287,15 @@ extension WorkbenchViewModel {
     }
 
     func wakeTarget(_ targetId: String) async {
-        guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+        await startTarget(targetId)
+    }
+
+    func startTarget(_ targetId: String) async {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }),
+              !targets[idx].isBusy else { return }
         let target = targets[idx]
-        targets[idx].isApplying = true
-        targets[idx].statusWord = .applying
+        targets[idx].lifecycleOperation = .starting
+        targets[idx].statusWord = .starting
         targets[idx].lastError = nil
 
         do {
@@ -283,20 +308,121 @@ extension WorkbenchViewModel {
                 baseURL: target.platform == .web ? manifest.targets[target.id]?.app : nil,
                 bundleId: target.platform != .web ? manifest.targets[target.id]?.app : nil
             )
+            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             let captureKind = summary.resolvedCaptureKind
-            targets[idx].sessionId = summary.session
-            targets[idx].epoch = summary.epoch
-            targets[idx].captureKind = captureKind
-            targets[idx].isAsleep = false
-            targets[idx].isApplying = false
-            targets[idx].unverifiedSettings = []
-            targets[idx].statusWord = captureKind == .sampledPreview ? .sampled : .live
+            targets[updatedIdx].sessionId = summary.session
+            targets[updatedIdx].epoch = summary.epoch
+            targets[updatedIdx].captureKind = captureKind
+            targets[updatedIdx].isAsleep = false
+            targets[updatedIdx].isApplying = false
+            targets[updatedIdx].lifecycleOperation = nil
+            targets[updatedIdx].unverifiedSettings = []
+            targets[updatedIdx].statusWord = captureKind == .sampledPreview ? .sampled : .live
             _ = try? await daemonClient.subscribeMedia(session: summary.session, codecPref: "jpeg", maxFps: 30)
             await refreshInspectionAndAudit(targetId: target.id, sessionId: summary.session, epoch: summary.epoch)
         } catch {
-            targets[idx].isApplying = false
-            targets[idx].lastError = error.localizedDescription
-            targets[idx].statusWord = .offline
+            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            targets[updatedIdx].isApplying = false
+            targets[updatedIdx].lifecycleOperation = nil
+            targets[updatedIdx].statusWord = .offline
+            if let clientError = error as? DaemonClientError {
+                if let remediation = clientError.remediationMessage {
+                    targets[updatedIdx].runtimeRemediation = remediation
+                }
+                if case .rpcError(let code, _, _) = clientError {
+                    if code == -32005 {
+                        targets[updatedIdx].runtimeStatus = "INCOMPATIBLE"
+                    } else if code == -32003 && targets[updatedIdx].runtimeStatus == nil {
+                        targets[updatedIdx].runtimeStatus = "UNKNOWN"
+                    }
+                }
+                targets[updatedIdx].lastError = clientError.localizedDescription
+            } else {
+                targets[updatedIdx].lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func stopTarget(_ targetId: String) async {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }),
+              let sid = targets[idx].sessionId,
+              !targets[idx].isBusy else { return }
+        targets[idx].lifecycleOperation = .stopping
+        targets[idx].statusWord = .stopping
+        targets[idx].lastError = nil
+
+        do {
+            _ = try await daemonClient.stopSession(session: sid)
+            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            targets[updatedIdx].sessionId = nil
+            targets[updatedIdx].lastGoodFrame = nil
+            targets[updatedIdx].isAsleep = false
+            targets[updatedIdx].isApplying = false
+            targets[updatedIdx].lifecycleOperation = nil
+            targets[updatedIdx].statusWord = .offline
+        } catch {
+            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            targets[updatedIdx].lifecycleOperation = nil
+            targets[updatedIdx].lastError = error.localizedDescription
+            await refreshSessionsFromDaemon(preservingErrors: true)
+        }
+    }
+
+    func restartTarget(_ targetId: String) async {
+        if targetState(id: targetId)?.sessionId != nil {
+            await stopTarget(targetId)
+        }
+        await startTarget(targetId)
+    }
+
+    func provisionTarget(_ targetId: String) async {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }),
+              !targets[idx].isBusy else { return }
+        let target = targets[idx]
+        targets[idx].lifecycleOperation = .provisioning
+        targets[idx].statusWord = .provisioning
+        targets[idx].lastError = nil
+
+        do {
+            let receipt = try await daemonClient.provisionTarget(platform: target.platform, dryRun: false)
+            await refreshRuntimeCapabilities()
+            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            targets[updatedIdx].lifecycleOperation = nil
+            if let remediation = receipt.remediation, !remediation.isEmpty {
+                targets[updatedIdx].runtimeRemediation = remediation
+            }
+            let detailText = receipt.remediation ?? receipt.status
+            recordLedgerEntry(
+                kind: "target.provision",
+                verdict: receipt.ok ? "READY" : receipt.status.uppercased(),
+                detail: "\(target.platform.displayTitle): \(detailText)"
+            )
+            if receipt.ok {
+                targets[updatedIdx].lastError = nil
+                targets[updatedIdx].statusWord = targets[updatedIdx].sessionId != nil ? .live : .offline
+            } else {
+                targets[updatedIdx].lastError = receipt.remediation ?? "Provisioning \(target.platform.displayTitle) failed (\(receipt.status))."
+                targets[updatedIdx].statusWord = .offline
+            }
+        } catch {
+            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            targets[updatedIdx].lifecycleOperation = nil
+            targets[updatedIdx].lastError = error.localizedDescription
+            targets[updatedIdx].statusWord = .offline
+            recordLedgerEntry(
+                kind: "target.provision",
+                verdict: "ERROR",
+                detail: "\(target.platform.displayTitle): \(error.localizedDescription)"
+            )
+        }
+    }
+
+    func startAllReadyTargets() async {
+        let readyIds = targets
+            .filter { $0.sessionId == nil && !$0.isBusy && $0.runtimeStatus == "VERIFIED" }
+            .map(\.id)
+        for id in readyIds {
+            await startTarget(id)
         }
     }
 

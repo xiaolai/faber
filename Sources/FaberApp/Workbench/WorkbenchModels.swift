@@ -253,6 +253,22 @@ struct WorkbenchLocaleOption: Identifiable, Hashable, Sendable {
     ]
 }
 
+enum TargetLifecycleOperation: String, Equatable, Hashable, Sendable {
+    case starting
+    case stopping
+    case restarting
+    case provisioning
+
+    func busyLabel(for platform: FaberPlatform) -> String {
+        switch self {
+        case .starting: "Starting \(platform.displayTitle)…"
+        case .stopping: "Stopping \(platform.displayTitle)…"
+        case .restarting: "Restarting \(platform.displayTitle)…"
+        case .provisioning: "Provisioning \(platform.displayTitle)…"
+        }
+    }
+}
+
 struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     let id: String
     let platform: FaberPlatform
@@ -275,6 +291,25 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var auditReceipt: FaberProtocol.AuditReceipt?
     var unverifiedSettings: [String] = []
     var lastError: String?
+    var lifecycleOperation: TargetLifecycleOperation? = nil
+    var runtimeStatus: String? = nil
+    var runtimeRemediation: String? = nil
+
+    var isRunning: Bool {
+        sessionId != nil && !isAsleep
+    }
+
+    var isBusy: Bool {
+        lifecycleOperation != nil
+    }
+
+    var needsProvisioning: Bool {
+        runtimeStatus == "UNKNOWN" || runtimeStatus == "INCOMPATIBLE"
+    }
+
+    var busyLabel: String? {
+        lifecycleOperation?.busyLabel(for: platform)
+    }
 }
 
 struct PendingPinDraft: Equatable, Sendable {

@@ -1159,6 +1159,7 @@ struct FaberMainWindowView: View {
                     if accessed { url.stopAccessingSecurityScopedResource() }
                 }
                 workbenchViewModel.loadProject(at: url)
+                Task { await workbenchViewModel.connectAndSyncWithDaemon() }
                 studioViewModel.syncFromWorkbenchProject(
                     name: workbenchViewModel.projectDisplayName,
                     bundleIdentifier: workbenchViewModel.primaryBundleIdentifier

@@ -467,6 +467,30 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
+    public func cachedRuntimeCapabilities() throws -> [String: DaemonRuntimeCapability] {
+        var result: [String: DaemonRuntimeCapability] = [:]
+        for platform in FaberPlatform.allCases {
+            let recorded = try runtimeCapability(platform, includePending: true)
+            result[platform.rawValue] = DaemonRuntimeCapability(
+                status: recorded?.status ?? "UNKNOWN",
+                remediation: recorded?.remediation,
+                quarantined: recorded?.quarantined ?? [],
+                checkedAt: recorded?.checkedAt ?? ""
+            )
+        }
+        return result
+    }
+
+    public static func cachedRuntimeCapabilities(paths: DaemonPaths = .standard) throws -> [String: DaemonRuntimeCapability] {
+        guard FileManager.default.fileExists(atPath: paths.databaseURL.path) else {
+            return Dictionary(uniqueKeysWithValues: FaberPlatform.allCases.map {
+                ($0.rawValue, DaemonRuntimeCapability(status: "UNKNOWN"))
+            })
+        }
+        let ledger = try SQLiteLedger(url: paths.databaseURL)
+        return try ledger.cachedRuntimeCapabilities()
+    }
+
     func invalidateRuntimeCapability(_ platform: FaberPlatform) throws {
         try lock.withLock {
             // A suspended or interrupted check cannot restore legacy access.

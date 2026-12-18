@@ -107,7 +107,10 @@ enum OrthogonalCommands {
         return CLIOutput(stdout: "mode=local transport=\(transport) targets=\(rows.count) launches=\(launches)\n", stderr: "", exitCode: 0)
     }
 
-    static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, json: Bool) throws -> CLIOutput {
+    static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, cached: Bool = false, json: Bool) throws -> CLIOutput {
+        if cached {
+            return try doctorCached(platform: platform, json: json)
+        }
         let params: [String: Any] = ["platform": platform?.rawValue ?? "all", "deep": deep, "fix": fix]
         if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) {
             if let healthResult = try? daemonCallResult(method: "daemon.health", params: [:]),
@@ -134,6 +137,44 @@ enum OrthogonalCommands {
         #endif
     }
 
+    private static func doctorCached(platform: FaberPlatform?, json: Bool) throws -> CLIOutput {
+        struct CapabilitiesEnvelope: Codable {
+            let capabilities: [String: DaemonRuntimeCapability]
+        }
+        let rawMap: [String: DaemonRuntimeCapability]
+        if FaberDaemonClient.controlMode() == "daemon" {
+            let result = try daemonCallResult(method: "runtime.capabilities", params: [:])
+            if result.exitCode != 0 {
+                let text = String(decoding: result.data, as: UTF8.self)
+                return CLIOutput(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", exitCode: result.exitCode)
+            }
+            let decoded = try JSONDecoder().decode(CapabilitiesEnvelope.self, from: result.data)
+            rawMap = decoded.capabilities
+        } else {
+            #if FABER_APP_STORE
+            let receipt = CLIErrorReceipt.make(message: "Runtime capabilities require the direct build.", exitCode: 3)
+            return emit(receipt, exit: 3, json: json, plain: receipt.error.message)
+            #else
+            let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
+                $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
+            } ?? .standard
+            rawMap = try SQLiteLedger.cachedRuntimeCapabilities(paths: paths)
+            #endif
+        }
+        let filtered: [String: DaemonRuntimeCapability]
+        if let platform {
+            filtered = rawMap[platform.rawValue].map { [platform.rawValue: $0] } ?? [platform.rawValue: DaemonRuntimeCapability(status: "UNKNOWN")]
+        } else {
+            filtered = rawMap
+        }
+        let envelope = CapabilitiesEnvelope(capabilities: filtered)
+        let lines = filtered.keys.sorted().map { key in
+            let cap = filtered[key]!
+            return [key, cap.status, cap.remediation].compactMap { $0 }.joined(separator: " ")
+        }
+        return emit(envelope, exit: 0, json: json, plain: lines.joined(separator: "\n"))
+    }
+
     static func daemon(_ verb: DaemonVerb) throws -> CLIOutput {
         switch verb {
         case .status(let json):
@@ -154,6 +195,7 @@ extension CLIParser {
         var platform: FaberPlatform?
         var deep = false
         var fix = false
+        var cached = false
         var json = false
         var i = 0
         while i < args.count {
@@ -161,6 +203,7 @@ extension CLIParser {
             if arg == "--json" { json = true; i += 1 }
             else if arg == "--fix" { fix = true; i += 1 }
             else if arg == "--deep" { deep = true; i += 1 }
+            else if arg == "--cached" { cached = true; i += 1 }
             else if let (flag, inline) = splitFlag(arg), flag == "--platform" {
                 let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 platform = raw == "all" ? nil : try faberPlatform(raw)
@@ -168,7 +211,7 @@ extension CLIParser {
             else if arg == "-h" || arg == "--help" { return .help(subcommand: "doctor") }
             else { throw CLIError.usage("Unknown option '\(arg)' for 'doctor'.") }
         }
-        return .doctor(platform: platform, deep: deep, fix: fix, json: json)
+        return .doctor(platform: platform, deep: deep, fix: fix, cached: cached, json: json)
     }
 
     static func parseStatus(_ args: [String]) throws -> CLICommand {

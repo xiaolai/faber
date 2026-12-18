@@ -45,6 +45,9 @@ enum TargetTileStatusWord: String, Hashable, Sendable {
     case sampled = "Sampled"
     case settled = "Settled"
     case applying = "Applying"
+    case starting = "Starting"
+    case stopping = "Stopping"
+    case provisioning = "Provisioning"
     case asleep = "Asleep"
     case offline = "Offline"
     case issues = "Issues"
@@ -54,7 +57,7 @@ enum TargetTileStatusWord: String, Hashable, Sendable {
         case .live: .green
         case .sampled: .orange
         case .settled: .secondary
-        case .applying: .accentColor
+        case .applying, .starting, .stopping, .provisioning: .accentColor
         case .asleep: .secondary
         case .offline: .secondary
         case .issues: .red
@@ -73,6 +76,11 @@ struct MediaSocketFrameView: View {
     var overlayMode: InspectionOverlayMode = .off
     var isApplying: Bool = false
     var isAsleep: Bool = false
+    var isBusy: Bool = false
+    var busyLabel: String? = nil
+    var needsProvisioning: Bool = false
+    var remediationMessage: String? = nil
+    var errorMessage: String? = nil
     var isHeld: Bool = false
     var isPinModeEnabled: Bool = false
     var observation: InspectObservation? = nil
@@ -80,6 +88,8 @@ struct MediaSocketFrameView: View {
     var pins: [PinRecord] = []
     var emptyMessage: String = "No live frame yet"
     var onWake: (() -> Void)? = nil
+    var onStart: (() -> Void)? = nil
+    var onProvision: (() -> Void)? = nil
     var onHoverNormalized: ((Double, Double)?) -> Void = { _ in }
     var onPinTap: ((Double, Double) -> Void)? = nil
     var onInteractiveTap: ((Double, Double) -> Void)? = nil
@@ -99,11 +109,13 @@ struct MediaSocketFrameView: View {
                 emptyFramePlaceholder
             }
 
-            if isApplying {
+            if isBusy && activeImage != nil {
+                busyScrimOverlay
+            } else if isApplying {
                 applyingOverlay
             }
 
-            if isAsleep {
+            if isAsleep && !isBusy {
                 asleepWakeOverlay
             }
         }
@@ -358,19 +370,101 @@ struct MediaSocketFrameView: View {
 
     private var emptyFramePlaceholder: some View {
         VStack(spacing: LiveWallMetrics.spaceSM) {
-            Image(systemName: platform.symbolName)
-                .font(.title2)
-                .foregroundStyle(.secondary)
-            Text(emptyMessage)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, LiveWallMetrics.spaceMD)
+            if isBusy {
+                ProgressView()
+                    .controlSize(.small)
+                Text(busyLabel ?? "Starting \(platform.displayTitle)…")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            } else if needsProvisioning {
+                Image(systemName: platform.symbolName)
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text("\(platform.displayTitle) Runtime Not Provisioned")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                Text(remediationMessage ?? "Provision the \(platform.displayTitle) runtime to start live sessions.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(LiveWallMetrics.remediationLineLimit)
+                if let errorMessage, !errorMessage.isEmpty, errorMessage != remediationMessage {
+                    Text(errorMessage)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(LiveWallMetrics.remediationLineLimit)
+                }
+                if onProvision != nil || onStart != nil {
+                    HStack(spacing: LiveWallMetrics.spaceSM) {
+                        if let onProvision {
+                            Button {
+                                onProvision()
+                            } label: {
+                                Label("Provision \(platform.displayTitle)", systemImage: "arrow.down.circle.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.regular)
+                        }
+                        if let onStart {
+                            Button("Try Start") {
+                                onStart()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                        }
+                    }
+                    .padding(.top, LiveWallMetrics.spaceXS)
+                }
+            } else {
+                Image(systemName: platform.symbolName)
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text("\(platform.displayTitle) is Offline")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                Text(errorMessage ?? emptyMessage)
+                    .font(.caption)
+                    .foregroundStyle(errorMessage != nil ? Color.red : Color.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(LiveWallMetrics.remediationLineLimit)
+                if let onStart {
+                    Button {
+                        onStart()
+                    } label: {
+                        Label("Start \(platform.displayTitle)", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .padding(.top, LiveWallMetrics.spaceXS)
+                }
+            }
         }
+        .frame(maxWidth: LiveWallMetrics.offlineCardMaxWidth)
+        .padding(.horizontal, LiveWallMetrics.spaceMD)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             onViewportReadoutChange?(nil)
         }
+    }
+
+    private var busyScrimOverlay: some View {
+        ZStack {
+            Color(nsColor: .windowBackgroundColor).opacity(LiveWallMetrics.applyingScrimOpacity)
+            HStack(spacing: LiveWallMetrics.spaceSM) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(busyLabel ?? "Working…")
+                    .font(.caption.weight(.semibold))
+            }
+            .padding(.horizontal, LiveWallMetrics.spaceMD)
+            .padding(.vertical, LiveWallMetrics.spaceXS)
+            .background(.regularMaterial, in: Capsule())
+        }
+        .allowsHitTesting(false)
     }
 
     private var applyingOverlay: some View {

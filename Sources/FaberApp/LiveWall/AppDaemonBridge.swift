@@ -1,6 +1,7 @@
 #if DirectStudio && !FABER_APP_STORE
 import FaberDaemonCore
 import FaberProtocol
+import FaberRuntime
 import Foundation
 
 // MARK: - Shared DTO Helpers & App-Specific RPC Envelopes
@@ -133,7 +134,7 @@ struct DiffRunResult: Codable, Equatable, Sendable {
 enum DaemonClientError: Error, LocalizedError, Equatable, Sendable {
     case daemonUnavailable(socketPath: String, reason: String)
     case invalidResponse(String)
-    case rpcError(code: Int, message: String)
+    case rpcError(code: Int, message: String, remediation: String? = nil)
     case agentFailure(AgentFailure)
 
     var errorDescription: String? {
@@ -142,11 +143,18 @@ enum DaemonClientError: Error, LocalizedError, Equatable, Sendable {
             "faberd unavailable at \(path): \(reason)"
         case .invalidResponse(let detail):
             "Invalid faberd response: \(detail)"
-        case .rpcError(let code, let message):
+        case .rpcError(let code, let message, _):
             "faberd RPC error (\(code)): \(message)"
         case .agentFailure(let failure):
             "\(failure.code.rawValue): \(failure.message)"
         }
+    }
+
+    var remediationMessage: String? {
+        if case .rpcError(_, _, let remediation) = self {
+            return remediation
+        }
+        return nil
     }
 
     var isAmbiguousPostDispatchFailure: Bool {
@@ -184,6 +192,9 @@ protocol AppDaemonBridgeProtocol: Sendable {
         bundleId: String?
     ) async throws -> DaemonSessionSummary
     func stopSession(session: String) async throws -> Bool
+    func resumeSession(session: String) async throws -> Bool
+    func runtimeCapabilities() async throws -> [FaberPlatform: DaemonRuntimeCapability]
+    func provisionTarget(platform: FaberPlatform, dryRun: Bool) async throws -> TargetProvisionReceipt
     func setTargetState(
         session: String,
         routeId: String?,
@@ -351,7 +362,7 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         if let baseURL { params["baseURL"] = .string(baseURL) }
         if let bundleId { params["bundleId"] = .string(bundleId) }
 
-        let value = try await call(method: "session.start", params: .object(params))
+        let value = try await call(method: "session.start", params: .object(params), timeout: 180)
         struct StartResult: Codable {
             let session: String
             let epoch: UInt64
@@ -374,9 +385,39 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     }
 
     func stopSession(session: String) async throws -> Bool {
-        let value = try await call(method: "session.stop", params: .object(["session": .string(session)]))
+        let value = try await call(method: "session.stop", params: .object(["session": .string(session)]), timeout: 180)
         struct StopResult: Codable { let ok: Bool }
         return try decodeValue(StopResult.self, from: value).ok
+    }
+
+    func resumeSession(session: String) async throws -> Bool {
+        let value = try await call(method: "target.resume", params: .object(["session": .string(session)]), timeout: 180)
+        if case .object(let obj) = value, case .bool(let ok) = obj["ok"] {
+            return ok
+        }
+        return true
+    }
+
+    func runtimeCapabilities() async throws -> [FaberPlatform: DaemonRuntimeCapability] {
+        let value = try await call(method: "runtime.capabilities", params: .object([:]))
+        struct Envelope: Codable { let capabilities: [String: DaemonRuntimeCapability] }
+        let decoded = try decodeValue(Envelope.self, from: value)
+        var mapped: [FaberPlatform: DaemonRuntimeCapability] = [:]
+        for (key, capability) in decoded.capabilities {
+            if let platform = FaberPlatform(rawValue: key) {
+                mapped[platform] = capability
+            }
+        }
+        return mapped
+    }
+
+    func provisionTarget(platform: FaberPlatform, dryRun: Bool = false) async throws -> TargetProvisionReceipt {
+        let params: JSONValue = .object([
+            "platform": .string(platform.rawValue),
+            "dryRun": .bool(dryRun),
+        ])
+        let value = try await call(method: "target.provision", params: params, timeout: 600)
+        return try decodeValue(TargetProvisionReceipt.self, from: value)
     }
 
     func setTargetState(
@@ -545,9 +586,9 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
 
     // MARK: - Helpers
 
-    private func call(method: String, params: JSONValue) async throws -> JSONValue {
+    private func call(method: String, params: JSONValue, timeout: TimeInterval? = nil) async throws -> JSONValue {
         do {
-            return try await asyncClient.call(method, params: params)
+            return try await asyncClient.call(method, params: params, timeout: timeout)
         } catch {
             throw Self.mapClientError(error, socketPath: controlSocketURL.path)
         }
@@ -564,7 +605,16 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     private nonisolated static func mapClientError(_ error: Error, socketPath: String) -> DaemonClientError {
         if let clientError = error as? DaemonClientError { return clientError }
         if let failure = error as? AgentFailure { return .agentFailure(failure) }
-        if let rpcError = error as? JSONRPCError { return .rpcError(code: rpcError.code, message: rpcError.message) }
+        if let rpcError = error as? JSONRPCError {
+            var remediation: String?
+            if (rpcError.code == -32003 || rpcError.code == -32005),
+               case .object(let dataObj) = rpcError.data,
+               case .string(let rem) = dataObj["remediation"],
+               !rem.isEmpty {
+                remediation = rem
+            }
+            return .rpcError(code: rpcError.code, message: rpcError.message, remediation: remediation)
+        }
         if let posix = error as? POSIXError { return .daemonUnavailable(socketPath: socketPath, reason: posix.localizedDescription) }
         if let wire = error as? WireCodecError { return .invalidResponse("\(wire)") }
         return .invalidResponse(error.localizedDescription)
