@@ -76,6 +76,7 @@ enum RepoInitAnalyzer {
     private static let plistStringItemRegex = try! NSRegularExpression(pattern: #"<string>\s*([^<\s]+)\s*</string>"#)
     private static let yamlInlineSchemesRegex = try! NSRegularExpression(pattern: #"CFBundleURLSchemes:\s*\[([^\]]+)\]"#)
     private static let validSchemeRegex = try! NSRegularExpression(pattern: #"^[a-z][a-z0-9+.-]*$"#)
+    private static let yamlBareKeyRegex = try! NSRegularExpression(pattern: #"^[A-Za-z_][A-Za-z0-9_-]*$"#)
 
     static func analyze(directory: String, write: Bool, force: Bool) throws -> RepoInitReport {
         let fm = FileManager.default
@@ -310,8 +311,20 @@ enum RepoInitAnalyzer {
             }
         }
 
-        let orderedPlatforms = FaberPlatform.allCases.filter { platforms.contains($0) }
-        let detectedPlatformNames = orderedPlatforms.map(\.rawValue)
+        let bestRoutesInfo = routesManifestInfo?.info
+        let legacyManifest = bestRoutesInfo?.legacyManifest
+
+        // Ensure any platform declared in the legacy route manifest is included in targets so all routes stay valid.
+        var effectivePlatformSet = platforms
+        if let legacyManifest {
+            for target in legacyManifest.targets.values {
+                effectivePlatformSet.insert(target.platform)
+            }
+        }
+
+        let orderedDetectedPlatforms = FaberPlatform.allCases.filter { platforms.contains($0) }
+        let orderedTargetPlatforms = FaberPlatform.allCases.filter { effectivePlatformSet.contains($0) }
+        let detectedPlatformNames = orderedDetectedPlatforms.map(\.rawValue)
 
         let discoveredCSSPrefixes = cssPrefixCounts
             .filter { prefix, count in
@@ -333,7 +346,13 @@ enum RepoInitAnalyzer {
         }
 
         let sortedSchemes = deepLinkSchemes.sorted()
-        let bestRoutesInfo = routesManifestInfo?.info
+        let authoritativeScheme: String? = {
+            if let s = bestRoutesInfo?.deepLinkScheme, isValidCustomScheme(s) {
+                return s.lowercased()
+            }
+            return sortedSchemes.first
+        }()
+
         let appName = resolveAppName(
             routesManifestAppName: bestRoutesInfo?.app,
             projectYmlName: projectYmlName,
@@ -347,17 +366,17 @@ enum RepoInitAnalyzer {
         let generatedYaml = renderFaberYAML(
             projectId: projectId,
             appName: appName,
-            platforms: orderedPlatforms,
+            platforms: orderedTargetPlatforms,
             sourcePaths: platformSourcePaths,
             tokenPrefixes: tokenPrefixes,
-            deepLinkSchemes: sortedSchemes,
-            webBaseURL: bestRoutesInfo?.webBaseURL,
-            macOSBundleID: bestRoutesInfo?.macOSBundleID,
-            targetApps: bestRoutesInfo?.targets ?? [:]
+            primaryScheme: authoritativeScheme,
+            routesInfo: bestRoutesInfo,
+            legacyManifest: legacyManifest
         )
 
-        // Guarantee generated YAML round-trips cleanly through FaberManifest
-        _ = try FaberManifest.parse(yaml: generatedYaml)
+        // Guarantee generated YAML round-trips cleanly through BOTH FaberManifest and requirePlatformEras()
+        let parsedManifest = try FaberManifest.parse(yaml: generatedYaml)
+        _ = try parsedManifest.requirePlatformEras()
 
         let faberYamlURL = repoURL.appendingPathComponent(FaberManifest.defaultRelativePath)
         var wroteFile = false
@@ -508,7 +527,11 @@ enum RepoInitAnalyzer {
         let deepLinkScheme: String?
         let webBaseURL: String?
         let macOSBundleID: String?
-        let targets: [String: String]
+        let iosBundleID: String?
+        let androidPackage: String?
+        let windowsProcess: String?
+        let harmonyBundleID: String?
+        let legacyManifest: FaberManifest?
     }
 
     private static func parseRoutesJSON(at url: URL) -> RoutesJSONInfo? {
@@ -518,19 +541,32 @@ enum RepoInitAnalyzer {
             return nil
         }
         let rawTargets = obj["targets"] as? [String: String] ?? [:]
-        var cleanTargets: [String: String] = [:]
-        for (k, v) in rawTargets {
-            if let ck = trimmedNonEmpty(k), let cv = trimmedNonEmpty(v) {
-                cleanTargets[ck] = cv
-            }
-        }
+        let legacyManifest = try? FaberManifest(legacyJSON: data)
+
+        let rawWebURL = trimmedNonEmpty(obj["webBaseURL"] as? String) ?? trimmedNonEmpty(rawTargets["webBaseURL"])
+        let normalizedWebURL = normalizeWebBaseURL(rawWebURL)
+
         return RoutesJSONInfo(
             app: trimmedNonEmpty(obj["app"] as? String),
             deepLinkScheme: trimmedNonEmpty(obj["deepLinkScheme"] as? String),
-            webBaseURL: trimmedNonEmpty(obj["webBaseURL"] as? String),
-            macOSBundleID: trimmedNonEmpty(obj["macOSBundleID"] as? String),
-            targets: cleanTargets
+            webBaseURL: normalizedWebURL,
+            macOSBundleID: trimmedNonEmpty(obj["macOSBundleID"] as? String) ?? trimmedNonEmpty(rawTargets["macOSBundleID"]),
+            iosBundleID: trimmedNonEmpty(rawTargets["iosBundleID"]),
+            androidPackage: trimmedNonEmpty(rawTargets["androidPackage"]),
+            windowsProcess: trimmedNonEmpty(rawTargets["windowsProcess"]),
+            harmonyBundleID: trimmedNonEmpty(rawTargets["harmonyBundleID"]),
+            legacyManifest: legacyManifest
         )
+    }
+
+    private static func normalizeWebBaseURL(_ url: String?) -> String? {
+        guard let url = trimmedNonEmpty(url) else { return nil }
+        if url.contains("://") { return url }
+        let lower = url.lowercased()
+        if lower.hasPrefix("localhost") || lower.hasPrefix("127.0.0.1") || lower.hasPrefix("[::1]") {
+            return "http://" + url
+        }
+        return url.contains(".") || url.contains(":") ? "https://" + url : url
     }
 
     private struct PackageJSONInfo {
@@ -568,15 +604,16 @@ enum RepoInitAnalyzer {
     }
 
     private static func extractPlistURLSchemes(from text: String) -> [String] {
-        guard let block = firstMatch(plistSchemesBlockRegex, in: text) else {
-            return []
+        var schemes: [String] = []
+        for block in allMatches(plistSchemesBlockRegex, in: text) {
+            schemes.append(contentsOf: allMatches(plistStringItemRegex, in: block))
         }
-        return allMatches(plistStringItemRegex, in: block)
+        return schemes
     }
 
     private static func extractYAMLURLSchemes(from text: String) -> [String] {
         var schemes: [String] = []
-        if let inline = firstMatch(yamlInlineSchemesRegex, in: text) {
+        for inline in allMatches(yamlInlineSchemesRegex, in: text) {
             for item in inline.split(separator: ",") {
                 let cleaned = item.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
                 if !cleaned.isEmpty { schemes.append(cleaned) }
@@ -672,16 +709,23 @@ enum RepoInitAnalyzer {
         platforms: [FaberPlatform],
         sourcePaths: [FaberPlatform: [String]],
         tokenPrefixes: [String],
-        deepLinkSchemes: [String],
-        webBaseURL: String?,
-        macOSBundleID: String?,
-        targetApps: [String: String]
+        primaryScheme: String?,
+        routesInfo: RoutesJSONInfo?,
+        legacyManifest: FaberManifest?
     ) -> String {
         var lines: [String] = []
         lines.append("version: 1")
         lines.append("project:")
         lines.append("  id: \(yamlQuoted(projectId))")
         lines.append("  name: \(yamlQuoted(appName))")
+
+        let effectivePlatforms = platforms.isEmpty ? [.web] : platforms
+
+        // Platform eras (required for faber audit & faber spec lock)
+        lines.append("platforms:")
+        for platform in effectivePlatforms {
+            lines.append("  \(platform.rawValue): \(defaultPlatformEraYAML(for: platform))")
+        }
 
         if !tokenPrefixes.isEmpty {
             lines.append("token_prefixes:")
@@ -690,17 +734,16 @@ enum RepoInitAnalyzer {
             }
         }
 
-        let effectivePlatforms = platforms.isEmpty ? [.web] : platforms
         lines.append("targets:")
         for platform in effectivePlatforms {
-            lines.append("  \(platform.rawValue):")
-            lines.append("    platform: \(platform.rawValue)")
+            let key = platform.rawValue
+            lines.append("  \(key):")
+            lines.append("    platform: \(key)")
 
             if let app = resolvedTargetApp(
                 platform: platform,
-                webBaseURL: webBaseURL,
-                macOSBundleID: macOSBundleID,
-                targetApps: targetApps
+                routesInfo: routesInfo,
+                legacyManifest: legacyManifest
             ) {
                 lines.append("    app: \(yamlQuoted(app))")
             }
@@ -716,36 +759,203 @@ enum RepoInitAnalyzer {
             }
         }
 
-        if let primaryScheme = deepLinkSchemes.first {
+        // Preserve fixtures, routes, and flows from legacy faber.routes.json when present
+        var matrixDefaultRoute: (routeID: String, targetID: String)?
+
+        if let legacyManifest, !legacyManifest.routes.isEmpty {
+            if !legacyManifest.fixtures.isEmpty {
+                lines.append("fixtures:")
+                for fixtureID in legacyManifest.fixtures.keys.sorted() {
+                    guard let bindings = legacyManifest.fixtures[fixtureID], !bindings.isEmpty else { continue }
+                    lines.append("  \(yamlKey(fixtureID)):")
+                    for targetID in bindings.keys.sorted() {
+                        guard let fixture = bindings[targetID] else { continue }
+                        if let ready = trimmedNonEmpty(fixture.ready) {
+                            lines.append("    \(yamlKey(targetID)): {ready: \(yamlQuoted(ready))}")
+                        } else {
+                            lines.append("    \(yamlKey(targetID)): {}")
+                        }
+                    }
+                }
+            }
+
+            lines.append("routes:")
+            let sortedRouteIDs = legacyManifest.routes.keys.sorted()
+            for routeID in sortedRouteIDs {
+                guard let route = legacyManifest.routes[routeID] else { continue }
+                lines.append("  \(yamlKey(routeID)):")
+                lines.append("    title: \(yamlQuoted(route.title))")
+                let sortedTargetIDs = route.targets.keys.sorted()
+                if matrixDefaultRoute == nil, let chosenTarget = sortedTargetIDs.contains("web") ? "web" : sortedTargetIDs.first {
+                    matrixDefaultRoute = (routeID, chosenTarget)
+                }
+                for targetID in sortedTargetIDs {
+                    guard let binding = route.targets[targetID] else { continue }
+                    lines.append("    \(yamlKey(targetID)):")
+                    lines.append("      open: \(yamlQuoted(binding.open))")
+                    if let ready = trimmedNonEmpty(binding.ready) {
+                        lines.append("      ready: \(yamlQuoted(ready))")
+                    }
+                    if let routeFixtures = binding.fixtures, !routeFixtures.isEmpty {
+                        lines.append("      fixtures:")
+                        for fixName in routeFixtures.keys.sorted() {
+                            guard let opts = routeFixtures[fixName] else { continue }
+                            let optLines = renderRouteFixtureOptions(opts)
+                            if optLines.isEmpty {
+                                lines.append("        \(yamlKey(fixName)): {}")
+                            } else {
+                                lines.append("        \(yamlKey(fixName)):")
+                                for optLine in optLines {
+                                    lines.append("          \(optLine)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !legacyManifest.flows.isEmpty {
+                lines.append("flows:")
+                for flowID in legacyManifest.flows.keys.sorted() {
+                    guard let steps = legacyManifest.flows[flowID], !steps.isEmpty else { continue }
+                    lines.append("  \(yamlKey(flowID)):")
+                    for step in steps {
+                        lines.append("    - from: \(yamlQuoted(step.from))")
+                        lines.append("      action:")
+                        for actionLine in renderFlowAction(step.action) {
+                            lines.append("        \(actionLine)")
+                        }
+                        lines.append("      to: \(yamlQuoted(step.to))")
+                        if let expect = step.expect {
+                            let expectLines = renderFlowExpectation(expect)
+                            if !expectLines.isEmpty {
+                                lines.append("      expect:")
+                                for expectLine in expectLines {
+                                    lines.append("        \(expectLine)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if primaryScheme != nil || effectivePlatforms.contains(.web) {
             lines.append("routes:")
             lines.append("  home:")
             lines.append("    title: \"Home\"")
             for platform in effectivePlatforms {
-                let openURL = platform == .web ? "/" : "\(primaryScheme)://home"
+                let openURL: String
+                if platform == .web {
+                    openURL = "/"
+                } else if let primaryScheme {
+                    openURL = "\(primaryScheme)://home"
+                } else {
+                    openURL = "\(projectId)://home"
+                }
                 lines.append("    \(platform.rawValue):")
                 lines.append("      open: \(yamlQuoted(openURL))")
             }
+            let chosenTarget = effectivePlatforms.contains(.web) ? "web" : effectivePlatforms[0].rawValue
+            matrixDefaultRoute = ("home", chosenTarget)
+        }
+
+        // Default matrix scenario so `faber matrix --manifest` works out of the box
+        if let defaultCell = matrixDefaultRoute {
+            lines.append("matrix:")
+            lines.append("  default:")
+            lines.append("    target: \(yamlQuoted(defaultCell.targetID))")
+            lines.append("    route: \(yamlQuoted(defaultCell.routeID))")
+            lines.append("    theme: light")
         }
 
         return lines.joined(separator: "\n") + "\n"
     }
 
+    private static func defaultPlatformEraYAML(for platform: FaberPlatform) -> String {
+        switch platform {
+        case .macos:
+            return "{minOS: \"26.0\", targetOS: \"26.0\"}"
+        case .ios:
+            return "{minOS: \"26.0\", targetOS: \"26.0\"}"
+        case .windows:
+            return "{minOS: \"10.0.19041\", targetOS: \"10.0.26100\", winAppSDK: \"1.8\"}"
+        case .android:
+            return "{minSdk: 34, targetSdk: 36, compileSdk: 36, material: \"1.4\"}"
+        case .harmony:
+            return "{compatible: \"6.0.0(20)\", target: \"6.0.0(20)\", compile: \"6.0.0(20)\"}"
+        case .linux:
+            return "{gtk: \"4.16\", libadwaita: \"1.7\"}"
+        case .web:
+            return "{baseline: \"2026\", wcag: \"2.2\"}"
+        }
+    }
+
+    private static func renderRouteFixtureOptions(_ opts: FaberManifest.RouteFixtureOptions) -> [String] {
+        var out: [String] = []
+        if let desc = trimmedNonEmpty(opts.description) {
+            out.append("description: \(yamlQuoted(desc))")
+        }
+        if let qp = opts.queryParams, !qp.isEmpty {
+            let pairs = qp.keys.sorted().map { k in
+                "\(yamlQuoted(k)): \(yamlQuoted(qp[k] ?? ""))"
+            }.joined(separator: ", ")
+            out.append("queryParams: {\(pairs)}")
+        }
+        if let seed = trimmedNonEmpty(opts.seedData) {
+            out.append("seedData: \(yamlQuoted(seed))")
+        }
+        if let theme = opts.theme {
+            out.append("theme: \(theme.rawValue)")
+        }
+        return out
+    }
+
+    private static func renderFlowAction(_ action: FaberManifest.FlowAction) -> [String] {
+        var out: [String] = ["op: \(action.op.rawValue)"]
+        if let target = trimmedNonEmpty(action.target) { out.append("target: \(yamlQuoted(target))") }
+        if let x = action.x { out.append("x: \(x)") }
+        if let y = action.y { out.append("y: \(y)") }
+        if let endX = action.endX { out.append("endX: \(endX)") }
+        if let endY = action.endY { out.append("endY: \(endY)") }
+        if let text = action.text { out.append("text: \(yamlQuoted(text))") }
+        if let key = trimmedNonEmpty(action.key) { out.append("key: \(yamlQuoted(key))") }
+        if let posture = action.posture { out.append("posture: \(posture.rawValue)") }
+        if let durationMs = action.durationMs { out.append("durationMs: \(durationMs)") }
+        if let delta = action.delta, !delta.isEmpty {
+            let nums = delta.map { String($0) }.joined(separator: ", ")
+            out.append("delta: [\(nums)]")
+        }
+        return out
+    }
+
+    private static func renderFlowExpectation(_ expect: FaberManifest.FlowExpectation) -> [String] {
+        var out: [String] = []
+        if let route = trimmedNonEmpty(expect.route) {
+            out.append("route: \(yamlQuoted(route))")
+        }
+        if let assertions = expect.assertions, !assertions.isEmpty {
+            let rendered = assertions.map(yamlQuoted).joined(separator: ", ")
+            out.append("assertions: [\(rendered)]")
+        }
+        return out
+    }
+
     private static func resolvedTargetApp(
         platform: FaberPlatform,
-        webBaseURL: String?,
-        macOSBundleID: String?,
-        targetApps: [String: String]
+        routesInfo: RoutesJSONInfo?,
+        legacyManifest: FaberManifest?
     ) -> String? {
-        if let mapped = trimmedNonEmpty(targetApps[platform.rawValue]) {
-            return mapped
+        if let legacyApp = trimmedNonEmpty(legacyManifest?.targets[platform.rawValue]?.app) {
+            return legacyApp
         }
+        guard let routesInfo else { return nil }
         switch platform {
-        case .web:
-            return trimmedNonEmpty(webBaseURL)
-        case .macos:
-            return trimmedNonEmpty(macOSBundleID)
-        default:
-            return nil
+        case .web: return routesInfo.webBaseURL
+        case .macos: return routesInfo.macOSBundleID
+        case .ios: return routesInfo.iosBundleID
+        case .android: return routesInfo.androidPackage
+        case .windows: return routesInfo.windowsProcess
+        case .harmony: return routesInfo.harmonyBundleID
+        case .linux: return nil
         }
     }
 
@@ -756,6 +966,13 @@ enum RepoInitAnalyzer {
         case .ios, .android, .harmony:
             return .phone
         }
+    }
+
+    private static func yamlKey(_ key: String) -> String {
+        if hasMatch(yamlBareKeyRegex, in: key) {
+            return key
+        }
+        return yamlQuoted(key)
     }
 
     static func yamlQuoted(_ value: String) -> String {

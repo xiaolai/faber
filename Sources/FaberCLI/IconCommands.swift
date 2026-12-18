@@ -22,24 +22,48 @@ extension CLIParser {
 
     static func parseInit(_ args: [String]) throws -> CLICommand {
         let iconFlags: Set<String> = ["--name", "--material", "--app-id"]
-        let repoFlags: Set<String> = ["--dir", "--write"]
-        let hasIconFlag = args.contains { arg in
-            guard let (flag, _) = splitFlag(arg) else { return false }
-            return iconFlags.contains(flag)
-        }
-        let hasRepoFlag = args.contains { arg in
-            guard let (flag, _) = splitFlag(arg) else { return false }
-            return repoFlags.contains(flag)
+        let repoOnlyFlags: Set<String> = ["--dir", "--write"]
+        let valueTakingFlags: Set<String> = ["--name", "--material", "--app-id", "--dir"]
+
+        var hasIconFlag = false
+        var hasRepoOnlyFlag = false
+        var hasJSONFlag = false
+        var hasPositionalArg = false
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "init")
+            } else if arg == "--json" {
+                hasJSONFlag = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg) {
+                if iconFlags.contains(flag) { hasIconFlag = true }
+                if repoOnlyFlags.contains(flag) { hasRepoOnlyFlag = true }
+                if valueTakingFlags.contains(flag), inlineValue == nil {
+                    i += 2
+                } else {
+                    i += 1
+                }
+            } else {
+                hasPositionalArg = true
+                i += 1
+            }
         }
 
-        if hasIconFlag && hasRepoFlag {
+        if hasIconFlag && hasRepoOnlyFlag {
             throw CLIError.usage("Cannot combine icon-project options (--name/--material/--app-id) with repo-init options (--dir/--write).")
         }
 
         if hasIconFlag {
             return try parseIconProjectInit(args)
         }
-        return try parseRepoInit(args)
+        if hasRepoOnlyFlag || !hasPositionalArg || hasJSONFlag {
+            return try parseRepoInit(args)
+        }
+        // Preserve legacy positional `faber init <dir>` (and `faber init <dir> --force`) for Icon Smith callers.
+        return try parseIconProjectInit(args)
     }
 
     private static func parseRepoInit(_ args: [String]) throws -> CLICommand {

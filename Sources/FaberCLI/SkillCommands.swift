@@ -264,6 +264,11 @@ enum SkillCommands {
                         plan.append((dest.label, dest.url, .update))
                     }
                 } else {
+                    let err = errno
+                    guard err == ENOENT else {
+                        throw CLIError.runtime("Cannot inspect '\(dest.url.path)': \(String(cString: strerror(err))).")
+                    }
+                    try preflightParentDirectory(for: dest.url)
                     plan.append((dest.label, dest.url, .install))
                 }
             }
@@ -280,7 +285,8 @@ enum SkillCommands {
                     status = "updated"
                 case .install:
                     try fm.createDirectory(at: item.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try payload.write(to: item.url, options: .atomic)
+                    let writeOptions: Data.WritingOptions = force ? .atomic : .withoutOverwriting
+                    try payload.write(to: item.url, options: writeOptions)
                     status = "installed"
                 }
                 results.append(SkillTargetInstallResult(
@@ -349,6 +355,31 @@ enum SkillCommands {
                 lines.append("  [\(badge)] \(s.target) -> \(s.path)")
             }
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+        }
+    }
+
+    private static func preflightParentDirectory(for fileURL: URL) throws {
+        var dir = fileURL.deletingLastPathComponent().standardizedFileURL
+        while true {
+            var st = stat()
+            if stat(dir.path, &st) == 0 {
+                guard (st.st_mode & S_IFMT) == S_IFDIR else {
+                    throw CLIError.runtime("Cannot create skill directory beneath non-directory '\(dir.path)'.")
+                }
+                guard access(dir.path, W_OK | X_OK) == 0 else {
+                    throw CLIError.runtime("Parent directory '\(dir.path)' is not writable.")
+                }
+                return
+            }
+            let err = errno
+            guard err == ENOENT else {
+                throw CLIError.runtime("Cannot inspect parent directory '\(dir.path)': \(String(cString: strerror(err))).")
+            }
+            let parent = dir.deletingLastPathComponent()
+            if parent.path == dir.path {
+                throw CLIError.runtime("No existing parent directory found for '\(fileURL.path)'.")
+            }
+            dir = parent
         }
     }
 

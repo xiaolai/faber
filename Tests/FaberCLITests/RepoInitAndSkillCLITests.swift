@@ -148,8 +148,11 @@ struct RepoInitAndSkillCLITests {
         #expect(report.wroteFile == false)
         #expect(!FileManager.default.fileExists(atPath: report.faberYamlPath))
 
-        // Round-trip validation through FaberManifest
+        // Round-trip validation through FaberManifest AND requirePlatformEras()
         let manifest = try FaberManifest.parse(yaml: report.generatedYaml)
+        let eras = try manifest.requirePlatformEras()
+        #expect(try eras.targetVersion(for: .macos) == "26.0")
+        #expect(try eras.targetVersion(for: .web) == "2026")
         #expect(manifest.version == 1)
         #expect(manifest.project.name == "Acme Suite")
         #expect(manifest.project.id == "acme-suite")
@@ -158,6 +161,7 @@ struct RepoInitAndSkillCLITests {
         #expect(manifest.targets["web"]?.app == "http://localhost:5173")
         #expect(manifest.routes["home"]?.targets["macos"]?.open == "acme://home")
         #expect(manifest.routes["home"]?.targets["web"]?.open == "/")
+        #expect(manifest.matrix["default"]?.route == "home")
     }
 
     @Test("faber init --write creates faber.yaml, refuses overwrite without --force, and overwrites with --force")
@@ -335,6 +339,179 @@ struct RepoInitAndSkillCLITests {
             )
         }
         #expect(!FileManager.default.fileExists(atPath: SkillTarget.agy.skillFileURL(homeDirectory: brokenHome).path))
+
+        // ENOTDIR pre-flight: regular file blocking parent directory on target #3 (claude) must abort before touching target #1/#2
+        let blockedHome = try makeTempDir(prefix: "faber-skill-enotdir")
+        defer { try? FileManager.default.removeItem(at: blockedHome) }
+        try writeText("blocker", to: blockedHome.appendingPathComponent(".claude"))
+
+        #expect(throws: CLIError.self) {
+            _ = try SkillCommands.run(
+                .install(targets: SkillTarget.allCases, customDir: nil, force: false, json: true),
+                homeDirectory: blockedHome
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: SkillTarget.agy.skillFileURL(homeDirectory: blockedHome).path))
+        #expect(!FileManager.default.fileExists(atPath: SkillTarget.codex.skillFileURL(homeDirectory: blockedHome).path))
+    }
+
+    @Test("faber init preserves legacy faber.routes.json routes, fixtures, flows, typed target defaults, matrix, and platform eras")
+    func initPreservesLegacyRoutesFixturesFlowsAndTypedTargets() throws {
+        let tmp = try makeTempDir(prefix: "faber-repo-init-legacy-preserve")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        // Multiple CFBundleURLSchemes arrays in Info.plist + inline arrays in project.yml
+        try writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict>
+              <key>LSMinimumSystemVersion</key><string>15.0</string>
+              <key>CFBundleURLTypes</key><array>
+                <dict><key>CFBundleURLSchemes</key><array><string>alpha-one</string></array></dict>
+                <dict><key>CFBundleURLSchemes</key><array><string>beta-two</string></array></dict>
+              </array>
+            </dict></plist>
+            """,
+            to: tmp.appendingPathComponent("apple/Info.plist")
+        )
+        try writeText(
+            """
+            name: ZetaApp
+            targets:
+              Mac:
+                platform: macOS
+                info:
+                  properties:
+                    CFBundleURLSchemes: [gamma-three]
+              IOS:
+                platform: iOS
+                info:
+                  properties:
+                    CFBundleURLSchemes: [delta-four]
+            """,
+            to: tmp.appendingPathComponent("apple/project.yml")
+        )
+        try writeText(
+            """
+            {
+              "version": "1.0",
+              "app": "Zeta",
+              "deepLinkScheme": "zeta",
+              "webBaseURL": "localhost:3000",
+              "macOSBundleID": "com.zeta.macos",
+              "targets": {
+                "iosBundleID": "com.zeta.ios",
+                "androidPackage": "com.zeta.android",
+                "windowsProcess": "Zeta.exe",
+                "harmonyBundleID": "com.zeta.harmony"
+              },
+              "routes": [
+                {
+                  "id": "inbox",
+                  "title": "Inbox",
+                  "deepLink": "/inbox",
+                  "webPath": "/inbox",
+                  "fixtures": [
+                    { "name": "populated", "description": "Seeded inbox", "theme": "dark" }
+                  ],
+                  "platforms": ["macos", "ios", "android", "windows", "harmony", "web"]
+                },
+                {
+                  "id": "settings",
+                  "title": "Settings",
+                  "deepLink": "/settings",
+                  "fixtures": ["empty"],
+                  "platforms": ["macos", "web"]
+                }
+              ],
+              "flows": [
+                {
+                  "id": "openSettings",
+                  "steps": [
+                    {
+                      "fromRoute": "inbox",
+                      "toRoute": "settings",
+                      "action": { "kind": "tap", "target": "settings-btn" },
+                      "assertions": ["settings-visible"]
+                    }
+                  ]
+                }
+              ]
+            }
+            """,
+            to: tmp.appendingPathComponent("contracts/faber.routes.json")
+        )
+
+        let report = try RepoInitAnalyzer.analyze(directory: tmp.path, write: true, force: false)
+        // All CFBundleURLSchemes arrays across Info.plist & project.yml were extracted
+        #expect(report.deepLinkSchemes.contains("alpha-one"))
+        #expect(report.deepLinkSchemes.contains("beta-two"))
+        #expect(report.deepLinkSchemes.contains("gamma-three"))
+        #expect(report.deepLinkSchemes.contains("delta-four"))
+        #expect(report.deepLinkSchemes.contains("zeta"))
+
+        let manifest = try FaberManifest.load(fromRepo: tmp)
+        // Platform eras pass requirePlatformEras()
+        _ = try manifest.requirePlatformEras()
+
+        // Typed RouteTargetDefaults preserved
+        #expect(manifest.targets["web"]?.app == "http://localhost:3000")
+        #expect(manifest.targets["macos"]?.app == "com.zeta.macos")
+        #expect(manifest.targets["ios"]?.app == "com.zeta.ios")
+        #expect(manifest.targets["android"]?.app == "com.zeta.android")
+        #expect(manifest.targets["windows"]?.app == "Zeta.exe")
+        #expect(manifest.targets["harmony"]?.app == "com.zeta.harmony")
+
+        // All routes, fixtures, flows, and default matrix preserved
+        #expect(manifest.routes.count == 2)
+        #expect(manifest.routes["inbox"]?.targets["macos"]?.open == "zeta://inbox")
+        #expect(manifest.routes["inbox"]?.targets["web"]?.open == "/inbox")
+        #expect(manifest.routes["inbox"]?.targets["macos"]?.fixtures?["populated"]?.theme == .dark)
+        #expect(manifest.fixtures["populated"]?["macos"] != nil)
+        #expect(manifest.fixtures["empty"]?["web"] != nil)
+        #expect(manifest.flows["openSettings"]?.count == 1)
+        #expect(manifest.flows["openSettings"]?.first?.action.target == "settings-btn")
+        #expect(manifest.matrix["default"] != nil)
+
+        // faber spec lock --project succeeds on the generated faber.yaml
+        let lockRes = CLIRunner.run(arguments: ["spec", "lock", "--project", tmp.path, "--json"])
+        #expect(lockRes.exitCode == 0, "stderr: \(lockRes.stderr) stdout: \(lockRes.stdout)")
+    }
+
+    @Test("faber init prefers route manifest scheme over alphabetically earlier plist scheme")
+    func initPrefersAuthoritativeRouteManifestScheme() throws {
+        let tmp = try makeTempDir(prefix: "faber-repo-init-scheme-prio")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        try writeText(
+            """
+            <plist version="1.0"><dict>
+              <key>LSMinimumSystemVersion</key><string>15.0</string>
+              <key>CFBundleURLTypes</key><array><dict>
+                <key>CFBundleURLSchemes</key><array><string>aaa-aux</string></array>
+              </dict></array>
+            </dict></plist>
+            """,
+            to: tmp.appendingPathComponent("Info.plist")
+        )
+        try writeText("{ \"app\": \"Zeta\", \"deepLinkScheme\": \"zzz-primary\" }\n", to: tmp.appendingPathComponent("contracts/faber.routes.json"))
+
+        let report = try RepoInitAnalyzer.analyze(directory: tmp.path, write: false, force: false)
+        let manifest = try FaberManifest.parse(yaml: report.generatedYaml)
+        #expect(manifest.routes["home"]?.targets["macos"]?.open == "zzz-primary://home")
+    }
+
+    @Test("Legacy positional faber init <dir> without repo flags still initializes Icon Smith project")
+    func legacyPositionalInitStillCreatesIconProject() throws {
+        let tmp = try makeTempDir(prefix: "faber-legacy-positional-init")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let iconDir = tmp.appendingPathComponent("LegacyIconApp", isDirectory: true)
+        let res = CLIRunner.run(arguments: ["init", iconDir.path])
+        #expect(res.exitCode == 0, "stderr: \(res.stderr)")
+        #expect(FileManager.default.fileExists(atPath: iconDir.appendingPathComponent("faber.json").path))
+        #expect(FileManager.default.fileExists(atPath: iconDir.appendingPathComponent("Assets/fg_mark.png").path))
+        #expect(!FileManager.default.fileExists(atPath: iconDir.appendingPathComponent("faber.yaml").path))
     }
 
     @Test("faber skill print, status, and install lifecycle works cleanly with --dir")
