@@ -1,6 +1,7 @@
 import FaberProtocol
 import Darwin
 import Foundation
+import Synchronization
 
 // MARK: - LocalVMManager
 
@@ -19,6 +20,18 @@ public struct LocalVMManager: Sendable {
     private let governor: ResourceGovernor
     private let reservationCoordinator: (any VMReservationCoordinator)?
 
+    public typealias DefaultCoordinatorFactory = @Sendable (URL, ResourceGovernor) -> (any VMReservationCoordinator)?
+    private static let defaultCoordinatorFactoryStorage = Mutex<DefaultCoordinatorFactory?>(nil)
+
+    public static func registerDefaultReservationCoordinatorFactory(_ factory: DefaultCoordinatorFactory?) {
+        defaultCoordinatorFactoryStorage.withLock { $0 = factory }
+    }
+
+    /// Canonical guest key shared across `LocalVMManager`, `DaemonRouter`, `VMCommands`, and `LiveCommands`.
+    public static func canonicalGuestKey(platform: FaberPlatform, vmName: String) -> String {
+        "vm:\(platform.rawValue):\(vmName)"
+    }
+
     public static var defaultVMRootDirectory: URL {
         FaberPaths.vmRootDirectory
     }
@@ -30,10 +43,13 @@ public struct LocalVMManager: Sendable {
         governor: ResourceGovernor? = nil,
         reservationCoordinator: (any VMReservationCoordinator)? = nil
     ) {
-        self.governor = governor ?? vmRootDirectory.map { ResourceGovernor(volume: $0) } ?? .shared
+        let resolvedRoot = (vmRootDirectory ?? Self.defaultVMRootDirectory).standardizedFileURL
+        let resolvedGovernor = governor ?? vmRootDirectory.map { ResourceGovernor(volume: $0) } ?? .shared
+        self.governor = resolvedGovernor
         self.reservationCoordinator = reservationCoordinator
+            ?? Self.defaultCoordinatorFactoryStorage.withLock { $0?(resolvedRoot, resolvedGovernor) }
         self.executor = executor
-        self.vmRootDirectory = (vmRootDirectory ?? Self.defaultVMRootDirectory).standardizedFileURL
+        self.vmRootDirectory = resolvedRoot
         self.windowsISOResolver = windowsISOResolver
         self.qemu = LocalQEMUProcessControl(executor: executor)
     }
@@ -231,7 +247,8 @@ public struct LocalVMManager: Sendable {
         }
         if result.ok, result.state == "stopped" {
             let id = reservationID(platform.rawValue, vmName)
-            try? reservationCoordinator?.confirmVMStopped(platform: meta.faberPlatform, guestId: id, verified: true)
+            let guestKey = Self.canonicalGuestKey(platform: meta.faberPlatform, vmName: vmName)
+            try? reservationCoordinator?.confirmVMStopped(platform: meta.faberPlatform, guestId: guestKey, verified: true)
             governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
             governor.release(id)
         }
@@ -283,7 +300,8 @@ public struct LocalVMManager: Sendable {
         )
         if result.ok, result.state == "stopped" {
             let id = reservationID("windows", vmName)
-            try? reservationCoordinator?.confirmVMStopped(platform: .windows, guestId: id, verified: true)
+            let guestKey = Self.canonicalGuestKey(platform: .windows, vmName: vmName)
+            try? reservationCoordinator?.confirmVMStopped(platform: .windows, guestId: guestKey, verified: true)
             governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
             governor.release(id)
         }
@@ -312,15 +330,32 @@ public struct LocalVMManager: Sendable {
         vmRootDirectory.appendingPathComponent(platform).appendingPathComponent(name).path
     }
 
+    private static func isPreLaunchRefusal(_ error: Error) -> Bool {
+        if error is ResourceGovernor.Refusal {
+            return true
+        }
+        if let runtimeError = error as? LiveRuntimeError {
+            switch runtimeError {
+            case .invalidInput, .invalidRemoteHost, .missingTool, .sandboxRestricted,
+                 .adapterNotImplemented, .routeNotFound, .flowNotFound, .platformNotSupportedForRoute:
+                return true
+            case .sessionNotFound, .commandFailed, .ioFailed:
+                return false
+            }
+        }
+        return false
+    }
+
     private func admittingVM<T>(_ platform: FaberPlatform, name: String, ram: UInt64?,
                                 temporary: Bool = false,
                                 _ operation: () throws -> T) throws -> T {
         let id = reservationID(platform.rawValue, name)
+        let guestKey = Self.canonicalGuestKey(platform: platform, vmName: name)
         let configuredRAM = ram ?? (8 * ResourceGovernor.gib)
         if let coordinator = reservationCoordinator {
             let leaseId = try coordinator.reserveVMStart(
                 platform: platform,
-                guestId: id,
+                guestId: guestKey,
                 hostGuestRAMBytes: ram,
                 at: vmRootDirectory
             )
@@ -331,7 +366,7 @@ public struct LocalVMManager: Sendable {
                 } else {
                     try coordinator.confirmVMStarted(
                         leaseId: leaseId,
-                        guestId: id,
+                        guestId: guestKey,
                         configuredRAMBytes: configuredRAM,
                         processId: nil,
                         processIdentity: id
@@ -339,7 +374,10 @@ public struct LocalVMManager: Sendable {
                 }
                 return result
             } catch {
-                try? coordinator.failVMStart(leaseId: leaseId, confirmedNotRunning: true)
+                try? coordinator.failVMStart(
+                    leaseId: leaseId,
+                    confirmedNotRunning: Self.isPreLaunchRefusal(error)
+                )
                 throw error
             }
         }
@@ -358,8 +396,10 @@ public struct LocalVMManager: Sendable {
             }
             return result
         } catch {
-            governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
-            governor.release(id)
+            if Self.isPreLaunchRefusal(error) {
+                governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
+                governor.release(id)
+            }
             throw error
         }
     }

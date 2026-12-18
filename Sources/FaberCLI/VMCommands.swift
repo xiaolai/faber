@@ -1,3 +1,4 @@
+import FaberDaemonCore
 import FaberRuntime
 import Foundation
 
@@ -25,7 +26,32 @@ enum VMSubcommand: Equatable, Sendable {
 // MARK: - VM Command Handlers
 
 enum VMCommands {
-    static func run(_ subcommand: VMSubcommand, vmManager: LocalVMManager = LocalVMManager()) throws -> CLIOutput {
+    static func run(_ subcommand: VMSubcommand, vmManager providedVMManager: LocalVMManager? = nil) throws -> CLIOutput {
+        let vmManager: LocalVMManager
+        if let providedVMManager {
+            vmManager = providedVMManager
+        } else {
+            let requiresPersistentCoordinator: Bool
+            switch subcommand {
+            case .start:
+                requiresPersistentCoordinator = true
+            case .setup(_, _, _, _, _, _, let resolveOnly, _, _, _):
+                requiresPersistentCoordinator = !resolveOnly
+            case .status, .list, .stop:
+                requiresPersistentCoordinator = false
+            }
+            let coordinator: (any VMReservationCoordinator)?
+            if requiresPersistentCoordinator {
+                coordinator = try GuestScheduler.sharedPersistentScheduler(
+                    volumeURL: LocalVMManager.defaultVMRootDirectory
+                )
+            } else {
+                coordinator = try? GuestScheduler.sharedPersistentScheduler(
+                    volumeURL: LocalVMManager.defaultVMRootDirectory
+                )
+            }
+            vmManager = LocalVMManager(reservationCoordinator: coordinator)
+        }
         switch subcommand {
         case .status(let json):
             let report = vmManager.status()

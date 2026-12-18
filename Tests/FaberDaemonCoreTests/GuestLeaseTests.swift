@@ -480,5 +480,311 @@ struct GuestLeaseTests {
         let stopped = try store.records(forJobId: "pre-check-vm")
         #expect(stopped.first?.state == .released)
     }
+
+    @Test func canonicalGuestIdentityPreventsDoubleForegroundAndSetsCaptureKind() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "faber-canon-id-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let dbURL = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("guest-reservations.sqlite")
+
+        final class CanonicalCheckingRuntime: SessionRuntime {
+            let dbURL: URL
+            let counter = Mutex<Int>(0)
+            let observedPreLaunchGuests = Mutex<[String]>([])
+
+            init(dbURL: URL) { self.dbURL = dbURL }
+
+            func start(_ request: SessionStart) throws -> LiveSession {
+                let store = try GuestReservationStore(url: dbURL)
+                let reserving = try store.activeRecords().filter { $0.state == .reserving }.map(\.guest)
+                observedPreLaunchGuests.withLock { $0.append(contentsOf: reserving) }
+                let idx = counter.withLock { c -> Int in c += 1; return c }
+                let platform = LivePlatform(rawValue: request.platform.rawValue) ?? .macos
+                var metadata: [String: String] = [:]
+                if request.platform == .web {
+                    metadata["captureMode"] = WebBrowserCaptureMode.screenshotOnly.rawValue
+                }
+                return LiveSession(
+                    sessionId: "ephemeral-session-\(idx)",
+                    platform: platform,
+                    device: request.device ?? "faber-macos",
+                    posture: .desktop,
+                    host: "local",
+                    status: "running",
+                    startedAt: "",
+                    metadata: metadata
+                )
+            }
+            func stop(_ session: Session) throws -> StopOutcome { .stopped }
+            func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate { throw CancellationError() }
+            func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation { throw CancellationError() }
+            func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt { throw CancellationError() }
+        }
+
+        let runtime = CanonicalCheckingRuntime(dbURL: dbURL)
+        let router = try DaemonRouter(
+            paths: paths,
+            runtime: runtime,
+            governor: ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib })
+        )
+
+        // 1. Start first macOS session targeting faber-macos: MUST reserve canonical `vm:macos:faber-macos`
+        //    BEFORE runtime.start (never `pending-<UUID>`), and keep it after launch.
+        _ = try router.handle("session.start", JSONValue.object([
+            "platform": .string("macos"),
+            "targetId": .string("mac-job-1"),
+            "device": .string("faber-macos"),
+        ]))
+        let preGuests = runtime.observedPreLaunchGuests.withLock { $0 }
+        #expect(preGuests == ["vm:macos:faber-macos"])
+        #expect(!preGuests.contains { $0.hasPrefix("pending-") })
+
+        let store = try GuestReservationStore(url: dbURL)
+        let macRec = try #require(try store.records(forJobId: "mac-job-1").first)
+        #expect(macRec.guest == "vm:macos:faber-macos")
+        #expect(macRec.processIdentity == "ephemeral-session-1")
+        #expect(macRec.state == .running)
+
+        // 2. Second macOS session targeting the SAME VM MUST be refused even though runtime would emit a different sessionId!
+        do {
+            _ = try router.handle("session.start", JSONValue.object([
+                "platform": .string("macos"),
+                "targetId": .string("mac-job-2"),
+                "device": .string("faber-macos"),
+            ]))
+            Issue.record("Expected second foreground session on vm:macos:faber-macos to be refused")
+        } catch let rpc as JSONRPCError {
+            #expect(rpc.message.contains("vm:macos:faber-macos"))
+        } catch is ResourceGovernor.Refusal {
+            // Expected foreground contention on canonical guest key.
+        }
+
+        // 3. Formal Web verification (Safari) gets `requiresExclusiveForeground: true`,
+        //    canonical guest key `web:safari`, and `captureKind: .settledStill` from metadata["captureMode"].
+        let webResult = try router.handle("session.start", JSONValue.object([
+            "platform": .string("web"),
+            "targetId": .string("web-safari"),
+            "device": .string("safari"),
+        ]))
+        let webRec = try #require(try store.records(forJobId: "web-safari").first)
+        #expect(webRec.guest == "web:safari")
+        #expect(webRec.requiresForeground == true)
+        #expect(webRec.workloadKind == .browserSafari)
+        if case .object(let dict) = webResult, case .string(let captureKindRaw) = dict["captureKind"] {
+            #expect(captureKindRaw == CaptureKind.settledStill.rawValue)
+        } else {
+            Issue.record("Expected captureKind in session.start response")
+        }
+    }
+
+    @Test func launchSucceededButRegisterFailedKeepsUnverifiedReservation() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "faber-postlaunch-fail-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let dbURL = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("guest-reservations.sqlite")
+
+        final class FailingRuntime: SessionRuntime {
+            let errorToThrow: Mutex<Error>
+            init(_ error: Error) { self.errorToThrow = Mutex(error) }
+            func start(_ request: SessionStart) throws -> LiveSession {
+                throw errorToThrow.withLock { $0 }
+            }
+            func stop(_ session: Session) throws -> StopOutcome { .stopped }
+            func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate { throw CancellationError() }
+            func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation { throw CancellationError() }
+            func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt { throw CancellationError() }
+        }
+
+        let governor = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib })
+        let runtime = FailingRuntime(LiveRuntimeError.ioFailed("VM booted but session registration write failed"))
+        let router = try DaemonRouter(paths: paths, runtime: runtime, governor: governor)
+
+        // Post-launch / ambiguous error: MUST keep `.unverified` reservation and NOT release RAM/foreground!
+        do {
+            _ = try router.handle("session.start", JSONValue.object([
+                "platform": .string("linux"),
+                "targetId": .string("ambiguous-launch-job"),
+                "device": .string("faber-linux"),
+            ]))
+            Issue.record("Expected launch failure to throw")
+        } catch {
+            // Expected
+        }
+        let store = try GuestReservationStore(url: dbURL)
+        let unverifiedRec = try #require(try store.records(forJobId: "ambiguous-launch-job").first)
+        #expect(unverifiedRec.state == .unverified)
+        #expect(unverifiedRec.guest == "vm:linux:faber-linux")
+        #expect(governor.usage.activeHeavyVMs == 1)
+        #expect(governor.usage.reservedBytes == 11 * gib)
+
+        // Provable pre-launch refusal (`invalidInput`): SHOULD release cleanly without leaking RAM.
+        runtime.errorToThrow.withLock { $0 = LiveRuntimeError.invalidInput("Unprovisioned VM") }
+        do {
+            _ = try router.handle("session.start", JSONValue.object([
+                "platform": .string("windows"),
+                "targetId": .string("prelaunch-refusal-job"),
+                "device": .string("faber-windows"),
+            ]))
+            Issue.record("Expected pre-launch refusal to throw")
+        } catch {
+            // Expected
+        }
+        let releasedRec = try #require(try store.records(forJobId: "prelaunch-refusal-job").first)
+        #expect(releasedRec.state == .released)
+        #expect(governor.usage.activeHeavyVMs == 1) // Only the unverified linux VM remains charged!
+    }
+
+    @Test func dualConnectionBarrierRaceToPromoteGrantsExactlyOneWinner() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "faber-barrier-promote-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        for round in 0..<10 {
+            let dbURL = dir.appendingPathComponent("guest-reservations-\(round).sqlite")
+            let storeA = try GuestReservationStore(url: dbURL)
+            let storeB = try GuestReservationStore(url: dbURL)
+            let schedA = GuestScheduler(
+                governor: ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib }),
+                store: storeA
+            )
+            let schedB = GuestScheduler(
+                governor: ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib }),
+                store: storeB
+            )
+
+            let guestName = "race-guest-\(round)"
+            let bootGen = try storeA.currentBootGeneration()
+            let queuedLeaseId = "queued-race-\(round)-\(UUID().uuidString)"
+            try storeA.insert(GuestReservationStore.Record(
+                host: "local",
+                guest: guestName,
+                platform: .macos,
+                workloadKind: .native,
+                bootGeneration: bootGen,
+                jobId: "race-job-\(round)",
+                leaseId: queuedLeaseId,
+                ramReservedBytes: 0,
+                diskReservedBytes: 0,
+                guestInternalRAMBytes: 512 * mib,
+                guestInternalDiskBytes: 256 * mib,
+                requiresForeground: true,
+                measured: false,
+                state: .queued
+            ))
+
+            let ready = DispatchGroup()
+            let go = DispatchSemaphore(value: 0)
+            let done = DispatchGroup()
+            let winners = Mutex<[String]>([])
+
+            for (label, sched) in [("A", schedA), ("B", schedB)] {
+                ready.enter()
+                done.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    ready.leave()
+                    go.wait()
+                    if let promoted = try? sched.promoteEligibleQueuedWorkloads(),
+                       promoted.contains(where: { $0.leaseId == queuedLeaseId }) {
+                        winners.withLock { $0.append(label) }
+                    }
+                    done.leave()
+                }
+            }
+
+            ready.wait()
+            go.signal()
+            go.signal()
+            done.wait()
+
+            let roundWinners = winners.withLock { $0 }
+            #expect(roundWinners.count == 1, "Round \(round): expected exactly 1 promotion winner, got \(roundWinners)")
+            let finalRec = try #require(try storeA.record(leaseId: queuedLeaseId))
+            #expect(finalRec.state == .reserving)
+        }
+    }
+
+    @Test func dualConnectionBarrierCancelVsPromoteNeverLaunchesCancelledLease() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "faber-barrier-cancel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        for round in 0..<10 {
+            let dbURL = dir.appendingPathComponent("guest-reservations-\(round).sqlite")
+            let storeA = try GuestReservationStore(url: dbURL)
+            let storeB = try GuestReservationStore(url: dbURL)
+            let schedA = GuestScheduler(
+                governor: ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib }),
+                store: storeA
+            )
+            let schedB = GuestScheduler(
+                governor: ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib }),
+                store: storeB
+            )
+
+            let guestName = "cancel-race-guest-\(round)"
+            let bootGen = try storeA.currentBootGeneration()
+            let queuedLeaseId = "queued-cancel-\(round)-\(UUID().uuidString)"
+            try storeA.insert(GuestReservationStore.Record(
+                host: "local",
+                guest: guestName,
+                platform: .linux,
+                workloadKind: .native,
+                bootGeneration: bootGen,
+                jobId: "cancel-race-job-\(round)",
+                leaseId: queuedLeaseId,
+                ramReservedBytes: 0,
+                diskReservedBytes: 0,
+                guestInternalRAMBytes: 512 * mib,
+                guestInternalDiskBytes: 256 * mib,
+                requiresForeground: true,
+                measured: false,
+                state: .queued
+            ))
+
+            let ready = DispatchGroup()
+            let go = DispatchSemaphore(value: 0)
+            let done = DispatchGroup()
+            let cancelOutcome = Mutex<GuestCancelOutcome?>(nil)
+            let promotedIds = Mutex<[String]>([])
+
+            ready.enter()
+            done.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                ready.leave()
+                go.wait()
+                let outcome = try? schedA.cancel(leaseId: queuedLeaseId)
+                cancelOutcome.withLock { $0 = outcome }
+                done.leave()
+            }
+
+            ready.enter()
+            done.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                ready.leave()
+                go.wait()
+                let promoted = (try? schedB.promoteEligibleQueuedWorkloads()) ?? []
+                promotedIds.withLock { $0 = promoted.map(\.leaseId) }
+                done.leave()
+            }
+
+            ready.wait()
+            go.signal()
+            go.signal()
+            done.wait()
+
+            let outcome = cancelOutcome.withLock { $0 }
+            let promoted = promotedIds.withLock { $0 }.contains(queuedLeaseId)
+            let finalRec = try #require(try storeA.record(leaseId: queuedLeaseId))
+
+            if outcome == .cancelledBeforeLaunch {
+                #expect(promoted == false, "Round \(round): cancelled-before-launch lease MUST NEVER be promoted!")
+                #expect(finalRec.state == .cancelled)
+                #expect(finalRec.cancelRequested == true)
+            } else {
+                #expect(promoted == true, "Round \(round): if not cancelledBeforeLaunch, promote must have won")
+                #expect(outcome == .cancellationRequestedWhileActive)
+                #expect(finalRec.state == .reserving)
+                #expect(finalRec.cancelRequested == true)
+            }
+        }
+    }
 }
 #endif
