@@ -559,7 +559,7 @@ def run_gate(
 
     t0_fail = any(f.tier == "tier0" for f in filtered)
     t1_fail = any(f.tier == "tier1" for f in filtered)
-    t2_fail = any(f.tier == "tier2" for f in filtered)
+    t2_fail = any(f.tier == "tier2" for f in filtered) or bool(tier2_meta.get("platform_mismatch"))
 
     tier0_status = "FAIL" if t0_fail else "PASS"
     tier1_status = "FAIL" if t1_fail else "PASS"

@@ -58,6 +58,13 @@ enum GateAuditCommands {
                     options: options,
                     bridge: bridge
                 )
+            } else if let platform {
+                let candidateDir = targetURL.appendingPathComponent(platform.rawValue, isDirectory: true)
+                var isDir: ObjCBool = false
+                let scopedTarget = (FileManager.default.fileExists(atPath: candidateDir.path, isDirectory: &isDir) && isDir.boolValue)
+                    ? candidateDir
+                    : targetURL
+                receipt = try bridge.run(targetURL: scopedTarget, options: options)
             } else {
                 receipt = try bridge.run(targetURL: targetURL, options: options)
             }
@@ -238,7 +245,11 @@ enum GateAuditCommands {
         var allFindings = rawFindings
         var aggregatedBaseline: GateBaselineInfo? = nil
         if let baselineURL = options.baselineURL {
+            let scannedPrefixes = Set(childPlatformDirs.map { "\($0.0.rawValue)/" })
             var remainingEntries = try loadAggregatedBaselineEntries(from: baselineURL, rootURL: rootURL)
+                .filter { entry in
+                    options.platform == nil || scannedPrefixes.contains { entry.path.hasPrefix($0) }
+                }
             var filtered: [GateFinding] = []
             var suppressedCount = 0
             for f in rawFindings {

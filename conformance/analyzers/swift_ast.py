@@ -246,23 +246,28 @@ CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001"
 APPKIT_WINDOW_CHROME_RE = re.compile(
     r"\btitlebarAppearsTransparent\s*=(?!=)\s*(?!false\b)\S+"
     r"|\.styleMask\.insert\(\s*\.fullSizeContentView\s*\)"
-    r"|\bstyleMask\s*(?:=|\|=)\s*[^\n]*\.fullSizeContentView\b"
+    r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:(?!\b(?:subtracting|remove)\b)[^;{}]){0,240}\.fullSizeContentView\b"
     r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
-    r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*NSWindow\b"
-    r"|\bNSWindow\s*\("
+    r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?NSWindow\b"
+    r"|\b(?:AppKit\.)?NSWindow\s*\("
 )
 
 APPKIT_HOSTING_VIEW_RE = re.compile(
-    r"\b(?:NSHostingView(?:<[^>]+>)?|NSVisualEffectView)\s*\("
-    r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:NSHostingView|NSVisualEffectView)\b"
+    r"\b(?:AppKit\.)?(?:NSHostingView(?:<[^>]+>)?|NSVisualEffectView)\s*\("
+    r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?(?:NSHostingView|NSVisualEffectView)\b"
 )
 
 NSPANEL_SUBCLASS_RE = re.compile(
-    r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*:\s*NSPanel\b[^{]*\{"
+    r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?NSPanel\b[^{]*\{"
 )
 NSPANEL_NON_ACTIVATING_RE = re.compile(
     r"\.nonactivatingPanel\b|\boverride\s+var\s+canBecomeMain\s*:\s*Bool\s*\{\s*(?:return\s+)?false\s*\}"
 )
+DIRECT_NON_ACTIVATING_NSPANEL_RE = re.compile(
+    r"\b(?:AppKit\.)?NSPanel\s*\([^)]*\.nonactivatingPanel\b",
+    re.DOTALL,
+)
+MAIN_WINDOW_TARGET_RE = re.compile(r"\b(?:NSWindow|mainWindow|keyWindow)\b|NSApp\.windows\b")
 
 
 def _non_activating_nspanel_names(code: str) -> set[str]:
@@ -309,21 +314,23 @@ def _enclosing_brace_scopes(code: str, pos: int) -> List[str]:
 
 
 def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> bool:
-    """Return True only when the hosting/effect view at `pos` is inside an NSPanel overlay scope (not an NSWindow scope)."""
-    if not panel_names:
-        return False
-    panel_re = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(panel_names | {"NSPanel"})) + r")\b")
+    """Return True only when the hosting/effect view at `pos` is inside a non-activating NSPanel overlay scope (never a main/NSWindow scope)."""
     scopes = _enclosing_brace_scopes(code, pos)
     if not scopes:
-        return False
-    # Check innermost enclosing function/method/type scopes: must reference a non-activating NSPanel
-    # and must NOT reference NSWindow in the innermost scope.
-    if re.search(r"\bNSWindow\b", scopes[0]):
+        return bool(DIRECT_NON_ACTIVATING_NSPANEL_RE.search(code) and not MAIN_WINDOW_TARGET_RE.search(code))
+    panel_re = (
+        re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(panel_names)) + r")\b")
+        if panel_names
+        else None
+    )
+    if MAIN_WINDOW_TARGET_RE.search(scopes[0]):
         return False
     for scope in scopes[:2]:
-        if re.search(r"\bNSWindow\b", scope):
+        if MAIN_WINDOW_TARGET_RE.search(scope):
             return False
-        if panel_re.search(scope):
+        if DIRECT_NON_ACTIVATING_NSPANEL_RE.search(scope):
+            return True
+        if panel_re is not None and panel_re.search(scope):
             return True
     return False
 

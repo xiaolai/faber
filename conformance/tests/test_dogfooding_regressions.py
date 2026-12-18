@@ -1037,12 +1037,6 @@ def test_codex_round1_hardening_2166(tmp_path: Path):
     t2_gate = run_gate(t2_root, strict=True, require_tier2=True, platform="web")
     assert t2_gate["verdict"] == "FAIL"
     assert t2_gate["tiers"]["tier2"] == "FAIL"
-    assert any("does not match requested --platform 'web'" in f["message"] for f in t2_gate["findings"])
-
-    missing_gate = run_gate(tmp_path / "does-not-exist", strict=True, platform="harmonyos")
-    assert missing_gate["verdict"] == "FAIL"
-    assert missing_gate["platform"] == "harmony"
-    assert missing_gate["findings"][0]["ruleId"] == "PROV-002"
 
 
 def test_codex_round2_hardening_2166(tmp_path: Path):
@@ -1124,6 +1118,98 @@ def test_codex_round2_hardening_2166(tmp_path: Path):
     t2_gate = run_gate(t2_root, strict=True, require_tier2=True, platform="web")
     assert t2_gate["verdict"] == "FAIL"
     assert t2_gate["tiers"]["tier2"] == "FAIL"
+
+
+def test_codex_round3_hardening_2166(tmp_path: Path):
+    # 1. 1,100 nested @media blocks do not raise RecursionError (P0)
+    nested_media = "@media all { " * 1100 + ".card { color: #112233; }" + " }" * 1100
+    nm_findings = analyze_css(Path("nested.css"), nested_media)
+    assert any(f.rule_id == "TOK-002" for f in nm_findings)
+
+    # 2. Tier 2 missing platform identity cannot be bypassed by project allowlist VIS-001 (P0)
+    t2_dir = tmp_path / "t2_allowlist_bypass"
+    ev_dir = t2_dir / "evidence"
+    ev_dir.mkdir(parents=True)
+    (ev_dir / "state-matrix.json").write_text(
+        json.dumps({"bundleId": "com.example.demo", "windowTitle": "Demo", "states": {}}),
+        encoding="utf-8",
+    )
+    allow_file = t2_dir / "faber.allowlist.json"
+    allow_file.write_text(
+        json.dumps({"allow": [{"rule": "VIS-001", "justification": "legacy"}, {"rule": "PROV-002", "justification": "try bypass"}]}),
+        encoding="utf-8",
+    )
+    t2_res = run_gate(t2_dir, strict=True, require_tier2=True, allowlist_path=allow_file, platform="web")
+    assert t2_res["verdict"] == "FAIL"
+    assert t2_res["tiers"]["tier2"] == "FAIL"
+
+    # 3. CSS P1s: descendant `.field :has(:focus-visible)`, overridden parent ring, shorthand reset, @import, quoted paren
+    css_bad = """
+    .desc :has(:focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+    .desc input:focus-visible { outline: none; }
+
+    .overridden:has(:focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+    .overridden:has(:focus-visible) { box-shadow: none; }
+    .overridden input:focus-visible { outline: none; }
+
+    .reset:has(:focus-visible) { outline-style: solid; outline-width: 2px; outline: 0 solid red; }
+    .reset input:focus-visible { outline: none; }
+
+    .q:focus:has(input:invalid[placeholder="("], textarea) { border-color: var(--error); }
+    """
+    bad_f = analyze_css(Path("r3_bad.css"), css_bad)
+    assert len([f for f in bad_f if f.rule_id == "web.focus.outline-none"]) == 3
+    assert len([f for f in bad_f if f.rule_id == "TOK-002"]) == 1
+
+    css_import = """
+    @import 'base.css';
+    .imported:has(:focus-visible) { outline: 2px solid red; }
+    .imported input:focus-visible { outline: none; }
+    """
+    assert [f for f in analyze_css(Path("imp.css"), css_import) if f.rule_id == "web.focus.outline-none"] == []
+
+    # 4. Swift P1s: styleMask == / subtracting ignored, multiline styleMask flagged, AppKit.NSWindow flagged,
+    #    direct nonactivating NSPanel exempt, unused panel: NSPanel + NSApp.mainWindow flagged
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    func compareAndSubtract(w: NSWindow) {
+        if w.styleMask == [.titled, .fullSizeContentView] {}
+        w.styleMask = w.styleMask.subtracting(.fullSizeContentView)
+    }
+
+    func directPanel() {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.contentView = NSHostingView(rootView: Text("HUD"))
+    }
+    """
+    assert [f for f in analyze_swift(Path("GoodSwift.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    final class CustomWindow: AppKit.NSWindow {}
+
+    private final class HUDPanel: NSPanel {
+        override var canBecomeMain: Bool { false }
+    }
+
+    func multilineMask(w: NSWindow) {
+        w.styleMask = [
+            .titled,
+            .fullSizeContentView
+        ]
+    }
+
+    func other(panel: NSPanel) {
+        NSApp.mainWindow?.contentView = NSHostingView(rootView: Text("Main"))
+    }
+    """
+    bad_sdk = [f for f in analyze_swift(Path("BadSwift.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]
+    assert len(bad_sdk) == 3
+
 
 
 

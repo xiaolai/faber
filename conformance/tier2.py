@@ -119,7 +119,7 @@ def evaluate_tier2(
             obs_norm = platform_key(raw_obs)
             if obs_norm != platform:
                 mismatch = make_finding(
-                    "VIS-001",
+                    "PROV-002",
                     f"Tier 2 evidence platform '{raw_obs}' does not match requested --platform '{platform}'.",
                     path=file_str,
                     snippet=raw_obs,
@@ -127,7 +127,7 @@ def evaluate_tier2(
                 return "FAIL", [mismatch], {"evidence_found": True, "platform_mismatch": True}
         elif require_tier2:
             missing_plat = make_finding(
-                "VIS-001",
+                "PROV-002",
                 f"Tier 2 evidence is missing platform identity required for --platform '{platform}'.",
                 path=file_str,
             )
