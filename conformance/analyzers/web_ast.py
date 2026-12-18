@@ -96,7 +96,9 @@ _CONTENT_ATTR_BEFORE_RE = re.compile(r"(?:^|\s)content\s*=\s*$", re.IGNORECASE)
 _INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inherit"})
 _IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
 _ZERO_ALPHA_HEX_RE = re.compile(r"(?:#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b)", re.IGNORECASE)
-_COLOR_FN_RE = re.compile(r"\b(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\s*\(([^()]*)\)", re.IGNORECASE)
+_COLOR_FN_START_RE = re.compile(r"\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\s*\(", re.IGNORECASE)
+_ATTR_BRACKET_RE = re.compile(r"\[((?:[^\]\"']|\"[^\"]*\"|'[^']*')*)\]")
+_ARIA_INVALID_ATTR_RE = re.compile(r"^\s*aria-invalid\s*=\s*[\"']?true[\"']?\s*$", re.IGNORECASE)
 _CSS_LENGTH_TOKEN_RE = re.compile(
     r"^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|pt|ch|vh|vw|vmin|vmax|%)?|0)$",
     re.IGNORECASE,
@@ -372,34 +374,86 @@ def _is_zero_alpha_token(tok: str) -> bool:
     return bool(re.match(r"^[+-]?(?:0(?:\.0+)?|\.0+)%?$", tok.strip()))
 
 
+def _extract_balanced_fn_calls(text: str, start_re: re.Pattern[str]) -> List[str]:
+    """Return balanced inner argument strings for all matches of `start_re` (handles nested `var(...)`)."""
+    results: List[str] = []
+    n = len(text)
+    for m in start_re.finditer(text):
+        open_idx = m.end() - 1
+        depth = 1
+        j = open_idx + 1
+        while j < n and depth > 0:
+            if text[j] == "(":
+                depth += 1
+            elif text[j] == ")":
+                depth -= 1
+            j += 1
+        if depth == 0:
+            results.append(text[open_idx + 1 : j - 1])
+    return results
+
+
+def _is_color_mix_fully_transparent(inner: str) -> bool:
+    """Return True if a `color-mix(in ..., c1 [p1], c2 [p2])` expression mixes solely to transparent."""
+    args = _split_top_level_selectors(inner)
+    if len(args) < 3:
+        return False
+    # args[0] is color space (`in srgb`), args[1:] are color stops
+    for stop in args[1:]:
+        s = stop.strip().lower()
+        if re.search(r"\btransparent\b", s):
+            continue
+        # Non-transparent stop with explicit 0% weight contributes zero opacity
+        if re.search(r"(?:^|\s)0(?:\.0+)?%(?:\s|$)", s):
+            continue
+        return False
+    return True
+
+
 def _is_transparent_color_expr(layer: str) -> bool:
-    """Return True if `layer` specifies a fully transparent color (ignoring `transparent` inside `color-mix(...)`)."""
+    """Return True if `layer` specifies a fully transparent color (handling `color-mix`, nested `var(...)`, `hwb`, etc.)."""
+    for mix_inner in _extract_balanced_fn_calls(layer, re.compile(r"\bcolor-mix\s*\(", re.IGNORECASE)):
+        if _is_color_mix_fully_transparent(mix_inner):
+            return True
     without_mix = _strip_balanced_fn(layer, "color-mix")
     if re.search(r"\btransparent\b", without_mix, re.IGNORECASE):
         return True
     if _ZERO_ALPHA_HEX_RE.search(without_mix):
         return True
-    for cm in _COLOR_FN_RE.finditer(without_mix):
-        args_str = cm.group(1).strip()
-        if "/" in args_str:
-            alpha_part = args_str.rsplit("/", 1)[1].strip()
+    for args_str in _extract_balanced_fn_calls(without_mix, _COLOR_FN_START_RE):
+        s = args_str.strip()
+        # Find top-level `/` outside nested parens
+        slash_idx = -1
+        d = 0
+        for idx, ch in enumerate(s):
+            if ch == "(":
+                d += 1
+            elif ch == ")":
+                d -= 1
+            elif ch == "/" and d == 0:
+                slash_idx = idx
+        if slash_idx != -1:
+            alpha_part = s[slash_idx + 1 :].strip()
             if _is_zero_alpha_token(alpha_part):
                 return True
         else:
-            comma_args = [a.strip() for a in args_str.split(",")]
+            comma_args = _split_top_level_selectors(s)
             if len(comma_args) == 4 and _is_zero_alpha_token(comma_args[3]):
                 return True
     return False
 
 
 def _is_invalid_focus_selector(selector: str) -> bool:
-    """Return True only when every comma-separated selector's subject directly targets an invalid state (excluding `:not/:is/:where/:has`)."""
+    """Return True only when every comma-separated selector's subject directly targets an invalid state (excluding quoted attr values and `:not/:is/:where/:has`)."""
     parts = _split_top_level_selectors(selector)
     if not parts:
         return False
     for p in parts:
         subj = _strip_functional_pseudos(_selector_subject(p), ("not", "is", "where", "has"))
-        if not _INVALID_FOCUS_SEL_RE.search(subj):
+        has_aria_invalid = any(_ARIA_INVALID_ATTR_RE.match(m.group(1)) for m in _ATTR_BRACKET_RE.finditer(subj))
+        without_attrs = _ATTR_BRACKET_RE.sub("", subj)
+        has_invalid_pseudo = bool(re.search(r":invalid\b", without_attrs, re.IGNORECASE))
+        if not (has_aria_invalid or has_invalid_pseudo):
             return False
     return True
 

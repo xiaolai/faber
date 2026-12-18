@@ -708,6 +708,13 @@ _CONTINUATION_TAIL_RE = re.compile(r"(?:\?\?|\|\||[?:=(,{])\s*$")
 
 def _extract_local_expression_clause(raw_line: str, col_start: int, lit_len: int) -> Tuple[str, int]:
     """Extract the immediate expression/prop clause containing the literal at `col_start` (stopping at `;`, `,`, or JSX prop boundaries)."""
+    stmt_start = raw_line.rfind(";", 0, col_start) + 1
+    # Fast path for quoted JSX attribute value like `owner="Unassigned"`
+    before_lit = raw_line[:col_start]
+    m_jsx_str = re.search(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*$", before_lit)
+    if m_jsx_str:
+        return raw_line[m_jsx_str.start(1) : col_start + lit_len], stmt_start
+
     # Walk backward from col_start respecting balanced (), {}, [] to find enclosing clause boundary
     depth_p = depth_b = depth_k = 0
     clause_start = 0
@@ -720,12 +727,15 @@ def _extract_local_expression_clause(raw_line: str, col_start: int, lit_len: int
             if depth_p > 0:
                 depth_p -= 1
             else:
-                # Include callee identifier right before '(' (e.g. `Text(currentShortcut ?? "Unassigned")`)
+                # Only stop at a call `callee(...)`; keep walking past grouping `(` (e.g. `shortcut={(key ?? "Unassigned")}`)
                 j = i - 1
-                while j >= 0 and (raw_line[j].isalnum() or raw_line[j] in "_."):
+                while j >= 0 and raw_line[j].isspace():
                     j -= 1
-                clause_start = j + 1
-                break
+                if j >= 0 and (raw_line[j].isalnum() or raw_line[j] in "_."):
+                    while j >= 0 and (raw_line[j].isalnum() or raw_line[j] in "_."):
+                        j -= 1
+                    clause_start = j + 1
+                    break
         elif ch == "}":
             depth_b += 1
         elif ch == "{":
@@ -753,7 +763,6 @@ def _extract_local_expression_clause(raw_line: str, col_start: int, lit_len: int
     clause_end = raw_line.find(";", col_start + lit_len)
     if clause_end == -1:
         clause_end = len(raw_line)
-    # Also stop at unnested ',' or '}' after the literal
     d_p = d_b = 0
     for k in range(col_start + lit_len, clause_end):
         c = raw_line[k]
@@ -774,8 +783,14 @@ def _extract_local_expression_clause(raw_line: str, col_start: int, lit_len: int
         elif c == "," and d_p == 0 and d_b == 0:
             clause_end = k
             break
-    stmt_start = raw_line.rfind(";", 0, col_start) + 1
     return raw_line[clause_start:clause_end], stmt_start
+
+
+def _trailing_continuation_clause(prev_line: str) -> str:
+    """Extract only the trailing expression/prop clause of a continuation line (e.g. `owner={owner ??` from `<Row shortcut={k} owner={owner ??`)."""
+    s = prev_line.rstrip()
+    clause, _ = _extract_local_expression_clause(s, len(s), 0)
+    return clause
 
 
 def is_hotkey_unassigned_context(
@@ -803,9 +818,9 @@ def is_hotkey_unassigned_context(
     same_line = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", local_clause)
     if HOTKEY_CONTEXT_RE.search(same_line):
         return True
-    # 2. Immediately preceding continuation line (only for the first statement on this line, so `;` siblings never inherit)
+    # 2. Immediately preceding continuation line (only the trailing clause for the first statement on this line)
     if stmt_start == 0 and idx > 0 and _CONTINUATION_TAIL_RE.search(lines[idx - 1].rstrip()):
-        prev_clean = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", lines[idx - 1])
+        prev_clean = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", _trailing_continuation_clause(lines[idx - 1]))
         if HOTKEY_CONTEXT_RE.search(prev_clean):
             return True
     # 3. Enclosing block header up to 4 lines above: only inspect lines that open an unclosed
@@ -821,6 +836,10 @@ def is_hotkey_unassigned_context(
         brace_balance += opens - closes
         if opens > closes and brace_balance > 0:
             header_part = cleaned[: cleaned.rfind("{")]
+            # For JSX prop expressions like `<Row shortcut={key} owner={`, inspect only the prop right before `{`.
+            m_jsx_prop = re.search(r"<\s*[A-Za-z_][^>]*\s+([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*$", header_part)
+            if m_jsx_prop:
+                header_part = m_jsx_prop.group(1)
             if HOTKEY_CONTEXT_RE.search(header_part):
                 return True
     return False

@@ -692,6 +692,33 @@ def test_codex_round3_edge_cases_2159(tmp_path: Path):
     assert len([f for f in bad_r5_f if f.rule_id == "web.focus.outline-none"]) == 1
     assert len([f for f in bad_r5_f if f.rule_id == "TOK-002"]) == 2
 
+    # 7. Round 6 edge cases: commented #if in block comment & trailing // comment on #if,
+    #    quoted JSX prop owner="Unassigned", multiline owner={owner ??, parenthesized hotkey fallback,
+    #    0% color-mix / rgb(var() / 0) / hwb(... / 0), quoted attr values [data-state=":invalid"]
+    commented_if = "import SwiftUI\n/*\n#if os(iOS)\n*/\nstruct C: View { var body: some View { Divider() } }\n"
+    assert len(analyze_swift(Path("C.swift"), commented_if, platform="macos")) == 1
+
+    trailing_cmt = "import SwiftUI\nstruct T: View {\n  var body: some View {\n#if os(iOS) // phone\n    Divider()\n#else\n    EmptyView()\n#endif\n  }\n}\n"
+    assert analyze_swift(Path("T.swift"), trailing_cmt, platform="macos") == []
+    assert len(analyze_swift(Path("T.swift"), trailing_cmt, platform="ios")) == 1
+
+    assert any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("A.tsx"), 'export const A = () => <Row shortcut={key} owner="Unassigned" />;'))
+    assert any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("B.tsx"), 'export const B = () => <Row shortcut={key} owner={owner ??\n"Unassigned"} />;'))
+    assert not any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("C.tsx"), 'export const C = () => <Row shortcut={(key ?? "Unassigned")} />;'))
+    assert not any(f.rule_id == "OPT-003" for f in analyze_swift(Path("D.swift"), 'let shortcutLabel = (key ?? "Unassigned")\n'))
+
+    css_r6 = """
+    .m0:focus-visible { outline: none; box-shadow: 0 0 0 var(--w) color-mix(in srgb, currentColor 0%, transparent); }
+    .rv:focus-visible { outline: none; box-shadow: 0 0 0 var(--w) rgb(var(--ring-rgb) / 0); }
+    .hw:focus-visible { outline: none; box-shadow: 0 0 0 var(--w) hwb(0 0% 0% / 0); }
+    input[data-state=":invalid"]:focus { border-color: var(--danger); }
+    input[data-msg="[aria-invalid=true]"]:focus { border-color: var(--danger); }
+    """
+    r6_f = analyze_css(Path("r6.css"), css_r6)
+    assert len([f for f in r6_f if f.rule_id == "web.focus.outline-none"]) == 3
+    assert len([f for f in r6_f if f.rule_id == "TOK-002"]) == 2
+
+
 
 
 

@@ -652,11 +652,16 @@ def _mask_inactive_platform_branches(source: str, platform: str) -> str:
     if plat not in ("macos", "ios") or "#if" not in source:
         return source
     target_os = "macOS" if plat == "macos" else "iOS"
+    comment_free = strip_c_comments(source, nested_block=True)
+    raw_lines = source.splitlines(keepends=True)
+    clean_lines = comment_free.splitlines(keepends=True)
+    if len(clean_lines) != len(raw_lines):
+        return source
     out_lines: List[str] = []
     # Stack entries: (branch_active: bool, any_prev_guaranteed_true: bool, parent_active: bool)
     stack: List[Tuple[bool, bool, bool]] = []
-    for raw_line in source.splitlines(keepends=True):
-        stripped = raw_line.strip()
+    for raw_line, clean_line in zip(raw_lines, clean_lines):
+        stripped = clean_line.strip()
         m_if = re.match(r"^#\s*if\s+(.+)$", stripped)
         m_elseif = re.match(r"^#\s*elseif\s+(.+)$", stripped)
         m_else = re.match(r"^#\s*else\b", stripped)

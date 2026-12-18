@@ -301,10 +301,21 @@ extension OrthogonalCommands {
         var combined: [[String: Any]] = []
         if let fs = matched["findings"] as? [[String: Any]] { combined.append(contentsOf: fs) }
         if let dfs = matched["deduplicatedFindings"] as? [[String: Any]] { combined.append(contentsOf: dfs) }
-        let hasScopedTag = combined.contains { $0["sourceDir"] != nil }
-        guard hasScopedTag else { return nil }
+
+        // Infer fallback sourceDir from matched["target"] relative to raw["target"] for older unscoped baselines.
+        let fallbackSourceDir: String
+        if let rawBase = raw["target"] as? String, let platTarget = matched["target"] as? String {
+            let baseURL = URL(fileURLWithPath: rawBase).standardizedFileURL
+            let targetURL = URL(fileURLWithPath: platTarget).standardizedFileURL
+            fallbackSourceDir = targetURL.path == baseURL.path
+                ? ""
+                : repoRelativeFindingPath(targetURL.path, dir: baseURL, baseDir: baseURL)
+        } else {
+            fallbackSourceDir = ""
+        }
+
         let filtered = combined.filter { item in
-            let sd = (item["sourceDir"] as? String) ?? ""
+            let sd = (item["sourceDir"] as? String) ?? fallbackSourceDir
             return sd == sourceDirRel
         }
         let scopedPayload: [String: Any] = [
@@ -404,9 +415,7 @@ extension OrthogonalCommands {
                             continue
                         }
                         if !relPath.isEmpty { currentDirPaths.insert(relPath) }
-                        if item.dirs.count > 1 {
-                            f["sourceDir"] = sourceDirRel
-                        }
+                        f["sourceDir"] = sourceDirRel
                         mergedFindings.append(f)
                         mergedRelPaths.append(relPath)
                     }
