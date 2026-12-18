@@ -180,8 +180,10 @@ struct FaberApp: App {
     private let appStorageDefaults: UserDefaults
     @State private var viewModel = StudioViewModel()
     #if DirectStudio && !FABER_APP_STORE
+    @Environment(\.openWindow) private var openWindow
     @State private var workbenchViewModel = WorkbenchViewModel()
     @State private var atlasViewModel = HIGAtlasViewModel()
+    @State private var updateController = FaberUpdateController()
     @AppStorage private var activeWorkspaceRaw: String
     #endif
     @AppStorage private var leftSidebarVisible: Bool
@@ -394,6 +396,8 @@ struct FaberApp: App {
                 if fixtureLaunchConfig.isExportSheetFixture {
                     activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
+                } else {
+                    updateController.startPeriodicChecksIfNeeded(fixtureMode: false)
                 }
             }
             .defaultAppStorage(appStorageDefaults)
@@ -409,6 +413,20 @@ struct FaberApp: App {
             height: workbenchDefaultSize.height
         )
         .commands {
+            CommandGroup(after: .appInfo) {
+                if let update = updateController.availableUpdate {
+                    Button(update.trayMenuTitle) {
+                        Task { await updateController.installAvailableUpdateAndRestart() }
+                    }
+                    .disabled(updateController.state.isBusy)
+                }
+
+                Button("Check for Updates…") {
+                    Task { await updateController.checkForUpdates(manual: true) }
+                }
+                .disabled(updateController.state.isBusy)
+            }
+
             CommandGroup(after: .newItem) {
                 Button("Open Project…") {
                     activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
@@ -520,6 +538,45 @@ struct FaberApp: App {
             width: WorkbenchMetrics.compareOverflowWidth,
             height: WorkbenchMetrics.compareOverflowHeight
         )
+
+        MenuBarExtra {
+            if let update = updateController.availableUpdate {
+                Button(update.trayMenuTitle) {
+                    Task { await updateController.installAvailableUpdateAndRestart() }
+                }
+                .disabled(updateController.state.isBusy)
+
+                Divider()
+            }
+
+            Button("Open Faber") {
+                NSApp?.activate(ignoringOtherApps: true)
+                openWindow(id: "workbench")
+            }
+
+            Button("Check for Updates…") {
+                Task { await updateController.checkForUpdates(manual: true) }
+            }
+            .disabled(updateController.state.isBusy)
+
+            Divider()
+
+            SettingsLink {
+                Text("Settings…")
+            }
+
+            Button("Quit Faber") {
+                NSApp?.terminate(nil)
+            }
+        } label: {
+            Image(nsImage: updateController.menuBarIcon)
+                .renderingMode(updateController.badgeState.showsBadge ? .original : .template)
+                .accessibilityLabel(updateController.menuBarAccessibilityLabel)
+        }
+
+        Settings {
+            FaberUpdateSettingsView(controller: updateController)
+        }
         #endif
     }
 }
