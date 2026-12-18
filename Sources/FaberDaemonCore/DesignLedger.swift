@@ -224,11 +224,157 @@ extension SQLiteLedger {
         }
     }
 
+    // MARK: - Zero-Mutation Dry-Run Preflight (Blocker 1)
+
+    /// Pure preflight validation for `--dry-run` / `dryRun: true` that executes BEFORE opening
+    /// or mutating SQLite. Guarantees zero side effects on tables, revisions, leases, or jobs.
+    public static func preflightDryRun(
+        _ request: DesignRequest,
+        resourceBudget: DesignResourceBudgetMetadata? = nil
+    ) throws -> DesignReceipt {
+        try request.validateDryRun()
+        switch request.op {
+        case .describe:
+            return DesignReceipt(
+                op: .describe,
+                status: "dry_run",
+                verified: false,
+                exitCode: 0,
+                dryRun: true,
+                resourceBudget: resourceBudget
+            )
+        case .open:
+            guard let projectId = request.projectId,
+                  let operationId = request.operationId,
+                  let ownerId = request.ownerId,
+                  let writerId = request.writerId
+            else {
+                throw DesignContractError.domain(
+                    code: .invalidInput,
+                    message: "open requires projectId, operationId, ownerId, and writerId."
+                )
+            }
+            return DesignReceipt(
+                op: .open,
+                status: "dry_run",
+                verified: false,
+                exitCode: 0,
+                operationId: operationId,
+                session: request.session,
+                projectId: projectId,
+                targetId: request.targetId,
+                ownerId: ownerId,
+                writerId: writerId,
+                dryRun: true,
+                resourceBudget: resourceBudget
+            )
+        case .close:
+            guard let projectId = request.projectId,
+                  let operationId = request.operationId,
+                  let sessionId = request.session,
+                  let writerId = request.writerId,
+                  let epoch = request.epoch,
+                  let leaseGeneration = request.leaseGeneration
+            else {
+                throw DesignContractError.domain(
+                    code: .invalidInput,
+                    message: "close requires projectId, operationId, session, writerId, epoch, and leaseGeneration."
+                )
+            }
+            return DesignReceipt(
+                op: .close,
+                status: "dry_run",
+                verified: false,
+                exitCode: 0,
+                operationId: operationId,
+                session: sessionId,
+                projectId: projectId,
+                writerId: writerId,
+                epoch: epoch,
+                leaseGeneration: leaseGeneration,
+                dryRun: true,
+                resourceBudget: resourceBudget
+            )
+        case .capture:
+            guard let projectId = request.projectId,
+                  let operationId = request.operationId,
+                  let sessionId = request.session,
+                  let writerId = request.writerId,
+                  let epoch = request.epoch,
+                  let leaseGeneration = request.leaseGeneration,
+                  let baseRevision = request.baseRevision
+            else {
+                throw DesignContractError.domain(
+                    code: .invalidInput,
+                    message: "capture requires projectId, operationId, session, writerId, epoch, leaseGeneration, and baseRevision."
+                )
+            }
+            return DesignReceipt(
+                op: .capture,
+                status: "dry_run",
+                verified: false,
+                exitCode: 0,
+                operationId: operationId,
+                session: sessionId,
+                projectId: projectId,
+                writerId: writerId,
+                epoch: epoch,
+                leaseGeneration: leaseGeneration,
+                revision: baseRevision,
+                dryRun: true,
+                resourceBudget: resourceBudget
+            )
+        case .verify, .plan:
+            guard let projectId = request.projectId,
+                  let operationId = request.operationId
+            else {
+                throw DesignContractError.domain(
+                    code: .invalidInput,
+                    message: "\(request.op.rawValue) requires projectId and operationId."
+                )
+            }
+            if request.session != nil {
+                guard request.writerId != nil, request.epoch != nil, request.leaseGeneration != nil else {
+                    throw DesignContractError.domain(
+                        code: .invalidInput,
+                        message: "\(request.op.rawValue) with explicit session requires writerId, epoch, and leaseGeneration."
+                    )
+                }
+            }
+            return DesignReceipt(
+                op: request.op,
+                status: "dry_run",
+                verified: false,
+                exitCode: 0,
+                operationId: operationId,
+                session: request.session,
+                projectId: projectId,
+                writerId: request.writerId,
+                epoch: request.epoch,
+                leaseGeneration: request.leaseGeneration,
+                dryRun: true,
+                resourceBudget: resourceBudget
+            )
+        default:
+            let code: DesignFailureCode = request.op.isEnabled(in: .macDesignEnabled) ? .invalidInput : .unsupported
+            throw DesignContractError.domain(
+                code: code,
+                message: "Operation '\(request.op.rawValue)' does not support --dry-run.",
+                operationId: request.operationId,
+                session: request.session,
+                epoch: request.epoch
+            )
+        }
+    }
+
     // MARK: - Session Lease Operations (open / renew / close)
 
     public func openDesignSession(_ request: DesignRequest) throws -> DesignReceipt {
         guard request.op == .open else {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'open'.")
+        }
+        if request.dryRun == true {
+            return try Self.preflightDryRun(request)
         }
         guard let projectId = request.projectId,
               let operationId = request.operationId,
@@ -244,10 +390,10 @@ extension SQLiteLedger {
         let ttlMs = request.ttlMs ?? DesignContract.defaultLeaseTTLMs
 
         return try transaction {
-            if let existing = try lookupOperationLocked(projectId: projectId, operationId: operationId, requestDigest: digest) {
-                return existing
-            }
             let now = nowMs()
+            if let existing = try lookupOperationLocked(projectId: projectId, operationId: operationId, requestDigest: digest) {
+                return try annotateReplayValidityLocked(existing, projectId: projectId, now: now)
+            }
             let sessionId: String
             if let requestedSession = request.session {
                 let exists = try !query("SELECT 1 FROM design_sessions WHERE id = ?", [requestedSession]).isEmpty
@@ -315,6 +461,7 @@ extension SQLiteLedger {
         guard request.op == .renew else {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'renew'.")
         }
+        try request.validateDryRun()
         guard let projectId = request.projectId,
               let operationId = request.operationId,
               let sessionId = request.session,
@@ -403,6 +550,9 @@ extension SQLiteLedger {
         guard request.op == .close else {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'close'.")
         }
+        if request.dryRun == true {
+            return try Self.preflightDryRun(request)
+        }
         guard let projectId = request.projectId,
               let operationId = request.operationId,
               let sessionId = request.session,
@@ -474,10 +624,17 @@ extension SQLiteLedger {
 
     public func captureDesignEvidence(
         _ request: DesignRequest,
+        frameData: Data? = nil,
+        artifactStore: ArtifactStore? = nil,
+        frameExpiresAt: Int64? = nil,
+        allowSyntheticForTesting: Bool = false,
         verified: Bool = false
     ) throws -> DesignReceipt {
         guard request.op == .capture else {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'capture'.")
+        }
+        if request.dryRun == true {
+            return try Self.preflightDryRun(request)
         }
         guard let projectId = request.projectId,
               let operationId = request.operationId,
@@ -524,12 +681,132 @@ extension SQLiteLedger {
                 )
             }
 
+            if let frameExpiresAt, frameExpiresAt <= now {
+                throw DesignContractError.domain(
+                    code: .missingEvidence,
+                    message: "Captured frame expired before persistence.",
+                    operationId: operationId,
+                    session: sessionId,
+                    epoch: lease.epoch
+                )
+            }
+
             let nextRevision = baseRevision + 1
             let evidenceId = try nextSequenceIDLocked(prefix: "ev", table: "design_evidence", column: "id")
             let sceneDigest = request.sceneDigest ?? lease.sceneDigest
             let sourceDigest = request.sourceDigest ?? lease.sourceDigest
             let buildId = request.buildId ?? lease.buildId
-            let frameDigest = request.frameDigest ?? PureSwiftSHA256.hexDigest(of: Data("\(sessionId):\(nextRevision):\(operationId)".utf8))
+            let store = artifactStore ?? defaultArtifactStoreLocked()
+
+            // Blocker 2: Production capture requires real frame bytes persisted in ArtifactStore
+            // and re-verified on readback. Synthetic fallback is strictly test-only.
+            let frameDigest: String
+            if let frameData {
+                guard !frameData.isEmpty else {
+                    throw DesignContractError.domain(
+                        code: .missingEvidence,
+                        message: "Captured frame payload is empty.",
+                        operationId: operationId,
+                        session: sessionId,
+                        epoch: lease.epoch
+                    )
+                }
+                guard let store else {
+                    throw DesignContractError.domain(
+                        code: .missingEvidence,
+                        message: "ArtifactStore is unavailable; cannot persist real frame bytes.",
+                        operationId: operationId,
+                        session: sessionId,
+                        epoch: lease.epoch
+                    )
+                }
+                let storedDigest = try store.put(frameData)
+                let readBack: Data
+                do {
+                    readBack = try store.read(storedDigest)
+                } catch {
+                    throw DesignContractError.domain(
+                        code: .missingEvidence,
+                        message: "Persisted frame artifact '\(storedDigest)' failed readback verification: \(error.localizedDescription)",
+                        operationId: operationId,
+                        session: sessionId,
+                        epoch: lease.epoch
+                    )
+                }
+                let verifiedDigest = PureSwiftSHA256.hexDigest(of: readBack)
+                guard verifiedDigest == storedDigest else {
+                    throw DesignContractError.domain(
+                        code: .missingEvidence,
+                        message: "Frame artifact digest mismatch on readback for '\(storedDigest)'.",
+                        operationId: operationId,
+                        session: sessionId,
+                        epoch: lease.epoch
+                    )
+                }
+                if let requestedDigest = request.frameDigest, requestedDigest != storedDigest {
+                    throw DesignContractError.domain(
+                        code: .invalidInput,
+                        message: "Requested frameDigest '\(requestedDigest)' does not match stored artifact digest '\(storedDigest)'.",
+                        operationId: operationId,
+                        session: sessionId,
+                        epoch: lease.epoch
+                    )
+                }
+                frameDigest = storedDigest
+            } else if let requestedDigest = request.frameDigest {
+                if allowSyntheticForTesting {
+                    frameDigest = requestedDigest
+                } else {
+                    guard let store else {
+                        throw DesignContractError.domain(
+                            code: .missingEvidence,
+                            message: "ArtifactStore is unavailable; cannot verify frameDigest '\(requestedDigest)'.",
+                            operationId: operationId,
+                            session: sessionId,
+                            epoch: lease.epoch
+                        )
+                    }
+                    let readBack: Data
+                    do {
+                        readBack = try store.read(requestedDigest)
+                    } catch {
+                        throw DesignContractError.domain(
+                            code: .missingEvidence,
+                            message: "Frame artifact '\(requestedDigest)' is missing or corrupt in ArtifactStore.",
+                            operationId: operationId,
+                            session: sessionId,
+                            epoch: lease.epoch
+                        )
+                    }
+                    guard PureSwiftSHA256.hexDigest(of: readBack) == requestedDigest else {
+                        throw DesignContractError.domain(
+                            code: .missingEvidence,
+                            message: "Frame artifact '\(requestedDigest)' failed digest verification on readback.",
+                            operationId: operationId,
+                            session: sessionId,
+                            epoch: lease.epoch
+                        )
+                    }
+                    frameDigest = requestedDigest
+                }
+            } else if allowSyntheticForTesting {
+                let syntheticBytes = Data("\(sessionId):\(nextRevision):\(operationId)".utf8)
+                if let store {
+                    frameDigest = try store.put(syntheticBytes)
+                } else {
+                    frameDigest = PureSwiftSHA256.hexDigest(of: syntheticBytes)
+                }
+            } else {
+                throw DesignContractError.domain(
+                    code: .missingEvidence,
+                    message: "Capture requires real frame bytes persisted in ArtifactStore (missing frame).",
+                    hint: "Capture a real frame through faberd or persist the frame artifact before referencing frameDigest.",
+                    operationId: operationId,
+                    session: sessionId,
+                    epoch: lease.epoch
+                )
+            }
+
             let receiptDigest = request.receiptDigest ?? PureSwiftSHA256.hexDigest(of: Data("receipt:\(evidenceId):\(frameDigest)".utf8))
 
             // Validate evidence invariants in Swift before hitting SQLite CHECK constraint.
@@ -625,6 +902,9 @@ extension SQLiteLedger {
         _ request: DesignRequest,
         deadlineMs: Int64 = DesignContract.defaultJobDeadlineMs
     ) throws -> DesignReceipt {
+        if request.dryRun == true {
+            return try Self.preflightDryRun(request)
+        }
         guard let projectId = request.projectId,
               let operationId = request.operationId
         else {
@@ -643,38 +923,32 @@ extension SQLiteLedger {
             let sessionId: String
             let lease: DesignLease
             if let explicitSession = request.session {
-                let loaded = try loadSessionLocked(projectId: projectId, sessionId: explicitSession)
-                if loaded.closed || loaded.expiresAt <= now {
+                guard let writerId = request.writerId,
+                      let epoch = request.epoch,
+                      let leaseGeneration = request.leaseGeneration
+                else {
                     throw DesignContractError.domain(
-                        code: .expiredLease,
-                        message: "Design session '\(explicitSession)' is closed or expired.",
+                        code: .invalidInput,
+                        message: "Async job with explicit session requires writerId, epoch, and leaseGeneration.",
                         operationId: operationId,
-                        session: explicitSession,
-                        epoch: loaded.epoch
+                        session: explicitSession
                     )
                 }
-                if loaded.frozen {
-                    throw DesignContractError.domain(
-                        code: .sessionFrozen,
-                        message: "Design session '\(explicitSession)' is frozen due to OUTCOME_UNKNOWN; reconcile before submitting new jobs.",
-                        operationId: operationId,
-                        session: explicitSession,
-                        epoch: loaded.epoch
-                    )
-                }
-                if let writerId = request.writerId, writerId != loaded.writerId {
+                let loaded = try loadAndValidateLeaseLocked(
+                    projectId: projectId,
+                    sessionId: explicitSession,
+                    writerId: writerId,
+                    epoch: epoch,
+                    leaseGeneration: leaseGeneration,
+                    operationId: operationId,
+                    now: now,
+                    allowFrozen: false
+                )
+                if let baseRevision = request.baseRevision, loaded.revision != baseRevision {
                     throw DesignContractError.domain(
                         code: .staleBase,
-                        message: "Writer mismatch for session '\(explicitSession)'.",
-                        operationId: operationId,
-                        session: explicitSession,
-                        epoch: loaded.epoch
-                    )
-                }
-                if let epoch = request.epoch, epoch != loaded.epoch {
-                    throw DesignContractError.domain(
-                        code: .staleBase,
-                        message: "Stale epoch \(epoch); current epoch is \(loaded.epoch).",
+                        message: "Base revision \(baseRevision) does not match current session revision \(loaded.revision).",
+                        hint: "Call 'faber design status' to refresh revision before retrying.",
                         operationId: operationId,
                         session: explicitSession,
                         epoch: loaded.epoch
@@ -777,37 +1051,95 @@ extension SQLiteLedger {
         }
     }
 
-    /// Transitions a `queued` job to `running`. Returns `false` if the job was already cancelled before dispatch.
+    /// Transitions a `queued` job to `running` after re-validating cancellation, job deadline,
+    /// and the bound session's writer/epoch/leaseGeneration/revision/expiry inside the dispatch transaction.
+    /// Returns `false` if the job was cancelled, expired, or invalidated before dispatch.
     public func beginDesignJobExecution(jobId: String) throws -> Bool {
         try transaction {
-            let now = String(nowMs())
+            let now = nowMs()
+            let nowStr = String(now)
             let rows = try query(
-                "SELECT state, cancel_requested, project_id, operation_id FROM design_jobs WHERE job_id = ?",
+                """
+                SELECT j.state, j.cancel_requested, j.project_id, j.operation_id, j.deadline,
+                       o.session_id, o.receipt_json
+                  FROM design_jobs j
+                  JOIN design_ops o ON o.project_id = j.project_id AND o.operation_id = j.operation_id
+                 WHERE j.job_id = ?
+                """,
                 [jobId]
             )
-            guard let row = rows.first, let rawState = row[0], let state = DesignJobState(rawValue: rawState) else {
+            guard let row = rows.first,
+                  let rawState = row[0],
+                  let state = DesignJobState(rawValue: rawState),
+                  let projectId = row[2],
+                  let deadline = row[4].flatMap(Int64.init),
+                  let sessionId = row[5]
+            else {
                 throw DesignContractError.domain(code: .notFound, message: "Design job '\(jobId)' not found.", jobId: jobId)
             }
             if state != .queued || row[1] == "1" {
                 if state == .queued && row[1] == "1" {
                     try query(
                         "UPDATE design_jobs SET state = 'cancelled_before_dispatch', updated_at = ? WHERE job_id = ?",
-                        [now, jobId]
+                        [nowStr, jobId]
                     )
                     try query(
                         "UPDATE design_ops SET phase = 'cancelled_before_dispatch', updated_at = ? WHERE job_id = ?",
-                        [now, jobId]
+                        [nowStr, jobId]
                     )
                 }
                 return false
             }
+
+            func failBeforeDispatch(effect: String) throws -> Bool {
+                try query(
+                    "UPDATE design_jobs SET state = 'failed', effect = ?, updated_at = ? WHERE job_id = ? AND state = 'queued'",
+                    [effect, nowStr, jobId]
+                )
+                try query(
+                    "UPDATE design_ops SET phase = 'failed', updated_at = ? WHERE job_id = ?",
+                    [nowStr, jobId]
+                )
+                return false
+            }
+
+            // Re-validate job deadline before dispatch.
+            if deadline <= now {
+                return try failBeforeDispatch(effect: "deadline_expired")
+            }
+
+            // Re-validate bound session lease, writer, epoch, leaseGeneration, and revision inside the dispatch transaction.
+            let lease = try loadSessionLocked(projectId: projectId, sessionId: sessionId)
+            if lease.closed || lease.expiresAt <= now {
+                return try failBeforeDispatch(effect: "expired_lease")
+            }
+            if lease.frozen {
+                return try failBeforeDispatch(effect: "session_frozen")
+            }
+            if let receiptJSON = row[6],
+               let accepted = try? JSONDecoder().decode(DesignReceipt.self, from: Data(receiptJSON.utf8))
+            {
+                if let expectedWriter = accepted.writerId, expectedWriter != lease.writerId {
+                    return try failBeforeDispatch(effect: "unauthorized")
+                }
+                if let expectedEpoch = accepted.epoch, expectedEpoch != lease.epoch {
+                    return try failBeforeDispatch(effect: "stale_base")
+                }
+                if let expectedGen = accepted.leaseGeneration, expectedGen != lease.leaseGeneration {
+                    return try failBeforeDispatch(effect: "stale_base")
+                }
+                if let expectedRev = accepted.revision, expectedRev != lease.revision {
+                    return try failBeforeDispatch(effect: "stale_base")
+                }
+            }
+
             try query(
                 "UPDATE design_jobs SET state = 'running', updated_at = ? WHERE job_id = ? AND state = 'queued'",
-                [now, jobId]
+                [nowStr, jobId]
             )
             try query(
                 "UPDATE design_ops SET phase = 'running', updated_at = ? WHERE job_id = ?",
-                [now, jobId]
+                [nowStr, jobId]
             )
             return true
         }
@@ -900,6 +1232,7 @@ extension SQLiteLedger {
         guard request.op == .cancel else {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'cancel'.")
         }
+        try request.validateDryRun()
         guard let projectId = request.projectId,
               let operationId = request.operationId,
               let jobId = request.jobId
@@ -994,44 +1327,82 @@ extension SQLiteLedger {
         guard request.op == .status else {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'status'.")
         }
+        try request.validateDryRun()
+        if request.operationId != nil || request.targetOperationId != nil || request.evidenceId != nil {
+            throw DesignContractError.domain(
+                code: .invalidInput,
+                message: "status does not accept operationId, targetOperationId, or evidenceId; query by jobId, session, or projectId."
+            )
+        }
         return try lock.withLock {
             let now = nowMs()
             let lease: DesignLease
-            if let sessionId = request.session {
-                lease = try loadSessionLocked(projectId: request.projectId, sessionId: sessionId)
-            } else if let projectId = request.projectId {
-                let rows = try query(
-                    """
-                    SELECT id FROM design_sessions
-                     WHERE project_id = ?
-                     ORDER BY updated_at DESC, rowid DESC LIMIT 1
-                    """,
-                    [projectId]
-                )
-                guard let latestId = rows.first?[0] else {
+            let resolvedJob: DesignJobSnapshot?
+
+            if let jobId = request.jobId {
+                let job = try loadJobLocked(jobId: jobId)
+                if let requestedProjectId = request.projectId, job.projectId != requestedProjectId {
                     throw DesignContractError.domain(
-                        code: .notFound,
-                        message: "No design session found for project '\(projectId)'."
+                        code: .unauthorized,
+                        message: "Job '\(jobId)' does not belong to project '\(requestedProjectId)'.",
+                        jobId: jobId
                     )
                 }
-                lease = try loadSessionLocked(projectId: projectId, sessionId: latestId)
-            } else {
-                throw DesignContractError.domain(
-                    code: .invalidInput,
-                    message: "status requires session or projectId."
+                let opRows = try query(
+                    "SELECT session_id FROM design_ops WHERE project_id = ? AND operation_id = ?",
+                    [job.projectId, job.operationId]
                 )
+                guard let jobSessionId = opRows.first?[0] else {
+                    throw Failure.corruptRecord
+                }
+                if let requestedSession = request.session, requestedSession != jobSessionId {
+                    throw DesignContractError.domain(
+                        code: .invalidInput,
+                        message: "Ambiguous status query: job '\(jobId)' belongs to session '\(jobSessionId)', not '\(requestedSession)'.",
+                        session: requestedSession,
+                        jobId: jobId
+                    )
+                }
+                lease = try loadSessionLocked(projectId: job.projectId, sessionId: jobSessionId)
+                resolvedJob = job
+            } else {
+                if let sessionId = request.session {
+                    lease = try loadSessionLocked(projectId: request.projectId, sessionId: sessionId)
+                } else if let projectId = request.projectId {
+                    let rows = try query(
+                        """
+                        SELECT id FROM design_sessions
+                         WHERE project_id = ?
+                         ORDER BY updated_at DESC, rowid DESC LIMIT 1
+                        """,
+                        [projectId]
+                    )
+                    guard let latestId = rows.first?[0] else {
+                        throw DesignContractError.domain(
+                            code: .notFound,
+                            message: "No design session found for project '\(projectId)'."
+                        )
+                    }
+                    lease = try loadSessionLocked(projectId: projectId, sessionId: latestId)
+                } else {
+                    throw DesignContractError.domain(
+                        code: .invalidInput,
+                        message: "status requires jobId, session, or projectId."
+                    )
+                }
+
+                let jobRows = try query(
+                    """
+                    SELECT j.job_id FROM design_jobs j
+                      JOIN design_ops o ON o.project_id = j.project_id AND o.operation_id = j.operation_id
+                     WHERE o.session_id = ?
+                     ORDER BY j.updated_at DESC, j.rowid DESC LIMIT 1
+                    """,
+                    [lease.session]
+                )
+                resolvedJob = try jobRows.first?[0].map { try loadJobLocked(jobId: $0) }
             }
 
-            let jobRows = try query(
-                """
-                SELECT j.job_id FROM design_jobs j
-                  JOIN design_ops o ON o.project_id = j.project_id AND o.operation_id = j.operation_id
-                 WHERE o.session_id = ?
-                 ORDER BY j.updated_at DESC, j.rowid DESC LIMIT 1
-                """,
-                [lease.session]
-            )
-            let latestJob = try jobRows.first?[0].map { try loadJobLocked(jobId: $0) }
             let isExpired = lease.closed || lease.expiresAt <= now
             let statusText: String
             if lease.closed {
@@ -1058,8 +1429,8 @@ extension SQLiteLedger {
                 leaseGeneration: lease.leaseGeneration,
                 expiresAt: lease.expiresAt,
                 revision: lease.revision,
-                jobId: latestJob?.jobId,
-                job: latestJob,
+                jobId: resolvedJob?.jobId,
+                job: resolvedJob,
                 frozen: lease.frozen,
                 expired: isExpired
             )
@@ -1184,35 +1555,79 @@ extension SQLiteLedger {
         }
     }
 
-    public func designEvidence(_ request: DesignRequest) throws -> DesignReceipt {
+    public func designEvidence(
+        _ request: DesignRequest,
+        artifactStore: ArtifactStore? = nil,
+        verifyArtifacts: Bool = true
+    ) throws -> DesignReceipt {
         guard request.op == .evidence else {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'evidence'.")
         }
+        try request.validateDryRun()
         return try lock.withLock {
+            let store = verifyArtifacts ? (artifactStore ?? defaultArtifactStoreLocked()) : nil
+
+            func verifyFrameArtifact(_ record: DesignEvidenceRecord) throws {
+                guard let store, let frameDigest = record.frameDigest else { return }
+                let bytes: Data
+                do {
+                    bytes = try store.read(frameDigest)
+                } catch {
+                    throw DesignContractError.domain(
+                        code: .missingEvidence,
+                        message: "Frame artifact '\(frameDigest)' for evidence '\(record.id)' is missing or corrupt in ArtifactStore.",
+                        session: record.sessionId
+                    )
+                }
+                guard PureSwiftSHA256.hexDigest(of: bytes) == frameDigest else {
+                    throw DesignContractError.domain(
+                        code: .missingEvidence,
+                        message: "Frame artifact '\(frameDigest)' for evidence '\(record.id)' failed digest verification on readback.",
+                        session: record.sessionId
+                    )
+                }
+            }
+
             if let evidenceId = request.evidenceId {
                 let rows = try query(
                     """
-                    SELECT id, session_id, revision, kind, scene_digest, source_digest,
-                           build_id, frame_digest, receipt_digest, verified
-                      FROM design_evidence
-                     WHERE id = ?
+                    SELECT e.id, e.session_id, e.revision, e.kind, e.scene_digest, e.source_digest,
+                           e.build_id, e.frame_digest, e.receipt_digest, e.verified, s.project_id
+                      FROM design_evidence e
+                      JOIN design_sessions s ON s.id = e.session_id
+                     WHERE e.id = ?
                     """,
                     [evidenceId]
                 )
-                guard let row = rows.first else {
+                guard let row = rows.first, let authoritativeProjectId = row[10] else {
                     throw DesignContractError.domain(
                         code: .missingEvidence,
                         message: "Design evidence '\(evidenceId)' not found."
                     )
                 }
                 let record = try decodeEvidenceRow(row)
+                if let requestedProjectId = request.projectId, requestedProjectId != authoritativeProjectId {
+                    throw DesignContractError.domain(
+                        code: .unauthorized,
+                        message: "Design evidence '\(evidenceId)' does not belong to project '\(requestedProjectId)'.",
+                        session: record.sessionId
+                    )
+                }
+                if let requestedSession = request.session, requestedSession != record.sessionId {
+                    throw DesignContractError.domain(
+                        code: .unauthorized,
+                        message: "Design evidence '\(evidenceId)' does not belong to session '\(requestedSession)'.",
+                        session: requestedSession
+                    )
+                }
+                try verifyFrameArtifact(record)
                 return DesignReceipt(
                     op: .evidence,
                     status: "ok",
                     verified: record.verified,
                     exitCode: 0,
                     session: record.sessionId,
-                    projectId: request.projectId,
+                    projectId: authoritativeProjectId,
                     revision: record.revision,
                     evidence: record
                 )
@@ -1223,27 +1638,33 @@ extension SQLiteLedger {
                     message: "evidence requires evidenceId or session."
                 )
             }
+            // Enforce authoritative session ownership & projectId isolation before returning items.
+            let lease = try loadSessionLocked(projectId: request.projectId, sessionId: sessionId)
             let limit = request.limit ?? 50
             let offset = request.offset ?? 0
             let rows = try query(
                 """
-                SELECT id, session_id, revision, kind, scene_digest, source_digest,
-                       build_id, frame_digest, receipt_digest, verified
-                  FROM design_evidence
-                 WHERE session_id = ?
-                 ORDER BY revision ASC, rowid ASC
+                SELECT e.id, e.session_id, e.revision, e.kind, e.scene_digest, e.source_digest,
+                       e.build_id, e.frame_digest, e.receipt_digest, e.verified
+                  FROM design_evidence e
+                  JOIN design_sessions s ON s.id = e.session_id
+                 WHERE e.session_id = ? AND s.project_id = ?
+                 ORDER BY e.revision ASC, e.rowid ASC
                  LIMIT ? OFFSET ?
                 """,
-                [sessionId, String(limit), String(offset)]
+                [lease.session, lease.projectId, String(limit), String(offset)]
             )
             let items = try rows.map(decodeEvidenceRow)
+            for item in items {
+                try verifyFrameArtifact(item)
+            }
             return DesignReceipt(
                 op: .evidence,
                 status: "ok",
                 verified: false,
                 exitCode: 0,
-                session: sessionId,
-                projectId: request.projectId,
+                session: lease.session,
+                projectId: lease.projectId,
                 evidenceItems: items
             )
         }
@@ -1495,6 +1916,75 @@ extension SQLiteLedger {
         )
     }
 
+    private func defaultArtifactStoreLocked() -> ArtifactStore? {
+        guard let cPath = sqlite3_db_filename(db, "main") else { return nil }
+        let path = String(cString: cPath)
+        guard !path.isEmpty else { return nil }
+        let dbURL = URL(fileURLWithPath: path)
+        let root = dbURL.deletingLastPathComponent().deletingLastPathComponent()
+        return ArtifactStore(root: root.appendingPathComponent("artifacts/sha256", isDirectory: true))
+    }
+
+    private func annotateReplayValidityLocked(
+        _ historical: DesignReceipt,
+        projectId: String,
+        now: Int64
+    ) throws -> DesignReceipt {
+        guard let sessionId = historical.session else {
+            return historical
+        }
+        let lease = try loadSessionLocked(projectId: projectId, sessionId: sessionId)
+        let isExpired = lease.closed || lease.expiresAt <= now
+        let currentStatus: String
+        if lease.closed {
+            currentStatus = "closed"
+        } else if lease.frozen {
+            currentStatus = "frozen"
+        } else if isExpired {
+            currentStatus = "expired"
+        } else {
+            currentStatus = "active"
+        }
+        let valid = (currentStatus == "active")
+        return DesignReceipt(
+            version: historical.version,
+            op: historical.op,
+            status: historical.status,
+            verified: historical.verified,
+            exitCode: historical.exitCode,
+            operationId: historical.operationId,
+            session: historical.session,
+            projectId: lease.projectId,
+            targetId: historical.targetId,
+            ownerId: historical.ownerId,
+            writerId: historical.writerId,
+            epoch: historical.epoch,
+            leaseGeneration: historical.leaseGeneration,
+            expiresAt: historical.expiresAt,
+            revision: historical.revision,
+            jobId: historical.jobId,
+            job: historical.job,
+            evidence: historical.evidence,
+            evidenceItems: historical.evidenceItems,
+            operations: historical.operations,
+            profile: historical.profile,
+            supportedMCPProtocolVersions: historical.supportedMCPProtocolVersions,
+            webSuite: historical.webSuite,
+            dryRun: historical.dryRun,
+            resourceBudget: historical.resourceBudget,
+            replayed: true,
+            currentSessionStatus: currentStatus,
+            sessionValid: valid,
+            frozen: lease.frozen,
+            expired: isExpired,
+            next: valid ? historical.next : [],
+            code: historical.code,
+            retry: historical.retry,
+            message: valid ? historical.message : "Replayed historical open receipt; session '\(sessionId)' is currently \(currentStatus).",
+            hint: historical.hint
+        )
+    }
+
     private func nextSequenceIDLocked(prefix: String, table: String, column: String) throws -> String {
         guard let row = try query("SELECT COALESCE(MAX(rowid), 0) FROM \(table)").first,
               let raw = row[0], var seq = Int64(raw)
@@ -1540,8 +2030,15 @@ public final class DesignJobCoordinator: @unchecked Sendable {
                 let finalState = executor(jobId, request) {
                     (try? ledgerRef.isDesignJobCancelRequested(jobId: jobId)) ?? false
                 }
-                let terminal: DesignJobState = finalState.isTerminal ? finalState : .succeeded
-                _ = try? ledgerRef.finishDesignJob(jobId: jobId, state: terminal)
+                if finalState.isTerminal {
+                    _ = try? ledgerRef.finishDesignJob(jobId: jobId, state: finalState)
+                } else {
+                    _ = try? ledgerRef.finishDesignJob(
+                        jobId: jobId,
+                        state: .outcomeUnknown,
+                        effect: "non_terminal_executor_return:\(finalState.rawValue)"
+                    )
+                }
             } catch {
                 _ = try? ledgerRef.finishDesignJob(jobId: jobId, state: .outcomeUnknown, effect: "unknown")
             }

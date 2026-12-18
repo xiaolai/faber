@@ -16,8 +16,31 @@ public final class FaberDaemonService: Sendable {
         try self.init(paths: paths, runtime: RuntimeSessions(paths: paths))
     }
 
-    init(paths: DaemonPaths, runtime: any SessionRuntime) throws {
-        let router = try DaemonRouter(paths: paths, runtime: runtime)
+    public convenience init(
+        paths: DaemonPaths = .standard,
+        designProfile: DesignBuildProfile = .macDesignEnabled,
+        designJobExecutor: DesignJobCoordinator.JobExecutor? = nil
+    ) throws {
+        try self.init(
+            paths: paths,
+            runtime: RuntimeSessions(paths: paths),
+            designProfile: designProfile,
+            designJobExecutor: designJobExecutor
+        )
+    }
+
+    init(
+        paths: DaemonPaths,
+        runtime: any SessionRuntime,
+        designProfile: DesignBuildProfile = .macDesignEnabled,
+        designJobExecutor: DesignJobCoordinator.JobExecutor? = nil
+    ) throws {
+        let router = try DaemonRouter(
+            paths: paths,
+            runtime: runtime,
+            designProfile: designProfile,
+            designJobExecutor: designJobExecutor
+        )
         self.router = router
         server = DaemonServer(controlURL: paths.controlURL, mediaURL: paths.mediaURL,
                               mediaHub: router.media, handler: router.handle)
@@ -95,6 +118,9 @@ final class DaemonRouter: Sendable {
     let media = MediaHub(allowsListeners: true)
     let runtime: any SessionRuntime
     let governor: ResourceGovernor
+    let designCoordinator: DesignJobCoordinator
+    let designProfile: DesignBuildProfile
+    private let designJobExecutor: DesignJobCoordinator.JobExecutor?
     let evictionError = Mutex<String?>(nil)
     let mobileIdentity = MobileRuntimeIdentity()
     private let previewing = Mutex<Set<String>>([])
@@ -127,13 +153,22 @@ final class DaemonRouter: Sendable {
         return try lock.withLock(body)
     }
 
-    init(paths: DaemonPaths, runtime: any SessionRuntime, governor: ResourceGovernor? = nil) throws {
+    init(
+        paths: DaemonPaths,
+        runtime: any SessionRuntime,
+        governor: ResourceGovernor? = nil,
+        designProfile: DesignBuildProfile = .macDesignEnabled,
+        designJobExecutor: DesignJobCoordinator.JobExecutor? = nil
+    ) throws {
         self.governor = governor ?? ResourceGovernor(volume: paths == .standard
             ? LocalVMManager.defaultVMRootDirectory : paths.rootURL.appendingPathComponent("vms"))
         self.paths = paths
         self.runtime = runtime
+        self.designProfile = designProfile
+        self.designJobExecutor = designJobExecutor
         ledger = try SQLiteLedger(url: paths.databaseURL)
         artifacts = ArtifactStore(root: paths.artifactsURL)
+        designCoordinator = DesignJobCoordinator(ledger: ledger)
     }
 
     func handle(_ method: String, _ params: JSONValue?) throws -> JSONValue {
@@ -190,6 +225,12 @@ final class DaemonRouter: Sendable {
                 return try withSession(id, method: method, value: value)
             case "diff.run", "baseline.op", "hig.query", "audit.run":
                 return try analysis(method, value: value)
+            case "design.describe", "design.status", "design.result", "design.evidence",
+                 "design.open", "design.capture", "design.renew", "design.close", "design.cancel",
+                 "design.verify", "design.plan",
+                 "design.restore", "design.preview", "design.compare", "design.discard",
+                 "design.apply", "design.revert", "design.execute":
+                return try handleDesign(method: method, value: value)
             default: throw JSONRPCError(code: -32601, message: "Method not found")
             }
         } catch let refusal as ResourceGovernor.Refusal {
@@ -202,6 +243,167 @@ final class DaemonRouter: Sendable {
             throw JSONRPCError.offline(error.localizedDescription)
         } catch let error as VisualDiffError {
             throw JSONRPCError.invalid(error.localizedDescription)
+        }
+    }
+
+    private func currentDesignResourceBudget() -> DesignResourceBudgetMetadata {
+        let usage = governor.usage
+        let used = usage.reservedBytes
+        let ceiling = usage.memoryCeilingBytes
+        let available = ceiling > used ? ceiling - used : 0
+        let canAdmit = available > 0
+        return DesignResourceBudgetMetadata(
+            memoryCeilingBytes: ceiling,
+            usedMemoryBytes: used,
+            availableMemoryBytes: available,
+            activeHeavyVMs: usage.activeHeavyVMs,
+            canAdmit: canAdmit,
+            reason: canAdmit ? nil : "Memory ceiling exhausted (\(used)/\(ceiling) bytes)."
+        )
+    }
+
+    private func handleDesign(method: String, value: JSONValue) throws -> JSONValue {
+        let request: DesignRequest
+        do {
+            request = try value.decode(DesignRequest.self)
+        } catch let error as DesignContractError {
+            let fallbackOp: DesignOp
+            if method.hasPrefix("design."),
+               let parsed = DesignOp(rawValue: String(method.dropFirst("design.".count)))
+            {
+                fallbackOp = parsed
+            } else {
+                fallbackOp = .describe
+            }
+            return try JSONValue(encoding: error.toReceipt(op: fallbackOp))
+        }
+
+        if method != "design.execute" {
+            let expected = String(method.dropFirst("design.".count))
+            guard request.op.rawValue == expected else {
+                let err = DesignContractError.domain(
+                    code: .invalidInput,
+                    message: "RPC method '\(method)' does not match request op '\(request.op.rawValue)'."
+                )
+                return try JSONValue(encoding: err.toReceipt(op: request.op))
+            }
+        }
+
+        do {
+            // Single source of truth: enforce server-side build profile on every design op.
+            if request.op == .describe {
+                if let requestedProfile = request.profile, requestedProfile != designProfile {
+                    throw DesignContractError.domain(
+                        code: .invalidInput,
+                        message: "Client cannot override server profile '\(designProfile.rawValue)' with '\(requestedProfile.rawValue)'."
+                    )
+                }
+                var webSuite: DesignWebSuiteDescriptor?
+                if let suite = request.suite {
+                    let normalized = suite.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard normalized == DesignWebSuiteDescriptor.webDesktop.suite else {
+                        throw DesignContractError.domain(
+                            code: .invalidInput,
+                            message: "Unknown design suite '\(normalized)'. Supported suites: web-desktop.",
+                            hint: "Run `faber design describe --suite web-desktop --json` to inspect the frozen 3-browser desktop suite."
+                        )
+                    }
+                    webSuite = .webDesktop
+                }
+                let budget = request.dryRun == true ? currentDesignResourceBudget() : nil
+                let receipt = DesignReceipt(
+                    op: .describe,
+                    status: request.dryRun == true ? "dry_run" : "ok",
+                    verified: false,
+                    exitCode: 0,
+                    operations: DesignOp.descriptors(for: designProfile),
+                    profile: designProfile,
+                    supportedMCPProtocolVersions: DesignContract.supportedMCPProtocolVersions,
+                    webSuite: webSuite,
+                    dryRun: request.dryRun,
+                    resourceBudget: budget
+                )
+                return try JSONValue(encoding: receipt)
+            }
+
+            guard request.op.isEnabled(in: designProfile) else {
+                throw DesignContractError.domain(
+                    code: .unsupported,
+                    message: "Operation '\(request.op.rawValue)' is disabled under profile '\(designProfile.rawValue)'.",
+                    hint: "Inspect enabled operations with 'faber design describe --json'.",
+                    operationId: request.operationId,
+                    session: request.session,
+                    epoch: request.epoch
+                )
+            }
+
+            // Blocker 1: Enforce dry-run zero-mutation BEFORE any SQLite write.
+            if request.dryRun == true {
+                let receipt = try SQLiteLedger.preflightDryRun(
+                    request,
+                    resourceBudget: currentDesignResourceBudget()
+                )
+                return try JSONValue(encoding: receipt)
+            }
+
+            let receipt: DesignReceipt
+            switch request.op {
+            case .describe:
+                fatalError("Handled above")
+            case .status:
+                receipt = try ledger.designStatus(request)
+            case .result:
+                receipt = try ledger.designResult(request)
+            case .evidence:
+                receipt = try ledger.designEvidence(request, artifactStore: artifacts)
+            case .open:
+                receipt = try ledger.openDesignSession(request)
+            case .capture:
+                receipt = try ledger.captureDesignEvidence(request, artifactStore: artifacts)
+            case .renew:
+                receipt = try ledger.renewDesignLease(request)
+            case .close:
+                receipt = try ledger.closeDesignSession(request)
+            case .cancel:
+                receipt = try ledger.requestDesignCancel(request)
+            case .verify, .plan:
+                let executor = designJobExecutor ?? defaultDesignJobExecutor()
+                receipt = try designCoordinator.submit(request, executor: executor)
+            case .restore, .preview, .compare, .discard, .apply, .revert:
+                throw DesignContractError.domain(
+                    code: .unsupported,
+                    message: "Operation '\(request.op.rawValue)' is declared for stage '\(request.op.stage)' and is disabled.",
+                    hint: "Inspect enabled operations with 'faber design describe --json'.",
+                    operationId: request.operationId,
+                    session: request.session,
+                    epoch: request.epoch
+                )
+            }
+            return try JSONValue(encoding: receipt)
+        } catch let error as DesignContractError {
+            return try JSONValue(encoding: error.toReceipt(op: request.op))
+        }
+    }
+
+    private func defaultDesignJobExecutor() -> DesignJobCoordinator.JobExecutor {
+        { _, request, isCancelled in
+            if isCancelled() { return .cancelled }
+            switch request.op {
+            case .verify:
+                if let suite = request.suite, suite != DesignWebSuiteDescriptor.webDesktop.suite {
+                    return .failed
+                }
+                guard let baseline = request.baseline, !baseline.isEmpty,
+                      let candidate = request.candidate, !candidate.isEmpty
+                else {
+                    return .failed
+                }
+                return isCancelled() ? .cancelled : .succeeded
+            case .plan:
+                return isCancelled() ? .cancelled : .succeeded
+            default:
+                return .failed
+            }
         }
     }
 

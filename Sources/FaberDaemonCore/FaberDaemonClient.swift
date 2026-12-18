@@ -206,10 +206,16 @@ public struct FaberDaemonClient: Sendable {
         return try call("session.list", params: params.isEmpty ? nil : .object(params)).decode(Envelope.self).sessions
     }
 
-    public func call(_ method: String, params: JSONValue? = nil) throws -> JSONValue {
+    public func design(_ request: DesignRequest, autoLaunch: Bool = false) throws -> DesignReceipt {
+        let params = try JSONValue(encoding: request)
+        return try call("design.\(request.op.rawValue)", params: params, autoLaunch: autoLaunch)
+            .decode(DesignReceipt.self)
+    }
+
+    public func call(_ method: String, params: JSONValue? = nil, autoLaunch: Bool = true) throws -> JSONValue {
         let id: JSONValue = .string(UUID().uuidString)
         let data = try JSONRPCCodec.encode(.request(id: id, method: method, params: params))
-        let socket = try connection()
+        let socket = try connection(autoLaunch: autoLaunch)
         do {
             try socket.write(data)
             switch try socket.readRPC() {
@@ -409,6 +415,13 @@ public actor FaberDaemonAsyncClient {
         let client = self.client
         return try await Task.detached(priority: .userInitiated) {
             try client.call(method, params: params)
+        }.value
+    }
+
+    public func design(_ request: DesignRequest, autoLaunch: Bool = false) async throws -> DesignReceipt {
+        let client = self.client
+        return try await Task.detached(priority: .userInitiated) {
+            try client.design(request, autoLaunch: autoLaunch)
         }.value
     }
 }

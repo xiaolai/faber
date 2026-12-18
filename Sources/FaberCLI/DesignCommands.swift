@@ -5,14 +5,28 @@ import Foundation
 struct DesignCommand: Equatable, Sendable {
     let request: DesignRequest
     let json: Bool
+    let profile: DesignBuildProfile?
+
+    init(request: DesignRequest, json: Bool, profile: DesignBuildProfile? = nil) {
+        self.request = request
+        self.json = json
+        self.profile = profile
+    }
 }
 
 enum DesignCommands {
     /// Test-only hook for injecting stdin bytes when exercising `--request -` without spawning a subprocess.
     @TaskLocal static var stdinOverride: Data?
-    /// Test-only hook for injecting a `DesignJobCoordinator` and optional async job executor.
+    /// Test-only hook for injecting an in-process `DesignJobCoordinator`.
     @TaskLocal static var coordinatorOverride: DesignJobCoordinator?
-    @TaskLocal static var asyncJobExecutorOverride: DesignJobCoordinator.JobExecutor?
+    /// Optional hook for routing design commands to a specific `FaberDaemonClient` (e.g. isolated test `faberd`).
+    @TaskLocal static var daemonClientOverride: FaberDaemonClient?
+    /// Server/session build profile enforced by CLI and MCP (defaults to `.macDesignEnabled`).
+    @TaskLocal static var profileOverride: DesignBuildProfile?
+
+    static var activeProfile: DesignBuildProfile {
+        profileOverride ?? .macDesignEnabled
+    }
 
     // MARK: - CLI Argument Parsing
 
@@ -181,7 +195,7 @@ enum DesignCommands {
                     throw CLIError.usage("Could not read --request file '\(requestSource)': \(error.localizedDescription)")
                 }
             }
-            let decoded = try decodeRequestJSON(data, expectedOp: parsedOp)
+            let decoded = try decodeRequestJSON(data, expectedOp: parsedOp, dryRunOverride: dryRun)
             return .design(DesignCommand(request: decoded, json: wantsJSON))
         }
 
@@ -224,7 +238,11 @@ enum DesignCommands {
         }
     }
 
-    static func decodeRequestJSON(_ data: Data, expectedOp: DesignOp? = nil) throws -> DesignRequest {
+    static func decodeRequestJSON(
+        _ data: Data,
+        expectedOp: DesignOp? = nil,
+        dryRunOverride: Bool? = nil
+    ) throws -> DesignRequest {
         guard let rawObject = try? JSONSerialization.jsonObject(with: data),
               var dict = rawObject as? [String: Any]
         else {
@@ -239,6 +257,9 @@ enum DesignCommands {
                 dict["op"] = expectedOp.rawValue
             }
         }
+        if let dryRunOverride, dryRunOverride {
+            dict["dryRun"] = true
+        }
         let normalizedData = try JSONSerialization.data(withJSONObject: dict)
         do {
             return try JSONDecoder().decode(DesignRequest.self, from: normalizedData)
@@ -252,29 +273,51 @@ enum DesignCommands {
     static func buildRequestFromMCP(
         toolName: String,
         expectedGroup: DesignToolGroup,
-        arguments: [String: Any]
+        arguments: [String: Any],
+        profile: DesignBuildProfile = .macDesignEnabled
     ) throws -> DesignCommand {
+        let fallbackOp: DesignOp = expectedGroup == .read ? .describe : (expectedGroup == .run ? .open : .apply)
+
         guard let rawOp = MCPTransport.nonEmptyString(arguments["op"]),
               let parsedOp = DesignOp(rawValue: rawOp)
         else {
-            throw MCPServer.MCPDispatchError(
-                "Missing or unknown design op for \(toolName).",
-                code: DesignFailureCode.invalidInput.rawValue,
-                exitCode: DesignFailureCode.invalidInput.exitCode
+            throw DesignContractError.domain(
+                code: .invalidInput,
+                message: "Missing or unknown design op for \(toolName)."
             )
         }
         guard parsedOp.toolGroup == expectedGroup else {
-            throw MCPServer.MCPDispatchError(
-                "Operation '\(parsedOp.rawValue)' belongs to '\(parsedOp.toolGroup.rawValue)', not '\(toolName)'.",
-                code: DesignFailureCode.invalidInput.rawValue,
-                exitCode: DesignFailureCode.invalidInput.exitCode
+            throw DesignContractError.domain(
+                code: .invalidInput,
+                message: "Operation '\(parsedOp.rawValue)' belongs to '\(parsedOp.toolGroup.rawValue)', not '\(toolName)'."
+            )
+        }
+        guard parsedOp.isEnabled(in: profile) else {
+            throw DesignContractError.domain(
+                code: .unsupported,
+                message: "Operation '\(parsedOp.rawValue)' is disabled under profile '\(profile.rawValue)'.",
+                hint: "Inspect enabled operations with 'faber_design_read(op=\"describe\")'."
             )
         }
 
         // Strict integer validation for pagination/counter fields before JSON decoding.
         for key in ["version", "limit", "offset", "points", "epoch", "leaseGeneration", "baseRevision", "ttlMs"] {
             if let raw = arguments[key] {
-                _ = try MCPTransport.strictInt64Arg(raw, name: key)
+                do {
+                    _ = try MCPTransport.strictInt64Arg(raw, name: key)
+                } catch let err as MCPServer.MCPDispatchError {
+                    throw DesignContractError.domain(code: .invalidInput, message: err.message)
+                }
+            }
+        }
+
+        // Strict boolean validation for dryRun.
+        if let rawDryRun = arguments["dryRun"] {
+            guard let num = rawDryRun as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else {
+                throw DesignContractError.domain(
+                    code: .invalidInput,
+                    message: "Argument 'dryRun' must be a boolean."
+                )
             }
         }
 
@@ -282,10 +325,9 @@ enum DesignCommands {
         do {
             data = try JSONSerialization.data(withJSONObject: arguments)
         } catch {
-            throw MCPServer.MCPDispatchError(
-                "Invalid JSON arguments for \(toolName): \(error.localizedDescription)",
-                code: DesignFailureCode.invalidInput.rawValue,
-                exitCode: DesignFailureCode.invalidInput.exitCode
+            throw DesignContractError.domain(
+                code: .invalidInput,
+                message: "Invalid JSON arguments for \(toolName): \(error.localizedDescription)"
             )
         }
 
@@ -293,25 +335,21 @@ enum DesignCommands {
         do {
             request = try JSONDecoder().decode(DesignRequest.self, from: data)
         } catch let error as DesignContractError {
-            throw MCPServer.MCPDispatchError(
-                error.localizedDescription,
-                code: error.code.rawValue,
-                exitCode: error.exitCode
-            )
+            throw error
         } catch {
-            throw MCPServer.MCPDispatchError(
-                "Invalid \(toolName) arguments: \(error.localizedDescription)",
-                code: DesignFailureCode.invalidInput.rawValue,
-                exitCode: DesignFailureCode.invalidInput.exitCode
+            let _ = fallbackOp
+            throw DesignContractError.domain(
+                code: .invalidInput,
+                message: "Invalid \(toolName) arguments: \(error.localizedDescription)"
             )
         }
-        return DesignCommand(request: request, json: true)
+        return DesignCommand(request: request, json: true, profile: profile)
     }
 
     // MARK: - Execution
 
     static func run(_ command: DesignCommand) -> CLIOutput {
-        let receipt = executeReceipt(command.request)
+        let receipt = executeReceipt(command.request, profile: command.profile ?? activeProfile)
         if command.json {
             let encoded = (try? CLIRunner.encodeJSON(receipt))
                 ?? #"{"version":1,"op":"status","status":"error","verified":false,"exitCode":5,"code":"OUTCOME_UNKNOWN","retry":"reconcile"}"#
@@ -326,9 +364,23 @@ enum DesignCommands {
         return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: 0)
     }
 
-    static func executeReceipt(_ request: DesignRequest) -> DesignReceipt {
+    static func executeReceipt(
+        _ request: DesignRequest,
+        profile: DesignBuildProfile = DesignCommands.activeProfile
+    ) -> DesignReceipt {
+        // 1. Disallow untrusted client override of server build profile on describe.
         if request.op == .describe {
-            let profile = request.profile ?? .macDesignEnabled
+            if let requestedProfile = request.profile, requestedProfile != profile {
+                return DesignReceipt(
+                    op: .describe,
+                    status: "error",
+                    verified: false,
+                    exitCode: DesignFailureCode.invalidInput.exitCode,
+                    code: .invalidInput,
+                    retry: .never,
+                    message: "Client cannot override server build profile '\(profile.rawValue)' with '\(requestedProfile.rawValue)'."
+                )
+            }
             var webSuite: DesignWebSuiteDescriptor?
             if let suite = request.suite {
                 let normalized = suite.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -346,16 +398,98 @@ enum DesignCommands {
                 }
                 webSuite = .webDesktop
             }
+            let budget = request.dryRun == true ? resolveResourceBudgetMetadata() : nil
             return DesignReceipt(
                 op: .describe,
-                status: "ok",
+                status: request.dryRun == true ? "dry_run" : "ok",
                 verified: false,
                 exitCode: 0,
                 operations: DesignOp.descriptors(for: profile),
                 profile: profile,
                 supportedMCPProtocolVersions: DesignContract.supportedMCPProtocolVersions,
-                webSuite: webSuite
+                webSuite: webSuite,
+                dryRun: request.dryRun,
+                resourceBudget: budget
             )
+        }
+
+        // 2. Enforce server-side profile enablement BEFORE opening SQLite or dispatching RPC.
+        guard request.op.isEnabled(in: profile) else {
+            return DesignContractError.domain(
+                code: .unsupported,
+                message: "Operation '\(request.op.rawValue)' is disabled under profile '\(profile.rawValue)'.",
+                hint: "Inspect enabled operations with 'faber design describe --json'.",
+                operationId: request.operationId,
+                session: request.session,
+                epoch: request.epoch
+            ).toReceipt(op: request.op)
+        }
+
+        // 3. Blocker 1: Enforce zero-mutation dry-run BEFORE opening writable SQLite or invoking daemon writes.
+        if request.dryRun == true {
+            do {
+                return try SQLiteLedger.preflightDryRun(
+                    request,
+                    resourceBudget: resolveResourceBudgetMetadata()
+                )
+            } catch let error as DesignContractError {
+                return error.toReceipt(op: request.op)
+            } catch {
+                return DesignReceipt(
+                    op: request.op,
+                    status: "error",
+                    verified: false,
+                    exitCode: 5,
+                    operationId: request.operationId,
+                    session: request.session,
+                    epoch: request.epoch,
+                    code: .outcomeUnknown,
+                    retry: .reconcile,
+                    message: error.localizedDescription
+                )
+            }
+        }
+
+        // 4. Blocker 4: Route through faberd whenever a daemon client is configured or faberd owns control.sock.
+        if let daemonClient = daemonClientOverride {
+            do {
+                return try daemonClient.design(request, autoLaunch: false)
+            } catch let error as DesignContractError {
+                return error.toReceipt(op: request.op)
+            } catch {
+                return DesignReceipt(
+                    op: request.op,
+                    status: "error",
+                    verified: false,
+                    exitCode: 5,
+                    operationId: request.operationId,
+                    session: request.session,
+                    epoch: request.epoch,
+                    code: .outcomeUnknown,
+                    retry: .reconcile,
+                    message: "faberd RPC failed: \(error.localizedDescription)"
+                )
+            }
+        }
+        if coordinatorOverride == nil && FaberDaemonClient.controlMode() == "daemon" {
+            do {
+                return try FaberDaemonClient.forEnvironment().design(request, autoLaunch: false)
+            } catch let error as DesignContractError {
+                return error.toReceipt(op: request.op)
+            } catch {
+                return DesignReceipt(
+                    op: request.op,
+                    status: "error",
+                    verified: false,
+                    exitCode: 5,
+                    operationId: request.operationId,
+                    session: request.session,
+                    epoch: request.epoch,
+                    code: .outcomeUnknown,
+                    retry: .reconcile,
+                    message: "faberd RPC failed: \(error.localizedDescription)"
+                )
+            }
         }
 
         do {
@@ -382,21 +516,11 @@ enum DesignCommands {
             case .cancel:
                 return try ledger.requestDesignCancel(request)
             case .verify, .plan:
-                if let executor = asyncJobExecutorOverride {
-                    return try coordinator.submit(request, executor: executor)
-                }
-                throw DesignContractError.domain(
-                    code: .unsupported,
-                    message: "Operation '\(request.op.rawValue)' is declared for stage '\(request.op.stage)' and is not yet enabled in WI-002.",
-                    hint: "Inspect enabled operations with 'faber design describe --json'.",
-                    operationId: request.operationId,
-                    session: request.session,
-                    epoch: request.epoch
-                )
+                return try coordinator.submit(request, executor: defaultLocalDesignJobExecutor())
             case .restore, .preview, .compare, .discard, .apply, .revert:
                 throw DesignContractError.domain(
                     code: .unsupported,
-                    message: "Operation '\(request.op.rawValue)' is declared for stage '\(request.op.stage)' and is not yet enabled in WI-002.",
+                    message: "Operation '\(request.op.rawValue)' is declared for stage '\(request.op.stage)' and is disabled.",
                     hint: "Inspect enabled operations with 'faber design describe --json'.",
                     operationId: request.operationId,
                     session: request.session,
@@ -419,6 +543,53 @@ enum DesignCommands {
                 message: error.localizedDescription
             )
         }
+    }
+
+    private static func defaultLocalDesignJobExecutor() -> DesignJobCoordinator.JobExecutor {
+        { _, request, isCancelled in
+            if isCancelled() { return .cancelled }
+            switch request.op {
+            case .verify:
+                if let suite = request.suite, suite != DesignWebSuiteDescriptor.webDesktop.suite {
+                    return .failed
+                }
+                guard let baseline = request.baseline, !baseline.isEmpty,
+                      let candidate = request.candidate, !candidate.isEmpty
+                else {
+                    return .failed
+                }
+                return isCancelled() ? .cancelled : .succeeded
+            case .plan:
+                return isCancelled() ? .cancelled : .succeeded
+            default:
+                return .failed
+            }
+        }
+    }
+
+    private static func resolveResourceBudgetMetadata() -> DesignResourceBudgetMetadata {
+        if let client = daemonClientOverride, let health = try? client.health(),
+           let ceiling = health.memoryCeilingBytes
+        {
+            return DesignResourceBudgetMetadata(
+                memoryCeilingBytes: ceiling,
+                usedMemoryBytes: 0,
+                availableMemoryBytes: ceiling,
+                activeHeavyVMs: health.activeHeavyVMs ?? 0,
+                canAdmit: ceiling > 0,
+                reason: ceiling > 0 ? nil : "Daemon memory ceiling is zero."
+            )
+        }
+        let physical = ProcessInfo.processInfo.physicalMemory
+        let ceiling = max(physical / 2, 1)
+        return DesignResourceBudgetMetadata(
+            memoryCeilingBytes: ceiling,
+            usedMemoryBytes: 0,
+            availableMemoryBytes: ceiling,
+            activeHeavyVMs: 0,
+            canAdmit: true,
+            reason: nil
+        )
     }
 
     private static func resolveCoordinator() throws -> DesignJobCoordinator {

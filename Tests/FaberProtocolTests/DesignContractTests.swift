@@ -218,4 +218,69 @@ struct DesignContractTests {
             _ = try JSONDecoder().decode(DesignRequest.self, from: Data(unknownFieldJSON.utf8))
         }
     }
+
+    @Test("All 4 build profiles derive descriptors and enabled tool groups from one table; source-write tools stay disabled")
+    func fourBuildProfilesSingleSourceOfTruth() {
+        // 1. macDesignDisabled: 0 ops, 0 design tool groups
+        #expect(DesignOp.enabledOps(for: .macDesignDisabled).isEmpty)
+        #expect(DesignOp.descriptors(for: .macDesignDisabled).isEmpty)
+        #expect(DesignOp.enabledToolGroups(for: .macDesignDisabled).isEmpty)
+
+        // 2. offlinePortable: describe only
+        #expect(DesignOp.enabledOps(for: .offlinePortable) == [.describe])
+        let portableDescs = DesignOp.descriptors(for: .offlinePortable)
+        #expect(portableDescs.count == 1 && portableDescs.first?.op == .describe && portableDescs.first?.enabled == true)
+        #expect(DesignOp.enabledToolGroups(for: .offlinePortable) == [.read])
+
+        // 3. macDesignPilot: WI-002 + verify, no plan, no source writes
+        let pilotEnabled = DesignOp.enabledOps(for: .macDesignPilot)
+        #expect(pilotEnabled.contains(.verify))
+        #expect(!pilotEnabled.contains(.plan))
+        #expect(!pilotEnabled.contains(.apply) && !pilotEnabled.contains(.revert))
+        #expect(DesignOp.enabledToolGroups(for: .macDesignPilot) == [.read, .run])
+
+        // 4. macDesignEnabled: WI-002 + verify + plan, source writes still disabled
+        let fullEnabled = DesignOp.enabledOps(for: .macDesignEnabled)
+        #expect(fullEnabled.contains(.verify) && fullEnabled.contains(.plan))
+        #expect(!fullEnabled.contains(.apply) && !fullEnabled.contains(.revert))
+        #expect(DesignOp.enabledToolGroups(for: .macDesignEnabled) == [.read, .run])
+        let fullDescs = DesignOp.descriptors(for: .macDesignEnabled)
+        for desc in fullDescs {
+            #expect(desc.enabled == fullEnabled.contains(desc.op))
+        }
+    }
+
+    @Test("DesignRequest enforces dryRun support rules and DesignReceipt keeps dryRun verified=false")
+    func dryRunContractValidation() throws {
+        // Supported dry-run ops decode cleanly
+        for op in [DesignOp.describe, .open, .close, .capture, .verify, .plan] {
+            let req = try DesignRequest(op: op, dryRun: true)
+            #expect(req.dryRun == true)
+            try req.validateDryRun()
+        }
+
+        // Unsupported active ops reject dryRun with INVALID_INPUT (exitCode 2)
+        for op in [DesignOp.status, .result, .evidence, .renew, .cancel] {
+            do {
+                _ = try DesignRequest(op: op, dryRun: true)
+                Issue.record("Expected INVALID_INPUT for \(op.rawValue) --dry-run")
+            } catch let error as DesignContractError {
+                #expect(error.code == .invalidInput && error.exitCode == 2)
+            }
+        }
+
+        // Disabled ops reject dryRun with UNSUPPORTED (exitCode 3)
+        for op in [DesignOp.apply, .revert, .restore, .preview] {
+            do {
+                _ = try DesignRequest(op: op, dryRun: true)
+                Issue.record("Expected UNSUPPORTED for \(op.rawValue) --dry-run")
+            } catch let error as DesignContractError {
+                #expect(error.code == .unsupported && error.exitCode == 3)
+            }
+        }
+
+        // Dry-run receipts can never claim verified=true
+        let dryReceipt = DesignReceipt(op: .open, status: "dry_run", verified: true, exitCode: 0, dryRun: true)
+        #expect(dryReceipt.verified == false)
+    }
 }

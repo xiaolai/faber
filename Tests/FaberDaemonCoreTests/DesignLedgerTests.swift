@@ -1,5 +1,6 @@
 import FaberDaemonCore
 import FaberProtocol
+import FaberSpecRegistry
 import Foundation
 import SQLite3
 import Synchronization
@@ -9,13 +10,16 @@ import Testing
 struct DesignLedgerTests {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("design-ledger-\(UUID().uuidString)")
     private var database: URL { root.appendingPathComponent("state/faber.db") }
+    private var artifacts: ArtifactStore { ArtifactStore(root: root.appendingPathComponent("artifacts/sha256", isDirectory: true)) }
     private func cleanup() { try? FileManager.default.removeItem(at: root) }
 
     private let sceneDigest = String(repeating: "a", count: 64)
     private let sourceDigest = String(repeating: "b", count: 64)
-    private let frameDigest1 = String(repeating: "c", count: 64)
-    private let frameDigest2 = String(repeating: "d", count: 64)
     private let receiptDigest = String(repeating: "e", count: 64)
+
+    private func putFrame(_ label: String) throws -> String {
+        try artifacts.put(Data("PNG-FRAME-\(label)".utf8))
+    }
 
     private func openSession(
         _ ledger: SQLiteLedger,
@@ -46,18 +50,20 @@ struct DesignLedgerTests {
         let ledger2 = try SQLiteLedger(url: database)
         let opened = try openSession(ledger1)
         let sessionId = try #require(opened.session)
+        let frame1 = try putFrame("concurrent-A")
+        let frame2 = try putFrame("concurrent-B")
 
         let reqA = try DesignRequest(
             op: .capture, projectId: "proj-1", operationId: "cap-A",
             session: sessionId, writerId: "writer-1",
             epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
-            baseRevision: 0, frameDigest: frameDigest1, evidenceKind: .warm
+            baseRevision: 0, frameDigest: frame1, evidenceKind: .warm
         )
         let reqB = try DesignRequest(
             op: .capture, projectId: "proj-1", operationId: "cap-B",
             session: sessionId, writerId: "writer-1",
             epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
-            baseRevision: 0, frameDigest: frameDigest2, evidenceKind: .warm
+            baseRevision: 0, frameDigest: frame2, evidenceKind: .warm
         )
 
         let results: [Result<DesignReceipt, Error>] = await withTaskGroup(of: Result<DesignReceipt, Error>.self) { group in
@@ -90,12 +96,14 @@ struct DesignLedgerTests {
         let ledger = try SQLiteLedger(url: database)
         let opened = try openSession(ledger)
         let sessionId = try #require(opened.session)
+        let frame1 = try putFrame("lost-receipt-1")
+        let frame2 = try putFrame("lost-receipt-2")
 
         let captureReq = try DesignRequest(
             op: .capture, projectId: "proj-1", operationId: "cap-17",
             session: sessionId, writerId: "writer-1",
             epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
-            baseRevision: 0, frameDigest: frameDigest1, evidenceKind: .warm
+            baseRevision: 0, frameDigest: frame1, evidenceKind: .warm
         )
         let first = try ledger.captureDesignEvidence(captureReq)
         #expect(first.revision == 1)
@@ -107,7 +115,7 @@ struct DesignLedgerTests {
         ))
         #expect(recovered.operationId == "cap-17")
         #expect(recovered.revision == 1)
-        #expect(recovered.evidence?.frameDigest == frameDigest1)
+        #expect(recovered.evidence?.frameDigest == frame1)
 
         // 2. Re-sending identical request returns stored receipt WITHOUT incrementing revision.
         let replayed = try ledger.captureDesignEvidence(captureReq)
@@ -119,7 +127,7 @@ struct DesignLedgerTests {
             op: .capture, projectId: "proj-1", operationId: "cap-17",
             session: sessionId, writerId: "writer-1",
             epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
-            baseRevision: 0, frameDigest: frameDigest2, evidenceKind: .warm
+            baseRevision: 0, frameDigest: frame2, evidenceKind: .warm
         )
         do {
             _ = try ledger.captureDesignEvidence(conflictingReq)
@@ -133,7 +141,7 @@ struct DesignLedgerTests {
         // 4. Async job lost first receipt recovery by (projectId, operationId)
         let jobReq = try DesignRequest(
             op: .verify, projectId: "proj-1", operationId: "verify-17",
-            session: sessionId, writerId: "writer-1", epoch: opened.epoch,
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
             suite: "web-desktop", baseline: "A", candidate: "B"
         )
         let accepted = try ledger.enqueueDesignJob(jobReq)
@@ -149,7 +157,7 @@ struct DesignLedgerTests {
         // Same operationId with different candidate -> ID_CONFLICT
         let swappedCandidate = try DesignRequest(
             op: .verify, projectId: "proj-1", operationId: "verify-17",
-            session: sessionId, writerId: "writer-1", epoch: opened.epoch,
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
             suite: "web-desktop", baseline: "A", candidate: "C"
         )
         do {
@@ -191,12 +199,14 @@ struct DesignLedgerTests {
         #expect(renewed.leaseGeneration == 2 && renewed.expiresAt == 90_000)
 
         // Old leaseGeneration=1 is now stale.
+        let frame1 = try putFrame("renew-1")
+        let frame2 = try putFrame("renew-2")
         let conn3 = try SQLiteLedger(url: database, nowMs: now)
         do {
             _ = try conn3.captureDesignEvidence(try DesignRequest(
                 op: .capture, projectId: "proj-1", operationId: "cap-stale-gen",
                 session: sessionId, writerId: "writer-1",
-                epoch: opened.epoch, leaseGeneration: 1, baseRevision: 0, frameDigest: frameDigest1
+                epoch: opened.epoch, leaseGeneration: 1, baseRevision: 0, frameDigest: frame1
             ))
             Issue.record("Expected STALE_BASE for old leaseGeneration")
         } catch let error as DesignContractError {
@@ -207,7 +217,7 @@ struct DesignLedgerTests {
         let capReq = try DesignRequest(
             op: .capture, projectId: "proj-1", operationId: "cap-ok",
             session: sessionId, writerId: "writer-1",
-            epoch: renewed.epoch, leaseGeneration: 2, baseRevision: 0, frameDigest: frameDigest1
+            epoch: renewed.epoch, leaseGeneration: 2, baseRevision: 0, frameDigest: frame1
         )
         let captured = try conn3.captureDesignEvidence(capReq)
         #expect(captured.revision == 1)
@@ -225,7 +235,7 @@ struct DesignLedgerTests {
             _ = try conn3.captureDesignEvidence(try DesignRequest(
                 op: .capture, projectId: "proj-1", operationId: "cap-after-close",
                 session: sessionId, writerId: "writer-1",
-                epoch: renewed.epoch, leaseGeneration: 2, baseRevision: 1, frameDigest: frameDigest2
+                epoch: renewed.epoch, leaseGeneration: 2, baseRevision: 1, frameDigest: frame2
             ))
             Issue.record("Expected EXPIRED_LEASE after close")
         } catch let error as DesignContractError {
@@ -249,7 +259,7 @@ struct DesignLedgerTests {
         // Case 1: Cancel while still queued -> cancelled_before_dispatch
         let qJob = try ledger.enqueueDesignJob(try DesignRequest(
             op: .verify, projectId: "proj-1", operationId: "v-queued",
-            session: sessionId, writerId: "writer-1", epoch: opened.epoch,
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
             suite: "web-desktop", baseline: "A", candidate: "B"
         ))
         let qJobId = try #require(qJob.jobId)
@@ -263,7 +273,7 @@ struct DesignLedgerTests {
         // Case 2: Delayed cancel while running -> cancelling -> worker finishes as cancelled
         let rJob = try ledger.enqueueDesignJob(try DesignRequest(
             op: .verify, projectId: "proj-1", operationId: "v-running",
-            session: sessionId, writerId: "writer-1", epoch: opened.epoch,
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
             suite: "web-desktop", baseline: "A", candidate: "B"
         ))
         let rJobId = try #require(rJob.jobId)
@@ -279,7 +289,7 @@ struct DesignLedgerTests {
         // Case 3: Terminal state is immutable (cancel after succeeded does not overwrite succeeded)
         let sJob = try ledger.enqueueDesignJob(try DesignRequest(
             op: .verify, projectId: "proj-1", operationId: "v-done",
-            session: sessionId, writerId: "writer-1", epoch: opened.epoch,
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
             suite: "web-desktop", baseline: "A", candidate: "B"
         ))
         let sJobId = try #require(sJob.jobId)
@@ -304,14 +314,15 @@ struct DesignLedgerTests {
         let sessionId = try #require(opened.session)
 
         // Enqueue one queued job and one running job before restart.
+        let frame1 = try putFrame("restart-1")
         let queuedJob = try ledger.enqueueDesignJob(try DesignRequest(
             op: .verify, projectId: "proj-1", operationId: "pre-boot-q",
-            session: sessionId, writerId: "writer-1", epoch: opened.epoch,
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
             suite: "web-desktop", baseline: "A", candidate: "B"
         ))
         let runningJob = try ledger.enqueueDesignJob(try DesignRequest(
             op: .verify, projectId: "proj-1", operationId: "pre-boot-r",
-            session: sessionId, writerId: "writer-1", epoch: opened.epoch,
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
             suite: "web-desktop", baseline: "A", candidate: "C"
         ))
         #expect(try ledger.beginDesignJobExecution(jobId: try #require(runningJob.jobId)) == true)
@@ -336,7 +347,7 @@ struct DesignLedgerTests {
             _ = try ledger.captureDesignEvidence(try DesignRequest(
                 op: .capture, projectId: "proj-1", operationId: "after-freeze",
                 session: sessionId, writerId: "writer-1",
-                epoch: 2, leaseGeneration: opened.leaseGeneration, baseRevision: 0, frameDigest: frameDigest1
+                epoch: 2, leaseGeneration: opened.leaseGeneration, baseRevision: 0, frameDigest: frame1
             ))
             Issue.record("Expected SESSION_FROZEN")
         } catch let error as DesignContractError {
@@ -351,7 +362,7 @@ struct DesignLedgerTests {
             _ = try ledger.captureDesignEvidence(try DesignRequest(
                 op: .capture, projectId: "proj-1", operationId: "stale-epoch-write",
                 session: session2, writerId: "writer-1",
-                epoch: 1, leaseGeneration: opened2.leaseGeneration, baseRevision: 0, frameDigest: frameDigest1
+                epoch: 1, leaseGeneration: opened2.leaseGeneration, baseRevision: 0, frameDigest: frame1
             ))
             Issue.record("Expected STALE_BASE for pre-restart epoch")
         } catch let error as DesignContractError {
@@ -368,14 +379,15 @@ struct DesignLedgerTests {
         let opened = try openSession(ledger)
         let sessionId = try #require(opened.session)
 
-        // Valid cold verified evidence succeeds.
+        // Valid cold verified evidence succeeds with real stored frame bytes.
+        let frame1 = try putFrame("cold-verified-1")
         let cold = try ledger.captureDesignEvidence(
             try DesignRequest(
                 op: .capture, projectId: "proj-1", operationId: "cap-cold",
                 session: sessionId, writerId: "writer-1",
                 epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
                 baseRevision: 0, sceneDigest: sceneDigest, sourceDigest: sourceDigest,
-                buildId: "build-1", frameDigest: frameDigest1, receiptDigest: receiptDigest,
+                buildId: "build-1", frameDigest: frame1, receiptDigest: receiptDigest,
                 evidenceKind: .cold
             ),
             verified: true
@@ -388,7 +400,7 @@ struct DesignLedgerTests {
         defer { sqlite3_close(db) }
         let badSQL = """
             INSERT INTO design_evidence(id, session_id, revision, kind, scene_digest, build_id, frame_digest, receipt_digest, verified, created_at)
-            VALUES ('ev-bad', '\(sessionId)', 99, 'warm', '\(sceneDigest)', 'build-1', '\(frameDigest1)', '\(receiptDigest)', 1, 1000);
+            VALUES ('ev-bad', '\(sessionId)', 99, 'warm', '\(sceneDigest)', 'build-1', '\(frame1)', '\(receiptDigest)', 1, 1000);
             """
         #expect(sqlite3_exec(db, badSQL, nil, nil, nil) != SQLITE_OK)
 
@@ -399,5 +411,250 @@ struct DesignLedgerTests {
         #expect(report.orphanOrMismatchedOpIds.isEmpty)
         #expect(report.invalidJobLinkOpIds.isEmpty)
         #expect(report.isClean)
+    }
+
+    // MARK: - Audit Counterexample Tests (Blocker 1, Blocker 2, High 4)
+
+    @Test("Blocker 2: Capture requires real frame bytes in ArtifactStore and fails on missing, expired, or corrupt frames")
+    func realFrameCaptureAndReadbackVerification() throws {
+        defer { cleanup() }
+        let clock = Mutex<Int64>(50_000)
+        let ledger = try SQLiteLedger(url: database, nowMs: { clock.withLock { $0 } })
+        let opened = try openSession(ledger)
+        let sessionId = try #require(opened.session)
+
+        // 1. Missing frame (no frameData and no frameDigest) MUST fail with MISSING_EVIDENCE (exitCode 3).
+        do {
+            _ = try ledger.captureDesignEvidence(try DesignRequest(
+                op: .capture, projectId: "proj-1", operationId: "cap-missing-1",
+                session: sessionId, writerId: "writer-1",
+                epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
+                baseRevision: 0, evidenceKind: .warm
+            ))
+            Issue.record("Expected MISSING_EVIDENCE when frame is omitted on production path")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        // 2. Non-existent frameDigest in ArtifactStore MUST fail with MISSING_EVIDENCE.
+        let bogusDigest = String(repeating: "9", count: 64)
+        do {
+            _ = try ledger.captureDesignEvidence(try DesignRequest(
+                op: .capture, projectId: "proj-1", operationId: "cap-missing-2",
+                session: sessionId, writerId: "writer-1",
+                epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
+                baseRevision: 0, frameDigest: bogusDigest, evidenceKind: .warm
+            ))
+            Issue.record("Expected MISSING_EVIDENCE for unpersisted frameDigest")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        // 3. Expired frame MUST fail with MISSING_EVIDENCE.
+        let realBytes = Data("REAL-PNG-FRAME-BYTES-001".utf8)
+        do {
+            _ = try ledger.captureDesignEvidence(
+                try DesignRequest(
+                    op: .capture, projectId: "proj-1", operationId: "cap-expired-frame",
+                    session: sessionId, writerId: "writer-1",
+                    epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
+                    baseRevision: 0, evidenceKind: .warm
+                ),
+                frameData: realBytes,
+                artifactStore: artifacts,
+                frameExpiresAt: 49_999
+            )
+            Issue.record("Expected MISSING_EVIDENCE for expired frame")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+
+        // 4. Real frame bytes persisted to ArtifactStore first, digest computed & verified on readback -> succeeds!
+        let captured = try ledger.captureDesignEvidence(
+            try DesignRequest(
+                op: .capture, projectId: "proj-1", operationId: "cap-real-1",
+                session: sessionId, writerId: "writer-1",
+                epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
+                baseRevision: 0, evidenceKind: .warm
+            ),
+            frameData: realBytes,
+            artifactStore: artifacts,
+            frameExpiresAt: 60_000
+        )
+        let storedDigest = try #require(captured.evidence?.frameDigest)
+        let evidenceId = try #require(captured.evidence?.id)
+        #expect(storedDigest == PureSwiftSHA256.hexDigest(of: realBytes))
+        #expect(try artifacts.read(storedDigest) == realBytes)
+
+        // 5. Corrupting the stored artifact on disk causes readback via designEvidence to fail explicitly.
+        let artifactURL = try artifacts.url(for: storedDigest)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: artifactURL.path)
+        try Data("TAMPERED-BYTES".utf8).write(to: artifactURL)
+        do {
+            _ = try ledger.designEvidence(
+                try DesignRequest(op: .evidence, projectId: "proj-1", evidenceId: evidenceId),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected MISSING_EVIDENCE on tampered artifact readback")
+        } catch let error as DesignContractError {
+            #expect(error.code == .missingEvidence && error.exitCode == 3)
+        }
+    }
+
+    @Test("Blocker 2: designEvidence enforces projectId isolation on both evidenceId and session queries")
+    func crossProjectEvidenceIsolation() throws {
+        defer { cleanup() }
+        let ledger = try SQLiteLedger(url: database)
+        let openA = try openSession(ledger, projectId: "proj-A", operationId: "open-A")
+        let sessionA = try #require(openA.session)
+        let capA = try ledger.captureDesignEvidence(
+            try DesignRequest(
+                op: .capture, projectId: "proj-A", operationId: "cap-A-1",
+                session: sessionA, writerId: "writer-1",
+                epoch: openA.epoch, leaseGeneration: openA.leaseGeneration,
+                baseRevision: 0, evidenceKind: .warm
+            ),
+            frameData: Data("FRAME-FOR-PROJ-A".utf8),
+            artifactStore: artifacts
+        )
+        let evidenceIdA = try #require(capA.evidence?.id)
+
+        // Project B querying Project A's evidence by evidenceId -> UNAUTHORIZED (exitCode 1)
+        do {
+            _ = try ledger.designEvidence(
+                try DesignRequest(op: .evidence, projectId: "proj-B", evidenceId: evidenceIdA),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected UNAUTHORIZED for cross-project evidenceId query")
+        } catch let error as DesignContractError {
+            #expect(error.code == .unauthorized && error.exitCode == 1)
+        }
+
+        // Project B querying Project A's evidence by session -> UNAUTHORIZED (exitCode 1)
+        do {
+            _ = try ledger.designEvidence(
+                try DesignRequest(op: .evidence, projectId: "proj-B", session: sessionA),
+                artifactStore: artifacts
+            )
+            Issue.record("Expected UNAUTHORIZED for cross-project session evidence query")
+        } catch let error as DesignContractError {
+            #expect(error.code == .unauthorized && error.exitCode == 1)
+        }
+
+        // Valid query (even without request.projectId) returns authoritative session.project_id ("proj-A")
+        let byId = try ledger.designEvidence(
+            try DesignRequest(op: .evidence, evidenceId: evidenceIdA),
+            artifactStore: artifacts
+        )
+        #expect(byId.projectId == "proj-A")
+        let bySession = try ledger.designEvidence(
+            try DesignRequest(op: .evidence, session: sessionA),
+            artifactStore: artifacts
+        )
+        #expect(bySession.projectId == "proj-A" && bySession.evidenceItems?.count == 1)
+    }
+
+    @Test("High 4: Dual jobs status by jobId, expired-in-queue dispatch rejection, non-terminal executor -> outcome_unknown, and closed-open replay")
+    func jobLeaseAndRetryHardening() throws {
+        defer { cleanup() }
+        let clock = Mutex<Int64>(10_000)
+        let now: @Sendable () -> Int64 = { clock.withLock { $0 } }
+        let ledger = try SQLiteLedger(url: database, nowMs: now)
+        let opened = try openSession(ledger, ttlMs: 30_000)
+        let sessionId = try #require(opened.session)
+
+        // 1. Explicit-session enqueue without leaseGeneration is rejected.
+        do {
+            _ = try ledger.enqueueDesignJob(try DesignRequest(
+                op: .verify, projectId: "proj-1", operationId: "v-no-gen",
+                session: sessionId, writerId: "writer-1", epoch: opened.epoch
+            ))
+            Issue.record("Expected INVALID_INPUT when leaseGeneration is omitted for explicit session")
+        } catch let error as DesignContractError {
+            #expect(error.code == .invalidInput && error.exitCode == 2)
+        }
+
+        // 2. Dual jobs in the same session: status by explicit jobId returns the exact job.
+        let j1 = try ledger.enqueueDesignJob(try DesignRequest(
+            op: .verify, projectId: "proj-1", operationId: "dual-1",
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
+            suite: "web-desktop", baseline: "A", candidate: "B"
+        ), deadlineMs: 5_000)
+        let j2 = try ledger.enqueueDesignJob(try DesignRequest(
+            op: .plan, projectId: "proj-1", operationId: "dual-2",
+            session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration
+        ), deadlineMs: 25_000)
+        let jobId1 = try #require(j1.jobId)
+        let jobId2 = try #require(j2.jobId)
+
+        let st1 = try ledger.designStatus(try DesignRequest(op: .status, projectId: "proj-1", jobId: jobId1))
+        let st2 = try ledger.designStatus(try DesignRequest(op: .status, projectId: "proj-1", jobId: jobId2))
+        #expect(st1.jobId == jobId1 && st1.job?.operationId == "dual-1")
+        #expect(st2.jobId == jobId2 && st2.job?.operationId == "dual-2")
+
+        // Ambiguous status query (jobId with mismatched session) is rejected.
+        let otherOpen = try openSession(ledger, operationId: "open-other")
+        let otherSession = try #require(otherOpen.session)
+        do {
+            _ = try ledger.designStatus(try DesignRequest(op: .status, projectId: "proj-1", session: otherSession, jobId: jobId1))
+            Issue.record("Expected INVALID_INPUT for mismatched jobId + session")
+        } catch let error as DesignContractError {
+            #expect(error.code == .invalidInput && error.exitCode == 2)
+        }
+
+        // 3. Job 1 expires while queued (deadline 15_000 <= now 16_000) -> dispatch rejects and marks failed(deadline_expired).
+        clock.withLock { $0 = 16_000 }
+        #expect(try ledger.beginDesignJobExecution(jobId: jobId1) == false)
+        let expiredRes = try ledger.designResult(try DesignRequest(op: .result, projectId: "proj-1", jobId: jobId1))
+        #expect(expiredRes.job?.state == .failed && expiredRes.job?.effect == "deadline_expired")
+
+        // 4. Job 2 is invalidated by leaseGeneration drift (renew) while queued -> dispatch rejects with stale_base.
+        let renewed = try ledger.renewDesignLease(try DesignRequest(
+            op: .renew, projectId: "proj-1", operationId: "renew-drift",
+            session: sessionId, writerId: "writer-1",
+            epoch: opened.epoch, leaseGeneration: opened.leaseGeneration, ttlMs: 60_000
+        ))
+        #expect(try ledger.beginDesignJobExecution(jobId: jobId2) == false)
+        let driftRes = try ledger.designResult(try DesignRequest(op: .result, projectId: "proj-1", jobId: jobId2))
+        #expect(driftRes.job?.state == .failed && driftRes.job?.effect == "stale_base")
+
+        // 5. Non-terminal executor return in DesignJobCoordinator is NEVER coerced to succeeded -> outcome_unknown + frozen!
+        let coordinator = DesignJobCoordinator(ledger: ledger)
+        let doneSem = DispatchSemaphore(value: 0)
+        let nonTermAccepted = try coordinator.submit(try DesignRequest(
+            op: .plan, projectId: "proj-1", operationId: "non-term-1",
+            session: sessionId, writerId: "writer-1",
+            epoch: renewed.epoch, leaseGeneration: renewed.leaseGeneration
+        )) { _, _, _ in
+            defer { doneSem.signal() }
+            return .running // Buggy non-terminal return!
+        }
+        let nonTermJobId = try #require(nonTermAccepted.jobId)
+        #expect(doneSem.wait(timeout: .now() + .seconds(2)) == .success)
+        var nonTermState: DesignJobState?
+        for _ in 0..<40 {
+            nonTermState = try ledger.designResult(try DesignRequest(op: .result, projectId: "proj-1", jobId: nonTermJobId)).job?.state
+            if nonTermState == .outcomeUnknown { break }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        #expect(nonTermState == .outcomeUnknown)
+        let frozenStatus = try ledger.designStatus(try DesignRequest(op: .status, projectId: "proj-1", session: sessionId))
+        #expect(frozenStatus.frozen == true)
+
+        // 6. Close session, then replay original `open` -> returns historical receipt PLUS explicit closed/invalid state!
+        _ = try ledger.closeDesignSession(try DesignRequest(
+            op: .close, projectId: "proj-1", operationId: "close-final",
+            session: sessionId, writerId: "writer-1",
+            epoch: renewed.epoch, leaseGeneration: renewed.leaseGeneration
+        ))
+        let replayedOpen = try openSession(ledger, ttlMs: 30_000)
+        #expect(replayedOpen.session == sessionId)
+        #expect(replayedOpen.status == "opened")
+        #expect(replayedOpen.replayed == true)
+        #expect(replayedOpen.currentSessionStatus == "closed")
+        #expect(replayedOpen.sessionValid == false)
+        #expect(replayedOpen.expired == true)
+
+        #expect(try ledger.verifyDesignInvariants().isClean)
     }
 }

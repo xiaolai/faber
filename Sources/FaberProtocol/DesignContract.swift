@@ -85,6 +85,7 @@ public enum DesignContract {
 
 public enum DesignBuildProfile: String, Codable, CaseIterable, Hashable, Sendable {
     case macDesignDisabled = "mac-design-disabled"
+    case macDesignPilot = "mac-design-pilot"
     case macDesignEnabled = "mac-design-enabled"
     case offlinePortable = "offline-portable"
 }
@@ -148,6 +149,44 @@ public enum DesignOp: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var isWI002Enabled: Bool {
         stage == "wi-002"
+    }
+
+    /// Single source of truth for operations enabled in each build profile.
+    /// Source-write operations (`apply`, `revert`) remain disabled across all profiles
+    /// until WI-005 cold-proof adoption is explicitly unlocked.
+    public static func enabledOps(for profile: DesignBuildProfile) -> Set<DesignOp> {
+        switch profile {
+        case .macDesignDisabled:
+            return []
+        case .offlinePortable:
+            return [.describe]
+        case .macDesignPilot:
+            return [.describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel, .verify]
+        case .macDesignEnabled:
+            return [.describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel, .verify, .plan]
+        }
+    }
+
+    public func isEnabled(in profile: DesignBuildProfile) -> Bool {
+        Self.enabledOps(for: profile).contains(self)
+    }
+
+    public static func enabledToolGroups(for profile: DesignBuildProfile) -> [DesignToolGroup] {
+        let enabled = enabledOps(for: profile)
+        return DesignToolGroup.allCases.filter { group in
+            enabled.contains { $0.toolGroup == group }
+        }
+    }
+
+    /// Operations that support `--dry-run` / `dryRun: true` zero-mutation preflight.
+    public var supportsDryRun: Bool {
+        switch self {
+        case .describe, .open, .close, .capture, .verify, .plan:
+            return true
+        case .status, .result, .evidence, .renew, .cancel,
+             .restore, .preview, .compare, .discard, .apply, .revert:
+            return false
+        }
     }
 
     public var isReadOnly: Bool {
@@ -249,8 +288,8 @@ public enum DesignOp: String, Codable, CaseIterable, Hashable, Sendable {
             return []
         case .offlinePortable:
             return [DesignOp.describe.descriptor(enabled: true)]
-        case .macDesignEnabled:
-            return DesignOp.allCases.map { $0.descriptor(enabled: $0.isWI002Enabled) }
+        case .macDesignPilot, .macDesignEnabled:
+            return DesignOp.allCases.map { $0.descriptor(enabled: $0.isEnabled(in: profile)) }
         }
     }
 
@@ -951,6 +990,25 @@ public struct DesignRequest: Codable, Hashable, Sendable {
         if let offset, offset < 0 {
             throw DesignContractError.domain(code: .invalidInput, message: "offset must be >= 0.")
         }
+        if dryRun == true, !op.supportsDryRun {
+            if !op.isEnabled(in: .macDesignEnabled) {
+                throw DesignContractError.domain(
+                    code: .unsupported,
+                    message: "Operation '\(op.rawValue)' is disabled in this build and does not support --dry-run.",
+                    operationId: operationId,
+                    session: session,
+                    epoch: epoch
+                )
+            }
+            throw DesignContractError.domain(
+                code: .invalidInput,
+                message: "Operation '\(op.rawValue)' does not support --dry-run.",
+                hint: "Dry-run is supported for: describe, open, close, capture, verify, plan.",
+                operationId: operationId,
+                session: session,
+                epoch: epoch
+            )
+        }
 
         self.version = version
         self.op = op
@@ -1022,6 +1080,45 @@ public struct DesignRequest: Codable, Hashable, Sendable {
 
     public func normalizedRequestDigest() throws -> String {
         try DesignContract.canonicalDigest(self)
+    }
+
+    public func validateDryRun() throws {
+        guard dryRun == true else { return }
+        guard op.supportsDryRun else {
+            let code: DesignFailureCode = op.isEnabled(in: .macDesignEnabled) ? .invalidInput : .unsupported
+            throw DesignContractError.domain(
+                code: code,
+                message: "Operation '\(op.rawValue)' does not support --dry-run.",
+                operationId: operationId,
+                session: session,
+                epoch: epoch
+            )
+        }
+    }
+}
+
+public struct DesignResourceBudgetMetadata: Codable, Hashable, Sendable {
+    public let memoryCeilingBytes: UInt64
+    public let usedMemoryBytes: UInt64
+    public let availableMemoryBytes: UInt64
+    public let activeHeavyVMs: Int
+    public let canAdmit: Bool
+    public let reason: String?
+
+    public init(
+        memoryCeilingBytes: UInt64,
+        usedMemoryBytes: UInt64,
+        availableMemoryBytes: UInt64,
+        activeHeavyVMs: Int,
+        canAdmit: Bool,
+        reason: String? = nil
+    ) {
+        self.memoryCeilingBytes = memoryCeilingBytes
+        self.usedMemoryBytes = usedMemoryBytes
+        self.availableMemoryBytes = availableMemoryBytes
+        self.activeHeavyVMs = activeHeavyVMs
+        self.canAdmit = canAdmit
+        self.reason = reason
     }
 }
 
@@ -1136,6 +1233,11 @@ public struct DesignReceipt: Codable, Hashable, Sendable {
     public let profile: DesignBuildProfile?
     public let supportedMCPProtocolVersions: [String]?
     public let webSuite: DesignWebSuiteDescriptor?
+    public let dryRun: Bool?
+    public let resourceBudget: DesignResourceBudgetMetadata?
+    public let replayed: Bool?
+    public let currentSessionStatus: String?
+    public let sessionValid: Bool?
     public let frozen: Bool?
     public let expired: Bool?
     public let next: [String]?
@@ -1168,6 +1270,11 @@ public struct DesignReceipt: Codable, Hashable, Sendable {
         profile: DesignBuildProfile? = nil,
         supportedMCPProtocolVersions: [String]? = nil,
         webSuite: DesignWebSuiteDescriptor? = nil,
+        dryRun: Bool? = nil,
+        resourceBudget: DesignResourceBudgetMetadata? = nil,
+        replayed: Bool? = nil,
+        currentSessionStatus: String? = nil,
+        sessionValid: Bool? = nil,
         frozen: Bool? = nil,
         expired: Bool? = nil,
         next: [String]? = nil,
@@ -1178,7 +1285,7 @@ public struct DesignReceipt: Codable, Hashable, Sendable {
     ) {
         // Hard contract invariant: async acceptance and preview receipts are NEVER verified=true.
         let safeVerified: Bool
-        if status == "accepted" || status == "previewed" || status == "error" {
+        if status == "accepted" || status == "previewed" || status == "error" || dryRun == true {
             safeVerified = false
         } else {
             safeVerified = verified
@@ -1206,6 +1313,11 @@ public struct DesignReceipt: Codable, Hashable, Sendable {
         self.profile = profile
         self.supportedMCPProtocolVersions = supportedMCPProtocolVersions
         self.webSuite = webSuite
+        self.dryRun = dryRun
+        self.resourceBudget = resourceBudget
+        self.replayed = replayed
+        self.currentSessionStatus = currentSessionStatus
+        self.sessionValid = sessionValid
         self.frozen = frozen
         self.expired = expired
         self.next = next

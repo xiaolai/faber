@@ -1,4 +1,5 @@
 import FaberCore
+import FaberProtocol
 import FaberRuntime
 import Foundation
 
@@ -242,6 +243,39 @@ enum MCPTransport {
         ]
         if includeStructuredContent, let parsedObject {
             result["structuredContent"] = parsedObject
+        }
+        return result
+    }
+
+    static func mcpDesignToolError(
+        op: DesignOp,
+        code: DesignFailureCode,
+        message: String,
+        hint: String? = nil,
+        includeStructuredContent: Bool = false
+    ) -> [String: Any] {
+        let receipt = DesignReceipt(
+            version: DesignContract.version,
+            op: op,
+            status: "error",
+            verified: false,
+            exitCode: code.exitCode,
+            code: code,
+            retry: code.retryPolicy,
+            message: message,
+            hint: hint
+        )
+        let text = (try? CLIRunner.encodeJSON(receipt))
+            ?? #"{"version":1,"op":"describe","status":"error","verified":false,"exitCode":2,"code":"INVALID_INPUT","retry":"never"}"#
+        var result: [String: Any] = [
+            "content": [["type": "text", "text": text]],
+            "isError": true,
+        ]
+        if includeStructuredContent,
+           let data = text.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            result["structuredContent"] = parsed
         }
         return result
     }
