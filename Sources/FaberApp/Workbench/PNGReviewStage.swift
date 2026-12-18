@@ -34,9 +34,11 @@ struct PNGReviewStage: View {
             } else if session.revoked {
                 ContentUnavailableView("Review Access Removed", systemImage: "lock",
                                        description: Text("Choose a PNG to start a new review."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if session.problem != nil {
                 ContentUnavailableView("PNG Unavailable", systemImage: "photo.badge.exclamationmark",
                                        description: Text("Use File → Open Project or PNG to choose another image."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView("Opening PNG…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -287,12 +289,17 @@ struct PNGReviewNotes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
             Text("Review Notes").font(.headline)
-            if session.issues.isEmpty {
+            if session.revoked {
+                ContentUnavailableView("Notes Hidden", systemImage: "lock",
+                                       description: Text("Access to this review has been removed."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if session.issues.isEmpty {
                 ContentUnavailableView(session.output == nil ? "Preview Only" : "No Notes Yet",
                     systemImage: "text.bubble",
                     description: Text(session.output == nil
                         ? "Notes and agent replies require a connected review."
                         : "Click a point on the image or write a note about the whole version."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXL) {
