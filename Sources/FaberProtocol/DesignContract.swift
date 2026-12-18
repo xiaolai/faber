@@ -152,8 +152,9 @@ public enum DesignOp: String, Codable, CaseIterable, Hashable, Sendable {
     }
 
     /// Single source of truth for operations enabled in each build profile.
-    /// Source-write operations (`apply`, `revert`) remain disabled across all profiles
-    /// until WI-005 cold-proof adoption is explicitly unlocked.
+    /// Source-write operations (`apply`, `revert`) and unbacked async jobs (`verify`, `plan`)
+    /// remain disabled until backed by a real verified production executor that links
+    /// `jobId -> runId -> frozen A/B inputs -> per-cell evidence`.
     public static func enabledOps(for profile: DesignBuildProfile) -> Set<DesignOp> {
         switch profile {
         case .macDesignDisabled:
@@ -161,9 +162,9 @@ public enum DesignOp: String, Codable, CaseIterable, Hashable, Sendable {
         case .offlinePortable:
             return [.describe]
         case .macDesignPilot:
-            return [.describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel, .verify]
+            return [.describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel]
         case .macDesignEnabled:
-            return [.describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel, .verify, .plan]
+            return [.describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel]
         }
     }
 
@@ -181,10 +182,10 @@ public enum DesignOp: String, Codable, CaseIterable, Hashable, Sendable {
     /// Operations that support `--dry-run` / `dryRun: true` zero-mutation preflight.
     public var supportsDryRun: Bool {
         switch self {
-        case .describe, .open, .close, .capture, .verify, .plan:
+        case .describe, .open, .close, .capture:
             return true
         case .status, .result, .evidence, .renew, .cancel,
-             .restore, .preview, .compare, .discard, .apply, .revert:
+             .restore, .preview, .compare, .discard, .verify, .plan, .apply, .revert:
             return false
         }
     }
@@ -368,6 +369,7 @@ public enum DesignFailureCode: String, Codable, CaseIterable, Hashable, Sendable
     case unauthorized = "UNAUTHORIZED"
     case expiredLease = "EXPIRED_LEASE"
     case sessionFrozen = "SESSION_FROZEN"
+    case daemonUnavailable = "DAEMON_UNAVAILABLE"
 
     public var retryPolicy: DesignRetryPolicy {
         switch self {
@@ -375,7 +377,7 @@ public enum DesignFailureCode: String, Codable, CaseIterable, Hashable, Sendable
             return .refresh
         case .outcomeUnknown, .sessionFrozen:
             return .reconcile
-        case .busy:
+        case .busy, .daemonUnavailable:
             return .backoff
         case .unsupported, .idConflict, .incomparable, .invalidInput,
              .missingEvidence, .notFound, .unauthorized, .expiredLease:
@@ -395,7 +397,7 @@ public enum DesignFailureCode: String, Codable, CaseIterable, Hashable, Sendable
             return 1
         case .invalidInput:
             return 2
-        case .missingEvidence, .unsupported, .notFound:
+        case .missingEvidence, .unsupported, .notFound, .daemonUnavailable:
             return 3
         case .outcomeUnknown, .sessionFrozen:
             return 5
@@ -995,6 +997,7 @@ public struct DesignRequest: Codable, Hashable, Sendable {
                 throw DesignContractError.domain(
                     code: .unsupported,
                     message: "Operation '\(op.rawValue)' is disabled in this build and does not support --dry-run.",
+                    hint: "Inspect enabled operations with 'faber design describe --json'.",
                     operationId: operationId,
                     session: session,
                     epoch: epoch
@@ -1003,7 +1006,7 @@ public struct DesignRequest: Codable, Hashable, Sendable {
             throw DesignContractError.domain(
                 code: .invalidInput,
                 message: "Operation '\(op.rawValue)' does not support --dry-run.",
-                hint: "Dry-run is supported for: describe, open, close, capture, verify, plan.",
+                hint: "Dry-run is supported for: describe, open, close, capture.",
                 operationId: operationId,
                 session: session,
                 epoch: epoch

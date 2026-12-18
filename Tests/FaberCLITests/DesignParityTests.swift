@@ -1,6 +1,9 @@
+import CoreGraphics
 import FaberDaemonCore
 import FaberProtocol
+import FaberRuntime
 import Foundation
+import ImageIO
 import Testing
 @testable import FaberCLI
 
@@ -9,6 +12,34 @@ struct DesignParityTests {
     private let sceneDigest = String(repeating: "a", count: 64)
     private let sourceDigest = String(repeating: "b", count: 64)
     private let frameDigest = String(repeating: "c", count: 64)
+
+    private func makeValidPNG(seed: UInt8) throws -> Data {
+        let width = 4
+        let height = 4
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            pixels[i] = seed
+            pixels[i + 1] = seed &+ 30
+            pixels[i + 2] = seed &+ 60
+            pixels[i + 3] = 255
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try #require(CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let cgImage = try #require(context.makeImage())
+        let out = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        #expect(CGImageDestinationFinalize(dest))
+        return out as Data
+    }
 
     private func decodeJSON(_ text: String) throws -> [String: Any] {
         let data = try #require(text.data(using: .utf8))
@@ -108,7 +139,6 @@ struct DesignParityTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("state/faber.db"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts/sha256", isDirectory: true))
-        let persistedFrameDigest = try artifacts.put(Data("PARITY-REAL-PNG-FRAME".utf8))
         let coordinator = DesignJobCoordinator(ledger: ledger)
 
         try DesignCommands.$coordinatorOverride.withValue(coordinator) {
@@ -156,7 +186,13 @@ struct DesignParityTests {
             #expect(mcpOpenStruct["session"] as? String == sessionId)
             #expect(mcpOpenStruct["leaseGeneration"] as? Int == 1)
 
-            // 4. capture via MCP (using real persisted artifact), inspect status + evidence + result via CLI (cross-client continuity)
+            // 4. capture via MCP (using real decodable PNG with verified session provenance), inspect status + evidence + result via CLI
+            let persistedFrameDigest = try ledger.registerDesignFrame(
+                projectId: "proj-1",
+                sessionId: sessionId,
+                frameData: try makeValidPNG(seed: 1),
+                artifactStore: artifacts
+            )
             let mcpCapture = MCPServer.callTool(
                 name: "faber_design_run",
                 arguments: [
@@ -231,37 +267,25 @@ struct DesignParityTests {
         }
     }
 
-    @Test("Blocker 4: Independent-client faberd lifecycle (open, real capture, async verify, status, cancel, result, evidence) without asyncJobExecutorOverride")
+    @Test("Release-config faberd lifecycle (open, real PNG capture, status, evidence, close) without injected fake executor; verify/plan rejected as UNSUPPORTED")
     func faberdIndependentClientDesignJobLifecycle() throws {
         let dir = URL(fileURLWithPath: "/tmp/fd-\(UUID().uuidString.prefix(8))", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let paths = DaemonPaths(rootURL: dir)
 
-        let jobStarted = DispatchSemaphore(value: 0)
-        let releaseJob = DispatchSemaphore(value: 0)
-        let jobFinished = DispatchSemaphore(value: 0)
-
-        let daemonExecutor: DesignJobCoordinator.JobExecutor = { _, _, isCancelled in
-            jobStarted.signal()
-            _ = releaseJob.wait(timeout: .now() + .seconds(5))
-            defer { jobFinished.signal() }
-            return isCancelled() ? .cancelled : .succeeded
-        }
-
+        // Release configuration: NO injected fake designJobExecutor!
         let service = try FaberDaemonService(
             paths: paths,
-            designProfile: .macDesignEnabled,
-            designJobExecutor: daemonExecutor
+            designProfile: .macDesignEnabled
         )
         try service.start()
         defer { service.stop() }
 
-        // Persist a real frame in faberd's ArtifactStore before capture.
+        let ledger = try SQLiteLedger(url: paths.databaseURL)
         let store = ArtifactStore(root: paths.artifactsURL)
-        let realFrameDigest = try store.put(Data("DAEMON-REAL-PNG-BYTES".utf8))
 
-        // Client 1: opens session, captures real evidence, submits slow verify job, then exits.
-        let (sessionId, jobId): (String, String) = try {
+        // Client 1: opens session, registers a real PNG frame, captures evidence, and checks verify/plan are disabled.
+        let (sessionId, realFrameDigest): (String, String) = try {
             let client1 = FaberDaemonClient(paths: paths, timeout: 10)
             return try DesignCommands.$daemonClientOverride.withValue(client1) {
                 let openOut = CLIRunner.run(arguments: [
@@ -271,43 +295,58 @@ struct DesignParityTests {
                 #expect(openOut.exitCode == 0)
                 let sid = try #require((try decodeJSON(openOut.stdout))["session"] as? String)
 
+                let frameDigest = try ledger.registerDesignFrame(
+                    projectId: "proj-nb",
+                    sessionId: sid,
+                    frameData: try makeValidPNG(seed: 42),
+                    artifactStore: store
+                )
+
                 let capOut = CLIRunner.run(arguments: [
                     "design", "capture", "--project", "proj-nb", "--operation-id", "cap-nb-1",
                     "--session", sid, "--writer", "agent-1", "--epoch", "1",
                     "--lease-generation", "1", "--base-revision", "0",
-                    "--frame-digest", realFrameDigest, "--kind", "warm", "--json",
+                    "--frame-digest", frameDigest, "--kind", "warm", "--json",
                 ])
                 #expect(capOut.exitCode == 0)
 
-                // Submit slow verify job -> returns IMMEDIATELY with exit 0, status=accepted, verified=false
+                // Blocker 1: nonexistent builds on verify MUST fail with UNSUPPORTED (exitCode 3), NEVER succeeded!
                 let verifyOut = CLIRunner.run(arguments: [
                     "design", "verify", "--project", "proj-nb", "--operation-id", "verify-nb-1",
                     "--session", sid, "--writer", "agent-1", "--epoch", "1",
-                    "--lease-generation", "1", "--suite", "web-desktop", "--baseline", "A", "--candidate", "B", "--json",
+                    "--lease-generation", "1", "--suite", "web-desktop",
+                    "--baseline", "nonexistent-build-A", "--candidate", "nonexistent-build-B", "--json",
                 ])
-                #expect(verifyOut.exitCode == 0)
-                let acceptedObj = try decodeJSON(verifyOut.stdout)
-                #expect(acceptedObj["status"] as? String == "accepted")
-                #expect(acceptedObj["verified"] as? Bool == false)
-                let jid = try #require(acceptedObj["jobId"] as? String)
-                return (sid, jid)
+                #expect(verifyOut.exitCode == 3)
+                let verifyObj = try decodeJSON(verifyOut.stdout)
+                #expect(verifyObj["code"] as? String == "UNSUPPORTED")
+                #expect(verifyObj["status"] as? String == "error")
+                #expect(verifyObj["verified"] as? Bool == false)
+
+                let planOut = CLIRunner.run(arguments: [
+                    "design", "plan", "--project", "proj-nb", "--operation-id", "plan-nb-1",
+                    "--session", sid, "--writer", "agent-1", "--epoch", "1",
+                    "--lease-generation", "1", "--json",
+                ])
+                #expect(planOut.exitCode == 3)
+                #expect((try decodeJSON(planOut.stdout))["code"] as? String == "UNSUPPORTED")
+
+                return (sid, frameDigest)
             }
         }()
 
-        // Wait until background worker inside faberd is actively running.
-        #expect(jobStarted.wait(timeout: .now() + .seconds(2)) == .success)
-
-        // Client 2 (independent connection after Client 1 exited): queries status, evidence, cancels, and polls result!
+        // Client 2 (independent connection after Client 1 exited): queries status, evidence, renews, closes!
         let client2 = FaberDaemonClient(paths: paths, timeout: 10)
         try DesignCommands.$daemonClientOverride.withValue(client2) {
             let statusMCP = MCPServer.callTool(
                 name: "faber_design_read",
-                arguments: ["op": "status", "projectId": "proj-nb", "jobId": jobId],
+                arguments: ["op": "status", "projectId": "proj-nb", "session": sessionId],
                 includeStructuredContent: true
             )
             #expect(statusMCP["isError"] as? Bool == false)
             let statusStruct = try #require(statusMCP["structuredContent"] as? [String: Any])
-            #expect((statusStruct["job"] as? [String: Any])?["state"] as? String == "running")
+            #expect(statusStruct["status"] as? String == "active")
+            #expect(statusStruct["revision"] as? Int == 1)
 
             let evidenceMCP = MCPServer.callTool(
                 name: "faber_design_read",
@@ -317,30 +356,6 @@ struct DesignParityTests {
             #expect(evidenceMCP["isError"] as? Bool == false)
             let evItems = try #require((evidenceMCP["structuredContent"] as? [String: Any])?["evidenceItems"] as? [[String: Any]])
             #expect(evItems.count == 1 && evItems.first?["frameDigest"] as? String == realFrameDigest)
-
-            let cancelCLI = CLIRunner.run(arguments: [
-                "design", "cancel", "--project", "proj-nb", "--operation-id", "cancel-nb-1",
-                "--job-id", jobId, "--json",
-            ])
-            #expect(cancelCLI.exitCode == 0)
-            let cancelObj = try decodeJSON(cancelCLI.stdout)
-            #expect((cancelObj["job"] as? [String: Any])?["state"] as? String == "cancelling")
-            #expect((cancelObj["job"] as? [String: Any])?["cancelRequested"] as? Bool == true)
-
-            // Unblock worker and confirm clean transition to `cancelled`.
-            releaseJob.signal()
-            #expect(jobFinished.wait(timeout: .now() + .seconds(2)) == .success)
-
-            var finalState: String?
-            for _ in 0..<40 {
-                let res = CLIRunner.run(arguments: [
-                    "design", "result", "--project", "proj-nb", "--job-id", jobId, "--json",
-                ])
-                finalState = ((try? decodeJSON(res.stdout))?["job"] as? [String: Any])?["state"] as? String
-                if finalState == "cancelled" { break }
-                Thread.sleep(forTimeInterval: 0.01)
-            }
-            #expect(finalState == "cancelled")
 
             // Source write ops (apply/revert) remain disabled in faberd.
             let applyOut = CLIRunner.run(arguments: [
@@ -360,14 +375,15 @@ struct DesignParityTests {
         let coordinator = DesignJobCoordinator(ledger: ledger)
 
         try DesignCommands.$coordinatorOverride.withValue(coordinator) {
-            // 1. describe --dry-run includes resourceBudget metadata
+            // 1. describe --dry-run without a live daemon reports unavailable scheduler snapshot (never fabricated!)
             let descDry = CLIRunner.run(arguments: ["design", "describe", "--dry-run", "--json"])
             #expect(descDry.exitCode == 0)
             let descObj = try decodeJSON(descDry.stdout)
             #expect(descObj["dryRun"] as? Bool == true)
             let budget = try #require(descObj["resourceBudget"] as? [String: Any])
-            #expect((budget["memoryCeilingBytes"] as? Int ?? 0) > 0)
-            #expect(budget["canAdmit"] as? Bool == true)
+            #expect(budget["memoryCeilingBytes"] as? Int == 0)
+            #expect(budget["canAdmit"] as? Bool == false)
+            #expect(budget["reason"] as? String == "Scheduler snapshot unavailable")
 
             // 2. open --dry-run via CLI flags creates ZERO sessions
             let openDry = CLIRunner.run(arguments: [
@@ -419,7 +435,8 @@ struct DesignParityTests {
                 ],
                 includeStructuredContent: true
             )
-            #expect(mcpVerifyDry["isError"] as? Bool == false)
+            #expect(mcpVerifyDry["isError"] as? Bool == true)
+            #expect((mcpVerifyDry["structuredContent"] as? [String: Any])?["code"] as? String == "UNSUPPORTED")
 
             let mcpCloseDry = MCPServer.callTool(
                 name: "faber_design_run",
@@ -531,5 +548,141 @@ struct DesignParityTests {
         #expect(MCPTransport.isFastControlToolCallFrame(readFrame) == true)
         #expect(MCPTransport.isFastControlToolCallFrame(cancelFrame) == true)
         #expect(MCPTransport.isFastControlToolCallFrame(slowVerifyFrame) == false)
+    }
+
+    // MARK: - Re-Audit Fix Track R1 Verification Tests
+
+    @Test("High 1a: Missing flag value (--target --dry-run) and mixing --request with standalone flags fail before opening SQLite")
+    func cliFlagAmbiguityAndMixedRequestRejection() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("design-flag-ambig-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ledger = try SQLiteLedger(url: dir.appendingPathComponent("state/faber.db"))
+        let coordinator = DesignJobCoordinator(ledger: ledger)
+
+        let openJSON = #"{"version":1,"op":"open","projectId":"proj-ambig","operationId":"open-ambig-1","ownerId":"caesar","writerId":"agent-1"}"#
+
+        try DesignCommands.$coordinatorOverride.withValue(coordinator) {
+            // 1. Missing value for --target followed by --dry-run MUST fail with exitCode 2 and ZERO writes!
+            let missingVal = DesignCommands.$stdinOverride.withValue(Data(openJSON.utf8)) {
+                CLIRunner.run(arguments: ["design", "open", "--request", "-", "--target", "--dry-run", "--json"])
+            }
+            #expect(missingVal.exitCode == 2)
+
+            // 2. Mixing --request - with standalone --target value MUST fail with exitCode 2 and ZERO writes!
+            let mixedPayload = DesignCommands.$stdinOverride.withValue(Data(openJSON.utf8)) {
+                CLIRunner.run(arguments: ["design", "open", "--request", "-", "--target", "mac-host", "--json"])
+            }
+            #expect(mixedPayload.exitCode == 2)
+
+            // Confirm ZERO sessions were created in SQLite!
+            let statusCheck = CLIRunner.run(arguments: ["design", "status", "--project", "proj-ambig", "--json"])
+            #expect(statusCheck.exitCode == 3)
+            let statusObj = try decodeJSON(statusCheck.stdout)
+            #expect(statusObj["code"] as? String == "NOT_FOUND")
+        }
+    }
+
+    @Test("High 1b & High 2a: Scheduler budget reflects real faberd (including exhausted ceiling) and absent daemon returns DAEMON_UNAVAILABLE")
+    func schedulerBudgetAndDaemonOnlyWriter() throws {
+        // 1. Absent faberd socket -> DAEMON_UNAVAILABLE (exitCode 3), zero local SQLite created!
+        let absentDir = URL(fileURLWithPath: "/tmp/fd-absent-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: absentDir) }
+        let absentClient = FaberDaemonClient(paths: DaemonPaths(rootURL: absentDir), timeout: 2)
+        try DesignCommands.$daemonClientOverride.withValue(absentClient) {
+            let openFail = CLIRunner.run(arguments: [
+                "design", "open", "--project", "proj-unavail", "--operation-id", "open-1",
+                "--owner", "caesar", "--writer", "agent-1", "--json",
+            ])
+            #expect(openFail.exitCode == 3)
+            let obj = try decodeJSON(openFail.stdout)
+            #expect(obj["code"] as? String == "DAEMON_UNAVAILABLE")
+            #expect(!FileManager.default.fileExists(atPath: DaemonPaths(rootURL: absentDir).databaseURL.path))
+
+            // Dry-run budget with absent daemon reports unavailable (never fabricated).
+            let dryBudget = CLIRunner.run(arguments: ["design", "describe", "--dry-run", "--json"])
+            #expect(dryBudget.exitCode == 0)
+            let budget = try #require((try decodeJSON(dryBudget.stdout))["resourceBudget"] as? [String: Any])
+            #expect(budget["canAdmit"] as? Bool == false)
+            #expect(budget["reason"] as? String == "Scheduler snapshot unavailable")
+        }
+
+        // 2. Real faberd with exhausted memory ceiling (0 bytes) -> canAdmit == false!
+        let exhaustedDir = URL(fileURLWithPath: "/tmp/fd-exh-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: exhaustedDir) }
+        let exhaustedPaths = DaemonPaths(rootURL: exhaustedDir)
+        let exhaustedGovernor = ResourceGovernor(physicalRAM: 0, volume: exhaustedDir)
+        let exhaustedService = try FaberDaemonService(
+            paths: exhaustedPaths,
+            governor: exhaustedGovernor,
+            designProfile: .macDesignEnabled
+        )
+        try exhaustedService.start()
+        defer { exhaustedService.stop() }
+
+        let exhaustedClient = FaberDaemonClient(paths: exhaustedPaths, timeout: 5)
+        try DesignCommands.$daemonClientOverride.withValue(exhaustedClient) {
+            let dryExhausted = CLIRunner.run(arguments: ["design", "describe", "--dry-run", "--json"])
+            #expect(dryExhausted.exitCode == 0)
+            let budget = try #require((try decodeJSON(dryExhausted.stdout))["resourceBudget"] as? [String: Any])
+            #expect(budget["memoryCeilingBytes"] as? Int == 0)
+            #expect(budget["availableMemoryBytes"] as? Int == 0)
+            #expect(budget["canAdmit"] as? Bool == false)
+            #expect((budget["reason"] as? String)?.contains("exhausted") == true)
+        }
+    }
+
+    @Test("Med 1 & Blocker 1: CLI and MCP preserve identical domain error codes on disabled ops with --dry-run and tools/list hides verify/plan")
+    func cliAndMCPErrorParityAndDiscoverySync() throws {
+        // 1. tools/list faber_design_run enum MUST NOT advertise verify or plan in release profile
+        let session = MCPServerSession(protocolVersion: "2025-06-18", profile: .macDesignEnabled)
+        let listReply = try #require(try sendRPC(["jsonrpc": "2.0", "id": 1, "method": "tools/list"], session: session))
+        let tools = try #require((listReply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let runTool = try #require(tools.first { $0["name"] as? String == "faber_design_run" })
+        let runProps = try #require((runTool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        let runOps = try #require((runProps["op"] as? [String: Any])?["enum"] as? [String])
+        #expect(!runOps.contains("verify"))
+        #expect(!runOps.contains("plan"))
+
+        // 2. Disabled ops with --dry-run MUST preserve UNSUPPORTED (exitCode 3) on BOTH CLI and MCP (never generic CLI exit 2!)
+        for disabledOp in ["apply", "revert", "verify", "plan"] {
+            let cliOut = CLIRunner.run(arguments: [
+                "design", disabledOp, "--project", "proj-parity", "--operation-id", "op-\(disabledOp)",
+                "--dry-run", "--json",
+            ])
+            #expect(cliOut.exitCode == 3, "CLI 'design \(disabledOp) --dry-run' must preserve exitCode 3")
+            let cliObj = try decodeJSON(cliOut.stdout)
+            #expect(cliObj["code"] as? String == "UNSUPPORTED")
+            #expect(cliObj["status"] as? String == "error")
+            #expect(cliObj["verified"] as? Bool == false)
+
+            let toolName = (disabledOp == "apply" || disabledOp == "revert") ? "faber_design_source" : "faber_design_run"
+            let mcpOut = MCPServer.callTool(
+                name: toolName,
+                arguments: ["version": 1, "op": disabledOp, "projectId": "proj-parity", "operationId": "op-\(disabledOp)", "dryRun": true],
+                includeStructuredContent: true
+            )
+            #expect(mcpOut["isError"] as? Bool == true)
+            let mcpObj = try #require(mcpOut["structuredContent"] as? [String: Any])
+            #expect(mcpObj["code"] as? String == "UNSUPPORTED")
+            #expect(mcpObj["exitCode"] as? Int == 3)
+        }
+
+        // 3. Active op without dry-run support (`renew --dry-run`) returns INVALID_INPUT (exitCode 2) on BOTH CLI and MCP
+        let cliRenewDry = CLIRunner.run(arguments: [
+            "design", "renew", "--project", "proj-parity", "--operation-id", "op-renew-dry",
+            "--dry-run", "--json",
+        ])
+        #expect(cliRenewDry.exitCode == 2)
+        #expect((try decodeJSON(cliRenewDry.stdout))["code"] as? String == "INVALID_INPUT")
+
+        let mcpRenewDry = MCPServer.callTool(
+            name: "faber_design_run",
+            arguments: ["version": 1, "op": "renew", "projectId": "proj-parity", "operationId": "op-renew-dry", "dryRun": true],
+            includeStructuredContent: true
+        )
+        #expect(mcpRenewDry["isError"] as? Bool == true)
+        let mcpRenewObj = try #require(mcpRenewDry["structuredContent"] as? [String: Any])
+        #expect(mcpRenewObj["code"] as? String == "INVALID_INPUT")
+        #expect(mcpRenewObj["exitCode"] as? Int == 2)
     }
 }

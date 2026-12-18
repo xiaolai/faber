@@ -146,6 +146,7 @@ struct DesignContractTests {
         #expect(DesignFailureCode.missingEvidence.exitCode == 3 && DesignFailureCode.missingEvidence.retryPolicy == .never)
         #expect(DesignFailureCode.unsupported.exitCode == 3 && DesignFailureCode.unsupported.retryPolicy == .never)
         #expect(DesignFailureCode.notFound.exitCode == 3 && DesignFailureCode.notFound.retryPolicy == .never)
+        #expect(DesignFailureCode.daemonUnavailable.exitCode == 3 && DesignFailureCode.daemonUnavailable.retryPolicy == .backoff)
 
         #expect(DesignFailureCode.outcomeUnknown.exitCode == 5 && DesignFailureCode.outcomeUnknown.retryPolicy == .reconcile)
         #expect(DesignFailureCode.sessionFrozen.exitCode == 5 && DesignFailureCode.sessionFrozen.retryPolicy == .reconcile)
@@ -232,16 +233,16 @@ struct DesignContractTests {
         #expect(portableDescs.count == 1 && portableDescs.first?.op == .describe && portableDescs.first?.enabled == true)
         #expect(DesignOp.enabledToolGroups(for: .offlinePortable) == [.read])
 
-        // 3. macDesignPilot: WI-002 + verify, no plan, no source writes
+        // 3. macDesignPilot: WI-002 only; unbacked verify/plan and source writes stay disabled
         let pilotEnabled = DesignOp.enabledOps(for: .macDesignPilot)
-        #expect(pilotEnabled.contains(.verify))
+        #expect(!pilotEnabled.contains(.verify))
         #expect(!pilotEnabled.contains(.plan))
         #expect(!pilotEnabled.contains(.apply) && !pilotEnabled.contains(.revert))
         #expect(DesignOp.enabledToolGroups(for: .macDesignPilot) == [.read, .run])
 
-        // 4. macDesignEnabled: WI-002 + verify + plan, source writes still disabled
+        // 4. macDesignEnabled: WI-002 only; unbacked verify/plan and source writes stay disabled
         let fullEnabled = DesignOp.enabledOps(for: .macDesignEnabled)
-        #expect(fullEnabled.contains(.verify) && fullEnabled.contains(.plan))
+        #expect(!fullEnabled.contains(.verify) && !fullEnabled.contains(.plan))
         #expect(!fullEnabled.contains(.apply) && !fullEnabled.contains(.revert))
         #expect(DesignOp.enabledToolGroups(for: .macDesignEnabled) == [.read, .run])
         let fullDescs = DesignOp.descriptors(for: .macDesignEnabled)
@@ -253,7 +254,7 @@ struct DesignContractTests {
     @Test("DesignRequest enforces dryRun support rules and DesignReceipt keeps dryRun verified=false")
     func dryRunContractValidation() throws {
         // Supported dry-run ops decode cleanly
-        for op in [DesignOp.describe, .open, .close, .capture, .verify, .plan] {
+        for op in [DesignOp.describe, .open, .close, .capture] {
             let req = try DesignRequest(op: op, dryRun: true)
             #expect(req.dryRun == true)
             try req.validateDryRun()
@@ -269,8 +270,8 @@ struct DesignContractTests {
             }
         }
 
-        // Disabled ops reject dryRun with UNSUPPORTED (exitCode 3)
-        for op in [DesignOp.apply, .revert, .restore, .preview] {
+        // Disabled ops (including unbacked verify/plan and source writes) reject dryRun with UNSUPPORTED (exitCode 3)
+        for op in [DesignOp.verify, .plan, .apply, .revert, .restore, .preview] {
             do {
                 _ = try DesignRequest(op: op, dryRun: true)
                 Issue.record("Expected UNSUPPORTED for \(op.rawValue) --dry-run")

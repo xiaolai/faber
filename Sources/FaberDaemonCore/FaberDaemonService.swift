@@ -18,12 +18,14 @@ public final class FaberDaemonService: Sendable {
 
     public convenience init(
         paths: DaemonPaths = .standard,
+        governor: ResourceGovernor? = nil,
         designProfile: DesignBuildProfile = .macDesignEnabled,
         designJobExecutor: DesignJobCoordinator.JobExecutor? = nil
     ) throws {
         try self.init(
             paths: paths,
             runtime: RuntimeSessions(paths: paths),
+            governor: governor,
             designProfile: designProfile,
             designJobExecutor: designJobExecutor
         )
@@ -32,12 +34,14 @@ public final class FaberDaemonService: Sendable {
     init(
         paths: DaemonPaths,
         runtime: any SessionRuntime,
+        governor: ResourceGovernor? = nil,
         designProfile: DesignBuildProfile = .macDesignEnabled,
         designJobExecutor: DesignJobCoordinator.JobExecutor? = nil
     ) throws {
         let router = try DaemonRouter(
             paths: paths,
             runtime: runtime,
+            governor: governor,
             designProfile: designProfile,
             designJobExecutor: designJobExecutor
         )
@@ -367,7 +371,16 @@ final class DaemonRouter: Sendable {
             case .cancel:
                 receipt = try ledger.requestDesignCancel(request)
             case .verify, .plan:
-                let executor = designJobExecutor ?? defaultDesignJobExecutor()
+                guard let executor = designJobExecutor else {
+                    throw DesignContractError.domain(
+                        code: .unsupported,
+                        message: "Operation '\(request.op.rawValue)' is disabled: no verified production executor is configured.",
+                        hint: "Inspect enabled operations with 'faber design describe --json'.",
+                        operationId: request.operationId,
+                        session: request.session,
+                        epoch: request.epoch
+                    )
+                }
                 receipt = try designCoordinator.submit(request, executor: executor)
             case .restore, .preview, .compare, .discard, .apply, .revert:
                 throw DesignContractError.domain(
@@ -385,35 +398,15 @@ final class DaemonRouter: Sendable {
         }
     }
 
-    private func defaultDesignJobExecutor() -> DesignJobCoordinator.JobExecutor {
-        { _, request, isCancelled in
-            if isCancelled() { return .cancelled }
-            switch request.op {
-            case .verify:
-                if let suite = request.suite, suite != DesignWebSuiteDescriptor.webDesktop.suite {
-                    return .failed
-                }
-                guard let baseline = request.baseline, !baseline.isEmpty,
-                      let candidate = request.candidate, !candidate.isEmpty
-                else {
-                    return .failed
-                }
-                return isCancelled() ? .cancelled : .succeeded
-            case .plan:
-                return isCancelled() ? .cancelled : .succeeded
-            default:
-                return .failed
-            }
-        }
-    }
-
     private func health() throws -> JSONValue {
         let all = try ledger.sessions(includeSuspended: true)
         let usage = governor.usage
         return .object([
             "pid": .integer(Int64(getpid())), "version": .string("0.3.2"),
             "uptimeMs": .integer(Int64((DispatchTime.now().uptimeNanoseconds - boot) / 1_000_000)),
-            "memoryCeilingBytes": .unsigned(usage.memoryCeilingBytes), "activeHeavyVMs": .integer(Int64(usage.activeHeavyVMs)),
+            "memoryCeilingBytes": .unsigned(usage.memoryCeilingBytes),
+            "usedMemoryBytes": .unsigned(usage.reservedBytes),
+            "activeHeavyVMs": .integer(Int64(usage.activeHeavyVMs)),
             "resources": try JSONValue(encoding: usage), "sessionsCount": .integer(Int64(all.count)),
             "evictionError": evictionError.withLock { $0.map(JSONValue.string) ?? .null }
         ])
