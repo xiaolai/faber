@@ -973,21 +973,61 @@ public enum FaberUpdateVerifier {
           fi
         done
 
-        # 2. Re-verify no active design jobs started before bootout, then boot out existing faberd LaunchAgent.
+        # 2. Re-verify no active design jobs or runtime sessions started before bootout, failing closed on inconclusive checks.
         STATE_DB="$(dirname "$DAEMON_DIR")/state/faber.db"
         if [ -f "$STATE_DB" ] && command -v /usr/bin/sqlite3 >/dev/null 2>&1; then
-          ACTIVE_JOBS="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT COUNT(*) FROM design_jobs WHERE state IN ('queued','running','cancelling','reconciling');" 2>/dev/null || echo "0")"
-          case "$ACTIVE_JOBS" in
-            ''|0)
-              ;;
-            *)
+          HAS_JOBS_TABLE="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='design_jobs' LIMIT 1;" 2>/dev/null)" || {
+            record_failure "Aborted update: unable to verify faberd design ledger state before daemon restart."
+            "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+            exit 1
+          }
+          if [ "$HAS_JOBS_TABLE" = "1" ]; then
+            ACTIVE_JOBS="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT COUNT(*) FROM design_jobs WHERE state IN ('queued','running','cancelling','reconciling');" 2>/dev/null)" || {
+              record_failure "Aborted update: unable to query active design jobs before daemon restart."
+              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+              exit 1
+            }
+            if [ "$ACTIVE_JOBS" != "0" ]; then
               record_failure "Aborted update before daemon restart because active design jobs were submitted."
               "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
               exit 1
-              ;;
-          esac
+            fi
+          fi
         fi
         if "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
+          OLD_FABER="${TARGET}/Contents/Helpers/faber"
+          if [ -x "$OLD_FABER" ]; then
+            PRE_HEALTH_TMP="${DAEMON_DIR}/.pre-bootout-probe.$$"
+            rm -f "$PRE_HEALTH_TMP" 2>/dev/null || true
+            /usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$OLD_FABER" status --json > "$PRE_HEALTH_TMP" 2>/dev/null &
+            PRE_PID=$!
+            PRE_WAIT=0
+            PRE_TIMEOUT=0
+            while kill -0 "$PRE_PID" 2>/dev/null; do
+              if [ "$PRE_WAIT" -ge 15 ]; then
+                kill -9 "$PRE_PID" 2>/dev/null || true
+                PRE_TIMEOUT=1
+                break
+              fi
+              sleep 0.2
+              PRE_WAIT=$((PRE_WAIT + 1))
+            done
+            PRE_STATUS_OK=0
+            if wait "$PRE_PID" 2>/dev/null && [ "$PRE_TIMEOUT" -eq 0 ]; then
+              PRE_OUT="$(cat "$PRE_HEALTH_TMP" 2>/dev/null || true)"
+              case "$PRE_OUT" in
+                *'"sessions":[]'*|*'"sessions": []'*)
+                  PRE_STATUS_OK=1
+                  ;;
+              esac
+            fi
+            rm -f "$PRE_HEALTH_TMP" 2>/dev/null || true
+            if [ "$PRE_STATUS_OK" -ne 1 ]; then
+              record_failure "Aborted update before daemon restart because active faberd sessions were detected or daemon state was inconclusive."
+              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+              exit 1
+            fi
+          fi
           if "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null; then
             BOOTED_OUT=1
           elif "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then

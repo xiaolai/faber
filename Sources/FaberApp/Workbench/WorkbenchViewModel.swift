@@ -56,6 +56,7 @@ final class WorkbenchViewModel {
     var isPinModeEnabled: Bool = false
     var pendingPinDraft: PendingPinDraft?
     var pins: [PinRecord] = []
+    var unsyncedPinIDs: Set<String> = []
     var selectedPinId: String?
     var lastPinFeedback: String?
 

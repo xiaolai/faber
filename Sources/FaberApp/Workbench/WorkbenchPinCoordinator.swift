@@ -102,6 +102,7 @@ extension WorkbenchViewModel {
                 createdAt: ISO8601DateFormatter().string(from: Date())
             )
             pins.insert(record, at: 0)
+            unsyncedPinIDs.insert(record.pinId)
             selectedPinId = record.pinId
             pendingPinDraft = nil
             isPinModeEnabled = false
@@ -131,6 +132,7 @@ extension WorkbenchViewModel {
                             measuredRuleIds: record.measuredRuleIds,
                             note: record.note
                         )
+                        self.unsyncedPinIDs.remove(localID)
                         if let idx = self.pins.firstIndex(where: { $0.pinId == localID }) {
                             self.pins[idx] = daemonPin
                         } else {
