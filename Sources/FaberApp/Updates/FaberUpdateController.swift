@@ -151,6 +151,13 @@ final class FaberUpdateController {
                         daemonPlistURL: daemonPlistURLProvider(),
                         requestAppTermination: appTerminationRequester
                     )
+                    // If app termination is cancelled or delayed past the helper's timeout,
+                    // recover from .readyToRestart so update actions are never permanently disabled.
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(32))
+                        guard let self, case .readyToRestart(let pending) = self.state else { return }
+                        self.checker.markState(.available(pending))
+                    }
                 } catch {
                     try? FileManager.default.removeItem(at: staged.stagingRootURL)
                     throw error

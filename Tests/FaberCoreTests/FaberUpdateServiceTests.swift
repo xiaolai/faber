@@ -30,7 +30,7 @@ private actor MockFaberUpdateTransport: FaberUpdateTransport {
     }
 }
 
-@Suite("FaberUpdateService — Semver, GitHub Releases, ETag, Publisher Identity & Rollback Swap (Decision #272)")
+@Suite("FaberUpdateService — Semver, GitHub Releases, ETag, Publisher Identity & Transactional Rollback (Decision #272)")
 struct FaberUpdateServiceTests {
     @Test("Semver parses standard, v-prefixed, 2-part, and prerelease strings and orders numerically")
     func semverParsingAndOrdering() {
@@ -144,7 +144,6 @@ struct FaberUpdateServiceTests {
             transport: transport
         )
 
-        // Malformed payload must NOT commit cachedETag.
         let badResult = await checker.checkForUpdates(manual: false)
         if case .failed = badResult {
             #expect(checker.cachedETag == nil)
@@ -152,7 +151,6 @@ struct FaberUpdateServiceTests {
             Issue.record("Expected .failed on malformed payload")
         }
 
-        // Next check sends nil ETag (not "bad-etag") and discovers v0.3.5.
         let first = await checker.checkForUpdates(manual: false)
         #expect(first.availableUpdate?.version == "0.3.5")
         #expect(checker.cachedETag == "\"etag-35\"")
@@ -161,11 +159,9 @@ struct FaberUpdateServiceTests {
         #expect(checker.badgeState.trayMenuTitle == "Update to v0.3.5 & Restart…")
         #expect(checker.badgeState.isTemplateTrayIcon == false)
 
-        // 304 preserves available update and sends cached ETag.
         let second = await checker.checkForUpdates(manual: false)
         #expect(second.availableUpdate?.version == "0.3.5")
 
-        // Manual check bypasses ETag and clears badge when up-to-date.
         let third = await checker.checkForUpdates(manual: true)
         #expect(third == .upToDate)
         #expect(checker.badgeState.showsBadge == false)
@@ -193,14 +189,72 @@ struct FaberUpdateServiceTests {
             await checker.checkForUpdates(manual: false)
         }
         try? await Task.sleep(nanoseconds: 25_000_000)
-        // Overlapping check while already .checking is ignored.
         let overlapped = await checker.checkForUpdates(manual: true)
         #expect(overlapped == .checking)
 
-        // Installation transitions state to .downloading; the late check response must not overwrite it.
         checker.markState(.downloading(progress: nil))
         _ = await checkTask.value
         #expect(checker.state == .downloading(progress: nil))
+    }
+
+    @Test("Staged bundle metadata validation rejects build downgrades and missing faber or faberd helpers")
+    func stagedBundleMetadataRejectsDowngradesAndMissingHelpers() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("faber-meta-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        func makeBundle(name: String, version: String, build: String, helpers: [String]) throws -> URL {
+            let app = root.appendingPathComponent(name, isDirectory: true)
+            let contents = app.appendingPathComponent("Contents", isDirectory: true)
+            let helpersDir = contents.appendingPathComponent("Helpers", isDirectory: true)
+            try fm.createDirectory(at: helpersDir, withIntermediateDirectories: true)
+            let plist: [String: Any] = [
+                "CFBundleIdentifier": FaberUpdateVerifier.expectedBundleIdentifier,
+                "CFBundleShortVersionString": version,
+                "CFBundleVersion": build,
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: contents.appendingPathComponent("Info.plist"))
+            for h in helpers {
+                let url = helpersDir.appendingPathComponent(h)
+                try "#!/bin/sh\nexit 0\n".write(to: url, atomically: true, encoding: .utf8)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            }
+            return app
+        }
+
+        let installed = FaberVersionIdentity(version: "0.3.4", build: 8)
+        let downgradeApp = try makeBundle(name: "Downgrade.app", version: "0.3.4", build: "7", helpers: ["faber", "faberd"])
+        #expect(throws: FaberUpdateError.bundleVersionMismatch(expected: "0.3.4 (build 10)", actual: "0.3.4 (build 7)")) {
+            try FaberUpdateVerifier.verifyStagedBundleMetadata(
+                stagedAppURL: downgradeApp,
+                expectedUpdate: FaberAvailableUpdate(version: "0.3.4", build: 10),
+                installedVersion: installed
+            )
+        }
+        #expect(throws: FaberUpdateError.bundleNotNewer(installed: "0.3.4 (build 8)", staged: "0.3.4 (build 7)")) {
+            try FaberUpdateVerifier.verifyStagedBundleMetadata(
+                stagedAppURL: downgradeApp,
+                expectedUpdate: FaberAvailableUpdate(version: "0.3.4", build: 0),
+                installedVersion: installed
+            )
+        }
+
+        let missingFaberApp = try makeBundle(name: "MissingFaber.app", version: "0.3.5", build: "9", helpers: ["faberd"])
+        #expect(throws: FaberUpdateError.missingDirectHelpers("Contents/Helpers/faber")) {
+            try FaberUpdateVerifier.verifyStagedBundleMetadata(
+                stagedAppURL: missingFaberApp,
+                expectedUpdate: FaberAvailableUpdate(version: "0.3.5", build: 9),
+                installedVersion: installed
+            )
+        }
+
+        let validApp = try makeBundle(name: "Valid.app", version: "0.3.5", build: "9", helpers: ["faber", "faberd"])
+        try FaberUpdateVerifier.verifyStagedBundleMetadata(
+            stagedAppURL: validApp,
+            expectedUpdate: FaberAvailableUpdate(version: "0.3.5", build: 9),
+            installedVersion: installed
+        )
     }
 
     @Test("SHA-256 verifier, TeamIdentifier parser, LaunchAgent plist XML, and read-only bundle validation work accurately")
@@ -232,7 +286,6 @@ struct FaberUpdateServiceTests {
         #expect(parsed?["Label"] as? String == "com.lixiaolai.faber.daemon")
         #expect((parsed?["ProgramArguments"] as? [String]) == ["/Applications/Faber & Studio.app/Contents/Helpers/faberd"])
 
-        // Read-only parent directory must fail validation BEFORE app termination.
         let fm = FileManager.default
         let tempRoot = fm.temporaryDirectory.appendingPathComponent("faber-ro-test-\(UUID().uuidString)", isDirectory: true)
         let roDir = tempRoot.appendingPathComponent("readonly", isDirectory: true)
@@ -248,13 +301,13 @@ struct FaberUpdateServiceTests {
         }
     }
 
-    @Test("Executable swap script performs atomic swap, CLI/resource sync, LaunchAgent sync, and preserves pre-existing backups")
+    @Test("Executable swap script performs atomic swap, CLI/resource sync, LaunchAgent readiness check, and cleans staging")
     func executableSwapScriptHappyPath() throws {
         let env = try SwapScriptTestFixture.create()
         defer { env.cleanup() }
 
         let script = FaberUpdateVerifier.buildAtomicSwapScript(
-            parentPID: 999_999, // Non-existent PID exits wait loop immediately.
+            parentPID: 999_999,
             stagedAppPath: env.stagedAppURL.path,
             targetAppPath: env.targetAppURL.path,
             daemonPlistPath: env.daemonPlistURL.path,
@@ -268,20 +321,15 @@ struct FaberUpdateServiceTests {
         let result = try env.runScript(script)
         #expect(result.exitCode == 0)
 
-        // New bundle is in place.
         let installedMarker = try String(contentsOf: env.targetAppURL.appendingPathComponent("VERSION_MARKER"), encoding: .utf8)
         #expect(installedMarker == "0.3.5")
-
-        // Pre-existing .faber-update-backup directory was NOT deleted.
         #expect(FileManager.default.fileExists(atPath: env.preexistingBackupURL.path))
 
-        // Standalone CLI binaries and share/faber resources were both refreshed.
         let updatedCLI = try String(contentsOf: env.cliBinDir.appendingPathComponent("faber"), encoding: .utf8)
         #expect(updatedCLI.contains("NEW_FABER_0.3.5"))
         let updatedSchema = try String(contentsOf: env.cliShareDir.appendingPathComponent("schemas/marker.json"), encoding: .utf8)
         #expect(updatedSchema == #"{"version":"0.3.5"}"#)
 
-        // LaunchAgent plist points to the new bundled faberd and launchctl sequence ran cleanly.
         let plistText = try String(contentsOf: env.daemonPlistURL, encoding: .utf8)
         #expect(plistText.contains("\(env.targetAppURL.path)/Contents/Helpers/faberd"))
         let launchctlLog = try String(contentsOf: env.launchctlLogURL, encoding: .utf8)
@@ -291,15 +339,16 @@ struct FaberUpdateServiceTests {
         let openLog = try String(contentsOf: env.openLogURL, encoding: .utf8)
         #expect(openLog.contains("-n \(env.targetAppURL.path)"))
         #expect(!FileManager.default.fileExists(atPath: env.stagingRootURL.path))
+        #expect(!FileManager.default.fileExists(atPath: result.scriptURL.path))
     }
 
-    @Test("Executable swap script aborts without modifying target bundle when parent PID does not exit")
+    @Test("Executable swap script aborts without modifying target bundle and cleans staging when parent PID stays alive")
     func executableSwapScriptAbortsOnParentTimeout() throws {
         let env = try SwapScriptTestFixture.create()
         defer { env.cleanup() }
 
         let script = FaberUpdateVerifier.buildAtomicSwapScript(
-            parentPID: ProcessInfo.processInfo.processIdentifier, // Still running!
+            parentPID: ProcessInfo.processInfo.processIdentifier,
             stagedAppPath: env.stagedAppURL.path,
             targetAppPath: env.targetAppURL.path,
             daemonPlistPath: env.daemonPlistURL.path,
@@ -313,15 +362,16 @@ struct FaberUpdateServiceTests {
         let result = try env.runScript(script)
         #expect(result.exitCode != 0)
 
-        // Original bundle and plist are completely untouched.
         let installedMarker = try String(contentsOf: env.targetAppURL.appendingPathComponent("VERSION_MARKER"), encoding: .utf8)
         #expect(installedMarker == "0.3.4")
         #expect(!FileManager.default.fileExists(atPath: env.launchctlLogURL.path))
+        #expect(!FileManager.default.fileExists(atPath: env.stagingRootURL.path))
+        #expect(!FileManager.default.fileExists(atPath: result.scriptURL.path))
     }
 
-    @Test("Executable swap script rolls back target bundle and daemon plist when launchctl kickstart fails")
+    @Test("Executable swap script rolls back bundle, CLI binaries, resources, and daemon on kickstart failure")
     func executableSwapScriptRollsBackOnKickstartFailure() throws {
-        let env = try SwapScriptTestFixture.create(failKickstart: true)
+        let env = try SwapScriptTestFixture.create(failFirstKickstart: true)
         defer { env.cleanup() }
 
         let script = FaberUpdateVerifier.buildAtomicSwapScript(
@@ -331,7 +381,7 @@ struct FaberUpdateServiceTests {
             daemonPlistPath: env.daemonPlistURL.path,
             cliInstallDir: env.cliBinDir.path,
             stagingRootPath: env.stagingRootURL.path,
-            backupToken: "test-rollback",
+            backupToken: "test-rollback-kickstart",
             parentWaitMaxIterations: 2,
             launchctlPath: env.fakeLaunchctlURL.path,
             openPath: env.fakeOpenURL.path
@@ -339,13 +389,72 @@ struct FaberUpdateServiceTests {
         let result = try env.runScript(script)
         #expect(result.exitCode != 0)
 
-        // Bundle and plist were rolled back to v0.3.4 and original app was relaunched.
-        let installedMarker = try String(contentsOf: env.targetAppURL.appendingPathComponent("VERSION_MARKER"), encoding: .utf8)
-        #expect(installedMarker == "0.3.4")
-        let plistText = try String(contentsOf: env.daemonPlistURL, encoding: .utf8)
-        #expect(plistText.contains("OLD_PLIST_MARKER"))
-        let openLog = try String(contentsOf: env.openLogURL, encoding: .utf8)
-        #expect(openLog.contains("-n \(env.targetAppURL.path)"))
+        // Bundle, CLI binaries, share/faber resources, and plist were ALL rolled back to 0.3.4.
+        #expect(try String(contentsOf: env.targetAppURL.appendingPathComponent("VERSION_MARKER"), encoding: .utf8) == "0.3.4")
+        #expect(try String(contentsOf: env.cliBinDir.appendingPathComponent("faber"), encoding: .utf8).contains("OLD_FABER"))
+        #expect(try String(contentsOf: env.cliBinDir.appendingPathComponent("faberd"), encoding: .utf8).contains("OLD_FABERD"))
+        #expect(try String(contentsOf: env.cliShareDir.appendingPathComponent("schemas/marker.json"), encoding: .utf8) == #"{"version":"0.3.4"}"#)
+        #expect(try String(contentsOf: env.daemonPlistURL, encoding: .utf8).contains("OLD_PLIST_MARKER"))
+
+        // Rollback re-bootstrapped & kickstarted the previous daemon and reopened the original app.
+        let launchctlLines = try String(contentsOf: env.launchctlLogURL, encoding: .utf8).split(whereSeparator: \.isNewline)
+        #expect(launchctlLines.filter { $0.contains("kickstart -k") }.count == 2)
+        #expect(try String(contentsOf: env.openLogURL, encoding: .utf8).contains("-n \(env.targetAppURL.path)"))
+        #expect(!FileManager.default.fileExists(atPath: env.stagingRootURL.path))
+        #expect(!FileManager.default.fileExists(atPath: result.scriptURL.path))
+    }
+
+    @Test("Executable swap script rolls back completely on failed staged move or failed relaunch")
+    func executableSwapScriptRollsBackOnFailedMoveAndFailedRelaunch() throws {
+        // 1. Failed staged move (staged path does not exist) must restore original bundle & restart booted-out daemon.
+        let moveEnv = try SwapScriptTestFixture.create()
+        defer { moveEnv.cleanup() }
+        try FileManager.default.removeItem(at: moveEnv.stagedAppURL)
+
+        let moveScript = FaberUpdateVerifier.buildAtomicSwapScript(
+            parentPID: 999_999,
+            stagedAppPath: moveEnv.stagedAppURL.path,
+            targetAppPath: moveEnv.targetAppURL.path,
+            daemonPlistPath: moveEnv.daemonPlistURL.path,
+            cliInstallDir: moveEnv.cliBinDir.path,
+            stagingRootPath: moveEnv.stagingRootURL.path,
+            backupToken: "test-move-fail",
+            parentWaitMaxIterations: 2,
+            launchctlPath: moveEnv.fakeLaunchctlURL.path,
+            openPath: moveEnv.fakeOpenURL.path
+        )
+        let moveResult = try moveEnv.runScript(moveScript)
+        #expect(moveResult.exitCode != 0)
+        #expect(try String(contentsOf: moveEnv.targetAppURL.appendingPathComponent("VERSION_MARKER"), encoding: .utf8) == "0.3.4")
+        let moveLaunchctlLog = try String(contentsOf: moveEnv.launchctlLogURL, encoding: .utf8)
+        #expect(moveLaunchctlLog.contains("bootout"))
+        #expect(moveLaunchctlLog.contains("bootstrap"))
+        #expect(moveLaunchctlLog.contains("kickstart -k"))
+        #expect(!FileManager.default.fileExists(atPath: moveEnv.stagingRootURL.path))
+
+        // 2. Failed relaunch (`open -n` exits 1 on first call) must roll back bundle, CLI, resources, and daemon.
+        let openEnv = try SwapScriptTestFixture.create(failFirstOpen: true)
+        defer { openEnv.cleanup() }
+
+        let openScript = FaberUpdateVerifier.buildAtomicSwapScript(
+            parentPID: 999_999,
+            stagedAppPath: openEnv.stagedAppURL.path,
+            targetAppPath: openEnv.targetAppURL.path,
+            daemonPlistPath: openEnv.daemonPlistURL.path,
+            cliInstallDir: openEnv.cliBinDir.path,
+            stagingRootPath: openEnv.stagingRootURL.path,
+            backupToken: "test-open-fail",
+            parentWaitMaxIterations: 2,
+            launchctlPath: openEnv.fakeLaunchctlURL.path,
+            openPath: openEnv.fakeOpenURL.path
+        )
+        let openResult = try openEnv.runScript(openScript)
+        #expect(openResult.exitCode != 0)
+        #expect(try String(contentsOf: openEnv.targetAppURL.appendingPathComponent("VERSION_MARKER"), encoding: .utf8) == "0.3.4")
+        #expect(try String(contentsOf: openEnv.cliBinDir.appendingPathComponent("faber"), encoding: .utf8).contains("OLD_FABER"))
+        #expect(try String(contentsOf: openEnv.cliShareDir.appendingPathComponent("schemas/marker.json"), encoding: .utf8) == #"{"version":"0.3.4"}"#)
+        #expect(try String(contentsOf: openEnv.daemonPlistURL, encoding: .utf8).contains("OLD_PLIST_MARKER"))
+        #expect(!FileManager.default.fileExists(atPath: openEnv.stagingRootURL.path))
     }
 }
 
@@ -363,7 +472,7 @@ private struct SwapScriptTestFixture {
     let launchctlLogURL: URL
     let openLogURL: URL
 
-    static func create(failKickstart: Bool = false) throws -> SwapScriptTestFixture {
+    static func create(failFirstKickstart: Bool = false, failFirstOpen: Bool = false) throws -> SwapScriptTestFixture {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("faber-swap-fixture-\(UUID().uuidString)", isDirectory: true)
         let appsDir = root.appendingPathComponent("Apps", isDirectory: true)
@@ -417,6 +526,15 @@ private struct SwapScriptTestFixture {
 
         let launchctlLog = root.appendingPathComponent("launchctl.log")
         let openLog = root.appendingPathComponent("open.log")
+        let kickstartFailFlag = root.appendingPathComponent("fail-kickstart.once")
+        let openFailFlag = root.appendingPathComponent("fail-open.once")
+        if failFirstKickstart {
+            try "1".write(to: kickstartFailFlag, atomically: true, encoding: .utf8)
+        }
+        if failFirstOpen {
+            try "1".write(to: openFailFlag, atomically: true, encoding: .utf8)
+        }
+
         let fakeLaunchctl = toolsDir.appendingPathComponent("launchctl")
         let fakeOpen = toolsDir.appendingPathComponent("open")
 
@@ -426,7 +544,8 @@ private struct SwapScriptTestFixture {
         if [ "$1" = "print" ]; then
           exit 0
         fi
-        if [ "$1" = "kickstart" ] && [ "\(failKickstart ? "1" : "0")" = "1" ]; then
+        if [ "$1" = "kickstart" ] && [ -f '\(kickstartFailFlag.path)' ]; then
+          rm -f '\(kickstartFailFlag.path)'
           exit 1
         fi
         exit 0
@@ -434,6 +553,10 @@ private struct SwapScriptTestFixture {
         let openScript = """
         #!/bin/sh
         echo "$@" >> '\(openLog.path)'
+        if [ -f '\(openFailFlag.path)' ]; then
+          rm -f '\(openFailFlag.path)'
+          exit 1
+        fi
         exit 0
         """
         try launchctlScript.write(to: fakeLaunchctl, atomically: true, encoding: .utf8)
@@ -457,7 +580,7 @@ private struct SwapScriptTestFixture {
         )
     }
 
-    func runScript(_ script: String) throws -> (exitCode: Int32, stderr: String) {
+    func runScript(_ script: String) throws -> (exitCode: Int32, stderr: String, scriptURL: URL) {
         let scriptURL = rootURL.appendingPathComponent("swap-\(UUID().uuidString).sh")
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
@@ -471,7 +594,7 @@ private struct SwapScriptTestFixture {
         try process.run()
         let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return (process.terminationStatus, String(data: errData, encoding: .utf8) ?? "")
+        return (process.terminationStatus, String(data: errData, encoding: .utf8) ?? "", scriptURL)
     }
 
     func cleanup() {

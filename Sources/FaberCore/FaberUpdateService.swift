@@ -251,6 +251,7 @@ public enum FaberUpdateError: Error, LocalizedError, Equatable, Sendable {
     case publisherIdentityMismatch(expected: String, actual: String)
     case bundleIdentifierMismatch(expected: String, actual: String)
     case bundleVersionMismatch(expected: String, actual: String)
+    case bundleNotNewer(installed: String, staged: String)
     case missingDirectHelpers(String)
 
     public var errorDescription: String? {
@@ -281,6 +282,8 @@ public enum FaberUpdateError: Error, LocalizedError, Equatable, Sendable {
             return "Update bundle identifier mismatch (expected \(expected), got \(actual))."
         case .bundleVersionMismatch(let expected, let actual):
             return "Update bundle version mismatch (expected \(expected), got \(actual))."
+        case .bundleNotNewer(let installed, let staged):
+            return "Refusing to install non-newer build \(staged) over installed \(installed)."
         case .missingDirectHelpers(let detail):
             return "Staged update is missing required Direct-build helpers: \(detail)"
         }
@@ -562,6 +565,56 @@ public enum FaberUpdateVerifier {
         return nil
     }
 
+    /// Validates staged bundle identifier, advertised semver + build number, non-downgrade vs installed bundle,
+    /// and presence of BOTH Direct-build helper binaries (`faber` and `faberd`).
+    public static func verifyStagedBundleMetadata(
+        stagedAppURL: URL,
+        expectedUpdate: FaberAvailableUpdate,
+        installedVersion: FaberVersionIdentity?
+    ) throws {
+        guard let bundle = Bundle(url: stagedAppURL),
+              let identifier = bundle.bundleIdentifier,
+              identifier == expectedBundleIdentifier else {
+            let actual = Bundle(url: stagedAppURL)?.bundleIdentifier ?? "<missing>"
+            throw FaberUpdateError.bundleIdentifierMismatch(
+                expected: expectedBundleIdentifier,
+                actual: actual
+            )
+        }
+
+        let stagedVersion = (bundle.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
+        let stagedBuild = (bundle.infoDictionary?["CFBundleVersion"] as? String).flatMap(Int.init) ?? 0
+        if let expectedSemver = FaberSemver(parsing: expectedUpdate.version) {
+            guard let actualSemver = FaberSemver(parsing: stagedVersion), actualSemver == expectedSemver else {
+                throw FaberUpdateError.bundleVersionMismatch(
+                    expected: expectedSemver.description,
+                    actual: stagedVersion.isEmpty ? "<missing>" : stagedVersion
+                )
+            }
+        }
+        if expectedUpdate.build > 0 && stagedBuild != expectedUpdate.build {
+            throw FaberUpdateError.bundleVersionMismatch(
+                expected: "\(expectedUpdate.version) (build \(expectedUpdate.build))",
+                actual: "\(stagedVersion) (build \(stagedBuild))"
+            )
+        }
+
+        let stagedIdentity = FaberVersionIdentity(version: stagedVersion, build: stagedBuild)
+        if let installedVersion, !stagedIdentity.isNewer(than: installedVersion) {
+            throw FaberUpdateError.bundleNotNewer(
+                installed: "\(installedVersion.version) (build \(installedVersion.build))",
+                staged: "\(stagedIdentity.version) (build \(stagedIdentity.build))"
+            )
+        }
+
+        for helperName in ["faber", "faberd"] {
+            let helperURL = stagedAppURL.appendingPathComponent("Contents/Helpers/\(helperName)")
+            guard FileManager.default.isExecutableFile(atPath: helperURL.path) else {
+                throw FaberUpdateError.missingDirectHelpers("Contents/Helpers/\(helperName)")
+            }
+        }
+    }
+
     /// Validates that `targetAppURL` is an existing `.app` bundle inside a writable parent directory
     /// BEFORE terminating the app or modifying any daemon state.
     public static func validateTargetBundleWritable(_ targetAppURL: URL) throws {
@@ -614,13 +667,14 @@ public enum FaberUpdateVerifier {
         """
     }
 
-    /// Generates a detached POSIX shell script with full rollback guarantees:
-    /// 1. Waits for `parentPID` to exit cleanly; ABORTS without touching anything if still alive at timeout.
-    /// 2. Boots out `com.lixiaolai.faber.daemon` (verifying unload if loaded).
-    /// 3. Moves `targetAppPath` to a unique backup path (never deleting any pre-existing backup) and moves `stagedAppPath` into place.
-    /// 4. Refreshes regular-file copies in `cliInstallDir` (`faber`, `faberd`) AND matching `share/faber/{conformance,stacks,guidelines,schemas}` resources.
-    /// 5. Atomically writes the updated `com.lixiaolai.faber.daemon` LaunchAgent plist, bootstraps it, and kickstarts it — rolling back on ANY failure.
-    /// 6. Relaunches `Faber.app` (`open -n`); ONLY deletes the unique backup and staging artifacts after all steps succeed.
+    /// Generates a detached POSIX shell script with full transactional rollback and staging cleanup:
+    /// 1. `trap cleanup_staging EXIT` ensures temporary staging artifacts and swap script never leak on any exit path.
+    /// 2. Waits for `parentPID` to exit cleanly; ABORTS without modifying anything if still alive at timeout.
+    /// 3. Boots out `com.lixiaolai.faber.daemon` (verifying unload if loaded) and records `BOOTED_OUT=1` for recovery.
+    /// 4. Moves `targetAppPath` to a unique backup path (never deleting any pre-existing backup) and moves `stagedAppPath` into place.
+    /// 5. Transactionally backs up and refreshes standalone `cliInstallDir/{faber,faberd}` AND `share/faber/{conformance,stacks,guidelines,schemas}` — rolling back ALL of them on failure.
+    /// 6. Atomically writes the updated `com.lixiaolai.faber.daemon` LaunchAgent plist, bootstraps it, kickstarts it, and verifies daemon readiness via `launchctl print` — rolling back on ANY failure.
+    /// 7. Relaunches `Faber.app` (`open -n`); ONLY deletes unique backups after every step succeeds.
     public static func buildAtomicSwapScript(
         parentPID: Int32,
         stagedAppPath: String,
@@ -638,6 +692,7 @@ public enum FaberUpdateVerifier {
         let qTarget = shellQuote(targetAppPath)
         let qBackup = shellQuote("\(targetAppPath).faber-backup-\(backupToken)")
         let qFailedTarget = shellQuote("\(targetAppPath).faber-failed-\(backupToken)")
+        let qCLIBackupDir = shellQuote("\(targetAppPath).faber-cli-backup-\(backupToken)")
         let qDaemonLabel = shellQuote(daemonLabel)
         let qDaemonPlist = shellQuote(daemonPlistPath)
         let qDaemonPlistBackup = shellQuote("\(daemonPlistPath).bak-\(backupToken)")
@@ -659,10 +714,11 @@ public enum FaberUpdateVerifier {
             label: daemonLabel
         )
         let qPlistContent = shellQuote(plistContent)
+        let assetList = cliAssetDirectories.joined(separator: " ")
 
         let cliSyncBlock: String
+        let cliRollbackBlock: String
         if !qCLIDir.isEmpty {
-            let assetList = cliAssetDirectories.joined(separator: " ")
             cliSyncBlock = """
             if [ -d \(qCLIDir) ]; then
               DID_SYNC_CLI=0
@@ -674,6 +730,9 @@ public enum FaberUpdateVerifier {
                 fi
                 helper_dst=\(qCLIDir)"/${helper_name}"
                 if [ -x "$helper_src" ] && [ -f "$helper_dst" ] && [ ! -L "$helper_dst" ]; then
+                  mkdir -p "${CLI_BACKUP_DIR}/bin" || { rollback; exit 1; }
+                  cp -p "$helper_dst" "${CLI_BACKUP_DIR}/bin/${helper_name}" || { rollback; exit 1; }
+                  CLI_MODIFIED=1
                   tmp_dst=\(qCLIDir)"/.${helper_name}.update.$$"
                   if ! (cp "$helper_src" "$tmp_dst" && chmod 755 "$tmp_dst" && mv -f "$tmp_dst" "$helper_dst"); then
                     rm -f "$tmp_dst" 2>/dev/null || true
@@ -684,7 +743,7 @@ public enum FaberUpdateVerifier {
                 fi
               done
               if [ "$DID_SYNC_CLI" -eq 1 ]; then
-                mkdir -p \(qCLIShareDir) || { rollback; exit 1; }
+                mkdir -p \(qCLIShareDir) "${CLI_BACKUP_DIR}/share" || { rollback; exit 1; }
                 for asset_dir in \(assetList); do
                   src_asset=\(qResourcesDir)"/${asset_dir}"
                   dst_asset=\(qCLIShareDir)"/${asset_dir}"
@@ -696,7 +755,13 @@ public enum FaberUpdateVerifier {
                       rollback
                       exit 1
                     fi
-                    rm -rf "$dst_asset" 2>/dev/null || true
+                    if [ -e "$dst_asset" ]; then
+                      if ! mv "$dst_asset" "${CLI_BACKUP_DIR}/share/${asset_dir}"; then
+                        rm -rf "$tmp_asset" 2>/dev/null || true
+                        rollback
+                        exit 1
+                      fi
+                    fi
                     if ! mv "$tmp_asset" "$dst_asset"; then
                       rm -rf "$tmp_asset" 2>/dev/null || true
                       rollback
@@ -707,11 +772,28 @@ public enum FaberUpdateVerifier {
               fi
             fi
             """
+
+            cliRollbackBlock = """
+            if [ "$CLI_MODIFIED" -eq 1 ]; then
+              for helper_name in faber faberd; do
+                if [ -f "${CLI_BACKUP_DIR}/bin/${helper_name}" ]; then
+                  mv -f "${CLI_BACKUP_DIR}/bin/${helper_name}" \(qCLIDir)"/${helper_name}" 2>/dev/null || true
+                fi
+              done
+              for asset_dir in \(assetList); do
+                if [ -e "${CLI_BACKUP_DIR}/share/${asset_dir}" ]; then
+                  rm -rf \(qCLIShareDir)"/${asset_dir}" 2>/dev/null || true
+                  mv "${CLI_BACKUP_DIR}/share/${asset_dir}" \(qCLIShareDir)"/${asset_dir}" 2>/dev/null || true
+                fi
+              done
+            fi
+            """
         } else {
             cliSyncBlock = ""
+            cliRollbackBlock = ""
         }
 
-        let stagingCleanup = qStagingRoot.isEmpty ? "" : "rm -rf \(qStagingRoot) 2>/dev/null || true"
+        let stagingCleanupLine = qStagingRoot.isEmpty ? ":" : "rm -rf \(qStagingRoot) 2>/dev/null || true"
 
         return """
         #!/bin/sh
@@ -725,12 +807,23 @@ public enum FaberUpdateVerifier {
         TARGET=\(qTarget)
         BACKUP=\(qBackup)
         FAILED_TARGET=\(qFailedTarget)
+        CLI_BACKUP_DIR=\(qCLIBackupDir)
         DAEMON_PLIST=\(qDaemonPlist)
         DAEMON_PLIST_BACKUP=\(qDaemonPlistBackup)
         DAEMON_DIR=\(qDaemonDir)
         NEW_FABERD=\(qNewFaberd)
+        BOOTED_OUT=0
         SWAPPED=0
+        CLI_MODIFIED=0
         PLIST_MODIFIED=0
+
+        cleanup_staging() {
+          rm -rf "$CLI_BACKUP_DIR" 2>/dev/null || true
+          rm -f "$DAEMON_PLIST_BACKUP" 2>/dev/null || true
+          \(stagingCleanupLine)
+          rm -f "$0" 2>/dev/null || true
+        }
+        trap cleanup_staging EXIT
 
         rollback() {
           if [ "$SWAPPED" -eq 1 ] && [ -e "$BACKUP" ]; then
@@ -741,10 +834,17 @@ public enum FaberUpdateVerifier {
             mv "$BACKUP" "$TARGET" 2>/dev/null || true
             rm -rf "$FAILED_TARGET" 2>/dev/null || true
           fi
+          \(cliRollbackBlock)
           if [ "$PLIST_MODIFIED" -eq 1 ]; then
             "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null || true
             if [ -e "$DAEMON_PLIST_BACKUP" ]; then
               mv -f "$DAEMON_PLIST_BACKUP" "$DAEMON_PLIST" 2>/dev/null || true
+            else
+              rm -f "$DAEMON_PLIST" 2>/dev/null || true
+            fi
+          fi
+          if [ "$BOOTED_OUT" -eq 1 ] || [ "$PLIST_MODIFIED" -eq 1 ]; then
+            if [ -e "$DAEMON_PLIST" ]; then
               "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST" 2>/dev/null || true
               "$LAUNCHCTL" kickstart -k "$SERVICE" 2>/dev/null || true
             fi
@@ -767,22 +867,26 @@ public enum FaberUpdateVerifier {
 
         # 2. Boot out existing faberd LaunchAgent if loaded; fail cleanly if it cannot be unloaded.
         if "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
-          if ! "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null; then
-            if "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
-              echo "Failed to boot out existing $SERVICE; aborting update swap." >&2
-              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-              exit 1
-            fi
+          if "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null; then
+            BOOTED_OUT=1
+          elif "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
+            echo "Failed to boot out existing $SERVICE; aborting update swap." >&2
+            "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+            exit 1
+          else
+            BOOTED_OUT=1
           fi
         fi
 
         # 3. Atomic bundle swap preserving a unique backup until ALL steps succeed.
         if [ -e "$BACKUP" ]; then
           echo "Unexpected existing backup at $BACKUP; aborting update swap." >&2
+          rollback
           exit 1
         fi
         if [ -e "$TARGET" ]; then
           if ! mv "$TARGET" "$BACKUP"; then
+            rollback
             exit 1
           fi
         fi
@@ -790,15 +894,15 @@ public enum FaberUpdateVerifier {
           if [ -e "$BACKUP" ]; then
             mv "$BACKUP" "$TARGET" 2>/dev/null || true
           fi
-          "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+          rollback
           exit 1
         fi
         SWAPPED=1
 
-        # 4. Refresh standalone ~/.local/bin helper copies and matching ~/.local/share/faber resources.
+        # 4. Transactionally refresh standalone ~/.local/bin helper copies and ~/.local/share/faber resources.
         \(cliSyncBlock)
 
-        # 5. Sync and kickstart com.lixiaolai.faber.daemon pointing to the new bundled faberd.
+        # 5. Sync, bootstrap, kickstart, and verify readiness of com.lixiaolai.faber.daemon.
         if [ ! -x "$NEW_FABERD" ]; then
           echo "Updated bundle missing executable faberd at $NEW_FABERD; rolling back." >&2
           rollback
@@ -829,6 +933,12 @@ public enum FaberUpdateVerifier {
           rollback
           exit 1
         fi
+        sleep 0.2
+        if ! "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
+          echo "Daemon $SERVICE failed readiness check after kickstart; rolling back." >&2
+          rollback
+          exit 1
+        fi
 
         # 6. Relaunch Faber.app; rollback if relaunch fails.
         if ! "$OPEN_BIN" -n "$TARGET"; then
@@ -836,11 +946,8 @@ public enum FaberUpdateVerifier {
           exit 1
         fi
 
-        # 7. All steps succeeded — clean up unique backup, plist backup, staging artifacts, and self.
+        # 7. All steps succeeded — delete unique app backup (EXIT trap removes staging, CLI backup, plist backup, and self).
         rm -rf "$BACKUP" 2>/dev/null || true
-        rm -f "$DAEMON_PLIST_BACKUP" 2>/dev/null || true
-        \(stagingCleanup)
-        rm -f "$0" 2>/dev/null || true
         """
     }
 
@@ -860,7 +967,7 @@ public enum FaberUpdateVerifier {
 
 #if os(macOS)
 /// Direct-distribution macOS self-updater:
-/// validate target -> download -> SHA-256 -> background extract DMG/ZIP -> bundle ID, version, helper & publisher codesign verify -> bootout faberd -> atomic swap with rollback -> sync & kickstart LaunchAgent -> relaunch.
+/// validate target -> download -> SHA-256 -> background extract DMG/ZIP -> bundle ID, version/build, non-downgrade, helpers & publisher codesign verify -> bootout faberd -> transactional swap with rollback -> sync, kickstart & verify LaunchAgent -> relaunch.
 @MainActor
 public final class FaberMacUpdateInstaller {
     private let session: URLSession
@@ -901,6 +1008,8 @@ public final class FaberMacUpdateInstaller {
             }
         }
 
+        let installedIdentity = Self.readInstalledVersion(of: targetAppURL)
+
         let stagedAppURL = try await Task.detached(priority: .userInitiated) {
             if let expectedSHA = update.sha256, !expectedSHA.isEmpty {
                 try FaberUpdateVerifier.verifySHA256(data: data, expectedHex: expectedSHA)
@@ -919,7 +1028,11 @@ public final class FaberMacUpdateInstaller {
                 extractedAppURL = try Self.extractAppFromZip(downloadedFile, into: stagingRoot)
             }
 
-            try Self.verifyStagedBundle(extractedAppURL, expectedUpdate: update)
+            try FaberUpdateVerifier.verifyStagedBundleMetadata(
+                stagedAppURL: extractedAppURL,
+                expectedUpdate: update,
+                installedVersion: installedIdentity
+            )
             try Self.verifyPublisherAndCodeSignature(stagedAppURL: extractedAppURL, installedTargetURL: targetAppURL)
             return extractedAppURL
         }.value
@@ -973,6 +1086,16 @@ public final class FaberMacUpdateInstaller {
         requestAppTermination()
     }
 
+    private nonisolated static func readInstalledVersion(of targetAppURL: URL) -> FaberVersionIdentity? {
+        guard let bundle = Bundle(url: targetAppURL),
+              let shortVersion = bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
+              !shortVersion.isEmpty else {
+            return nil
+        }
+        let build = (bundle.infoDictionary?["CFBundleVersion"] as? String).flatMap(Int.init) ?? 0
+        return FaberVersionIdentity(version: shortVersion, build: build)
+    }
+
     private nonisolated static func extractAppFromZip(_ zipURL: URL, into stagingRoot: URL) throws -> URL {
         let unpackDir = stagingRoot.appendingPathComponent("unpacked", isDirectory: true)
         try FileManager.default.createDirectory(at: unpackDir, withIntermediateDirectories: true)
@@ -1004,30 +1127,6 @@ public final class FaberMacUpdateInstaller {
         return copiedApp
     }
 
-    private nonisolated static func verifyStagedBundle(_ appURL: URL, expectedUpdate: FaberAvailableUpdate) throws {
-        guard let bundle = Bundle(url: appURL),
-              let identifier = bundle.bundleIdentifier,
-              identifier == FaberUpdateVerifier.expectedBundleIdentifier else {
-            let actual = Bundle(url: appURL)?.bundleIdentifier ?? "<missing>"
-            throw FaberUpdateError.bundleIdentifierMismatch(
-                expected: FaberUpdateVerifier.expectedBundleIdentifier,
-                actual: actual
-            )
-        }
-
-        let stagedVersion = (bundle.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
-        if let expectedSemver = FaberSemver(parsing: expectedUpdate.version) {
-            guard let actualSemver = FaberSemver(parsing: stagedVersion), actualSemver == expectedSemver else {
-                throw FaberUpdateError.bundleVersionMismatch(expected: expectedSemver.description, actual: stagedVersion.isEmpty ? "<missing>" : stagedVersion)
-            }
-        }
-
-        let faberdURL = appURL.appendingPathComponent("Contents/Helpers/faberd")
-        guard FileManager.default.isExecutableFile(atPath: faberdURL.path) else {
-            throw FaberUpdateError.missingDirectHelpers("Contents/Helpers/faberd")
-        }
-    }
-
     private nonisolated static func verifyPublisherAndCodeSignature(
         stagedAppURL: URL,
         installedTargetURL: URL
@@ -1046,7 +1145,6 @@ public final class FaberMacUpdateInstaller {
             arguments: ["--verify", "--deep", "--strict", "-R", requirement, stagedAppURL.path]
         )
         guard verifyResult.exitCode == 0 else {
-            // Check if the staged bundle has a different TeamIdentifier for a clearer error.
             if let stagedInfo = try? runTool("/usr/bin/codesign", arguments: ["-dvv", stagedAppURL.path]),
                let actualTeamID = FaberUpdateVerifier.parseTeamIdentifier(fromCodesignInfo: stagedInfo.stderr),
                actualTeamID != expectedTeamID {
