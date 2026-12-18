@@ -31,24 +31,40 @@ private actor MockFaberUpdateTransport: FaberUpdateTransport {
 }
 
 private final class MockInstallerURLProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var routes: [URL: Data] = [:]
+
+    static func register(url: URL, data: Data) {
+        lock.lock()
+        routes[url] = data
+        lock.unlock()
+    }
+
+    static func unregister(url: URL) {
+        lock.lock()
+        routes.removeValue(forKey: url)
+        lock.unlock()
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let handler = Self.handler else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        do {
-            let (response, data) = try handler(request)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
-        } catch {
-            client?.urlProtocol(self, didFailWithError: error)
+        Self.lock.lock()
+        let data = Self.routes[url]
+        Self.lock.unlock()
+        guard let data else {
+            client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
+            return
         }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {}
@@ -335,13 +351,10 @@ struct FaberUpdateServiceTests {
 
         let zipData = try Data(contentsOf: zipFile)
         let zipSHA = FaberUpdateVerifier.sha256Hex(of: zipData)
-        let downloadURL = URL(string: "https://updates.example.invalid/Faber-0.3.5-arm64.zip")!
+        let downloadURL = URL(string: "https://updates.example.invalid/\(UUID().uuidString)/Faber-0.3.5-arm64.zip")!
 
-        MockInstallerURLProtocol.handler = { request in
-            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            return (response, zipData)
-        }
-        defer { MockInstallerURLProtocol.handler = nil }
+        MockInstallerURLProtocol.register(url: downloadURL, data: zipData)
+        defer { MockInstallerURLProtocol.unregister(url: downloadURL) }
 
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockInstallerURLProtocol.self]
@@ -462,37 +475,73 @@ struct FaberUpdateServiceTests {
 
         let dmgData = try Data(contentsOf: dmgFile)
         let dmgSHA = FaberUpdateVerifier.sha256Hex(of: dmgData)
-        let downloadURL = URL(string: "https://updates.example.invalid/Faber-0.3.5-arm64.dmg")!
+        let downloadURL = URL(string: "https://updates.example.invalid/\(UUID().uuidString)/Faber-0.3.5-arm64.dmg")!
 
-        MockInstallerURLProtocol.handler = { request in
-            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            return (response, dmgData)
-        }
-        defer { MockInstallerURLProtocol.handler = nil }
+        MockInstallerURLProtocol.register(url: downloadURL, data: dmgData)
+        defer { MockInstallerURLProtocol.unregister(url: downloadURL) }
 
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockInstallerURLProtocol.self]
         let session = URLSession(configuration: config)
-        let installer = FaberMacUpdateInstaller(session: session) { exe, args in
-            if exe == "/usr/bin/codesign" {
-                if args.first == "-dvv" { return (0, "TeamIdentifier=TEAM_FABER1\n") }
-                if args.first == "--verify" { return (0, "") }
-            }
-            return try FaberMacUpdateInstaller.runTool(exe, arguments: args)
-        }
-
         let update = FaberAvailableUpdate(
             version: "0.3.5",
             build: 9,
             downloadURL: downloadURL,
             sha256: dmgSHA
         )
-        let staged = try await installer.downloadVerifyAndStage(
+
+        func hdiutilInfoContains(_ needle: String) -> Bool {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            proc.arguments = ["info"]
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = FileHandle.nullDevice
+            guard (try? proc.run()) != nil else { return false }
+            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            proc.waitUntilExit()
+            return out.contains(needle)
+        }
+
+        // 1. Success path: real hdiutil attach -> copy -> detach; mount point must be detached afterwards.
+        let acceptingInstaller = FaberMacUpdateInstaller(session: session) { exe, args in
+            if exe == "/usr/bin/codesign" {
+                if args.first == "-dvv" { return (0, "TeamIdentifier=TEAM_FABER1\n") }
+                if args.first == "--verify" { return (0, "") }
+            }
+            return try FaberMacUpdateInstaller.runTool(exe, arguments: args)
+        }
+        let staged = try await acceptingInstaller.downloadVerifyAndStage(
             update: update,
             targetAppURL: installedApp
         ) { _ in }
         defer { try? fm.removeItem(at: staged.stagingRootURL) }
         #expect(fm.fileExists(atPath: staged.stagedAppURL.appendingPathComponent("Contents/Helpers/faberd").path))
+        #expect(hdiutilInfoContains(staged.stagingRootURL.path) == false)
+
+        // 2. Failure after DMG mount: mismatched publisher must still detach DMG and remove staging directory.
+        let rejectingInstaller = FaberMacUpdateInstaller(session: session) { exe, args in
+            if exe == "/usr/bin/codesign" {
+                if args.first == "-dvv", let path = args.last {
+                    return (0, path == installedApp.path ? "TeamIdentifier=TEAM_FABER1\n" : "TeamIdentifier=EVIL_TEAM9\n")
+                }
+                if args.first == "--verify" { return (1, "code requirement mismatch") }
+            }
+            return try FaberMacUpdateInstaller.runTool(exe, arguments: args)
+        }
+        do {
+            _ = try await rejectingInstaller.downloadVerifyAndStage(
+                update: update,
+                targetAppURL: installedApp
+            ) { _ in }
+            Issue.record("Expected DMG update with wrong publisher to fail")
+        } catch let error as FaberUpdateError {
+            #expect(error == .publisherIdentityMismatch(expected: "TEAM_FABER1", actual: "EVIL_TEAM9"))
+        }
+        let leftovers = try fm.contentsOfDirectory(atPath: appsDir.path)
+            .filter { $0.hasPrefix(".faber-update-stage-") && $0 != staged.stagingRootURL.lastPathComponent }
+        #expect(leftovers.isEmpty)
+        #expect(hdiutilInfoContains(appsDir.path) == false)
     }
 
     @Test("SHA-256 verifier, TeamIdentifier parser, LaunchAgent plist XML, and read-only bundle validation work accurately")

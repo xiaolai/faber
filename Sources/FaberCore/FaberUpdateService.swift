@@ -868,6 +868,11 @@ public enum FaberUpdateVerifier {
           printf '%s\\n' "$1" > "$FAILURE_LOG" 2>/dev/null || true
         }
 
+        append_failure() {
+          mkdir -p "$DAEMON_DIR" 2>/dev/null || true
+          printf '%s\\n' "$1" >> "$FAILURE_LOG" 2>/dev/null || true
+        }
+
         cleanup_staging() {
           # Preserve recovery copies if rollback failed so user files are never destroyed.
           if [ "$UPDATE_COMMITTED" -eq 1 ] || [ "$ROLLBACK_OK" -eq 1 ]; then
@@ -911,9 +916,11 @@ public enum FaberUpdateVerifier {
             if [ -e "$DAEMON_PLIST" ]; then
               if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST" 2>/dev/null; then
                 ROLLBACK_OK=0
+                append_failure "Rollback failed to re-bootstrap previous faberd LaunchAgent."
               fi
               if ! "$LAUNCHCTL" kickstart -k "$SERVICE" 2>/dev/null; then
                 ROLLBACK_OK=0
+                append_failure "Rollback failed to restart previous faberd LaunchAgent."
               fi
             fi
           fi
@@ -1145,6 +1152,7 @@ public final class FaberMacUpdateInstaller {
         return (stagedAppURL, stagingRoot)
     }
 
+    @discardableResult
     public func syncDaemonAndLaunchSwap(
         stagedAppURL: URL,
         stagingRootURL: URL? = nil,
@@ -1152,7 +1160,7 @@ public final class FaberMacUpdateInstaller {
         daemonPlistURL: URL? = nil,
         failureLogURL: URL? = nil,
         requestAppTermination: @escaping @MainActor () -> Void
-    ) throws {
+    ) throws -> Process {
         try FaberUpdateVerifier.validateTargetBundleWritable(targetAppURL)
 
         let resolvedDaemonPlist = daemonPlistURL
@@ -1189,6 +1197,7 @@ public final class FaberMacUpdateInstaller {
         }
 
         requestAppTermination()
+        return helper
     }
 
     private nonisolated static func readInstalledVersion(of targetAppURL: URL) -> FaberVersionIdentity? {

@@ -168,5 +168,39 @@ struct FaberUpdateControllerTests {
         #expect(controller.state == .failed("Updated faberd failed daemon.health readiness check after kickstart."))
         #expect(!FileManager.default.fileExists(atPath: logURL.path))
     }
+
+    @Test("StudioViewModel preserves and restores full project including hidden layers across update restart")
+    @MainActor
+    func studioViewModelPreservesProjectAcrossUpdateRestart() throws {
+        let recoveryDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-recovery-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: recoveryDir) }
+
+        let originalVM = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: false,
+            dockIconUpdater: { _ in }
+        )
+        originalVM.project.name = "My Unexported Icon"
+        if let firstID = originalVM.project.foregroundLayers.first?.id {
+            originalVM.toggleLayerVisibility(firstID)
+        }
+        #expect(originalVM.project.foregroundLayers.count == 1)
+        #expect(originalVM.visibleProject.foregroundLayers.isEmpty)
+
+        try originalVM.savePendingUpdateRecoverySnapshot(to: recoveryDir)
+
+        let relaunchedVM = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: false,
+            dockIconUpdater: { _ in }
+        )
+        #expect(relaunchedVM.project.name != "My Unexported Icon")
+        let restored = relaunchedVM.restorePendingUpdateRecoverySnapshotIfPresent(from: recoveryDir)
+        #expect(restored == true)
+        #expect(relaunchedVM.project.name == "My Unexported Icon")
+        #expect(relaunchedVM.project.foregroundLayers.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: recoveryDir.path))
+    }
 }
 #endif

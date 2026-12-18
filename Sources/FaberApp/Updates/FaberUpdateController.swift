@@ -28,7 +28,7 @@ final class FaberUpdateController {
     private(set) var availableUpdate: FaberAvailableUpdate?
     private(set) var lastCheckedAt: Date?
     private(set) var badgeState: FaberUpdateBadgeState = .from(availableUpdate: nil)
-    var onBeforeTermination: (@MainActor () -> Void)?
+    var onBeforeTermination: (@MainActor () throws -> Void)?
     private var didStartPeriodicChecks = false
     private var isInstalling = false
 
@@ -174,8 +174,8 @@ final class FaberUpdateController {
                     self?.checker.markState(nextState)
                 }
                 do {
-                    onBeforeTermination?()
-                    try installer.syncDaemonAndLaunchSwap(
+                    try onBeforeTermination?()
+                    let helper = try installer.syncDaemonAndLaunchSwap(
                         stagedAppURL: staged.stagedAppURL,
                         stagingRootURL: staged.stagingRootURL,
                         targetAppURL: targetAppURL,
@@ -183,11 +183,12 @@ final class FaberUpdateController {
                         failureLogURL: failureLogURLProvider(),
                         requestAppTermination: appTerminationRequester
                     )
-                    // If app termination is cancelled or delayed past the helper's timeout,
-                    // consume any persisted timeout failure immediately (never leaving a stale
-                    // error for the next launch) or recover to .available so UI is never locked.
+                    // If app termination is cancelled or delayed, wait for the detached helper to exit
+                    // (avoiding fixed-timer races with system sleep) and immediately consume its error log.
                     Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(32))
+                        await Task.detached(priority: .utility) {
+                            helper.waitUntilExit()
+                        }.value
                         guard let self, case .readyToRestart(let pending) = self.state else { return }
                         if self.consumePersistedUpdateFailureIfAny() == nil {
                             self.checker.markState(.available(pending))

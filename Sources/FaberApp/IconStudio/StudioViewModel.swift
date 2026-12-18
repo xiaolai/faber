@@ -875,16 +875,79 @@ final class StudioViewModel {
         }
     }
 
-    /// Synchronously flushes the current Icon Studio project and referenced assets to disk
-    /// (used before self-update termination so active edits are never lost).
-    func flushSessionSnapshotSynchronously() {
+    static var pendingUpdateRecoveryDirectoryURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".faber/pending-update-studio-session", isDirectory: true)
+    }
+
+    /// Saves the full Icon Studio project (including hidden layers and all referenced assets)
+    /// into a dedicated recovery directory before self-update termination, throwing on any write failure
+    /// so an update never terminates the app if preserving edits fails.
+    func savePendingUpdateRecoverySnapshot(to directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL) throws {
         sessionAutosaveTask?.cancel()
         sessionAutosaveTask = nil
-        Self.writeSessionSnapshot(
-            project: visibleProject,
-            assets: assets,
-            to: sessionDirectoryURL
-        )
+
+        let fm = FileManager.default
+        let assetsDir = directory.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
+        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+
+        var referencedAssets: Set<String> = []
+        for layer in project.foregroundLayers {
+            referencedAssets.insert(layer.assetPath)
+        }
+        if case .fullBleedImage(let bgPath) = project.background {
+            referencedAssets.insert(bgPath)
+        }
+        for bgSpec in project.appearanceBackgrounds.values {
+            if case .fullBleedImage(let bgPath) = bgSpec {
+                referencedAssets.insert(bgPath)
+            }
+        }
+        if case .customAsset(let trayPath) = project.trayIcon.source {
+            referencedAssets.insert(trayPath)
+        }
+
+        for assetName in referencedAssets.sorted() where AppleIconBundleCodec.isSafeAssetName(assetName) {
+            if let data = assets[assetName] {
+                let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
+                try data.write(to: assetURL, options: .atomic)
+            }
+        }
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let jsonData = try encoder.encode(project)
+        let projectURL = directory.appendingPathComponent("faber.json", isDirectory: false)
+        try jsonData.write(to: projectURL, options: .atomic)
+    }
+
+    /// Restores a pending pre-update Icon Studio project snapshot on relaunch (if present) and clears it.
+    @discardableResult
+    func restorePendingUpdateRecoverySnapshotIfPresent(
+        from directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL
+    ) -> Bool {
+        let fm = FileManager.default
+        let projectURL = directory.appendingPathComponent("faber.json", isDirectory: false)
+        guard fm.fileExists(atPath: projectURL.path),
+              let jsonData = try? Data(contentsOf: projectURL),
+              let restoredProject = try? JSONDecoder().decode(IconProject.self, from: jsonData) else {
+            return false
+        }
+
+        let assetsDir = directory.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
+        if let files = try? fm.contentsOfDirectory(at: assetsDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for fileURL in files where AppleIconBundleCodec.isSafeAssetName(fileURL.lastPathComponent) {
+                if let data = try? Data(contentsOf: fileURL) {
+                    assets[fileURL.lastPathComponent] = data
+                }
+            }
+        }
+
+        project = restoredProject
+        selectedLayerID = restoredProject.foregroundLayers.first?.id
+        try? fm.removeItem(at: directory)
+        scheduleLiveRender()
+        return true
     }
 
     private nonisolated static func writeSessionSnapshot(
