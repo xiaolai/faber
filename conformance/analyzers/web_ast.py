@@ -1038,24 +1038,19 @@ def _collect_composite_focus_parent_decls(
                 decl_off += len(decl) + 1
             if not parsed_decls:
                 continue
-            if not has_focus_sel:
-                # Bare selector (e.g. `.f`) has lower specificity than `.f:has(:focus-visible)`, so apply -500_000
-                # specificity bias: bare `!important` still beats normal focus rules, but loses to `!important` focus rules.
-                imp_ring_decls = [
-                    (p, v, off - 500_000) for p, v, off in parsed_decls if p in _RING_PROPS and _IMPORTANT_RE.search(v)
-                ]
-                if imp_ring_decls:
-                    for part in _split_top_level_selectors(selector):
-                        norm_p = _normalize_css_selector(part)
-                        if norm_p:
-                            bare_imp_decls.setdefault(norm_p, []).extend(imp_ring_decls)
-                continue
+            imp_ring_decls = [
+                (p, v, off - 500_000) for p, v, off in parsed_decls if p in _RING_PROPS and _IMPORTANT_RE.search(v)
+            ]
             for part in _split_top_level_selectors(selector):
                 stripped = part.strip()
                 m_any = _PARENT_FOCUS_ANY_SUFFIX_RE.search(stripped)
                 m_dir = None if m_any else _PARENT_FOCUS_DIRECT_SUFFIX_RE.search(stripped)
                 m = m_any or m_dir
                 if not m:
+                    if imp_ring_decls:
+                        norm_p = _normalize_css_selector(part)
+                        if norm_p:
+                            bare_imp_decls.setdefault(norm_p, []).extend(imp_ring_decls)
                     continue
                 raw_base = stripped[: m.start()]
                 # Reject descendant/combinator pseudo (e.g. `.field :has(:focus-visible)`) — pseudo must attach directly to parent

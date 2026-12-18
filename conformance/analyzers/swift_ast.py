@@ -429,14 +429,24 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
         outermost_func,
     ):
         win_vars.add(wm.group(1))
-    # Track any local NSPanel variables in `outermost_func` constructed WITHOUT `.nonactivatingPanel`
-    # so assigning NSHostingView/NSVisualEffectView to an ordinary titled NSPanel is still flagged!
+    # Track local NSPanel variables constructed WITHOUT `.nonactivatingPanel` (including typed `.init(...)`),
+    # respecting branch-local shadowing in `innermost` so sibling if/else branches with the same variable name don't collide.
+    inner_nonactivating_panels: set[str] = set()
     for opm in re.finditer(
-        r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(?:AppKit\.)?NSPanel(?:\.init)?\s*\(",
+        r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:AppKit\.)?NSPanel\s*=\s*\.init|(?::[^=]+)?=\s*(?:AppKit\.)?NSPanel(?:\.init)?)\s*\(",
+        innermost,
+    ):
+        if _nspanel_call_at_is_nonactivating(innermost, opm.end() - 1):
+            inner_nonactivating_panels.add(opm.group(1))
+        else:
+            win_vars.add(opm.group(1))
+    for opm in re.finditer(
+        r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:AppKit\.)?NSPanel\s*=\s*\.init|(?::[^=]+)?=\s*(?:AppKit\.)?NSPanel(?:\.init)?)\s*\(",
         outermost_func,
     ):
-        if not _nspanel_call_at_is_nonactivating(outermost_func, opm.end() - 1):
-            win_vars.add(opm.group(1))
+        pname = opm.group(1)
+        if pname not in inner_nonactivating_panels and not _nspanel_call_at_is_nonactivating(outermost_func, opm.end() - 1):
+            win_vars.add(pname)
     if stored_win_props:
         for wm in re.finditer(
             r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*self\s*\??\.\s*([A-Za-z_][A-Za-z0-9_]*)\b",
@@ -1087,17 +1097,28 @@ def analyze_swift_with_meta(
                     )
                 )
 
-        # Also catch aliased standardWindowButton hiding (`let close = w.standardWindowButton(.closeButton); close?.isHidden = true`)
+        # Also catch aliased standardWindowButton hiding (`let close: NSButton? = w.standardWindowButton(.closeButton); close?.isHidden = true`),
+        # scoped strictly to the enclosing block/function so unrelated later functions never collide.
         for bm in re.finditer(
-            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[^\n;{}]*\bstandardWindowButton\s*\(",
+            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*[^\n;{}]*\bstandardWindowButton\s*\(",
             code,
         ):
             bvar = bm.group(1)
+            b_scopes = _enclosing_brace_scopes(code, bm.start())
+            if b_scopes:
+                scope_text = b_scopes[0]
+                scope_start = code.find(scope_text)
+                rel_offset = bm.end() - scope_start if scope_start != -1 else 0
+                search_region = scope_text[max(0, rel_offset) :]
+                base_pos = (scope_start + max(0, rel_offset)) if scope_start != -1 else bm.end()
+            else:
+                search_region = code[bm.end() :]
+                base_pos = bm.end()
             for hm in re.finditer(
                 rf"\b{re.escape(bvar)}\s*[?!]?\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()",
-                code[bm.end() :],
+                search_region,
             ):
-                line_no = line_at_offset(code, bm.end() + hm.start())
+                line_no = line_at_offset(code, base_pos + hm.start())
                 if line_no in seen_chrome_lines:
                     continue
                 if not has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):

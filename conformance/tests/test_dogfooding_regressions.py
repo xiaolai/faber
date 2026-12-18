@@ -2158,3 +2158,70 @@ def test_codex_round17_final_p1_hardening_2166(tmp_path: Path):
     }
     """
     assert len([f for f in analyze_swift(Path("R17Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
+
+
+def test_codex_round18_final_p1_hardening_2166(tmp_path: Path):
+    # 1. Child allowlist matches nested `web/src/site.css` via `site.css` AND does NOT leak to `packages/web/site.css`
+    ws = tmp_path / "allow_scope"
+    (ws / "web" / "src").mkdir(parents=True)
+    (ws / "packages" / "web").mkdir(parents=True)
+    (ws / "web" / "src" / "site.css").write_text(".a { color: #112233; }\n", encoding="utf-8")
+    (ws / "packages" / "web" / "site.css").write_text(".b { color: #112233; }\n", encoding="utf-8")
+    (ws / "web" / "faber.allowlist.json").write_text(
+        json.dumps({"allow": [{"rule": "TOK-002", "path": "site.css", "justification": "legacy"}]}),
+        encoding="utf-8",
+    )
+    res = run_gate(ws, strict=True, platform="web")
+    assert [f["path"] for f in res["findings"]] == ["packages/web/site.css"]
+
+    # 2. CSS: mixed selector list `.f, .g:focus-visible { outline-style: none !important }` revokes `.f`
+    css_mixed = """
+    .f:has(:focus-visible) { outline: solid; }
+    @media screen { .f, .g:focus-visible { outline-style: none !important; } }
+    .f input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("r18.css"), css_mixed) if f.rule_id == "web.focus.outline-none"]) == 1
+
+    # 3. Swift: typed `.init(...)` ordinary panel caught; branch-local nonactivating panel not polluted by sibling else;
+    #    typed `let close: NSButton?` caught; button alias does NOT leak to later function
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func typedOrdinaryPanel() {
+        let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let normal: NSPanel = .init(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        normal.contentView = NSHostingView(rootView: Text("Normal"))
+    }
+
+    func typedButtonAlias(w: NSWindow) {
+        let close: NSButton? = w.standardWindowButton(.closeButton)
+        close?.isHidden = true
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R18Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
+
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    func branchLocalPanels(hud: Bool) {
+        if hud {
+            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.contentView = NSHostingView(rootView: Text("HUD"))
+        } else {
+            let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            _ = panel
+        }
+    }
+
+    func readClose(w: NSWindow) {
+        let close = w.standardWindowButton(.closeButton)
+        _ = close
+    }
+
+    func hideView(close: NSView) {
+        close.isHidden = true
+    }
+    """
+    assert [f for f in analyze_swift(Path("R18Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []

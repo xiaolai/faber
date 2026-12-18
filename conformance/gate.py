@@ -166,11 +166,7 @@ def _load_allowlist(
                         if not isinstance(e, dict) or not e.get("rule") or not e.get("justification"):
                             continue
                         copied = dict(e)
-                        pat = str(copied.get("path") or "")
-                        if pat and not pat.startswith("/") and not pat.startswith(f"{pdir_name}/"):
-                            copied["path"] = f"{pdir_name}/{pat}"
-                        elif not pat:
-                            copied["path"] = f"{pdir_name}/"
+                        copied["_scope_dir"] = str((root / pdir_name).resolve())
                         entries.append(copied)
                 except Exception:
                     pass
@@ -190,8 +186,16 @@ def _is_allowlisted(finding: Finding, allowlist: Sequence[Dict[str, str]]) -> bo
     for entry in allowlist:
         if entry.get("rule") not in candidates:
             continue
+        scope_dir = entry.get("_scope_dir")
+        target_path_str = finding.path
+        if scope_dir:
+            try:
+                rel_in_scope = Path(finding.path).resolve().relative_to(Path(scope_dir)).as_posix()
+            except Exception:
+                continue
+            target_path_str = rel_in_scope
         pat = entry.get("path", "")
-        if not pat or pat in finding.path:
+        if not pat or pat in target_path_str:
             return True
     return False
 
