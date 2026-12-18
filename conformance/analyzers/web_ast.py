@@ -97,7 +97,7 @@ _INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inh
 _IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
 _ZERO_ALPHA_HEX_RE = re.compile(r"(?:#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b)", re.IGNORECASE)
 _COLOR_FN_START_RE = re.compile(r"\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\s*\(", re.IGNORECASE)
-_ATTR_BRACKET_RE = re.compile(r"\[((?:[^\]\"']|\"[^\"]*\"|'[^']*')*)\]")
+_ATTR_BRACKET_RE = re.compile(r'\[((?:[^\]"\'\\]|\\.|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')*)\]')
 _ARIA_INVALID_ATTR_RE = re.compile(
     r"^\s*aria-invalid(?:\s*=\s*[\"']?true[\"']?)?\s*$",
     re.IGNORECASE,
@@ -256,8 +256,10 @@ def _is_pointer_only_focus_selector(selector: str) -> bool:
     return True
 
 
-def _is_focus_subject(single_selector: str) -> bool:
+def _is_focus_subject(single_selector: str, *, _depth: int = 0) -> bool:
     """Return True only when a single selector's subject is unconditionally in a `:focus*` state."""
+    if _depth > _MAX_SELECTOR_RECURSION_DEPTH:
+        return False
     subj = _selector_subject(single_selector)
     direct = _strip_functional_pseudos(subj, ("not", "is", "where", "has"))
     if ":focus" in direct.lower():
@@ -292,7 +294,7 @@ def _is_focus_subject(single_selector: str) -> bool:
                 j += 1
             inner = subj[i + len(matched) : j - 1]
             branches = _split_top_level_selectors(inner)
-            if branches and all(_is_focus_subject(b) for b in branches):
+            if branches and all(_is_focus_subject(b, _depth=_depth + 1) for b in branches):
                 return True
             i = j
             continue
@@ -631,7 +633,7 @@ _PARENT_FOCUS_DIRECT_SUFFIX_RE = re.compile(
 )
 _INNER_FORM_CONTROL_RE = re.compile(r"^(?:input|textarea|select)(?:$|[.#\[:])", re.IGNORECASE)
 _OUTLINE_VISIBLE_STYLES = frozenset({"solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "auto"})
-_ZERO_LENGTH_TOKEN_RE = re.compile(r"^[+-]?(?:0(?:\.0+)?|\.0+)(?:px|rem|em|pt|ch|vh|vw|vmin|vmax|%)?$", re.IGNORECASE)
+_ZERO_LENGTH_TOKEN_RE = re.compile(r"^[+-]?(?:0(?:\.0+)?|\.0+)(?:[a-z%]+)?$", re.IGNORECASE)
 
 
 def _normalize_css_selector(sel: str) -> str:
@@ -661,7 +663,10 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
     if "outline" in effective:
         v = effective["outline"][0]
         if v not in _INVISIBLE_SHADOW_VALS and not _is_transparent_color_expr(v):
-            tokens = v.split()
+            stripped_v = v
+            for fn in ("color-mix", "light-dark", "rgba", "rgb", "hsla", "hsl", "hwb", "oklch", "oklab", "lch", "lab", "color"):
+                stripped_v = _strip_balanced_fn(stripped_v, fn)
+            tokens = stripped_v.split()
             if not any(t in {"none", "hidden"} or _ZERO_LENGTH_TOKEN_RE.match(t) for t in tokens):
                 if any(t in _OUTLINE_VISIBLE_STYLES or t.startswith("var(") for t in tokens):
                     return True
@@ -844,246 +849,262 @@ def analyze_css(
                         )
                     )
 
-    # Parse selector { declarations } blocks structurally
-    i = 0
-    n = len(code)
-    while i < n:
-        brace_idx = code.find("{", i)
-        if brace_idx == -1:
-            break
-        selector = code[i:brace_idx].strip()
-        # Skip @media / @container / @supports wrapper headers by recursing into inner rules
-        if selector.startswith(("@media", "@container", "@supports", "@layer")):
-            i = brace_idx + 1
-            continue
-        body, close_idx = extract_brace_block(code, brace_idx)
-        block_start_offset = brace_idx + 1
-        i = close_idx + 1
+    # Parse selector { declarations } blocks structurally (tracking conditional at-rule scopes
+    # so parent focus rings inside `@media`/`@container`/`@supports` apply only inside that same block).
+    def _scan_css_region(
+        region_start: int,
+        region_end: int,
+        active_any_parents: Set[str],
+        active_direct_parents: Set[str],
+    ) -> None:
+        nonlocal has_motion_decl, first_motion_line
+        i = region_start
+        while i < region_end:
+            brace_idx = code.find("{", i, region_end)
+            if brace_idx == -1:
+                break
+            selector = code[i:brace_idx].strip()
+            body, close_idx = extract_brace_block(code, brace_idx)
+            block_start_offset = brace_idx + 1
+            i = close_idx + 1
 
-        is_root_token_block = ":root" in selector
-        is_focus_selector = ":focus" in selector
-        is_pointer_only_focus_sel = _is_pointer_only_focus_selector(selector)
-        is_focus_visible_sel = _has_focus_visible_selector(selector)
+            # Recurse into @media / @container / @supports / @layer blocks, merging local parent focus rings
+            if selector.startswith(("@media", "@container", "@supports", "@layer")):
+                local_any, local_direct = _collect_composite_focus_parents(body)
+                _scan_css_region(
+                    block_start_offset,
+                    close_idx,
+                    active_any_parents | local_any,
+                    active_direct_parents | local_direct,
+                )
+                continue
 
-        # Pre-parse declarations in this rule block so block-level compensating indicators
-        # (such as a visible `box-shadow` focus ring) are visible before evaluating `outline: none`.
-        parsed_decls: List[tuple[str, str, int]] = []
-        decl_offset = 0
-        for decl in body.split(";"):
-            decl_stripped = decl.strip()
-            if ":" not in decl_stripped:
+            is_root_token_block = ":root" in selector
+            is_focus_selector = ":focus" in selector
+            is_pointer_only_focus_sel = _is_pointer_only_focus_selector(selector)
+            is_focus_visible_sel = _has_focus_visible_selector(selector)
+
+            # Pre-parse declarations in this rule block so block-level compensating indicators
+            # (such as a visible `box-shadow` focus ring) are visible before evaluating `outline: none`.
+            parsed_decls: List[tuple[str, str, int]] = []
+            decl_offset = 0
+            for decl in body.split(";"):
+                decl_stripped = decl.strip()
+                if ":" not in decl_stripped:
+                    decl_offset += len(decl) + 1
+                    continue
+                prop, val = decl_stripped.split(":", 1)
+                prop = prop.strip().lower()
+                val = val.strip()
+                leading_ws = len(decl) - len(decl.lstrip())
+                line_no = line_offset + line_at_offset(code, block_start_offset + decl_offset + leading_ws)
                 decl_offset += len(decl) + 1
-                continue
-            prop, val = decl_stripped.split(":", 1)
-            prop = prop.strip().lower()
-            val = val.strip()
-            leading_ws = len(decl) - len(decl.lstrip())
-            line_no = line_offset + line_at_offset(code, block_start_offset + decl_offset + leading_ws)
-            decl_offset += len(decl) + 1
-            parsed_decls.append((prop, val, line_no))
+                parsed_decls.append((prop, val, line_no))
 
-        block_has_visible_focus_box_shadow = _all_selectors_are_focus(selector) and _effective_box_shadow_is_visible(parsed_decls)
+            block_has_visible_focus_box_shadow = _all_selectors_are_focus(selector) and _effective_box_shadow_is_visible(parsed_decls)
 
-        for prop, val, line_no in parsed_decls:
+            for prop, val, line_no in parsed_decls:
 
-            # Skip custom property definitions inside :root
-            if is_root_token_block and prop.startswith("--"):
-                continue
+                # Skip custom property definitions inside :root
+                if is_root_token_block and prop.startswith("--"):
+                    continue
 
-            if prop in {"animation", "animation-name", "transition", "transition-property"}:
-                has_motion_decl = True
-                if first_motion_line == 0:
-                    first_motion_line = line_no
+                if prop in {"animation", "animation-name", "transition", "transition-property"}:
+                    has_motion_decl = True
+                    if first_motion_line == 0:
+                        first_motion_line = line_no
 
-            # TOK-001: calc(...) token arithmetic (e.g., calc(var(--ds-space-md) + 4px))
-            if "calc(" in val and "var(--" in val and re.search(r"[+\-*/]\s*\d", val):
-                if not has_allow_comment(raw_lines, line_no, "TOK-001"):
-                    findings.append(
-                        make_finding(
-                            "TOK-001",
-                            f"CSS token arithmetic '{prop}: {val}' is forbidden; define an explicit token.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{prop}: {val}",
-                        )
-                    )
-                continue
-
-            # TOK-001: Raw px/rem/em/pt in layout properties outside var(--*)
-            if prop in CSS_LAYOUT_PROPS and not exempt_tok001:
-                without_vars = re.sub(r"var\s*\([^)]*\)", "", val)
-                if re.search(r"(?<![A-Za-z0-9_-])(?:[1-9]\d*(?:\.\d+)?|0?\.\d+)(?:px|rem|em|pt)\b", without_vars):
-                    if not (
-                        has_allow_comment(raw_lines, line_no, "gtk4-14-css")
-                        or has_allow_comment(raw_lines, line_no, "raw-unit", aliases=("TOK-001",))
-                    ):
-                        remediation = (
-                            "use generated token classes, runtime var(--*) expansion (GTK 4.14), or native var(--*) (GTK 4.16+)."
-                            if is_gtk_css
-                            else "use var(--*)."
-                        )
+                # TOK-001: calc(...) token arithmetic (e.g., calc(var(--ds-space-md) + 4px))
+                if "calc(" in val and "var(--" in val and re.search(r"[+\-*/]\s*\d", val):
+                    if not has_allow_comment(raw_lines, line_no, "TOK-001"):
                         findings.append(
                             make_finding(
                                 "TOK-001",
-                                f"Raw numeric CSS unit in '{prop}: {val}' violates zero-magic-number policy; {remediation}",
+                                f"CSS token arithmetic '{prop}: {val}' is forbidden; define an explicit token.",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{prop}: {val}",
+                            )
+                        )
+                    continue
+
+                # TOK-001: Raw px/rem/em/pt in layout properties outside var(--*)
+                if prop in CSS_LAYOUT_PROPS and not exempt_tok001:
+                    without_vars = re.sub(r"var\s*\([^)]*\)", "", val)
+                    if re.search(r"(?<![A-Za-z0-9_-])(?:[1-9]\d*(?:\.\d+)?|0?\.\d+)(?:px|rem|em|pt)\b", without_vars):
+                        if not (
+                            has_allow_comment(raw_lines, line_no, "gtk4-14-css")
+                            or has_allow_comment(raw_lines, line_no, "raw-unit", aliases=("TOK-001",))
+                        ):
+                            remediation = (
+                                "use generated token classes, runtime var(--*) expansion (GTK 4.14), or native var(--*) (GTK 4.16+)."
+                                if is_gtk_css
+                                else "use var(--*)."
+                            )
+                            findings.append(
+                                make_finding(
+                                    "TOK-001",
+                                    f"Raw numeric CSS unit in '{prop}: {val}' violates zero-magic-number policy; {remediation}",
+                                    path=file_str,
+                                    line=line_no,
+                                    snippet=f"{prop}: {val}",
+                                )
+                            )
+
+                # TOK-002: Raw hex colors
+                if not exempt_tok002 and HEX_COLOR_RE.search(val):
+                    if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):
+                        findings.append(
+                            make_finding(
+                                "TOK-002",
+                                f"Raw hex color in '{prop}: {val}' is forbidden; use semantic CSS custom properties.",
                                 path=file_str,
                                 line=line_no,
                                 snippet=f"{prop}: {val}",
                             )
                         )
 
-            # TOK-002: Raw hex colors
-            if not exempt_tok002 and HEX_COLOR_RE.search(val):
-                if not has_allow_comment(raw_lines, line_no, "raw-color", aliases=("TOK-002",)):
-                    findings.append(
-                        make_finding(
-                            "TOK-002",
-                            f"Raw hex color in '{prop}: {val}' is forbidden; use semantic CSS custom properties.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{prop}: {val}",
+                # web.focus.outline-none: outline: none/0 without :focus-visible indicator
+                if prop in {"outline", "outline-width"} and _IMPORTANT_RE.sub("", val).strip().lower() in {"none", "0", "0px"}:
+                    if (
+                        not is_pointer_only_focus_sel
+                        and not block_has_visible_focus_box_shadow
+                        and not _is_composite_inner_field_with_parent_ring(
+                            selector, active_any_parents, active_direct_parents
                         )
-                    )
-
-            # web.focus.outline-none: outline: none/0 without :focus-visible indicator
-            if prop in {"outline", "outline-width"} and _IMPORTANT_RE.sub("", val).strip().lower() in {"none", "0", "0px"}:
-                if (
-                    not is_pointer_only_focus_sel
-                    and not block_has_visible_focus_box_shadow
-                    and not _is_composite_inner_field_with_parent_ring(
-                        selector, composite_any_parents, composite_direct_parents
-                    )
-                    and (is_focus_visible_sel or not has_focus_visible_fallback)
-                    and not has_allow_comment(
-                        raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)
-                    )
-                ):
-                    findings.append(
-                        make_finding(
-                            "web.focus.outline-none",
-                            f"Focus indicator stripped via '{prop}: {val}' on '{selector}' without visible :focus-visible ring.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{selector} {{ {prop}: {val} }}",
+                        and (is_focus_visible_sel or not has_focus_visible_fallback)
+                        and not has_allow_comment(
+                            raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)
                         )
-                    )
-
-            # TOK-002: Blue focus rings & all-around 3px halos & :focus border-color mutation
-            if is_focus_selector:
-                if prop in {"outline", "outline-color"} and re.search(r"\bblue\b|#007aff", val, re.IGNORECASE):
-                    findings.append(
-                        make_finding(
-                            "TOK-002",
-                            f"Hardcoded blue focus ring '{prop}: {val}' is forbidden.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{selector} {{ {prop}: {val} }}",
-                        )
-                    )
-                if prop == "box-shadow" and re.search(r"0\s+0\s+0\s+\d+px", val):
-                    findings.append(
-                        make_finding(
-                            "TOK-002",
-                            f"All-around focus halo '{prop}: {val}' is forbidden (Decision #114).",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{selector} {{ {prop}: {val} }}",
-                        )
-                    )
-                if prop == "border-color":
-                    clean_border_val = _IMPORTANT_RE.sub("", val).strip()
-                    is_field_border_var = _is_semantic_var_expr(clean_border_val, _BORDER_FIELD_TOKEN_NAME_RE)
-                    is_invalid_semantic_err = bool(
-                        _is_invalid_focus_selector(selector)
-                        and _is_semantic_var_expr(clean_border_val, _SEMANTIC_ERROR_TOKEN_NAME_RE)
-                    )
-                    if not is_field_border_var and not is_invalid_semantic_err and not has_allow_comment(
-                        raw_lines, line_no, "raw-color", aliases=("TOK-002", "web.color.semantic")
                     ):
                         findings.append(
                             make_finding(
-                                "TOK-002",
-                                f":focus rule mutates border-color to '{val}' instead of preserving var(--border-field) (Decision #114).",
+                                "web.focus.outline-none",
+                                f"Focus indicator stripped via '{prop}: {val}' on '{selector}' without visible :focus-visible ring.",
                                 path=file_str,
                                 line=line_no,
                                 snippet=f"{selector} {{ {prop}: {val} }}",
                             )
                         )
 
-            # TOK-003: Stray hairline dividers on chrome containers
-            if prop in {"border-bottom", "border-top"} and re.search(r"\b1px\s+solid\b", val):
-                if DIVIDER_SELECTOR_RE.search(selector) and not has_allow_comment(
-                    raw_lines, line_no, "semantic-separator", aliases=("TOK-003",)
-                ):
-                    findings.append(
-                        make_finding(
-                            "TOK-003",
-                            f"Stray hairline border '{prop}: {val}' on '{selector}' without '/* faber-allow: semantic-separator */'.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{selector} {{ {prop}: {val} }}",
+                # TOK-002: Blue focus rings & all-around 3px halos & :focus border-color mutation
+                if is_focus_selector:
+                    if prop in {"outline", "outline-color"} and re.search(r"\bblue\b|#007aff", val, re.IGNORECASE):
+                        findings.append(
+                            make_finding(
+                                "TOK-002",
+                                f"Hardcoded blue focus ring '{prop}: {val}' is forbidden.",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{selector} {{ {prop}: {val} }}",
+                            )
                         )
-                    )
+                    if prop == "box-shadow" and re.search(r"0\s+0\s+0\s+\d+px", val):
+                        findings.append(
+                            make_finding(
+                                "TOK-002",
+                                f"All-around focus halo '{prop}: {val}' is forbidden (Decision #114).",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{selector} {{ {prop}: {val} }}",
+                            )
+                        )
+                    if prop == "border-color":
+                        clean_border_val = _IMPORTANT_RE.sub("", val).strip()
+                        is_field_border_var = _is_semantic_var_expr(clean_border_val, _BORDER_FIELD_TOKEN_NAME_RE)
+                        is_invalid_semantic_err = bool(
+                            _is_invalid_focus_selector(selector)
+                            and _is_semantic_var_expr(clean_border_val, _SEMANTIC_ERROR_TOKEN_NAME_RE)
+                        )
+                        if not is_field_border_var and not is_invalid_semantic_err and not has_allow_comment(
+                            raw_lines, line_no, "raw-color", aliases=("TOK-002", "web.color.semantic")
+                        ):
+                            findings.append(
+                                make_finding(
+                                    "TOK-002",
+                                    f":focus rule mutates border-color to '{val}' instead of preserving var(--border-field) (Decision #114).",
+                                    path=file_str,
+                                    line=line_no,
+                                    snippet=f"{selector} {{ {prop}: {val} }}",
+                                )
+                            )
 
-            # web.layout.grid-overflow-375: bare minmax(>200px, 1fr)
-            if prop == "grid-template-columns" and "min(" not in val:
-                gm = UNSAFE_MINMAX_RE.search(val)
-                if gm and int(gm.group(1)) > 200 and not has_allow_comment(
-                    raw_lines, line_no, "web.layout.grid-overflow-375", aliases=("WEB-GRID-OVERFLOW-375",)
-                ):
-                    findings.append(
-                        make_finding(
-                            "web.layout.grid-overflow-375",
-                            f"Bare '{gm.group(0)}' overflows 375px viewports; wrap with min({gm.group(1)}px, 100%).",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{prop}: {val}",
+                # TOK-003: Stray hairline dividers on chrome containers
+                if prop in {"border-bottom", "border-top"} and re.search(r"\b1px\s+solid\b", val):
+                    if DIVIDER_SELECTOR_RE.search(selector) and not has_allow_comment(
+                        raw_lines, line_no, "semantic-separator", aliases=("TOK-003",)
+                    ):
+                        findings.append(
+                            make_finding(
+                                "TOK-003",
+                                f"Stray hairline border '{prop}: {val}' on '{selector}' without '/* faber-allow: semantic-separator */'.",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{selector} {{ {prop}: {val} }}",
+                            )
                         )
-                    )
 
-            # web.motion.transition-all
-            if prop in {"transition", "transition-property"} and re.search(r"(?:^|[\s,])all(?:\s|$|,)", val, re.IGNORECASE):
-                if not has_allow_comment(
-                    raw_lines, line_no, "web.motion.transition-all", aliases=("WEB-TRANSITION-ALL",)
-                ):
-                    findings.append(
-                        make_finding(
-                            "web.motion.transition-all",
-                            "Avoid 'transition: all'; list explicit compositor properties (transform, opacity).",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{prop}: {val}",
+                # web.layout.grid-overflow-375: bare minmax(>200px, 1fr)
+                if prop == "grid-template-columns" and "min(" not in val:
+                    gm = UNSAFE_MINMAX_RE.search(val)
+                    if gm and int(gm.group(1)) > 200 and not has_allow_comment(
+                        raw_lines, line_no, "web.layout.grid-overflow-375", aliases=("WEB-GRID-OVERFLOW-375",)
+                    ):
+                        findings.append(
+                            make_finding(
+                                "web.layout.grid-overflow-375",
+                                f"Bare '{gm.group(0)}' overflows 375px viewports; wrap with min({gm.group(1)}px, 100%).",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{prop}: {val}",
+                            )
                         )
-                    )
 
-            # web.layout.raw-vh
-            if re.search(r"(?<![A-Za-z0-9_])100vh\b", val, re.IGNORECASE) and "dvh" not in val.lower():
-                if not has_allow_comment(raw_lines, line_no, "web.layout.raw-vh", aliases=("WEB-RAW-VH",)):
-                    findings.append(
-                        make_finding(
-                            "web.layout.raw-vh",
-                            f"Raw '100vh' in '{prop}: {val}' clips under mobile browser chrome; use '100dvh'.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{prop}: {val}",
+                # web.motion.transition-all
+                if prop in {"transition", "transition-property"} and re.search(r"(?:^|[\s,])all(?:\s|$|,)", val, re.IGNORECASE):
+                    if not has_allow_comment(
+                        raw_lines, line_no, "web.motion.transition-all", aliases=("WEB-TRANSITION-ALL",)
+                    ):
+                        findings.append(
+                            make_finding(
+                                "web.motion.transition-all",
+                                "Avoid 'transition: all'; list explicit compositor properties (transform, opacity).",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{prop}: {val}",
+                            )
                         )
-                    )
 
-            # web.typography.user-select-none on prose/body
-            if prop in {"user-select", "-webkit-user-select"} and val.lower() == "none":
-                selectors = [s.strip() for s in selector.split(",")]
-                if any(USER_SELECT_PROSE_RE.match(s) for s in selectors) and not has_allow_comment(
-                    raw_lines, line_no, "web.typography.user-select-none", aliases=("WEB-USER-SELECT-NONE",)
-                ):
-                    findings.append(
-                        make_finding(
-                            "web.typography.user-select-none",
-                            f"'{prop}: none' on prose/root selector '{selector}' prevents text selection.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=f"{selector} {{ {prop}: {val} }}",
+                # web.layout.raw-vh
+                if re.search(r"(?<![A-Za-z0-9_])100vh\b", val, re.IGNORECASE) and "dvh" not in val.lower():
+                    if not has_allow_comment(raw_lines, line_no, "web.layout.raw-vh", aliases=("WEB-RAW-VH",)):
+                        findings.append(
+                            make_finding(
+                                "web.layout.raw-vh",
+                                f"Raw '100vh' in '{prop}: {val}' clips under mobile browser chrome; use '100dvh'.",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{prop}: {val}",
+                            )
                         )
-                    )
+
+                # web.typography.user-select-none on prose/body
+                if prop in {"user-select", "-webkit-user-select"} and val.lower() == "none":
+                    selectors = [s.strip() for s in selector.split(",")]
+                    if any(USER_SELECT_PROSE_RE.match(s) for s in selectors) and not has_allow_comment(
+                        raw_lines, line_no, "web.typography.user-select-none", aliases=("WEB-USER-SELECT-NONE",)
+                    ):
+                        findings.append(
+                            make_finding(
+                                "web.typography.user-select-none",
+                                f"'{prop}: none' on prose/root selector '{selector}' prevents text selection.",
+                                path=file_str,
+                                line=line_no,
+                                snippet=f"{selector} {{ {prop}: {val} }}",
+                            )
+                        )
+
+    _scan_css_region(0, len(code), composite_any_parents, composite_direct_parents)
 
     if has_motion_decl and not re.search(r"prefers-reduced-motion\s*:\s*reduce", code, re.IGNORECASE):
         check_line = first_motion_line or (line_offset + 1)

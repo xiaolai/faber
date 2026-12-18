@@ -113,14 +113,21 @@ enum GateAuditCommands {
 
     private static func prefixAggregatedPath(_ rawPath: String, platform: PlatformID) -> String {
         guard !rawPath.isEmpty, !rawPath.hasPrefix("/") else { return rawPath }
-        let prefix = "\(platform.rawValue)/"
-        return rawPath.hasPrefix(prefix) ? rawPath : prefix + rawPath
+        return "\(platform.rawValue)/\(rawPath)"
     }
 
-    private static func loadAggregatedBaselineCounts(
+    private struct AggregatedBaselineEntry {
+        let path: String
+        let ruleID: String
+        let snippet: String
+        let message: String
+        let explicitTier: String
+    }
+
+    private static func loadAggregatedBaselineEntries(
         from baselineURL: URL,
         rootURL: URL
-    ) throws -> [String: Int] {
+    ) throws -> [AggregatedBaselineEntry] {
         let data = try Data(contentsOf: baselineURL)
         let rawObj = try JSONSerialization.jsonObject(with: data)
         let rawEntries: [[String: Any]]
@@ -141,7 +148,7 @@ enum GateAuditCommands {
         let rootPrefix = rootURL.standardizedFileURL.path.hasSuffix("/")
             ? rootURL.standardizedFileURL.path
             : rootURL.standardizedFileURL.path + "/"
-        var counts: [String: Int] = [:]
+        var entries: [AggregatedBaselineEntry] = []
         for item in rawEntries {
             let ruleID = ((item["rule_id"] as? String) ?? (item["ruleId"] as? String) ?? (item["rule"] as? String) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -153,12 +160,19 @@ enum GateAuditCommands {
                 pathStr = String(pathStr.dropFirst(2))
             }
             let snippet = ((item["snippet"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let tier = ((item["tier"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let msg = tier == "tier2" ? ((item["message"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
-            let key = "\(pathStr)\u{1F}\(ruleID)\u{1F}\(snippet)\u{1F}\(msg)"
-            counts[key, default: 0] += 1
+            let message = ((item["message"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let explicitTier = ((item["tier"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            entries.append(
+                AggregatedBaselineEntry(
+                    path: pathStr,
+                    ruleID: ruleID,
+                    snippet: snippet,
+                    message: message,
+                    explicitTier: explicitTier
+                )
+            )
         }
-        return counts
+        return entries
     }
 
     private static func runAggregatedGate(
@@ -171,7 +185,7 @@ enum GateAuditCommands {
         var rawFindings: [GateFinding] = []
         var verifiedFiles: [String: VerifiedFileRecord] = [:]
         var anySkipped = false
-        var anyTier2Pass = false
+        var anyTier2Evaluated = false
         var rulesTotal = 21
         var allLockfilesFound = true
         var allUIIRFound = true
@@ -218,28 +232,40 @@ enum GateAuditCommands {
             for (relPath, rec) in sub.provenance.verifiedFiles {
                 verifiedFiles["\(platform.rawValue)/\(relPath)"] = rec
             }
-            if sub.tiers["tier2"] == "PASS" { anyTier2Pass = true }
+            if sub.tiers["tier2"] == "PASS" || sub.tiers["tier2"] == "FAIL" { anyTier2Evaluated = true }
         }
 
         var allFindings = rawFindings
         var aggregatedBaseline: GateBaselineInfo? = nil
         if let baselineURL = options.baselineURL {
-            var budget = try loadAggregatedBaselineCounts(from: baselineURL, rootURL: rootURL)
+            var remainingEntries = try loadAggregatedBaselineEntries(from: baselineURL, rootURL: rootURL)
             var filtered: [GateFinding] = []
             var suppressedCount = 0
             for f in rawFindings {
                 if f.tier != "tier0" {
-                    let msg = f.tier == "tier2" ? f.message.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-                    let key = "\(f.path)\u{1F}\(f.ruleID.trimmingCharacters(in: .whitespacesAndNewlines))\u{1F}\(f.snippet.trimmingCharacters(in: .whitespacesAndNewlines))\u{1F}\(msg)"
-                    if let remaining = budget[key], remaining > 0 {
-                        budget[key] = remaining - 1
+                    let fRule = f.ruleID.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fSnippet = f.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fMsg = f.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let matchIdx = remainingEntries.firstIndex(where: { entry in
+                        guard entry.path == f.path, entry.ruleID == fRule, entry.snippet == fSnippet else {
+                            return false
+                        }
+                        if !entry.explicitTier.isEmpty && entry.explicitTier != f.tier {
+                            return false
+                        }
+                        if f.tier == "tier2" {
+                            return entry.message == fMsg
+                        }
+                        return true
+                    }) {
+                        remainingEntries.remove(at: matchIdx)
                         suppressedCount += 1
                         continue
                     }
                 }
                 filtered.append(f)
             }
-            let resolvedCount = budget.values.reduce(0, +)
+            let resolvedCount = remainingEntries.count
             allFindings = filtered
             aggregatedBaseline = GateBaselineInfo(
                 path: baselineURL.path,
@@ -259,7 +285,7 @@ enum GateAuditCommands {
         let tiers: [String: String] = [
             "tier0": anyTier0Fail ? "FAIL" : "PASS",
             "tier1": anyTier1Fail ? "FAIL" : "PASS",
-            "tier2": anyTier2Fail ? "FAIL" : (anyTier2Pass ? "PASS" : "SKIPPED"),
+            "tier2": anyTier2Fail ? "FAIL" : (anyTier2Evaluated ? "PASS" : "SKIPPED"),
         ]
 
         return GateReceipt(

@@ -118,22 +118,20 @@ def evaluate_tier2(
         if raw_obs:
             obs_norm = platform_key(raw_obs)
             if obs_norm != platform:
-                findings.append(
-                    make_finding(
-                        "VIS-001",
-                        f"Tier 2 evidence platform '{raw_obs}' does not match requested --platform '{platform}'.",
-                        path=file_str,
-                        snippet=raw_obs,
-                    )
-                )
-        elif require_tier2:
-            findings.append(
-                make_finding(
+                mismatch = make_finding(
                     "VIS-001",
-                    f"Tier 2 evidence is missing platform identity required for --platform '{platform}'.",
+                    f"Tier 2 evidence platform '{raw_obs}' does not match requested --platform '{platform}'.",
                     path=file_str,
+                    snippet=raw_obs,
                 )
+                return "FAIL", [mismatch], {"evidence_found": True, "platform_mismatch": True}
+        elif require_tier2:
+            missing_plat = make_finding(
+                "VIS-001",
+                f"Tier 2 evidence is missing platform identity required for --platform '{platform}'.",
+                path=file_str,
             )
+            return "FAIL", [missing_plat], {"evidence_found": True, "platform_mismatch": True}
 
     reason = observation_infra_reason(data, str(data.get("platform", "")))
     # VIS-003: Zero Gallery-Only Sign-Off

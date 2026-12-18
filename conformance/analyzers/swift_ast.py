@@ -244,7 +244,7 @@ SWIFT_NUMERIC_ARG_LABELS = {
 CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001")
 
 APPKIT_WINDOW_CHROME_RE = re.compile(
-    r"\btitlebarAppearsTransparent\s*=\s*(?!false\b)\S+"
+    r"\btitlebarAppearsTransparent\s*=(?!=)\s*(?!false\b)\S+"
     r"|\.styleMask\.insert\(\s*\.fullSizeContentView\s*\)"
     r"|\bstyleMask\s*(?:=|\|=)\s*[^\n]*\.fullSizeContentView\b"
     r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
@@ -276,7 +276,7 @@ def _non_activating_nspanel_names(code: str) -> set[str]:
 
 
 def _enclosing_brace_scopes(code: str, pos: int) -> List[str]:
-    """Return enclosing `{ ... }` block bodies (innermost to outermost) containing `pos`."""
+    """Return enclosing declaration+block scopes (innermost to outermost) containing `pos`."""
     scopes: List[str] = []
     stack: List[int] = []
     in_str: Optional[str] = None
@@ -299,7 +299,11 @@ def _enclosing_brace_scopes(code: str, pos: int) -> List[str]:
                 if stack:
                     open_idx = stack.pop()
                     if open_idx < pos < i:
-                        scopes.append(code[open_idx : i + 1])
+                        # Include the declaration header immediately preceding `{` (back to previous `{`, `}`, or `;`)
+                        hdr_start = open_idx
+                        while hdr_start > 0 and code[hdr_start - 1] not in "{};":
+                            hdr_start -= 1
+                        scopes.append(code[hdr_start : i + 1])
         i += 1
     return scopes
 

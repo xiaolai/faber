@@ -1045,6 +1045,88 @@ def test_codex_round1_hardening_2166(tmp_path: Path):
     assert missing_gate["findings"][0]["ruleId"] == "PROV-002"
 
 
+def test_codex_round2_hardening_2166(tmp_path: Path):
+    # 1. Deeply nested :is() surrounding :invalid:focus-visible does not raise RecursionError (P0)
+    deep_focus = ":is(" * 600 + ":invalid:focus-visible" + ")" * 600
+    deep_css = f".x{deep_focus} {{ outline: none; border-color: var(--error); }}\n"
+    assert isinstance(analyze_css(Path("deep_focus.css"), deep_css), list)
+
+    # 2. Escaped quote inside attribute selector cannot spoof bare [aria-invalid] (P1)
+    esc_css = '.field[data-example="\\"][aria-invalid]"]:focus-visible { border-color: var(--error); }\n'
+    assert len([f for f in analyze_css(Path("esc.css"), esc_css) if f.rule_id == "TOK-002"]) == 1
+
+    # 3. 0mm zero-width outline rejected; rgb(255 0 0) channel zero accepted; matching @media block accepted (P1)
+    css_0mm = """
+    .field:has(:focus-visible) { outline: 0mm solid red; }
+    .field input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("zero_mm.css"), css_0mm) if f.rule_id == "web.focus.outline-none"]) == 1
+
+    css_rgb_zero = """
+    .field:has(:focus-visible) { outline: 2px solid rgb(255 0 0); }
+    .field input:focus-visible { outline: none; }
+    """
+    assert [f for f in analyze_css(Path("rgb_zero.css"), css_rgb_zero) if f.rule_id == "web.focus.outline-none"] == []
+
+    css_same_media = """
+    @media (min-width: 600px) {
+      .field:has(:focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+      .field input:focus-visible { outline: none; }
+    }
+    """
+    assert [f for f in analyze_css(Path("same_media.css"), css_same_media) if f.rule_id == "web.focus.outline-none"] == []
+
+    # 4. Swift: == false comparison ignored; NSWindow param + HUDPanel body still flags NSHostingView;
+    #    hosting view inside HUDPanel subclass method is exempt (P1)
+    swift_r2 = """
+    import AppKit
+    import SwiftUI
+
+    private final class HUDPanel: NSPanel {
+        override var canBecomeMain: Bool { false }
+        func install() {
+            self.contentView = NSHostingView(rootView: Text("HUD"))
+        }
+    }
+
+    func checkEq(w: NSWindow) {
+        if w.titlebarAppearsTransparent == false {}
+    }
+
+    func sneakyWindowHost(w: NSWindow) {
+        let _ = HUDPanel()
+        w.contentView = NSHostingView(rootView: Text("Demo"))
+    }
+    """
+    r2_sdk = [f for f in analyze_swift(Path("R2.swift"), swift_r2, platform="macos") if f.rule_id == "SDK-001"]
+    assert len(r2_sdk) == 1 and "Demo" in r2_sdk[0].snippet
+
+    # 5. Tier 2 platform mismatch cannot be suppressed by faberAllow (P0)
+    t2_root = tmp_path / "t2_allow_bypass"
+    ev_dir = t2_root / "evidence"
+    ev_dir.mkdir(parents=True)
+    (ev_dir / "state-matrix.json").write_text(
+        json.dumps({
+            "platform": "macos",
+            "bundleId": "com.example.demo",
+            "windowTitle": "Demo",
+            "faberAllow": ["VIS-001 existing state exception"],
+            "states": {
+                "multi_view": True,
+                "populated_scrolled": True,
+                "interactive": True,
+                "light_mode": True,
+                "dark_mode": True,
+            },
+        }),
+        encoding="utf-8",
+    )
+    t2_gate = run_gate(t2_root, strict=True, require_tier2=True, platform="web")
+    assert t2_gate["verdict"] == "FAIL"
+    assert t2_gate["tiers"]["tier2"] == "FAIL"
+
+
+
 
 
 
