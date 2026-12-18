@@ -256,10 +256,35 @@ enum GateAuditCommands {
         var aggregatedBaseline: GateBaselineInfo? = nil
         if let baselineURL = options.baselineURL {
             let scannedPrefixes = Set(childPlatformDirs.map { "\($0.0.rawValue)/" })
-            var remainingEntries = try loadAggregatedBaselineEntries(from: baselineURL, rootURL: rootURL)
-                .filter { entry in
-                    options.platform == nil || scannedPrefixes.contains { entry.path.hasPrefix($0) }
-                }
+            let loadedEntries: [AggregatedBaselineEntry]
+            do {
+                loadedEntries = try loadAggregatedBaselineEntries(from: baselineURL, rootURL: rootURL)
+            } catch {
+                let errFinding = GateFinding(
+                    ruleID: "PROV-002",
+                    tier: "tier0",
+                    severity: "error",
+                    message: "Failed to load baseline '\(baselineURL.path)': \(error.localizedDescription)",
+                    path: baselineURL.path
+                )
+                return GateReceipt(
+                    verdict: .fail,
+                    strict: options.strict,
+                    target: rootURL.path,
+                    filesScanned: 0,
+                    tiers: ["tier0": "FAIL", "tier1": "SKIPPED", "tier2": "SKIPPED"],
+                    provenance: GateProvenanceInfo(),
+                    rulesTotal: rulesTotal,
+                    findings: [errFinding],
+                    changedOnly: options.changedOnly ? true : nil,
+                    gitRef: options.changedOnly ? options.gitRef : nil,
+                    baseline: nil,
+                    platform: options.platform
+                )
+            }
+            var remainingEntries = loadedEntries.filter { entry in
+                options.platform == nil || scannedPrefixes.contains { entry.path.hasPrefix($0) }
+            }
             var filtered: [GateFinding] = []
             var suppressedCount = 0
             for f in rawFindings {

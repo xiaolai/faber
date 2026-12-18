@@ -1281,6 +1281,94 @@ def test_codex_round4_p1_hardening_2166():
     assert len([f for f in analyze_swift(Path("R4Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
 
 
+def test_codex_round5_hardening_2166(tmp_path: Path):
+    # 1. Deeply nested var(--error-border, ...) fallbacks do not raise RecursionError (P0)
+    deep_var = "var(--error-border, " * 1100 + "var(--error-border)" + ")" * 1100
+    deep_var_css = f'.field:has([aria-invalid]):focus-visible {{ border-color: {deep_var}; }}\n'
+    assert any(f.rule_id == "TOK-002" for f in analyze_css(Path("deep_var.css"), deep_var_css))
+
+    # 2. Conditional @media revocation, @layer closing brace, outline-style:unset, :nth-child(1 of :invalid, .ok)
+    css_revoke = """
+    .field:has(:focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+    @media (max-width: 600px) {
+      .field:has(:focus-visible) { box-shadow: none; }
+      .field input:focus-visible { outline: none; }
+    }
+    """
+    assert len([f for f in analyze_css(Path("revoke.css"), css_revoke) if f.rule_id == "web.focus.outline-none"]) == 1
+
+    css_layer = """
+    @layer base { .other { color: var(--fg); } }
+    .field:has(:focus-visible) { outline: 2px solid red; }
+    .field input:focus-visible { outline: none; }
+    """
+    assert [f for f in analyze_css(Path("layer.css"), css_layer) if f.rule_id == "web.focus.outline-none"] == []
+
+    css_unset = """
+    .u:has(:focus-visible) { outline: 2px solid red; outline-style: unset; }
+    .u input:focus-visible { outline: none; }
+    .nth:has(:nth-child(1 of :invalid, .ok)):focus-visible { border-color: var(--error); }
+    """
+    u_f = analyze_css(Path("unset.css"), css_unset)
+    assert len([f for f in u_f if f.rule_id == "web.focus.outline-none"]) == 1
+    assert len([f for f in u_f if f.rule_id == "TOK-002"]) == 1
+
+    # 3. Swift: formUnion, insert([.titled, .fullSizeContentView]), remove(.titled), and sibling method isolation
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func mutateMasks(w: NSWindow) {
+        w.styleMask.formUnion(.fullSizeContentView)
+        w.styleMask.insert([.titled, .fullSizeContentView])
+        w.styleMask.remove(.titled)
+    }
+
+    final class Controller {
+        func hud() {
+            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.contentView = NSHostingView(rootView: Text("HUD"))
+        }
+        func install() {
+            let _ = NSHostingView(rootView: Text("Unrelated"))
+        }
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R5.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 4
+
+    # 4. Dot-prefixed directory baseline round-trip + mixed-case Tier 2 platform ("macOS")
+    dot_dir = tmp_path / ".storybook"
+    dot_dir.mkdir()
+    (dot_dir / "theme.css").write_text(".card { color: #112233; }\n", encoding="utf-8")
+    first = run_gate(tmp_path, strict=True, platform="web")
+    assert first["findings"][0]["path"] == ".storybook/theme.css"
+    bp = tmp_path / "base.json"
+    bp.write_text(json.dumps(first), encoding="utf-8")
+    second = run_gate(tmp_path, strict=True, platform="web", baseline_path=bp)
+    assert second["verdict"] == "PASS"
+
+    ev_root = tmp_path / "mixed_case_ev"
+    (ev_root / "evidence").mkdir(parents=True)
+    (ev_root / "evidence" / "state-matrix.json").write_text(
+        json.dumps({
+            "platform": "macOS",
+            "bundleId": "com.example.demo",
+            "windowTitle": "Demo",
+            "states": {
+                "multi_view": True,
+                "populated_scrolled": True,
+                "interactive": True,
+                "light_mode": True,
+                "dark_mode": True,
+            },
+        }),
+        encoding="utf-8",
+    )
+    mc_res = run_gate(ev_root, strict=True, require_tier2=True, platform="macos")
+    assert mc_res["verdict"] == "PASS"
+
+
+
 
 
 

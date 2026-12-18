@@ -245,7 +245,8 @@ CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001"
 
 APPKIT_WINDOW_CHROME_RE = re.compile(
     r"\btitlebarAppearsTransparent\s*=(?!=)\s*(?!false\b)\S+"
-    r"|\.styleMask\.insert\(\s*\.fullSizeContentView\s*\)"
+    r"|\.styleMask\.(?:insert|formUnion)\s*\([^)]*\.fullSizeContentView\b"
+    r"|\.styleMask\.remove\s*\([^)]*\.titled\b"
     r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:\[[^\]]*\.fullSizeContentView\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*\.fullSizeContentView\b)"
     r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
     r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?NSWindow\b"
@@ -329,14 +330,22 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
         if panel_names
         else None
     )
-    if MAIN_WINDOW_TARGET_RE.search(scopes[0]):
+    inner = scopes[0]
+    if MAIN_WINDOW_TARGET_RE.search(inner):
         return False
-    for scope in scopes[:2]:
-        if MAIN_WINDOW_TARGET_RE.search(scope):
+    if _has_direct_non_activating_nspanel_call(inner):
+        return True
+    if panel_re is not None and panel_re.search(inner):
+        return True
+    # Only allow outer enclosing scope if that scope IS itself a non-activating NSPanel subclass declaration
+    # (never because a sibling method in an unrelated controller happened to construct a panel).
+    if len(scopes) >= 2 and panel_names:
+        outer = scopes[1]
+        if MAIN_WINDOW_TARGET_RE.search(outer):
             return False
-        if _has_direct_non_activating_nspanel_call(scope):
-            return True
-        if panel_re is not None and panel_re.search(scope):
+        outer_header = outer.split("{", 1)[0]
+        m = re.search(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\b", outer_header)
+        if m and m.group(1) in panel_names:
             return True
     return False
 

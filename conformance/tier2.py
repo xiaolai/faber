@@ -116,7 +116,7 @@ def evaluate_tier2(
     if platform is not None:
         raw_obs = str(data.get("platform") or data.get("os") or "").strip()
         if raw_obs:
-            obs_norm = platform_key(raw_obs)
+            obs_norm = platform_key(raw_obs.lower())
             if obs_norm != platform:
                 mismatch = make_finding(
                     "PROV-002",

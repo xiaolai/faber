@@ -155,7 +155,10 @@ def _normalize_finding_path(raw_path: str, root: Path) -> str:
     try:
         if p.is_absolute():
             return p.resolve().relative_to(root.resolve()).as_posix()
-        return p.as_posix().lstrip("./")
+        rel = p.as_posix()
+        while rel.startswith("./"):
+            rel = rel[2:]
+        return rel
     except ValueError:
         return p.as_posix()
 
