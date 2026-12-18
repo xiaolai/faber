@@ -91,11 +91,11 @@ struct FaberUpdateControllerTests {
         for y in 0..<(height / 2) {
             for x in (width / 2)..<width {
                 let offset = y * bytesPerRow + x * 4
-                let r = buffer[offset]
-                let g = buffer[offset + 1]
-                let b = buffer[offset + 2]
-                let a = buffer[offset + 3]
-                if a > 180 && r > 180 && r > g &+ 60 && r > b &+ 60 {
+                let r = Int(buffer[offset])
+                let g = Int(buffer[offset + 1])
+                let b = Int(buffer[offset + 2])
+                let a = Int(buffer[offset + 3])
+                if a > 180 && r > 180 && r > g + 60 && r > b + 60 {
                     foundRedPixel = true
                     break
                 }
@@ -141,6 +141,32 @@ struct FaberUpdateControllerTests {
             )
         }
         #expect(didRequestTermination == false)
+    }
+
+    @Test("Controller surfaces persisted post-termination swap failure on next launch and clears log file")
+    @MainActor
+    func controllerSurfacesPersistedSwapFailure() throws {
+        let logURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-last-err-\(UUID().uuidString).txt")
+        try "Updated faberd failed daemon.health readiness check after kickstart.\n"
+            .write(to: logURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: logURL) }
+
+        let controller = FaberUpdateController(
+            checker: FaberUpdateChecker(
+                feedURL: FaberUpdateChecker.defaultFeedURL,
+                currentVersion: FaberVersionIdentity(version: "0.3.4", build: 8)
+            ),
+            failureLogURLProvider: { logURL },
+            dockBadgeApplier: { _ in },
+            appTerminationRequester: {},
+            urlOpener: { _ in }
+        )
+
+        let surfaced = controller.consumePersistedUpdateFailureIfAny()
+        #expect(surfaced == "Updated faberd failed daemon.health readiness check after kickstart.")
+        #expect(controller.state == .failed("Updated faberd failed daemon.health readiness check after kickstart."))
+        #expect(!FileManager.default.fileExists(atPath: logURL.path))
     }
 }
 #endif

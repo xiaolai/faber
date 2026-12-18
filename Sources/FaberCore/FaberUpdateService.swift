@@ -470,7 +470,6 @@ public final class FaberUpdateChecker {
         let fetchGeneration = stateGeneration
         do {
             let response = try await transport.fetch(url: feedURL, etag: manual ? nil : cachedETag)
-            // Discard stale responses if another transition (e.g., install started) superseded this check.
             guard stateGeneration == fetchGeneration else { return state }
             lastCheckedAt = Date()
 
@@ -487,9 +486,11 @@ public final class FaberUpdateChecker {
             }
 
             let remote = try FaberUpdateFeedParser.parse(data: response.data, platformKey: platformKey)
-            // Commit ETag strictly after parsing succeeds so malformed payloads are never cached as valid.
+            // Update validator strictly after parsing succeeds; clear stale ETag if response omits one.
             if let etag = response.etag, !etag.isEmpty {
                 cachedETag = etag
+            } else {
+                cachedETag = nil
             }
             if remote.identity.isNewer(than: currentVersion) {
                 transition(to: .available(remote), available: remote)
@@ -530,6 +531,7 @@ public final class FaberUpdateChecker {
 public enum FaberUpdateVerifier {
     public static let expectedBundleIdentifier = "com.lixiaolai.faber.macOS"
     public static let daemonLaunchAgentLabel = "com.lixiaolai.faber.daemon"
+    public static let lastUpdateErrorFilename = "last-update-error.txt"
     public static let cliAssetDirectories = ["conformance", "stacks", "guidelines", "schemas"]
 
     public static func sha256Hex(of data: Data) -> String {
@@ -667,14 +669,15 @@ public enum FaberUpdateVerifier {
         """
     }
 
-    /// Generates a detached POSIX shell script with full transactional rollback and staging cleanup:
-    /// 1. `trap cleanup_staging EXIT` ensures temporary staging artifacts and swap script never leak on any exit path.
+    /// Generates a detached POSIX shell script with full transactional rollback, CLI ownership verification,
+    /// `daemon.health` readiness verification, and persistent post-termination failure logging:
+    /// 1. `trap cleanup_staging EXIT` removes temporary staging & script; preserves recovery backups if rollback failed!
     /// 2. Waits for `parentPID` to exit cleanly; ABORTS without modifying anything if still alive at timeout.
-    /// 3. Boots out `com.lixiaolai.faber.daemon` (verifying unload if loaded) and records `BOOTED_OUT=1` for recovery.
-    /// 4. Moves `targetAppPath` to a unique backup path (never deleting any pre-existing backup) and moves `stagedAppPath` into place.
-    /// 5. Transactionally backs up and refreshes standalone `cliInstallDir/{faber,faberd}` AND `share/faber/{conformance,stacks,guidelines,schemas}` — rolling back ALL of them on failure.
-    /// 6. Atomically writes the updated `com.lixiaolai.faber.daemon` LaunchAgent plist, bootstraps it, kickstarts it, and verifies daemon readiness via `launchctl print` — rolling back on ANY failure.
-    /// 7. Relaunches `Faber.app` (`open -n`); ONLY deletes unique backups after every step succeeds.
+    /// 3. Boots out `com.lixiaolai.faber.daemon` (verifying unload if loaded) and records `BOOTED_OUT=1`.
+    /// 4. Moves `targetAppPath` to a unique backup path and moves same-volume `stagedAppPath` into place.
+    /// 5. Only refreshes standalone `cliInstallDir/{faber,faberd}` files that match `${BACKUP}/Contents/Helpers/{faber,faberd}` (never overwrites user-owned wrappers!) and transactionally backs up/restores both binaries and `share/faber/{conformance,stacks,guidelines,schemas}` (including removing newly added dirs on rollback).
+    /// 6. Atomically writes the updated `com.lixiaolai.faber.daemon` LaunchAgent plist, bootstraps it, kickstarts it, and verifies bounded `faber daemon status --json` (`daemon.health`) readiness — rolling back on ANY failure.
+    /// 7. Relaunches `Faber.app` (`open -n`); persists failure diagnostics to `failureLogPath` on rollback so the reopened app surfaces why the update failed.
     public static func buildAtomicSwapScript(
         parentPID: Int32,
         stagedAppPath: String,
@@ -683,8 +686,10 @@ public enum FaberUpdateVerifier {
         daemonLabel: String = daemonLaunchAgentLabel,
         cliInstallDir: String? = nil,
         stagingRootPath: String? = nil,
+        failureLogPath: String? = nil,
         backupToken: String = UUID().uuidString,
         parentWaitMaxIterations: Int = 150,
+        readinessMaxIterations: Int = 10,
         launchctlPath: String = "/bin/launchctl",
         openPath: String = "/usr/bin/open"
     ) -> String {
@@ -705,9 +710,14 @@ public enum FaberUpdateVerifier {
             shellQuote(URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("share/faber").path)
         } ?? ""
         let qStagingRoot = stagingRootPath.map(shellQuote) ?? ""
+        let resolvedFailureLog = failureLogPath ?? URL(fileURLWithPath: daemonPlistPath)
+            .deletingLastPathComponent()
+            .appendingPathComponent(lastUpdateErrorFilename).path
+        let qFailureLog = shellQuote(resolvedFailureLog)
         let qLaunchctl = shellQuote(launchctlPath)
         let qOpen = shellQuote(openPath)
         let maxIterations = max(1, parentWaitMaxIterations)
+        let maxReadiness = max(1, readinessMaxIterations)
 
         let plistContent = buildDaemonLaunchAgentPlistXML(
             executablePath: "\(targetAppPath)/Contents/Helpers/faberd",
@@ -725,25 +735,28 @@ public enum FaberUpdateVerifier {
               for helper_name in faber faberd; do
                 if [ "$helper_name" = "faber" ]; then
                   helper_src=\(qNewFaber)
+                  old_helper_src="${BACKUP}/Contents/Helpers/faber"
                 else
                   helper_src=\(qNewFaberd)
+                  old_helper_src="${BACKUP}/Contents/Helpers/faberd"
                 fi
                 helper_dst=\(qCLIDir)"/${helper_name}"
-                if [ -x "$helper_src" ] && [ -f "$helper_dst" ] && [ ! -L "$helper_dst" ]; then
-                  mkdir -p "${CLI_BACKUP_DIR}/bin" || { rollback; exit 1; }
-                  cp -p "$helper_dst" "${CLI_BACKUP_DIR}/bin/${helper_name}" || { rollback; exit 1; }
+                # Only replace standalone copies proven to match the previous bundle's helper.
+                if [ -x "$helper_src" ] && [ -f "$helper_dst" ] && [ ! -L "$helper_dst" ] && [ -f "$old_helper_src" ] && cmp -s "$helper_dst" "$old_helper_src"; then
+                  mkdir -p "${CLI_BACKUP_DIR}/bin" || { fail_and_rollback "Failed to create CLI backup directory."; exit 1; }
+                  cp -p "$helper_dst" "${CLI_BACKUP_DIR}/bin/${helper_name}" || { fail_and_rollback "Failed to back up ${helper_name}."; exit 1; }
                   CLI_MODIFIED=1
                   tmp_dst=\(qCLIDir)"/.${helper_name}.update.$$"
                   if ! (cp "$helper_src" "$tmp_dst" && chmod 755 "$tmp_dst" && mv -f "$tmp_dst" "$helper_dst"); then
                     rm -f "$tmp_dst" 2>/dev/null || true
-                    rollback
+                    fail_and_rollback "Failed to update standalone ${helper_name}."
                     exit 1
                   fi
                   DID_SYNC_CLI=1
                 fi
               done
               if [ "$DID_SYNC_CLI" -eq 1 ]; then
-                mkdir -p \(qCLIShareDir) "${CLI_BACKUP_DIR}/share" || { rollback; exit 1; }
+                mkdir -p \(qCLIShareDir) "${CLI_BACKUP_DIR}/share" || { fail_and_rollback "Failed to prepare CLI share directory."; exit 1; }
                 for asset_dir in \(assetList); do
                   src_asset=\(qResourcesDir)"/${asset_dir}"
                   dst_asset=\(qCLIShareDir)"/${asset_dir}"
@@ -752,19 +765,21 @@ public enum FaberUpdateVerifier {
                     rm -rf "$tmp_asset" 2>/dev/null || true
                     if ! cp -R "$src_asset" "$tmp_asset"; then
                       rm -rf "$tmp_asset" 2>/dev/null || true
-                      rollback
+                      fail_and_rollback "Failed to stage CLI resource ${asset_dir}."
                       exit 1
                     fi
                     if [ -e "$dst_asset" ]; then
                       if ! mv "$dst_asset" "${CLI_BACKUP_DIR}/share/${asset_dir}"; then
                         rm -rf "$tmp_asset" 2>/dev/null || true
-                        rollback
+                        fail_and_rollback "Failed to back up CLI resource ${asset_dir}."
                         exit 1
                       fi
+                    else
+                      ADDED_ASSET_DIRS="${ADDED_ASSET_DIRS} ${asset_dir}"
                     fi
                     if ! mv "$tmp_asset" "$dst_asset"; then
                       rm -rf "$tmp_asset" 2>/dev/null || true
-                      rollback
+                      fail_and_rollback "Failed to install CLI resource ${asset_dir}."
                       exit 1
                     fi
                   fi
@@ -777,13 +792,22 @@ public enum FaberUpdateVerifier {
             if [ "$CLI_MODIFIED" -eq 1 ]; then
               for helper_name in faber faberd; do
                 if [ -f "${CLI_BACKUP_DIR}/bin/${helper_name}" ]; then
-                  mv -f "${CLI_BACKUP_DIR}/bin/${helper_name}" \(qCLIDir)"/${helper_name}" 2>/dev/null || true
+                  if ! mv -f "${CLI_BACKUP_DIR}/bin/${helper_name}" \(qCLIDir)"/${helper_name}"; then
+                    ROLLBACK_OK=0
+                  fi
                 fi
               done
               for asset_dir in \(assetList); do
                 if [ -e "${CLI_BACKUP_DIR}/share/${asset_dir}" ]; then
                   rm -rf \(qCLIShareDir)"/${asset_dir}" 2>/dev/null || true
-                  mv "${CLI_BACKUP_DIR}/share/${asset_dir}" \(qCLIShareDir)"/${asset_dir}" 2>/dev/null || true
+                  if ! mv "${CLI_BACKUP_DIR}/share/${asset_dir}" \(qCLIShareDir)"/${asset_dir}"; then
+                    ROLLBACK_OK=0
+                  fi
+                fi
+              done
+              for added_dir in $ADDED_ASSET_DIRS; do
+                if ! rm -rf \(qCLIShareDir)"/${added_dir}"; then
+                  ROLLBACK_OK=0
                 fi
               done
             fi
@@ -811,34 +835,57 @@ public enum FaberUpdateVerifier {
         DAEMON_PLIST=\(qDaemonPlist)
         DAEMON_PLIST_BACKUP=\(qDaemonPlistBackup)
         DAEMON_DIR=\(qDaemonDir)
+        FAILURE_LOG=\(qFailureLog)
+        NEW_FABER=\(qNewFaber)
         NEW_FABERD=\(qNewFaberd)
         BOOTED_OUT=0
         SWAPPED=0
         CLI_MODIFIED=0
         PLIST_MODIFIED=0
+        ADDED_ASSET_DIRS=""
+        UPDATE_COMMITTED=0
+        ROLLBACK_OK=1
+
+        record_failure() {
+          mkdir -p "$DAEMON_DIR" 2>/dev/null || true
+          printf '%s\\n' "$1" > "$FAILURE_LOG" 2>/dev/null || true
+        }
 
         cleanup_staging() {
-          rm -rf "$CLI_BACKUP_DIR" 2>/dev/null || true
-          rm -f "$DAEMON_PLIST_BACKUP" 2>/dev/null || true
+          # Preserve recovery copies if rollback failed so user files are never destroyed.
+          if [ "$UPDATE_COMMITTED" -eq 1 ] || [ "$ROLLBACK_OK" -eq 1 ]; then
+            rm -rf "$CLI_BACKUP_DIR" 2>/dev/null || true
+            rm -f "$DAEMON_PLIST_BACKUP" 2>/dev/null || true
+          fi
           \(stagingCleanupLine)
           rm -f "$0" 2>/dev/null || true
         }
         trap cleanup_staging EXIT
 
         rollback() {
+          ROLLBACK_OK=1
           if [ "$SWAPPED" -eq 1 ] && [ -e "$BACKUP" ]; then
             if [ -e "$TARGET" ]; then
               rm -rf "$FAILED_TARGET" 2>/dev/null || true
-              mv "$TARGET" "$FAILED_TARGET" 2>/dev/null || true
+              if ! mv "$TARGET" "$FAILED_TARGET"; then
+                ROLLBACK_OK=0
+              fi
             fi
-            mv "$BACKUP" "$TARGET" 2>/dev/null || true
-            rm -rf "$FAILED_TARGET" 2>/dev/null || true
+            if [ ! -e "$TARGET" ]; then
+              if mv "$BACKUP" "$TARGET"; then
+                rm -rf "$FAILED_TARGET" 2>/dev/null || true
+              else
+                ROLLBACK_OK=0
+              fi
+            fi
           fi
           \(cliRollbackBlock)
           if [ "$PLIST_MODIFIED" -eq 1 ]; then
             "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null || true
             if [ -e "$DAEMON_PLIST_BACKUP" ]; then
-              mv -f "$DAEMON_PLIST_BACKUP" "$DAEMON_PLIST" 2>/dev/null || true
+              if ! mv -f "$DAEMON_PLIST_BACKUP" "$DAEMON_PLIST"; then
+                ROLLBACK_OK=0
+              fi
             else
               rm -f "$DAEMON_PLIST" 2>/dev/null || true
             fi
@@ -854,13 +901,18 @@ public enum FaberUpdateVerifier {
           fi
         }
 
+        fail_and_rollback() {
+          record_failure "$1"
+          rollback
+        }
+
         # 1. Wait for parent Faber.app to terminate cleanly; abort if still running at timeout.
         WAITED=0
         while kill -0 \(parentPID) 2>/dev/null; do
           sleep 0.2
           WAITED=$((WAITED + 1))
           if [ "$WAITED" -ge \(maxIterations) ]; then
-            echo "Parent process \(parentPID) did not exit in time; aborting update swap." >&2
+            record_failure "Update timed out waiting for Faber.app to quit."
             exit 1
           fi
         done
@@ -870,7 +922,7 @@ public enum FaberUpdateVerifier {
           if "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null; then
             BOOTED_OUT=1
           elif "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
-            echo "Failed to boot out existing $SERVICE; aborting update swap." >&2
+            record_failure "Failed to unload existing faberd LaunchAgent before updating."
             "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
             exit 1
           else
@@ -878,75 +930,89 @@ public enum FaberUpdateVerifier {
           fi
         fi
 
-        # 3. Atomic bundle swap preserving a unique backup until ALL steps succeed.
+        # 3. Atomic same-volume bundle swap preserving a unique backup until ALL steps succeed.
         if [ -e "$BACKUP" ]; then
-          echo "Unexpected existing backup at $BACKUP; aborting update swap." >&2
-          rollback
+          fail_and_rollback "Unexpected existing backup at $BACKUP."
           exit 1
         fi
         if [ -e "$TARGET" ]; then
           if ! mv "$TARGET" "$BACKUP"; then
-            rollback
+            fail_and_rollback "Failed to move current Faber.app to backup."
             exit 1
           fi
         fi
         if ! mv "$STAGED" "$TARGET"; then
-          if [ -e "$BACKUP" ]; then
+          if [ -e "$TARGET" ]; then
+            rm -rf "$FAILED_TARGET" 2>/dev/null || true
+            mv "$TARGET" "$FAILED_TARGET" 2>/dev/null || true
+          fi
+          if [ -e "$BACKUP" ] && [ ! -e "$TARGET" ]; then
             mv "$BACKUP" "$TARGET" 2>/dev/null || true
           fi
-          rollback
+          rm -rf "$FAILED_TARGET" 2>/dev/null || true
+          fail_and_rollback "Failed to move staged Faber.app into place."
           exit 1
         fi
         SWAPPED=1
 
-        # 4. Transactionally refresh standalone ~/.local/bin helper copies and ~/.local/share/faber resources.
+        # 4. Transactionally refresh verified standalone ~/.local/bin helper copies and ~/.local/share/faber resources.
         \(cliSyncBlock)
 
-        # 5. Sync, bootstrap, kickstart, and verify readiness of com.lixiaolai.faber.daemon.
-        if [ ! -x "$NEW_FABERD" ]; then
-          echo "Updated bundle missing executable faberd at $NEW_FABERD; rolling back." >&2
-          rollback
+        # 5. Sync, bootstrap, kickstart, and verify bounded daemon.health readiness via `faber daemon status --json`.
+        if [ ! -x "$NEW_FABERD" ] || [ ! -x "$NEW_FABER" ]; then
+          fail_and_rollback "Updated bundle is missing executable faber or faberd helpers."
           exit 1
         fi
-        mkdir -p "$DAEMON_DIR" || { rollback; exit 1; }
+        mkdir -p "$DAEMON_DIR" || { fail_and_rollback "Failed to create daemon directory."; exit 1; }
         chmod 700 "$DAEMON_DIR" 2>/dev/null || true
         if [ -e "$DAEMON_PLIST" ]; then
-          cp "$DAEMON_PLIST" "$DAEMON_PLIST_BACKUP" || { rollback; exit 1; }
+          cp "$DAEMON_PLIST" "$DAEMON_PLIST_BACKUP" || { fail_and_rollback "Failed to back up daemon LaunchAgent plist."; exit 1; }
         fi
         if ! printf '%s\\n' \(qPlistContent) > "${DAEMON_PLIST}.tmp.$$"; then
           rm -f "${DAEMON_PLIST}.tmp.$$" 2>/dev/null || true
-          rollback
+          fail_and_rollback "Failed to write updated daemon LaunchAgent plist."
           exit 1
         fi
         if ! mv -f "${DAEMON_PLIST}.tmp.$$" "$DAEMON_PLIST"; then
           rm -f "${DAEMON_PLIST}.tmp.$$" 2>/dev/null || true
-          rollback
+          fail_and_rollback "Failed to replace daemon LaunchAgent plist."
           exit 1
         fi
         PLIST_MODIFIED=1
 
         if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST"; then
-          rollback
+          fail_and_rollback "launchctl bootstrap failed for updated faberd."
           exit 1
         fi
         if ! "$LAUNCHCTL" kickstart -k "$SERVICE"; then
-          rollback
+          fail_and_rollback "launchctl kickstart failed for updated faberd."
           exit 1
         fi
-        sleep 0.2
-        if ! "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
-          echo "Daemon $SERVICE failed readiness check after kickstart; rolling back." >&2
-          rollback
+
+        READY=0
+        READY_TRY=0
+        while [ "$READY_TRY" -lt \(maxReadiness) ]; do
+          if "$NEW_FABER" daemon status --json >/dev/null 2>&1; then
+            READY=1
+            break
+          fi
+          sleep 0.25
+          READY_TRY=$((READY_TRY + 1))
+        done
+        if [ "$READY" -ne 1 ]; then
+          fail_and_rollback "Updated faberd failed daemon.health readiness check after kickstart."
           exit 1
         fi
 
         # 6. Relaunch Faber.app; rollback if relaunch fails.
         if ! "$OPEN_BIN" -n "$TARGET"; then
-          rollback
+          fail_and_rollback "Failed to relaunch updated Faber.app."
           exit 1
         fi
 
-        # 7. All steps succeeded — delete unique app backup (EXIT trap removes staging, CLI backup, plist backup, and self).
+        # 7. All steps succeeded — commit, clear previous error log, and delete unique app backup.
+        UPDATE_COMMITTED=1
+        rm -f "$FAILURE_LOG" 2>/dev/null || true
         rm -rf "$BACKUP" 2>/dev/null || true
         """
     }
@@ -967,7 +1033,7 @@ public enum FaberUpdateVerifier {
 
 #if os(macOS)
 /// Direct-distribution macOS self-updater:
-/// validate target -> download -> SHA-256 -> background extract DMG/ZIP -> bundle ID, version/build, non-downgrade, helpers & publisher codesign verify -> bootout faberd -> transactional swap with rollback -> sync, kickstart & verify LaunchAgent -> relaunch.
+/// validate target -> same-volume staging -> download -> SHA-256 -> background extract DMG/ZIP -> bundle ID, version/build, non-downgrade, helpers & publisher codesign verify -> bootout faberd -> transactional swap with rollback -> sync, kickstart & daemon.health verify -> relaunch.
 @MainActor
 public final class FaberMacUpdateInstaller {
     private let session: URLSession
@@ -999,8 +1065,9 @@ public final class FaberMacUpdateInstaller {
         }
 
         onState(.verifying)
-        let stagingRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-update-\(UUID().uuidString)", isDirectory: true)
+        // Stage on the same volume as targetAppURL so the final mv is a true atomic rename(2).
+        let stagingRoot = targetAppURL.deletingLastPathComponent()
+            .appendingPathComponent(".faber-update-stage-\(UUID().uuidString)", isDirectory: true)
         var committed = false
         defer {
             if !committed {
@@ -1047,6 +1114,7 @@ public final class FaberMacUpdateInstaller {
         stagingRootURL: URL? = nil,
         targetAppURL: URL = Bundle.main.bundleURL,
         daemonPlistURL: URL? = nil,
+        failureLogURL: URL? = nil,
         requestAppTermination: @escaping @MainActor () -> Void
     ) throws {
         try FaberUpdateVerifier.validateTargetBundleWritable(targetAppURL)
@@ -1063,7 +1131,8 @@ public final class FaberMacUpdateInstaller {
             targetAppPath: targetAppURL.path,
             daemonPlistPath: resolvedDaemonPlist.path,
             cliInstallDir: cliInstallDir,
-            stagingRootPath: stagingRootURL?.path
+            stagingRootPath: stagingRootURL?.path,
+            failureLogPath: failureLogURL?.path
         )
         let scriptURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-swap-\(UUID().uuidString).sh")

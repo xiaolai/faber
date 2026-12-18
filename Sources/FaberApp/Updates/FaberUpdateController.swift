@@ -19,6 +19,7 @@ final class FaberUpdateController {
     private let appTerminationRequester: @MainActor () -> Void
     private let urlOpener: @MainActor (URL) -> Void
     private let daemonPlistURLProvider: () -> URL
+    private let failureLogURLProvider: () -> URL
     private let targetAppURLProvider: () -> URL
     private let baseTrayIcon: NSImage
     private let badgedTrayIcon: NSImage
@@ -34,8 +35,13 @@ final class FaberUpdateController {
         checker: FaberUpdateChecker = FaberUpdateChecker(),
         installer: FaberMacUpdateInstaller = FaberMacUpdateInstaller(),
         daemonPlistURLProvider: @escaping () -> URL = {
-            DaemonPaths.fromEnvironment().directory
+            // Always match DaemonLaunchAgent's global standard LaunchAgent location.
+            DaemonPaths.standard.directory
                 .appendingPathComponent("\(FaberUpdateVerifier.daemonLaunchAgentLabel).plist")
+        },
+        failureLogURLProvider: @escaping () -> URL = {
+            DaemonPaths.standard.directory
+                .appendingPathComponent(FaberUpdateVerifier.lastUpdateErrorFilename)
         },
         targetAppURLProvider: @escaping () -> URL = { Bundle.main.bundleURL },
         dockBadgeApplier: (@MainActor (String?) -> Void)? = nil,
@@ -45,6 +51,7 @@ final class FaberUpdateController {
         self.checker = checker
         self.installer = installer
         self.daemonPlistURLProvider = daemonPlistURLProvider
+        self.failureLogURLProvider = failureLogURLProvider
         self.targetAppURLProvider = targetAppURLProvider
         self.dockBadgeApplier = dockBadgeApplier ?? { label in
             NSApp?.dockTile.badgeLabel = label
@@ -107,11 +114,24 @@ final class FaberUpdateController {
 
     func startPeriodicChecksIfNeeded(fixtureMode: Bool = false) {
         guard !didStartPeriodicChecks, !fixtureMode else { return }
+        consumePersistedUpdateFailureIfAny()
         if ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] == "1" {
             return
         }
         didStartPeriodicChecks = true
         checker.startPeriodicChecks()
+    }
+
+    @discardableResult
+    func consumePersistedUpdateFailureIfAny() -> String? {
+        let logURL = failureLogURLProvider()
+        guard FileManager.default.fileExists(atPath: logURL.path) else { return nil }
+        defer { try? FileManager.default.removeItem(at: logURL) }
+        guard let raw = try? String(contentsOf: logURL, encoding: .utf8) else { return nil }
+        let message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return nil }
+        checker.markState(.failed(message))
+        return message
     }
 
     func stopPeriodicChecks() {
@@ -149,6 +169,7 @@ final class FaberUpdateController {
                         stagingRootURL: staged.stagingRootURL,
                         targetAppURL: targetAppURL,
                         daemonPlistURL: daemonPlistURLProvider(),
+                        failureLogURL: failureLogURLProvider(),
                         requestAppTermination: appTerminationRequester
                     )
                     // If app termination is cancelled or delayed past the helper's timeout,

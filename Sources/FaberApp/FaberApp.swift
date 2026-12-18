@@ -181,6 +181,7 @@ struct FaberApp: App {
     @State private var viewModel = StudioViewModel()
     #if DirectStudio && !FABER_APP_STORE
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var workbenchViewModel = WorkbenchViewModel()
     @State private var atlasViewModel = HIGAtlasViewModel()
     @State private var updateController = FaberUpdateController()
@@ -416,12 +417,20 @@ struct FaberApp: App {
             CommandGroup(after: .appInfo) {
                 if let update = updateController.availableUpdate {
                     Button(update.trayMenuTitle) {
-                        Task { await updateController.installAvailableUpdateAndRestart() }
+                        Task {
+                            await updateController.installAvailableUpdateAndRestart()
+                            if case .failed = updateController.state {
+                                NSApp?.activate(ignoringOtherApps: true)
+                                openSettings()
+                            }
+                        }
                     }
                     .disabled(updateController.state.isBusy)
                 }
 
                 Button("Check for Updates…") {
+                    NSApp?.activate(ignoringOtherApps: true)
+                    openSettings()
                     Task { await updateController.checkForUpdates(manual: true) }
                 }
                 .disabled(updateController.state.isBusy)
@@ -542,7 +551,13 @@ struct FaberApp: App {
         MenuBarExtra {
             if let update = updateController.availableUpdate {
                 Button(update.trayMenuTitle) {
-                    Task { await updateController.installAvailableUpdateAndRestart() }
+                    Task {
+                        await updateController.installAvailableUpdateAndRestart()
+                        if case .failed = updateController.state {
+                            NSApp?.activate(ignoringOtherApps: true)
+                            openSettings()
+                        }
+                    }
                 }
                 .disabled(updateController.state.isBusy)
 
@@ -555,6 +570,8 @@ struct FaberApp: App {
             }
 
             Button("Check for Updates…") {
+                NSApp?.activate(ignoringOtherApps: true)
+                openSettings()
                 Task { await updateController.checkForUpdates(manual: true) }
             }
             .disabled(updateController.state.isBusy)
