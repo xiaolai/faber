@@ -1211,6 +1211,77 @@ def test_codex_round3_hardening_2166(tmp_path: Path):
     assert len(bad_sdk) == 3
 
 
+def test_codex_round4_p1_hardening_2166():
+    # 1. CSS: surviving outline after box-shadow:none, !important shadow surviving normal reset,
+    #    transparent outline-color override, quoted ')' in :has, quoted ';' in selector, DFS motion order
+    css_good = """
+    .keep-outline:has(:focus-visible) { outline: 2px solid red; }
+    .keep-outline:has(:focus-visible) { box-shadow: none; }
+    .keep-outline input:focus-visible { outline: none; }
+
+    .imp-shadow:has(:focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring) !important; }
+    .imp-shadow:has(:focus-visible) { box-shadow: none; }
+    .imp-shadow input:focus-visible { outline: none; }
+    """
+    assert [f for f in analyze_css(Path("r4_good.css"), css_good) if f.rule_id == "web.focus.outline-none"] == []
+
+    css_bad = """
+    .trans:has(:focus-visible) { outline: 2px solid red; }
+    .trans:has(:focus-visible) { outline-color: transparent; }
+    .trans input:focus-visible { outline: none; }
+
+    .qp:focus:has(input[placeholder=")"], textarea:invalid) { border-color: var(--error); }
+    .semi:focus[data-name="a;b"] { border-color: var(--error); }
+    """
+    r4_bad = analyze_css(Path("r4_bad.css"), css_bad)
+    assert len([f for f in r4_bad if f.rule_id == "web.focus.outline-none"]) == 1
+    assert len([f for f in r4_bad if f.rule_id == "TOK-002"]) == 2
+
+    css_motion_dfs = """
+    @media (min-width: 600px) {
+      .a { transition: opacity 150ms; }
+    }
+    /* faber-allow: web.motion.reduced-motion deliberate */
+    .b { transition: transform 150ms; }
+    """
+    assert any(f.rule_id == "web.motion.reduced-motion" for f in analyze_css(Path("dfs.css"), css_motion_dfs))
+
+    # 2. Swift: multiline styleMask does not cross statement boundary, nested NSRect in NSPanel exempt,
+    #    NSWindowController + direct NSPanel still flags controller.window?.contentView = NSHostingView(...)
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    func benignMask(w: NSWindow) {
+        w.styleMask = [.titled]
+        if w.styleMask.contains(.fullSizeContentView) {}
+    }
+
+    func nestedRectPanel() {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.contentView = NSHostingView(rootView: Text("HUD"))
+    }
+    """
+    assert [f for f in analyze_swift(Path("R4Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func sneakyController(controller: NSWindowController) {
+        let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        controller.window?.contentView = NSHostingView(rootView: Text("Main"))
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R4Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
+
+
+
 
 
 

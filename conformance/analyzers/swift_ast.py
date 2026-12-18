@@ -246,7 +246,7 @@ CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001"
 APPKIT_WINDOW_CHROME_RE = re.compile(
     r"\btitlebarAppearsTransparent\s*=(?!=)\s*(?!false\b)\S+"
     r"|\.styleMask\.insert\(\s*\.fullSizeContentView\s*\)"
-    r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:(?!\b(?:subtracting|remove)\b)[^;{}]){0,240}\.fullSizeContentView\b"
+    r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:\[[^\]]*\.fullSizeContentView\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*\.fullSizeContentView\b)"
     r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
     r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?NSWindow\b"
     r"|\b(?:AppKit\.)?NSWindow\s*\("
@@ -263,11 +263,17 @@ NSPANEL_SUBCLASS_RE = re.compile(
 NSPANEL_NON_ACTIVATING_RE = re.compile(
     r"\.nonactivatingPanel\b|\boverride\s+var\s+canBecomeMain\s*:\s*Bool\s*\{\s*(?:return\s+)?false\s*\}"
 )
-DIRECT_NON_ACTIVATING_NSPANEL_RE = re.compile(
-    r"\b(?:AppKit\.)?NSPanel\s*\([^)]*\.nonactivatingPanel\b",
-    re.DOTALL,
+MAIN_WINDOW_TARGET_RE = re.compile(
+    r"\b(?:NSWindow|NSWindowController|mainWindow|keyWindow)\b|NSApp\.windows\b|\.\s*window\s*\??\.\s*contentView\b"
 )
-MAIN_WINDOW_TARGET_RE = re.compile(r"\b(?:NSWindow|mainWindow|keyWindow)\b|NSApp\.windows\b")
+
+
+def _has_direct_non_activating_nspanel_call(text: str) -> bool:
+    """Return True if `text` directly constructs `NSPanel(...)` with `.nonactivatingPanel` (handling nested calls like `NSRect(...)`)."""
+    for call in extract_balanced_calls(text, {"NSPanel"}):
+        if ".nonactivatingPanel" in call.args_text:
+            return True
+    return False
 
 
 def _non_activating_nspanel_names(code: str) -> set[str]:
@@ -317,7 +323,7 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
     """Return True only when the hosting/effect view at `pos` is inside a non-activating NSPanel overlay scope (never a main/NSWindow scope)."""
     scopes = _enclosing_brace_scopes(code, pos)
     if not scopes:
-        return bool(DIRECT_NON_ACTIVATING_NSPANEL_RE.search(code) and not MAIN_WINDOW_TARGET_RE.search(code))
+        return bool(_has_direct_non_activating_nspanel_call(code) and not MAIN_WINDOW_TARGET_RE.search(code))
     panel_re = (
         re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(panel_names)) + r")\b")
         if panel_names
@@ -328,7 +334,7 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
     for scope in scopes[:2]:
         if MAIN_WINDOW_TARGET_RE.search(scope):
             return False
-        if DIRECT_NON_ACTIVATING_NSPANEL_RE.search(scope):
+        if _has_direct_non_activating_nspanel_call(scope):
             return True
         if panel_re is not None and panel_re.search(scope):
             return True

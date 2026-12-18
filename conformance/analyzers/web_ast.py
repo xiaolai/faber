@@ -109,26 +109,35 @@ _CSS_LENGTH_TOKEN_RE = re.compile(
 
 
 def _strip_functional_pseudos(sel: str, names: Sequence[str]) -> str:
-    """Strip balanced functional pseudo-classes like `:is(...)`, `:where(...)`, `:not(...)`."""
+    """Strip balanced functional pseudo-classes like `:is(...)`, `:where(...)`, `:not(...)`, respecting quotes."""
     out: List[str] = []
     i = 0
     n = len(sel)
     lower = sel.lower()
     prefixes = tuple(f":{name}(" for name in names)
+    in_q: Optional[str] = None
     while i < n:
+        ch = sel[i]
+        if in_q:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(sel[i + 1])
+                i += 2
+                continue
+            if ch == in_q:
+                in_q = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_q = ch
+            out.append(ch)
+            i += 1
+            continue
         matched_prefix = next((p for p in prefixes if lower.startswith(p, i)), None)
         if matched_prefix is not None:
-            depth = 1
-            j = i + len(matched_prefix)
-            while j < n and depth > 0:
-                if sel[j] == "(":
-                    depth += 1
-                elif sel[j] == ")":
-                    depth -= 1
-                j += 1
-            i = j
+            i = _find_matching_paren(sel, i + len(matched_prefix) - 1)
             continue
-        out.append(sel[i])
+        out.append(ch)
         i += 1
     return "".join(out)
 
@@ -243,21 +252,67 @@ def _split_top_level_selectors(selector: str) -> List[str]:
     return parts
 
 
+def _strip_leading_statement_at_rules(raw_sel: str) -> str:
+    """Strip any preceding statement at-rules (`@import ...;`, `@charset ...;`) without splitting on quoted semicolons."""
+    last_semi = -1
+    depth_p = depth_b = 0
+    in_q: Optional[str] = None
+    i = 0
+    n = len(raw_sel)
+    while i < n:
+        ch = raw_sel[i]
+        if in_q:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_q:
+                in_q = None
+        else:
+            if ch in ('"', "'"):
+                in_q = ch
+            elif ch == "(":
+                depth_p += 1
+            elif ch == ")":
+                depth_p = max(0, depth_p - 1)
+            elif ch == "[":
+                depth_b += 1
+            elif ch == "]":
+                depth_b = max(0, depth_b - 1)
+            elif ch == ";" and depth_p == 0 and depth_b == 0:
+                last_semi = i
+        i += 1
+    return raw_sel[last_semi + 1 :].strip() if last_semi != -1 else raw_sel.strip()
+
+
 def _selector_subject(single_selector: str) -> str:
-    """Return the subject (rightmost compound selector after top-level combinators) of a CSS selector."""
+    """Return the subject (rightmost compound selector after top-level combinators) of a CSS selector, respecting quotes."""
     depth_p = depth_b = 0
     last_comb = -1
-    for idx, ch in enumerate(single_selector):
-        if ch == "(":
-            depth_p += 1
-        elif ch == ")":
-            depth_p = max(0, depth_p - 1)
-        elif ch == "[":
-            depth_b += 1
-        elif ch == "]":
-            depth_b = max(0, depth_b - 1)
-        elif depth_p == 0 and depth_b == 0 and ch in (" ", "\t", "\n", ">", "+", "~"):
-            last_comb = idx
+    in_q: Optional[str] = None
+    i = 0
+    n = len(single_selector)
+    while i < n:
+        ch = single_selector[i]
+        if in_q:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_q:
+                in_q = None
+        else:
+            if ch in ('"', "'"):
+                in_q = ch
+            elif ch == "(":
+                depth_p += 1
+            elif ch == ")":
+                depth_p = max(0, depth_p - 1)
+            elif ch == "[":
+                depth_b += 1
+            elif ch == "]":
+                depth_b = max(0, depth_b - 1)
+            elif depth_p == 0 and depth_b == 0 and ch in (" ", "\t", "\n", ">", "+", "~"):
+                last_comb = i
+        i += 1
     return single_selector[last_comb + 1 :].strip()
 
 
@@ -721,18 +776,16 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
 
 
 def _collect_composite_focus_parents(code: str) -> tuple[Set[str], Set[str]]:
-    """Return `(any_descendant_parents, direct_child_only_parents)` with unconditional visible focus rings."""
-    state_any: Dict[str, bool] = {}
-    state_direct: Dict[str, bool] = {}
+    """Return `(any_descendant_parents, direct_child_only_parents)` with unconditional effective visible focus rings."""
+    decls_any: Dict[str, List[tuple[str, str, int]]] = {}
+    decls_direct: Dict[str, List[tuple[str, str, int]]] = {}
     i = 0
     n = len(code)
     while i < n:
         brace_idx = code.find("{", i)
         if brace_idx == -1:
             break
-        raw_selector = code[i:brace_idx].strip()
-        # Strip any preceding statement at-rules (e.g. `@import 'base.css';`) ending with `;`
-        selector = raw_selector.rsplit(";", 1)[-1].strip() if ";" in raw_selector else raw_selector
+        selector = _strip_leading_statement_at_rules(code[i:brace_idx])
         # Only recurse into unconditional @layer; skip conditional @media/@container/@supports blocks
         # so e.g. `@media print` never exempts an unconditional screen `outline: none`.
         if selector.startswith("@layer"):
@@ -751,9 +804,7 @@ def _collect_composite_focus_parents(code: str) -> tuple[Set[str], Set[str]]:
                 continue
             prop, val = decl_stripped.split(":", 1)
             parsed_decls.append((prop.strip().lower(), val.strip(), 0))
-        has_visible_ring = _effective_box_shadow_is_visible(parsed_decls) or _effective_outline_is_visible(parsed_decls)
-        touches_ring_prop = any(p in {"box-shadow", "outline", "outline-width", "outline-style"} for p, _, _ in parsed_decls)
-        if not has_visible_ring and not touches_ring_prop:
+        if not parsed_decls:
             continue
         for part in _split_top_level_selectors(selector):
             stripped = part.strip()
@@ -774,11 +825,19 @@ def _collect_composite_focus_parents(code: str) -> tuple[Set[str], Set[str]]:
             if ":not(" in low_base or ":invalid" in low_base or "aria-invalid" in low_base:
                 continue
             norm_base = _normalize_css_selector(base)
-            target_map = state_any if m_any else state_direct
-            target_map[norm_base] = has_visible_ring
+            target_map = decls_any if m_any else decls_direct
+            target_map.setdefault(norm_base, []).extend(parsed_decls)
     return (
-        {k for k, v in state_any.items() if v},
-        {k for k, v in state_direct.items() if v},
+        {
+            k
+            for k, d in decls_any.items()
+            if _effective_box_shadow_is_visible(d) or _effective_outline_is_visible(d)
+        },
+        {
+            k
+            for k, d in decls_direct.items()
+            if _effective_box_shadow_is_visible(d) or _effective_outline_is_visible(d)
+        },
     )
 
 
@@ -908,15 +967,17 @@ def analyze_css(
             brace_idx = code.find("{", i, region_end)
             if brace_idx == -1:
                 break
-            raw_sel = code[i:brace_idx].strip()
-            selector = raw_sel.rsplit(";", 1)[-1].strip() if ";" in raw_sel else raw_sel
+            selector = _strip_leading_statement_at_rules(code[i:brace_idx])
             body, close_idx = extract_brace_block(code, brace_idx)
             block_start_offset = brace_idx + 1
             i = close_idx + 1
 
-            # Push @media / @container / @supports / @layer blocks onto iterative stack with local parent focus rings
+            # Push remainder of current region first, then nested @media/@container/@supports/@layer block on top
+            # so iterative traversal preserves exact source-order DFS (critical for first_motion_line).
             if selector.startswith(("@media", "@container", "@supports", "@layer")):
                 local_any, local_direct = _collect_composite_focus_parents(body)
+                if i < region_end:
+                    region_stack.append((i, region_end, active_any_parents, active_direct_parents))
                 region_stack.append(
                     (
                         block_start_offset,
@@ -925,7 +986,7 @@ def analyze_css(
                         active_direct_parents | local_direct,
                     )
                 )
-                continue
+                break
 
             is_root_token_block = ":root" in selector
             is_focus_selector = ":focus" in selector

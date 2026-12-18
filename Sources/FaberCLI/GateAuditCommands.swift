@@ -61,10 +61,16 @@ enum GateAuditCommands {
             } else if let platform {
                 let candidateDir = targetURL.appendingPathComponent(platform.rawValue, isDirectory: true)
                 var isDir: ObjCBool = false
-                let scopedTarget = (FileManager.default.fileExists(atPath: candidateDir.path, isDirectory: &isDir) && isDir.boolValue)
-                    ? candidateDir
-                    : targetURL
-                receipt = try bridge.run(targetURL: scopedTarget, options: options)
+                if FileManager.default.fileExists(atPath: candidateDir.path, isDirectory: &isDir), isDir.boolValue {
+                    receipt = try runAggregatedGate(
+                        rootURL: targetURL,
+                        childPlatformDirs: [(platform, candidateDir)],
+                        options: options,
+                        bridge: bridge
+                    )
+                } else {
+                    receipt = try bridge.run(targetURL: targetURL, options: options)
+                }
             } else {
                 receipt = try bridge.run(targetURL: targetURL, options: options)
             }
@@ -193,6 +199,7 @@ enum GateAuditCommands {
         var verifiedFiles: [String: VerifiedFileRecord] = [:]
         var anySkipped = false
         var anyTier2Evaluated = false
+        var anyTier2NonSuppressibleFail = false
         var rulesTotal = 21
         var allLockfilesFound = true
         var allUIIRFound = true
@@ -240,6 +247,9 @@ enum GateAuditCommands {
                 verifiedFiles["\(platform.rawValue)/\(relPath)"] = rec
             }
             if sub.tiers["tier2"] == "PASS" || sub.tiers["tier2"] == "FAIL" { anyTier2Evaluated = true }
+            if sub.tiers["tier2"] == "FAIL" && !sub.findings.contains(where: { $0.tier == "tier2" }) {
+                anyTier2NonSuppressibleFail = true
+            }
         }
 
         var allFindings = rawFindings
@@ -288,7 +298,7 @@ enum GateAuditCommands {
 
         let anyTier0Fail = allFindings.contains { $0.tier == "tier0" }
         let anyTier1Fail = allFindings.contains { $0.tier == "tier1" }
-        let anyTier2Fail = allFindings.contains { $0.tier == "tier2" }
+        let anyTier2Fail = anyTier2NonSuppressibleFail || allFindings.contains { $0.tier == "tier2" }
         let allPassed = !allFindings.contains { f in
             f.severity == "error" || (options.strict && f.severity == "warning")
         }
