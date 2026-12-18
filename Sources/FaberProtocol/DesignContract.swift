@@ -1025,6 +1025,93 @@ public struct DesignRequest: Codable, Hashable, Sendable {
     }
 }
 
+public struct DesignWebSuiteTargetDescriptor: Codable, Hashable, Sendable {
+    public let targetId: String
+    public let product: String
+    public let driver: String
+    public let remediation: String
+
+    public init(targetId: String, product: String, driver: String, remediation: String) {
+        self.targetId = targetId
+        self.product = product
+        self.driver = driver
+        self.remediation = remediation
+    }
+}
+
+public struct DesignWebSuiteDescriptor: Codable, Hashable, Sendable {
+    public let suite: String
+    public let targets: [DesignWebSuiteTargetDescriptor]
+    public let scenes: [String]
+    public let viewportCSS: [Int]
+    public let requiredCellCount: Int
+    public let requiredCaptureCount: Int
+    public let exitCodes: [String: Int32]
+    public let recoveryHints: [String: String]
+
+    public static let webDesktop = DesignWebSuiteDescriptor(
+        suite: "web-desktop",
+        targets: [
+            DesignWebSuiteTargetDescriptor(
+                targetId: "web-safari",
+                product: "safari",
+                driver: "safaridriver",
+                remediation: "Inside the isolated macOS guest, enable Safari WebDriver with `safaridriver --enable`."
+            ),
+            DesignWebSuiteTargetDescriptor(
+                targetId: "web-chrome",
+                product: "chrome",
+                driver: "chromedriver",
+                remediation: "Install Google Chrome stable and matching `chromedriver` inside the isolated macOS guest."
+            ),
+            DesignWebSuiteTargetDescriptor(
+                targetId: "web-firefox",
+                product: "firefox",
+                driver: "geckodriver",
+                remediation: "Install Mozilla Firefox stable and matching `geckodriver` inside the isolated macOS guest."
+            ),
+        ],
+        scenes: ["list", "filter-dialog"],
+        viewportCSS: [1024, 720],
+        requiredCellCount: 6,
+        requiredCaptureCount: 12,
+        exitCodes: [
+            "allPass": 0,
+            "confirmedFailure": 1,
+            "invalidInput": 2,
+            "incompleteOrMissingEnv": 3,
+            "outcomeUnknown": 5,
+        ],
+        recoveryHints: [
+            "safariPermission": "Run `safaridriver --enable` inside the isolated macOS guest; never open the host user's daily Safari.",
+            "driverMissing": "Install the matching browser stable release and W3C WebDriver binary inside the isolated macOS guest.",
+            "versionDrift": "Re-align browser/driver versions or freeze a new web-desktop suite baseline and re-run all 6 cells.",
+            "unreachableViewport": "Increase isolated guest display resolution to reach 1024x720 CSS viewport and retry.",
+            "outcomeUnknown": "Query `faber design result --job-id <id>` and reconcile before re-running.",
+        ]
+    )
+
+    public init(
+        suite: String,
+        targets: [DesignWebSuiteTargetDescriptor],
+        scenes: [String],
+        viewportCSS: [Int],
+        requiredCellCount: Int,
+        requiredCaptureCount: Int,
+        exitCodes: [String: Int32],
+        recoveryHints: [String: String]
+    ) {
+        self.suite = suite
+        self.targets = targets
+        self.scenes = scenes
+        self.viewportCSS = viewportCSS
+        self.requiredCellCount = requiredCellCount
+        self.requiredCaptureCount = requiredCaptureCount
+        self.exitCodes = exitCodes
+        self.recoveryHints = recoveryHints
+    }
+}
+
 public struct DesignReceipt: Codable, Hashable, Sendable {
     public let version: Int
     public let op: DesignOp
@@ -1048,6 +1135,7 @@ public struct DesignReceipt: Codable, Hashable, Sendable {
     public let operations: [DesignOpDescriptor]?
     public let profile: DesignBuildProfile?
     public let supportedMCPProtocolVersions: [String]?
+    public let webSuite: DesignWebSuiteDescriptor?
     public let frozen: Bool?
     public let expired: Bool?
     public let next: [String]?
@@ -1079,6 +1167,7 @@ public struct DesignReceipt: Codable, Hashable, Sendable {
         operations: [DesignOpDescriptor]? = nil,
         profile: DesignBuildProfile? = nil,
         supportedMCPProtocolVersions: [String]? = nil,
+        webSuite: DesignWebSuiteDescriptor? = nil,
         frozen: Bool? = nil,
         expired: Bool? = nil,
         next: [String]? = nil,
@@ -1116,6 +1205,7 @@ public struct DesignReceipt: Codable, Hashable, Sendable {
         self.operations = operations
         self.profile = profile
         self.supportedMCPProtocolVersions = supportedMCPProtocolVersions
+        self.webSuite = webSuite
         self.frozen = frozen
         self.expired = expired
         self.next = next

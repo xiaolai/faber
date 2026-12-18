@@ -95,6 +95,30 @@ extension DaemonRouter {
         return .object(receipt)
     }
 
+    private struct WebMatrixEvaluateRequest: Decodable {
+        let required: WebMatrixRequiredSpec
+        let rows: [WebMatrixObservationRow]
+        let jobOutcome: String?
+    }
+
+    /// Evaluates a frozen 6-cell A/B web browser matrix (Safari/Chrome/Firefox × 2 scenes)
+    /// and returns exact pass/fail/incomplete counts, rejected rows, gap count, and exit code.
+    func webMatrixEvaluate(_ value: JSONValue) throws -> JSONValue {
+        let allowed: Set<String> = ["required", "rows", "jobOutcome"]
+        guard case .object(let fields) = value,
+              fields.keys.allSatisfy(allowed.contains),
+              let request = try? value.decode(WebMatrixEvaluateRequest.self)
+        else {
+            throw JSONRPCError.invalid("Invalid matrix.web.evaluate request.")
+        }
+        let result = WebMatrixEvaluator.evaluate(
+            required: request.required,
+            rows: request.rows,
+            jobOutcome: request.jobOutcome ?? "known"
+        )
+        return try JSONValue(encoding: result)
+    }
+
     private func captureCell(_ cell: inout [String: JSONValue], scenario: FaberManifest.Scenario,
                              session: Session, target: FaberManifest.Target, binding: FaberManifest.Binding,
                              fixtureReady: String?) -> String? {

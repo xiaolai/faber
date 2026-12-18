@@ -56,11 +56,15 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         let baseURL = options.baseURL ?? "http://127.0.0.1:3000"
         _ = try RuntimeInputSanitizer.validateDeepLink(baseURL)
 
+        let resolved = try Self.resolvePreviewBrowser(options.device)
+
         var metadata: [String: String] = [
             "baseURL": baseURL,
             "viewportWidth": "\(width)",
             "viewportHeight": "\(height)",
-            "browser": options.device ?? "chromium",
+            "browser": resolved.engine,
+            "engineLabel": resolved.engineLabel,
+            "captureMode": "preview",
         ]
         if let posture = options.posture {
             metadata["posture"] = posture.rawValue
@@ -69,7 +73,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         return LiveSession(
             sessionId: "web-\(UUID().uuidString.prefix(8).lowercased())",
             platform: .web,
-            device: options.device ?? "chromium",
+            device: resolved.engine,
             posture: posture,
             host: hostLabel,
             status: "ready",
@@ -106,7 +110,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         let url = try resolveWebURL(deepLink: deepLink, session: session)
         let host = sessionHost(session)
         let viewport = resolveViewport(session: session)
-        let browser = resolveBrowser(session: session)
+        let browser = try resolveBrowser(session: session)
         let spec = try buildPlaywrightActionCommand(
             url: url,
             theme: theme ?? .light,
@@ -149,7 +153,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
 
         let url = try resolveWebURL(deepLink: session?.metadata["currentURL"] ?? session?.metadata["baseURL"] ?? "http://127.0.0.1:3000", session: session)
         viewport = resolveViewport(session: session)
-        let browser = resolveBrowser(session: session)
+        let browser = try resolveBrowser(session: session)
         let payload = try buildInputPayload(action)
         let theme = session?.metadata["theme"].flatMap(LiveTheme.parse) ?? .light
 
@@ -185,7 +189,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         )
         let viewport = resolveViewport(session: session)
         let theme = session?.metadata["theme"].flatMap(LiveTheme.parse) ?? .light
-        let browser = resolveBrowser(session: session)
+        let browser = try resolveBrowser(session: session)
         let clampedDepth = max(1, min(16, maxDepth ?? 8))
         let spec = try buildPlaywrightActionCommand(
             url: url,
@@ -218,7 +222,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         )
         let viewport = resolveViewport(session: session)
         let theme = session?.metadata["theme"].flatMap(LiveTheme.parse) ?? .light
-        let browser = resolveBrowser(session: session)
+        let browser = try resolveBrowser(session: session)
         let outURL = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let spec = try buildPlaywrightActionCommand(
@@ -260,13 +264,14 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         theme: LiveTheme,
         viewportWidth: Int,
         viewportHeight: Int,
-        browser: String = "chromium",
+        browser: String? = nil,
         actionPayload: [String: String],
         outputPath: String?,
         host: String?
     ) throws -> RuntimeCommandSpec {
         let safeURL = try RuntimeInputSanitizer.validateDeepLink(url)
-        let normalizedBrowser = (browser.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "webkit") ? "webkit" : "chromium"
+        let resolved = try Self.resolvePreviewBrowser(browser)
+        let normalizedBrowser = resolved.engine
         let enableDaemon = usePersistentDaemon && (host == nil)
         var config: [String: Any] = [
             "url": safeURL,
@@ -274,6 +279,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             "viewport": ["width": viewportWidth, "height": viewportHeight],
             "deviceScaleFactor": 2,
             "browser": normalizedBrowser,
+            "engineLabel": resolved.engineLabel,
             "action": actionPayload,
             "daemonDir": daemonDirectory.path,
             "persistent": enableDaemon,
@@ -562,8 +568,14 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
 
         (async () => {
           const pw = require('playwright');
-          const bName = cfg.browser === 'webkit' ? 'webkit' : 'chromium';
-          const engine = pw[bName] || pw.chromium;
+          const bName = cfg.browser;
+          if (bName !== 'chromium' && bName !== 'webkit') {
+            throw new Error('USAGE_ERROR: Unsupported Playwright preview engine: ' + String(bName));
+          }
+          const engine = pw[bName];
+          if (!engine) {
+            throw new Error('Playwright preview engine unavailable: ' + bName);
+          }
           const canPersist = Boolean(cfg.persistent && cfg.daemonDir && engine && typeof engine.executablePath === 'function');
           if (canPersist) {
             const daemonResult = await execViaDaemon(cfg);
@@ -659,11 +671,40 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         return (session?.posture ?? .desktop).defaultViewport
     }
 
-    private func resolveBrowser(session: LiveSession?) -> String {
-        let candidate = session?.metadata["browser"] ?? session?.device ?? "chromium"
-        return candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "webkit"
-            ? "webkit"
-            : "chromium"
+    /// Strict browser selector for the Playwright preview adapter.
+    /// Legacy calls omitting `browser` (nil or empty) retain the preview default (`chromium`)
+    /// with an explicit engine label. Explicit unknown or branded product names are NEVER
+    /// silently coerced to Chromium.
+    public static func resolvePreviewBrowser(
+        _ raw: String?
+    ) throws -> (engine: String, engineLabel: String, defaulted: Bool) {
+        guard let raw else {
+            return ("chromium", "playwright-chromium", true)
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return ("chromium", "playwright-chromium", true)
+        }
+        let lower = trimmed.lowercased()
+        switch lower {
+        case "chromium":
+            return ("chromium", "playwright-chromium", false)
+        case "webkit":
+            return ("webkit", "playwright-webkit", false)
+        case "safari", "chrome", "firefox", "web-safari", "web-chrome", "web-firefox":
+            throw LiveRuntimeError.invalidInput(
+                "USAGE_ERROR: Branded browser '\(trimmed)' requires formal W3C WebDriver verification (safaridriver/chromedriver/geckodriver) and is never silently mapped to Playwright Chromium."
+            )
+        default:
+            throw LiveRuntimeError.invalidInput(
+                "USAGE_ERROR: Unknown browser '\(trimmed)'. Allowed Playwright preview engines: chromium, webkit. Formal desktop products: safari, chrome, firefox via W3C WebDriver."
+            )
+        }
+    }
+
+    private func resolveBrowser(session: LiveSession?) throws -> String {
+        let candidate = session?.metadata["browser"] ?? session?.device
+        return try Self.resolvePreviewBrowser(candidate).engine
     }
 
     private struct WebDaemonState: Codable {

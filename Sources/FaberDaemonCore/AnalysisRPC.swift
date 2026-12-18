@@ -14,6 +14,8 @@ extension DaemonRouter {
                 return try guidelines(value.decode(GuidelineQuery.self))
             case "audit.run":
                 return try audit(value.decode(AuditOptions.self))
+            case "web.matrix.evaluate":
+                return try webMatrixEvaluate(value)
             default:
                 throw JSONRPCError(code: -32601, message: "Method not found")
             }

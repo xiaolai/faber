@@ -329,6 +329,23 @@ enum DesignCommands {
     static func executeReceipt(_ request: DesignRequest) -> DesignReceipt {
         if request.op == .describe {
             let profile = request.profile ?? .macDesignEnabled
+            var webSuite: DesignWebSuiteDescriptor?
+            if let suite = request.suite {
+                let normalized = suite.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard normalized == DesignWebSuiteDescriptor.webDesktop.suite else {
+                    return DesignReceipt(
+                        op: .describe,
+                        status: "error",
+                        verified: false,
+                        exitCode: DesignFailureCode.invalidInput.exitCode,
+                        code: .invalidInput,
+                        retry: .never,
+                        message: "Unknown design suite '\(normalized)'. Supported suites: web-desktop.",
+                        hint: "Run `faber design describe --suite web-desktop --json` to inspect the frozen 3-browser desktop suite."
+                    )
+                }
+                webSuite = .webDesktop
+            }
             return DesignReceipt(
                 op: .describe,
                 status: "ok",
@@ -336,7 +353,8 @@ enum DesignCommands {
                 exitCode: 0,
                 operations: DesignOp.descriptors(for: profile),
                 profile: profile,
-                supportedMCPProtocolVersions: DesignContract.supportedMCPProtocolVersions
+                supportedMCPProtocolVersions: DesignContract.supportedMCPProtocolVersions,
+                webSuite: webSuite
             )
         }
 

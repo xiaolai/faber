@@ -92,22 +92,31 @@ struct ReviewStageView: View {
 
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
                     Circle()
-                        .fill(cell.passed ? Color.green : Color.red)
+                        .fill(statusDotColor(for: cell))
                         .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                    Text("\(cell.platform.displayTitle) · \(cell.screenTitle)")
+                    Text("\(cellHeaderTitle(cell)) · \(cell.screenTitle)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
+                    if let status = cell.evidenceStatus, !status.isEmpty {
+                        Text(status.capitalized)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(statusDotColor(for: cell))
+                    }
                 }
 
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
-                    Text("\(cell.scenarioName) · \(cell.appearance.displayName)")
+                    Text(cellSubtitle(cell))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if cell.findingTag == .eraShift {
+                    if cell.incomparableReason != nil || cell.beforeImagePath == nil || cell.afterImagePath == nil {
+                        Text("Incomparable")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.orange)
+                    } else if cell.findingTag == .eraShift {
                         Text(cell.findingTag.rawValue)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
@@ -144,6 +153,30 @@ struct ReviewStageView: View {
         .help("Split Wipe, Onion-Skin, Heatmap, and Structural Bounds. Use Open in Focus to freeze the capture.")
     }
 
+    private func cellHeaderTitle(_ cell: ReviewScenarioCell) -> String {
+        if let product = cell.browserProduct, !product.isEmpty {
+            if let version = cell.browserVersion, !version.isEmpty {
+                return "\(product) \(version)"
+            }
+            return product
+        }
+        return cell.platform.displayTitle
+    }
+
+    private func cellSubtitle(_ cell: ReviewScenarioCell) -> String {
+        if let reason = cell.incomparableReason, !reason.isEmpty {
+            return reason
+        }
+        return "\(cell.scenarioName) · \(cell.appearance.displayName)"
+    }
+
+    private func statusDotColor(for cell: ReviewScenarioCell) -> Color {
+        if cell.incomparableReason != nil || cell.evidenceStatus == "incomplete" || cell.evidenceStatus == "incomparable" {
+            return Color.orange
+        }
+        return cell.passed ? Color.green : Color.red
+    }
+
     private func loadPreviewImage(cell: ReviewScenarioCell) -> NSImage? {
         for candidate in [cell.afterImagePath, cell.beforeImagePath] {
             if let path = candidate, !path.isEmpty, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
@@ -166,22 +199,31 @@ struct ReviewDiffOverlay: View {
 
     private func diffStage(_ diffState: DiffComparisonState) -> some View {
         let cell = diffState.cell
-        let cellTarget = viewModel.targetState(id: cell.targetId)
+        // Strict A/B evidence rule: NEVER borrow the other side's frame or a recent live frame
+        // when Baseline (A) or Candidate (B) is missing. Missing either side is Incomparable.
         let afterImg = loadImage(path: cell.afterImagePath)
-            ?? cellTarget?.lastGoodFrame?.image
-            ?? viewModel.focusedTarget?.lastGoodFrame?.image
         let beforeImg = loadImage(path: cell.beforeImagePath)
-            ?? cellTarget?.lastGoodFrame?.image
-            ?? viewModel.focusedTarget?.lastGoodFrame?.image
         let heatmapImg = loadImage(path: cell.heatmapImagePath)
+        let incomparableMessage = Self.incomparableDescription(
+            cell: cell,
+            hasBefore: beforeImg != nil,
+            hasAfter: afterImg != nil
+        )
 
         return VStack(spacing: 0) {
             HStack(spacing: WorkbenchMetrics.spaceSM) {
-                Text("\(cell.platform.displayTitle) · \(cell.screenTitle) · Diff")
+                Text("\(diffHeaderTitle(cell)) · \(cell.screenTitle) · Diff")
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
 
-                if cell.findingTag == .eraShift {
+                if incomparableMessage != nil {
+                    Text("Incomparable")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.orange)
+                        .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                        .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                        .background(Color.orange.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
+                } else if cell.findingTag == .eraShift {
                     Text(cell.findingTag.rawValue)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
@@ -261,6 +303,22 @@ struct ReviewDiffOverlay: View {
             .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity))
 
             Divider()
+
+            if let incomparableMessage {
+                HStack(spacing: WorkbenchMetrics.spaceXS) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.orange)
+                    Text(incomparableMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, WorkbenchMetrics.spaceMD)
+                .padding(.vertical, WorkbenchMetrics.spaceXS)
+                .background(Color.orange.opacity(WorkbenchMetrics.cardFillOpacity))
+                Divider()
+            }
 
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -360,6 +418,12 @@ struct ReviewDiffOverlay: View {
                         .frame(width: canvasW, height: canvasH, alignment: .topLeading)
                         .opacity(diffState.onionOpacity)
                 }
+            } else {
+                Text("Candidate (B) image unavailable — Incomparable")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: canvasW, height: canvasH, alignment: .bottom)
+                    .padding(.bottom, WorkbenchMetrics.spaceMD)
             }
 
             if diffState.showHeatmap {
@@ -412,6 +476,36 @@ struct ReviewDiffOverlay: View {
                     viewModel.activeDiffState?.splitRatio = next
                 }
         )
+    }
+
+    private func diffHeaderTitle(_ cell: ReviewScenarioCell) -> String {
+        if let product = cell.browserProduct, !product.isEmpty {
+            if let version = cell.browserVersion, !version.isEmpty {
+                return "\(product) \(version)"
+            }
+            return product
+        }
+        return cell.platform.displayTitle
+    }
+
+    static func incomparableDescription(
+        cell: ReviewScenarioCell,
+        hasBefore: Bool,
+        hasAfter: Bool
+    ) -> String? {
+        if let explicit = cell.incomparableReason, !explicit.isEmpty {
+            return explicit
+        }
+        if !hasBefore && !hasAfter {
+            return "Incomparable: Missing both Baseline (A) and Candidate (B) captures."
+        }
+        if !hasBefore {
+            return "Incomparable: Missing Baseline (A) capture — never borrowing Candidate (B) or recent live frame."
+        }
+        if !hasAfter {
+            return "Incomparable: Missing Candidate (B) capture — never borrowing Baseline (A) or recent live frame."
+        }
+        return nil
     }
 
     private func loadImage(path: String?) -> NSImage? {

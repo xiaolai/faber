@@ -173,6 +173,7 @@ final class DaemonRouter: Sendable {
                 return .object(["sessions": .array(rows)])
             case "app.run": return try app(value)
             case "matrix.run": return try matrix(value)
+            case "matrix.web.evaluate": return try webMatrixEvaluate(value)
             case "pins.op": return try pins(value)
             case "target.set":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }

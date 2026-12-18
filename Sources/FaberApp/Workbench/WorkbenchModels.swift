@@ -285,6 +285,11 @@ struct ReviewScenarioCell: Identifiable, Hashable, Sendable {
     let ssim: Double?
     let observation: InspectObservation?
     var findingTag: ReviewFindingTag
+    let browserProduct: String?
+    let browserVersion: String?
+    let driverVersion: String?
+    let evidenceStatus: String?
+    let incomparableReason: String?
 
     init(
         id: String,
@@ -300,7 +305,12 @@ struct ReviewScenarioCell: Identifiable, Hashable, Sendable {
         passed: Bool,
         ssim: Double? = nil,
         observation: InspectObservation? = nil,
-        findingTag: ReviewFindingTag = .none
+        findingTag: ReviewFindingTag = .none,
+        browserProduct: String? = nil,
+        browserVersion: String? = nil,
+        driverVersion: String? = nil,
+        evidenceStatus: String? = nil,
+        incomparableReason: String? = nil
     ) {
         self.id = id
         self.targetId = targetId
@@ -316,6 +326,11 @@ struct ReviewScenarioCell: Identifiable, Hashable, Sendable {
         self.ssim = ssim
         self.observation = observation
         self.findingTag = findingTag
+        self.browserProduct = browserProduct
+        self.browserVersion = browserVersion
+        self.driverVersion = driverVersion
+        self.evidenceStatus = evidenceStatus
+        self.incomparableReason = incomparableReason
     }
 }
 
