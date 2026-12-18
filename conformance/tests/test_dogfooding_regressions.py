@@ -669,8 +669,8 @@ def test_codex_round3_edge_cases_2159(tmp_path: Path):
         "import SwiftUI\nstruct B: View {\n  var body: some View {\n"
         "#if os(iOS)\n    Divider()\n#else\n    EmptyView()\n#endif\n  }\n}\n"
     )
-    assert analyze_swift(Path("B.swift"), branched, platform="macos") == []
-    assert len(analyze_swift(Path("B.swift"), branched, platform="ios")) == 1
+    assert analyze_swift(Path("B.swift"), branched, platform="macos", mask_platform_branches=True) == []
+    assert len(analyze_swift(Path("B.swift"), branched, platform="ios", mask_platform_branches=True)) == 1
 
     jsx_prop = 'export const X = () => <Row shortcut={key} owner={owner ?? "Unassigned"} />;'
     assert any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("Row.tsx"), jsx_prop))
@@ -699,8 +699,8 @@ def test_codex_round3_edge_cases_2159(tmp_path: Path):
     assert len(analyze_swift(Path("C.swift"), commented_if, platform="macos")) == 1
 
     trailing_cmt = "import SwiftUI\nstruct T: View {\n  var body: some View {\n#if os(iOS) // phone\n    Divider()\n#else\n    EmptyView()\n#endif\n  }\n}\n"
-    assert analyze_swift(Path("T.swift"), trailing_cmt, platform="macos") == []
-    assert len(analyze_swift(Path("T.swift"), trailing_cmt, platform="ios")) == 1
+    assert analyze_swift(Path("T.swift"), trailing_cmt, platform="macos", mask_platform_branches=True) == []
+    assert len(analyze_swift(Path("T.swift"), trailing_cmt, platform="ios", mask_platform_branches=True)) == 1
 
     assert any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("A.tsx"), 'export const A = () => <Row shortcut={key} owner="Unassigned" />;'))
     assert any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("B.tsx"), 'export const B = () => <Row shortcut={key} owner={owner ??\n"Unassigned"} />;'))
@@ -717,6 +717,31 @@ def test_codex_round3_edge_cases_2159(tmp_path: Path):
     r6_f = analyze_css(Path("r6.css"), css_r6)
     assert len([f for f in r6_f if f.rule_id == "web.focus.outline-none"]) == 3
     assert len([f for f in r6_f if f.rule_id == "TOK-002"]) == 2
+
+    # 8. Round 7 edge cases: platform-neutral run_gate catches #if os(iOS); MacBridge.swift with #if os(iOS);
+    #    multiline """#if os(iOS)"""; 0 0 rgb(var(--rgb)); :is(:focus, :not(.disabled)); var(--ring, transparent);
+    #    enclosing ShortcutRow component does NOT exempt owner={owner ?? "Unassigned"}
+    gate_ios = tmp_path / "gate_ios" / "MacBridge.swift"
+    gate_ios.parent.mkdir(parents=True)
+    gate_ios.write_text("import SwiftUI\nstruct MacBridge: View {\n  var body: some View {\n#if os(iOS)\n    Divider()\n#endif\n  }\n}\n", encoding="utf-8")
+    assert run_gate(gate_ios, strict=True)["verdict"] == "FAIL"
+    assert len(run_unified_audit(target_path=gate_ios.parent, platform="ios", static=True)["findings"]) == 1
+
+    triple_str = 'import SwiftUI\nlet doc = """\n#if os(iOS)\n"""\nstruct S: View { var body: some View { Divider() } }\n'
+    assert len(analyze_swift(Path("S.swift"), triple_str, platform="macos", mask_platform_branches=True)) == 1
+
+    css_r7_bad = """
+    .zrgb:focus-visible { outline: none; box-shadow: 0 0 rgb(var(--rgb)); }
+    button:is(:focus, :not(.disabled)) { outline: none; box-shadow: 0 2px 6px black; }
+    """
+    assert len([f for f in analyze_css(Path("r7b.css"), css_r7_bad) if f.rule_id == "web.focus.outline-none"]) == 2
+
+    css_r7_good = ":root { --ring: currentColor; }\nbutton:focus-visible { outline: none; box-shadow: 0 0 0 .125rem var(--ring, transparent); }\n"
+    assert not any(f.rule_id == "web.focus.outline-none" for f in analyze_css(Path("r7g.css"), css_r7_good))
+
+    comp_owner = 'function ShortcutRow({ owner }) {\n  return <Row owner={owner ?? "Unassigned"} />;\n}\n'
+    assert any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("ShortcutRow.tsx"), comp_owner))
+
 
 
 

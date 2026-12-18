@@ -255,15 +255,28 @@ def _is_pointer_only_focus_selector(selector: str) -> bool:
 
 def _is_focus_subject(single_selector: str) -> bool:
     """Return True only when a single selector's subject is unconditionally in a `:focus*` state."""
-    subj = _strip_functional_pseudos(_selector_subject(single_selector), ("not",))
-    direct = _strip_functional_pseudos(subj, ("is", "where", "has"))
+    subj = _selector_subject(single_selector)
+    direct = _strip_functional_pseudos(subj, ("not", "is", "where", "has"))
     if ":focus" in direct.lower():
         return True
-    # Check `:is(...)` / `:where(...)` directly on the subject (outside `:not(...)`): every branch must be a focus subject.
+    # Walk top-level functional pseudos on the subject: skip `:not(...)`/`:has(...)`,
+    # and for `:is(...)`/`:where(...)` require EVERY inner branch (including `:not(...)` branches) to be a focus subject.
     lower = subj.lower()
     i = 0
     n = len(subj)
     while i < n:
+        skip_fn = next((p for p in (":not(", ":has(") if lower.startswith(p, i)), None)
+        if skip_fn is not None:
+            j = i + len(skip_fn)
+            depth = 1
+            while j < n and depth > 0:
+                if subj[j] == "(":
+                    depth += 1
+                elif subj[j] == ")":
+                    depth -= 1
+                j += 1
+            i = j
+            continue
         matched = next((p for p in (":is(", ":where(") if lower.startswith(p, i)), None)
         if matched is not None:
             j = i + len(matched)
@@ -416,13 +429,8 @@ def _is_transparent_color_expr(layer: str) -> bool:
         if _is_color_mix_fully_transparent(mix_inner):
             return True
     without_mix = _strip_balanced_fn(layer, "color-mix")
-    if re.search(r"\btransparent\b", without_mix, re.IGNORECASE):
-        return True
-    if _ZERO_ALPHA_HEX_RE.search(without_mix):
-        return True
     for args_str in _extract_balanced_fn_calls(without_mix, _COLOR_FN_START_RE):
         s = args_str.strip()
-        # Find top-level `/` outside nested parens
         slash_idx = -1
         d = 0
         for idx, ch in enumerate(s):
@@ -440,6 +448,12 @@ def _is_transparent_color_expr(layer: str) -> bool:
             comma_args = _split_top_level_selectors(s)
             if len(comma_args) == 4 and _is_zero_alpha_token(comma_args[3]):
                 return True
+    # Strip `var(...)` after checking color functions so `var(--ring, transparent)` fallback does not invalidate defined vars.
+    without_vars = _strip_balanced_fn(without_mix, "var")
+    if re.search(r"\btransparent\b", without_vars, re.IGNORECASE):
+        return True
+    if _ZERO_ALPHA_HEX_RE.search(without_vars):
+        return True
     return False
 
 
@@ -459,10 +473,13 @@ def _is_invalid_focus_selector(selector: str) -> bool:
 
 
 def _is_zero_geometry_shadow_layer(layer: str) -> bool:
-    """Return True if all length tokens in a box-shadow layer are zero (e.g. `0 0 0 0 currentColor`)."""
-    # Remove function calls like rgb(...), var(...), calc(...) before tokenizing lengths
-    without_fns = re.sub(r"[A-Za-z_-]+\s*\([^)]*\)", "", layer)
-    low = layer.lower()
+    """Return True if all length tokens in a box-shadow layer are zero (e.g. `0 0 0 0 currentColor`, `0 0 rgb(var(--rgb))`)."""
+    # Strip color functions first so `var(...)` inside `rgb(var(--rgb))` is not mistaken for a length expression.
+    geom_part = layer
+    for fn in ("color-mix", "rgba", "rgb", "hsla", "hsl", "hwb", "oklch", "oklab", "lch", "lab", "color"):
+        geom_part = _strip_balanced_fn(geom_part, fn)
+    without_fns = re.sub(r"[A-Za-z_-]+\s*\([^)]*\)", "", geom_part)
+    low = geom_part.lower()
     if any(fn in low for fn in ("var(", "calc(", "min(", "max(", "clamp(")):
         lengths = [tok for tok in without_fns.split() if _CSS_LENGTH_TOKEN_RE.match(tok)]
         if len(lengths) < 4:

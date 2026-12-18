@@ -386,7 +386,7 @@ def run_unified_audit(
                     inline[(item["path"], item["line"], item["ruleId"])] = item
                     suppressed.append(item)
             if ext == ".swift":
-                file_findings = analyze_swift(fpath, src, platform=platform)
+                file_findings = analyze_swift(fpath, src, platform=platform, mask_platform_branches=True)
             elif platform == "linux" and ext == ".css":
                 file_findings = analyze_gtk_css(fpath, src)
             else:

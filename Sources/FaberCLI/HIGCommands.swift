@@ -299,8 +299,14 @@ extension OrthogonalCommands {
             return nil
         }
         var combined: [[String: Any]] = []
-        if let fs = matched["findings"] as? [[String: Any]] { combined.append(contentsOf: fs) }
-        if let dfs = matched["deduplicatedFindings"] as? [[String: Any]] { combined.append(contentsOf: dfs) }
+        if let rawFindings = matched["findings"] {
+            guard let fs = rawFindings as? [[String: Any]] else { return nil }
+            combined.append(contentsOf: fs)
+        }
+        if let rawDedup = matched["deduplicatedFindings"] {
+            guard let dfs = rawDedup as? [[String: Any]] else { return nil }
+            combined.append(contentsOf: dfs)
+        }
 
         // Infer fallback sourceDir from matched["target"] relative to raw["target"] for older unscoped baselines.
         let fallbackSourceDir: String
@@ -312,6 +318,12 @@ extension OrthogonalCommands {
                 : repoRelativeFindingPath(targetURL.path, dir: baseURL, baseDir: baseURL)
         } else {
             fallbackSourceDir = ""
+        }
+
+        // Preserve backward compatibility for legacy multi-dir baselines whose target was repo root (no sourceDir).
+        let hasAnySourceDir = combined.contains { $0["sourceDir"] != nil }
+        if !hasAnySourceDir && fallbackSourceDir.isEmpty {
+            return nil
         }
 
         let filtered = combined.filter { item in
@@ -463,10 +475,17 @@ extension OrthogonalCommands {
                 collected[iosIndex].deduplicatedFindings = dedupedIOSFindings
                 collected[iosIndex].deduplicatedSharedCount = dedupedIOSFindings.count
                 collected[iosIndex].deduplicatedAgainst = "macos"
-                // Never clear iOS's blocking status if macOS is not also failing.
+                // Never clear iOS's blocking status if macOS is not also failing or if any blocking iOS finding remains.
+                let hasRemainingBlockingIOS = uniqueIOSFindings.contains { f in
+                    guard f["mutedReason"] == nil else { return false }
+                    let conf = ((f["confidence"] as? String) ?? "measured").lowercased()
+                    guard conf == "measured" else { return false }
+                    let sev = ((f["severity"] as? String) ?? "error").lowercased()
+                    return sev == "error" || (command.strict && sev == "warning")
+                }
                 if collected[iosIndex].hadFail
                     && collected[macIndex].hadFail
-                    && uniqueIOSFindings.filter({ $0["mutedReason"] == nil }).isEmpty {
+                    && !hasRemainingBlockingIOS {
                     collected[iosIndex].hadFail = false
                 }
             }

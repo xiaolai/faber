@@ -186,8 +186,12 @@ def is_swift_file_for_platform(
     ) or bool(_IOS_TOKEN_RE.search(stem))
 
     if has_macos_path and not has_ios_path:
+        if plat == "ios" and re.search(r"#\s*if\b[^\n]*\bos\(\s*iOS\s*\)", strip_c_comments(source, nested_block=True)):
+            return True
         return plat == "macos"
     if has_ios_path and not has_macos_path:
+        if plat == "macos" and re.search(r"#\s*if\b[^\n]*\bos\(\s*macOS\s*\)", strip_c_comments(source, nested_block=True)):
+            return True
         return plat == "ios"
 
     return True
@@ -660,7 +664,23 @@ def _mask_inactive_platform_branches(source: str, platform: str) -> str:
     out_lines: List[str] = []
     # Stack entries: (branch_active: bool, any_prev_guaranteed_true: bool, parent_active: bool)
     stack: List[Tuple[bool, bool, bool]] = []
+    in_triple_string = False
     for raw_line, clean_line in zip(raw_lines, clean_lines):
+        # Track Swift triple-quoted multiline string boundaries so lines inside `""" ... """`
+        # are never misinterpreted as `#if`/`#else`/`#endif` directives.
+        triple_count = clean_line.count('"""')
+        was_in_triple = in_triple_string
+        if triple_count % 2 == 1:
+            in_triple_string = not in_triple_string
+        if was_in_triple:
+            parent_active = stack[-1][0] if stack else True
+            if parent_active:
+                out_lines.append(raw_line)
+            else:
+                newline = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
+                out_lines.append(newline)
+            continue
+
         stripped = clean_line.strip()
         m_if = re.match(r"^#\s*if\s+(.+)$", stripped)
         m_elseif = re.match(r"^#\s*elseif\s+(.+)$", stripped)
@@ -714,7 +734,13 @@ def _mask_inactive_platform_branches(source: str, platform: str) -> str:
     return "".join(out_lines)
 
 
-def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos") -> Tuple[List[Finding], Dict[str, Any]]:
+def analyze_swift_with_meta(
+    path: Path,
+    source: str,
+    *,
+    platform: str = "macos",
+    mask_platform_branches: bool = False,
+) -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze a Swift source file for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
     file_str = str(path)
@@ -723,7 +749,8 @@ def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos")
     if path.name == "DS.swift" and "Generated" in path.parts:
         return findings, {"parser_backend": get_parser_backend()}
 
-    source = _mask_inactive_platform_branches(source, platform)
+    if mask_platform_branches:
+        source = _mask_inactive_platform_branches(source, platform)
 
     root, source_bytes, backend = parse_source("swift", source)
     raw_lines = source.splitlines()
@@ -976,7 +1003,15 @@ def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos")
     return findings, {"parser_backend": backend}
 
 
-def analyze_swift(path: Path, source: str, *, platform: str = "macos") -> List[Finding]:
+def analyze_swift(
+    path: Path,
+    source: str,
+    *,
+    platform: str = "macos",
+    mask_platform_branches: bool = False,
+) -> List[Finding]:
     """Analyze a Swift source file for Tier 1 scar rules."""
-    findings, _ = analyze_swift_with_meta(path, source, platform=platform)
+    findings, _ = analyze_swift_with_meta(
+        path, source, platform=platform, mask_platform_branches=mask_platform_branches
+    )
     return findings
