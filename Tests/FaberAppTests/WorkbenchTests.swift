@@ -29,8 +29,7 @@ struct WorkbenchTests {
         // Static hygiene invariant across Sources/FaberApp/:
         // 1. Zero Process() calls
         // 2. Zero WKWebView / import WebKit
-        // 3. Zero FaberTokens / FaberUICompiler coupling
-        // 4. Zero unguarded FaberDaemonCore / FaberRuntime / FaberConformance imports outside #if !FABER_APP_STORE
+        // 3. Zero unguarded FaberDaemonCore / FaberRuntime / FaberConformance imports outside #if !FABER_APP_STORE
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -48,8 +47,6 @@ struct WorkbenchTests {
             #expect(!codeOnly.contains("Process("), "Process() forbidden in Sources/FaberApp (\(name))")
             #expect(!codeOnly.contains("WKWebView"), "WKWebView forbidden in Sources/FaberApp (\(name))")
             #expect(!codeOnly.contains("import WebKit"), "WebKit forbidden in Sources/FaberApp (\(name))")
-            #expect(!codeOnly.contains("import FaberTokens"), "FaberTokens forbidden in Sources/FaberApp (\(name))")
-            #expect(!codeOnly.contains("import FaberUICompiler"), "FaberUICompiler forbidden in Sources/FaberApp (\(name))")
 
             var depth = 0
             var nonAppStoreDepth = 0

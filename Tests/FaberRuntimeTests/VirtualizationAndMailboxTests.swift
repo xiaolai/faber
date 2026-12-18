@@ -1069,7 +1069,7 @@ struct VirtualizationAndMailboxTests {
         #expect(listReport.vms.contains(where: { $0.platform == .linux && $0.vmName == "faber-linux" }))
     }
 
-    @Test("CLIParser parses Wave 2 live input/pins/runners/status and build/spike/gate/audit options cleanly")
+    @Test("CLIParser parses Wave 2 live input/pins/runners/status and build/gate/audit options cleanly")
     func cliParserWave2CommandsAndFlags() throws {
         // 1. live status --platform --no-probe --fast --json
         let statusCmd = try CLIParser.parse([
@@ -1134,19 +1134,12 @@ struct VirtualizationAndMailboxTests {
             Issue.record("Expected .live(.runners(.setProfile))")
         }
 
-        // 4. build --appearance, spike init/build, gate, audit
+        // 4. build --appearance, gate, audit
         let buildCmd = try CLIParser.parse(["build", "faber.json", "--targets", "apple", "--out", "/tmp/out", "--appearance", "light,dark", "--json"])
         if case .build(_, _, _, _, let appearances, let json) = buildCmd {
             #expect(appearances == [.defaultLight, .dark] && json == true)
         } else {
             Issue.record("Expected .build")
-        }
-
-        let spikeBuildCmd = try CLIParser.parse(["spike", "build", "faber.ui.json", "--targets", "macos,web", "--strict", "--json"])
-        if case .spike(.buildSpike(_, _, _, _, let strictTargets, let json)) = spikeBuildCmd {
-            #expect(strictTargets == true && json == true)
-        } else {
-            Issue.record("Expected .spike(.buildSpike)")
         }
 
         let gateCmd = try CLIParser.parse(["gate", "./out", "--changed-only", "--git-ref", "origin/main", "--baseline", "b.json", "--json"])

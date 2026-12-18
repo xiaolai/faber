@@ -504,9 +504,12 @@ struct FaberV3CLIIntegrationTests {
         #expect(stateReport.stateFilePath == URL(fileURLWithPath: wallStatePath).standardizedFileURL.path)
 
         // 2. Out-of-repo execution from /tmp works using FABER_CONFORMANCE_DIR (independent of #filePath or cwd).
-        let outDir = tmp.appendingPathComponent("spike-out", isDirectory: true)
-        let initRes = try runCLI(["spike", "init", "studio.three-pane", "--targets", "macos", "--out", outDir.path, "--json"])
-        #expect(initRes.exitCode == 0, "stderr: \(initRes.stderr)")
+        let outDir = tmp.appendingPathComponent("clean-swift", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        try """
+        import SwiftUI
+        struct CleanView: View { var body: some View { Text("Hello") } }
+        """.write(to: outDir.appendingPathComponent("CleanView.swift"), atomically: true, encoding: .utf8)
 
         let portableDir = tmp.appendingPathComponent("portable-share", isDirectory: true)
         try FileManager.default.createDirectory(at: portableDir, withIntermediateDirectories: true)

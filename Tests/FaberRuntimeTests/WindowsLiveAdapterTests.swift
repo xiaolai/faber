@@ -306,11 +306,11 @@ struct WindowsLiveAdapterTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let scriptURL = packageRoot.appendingPathComponent("scripts/win-agent/faber-win-agent.ps1")
+        let scriptURL = packageRoot.appendingPathComponent("tools/faber-win-agent-ps/faber-win-agent.ps1")
         return try String(contentsOf: scriptURL, encoding: .utf8)
     }
 
-    @Test("Bundled scripts/win-agent/faber-win-agent.ps1 exists and implements all required subcommands")
+    @Test("Bundled tools/faber-win-agent-ps/faber-win-agent.ps1 exists and implements all required subcommands")
     func bundledAgentScriptIntegrity() throws {
         let content = try bundledScript()
 

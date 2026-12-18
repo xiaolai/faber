@@ -1,6 +1,6 @@
 # Faber
 
-**Unified All-Platform Icon Studio (v1), Multi-OS UI Spike Compiler & 21-Scar Conformance Gate (v2), and CLI-First Live Verifier / Diff / Remote Runner Engine (v3).**
+**Unified All-Platform Icon Studio (`FaberCore`), 21-Scar Conformance Gate & Living Spec Registry (`FaberSpecRegistry` / `FaberConformance`), and CLI-First Multi-OS Live Verifier / Daemon Workbench (`FaberRuntime` / `FaberDaemonCore`).**
 
 - **App Name:** `Faber`
 - **macOS App Store Title:** `Faber - an icon smith` (sandboxed Icon Studio only, `-DFABER_APP_STORE`, zero subprocess spawns)
@@ -8,9 +8,9 @@
 
 ---
 
-## Three Generations, One Unified Engine
+## Unified Engine
 
-### v1 — Universal All-Platform Icon Smith (`FaberCore`, `FaberApp`, `faber`)
+### Icon Smith (`FaberCore`, `FaberApp/IconStudio`, `faber`)
 Authors a single layered icon source document (native Apple `.icon` bundle + `faber.json`) and compiles pixel-accurate, HIG-compliant icons for every major platform:
 - **Apple:** macOS 26/27 `.icon` (Liquid Glass) → `Assets.car` via `xcrun actool`, iOS/iPadOS/watchOS `.appiconset`, `MenuBarIcon.imageset` (`@1x/@2x/@3x` + 18pt PDF), and `.icns` (via `iconutil` in direct builds or pure-CoreGraphics PNG-chunk `.icns` in Mac App Store sandbox builds)
 - **Android:** Adaptive Icons (`mipmap-*/`, foreground/background/monochrome)
@@ -19,19 +19,18 @@ Authors a single layered icon source document (native Apple `.icon` bundle + `fa
 - **HarmonyOS NEXT:** Layered foreground/background resources
 - **Web / PWA:** `favicon.ico`, `apple-touch-icon.png`, and `manifest.webmanifest`
 
-### v2 — Multi-OS UI Spike Compiler & 21-Scar Conformance Gate (`FaberSpecRegistry`, `FaberTokens`, `FaberUICompiler`, `FaberConformance`, `conformance/`)
-Compiles declarative `UIModel` + W3C Design Tokens (`tokens.json`) into native platform UI spikes and enforces native platform fidelity before shipping:
-- **Targets:** macOS 26/27 SwiftUI (Liquid Glass), iOS/iPadOS 26/27 SwiftUI, Android Jetpack Compose Material 3 Expressive, Windows 11 WinUI 3 Fluent 2, Linux GTK4 + Libadwaita, HarmonyOS NEXT ArkUI, and Modern Web
+### Living Spec Registry & 21-Scar Conformance Gate (`FaberSpecRegistry`, `FaberConformance`, `conformance/`)
+Enforces native platform fidelity across 7 target OS families (macOS, iOS/iPadOS, Android, Windows 11, Linux GTK4/Libadwaita, HarmonyOS NEXT, and Modern Web):
 - **21-Scar Conformance Gate (`conformance/gate.py`):** Hybrid `tree-sitter` AST + structural analyzer catching cross-platform anti-patterns, Apple HIG violations, hardcoded colors/radii, and regressions via ratchet baselines
 - **Structured-SDK Spec Harvester (`conformance/harvest.py`):** Read-only drift detector comparing `.swiftinterface`, `.gir`, Maven metadata, and MDN BCD against `stacks/*/pins.lock.json` without ever auto-mutating lockfiles
 
-### v3 — CLI-First Multi-OS Live / Diff / Remote Runner Engine (`FaberRuntime`, `FaberCLI`, `tools/faber-win-agent`)
-Runs, captures, diffs, and grades real native apps across local and remote OS targets:
-- **Live Adapters:** macOS (`Virtualization.framework` + local), iOS Simulator (`simctl`), Android Emulator (`adb`), Linux (`Virtualization.framework` / Wayland), Windows 11 (`tools/faber-win-agent` + RDP/HTTP), and Web (`playwright` / headless)
-- **CLI-First Workflows:** `faber live flow`, `faber live capture` (`--bundle-id`, `--settle-ms`), `faber live diff` (perceptual pixel/dHash diff), `faber live runners --json` (multi-host capability discovery), `faber gate`, `faber audit`, `faber spike`, `faber tokens`, and `faber spec`
+### CLI-First Multi-OS Live Verifier & Operate Workbench (`FaberRuntime`, `FaberDaemonCore`, `FaberCLI`, `tools/`)
+Runs, captures, inspects, diffs, and grades real native apps across local and remote OS targets:
+- **Live Adapters & Guest Agents:** macOS (`Virtualization.framework` + `tools/faber-macos-guest`), iOS Simulator (`simctl`), Android Emulator (`adb`), Linux (`Virtualization.framework` / Wayland), Windows 11 (`tools/faber-win-agent`, `tools/faber-win-agent-ps`), HarmonyOS (`tools/faber-oh-capture`), and Web (`playwright` / headless)
+- **CLI-First Workflows:** `faber target`, `faber app`, `faber inspect`, `faber act`, `faber matrix`, `faber hig`, `faber pins`, `faber gate`, `faber audit`, `faber diff`, `faber baseline`, `faber contact-sheet`, `faber spec`, and `faber mcp`
 - **Dual Distribution Split (`#if FABER_APP_STORE`):**
-  - **Direct / Developer ID (`Faber.app` + `faber`):** Full 4-mode Studio (Icon Studio, UI Spike Workbench, Conformance Audit Matrix, Live Wall) + CLI
-  - **Mac App Store (`Faber - an icon smith`):** Sandboxed Icon Studio only with pure-CoreGraphics `.icon` / `.appiconset` / `.icns` export and zero `Process()` calls
+  - **Direct / Developer ID (`Faber.app` + `faber` + `faberd`):** Unified Studio with **Workbench**, **Icon Studio**, and **Design Atlas** + CLI & daemon
+  - **Mac App Store (`Faber - an icon smith`):** Sandboxed **Icon Studio** only with pure-CoreGraphics `.icon` / `.appiconset` / `.icns` export and zero `Process()` calls
 
 ---
 
@@ -40,12 +39,13 @@ Runs, captures, diffs, and grades real native apps across local and remote OS ta
 | Target | Role |
 | --- | --- |
 | `FaberSpecRegistry` | Canonical platform specs, stack lock pins (`stacks/`), and SDK freshness auditor |
-| `FaberTokens` | W3C Design Token loader, resolver, and multi-platform token emitters |
-| `FaberUICompiler` | `UIModel` parser, route graph validator, and multi-OS native UI spike compilers |
+| `FaberProtocol` | Wire protocol types, manifest/route schemas, and JSON-RPC contracts |
 | `FaberConformance` | Swift bridge to `conformance/` 21-scar gate, provenance ledger, and grading reports |
 | `FaberRuntime` | Live OS adapters, capture drivers, perceptual diff engine, and remote runner registry |
+| `FaberDaemonCore` | Persistent `faberd` session ledger, media hub, checkpointing, and RPC services |
+| `FaberDaemon` | `faberd` background daemon executable |
 | `FaberCore` | Icon document model, layer normalizer, compositor, and 6-platform icon compilers |
-| `FaberCLI` | Headless `faber` CLI for agents, Makefiles, and CI/CD pipelines |
+| `FaberCLI` | Headless `faber` CLI & MCP server for agents, Makefiles, and CI/CD pipelines |
 | `FaberApp` | Pure SwiftUI macOS 26/27 Studio (`@main struct FaberApp: App`, Decision `#210`) |
 
 ---

@@ -1,24 +1,7 @@
 // swift-tools-version: 6.2
-import Foundation
 import PackageDescription
 
-// The daemon is delivered in a separate track. SwiftPM rejects even unused
-// targets with missing sources, so register the group when its sources land.
-let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-func exists(_ relativePath: String) -> Bool {
-    FileManager.default.fileExists(atPath: root.appendingPathComponent(relativePath).path)
-}
-
-let hasDaemon = exists("Sources/FaberDaemonCore") && exists("Sources/FaberDaemon")
 let directStudio = TargetDependencyCondition.when(traits: ["DirectStudio"])
-// The original Workbench still imports the spike compiler and tokens. Drop
-// those edges when the Operate workbench replaces the legacy views.
-let hasLegacyViews = ["ShellSmithView", "TokenSmithView", "AuditMatrixView"].contains {
-    exists("Sources/FaberApp/Workbench/\($0).swift")
-}
-let workbenchDependencies: [Target.Dependency] = hasLegacyViews
-    ? ["FaberTokens", "FaberUICompiler", "FaberConformance"]
-    : [.target(name: "FaberConformance", condition: directStudio)]
 
 let package = Package(
     name: "Faber",
@@ -28,17 +11,14 @@ let package = Package(
     products: [
         .library(name: "FaberSpecRegistry", targets: ["FaberSpecRegistry"]),
         .library(name: "FaberProtocol", targets: ["FaberProtocol"]),
-        .library(name: "FaberTokens", targets: ["FaberTokens"]),
-        .library(name: "FaberUICompiler", targets: ["FaberUICompiler"]),
         .library(name: "FaberConformance", targets: ["FaberConformance"]),
         .library(name: "FaberRuntime", targets: ["FaberRuntime"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
-        .executable(name: "faber", targets: ["FaberCLI"]),
-        .executable(name: "FaberApp", targets: ["FaberApp"]),
-    ] + (hasDaemon ? [
         .library(name: "FaberDaemonCore", targets: ["FaberDaemonCore"]),
+        .executable(name: "faber", targets: ["FaberCLI"]),
         .executable(name: "faberd", targets: ["FaberDaemon"]),
-    ] : []),
+        .executable(name: "FaberApp", targets: ["FaberApp"]),
+    ],
     traits: [
         .trait(name: "DirectStudio", description: "Link live runtime and daemon clients into FaberApp"),
         .default(enabledTraits: ["DirectStudio"]),
@@ -57,16 +37,6 @@ let package = Package(
             path: "Sources/FaberProtocol"
         ),
         .target(
-            name: "FaberTokens",
-            dependencies: ["FaberSpecRegistry"],
-            path: "Sources/FaberTokens"
-        ),
-        .target(
-            name: "FaberUICompiler",
-            dependencies: ["FaberSpecRegistry", "FaberTokens"],
-            path: "Sources/FaberUICompiler"
-        ),
-        .target(
             name: "FaberConformance",
             dependencies: ["FaberSpecRegistry", "FaberProtocol"],
             path: "Sources/FaberConformance"
@@ -81,17 +51,26 @@ let package = Package(
             dependencies: ["FaberSpecRegistry"],
             path: "Sources/FaberCore"
         ),
+        .target(
+            name: "FaberDaemonCore",
+            dependencies: ["FaberSpecRegistry", "FaberProtocol", "FaberCore", "FaberConformance", "FaberRuntime"],
+            path: "Sources/FaberDaemonCore"
+        ),
+        .executableTarget(
+            name: "FaberDaemon",
+            dependencies: ["FaberDaemonCore", "FaberProtocol", "FaberRuntime"],
+            path: "Sources/FaberDaemon"
+        ),
         .executableTarget(
             name: "FaberCLI",
             dependencies: [
                 "FaberSpecRegistry",
                 "FaberProtocol",
                 "FaberCore",
-                "FaberTokens",
-                "FaberUICompiler",
                 "FaberConformance",
                 "FaberRuntime",
-            ] + (hasDaemon ? ["FaberDaemonCore"] : []),
+                "FaberDaemonCore",
+            ],
             path: "Sources/FaberCLI"
         ),
         .executableTarget(
@@ -101,9 +80,9 @@ let package = Package(
                 "FaberProtocol",
                 "FaberCore",
                 .target(name: "FaberRuntime", condition: directStudio),
-            ] + workbenchDependencies + (hasDaemon ? [
+                .target(name: "FaberConformance", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),
-            ] : []),
+            ],
             path: "Sources/FaberApp",
             resources: [
                 .process("Resources"),
@@ -118,16 +97,6 @@ let package = Package(
             name: "FaberSpecRegistryTests",
             dependencies: ["FaberSpecRegistry"],
             path: "Tests/FaberSpecRegistryTests"
-        ),
-        .testTarget(
-            name: "FaberTokensTests",
-            dependencies: ["FaberTokens", "FaberSpecRegistry"],
-            path: "Tests/FaberTokensTests"
-        ),
-        .testTarget(
-            name: "FaberUICompilerTests",
-            dependencies: ["FaberUICompiler", "FaberTokens", "FaberSpecRegistry"],
-            path: "Tests/FaberUICompilerTests"
         ),
         .testTarget(
             name: "FaberConformanceTests",
@@ -151,26 +120,18 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberAppTests",
-            dependencies: ["FaberApp", "FaberCore", .target(name: "FaberRuntime", condition: directStudio)]
-                + (hasDaemon ? [.target(name: "FaberDaemonCore", condition: directStudio)] : []),
+            dependencies: [
+                "FaberApp",
+                "FaberCore",
+                .target(name: "FaberRuntime", condition: directStudio),
+                .target(name: "FaberDaemonCore", condition: directStudio),
+            ],
             path: "Tests/FaberAppTests"
         ),
-    ] + (hasDaemon ? [
-        .target(
-            name: "FaberDaemonCore",
-            dependencies: ["FaberSpecRegistry", "FaberProtocol", "FaberCore", "FaberConformance", "FaberRuntime"],
-            path: "Sources/FaberDaemonCore"
-        ),
-        .executableTarget(
-            name: "FaberDaemon",
-            dependencies: ["FaberDaemonCore", "FaberProtocol", "FaberRuntime"],
-            path: "Sources/FaberDaemon"
-        ),
-    ] : []) + (hasDaemon && exists("Tests/FaberDaemonCoreTests") ? [
         .testTarget(
             name: "FaberDaemonCoreTests",
             dependencies: ["FaberDaemonCore", "FaberProtocol", "FaberRuntime", "FaberCore"],
             path: "Tests/FaberDaemonCoreTests"
         ),
-    ] : [])
+    ]
 )

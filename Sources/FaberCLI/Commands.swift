@@ -191,12 +191,6 @@ enum CLIRunner {
             case .spec(let subcommand):
                 return try SpecCommands.run(subcommand)
 
-            case .tokens(let subcommand):
-                return try TokensCommands.run(subcommand)
-
-            case .spike(let subcommand):
-                return try SpikeCommands.run(subcommand)
-
             case .gate(let targetPath, let strict, let requireTier2, let allowlistPath, let changedOnly, let gitRef, let baselinePath, let json):
                 return try GateAuditCommands.runGate(
                     targetPath: targetPath,
