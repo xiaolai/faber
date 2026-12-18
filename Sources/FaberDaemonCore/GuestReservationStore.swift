@@ -163,6 +163,13 @@ public final class GuestReservationStore: @unchecked Sendable {
         case foregroundContended(host: String, guest: String, holderLeaseId: String?)
     }
 
+    public enum PromotionOutcome: Equatable, Sendable {
+        case promoted(Record)
+        case notEligible
+        case foregroundContended(host: String, guest: String, holderLeaseId: String?)
+        case capacityInsufficient(reason: String)
+    }
+
     private let db: OpaquePointer
     private let lock = NSLock()
     private let nowMs: @Sendable () -> Int64
@@ -460,6 +467,239 @@ public final class GuestReservationStore: @unchecked Sendable {
             updated.cancelRequested = true
             updated.updatedAtMs = now
             return updated
+        }
+    }
+
+    /// Atomically cancel a still-queued lease inside `BEGIN IMMEDIATE`.
+    /// Returns the updated `.cancelled` record if and only if `sqlite3_changes == 1`
+    /// (i.e. the row was still in `'queued'` state); returns `nil` if another connection
+    /// already promoted or transitioned the row out of `'queued'`.
+    public func cancelQueuedRecord(leaseId: String) throws -> Record? {
+        try transaction {
+            guard let current = try fetchRecordUnlocked(leaseId: leaseId) else {
+                throw Failure.notFound(leaseId)
+            }
+            guard current.state == .queued else { return nil }
+            let now = nowMs()
+            try query("""
+                UPDATE guest_reservations
+                SET state='cancelled',
+                    ram_reserved_bytes=0,
+                    disk_reserved_bytes=0,
+                    guest_internal_ram_bytes=0,
+                    guest_internal_disk_bytes=0,
+                    cancel_requested=1,
+                    updated_at=?
+                WHERE lease_id=?
+                  AND state='queued'
+                """, [String(now), leaseId])
+            guard sqlite3_changes(db) == 1 else {
+                return nil
+            }
+            var updated = current
+            updated.state = .cancelled
+            updated.ramReservedBytes = 0
+            updated.diskReservedBytes = 0
+            updated.guestInternalRAMBytes = 0
+            updated.guestInternalDiskBytes = 0
+            updated.cancelRequested = true
+            updated.updatedAtMs = now
+            return updated
+        }
+    }
+
+    /// Atomically promote a queued reservation to `.reserving` inside one `BEGIN IMMEDIATE`
+    /// transaction. Verifies `state = 'queued'`, `cancel_requested = 0`, `boot_generation`,
+    /// foreground exclusivity, and capacity inside the same transaction; only the caller
+    /// whose conditional `UPDATE` yields `sqlite3_changes == 1` may launch the workload.
+    public func promoteQueuedRecord(
+        leaseId: String,
+        expectedBootGeneration: UInt64,
+        targetBootGeneration: UInt64? = nil,
+        ramReservedBytes: UInt64,
+        diskReservedBytes: UInt64,
+        guestInternalRAMBytes: UInt64,
+        guestInternalDiskBytes: UInt64,
+        hostPlatform: FaberPlatform? = nil,
+        configuredHostRAMBytes: UInt64? = nil,
+        hostInstanceRAMBytes: UInt64? = nil,
+        hostInstanceDiskBytes: UInt64? = nil,
+        reusedGuest: Bool = false,
+        hostRAMCeilingBytes: UInt64? = nil,
+        guestInternalRAMCeilingBytes: UInt64? = nil,
+        guestInternalDiskCeilingBytes: UInt64? = nil
+    ) throws -> PromotionOutcome {
+        try transaction {
+            guard let current = try fetchRecordUnlocked(leaseId: leaseId) else {
+                return .notEligible
+            }
+            guard current.state == .queued,
+                  !current.cancelRequested,
+                  current.bootGeneration == expectedBootGeneration else {
+                return .notEligible
+            }
+            let nextBoot = targetBootGeneration ?? expectedBootGeneration
+            if current.requiresForeground {
+                if let holder = try activeForegroundRecordUnlocked(
+                    host: current.host,
+                    guest: current.guest,
+                    bootGeneration: nextBoot
+                ) {
+                    return .foregroundContended(
+                        host: current.host,
+                        guest: current.guest,
+                        holderLeaseId: holder.leaseId
+                    )
+                }
+            }
+            if let ceiling = hostRAMCeilingBytes, ramReservedBytes > 0 {
+                let rows = try query("""
+                    SELECT COALESCE(SUM(host_ram_reserved_bytes), 0)
+                    FROM guest_instances
+                    WHERE host=?
+                      AND state IN ('reserving','running','paused','unverified','reprobeRequired')
+                      AND (? = 0 OR guest != ?)
+                    """, [current.host, reusedGuest ? "1" : "0", current.guest])
+                let usedHostRAM = rows.first?.first.flatMap({ $0 }).flatMap(UInt64.init) ?? 0
+                if usedHostRAM &+ ramReservedBytes > ceiling || usedHostRAM > ceiling {
+                    return .capacityInsufficient(
+                        reason: "Host RAM ceiling exceeded in reservation store (\(usedHostRAM) + \(ramReservedBytes) > \(ceiling))"
+                    )
+                }
+            }
+            if let ramCeiling = guestInternalRAMCeilingBytes {
+                let rows = try query("""
+                    SELECT COALESCE(SUM(guest_internal_ram_bytes), 0)
+                    FROM guest_reservations
+                    WHERE host=? AND guest=?
+                      AND state IN ('reserving','running','paused','unverified','reprobeRequired')
+                    """, [current.host, current.guest])
+                let usedInternalRAM = rows.first?.first.flatMap({ $0 }).flatMap(UInt64.init) ?? 0
+                if usedInternalRAM &+ guestInternalRAMBytes > ramCeiling || usedInternalRAM > ramCeiling {
+                    return .capacityInsufficient(
+                        reason: "Guest internal RAM ceiling exceeded in reservation store (\(usedInternalRAM) + \(guestInternalRAMBytes) > \(ramCeiling))"
+                    )
+                }
+            }
+            if let diskCeiling = guestInternalDiskCeilingBytes {
+                let rows = try query("""
+                    SELECT COALESCE(SUM(guest_internal_disk_bytes), 0)
+                    FROM guest_reservations
+                    WHERE host=? AND guest=?
+                      AND state IN ('reserving','running','paused','unverified','reprobeRequired')
+                    """, [current.host, current.guest])
+                let usedInternalDisk = rows.first?.first.flatMap({ $0 }).flatMap(UInt64.init) ?? 0
+                if usedInternalDisk &+ guestInternalDiskBytes > diskCeiling || usedInternalDisk > diskCeiling {
+                    return .capacityInsufficient(
+                        reason: "Guest internal disk ceiling exceeded in reservation store (\(usedInternalDisk) + \(guestInternalDiskBytes) > \(diskCeiling))"
+                    )
+                }
+            }
+
+            let now = nowMs()
+            do {
+                try query("""
+                    UPDATE guest_reservations
+                    SET state='reserving',
+                        boot_generation=?,
+                        ram_reserved_bytes=?,
+                        disk_reserved_bytes=?,
+                        guest_internal_ram_bytes=?,
+                        guest_internal_disk_bytes=?,
+                        updated_at=?
+                    WHERE lease_id=?
+                      AND state='queued'
+                      AND cancel_requested=0
+                      AND boot_generation=?
+                    """, [
+                    String(nextBoot),
+                    String(ramReservedBytes),
+                    String(diskReservedBytes),
+                    String(guestInternalRAMBytes),
+                    String(guestInternalDiskBytes),
+                    String(now),
+                    leaseId,
+                    String(expectedBootGeneration),
+                ])
+            } catch Failure.sqlite(let message) where message.contains("UNIQUE constraint failed") &&
+                current.requiresForeground {
+                let holder = try? activeForegroundRecordUnlocked(
+                    host: current.host,
+                    guest: current.guest,
+                    bootGeneration: nextBoot
+                )
+                return .foregroundContended(
+                    host: current.host,
+                    guest: current.guest,
+                    holderLeaseId: holder?.leaseId
+                )
+            }
+            guard sqlite3_changes(db) == 1 else {
+                return .notEligible
+            }
+
+            if let hostPlatform, let configuredHostRAMBytes,
+               let hostInstanceRAMBytes, let hostInstanceDiskBytes {
+                if !reusedGuest {
+                    try query("""
+                        INSERT INTO guest_instances(
+                            host, guest, platform, boot_generation, configured_ram_bytes,
+                            host_ram_reserved_bytes, host_disk_reserved_bytes,
+                            process_id, process_identity, state, updated_at
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(host, guest) DO UPDATE SET
+                            platform=excluded.platform,
+                            boot_generation=excluded.boot_generation,
+                            configured_ram_bytes=excluded.configured_ram_bytes,
+                            host_ram_reserved_bytes=excluded.host_ram_reserved_bytes,
+                            host_disk_reserved_bytes=excluded.host_disk_reserved_bytes,
+                            state=excluded.state,
+                            updated_at=excluded.updated_at
+                        """, [
+                        current.host,
+                        current.guest,
+                        hostPlatform.rawValue,
+                        String(nextBoot),
+                        String(configuredHostRAMBytes),
+                        String(hostInstanceRAMBytes),
+                        String(hostInstanceDiskBytes),
+                        nil,
+                        nil,
+                        ReservationState.reserving.rawValue,
+                        String(now),
+                    ])
+                } else {
+                    try query("""
+                        UPDATE guest_instances
+                        SET state='running', boot_generation=?, updated_at=?
+                        WHERE host=? AND guest=?
+                        """, [String(nextBoot), String(now), current.host, current.guest])
+                }
+            }
+
+            let updated = Record(
+                host: current.host,
+                guest: current.guest,
+                platform: current.platform,
+                workloadKind: current.workloadKind,
+                bootGeneration: nextBoot,
+                jobId: current.jobId,
+                leaseId: current.leaseId,
+                ramReservedBytes: ramReservedBytes,
+                diskReservedBytes: diskReservedBytes,
+                guestInternalRAMBytes: guestInternalRAMBytes,
+                guestInternalDiskBytes: guestInternalDiskBytes,
+                requiresForeground: current.requiresForeground,
+                measured: current.measured,
+                state: .reserving,
+                createdAtMs: current.createdAtMs,
+                updatedAtMs: now,
+                configuredHostRAMBytes: current.configuredHostRAMBytes,
+                processId: current.processId,
+                processIdentity: current.processIdentity,
+                cancelRequested: current.cancelRequested
+            )
+            return .promoted(updated)
         }
     }
 

@@ -1,4 +1,6 @@
 import FaberCore
+import FaberDaemonCore
+import FaberProtocol
 import FaberRuntime
 import Foundation
 
@@ -310,19 +312,80 @@ enum LiveCommands {
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
         case .start(let platform, let device, let posture, let host, let port, let proxyJump, let baseURL, let bundleId, let allowHostWindow, let json):
-            let session = try manager.start(
-                platform: platform,
-                options: LiveStartOptions(
-                    device: device,
-                    posture: posture,
-                    host: host,
-                    port: port,
-                    proxyJump: proxyJump,
-                    baseURL: baseURL,
-                    bundleId: bundleId,
-                    allowHostWindow: allowHostWindow
-                )
+            let scheduler = try GuestScheduler.sharedPersistentScheduler()
+            let resolvedHost = try manager.runnerRegistry.resolvedHost(
+                for: platform, explicitHost: LiveSessionStore.normalizedOptional(host)
             )
+            let resolvedDevice = try manager.runnerRegistry.resolvedDevice(
+                for: platform, explicitDevice: LiveSessionStore.normalizedOptional(device)
+            )
+            let faberPlatform = PlatformCapabilityMetadata.descriptor(for: platform).faberPlatform
+            let canonical = GuestScheduler.canonicalGuestDescriptor(
+                platform: faberPlatform,
+                host: resolvedHost,
+                device: resolvedDevice,
+                targetId: nil
+            )
+            let configuredRAM: UInt64?
+            if resolvedHost == nil, LocalVMManager.supportedPlatforms.contains(platform) {
+                configuredRAM = try? LocalVMManager(reservationCoordinator: scheduler)
+                    .configuredRAM(platform: platform, name: resolvedDevice)
+            } else {
+                configuredRAM = nil
+            }
+            let jobRequest = GuestJobRequest(
+                host: canonical.host,
+                guest: canonical.guest,
+                platform: faberPlatform,
+                workloadKind: canonical.workloadKind,
+                jobId: "live-start-\(platform.rawValue)-\(canonical.guest)",
+                hostGuestRAMBytes: configuredRAM,
+                requiresExclusiveForeground: canonical.requiresExclusiveForeground,
+                measured: false,
+                standaloneHostPlatform: canonical.standaloneHostPlatform
+            )
+            let decision = try scheduler.submit(jobRequest, enqueueOnTemporaryShortage: false)
+            let lease: GuestLease
+            switch decision {
+            case .admitted(let admitted):
+                lease = admitted
+            case .queued(_, _, let reason), .rejected(let reason), .unavailable(let reason):
+                let charge = ResourceGovernor.Reservation(platform: faberPlatform, guestRAMBytes: configuredRAM)
+                throw ResourceGovernor.Refusal(
+                    reason: reason,
+                    usage: scheduler.governor.usage,
+                    requestedBytes: charge.ramBytes,
+                    requiredDiskBytes: ResourceGovernor.diskFloorBytes
+                        + scheduler.governor.usage.cloneGrowthBytes
+                        + charge.growthBytes,
+                    availableDiskBytes: nil
+                )
+            }
+            let session: LiveSession
+            do {
+                session = try manager.start(
+                    platform: platform,
+                    options: LiveStartOptions(
+                        device: device,
+                        posture: posture,
+                        host: host,
+                        port: port,
+                        proxyJump: proxyJump,
+                        baseURL: baseURL,
+                        bundleId: bundleId,
+                        allowHostWindow: allowHostWindow
+                    )
+                )
+            } catch {
+                let preLaunchRefusal = GuestScheduler.isPreLaunchRefusal(error)
+                _ = try? scheduler.failLaunch(
+                    leaseId: lease.leaseId,
+                    confirmedNotRunning: preLaunchRefusal,
+                    releaseHostIfIdle: preLaunchRefusal
+                )
+                throw error
+            }
+            _ = try? scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: session.sessionId)
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(session) + "\n", stderr: "", exitCode: 0)
             }
@@ -334,6 +397,22 @@ enum LiveCommands {
 
         case .stop(let platform, let sessionId, let host, let json):
             let receipt = try manager.stop(platform: platform, sessionId: sessionId, host: host)
+            if receipt.ok, let scheduler = try? GuestScheduler.sharedPersistentScheduler() {
+                let active = (try? scheduler.store.activeRecords()) ?? []
+                let faberPlatform = PlatformCapabilityMetadata.descriptor(for: platform).faberPlatform
+                let resolvedHost = LiveSessionStore.normalizedOptional(host) ?? "local"
+                for rec in active where rec.state.holdsResources {
+                    let matchesSession = sessionId.map { rec.processIdentity == $0 || rec.guest == $0 } ?? false
+                    let matchesPlatform = sessionId == nil && rec.platform == faberPlatform && rec.host == resolvedHost
+                    if matchesSession || matchesPlatform {
+                        _ = try? scheduler.confirmExit(
+                            leaseId: rec.leaseId,
+                            verified: true,
+                            releaseHostIfIdle: true
+                        )
+                    }
+                }
+            }
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }

@@ -344,5 +344,133 @@ struct ReservationRecoveryTests {
         #expect(sched2.activeForegroundLeaseId(on: "guest-b") == leaseBId)
         #expect(gov2.usage.activeHeavyVMs == 1)
     }
+
+    @Test func daemonRouterDoubleRestartPreservesReservationsWithoutDoubleCharging() throws {
+        let root = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let dbURL = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("guest-reservations.sqlite")
+
+        final class StubRuntime: SessionRuntime {
+            func start(_ request: SessionStart) throws -> LiveSession {
+                LiveSession(
+                    sessionId: "sess-\(request.targetId)",
+                    platform: LivePlatform(rawValue: request.platform.rawValue) ?? .linux,
+                    device: request.device ?? "faber-linux",
+                    posture: .desktop,
+                    host: "local",
+                    status: "running",
+                    startedAt: ""
+                )
+            }
+            func stop(_ session: Session) throws -> StopOutcome { .stopped }
+            func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate { throw CancellationError() }
+            func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation { throw CancellationError() }
+            func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt { throw CancellationError() }
+        }
+
+        // Boot #1: start a Linux VM session through DaemonRouter.
+        let gov1 = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib })
+        let router1 = try DaemonRouter(paths: paths, runtime: StubRuntime(), governor: gov1)
+        _ = try router1.handle("session.start", JSONValue.object([
+            "platform": .string("linux"),
+            "targetId": .string("double-restart-vm"),
+            "device": .string("faber-linux"),
+        ]))
+        #expect(gov1.usage.reservedBytes == 11 * gib)
+        #expect(gov1.usage.activeHeavyVMs == 1)
+
+        // Restart #1: fresh DaemonRouter + ResourceGovernor; MUST neither drop nor double-charge!
+        let gov2 = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib })
+        let router2 = try DaemonRouter(paths: paths, runtime: StubRuntime(), governor: gov2)
+        try router2.recoverReservations()
+        #expect(gov2.usage.reservedBytes == 11 * gib)
+        #expect(gov2.usage.activeHeavyVMs == 1)
+        #expect(gov2.usage.cloneGrowthBytes == 10 * gib)
+
+        // Restart #2: second consecutive restart; MUST STILL be 11 GiB and 1 active VM!
+        let gov3 = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib })
+        let router3 = try DaemonRouter(paths: paths, runtime: StubRuntime(), governor: gov3)
+        try router3.recoverReservations()
+        #expect(gov3.usage.reservedBytes == 11 * gib)
+        #expect(gov3.usage.activeHeavyVMs == 1)
+        #expect(gov3.usage.cloneGrowthBytes == 10 * gib)
+
+        // Stopping after 2 restarts cleanly releases both SQLiteLedger and GuestReservationStore!
+        _ = try router3.handle("session.stop", JSONValue.object(["session": .string("sess-double-restart-vm")]))
+        #expect(gov3.usage.reservedBytes == 2 * gib)
+        #expect(gov3.usage.activeHeavyVMs == 0)
+        let store = try GuestReservationStore(url: dbURL)
+        #expect(try store.records(forJobId: "double-restart-vm").first?.state == .released)
+    }
+
+    @Test func daemonRouterRecoveryProbesActualOSProcessLiveness() throws {
+        let root = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let dbURL = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("guest-reservations.sqlite")
+
+        final class NoopRuntime: SessionRuntime {
+            func start(_ request: SessionStart) throws -> LiveSession { throw CancellationError() }
+            func stop(_ session: Session) throws -> StopOutcome { .stopped }
+            func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate { throw CancellationError() }
+            func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation { throw CancellationError() }
+            func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt { throw CancellationError() }
+        }
+
+        // Spawn a short-lived process and wait for it to exit so we have a guaranteed-dead PID.
+        let exitedProc = Process()
+        exitedProc.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try exitedProc.run()
+        exitedProc.waitUntilExit()
+        let deadPID = exitedProc.processIdentifier
+        let livePID = getpid()
+
+        let store = try GuestReservationStore(url: dbURL)
+        let bootGen = try store.currentBootGeneration()
+        try store.insert(GuestReservationStore.Record(
+            host: "local",
+            guest: "vm:macos:dead-guest",
+            platform: .macos,
+            workloadKind: .vmGuest,
+            bootGeneration: bootGen,
+            jobId: "dead-pid-job",
+            leaseId: "lease-dead-pid",
+            ramReservedBytes: 9 * gib,
+            diskReservedBytes: 10 * gib,
+            guestInternalRAMBytes: 256 * ResourceGovernor.mib,
+            guestInternalDiskBytes: 256 * ResourceGovernor.mib,
+            requiresForeground: true,
+            measured: false,
+            state: .running,
+            processId: deadPID
+        ))
+        try store.insert(GuestReservationStore.Record(
+            host: "local",
+            guest: "vm:linux:live-guest",
+            platform: .linux,
+            workloadKind: .vmGuest,
+            bootGeneration: bootGen,
+            jobId: "live-pid-job",
+            leaseId: "lease-live-pid",
+            ramReservedBytes: 9 * gib,
+            diskReservedBytes: 10 * gib,
+            guestInternalRAMBytes: 256 * ResourceGovernor.mib,
+            guestInternalDiskBytes: 256 * ResourceGovernor.mib,
+            requiresForeground: true,
+            measured: false,
+            state: .running,
+            processId: livePID
+        ))
+
+        let gov = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in 200 * gib })
+        let router = try DaemonRouter(paths: paths, runtime: NoopRuntime(), governor: gov)
+        try router.recoverReservations()
+
+        #expect(try store.record(leaseId: "lease-dead-pid")?.state == .released)
+        #expect(try store.record(leaseId: "lease-live-pid")?.state == .running)
+        #expect(gov.usage.activeHeavyVMs == 1)
+        #expect(gov.usage.reservedBytes == 11 * gib)
+    }
 }
 #endif
