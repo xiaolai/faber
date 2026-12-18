@@ -70,7 +70,11 @@ enum OrthogonalHelp {
             return """
             Usage: faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
 
-            Opens one isolated web context per declared matrix cell and returns the observed snapshot.
+                   faber matrix --web-observe <plan.json> --json
+                   faber matrix --web-run <run-id> --json
+
+            Manifest mode captures declared cells. Web observation opens fresh guest browser sessions for
+            both builds, sends Tab and a click, and freezes the result. Use --web-run to recheck evidence.
             """
         case "hig":
             return """

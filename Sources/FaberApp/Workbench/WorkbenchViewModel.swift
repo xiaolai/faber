@@ -329,13 +329,16 @@ final class WorkbenchViewModel {
         activeDiffState?.showStructuralBounds.toggle()
     }
 
-    func recordLedgerEntry(kind: String, verdict: String, detail: String) {
+    func recordLedgerEntry(kind: String, verdict: String, detail: String,
+                           evidenceCells: [ReviewScenarioCell] = [], captureOnly: Bool = false) {
         let entry = RunLedgerEntry(
             id: UUID().uuidString,
             timestamp: ISO8601DateFormatter().string(from: Date()),
             kind: kind,
             verdict: verdict,
-            detail: detail
+            detail: detail,
+            evidenceCells: evidenceCells,
+            captureOnly: captureOnly
         )
         runLedger.insert(entry, at: 0)
     }

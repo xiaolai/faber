@@ -3,7 +3,7 @@
   "buildVariant": "direct",
   "bundleIdentifier": "com.lixiaolai.faber.macOS",
   "sceneID": "icon-studio.export-sheet",
-  "entryPoint": "Sources/FaberApp/FaberApp.swift:968",
+  "entryPoint": "Sources/FaberApp/FaberApp.swift#ExportSheetView(viewModel:fixtureMode:)",
   "starter": {
     "assetName": "FaberIconTemplate.svg",
     "defaultScale": 0.84,
@@ -16,7 +16,7 @@
   },
   "spacingBinding": {
     "file": "Sources/FaberApp/IconStudio/ExportSheetView.swift",
-    "line": 148,
+    "line": 152,
     "symbol": "StudioMetrics.spaceXS",
     "defaultPoints": 4,
     "allowedPoints": [4, 8, 12],

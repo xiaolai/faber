@@ -44,6 +44,8 @@ struct MatrixCommand: Equatable, Sendable {
     var scenarios: [String]
     var targets: [String]
     var json: Bool
+    var webObserve: String? = nil
+    var webRun: String? = nil
 }
 
 enum AppVerb: Equatable, Sendable {
@@ -197,6 +199,29 @@ extension OrthogonalCommands {
     }
 
     static func matrix(_ command: MatrixCommand) throws -> CLIOutput {
+        if command.webObserve != nil || command.webRun != nil {
+            guard command.manifest == nil, command.scenarios.isEmpty, command.targets.isEmpty,
+                  (command.webObserve == nil) != (command.webRun == nil) else {
+                throw CLIError.usage("Use --web-observe or --web-run alone, without manifest filters.")
+            }
+            let method: String, params: [String: Any]
+            if let path = command.webObserve {
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count <= 1_048_576,
+                      let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      Set(parsed.keys) == ["required", "scenes"] else {
+                    throw CLIError.usage("Expected a browser plan JSON file with required and scenes.")
+                }
+                method = "matrix.web.observe"
+                params = parsed
+            } else {
+                method = "matrix.web.evaluate"
+                params = ["runId": command.webRun ?? ""]
+            }
+            guard let result = try forward(method: method, params: params, timeoutMs: 900_000) else {
+                throw CLIError.usage("Web matrix observation requires daemon control mode.")
+            }
+            return result
+        }
         if FaberDaemonClient.controlMode() == "daemon" {
             guard let manifestPath = resolvedManifestPathIfPresent(explicit: command.manifest) else {
                 throw CLIError.usage("matrix in daemon mode requires --manifest or faber.yaml in the current directory")
@@ -332,6 +357,7 @@ extension CLIParser {
 
     static func parseMatrix(_ args: [String]) throws -> CLICommand {
         var manifest: String?
+        var webObserve: String?, webRun: String?
         var scenarios: [String] = []
         var targets: [String] = []
         var json = false
@@ -342,6 +368,8 @@ extension CLIParser {
             if arg == "-h" || arg == "--help" { return .help(subcommand: "matrix") }
             guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'matrix'.") }
             switch flag {
+            case "--web-observe" where webObserve == nil: webObserve = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--web-run" where webRun == nil: webRun = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--manifest": manifest = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--scenarios":
                 scenarios = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -350,7 +378,7 @@ extension CLIParser {
             default: throw CLIError.usage("Unknown option '\(flag)' for 'matrix'.")
             }
         }
-        return .matrix(MatrixCommand(manifest: manifest, scenarios: scenarios, targets: targets, json: json))
+        return .matrix(MatrixCommand(manifest: manifest, scenarios: scenarios, targets: targets, json: json, webObserve: webObserve, webRun: webRun))
     }
 }
 

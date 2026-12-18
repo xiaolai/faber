@@ -1,6 +1,7 @@
 #if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
+import FaberRuntime
 
 extension DaemonRouter {
     private struct MatrixRequest: Decodable {
@@ -107,6 +108,178 @@ extension DaemonRouter {
         return .object(receipt)
     }
 
+    struct WebScene: Codable, Equatable, Sendable {
+        let id: String
+        let baseline: String
+        let candidate: String
+        let actionID: String
+    }
+
+    struct WebObservationRequest: Codable, Equatable, Sendable {
+        let required: WebMatrixRequiredSpec
+        let scenes: [WebScene]
+    }
+
+    fileprivate struct Witness: Codable, Equatable, Sendable {
+        let row: WebMatrixObservationRow
+        let daemonSession, driverSession, url, digest: String
+        let dpr: Double
+        let keyboardAction, pointerAction: String
+    }
+
+    /// The only producer of formal rows. Every observation passes through daemon
+    /// admission, target navigation, persisted snapshots, input journaling and stop.
+    func observeWebMatrix(_ value: JSONValue) throws -> JSONValue {
+        guard let runtime = runtime as? RuntimeSessions, case .object(let fields) = value,
+              Set(fields.keys) == ["required", "scenes"], let plan = try? value.decode(WebObservationRequest.self)
+        else { throw JSONRPCError.invalid("Expected a frozen browser specification and scene URLs.") }
+        let spec = plan.required
+        let id = try Self.sanitizeWebMatrixRunId(spec.run)
+        guard id == spec.run, WebMatrixEvaluator.validateSpec(spec).isEmpty,
+              spec.scenes.count == 2, spec.scenes == plan.scenes.map(\.id),
+              spec.bundles["A"] != spec.bundles["B"], Set(spec.checks) == ["layout", "keyboard", "action"],
+              spec.viewportCSS.allSatisfy({ $0 <= 65535 }),
+              plan.scenes.allSatisfy({ !$0.actionID.isEmpty && $0.baseline != $0.candidate
+                  && Self.localSceneURL($0.baseline) && Self.localSceneURL($0.candidate) })
+        else { throw JSONRPCError.invalid("Provide two scenes, distinct local A/B builds, and layout, keyboard and action checks.") }
+        return try serialized("web-matrix-\(id)") {
+            let pointer = paths.directory.appendingPathComponent("web-matrix-runs/\(id).sha256")
+            guard !FileManager.default.fileExists(atPath: pointer.path) else {
+                throw JSONRPCError.invalid("Run already frozen. Choose a new run ID.")
+            }
+            var witnesses: [Witness] = []
+            var gaps: [String: String] = [:]
+            var seen = Set<String>()
+            var uncertain = false
+            products: for product in WebBrowserProduct.allCases {
+                for scene in plan.scenes {
+                    for side in ["A", "B"] {
+                        let url = side == "A" ? scene.baseline : scene.candidate
+                        let slot = "\(product.targetId):\(scene.id):\(side)"
+                        let session: Session
+                        do {
+                            session = try handle("session.start", .object([
+                                "targetId": .string(product.targetId), "device": .string(product.rawValue),
+                                "platform": .string("web"), "viewport": try JSONValue(encoding: spec.viewportCSS),
+                                "baseURL": .string(url)
+                            ])).decode(Session.self)
+                        } catch {
+                            gaps[slot] = (error as? JSONRPCError)?.message ?? error.localizedDescription
+                            continue
+                        }
+                        let result = Result {
+                            try observeSlot(runtime: runtime, session: session, product: product, spec: spec, scene: scene,
+                                            side: side, url: url, seen: &seen)
+                        }
+                        do {
+                            let stop = try handle("session.stop", .object(["session": .string(session.session)]))
+                            guard case .object(let reply) = stop, reply["verifiedDead"] == .bool(true) else {
+                                throw JSONRPCError.offline("WebDriver shutdown unconfirmed")
+                            }
+                        } catch {
+                            gaps[slot] = "Session cleanup unconfirmed for \(session.session)"
+                            uncertain = true
+                            break products
+                        }
+                        switch result {
+                        case .success(let witness): witnesses.append(witness)
+                        case .failure(let error): gaps[slot] = (error as? JSONRPCError)?.message ?? error.localizedDescription
+                        }
+                    }
+                }
+            }
+            var record = FrozenWebMatrixRun(runId: id, required: spec, rows: witnesses.map(\.row),
+                captureArtifacts: Dictionary(uniqueKeysWithValues: witnesses.compactMap { evidence in
+                    evidence.row.capture.map { ($0, evidence.digest) }
+                }), jobOutcome: uncertain ? "unknown" : "known")
+            record.witnesses = witnesses
+            record.scenes = plan.scenes
+            record.gaps = gaps
+            _ = try freezeWebMatrixRun(record)
+            return try webMatrixEvaluate(.object(["runId": .string(id)]))
+        }
+    }
+
+    private static func localSceneURL(_ string: String) -> Bool {
+        guard let url = URLComponents(string: string), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              ["localhost", "127.0.0.1", "[::1]"].contains(url.host?.lowercased() ?? ""),
+              url.user == nil, url.password == nil else { return false }
+        return true
+    }
+
+    private func observeSlot(runtime: RuntimeSessions, session: Session, product: WebBrowserProduct,
+                             spec: WebMatrixRequiredSpec, scene: WebScene, side: String, url: String,
+                             seen: inout Set<String>) throws -> Witness {
+        let (sample, digest, unverified) = try applyTarget(
+            ["session": .string(session.session), "routeId": .string(url)], session: session.session)
+        guard unverified.isEmpty, sample.isGradable,
+              let capture = runtime.webCapture(session: session.session),
+              capture.shot.captureId == sample.snapshot, capture.shot.freshCapture,
+              seen.insert(capture.session).inserted, seen.insert(sample.snapshot).inserted,
+              let dom = capture.shot.measurement, dom.url == url, dom.viewport.cssViewport == spec.viewportCSS,
+              dom.build == spec.bundles[side], dom.scene == scene.id, dom.fixture == spec.fixture,
+              capture.identity.product == product, capture.identity.driverVersion != "unknown",
+              spec.versions[product.targetId] == [capture.identity.browserVersion, capture.identity.driverVersion]
+        else { throw JSONRPCError.offline("No fresh capture matched the requested URL, build, fixture, scene, viewport and browser versions.") }
+        func act(_ action: ActRequest.Action, on sample: InspectObservation) throws -> ActReceipt {
+            let request = try ActRequest(session: sample.session, epoch: sample.epoch, snapshot: sample.snapshot,
+                actionId: UUID().uuidString, action: action, timeoutMs: 10_000, thenInspect: true)
+            return try handle("act", JSONValue(encoding: request)).decode(ActReceipt.self)
+        }
+        let keyboard = try act(.init(op: .key, key: "Tab"), on: sample)
+        guard let after = keyboard.observation, after.isGradable, after.routeObserved == url,
+              let target = after.nodes.first(where: { $0.nativeId == scene.actionID && $0.visible == true && $0.interactive }),
+              let ref = target.ref else { throw JSONRPCError.offline("Missing action target or post-key observation.") }
+        let pointer = try act(.init(op: .tap, ref: ref), on: after)
+        guard pointer.observation?.isGradable == true else { throw JSONRPCError.offline("Missing post-click observation.") }
+        guard let initial = sample.nodes.first(where: { $0.nativeId == scene.actionID && $0.visible == true && $0.interactive }) else {
+            throw JSONRPCError.offline("The control was absent from the captured scene.")
+        }
+        func fitsViewport(_ bounds: AgentRect) -> Bool {
+            guard bounds.width > 0, bounds.height > 0, bounds.x >= 0, bounds.y >= 0 else { return false }
+            let maxX: Double = bounds.x + bounds.width
+            let maxY: Double = bounds.y + bounds.height
+            return maxX <= Double(spec.viewportCSS[0]) && maxY <= Double(spec.viewportCSS[1])
+        }
+        var checks: [String: String] = [:]
+        checks["layout"] = fitsViewport(initial.bounds) && fitsViewport(target.bounds) ? "passed" : "failed"
+        checks["keyboard"] = keyboard.effect == .verified ? "passed" : "failed"
+        checks["action"] = pointer.effect == .verified ? "passed" : "failed"
+        let productName: String? = spec.targets[product.targetId]?.first
+        let identity: WebProductIdentityProof = capture.identity
+        let row = WebMatrixObservationRow(run: spec.run, fixture: dom.fixture, viewportCSS: dom.viewport.cssViewport,
+            target: product.targetId, scene: scene.id, side: side, bundle: dom.build,
+            product: productName, driver: identity.driver,
+            observedVersion: identity.browserVersion, driverVersion: identity.driverVersion,
+            capture: capture.shot.captureId, freshCapture: true, checks: checks)
+        return Witness(row: row, daemonSession: session.session, driverSession: capture.session, url: dom.url,
+                       digest: digest, dpr: dom.viewport.devicePixelRatio,
+                       keyboardAction: keyboard.actionId, pointerAction: pointer.actionId)
+    }
+
+    private func verifiedWitnesses(_ record: FrozenWebMatrixRun) throws -> [String: Witness] {
+        guard let witnesses = record.witnesses, let scenes = record.scenes,
+              record.runId == record.required.run, record.rows == witnesses.map(\.row),
+              record.captureArtifacts.count == witnesses.count,
+              scenes.map(\.id) == record.required.scenes, record.required.bundles["A"] != record.required.bundles["B"]
+        else { throw JSONRPCError.invalid("Formal evaluation requires daemon-issued independent observations.") }
+        var identities = Set<String>()
+        var indexed: [String: Witness] = [:]
+        for witness in witnesses {
+            let row = witness.row
+            guard let id = row.capture, !id.isEmpty, indexed[id] == nil, record.captureArtifacts[id] == witness.digest,
+                  let scene = scenes.first(where: { $0.id == row.scene }), scene.baseline != scene.candidate,
+                  ["A", "B"].contains(row.side), witness.url == (row.side == "A" ? scene.baseline : scene.candidate),
+                  row.bundle == record.required.bundles[row.side], row.run == record.runId, row.fixture == record.required.fixture,
+                  row.viewportCSS == record.required.viewportCSS, row.freshCapture == true,
+                  [witness.daemonSession, witness.driverSession, witness.keyboardAction, witness.pointerAction]
+                      .allSatisfy({ !$0.isEmpty && identities.insert($0).inserted })
+            else { throw JSONRPCError.invalid("Capture provenance is missing, reused or inconsistent.") }
+            indexed[id] = witness
+        }
+        return indexed
+    }
+
     /// Server-side immutable record of a frozen web A/B matrix run.
     public struct FrozenWebMatrixRun: Codable, Equatable, Sendable {
         public let runId: String
@@ -115,6 +288,9 @@ extension DaemonRouter {
         /// Maps capture ID -> immutable SHA-256 digest in `ArtifactStore`.
         public let captureArtifacts: [String: String]
         public let jobOutcome: String
+        fileprivate var witnesses: [Witness]?
+        fileprivate var scenes: [WebScene]?
+        fileprivate var gaps: [String: String]?
 
         public init(
             runId: String,
@@ -159,12 +335,15 @@ extension DaemonRouter {
         if FileManager.default.fileExists(atPath: pointerURL.path) {
             throw JSONRPCError.invalid("Frozen web matrix runId '\(record.runId)' already exists (write-once).")
         }
+        let witnesses = try verifiedWitnesses(record)
         for (captureId, digest) in record.captureArtifacts {
             guard !captureId.isEmpty else {
                 throw JSONRPCError.invalid("Frozen web matrix capture ID must be non-empty.")
             }
             let data = try artifacts.read(digest)
-            guard ReviewEvidenceAvailability.validateDecodablePNG(data) != nil else {
+            guard let proof = witnesses[captureId], let size = ReviewEvidenceAvailability.validateDecodablePNG(data),
+                  ReviewEvidenceAvailability.matchesViewport(width: size.width, height: size.height,
+                      viewport: record.required.viewportCSS, dpr: proof.dpr) else {
                 throw JSONRPCError.invalid(
                     "Frozen web matrix capture '\(captureId)' is not a valid decodable PNG image with positive dimensions."
                 )
@@ -200,8 +379,8 @@ extension DaemonRouter {
 
         if let rawRunId = request.runId {
             // Formal server-side evaluation: never allow caller to override frozen spec/rows/jobOutcome.
-            guard request.required == nil, request.rows == nil else {
-                throw JSONRPCError.invalid("Formal runId evaluation cannot accept caller-supplied required spec or rows.")
+            guard fields.count == 1 else {
+                throw JSONRPCError.invalid("Formal evaluation accepts only the run ID.")
             }
             let sanitizedId = try Self.sanitizeWebMatrixRunId(rawRunId)
             let pointerURL = paths.directory
@@ -225,13 +404,17 @@ extension DaemonRouter {
             }
             // Verify every row's capture exists in the immutable artifact store with intact SHA-256
             // AND decodes as a real PNG image with positive pixel dimensions.
+            let witnesses = try verifiedWitnesses(frozen)
             var verifiedRows: [WebMatrixObservationRow] = []
             verifiedRows.reserveCapacity(frozen.rows.count)
             for row in frozen.rows {
                 if let captureId = row.capture, !captureId.isEmpty {
                     guard let digest = frozen.captureArtifacts[captureId],
                           let data = try? artifacts.read(digest),
-                          ReviewEvidenceAvailability.validateDecodablePNG(data) != nil
+                          let witness = witnesses[captureId],
+                          let size = ReviewEvidenceAvailability.validateDecodablePNG(data),
+                          ReviewEvidenceAvailability.matchesViewport(width: size.width, height: size.height,
+                              viewport: frozen.required.viewportCSS, dpr: witness.dpr)
                     else {
                         // Missing, corrupted, or non-PNG artifact invalidates this capture.
                         verifiedRows.append(WebMatrixObservationRow(
@@ -267,6 +450,9 @@ extension DaemonRouter {
             }
             encoded["evaluationMode"] = .string("formal")
             encoded["runId"] = .string(rawRunId)
+            encoded["frozenRunSha256"] = .string(digestText)
+            encoded["gaps"] = try JSONValue(encoding: frozen.gaps ?? [:])
+            encoded["evidence"] = try JSONValue(encoding: frozen.witnesses ?? [])
             return .object(encoded)
         }
 
@@ -318,12 +504,23 @@ extension DaemonRouter {
         cell["session"] = .string(session.session)
         do {
             let (observed, digest, unverified) = try applyTarget(fields, session: session.session)
-            guard unverified.isEmpty else { return "UNSUPPORTED_SETTINGS" }
+            let sessions = runtime as? RuntimeSessions
+            let capture = sessions?.webCapture(session: session.session)
+            let requested = sessions?.requestedWebURL(session: session.session)
+            if !unverified.isEmpty {
+                guard unverified == ["fixture"], let name = scenario.fixture, fixtureReady != nil,
+                      capture?.shot.captureId == observed.snapshot, capture?.shot.measurement?.fixture == name,
+                      let requested, observed.routeObserved == requested else { return "UNSUPPORTED_SETTINGS" }
+            }
             cell["snapshot"] = .string(observed.snapshot)
             cell["epoch"] = .unsigned(observed.epoch)
             guard observed.isGradable else { return "UNSETTLED_FRAME" }
             guard let route = observed.routeObserved, !route.isEmpty,
-                  route == scenario.route || route == binding.open else { return "UNVERIFIED_ROUTE" }
+                  route == scenario.route || route == binding.open ||
+                  (session.platform == .web && (route == requested ||
+                      route == WebControlPlane.join(app: target.app ?? "", open: binding.open))) else {
+                return "UNVERIFIED_ROUTE"
+            }
             if let size = target.viewport {
                 guard let viewport = observed.viewport, viewport.width == Double(size[0]),
                       viewport.height == Double(size[1]) else { return "UNVERIFIED_VIEWPORT" }

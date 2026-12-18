@@ -29,7 +29,8 @@ struct ExportSheetView: View {
 
     init(viewModel: StudioViewModel, fixtureMode: Bool = false) {
         self.viewModel = viewModel
-        _state = State(initialValue: ExportSheetSelectionState(fixtureMode: fixtureMode))
+        let selection = fixtureMode ? FaberDesignFixtureLaunchConfig.current().selectedTargets : Set(PlatformTarget.allCases)
+        _state = State(initialValue: ExportSheetSelectionState(selectedTargets: selection, fixtureMode: fixtureMode))
     }
 
     var isFixtureMode: Bool { state.fixtureMode }
@@ -112,6 +113,9 @@ struct ExportSheetView: View {
             Divider()
             footer
         }
+        // Give the sheet a container of its own so its identifier cannot replace
+        // the IDs on the title, subtitle, and actions in the macOS AX tree.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(ExportSheetAccessibilityID.sheet)
         .overlay(alignment: .topLeading) {
             Text(ExportSheetAccessibilityID.routeValue)

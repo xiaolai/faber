@@ -158,6 +158,8 @@ public final class GuestReservationStore: @unchecked Sendable {
 
     public enum Failure: Error, Equatable {
         case sqlite(String)
+        case capacityInsufficient(String)
+        case staleStopReceipt
         case notFound(String)
         case invalidRecord(String)
         case foregroundContended(host: String, guest: String, holderLeaseId: String?)
@@ -232,13 +234,15 @@ public final class GuestReservationStore: @unchecked Sendable {
     deinit { sqlite3_close(db) }
 
     public func currentBootGeneration() throws -> UInt64 {
-        try lock.withLock {
-            guard let raw = try query("SELECT value FROM reservation_meta WHERE key='boot_generation'").first?.first.flatMap({ $0 }),
-                  let value = UInt64(raw) else {
-                throw Failure.invalidRecord("Missing boot_generation")
-            }
-            return value
+        try lock.withLock { try bootGenerationUnlocked() }
+    }
+
+    private func bootGenerationUnlocked() throws -> UInt64 {
+        guard let raw = try query("SELECT value FROM reservation_meta WHERE key='boot_generation'").first?.first.flatMap({ $0 }),
+              let value = UInt64(raw) else {
+            throw Failure.invalidRecord("Missing boot_generation")
         }
+        return value
     }
 
     @discardableResult
@@ -256,6 +260,96 @@ public final class GuestReservationStore: @unchecked Sendable {
 
     @discardableResult
     public func insert(_ record: Record) throws -> Record {
+        try insert(record, admission: nil)
+    }
+
+    /// A physical host charge is shared by all jobs on one guest. A separate
+    /// process can have an empty governor even when the guest is already warm.
+    struct Admission {
+        let instance: GuestInstance
+        let ramLimit: UInt64
+        let diskLimit: UInt64
+        let heavyLimit: Int
+        let guestRAMLimit: UInt64
+        let guestDiskLimit: UInt64
+        let guestRAM: UInt64
+        let guestDisk: UInt64
+    }
+
+    func checkCapacity(_ admission: Admission) throws {
+        try lock.withLock { _ = try checkedInstanceUnlocked(admission) }
+    }
+
+    private func checkedInstanceUnlocked(_ admission: Admission) throws -> GuestInstance {
+        var instance = admission.instance
+        if let prior = try fetchGuestInstanceUnlocked(host: instance.host, guest: instance.guest),
+           prior.state.holdsResources {
+            instance.configuredRAMBytes = max(prior.configuredRAMBytes, instance.configuredRAMBytes)
+            instance.hostRAMReservedBytes = max(prior.hostRAMReservedBytes, instance.hostRAMReservedBytes)
+            instance.hostDiskReservedBytes = max(prior.hostDiskReservedBytes, instance.hostDiskReservedBytes)
+            if prior.state.holdsForeground { instance.state = prior.state }
+        }
+        let totals = try query("""
+            SELECT
+              (SELECT COALESCE(SUM(host_ram_reserved_bytes),0) FROM guest_instances
+                WHERE host=?1 AND guest<>?2 AND state IN ('reserving','running','paused','unverified','reprobeRequired')),
+              (SELECT COALESCE(SUM(host_disk_reserved_bytes),0) FROM guest_instances
+                WHERE host=?1 AND guest<>?2 AND state IN ('reserving','running','paused','unverified','reprobeRequired','suspended')),
+              (SELECT COUNT(*) FROM guest_instances WHERE host=?1 AND guest<>?2
+                AND platform IN ('macos','linux','windows') AND state IN ('reserving','running','paused','unverified','reprobeRequired')),
+              COALESCE(SUM(CASE WHEN guest=?2 THEN guest_internal_ram_bytes ELSE 0 END),0),
+              COALESCE(SUM(CASE WHEN guest=?2 THEN guest_internal_disk_bytes ELSE 0 END),0),
+              COALESCE(SUM(guest_internal_disk_bytes),0)
+            FROM guest_reservations
+            WHERE host=?1 AND state IN ('reserving','running','paused','unverified','reprobeRequired')
+            """, [instance.host, instance.guest])
+        guard let row = totals.first, row.count == 6 else { throw Failure.invalidRecord("Missing capacity totals") }
+        func used(_ index: Int) throws -> UInt64 {
+            guard let value = row[index].flatMap(UInt64.init) else { throw Failure.invalidRecord("Invalid capacity total") }
+            return value
+        }
+        func check(_ label: String, _ limit: UInt64, _ costs: UInt64...) throws {
+            var remaining = limit
+            for cost in costs {
+                guard cost <= remaining else { throw Failure.capacityInsufficient(label + " exhausted in reservation store") }
+                remaining -= cost
+            }
+        }
+        try check("Host RAM", admission.ramLimit, used(0), instance.hostRAMReservedBytes)
+        try check("Host disk", admission.diskLimit, used(1), instance.hostDiskReservedBytes, used(5), admission.guestDisk)
+        if [.macos, .linux, .windows].contains(instance.platform) {
+            try check("Heavy VM limit", UInt64(max(0, admission.heavyLimit)), used(2), 1)
+        }
+        try check("Guest RAM", admission.guestRAMLimit, used(3), admission.guestRAM)
+        try check("Guest disk", admission.guestDiskLimit, used(4), admission.guestDisk)
+        return instance
+    }
+
+    /// Claim the suspended guest and its original foreground lock before
+    /// dispatching the resume. A crash after this commit retains the RAM.
+    func reserveResume(_ record: Record, admission: Admission) throws {
+        try transaction {
+            guard record.state == .suspended, try fetchRecordUnlocked(leaseId: record.leaseId) == record,
+                  try bootGenerationUnlocked() == record.bootGeneration else {
+                throw Failure.invalidRecord("Suspended lease changed during resume")
+            }
+            if record.requiresForeground, let holder = try activeForegroundRecordUnlocked(
+                host: record.host, guest: record.guest, bootGeneration: nil
+            ) {
+                throw Failure.foregroundContended(host: record.host, guest: record.guest, holderLeaseId: holder.leaseId)
+            }
+            var instance = try checkedInstanceUnlocked(admission)
+            instance.state = .unverified
+            _ = try upsertGuestInstanceUnlocked(instance)
+            try query("""
+                UPDATE guest_reservations SET state='unverified', ram_reserved_bytes=?,
+                    guest_internal_ram_bytes=?, updated_at=? WHERE lease_id=?
+                """, [String(instance.hostRAMReservedBytes), String(admission.guestRAM), String(nowMs()), record.leaseId])
+        }
+    }
+
+    @discardableResult
+    func insert(_ record: Record, admission: Admission?) throws -> Record {
         guard !record.host.isEmpty, !record.guest.isEmpty, !record.jobId.isEmpty, !record.leaseId.isEmpty else {
             throw Failure.invalidRecord("Reservation host, guest, jobId, and leaseId must be non-empty")
         }
@@ -264,7 +358,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                 if let holder = try activeForegroundRecordUnlocked(
                     host: record.host,
                     guest: record.guest,
-                    bootGeneration: record.bootGeneration
+                    bootGeneration: admission == nil ? record.bootGeneration : nil
                 ), holder.leaseId != record.leaseId {
                     throw Failure.foregroundContended(
                         host: record.host,
@@ -272,6 +366,12 @@ public final class GuestReservationStore: @unchecked Sendable {
                         holderLeaseId: holder.leaseId
                     )
                 }
+            }
+            if let admission {
+                guard try bootGenerationUnlocked() == record.bootGeneration else {
+                    throw Failure.capacityInsufficient("Daemon boot changed during admission. Retry.")
+                }
+                _ = try upsertGuestInstanceUnlocked(checkedInstanceUnlocked(admission))
             }
             let now = nowMs()
             let created = record.createdAtMs > 0 ? record.createdAtMs : now
@@ -358,11 +458,23 @@ public final class GuestReservationStore: @unchecked Sendable {
         configuredHostRAMBytes: UInt64? = nil,
         processId: Int32? = nil,
         processIdentity: String? = nil,
-        cancelRequested: Bool? = nil
+        cancelRequested: Bool? = nil,
+        expectedLiveStop: Record? = nil
     ) throws -> Record {
         try transaction {
             guard let current = try fetchRecordUnlocked(leaseId: leaseId) else {
                 throw Failure.notFound(leaseId)
+            }
+            if let expectedLiveStop {
+                guard expectedLiveStop == current, try bootGenerationUnlocked() == current.bootGeneration,
+                      let identity = current.processIdentity, current.state.holdsResources,
+                      !state.holdsResources else { throw Failure.staleStopReceipt }
+                let matches = try query("""
+                    SELECT lease_id FROM guest_reservations WHERE process_identity=? AND platform=?
+                      AND state IN ('reserving','running','paused','suspended','unverified','reprobeRequired')
+                    LIMIT 2
+                    """, [identity, current.platform.rawValue])
+                guard matches.count == 1 else { throw Failure.staleStopReceipt }
             }
             let nextGuest = guest ?? current.guest
             let nextBoot = bootGeneration ?? current.bootGeneration
@@ -527,7 +639,9 @@ public final class GuestReservationStore: @unchecked Sendable {
         reusedGuest: Bool = false,
         hostRAMCeilingBytes: UInt64? = nil,
         guestInternalRAMCeilingBytes: UInt64? = nil,
-        guestInternalDiskCeilingBytes: UInt64? = nil
+        guestInternalDiskCeilingBytes: UInt64? = nil,
+        hostDiskCeilingBytes: UInt64? = nil,
+        heavyLimit: Int? = nil
     ) throws -> PromotionOutcome {
         try transaction {
             guard let current = try fetchRecordUnlocked(leaseId: leaseId) else {
@@ -552,48 +666,24 @@ public final class GuestReservationStore: @unchecked Sendable {
                     )
                 }
             }
-            if let ceiling = hostRAMCeilingBytes, ramReservedBytes > 0 {
-                let rows = try query("""
-                    SELECT COALESCE(SUM(host_ram_reserved_bytes), 0)
-                    FROM guest_instances
-                    WHERE host=?
-                      AND state IN ('reserving','running','paused','unverified','reprobeRequired')
-                      AND (? = 0 OR guest != ?)
-                    """, [current.host, reusedGuest ? "1" : "0", current.guest])
-                let usedHostRAM = rows.first?.first.flatMap({ $0 }).flatMap(UInt64.init) ?? 0
-                if usedHostRAM &+ ramReservedBytes > ceiling || usedHostRAM > ceiling {
-                    return .capacityInsufficient(
-                        reason: "Host RAM ceiling exceeded in reservation store (\(usedHostRAM) + \(ramReservedBytes) > \(ceiling))"
-                    )
-                }
-            }
-            if let ramCeiling = guestInternalRAMCeilingBytes {
-                let rows = try query("""
-                    SELECT COALESCE(SUM(guest_internal_ram_bytes), 0)
-                    FROM guest_reservations
-                    WHERE host=? AND guest=?
-                      AND state IN ('reserving','running','paused','unverified','reprobeRequired')
-                    """, [current.host, current.guest])
-                let usedInternalRAM = rows.first?.first.flatMap({ $0 }).flatMap(UInt64.init) ?? 0
-                if usedInternalRAM &+ guestInternalRAMBytes > ramCeiling || usedInternalRAM > ramCeiling {
-                    return .capacityInsufficient(
-                        reason: "Guest internal RAM ceiling exceeded in reservation store (\(usedInternalRAM) + \(guestInternalRAMBytes) > \(ramCeiling))"
-                    )
-                }
-            }
-            if let diskCeiling = guestInternalDiskCeilingBytes {
-                let rows = try query("""
-                    SELECT COALESCE(SUM(guest_internal_disk_bytes), 0)
-                    FROM guest_reservations
-                    WHERE host=? AND guest=?
-                      AND state IN ('reserving','running','paused','unverified','reprobeRequired')
-                    """, [current.host, current.guest])
-                let usedInternalDisk = rows.first?.first.flatMap({ $0 }).flatMap(UInt64.init) ?? 0
-                if usedInternalDisk &+ guestInternalDiskBytes > diskCeiling || usedInternalDisk > diskCeiling {
-                    return .capacityInsufficient(
-                        reason: "Guest internal disk ceiling exceeded in reservation store (\(usedInternalDisk) + \(guestInternalDiskBytes) > \(diskCeiling))"
-                    )
-                }
+            let proposal = GuestInstance(
+                host: current.host, guest: current.guest, platform: hostPlatform ?? current.platform,
+                bootGeneration: nextBoot, configuredRAMBytes: configuredHostRAMBytes ?? 0,
+                hostRAMReservedBytes: hostInstanceRAMBytes ?? ramReservedBytes,
+                hostDiskReservedBytes: hostInstanceDiskBytes ?? diskReservedBytes,
+                state: reusedGuest ? .running : .reserving
+            )
+            let instance: GuestInstance
+            do {
+                instance = try checkedInstanceUnlocked(Admission(
+                    instance: proposal, ramLimit: hostRAMCeilingBytes ?? .max,
+                    diskLimit: hostDiskCeilingBytes ?? .max, heavyLimit: heavyLimit ?? .max,
+                    guestRAMLimit: guestInternalRAMCeilingBytes ?? .max,
+                    guestDiskLimit: guestInternalDiskCeilingBytes ?? .max,
+                    guestRAM: guestInternalRAMBytes, guestDisk: guestInternalDiskBytes
+                ))
+            } catch Failure.capacityInsufficient(let reason) {
+                return .capacityInsufficient(reason: reason)
             }
 
             let now = nowMs()
@@ -638,43 +728,9 @@ public final class GuestReservationStore: @unchecked Sendable {
                 return .notEligible
             }
 
-            if let hostPlatform, let configuredHostRAMBytes,
-               let hostInstanceRAMBytes, let hostInstanceDiskBytes {
-                if !reusedGuest {
-                    try query("""
-                        INSERT INTO guest_instances(
-                            host, guest, platform, boot_generation, configured_ram_bytes,
-                            host_ram_reserved_bytes, host_disk_reserved_bytes,
-                            process_id, process_identity, state, updated_at
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-                        ON CONFLICT(host, guest) DO UPDATE SET
-                            platform=excluded.platform,
-                            boot_generation=excluded.boot_generation,
-                            configured_ram_bytes=excluded.configured_ram_bytes,
-                            host_ram_reserved_bytes=excluded.host_ram_reserved_bytes,
-                            host_disk_reserved_bytes=excluded.host_disk_reserved_bytes,
-                            state=excluded.state,
-                            updated_at=excluded.updated_at
-                        """, [
-                        current.host,
-                        current.guest,
-                        hostPlatform.rawValue,
-                        String(nextBoot),
-                        String(configuredHostRAMBytes),
-                        String(hostInstanceRAMBytes),
-                        String(hostInstanceDiskBytes),
-                        nil,
-                        nil,
-                        ReservationState.reserving.rawValue,
-                        String(now),
-                    ])
-                } else {
-                    try query("""
-                        UPDATE guest_instances
-                        SET state='running', boot_generation=?, updated_at=?
-                        WHERE host=? AND guest=?
-                        """, [String(nextBoot), String(now), current.host, current.guest])
-                }
+            if hostPlatform != nil, configuredHostRAMBytes != nil,
+               hostInstanceRAMBytes != nil, hostInstanceDiskBytes != nil {
+                _ = try upsertGuestInstanceUnlocked(instance)
             }
 
             let updated = Record(
@@ -775,42 +831,44 @@ public final class GuestReservationStore: @unchecked Sendable {
         guard !instance.host.isEmpty, !instance.guest.isEmpty else {
             throw Failure.invalidRecord("Guest instance host and guest must be non-empty")
         }
-        return try transaction {
-            let now = nowMs()
-            let updatedAt = instance.updatedAtMs > 0 ? instance.updatedAtMs : now
-            try query("""
-                INSERT INTO guest_instances(
-                    host, guest, platform, boot_generation, configured_ram_bytes,
-                    host_ram_reserved_bytes, host_disk_reserved_bytes,
-                    process_id, process_identity, state, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(host, guest) DO UPDATE SET
-                    platform=excluded.platform,
-                    boot_generation=excluded.boot_generation,
-                    configured_ram_bytes=excluded.configured_ram_bytes,
-                    host_ram_reserved_bytes=excluded.host_ram_reserved_bytes,
-                    host_disk_reserved_bytes=excluded.host_disk_reserved_bytes,
-                    process_id=COALESCE(excluded.process_id, guest_instances.process_id),
-                    process_identity=COALESCE(excluded.process_identity, guest_instances.process_identity),
-                    state=excluded.state,
-                    updated_at=excluded.updated_at
-                """, [
-                instance.host,
-                instance.guest,
-                instance.platform.rawValue,
-                String(instance.bootGeneration),
-                String(instance.configuredRAMBytes),
-                String(instance.hostRAMReservedBytes),
-                String(instance.hostDiskReservedBytes),
-                instance.processId.map(String.init),
-                instance.processIdentity,
-                instance.state.rawValue,
-                String(updatedAt),
-            ])
-            var stored = instance
-            stored.updatedAtMs = updatedAt
-            return stored
-        }
+        return try transaction { try upsertGuestInstanceUnlocked(instance) }
+    }
+
+    private func upsertGuestInstanceUnlocked(_ instance: GuestInstance) throws -> GuestInstance {
+        let now = nowMs()
+        let updatedAt = instance.updatedAtMs > 0 ? instance.updatedAtMs : now
+        try query("""
+            INSERT INTO guest_instances(
+                host, guest, platform, boot_generation, configured_ram_bytes,
+                host_ram_reserved_bytes, host_disk_reserved_bytes,
+                process_id, process_identity, state, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(host, guest) DO UPDATE SET
+                platform=excluded.platform,
+                boot_generation=excluded.boot_generation,
+                configured_ram_bytes=excluded.configured_ram_bytes,
+                host_ram_reserved_bytes=excluded.host_ram_reserved_bytes,
+                host_disk_reserved_bytes=excluded.host_disk_reserved_bytes,
+                process_id=COALESCE(excluded.process_id, guest_instances.process_id),
+                process_identity=COALESCE(excluded.process_identity, guest_instances.process_identity),
+                state=excluded.state,
+                updated_at=excluded.updated_at
+            """, [
+            instance.host,
+            instance.guest,
+            instance.platform.rawValue,
+            String(instance.bootGeneration),
+            String(instance.configuredRAMBytes),
+            String(instance.hostRAMReservedBytes),
+            String(instance.hostDiskReservedBytes),
+            instance.processId.map(String.init),
+            instance.processIdentity,
+            instance.state.rawValue,
+            String(updatedAt),
+        ])
+        var stored = instance
+        stored.updatedAtMs = updatedAt
+        return stored
     }
 
     public func guestInstance(host: String = "local", guest: String) throws -> GuestInstance? {
@@ -851,6 +909,13 @@ public final class GuestReservationStore: @unchecked Sendable {
                 return nil
             }
             let now = nowMs()
+            if state == .released {
+                let holders = try query("""
+                    SELECT 1 FROM guest_reservations WHERE host=? AND guest=?
+                    AND state IN ('reserving','running','paused','suspended','unverified','reprobeRequired') LIMIT 1
+                    """, [host, guest])
+                if !holders.isEmpty { return current }
+            }
             let nextBoot = bootGeneration ?? current.bootGeneration
             let nextConfigured = configuredRAMBytes ?? current.configuredRAMBytes
             let nextHostRAM = hostRAMReservedBytes ?? current.hostRAMReservedBytes

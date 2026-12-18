@@ -326,7 +326,9 @@ extension WorkbenchViewModel {
             recordLedgerEntry(
                 kind: "matrix.run",
                 verdict: summary.verdict,
-                detail: summary.detail
+                detail: summary.detail,
+                evidenceCells: reviewCells,
+                captureOnly: isCaptureOnly
             )
         } catch {
             daemonError = error.localizedDescription

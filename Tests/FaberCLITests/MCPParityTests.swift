@@ -18,10 +18,19 @@ struct MCPParityTests {
         let schema = try #require(target["inputSchema"] as? [String: Any])
         let properties = try #require(schema["properties"] as? [String: Any])
         #expect(["device", "posture", "bundleId", "manifest", "route", "path", "name", "dryRun", "sha256"].allSatisfy(properties.keys.contains))
-        for (tool, option) in [("faber_inspect", "limit"), ("faber_act", "timeoutMs")] {
+        for (tool, option) in [("faber_inspect", "limit"), ("faber_act", "timeoutMs"), ("faber_matrix", "webObserve"), ("faber_matrix", "webRun")] {
             let declaration = try #require(tools.first { $0["name"] as? String == tool })
             let input = try #require(declaration["inputSchema"] as? [String: Any])
             #expect((input["properties"] as? [String: Any])?[option] != nil)
+        }
+    }
+
+    @Test("Browser observations and frozen queries reject mixed capture parameters before dispatch")
+    func webMatrixOptions() {
+        for args in [["--web-observe", "plan.json", "--web-run", "id"],
+                     ["--web-run", "id", "--targets", "test"],
+                     ["--web-observe", "plan.json", "--manifest", "other.yaml"]] {
+            #expect(CLIRunner.run(arguments: ["matrix"] + args + ["--json"]).exitCode == 2)
         }
     }
 

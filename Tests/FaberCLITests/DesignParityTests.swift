@@ -539,6 +539,28 @@ struct DesignParityTests {
         }
     }
 
+    @Test("Malformed design JSON returns identical domain receipts over stdin and MCP")
+    func malformedInputParity() throws {
+        let payloads: [[String: Any]] = [
+            ["op": "describe", "dryRun": "yes"], ["op": "describe", "dryRun": 1],
+            ["op": "describe", "epoch": true], ["op": "describe", "limit": 1.25],
+            ["op": "describe", "unknownField": true],
+        ]
+        for payload in payloads {
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let cli = DesignCommands.$stdinOverride.withValue(data) {
+                CLIRunner.run(arguments: ["design", "describe", "--request", "-", "--json"])
+            }
+            let mcp = MCPServer.callTool(name: "faber_design_read", arguments: payload,
+                                         profile: .macDesignEnabled, includeStructuredContent: true)
+            let structured = try #require(mcp["structuredContent"] as? [String: Any])
+            let receipt = try decodeJSON(cli.stdout)
+            #expect(cli.exitCode == 2)
+            #expect(receipt["code"] as? String == "INVALID_INPUT")
+            #expect(NSDictionary(dictionary: receipt).isEqual(to: structured))
+        }
+    }
+
     @Test("MCPTransport routes fast control tool calls without blocking behind a slow toolQueue call")
     func mcpTransportFastControlLane() throws {
         let readFrame = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"faber_design_read","arguments":{"op":"status"}}}"#.utf8)

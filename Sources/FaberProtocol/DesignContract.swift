@@ -257,7 +257,8 @@ public enum DesignOp: String, Codable, CaseIterable, Hashable, Sendable {
         case .open:
             return ["projectId", "operationId", "ownerId", "writerId"]
         case .capture:
-            return ["projectId", "operationId", "session", "writerId", "epoch", "leaseGeneration", "baseRevision"]
+            return ["projectId", "operationId", "session", "writerId", "epoch", "leaseGeneration", "baseRevision",
+                    "running manifest target bound at open or a registered session frame"]
         case .renew:
             return ["projectId", "operationId", "session", "writerId", "epoch", "leaseGeneration"]
         case .close:

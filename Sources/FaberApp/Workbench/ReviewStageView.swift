@@ -77,7 +77,7 @@ struct ReviewStageView: View {
                             Image(systemName: cell.platform.symbolName)
                                 .font(.title3)
                                 .foregroundStyle(.secondary)
-                            Text("Settled Still")
+                            Text("Preview unavailable")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -112,15 +112,11 @@ struct ReviewStageView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if state.isIncomparable {
-                        Text(cell.evidenceStatus?.lowercased() == "observed" ? "Capture Only" : "Incomparable")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.orange)
-                    } else if cell.findingTag == .eraShift {
+                    if !state.isIncomparable && cell.findingTag == .eraShift {
                         Text(cell.findingTag.rawValue)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
-                    } else if let ssim = cell.ssim {
+                    } else if !state.isIncomparable, let ssim = cell.ssim {
                         Text(String(format: "%.3f", ssim))
                             .font(.caption2)
                             .monospacedDigit()
@@ -165,7 +161,7 @@ struct ReviewStageView: View {
 
     private func cellSubtitle(_ cell: ReviewScenarioCell, state: ReviewEvidenceAvailability.CellEvidenceState) -> String {
         if let reason = state.incomparableReason, !reason.isEmpty {
-            return reason
+            return reason.replacingOccurrences(of: "Incomparable: ", with: "")
         }
         return "\(cell.scenarioName) · \(cell.appearance.displayName)"
     }
@@ -319,11 +315,11 @@ struct ReviewDiffOverlay: View {
 
                 Spacer(minLength: 0)
 
-                if let ssim = cell.ssim {
+                if let ssim = cell.ssim, incomparableMessage == nil, !evidenceState.isIncomparable {
                     Text(String(format: "SSIM %.3f", ssim))
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
-                        .foregroundStyle(cell.passed ? Color.green : Color.red)
+                        .foregroundStyle(evidenceState.isFormallyPassed ? Color.green : Color.red)
                 }
 
                 Button("Close Diff") {

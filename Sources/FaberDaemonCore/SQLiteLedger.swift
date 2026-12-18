@@ -89,6 +89,9 @@ public final class SQLiteLedger: @unchecked Sendable {
                 VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?)
                 """, [id, targetId, platform.rawValue, device, posture, status, captureKind.rawValue, now, now, manifestPath,
                       String(ramReservedBytes), String(diskReservedBytes)])
+            if let manifestPath {
+                try recordDesignLiveTargetLocked(id, targetId: targetId, platform: platform, path: manifestPath)
+            }
             return Session(session: id, targetId: targetId, platform: platform, device: device, posture: posture,
                            captureKind: captureKind, epoch: 1, status: status, manifestPath: manifestPath,
                            ramReservedBytes: ramReservedBytes, diskReservedBytes: diskReservedBytes)

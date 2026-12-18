@@ -349,6 +349,13 @@ struct RunLedgerEntry: Identifiable, Hashable, Sendable {
     let kind: String
     let verdict: String
     let detail: String
+    var evidenceCells: [ReviewScenarioCell] = []
+    var captureOnly = false
+
+    @MainActor var currentSummary: (verdict: String, detail: String) {
+        guard !evidenceCells.isEmpty else { return (verdict, detail) }
+        return WorkbenchViewModel.summarizeMatrixRunVerdict(cells: evidenceCells, captureOnly: captureOnly)
+    }
 }
 
 #endif

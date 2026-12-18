@@ -282,6 +282,29 @@ enum DesignCommands {
         }
     }
 
+    private static func validateArgumentTypes(_ arguments: [String: Any]) throws {
+        // Strict integer validation for pagination/counter fields before JSON decoding.
+        for key in ["version", "limit", "offset", "points", "epoch", "leaseGeneration", "baseRevision", "ttlMs"] {
+            if let raw = arguments[key] {
+                do {
+                    _ = try MCPTransport.strictInt64Arg(raw, name: key)
+                } catch let err as MCPServer.MCPDispatchError {
+                    throw DesignContractError.domain(code: .invalidInput, message: err.message)
+                }
+            }
+        }
+
+        // Strict boolean validation for dryRun.
+        if let rawDryRun = arguments["dryRun"] {
+            guard let num = rawDryRun as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else {
+                throw DesignContractError.domain(
+                    code: .invalidInput,
+                    message: "Argument 'dryRun' must be a boolean."
+                )
+            }
+        }
+    }
+
     static func decodeRequestJSON(
         _ data: Data,
         expectedOp: DesignOp? = nil,
@@ -301,17 +324,16 @@ enum DesignCommands {
                 dict["op"] = expectedOp.rawValue
             }
         }
-        if let dryRunOverride, dryRunOverride {
-            dict["dryRun"] = true
-        }
-        let normalizedData = try JSONSerialization.data(withJSONObject: dict)
+        let resolvedOp = expectedOp ?? (dict["op"] as? String).flatMap(DesignOp.init(rawValue:)) ?? .describe
         do {
+            try validateArgumentTypes(dict)
+            if dryRunOverride == true { dict["dryRun"] = true }
+            let normalizedData = try JSONSerialization.data(withJSONObject: dict)
             return try JSONDecoder().decode(DesignRequest.self, from: normalizedData)
         } catch let error as DesignContractError {
-            let resolvedOp = expectedOp ?? (dict["op"] as? String).flatMap(DesignOp.init(rawValue:)) ?? .describe
             throw ParseDomainError(op: resolvedOp, error: error)
         } catch {
-            throw CLIError.usage("Invalid design request JSON: \(error.localizedDescription)")
+            throw ParseDomainError(op: resolvedOp, error: .domain(code: .invalidInput, message: "Invalid design request arguments."))
         }
     }
 
@@ -321,8 +343,6 @@ enum DesignCommands {
         arguments: [String: Any],
         profile: DesignBuildProfile = .macDesignEnabled
     ) throws -> DesignCommand {
-        let fallbackOp: DesignOp = expectedGroup == .read ? .describe : (expectedGroup == .run ? .open : .apply)
-
         guard let rawOp = MCPTransport.nonEmptyString(arguments["op"]),
               let parsedOp = DesignOp(rawValue: rawOp)
         else {
@@ -345,27 +365,7 @@ enum DesignCommands {
             )
         }
 
-        // Strict integer validation for pagination/counter fields before JSON decoding.
-        for key in ["version", "limit", "offset", "points", "epoch", "leaseGeneration", "baseRevision", "ttlMs"] {
-            if let raw = arguments[key] {
-                do {
-                    _ = try MCPTransport.strictInt64Arg(raw, name: key)
-                } catch let err as MCPServer.MCPDispatchError {
-                    throw DesignContractError.domain(code: .invalidInput, message: err.message)
-                }
-            }
-        }
-
-        // Strict boolean validation for dryRun.
-        if let rawDryRun = arguments["dryRun"] {
-            guard let num = rawDryRun as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else {
-                throw DesignContractError.domain(
-                    code: .invalidInput,
-                    message: "Argument 'dryRun' must be a boolean."
-                )
-            }
-        }
-
+        try validateArgumentTypes(arguments)
         let data: Data
         do {
             data = try JSONSerialization.data(withJSONObject: arguments)
@@ -382,10 +382,9 @@ enum DesignCommands {
         } catch let error as DesignContractError {
             throw error
         } catch {
-            let _ = fallbackOp
             throw DesignContractError.domain(
                 code: .invalidInput,
-                message: "Invalid \(toolName) arguments: \(error.localizedDescription)"
+                message: "Invalid design request arguments."
             )
         }
         return DesignCommand(request: request, json: true, profile: profile)
@@ -443,7 +442,7 @@ enum DesignCommands {
                 }
                 webSuite = .webDesktop
             }
-            let budget = request.dryRun == true ? resolveResourceBudgetMetadata() : nil
+            let budget = request.dryRun == true ? resolveResourceBudgetMetadata(request) : nil
             return DesignReceipt(
                 op: .describe,
                 status: request.dryRun == true ? "dry_run" : "ok",
@@ -475,7 +474,7 @@ enum DesignCommands {
             do {
                 return try SQLiteLedger.preflightDryRun(
                     request,
-                    resourceBudget: resolveResourceBudgetMetadata()
+                    resourceBudget: resolveResourceBudgetMetadata(request)
                 )
             } catch let error as DesignContractError {
                 return error.toReceipt(op: request.op)
@@ -598,27 +597,14 @@ enum DesignCommands {
         }
     }
 
-    private static func resolveResourceBudgetMetadata() -> DesignResourceBudgetMetadata {
+    private static func resolveResourceBudgetMetadata(_ request: DesignRequest) -> DesignResourceBudgetMetadata {
         let client: FaberDaemonClient? = daemonClientOverride ?? (
             coordinatorOverride == nil && FaberDaemonClient.isControlSocketPresent()
                 ? FaberDaemonClient.forEnvironment()
                 : nil
         )
-        if let client,
-           let health = try? client.health(autoLaunch: false),
-           let ceiling = health.memoryCeilingBytes,
-           let used = health.usedMemoryBytes
-        {
-            let available = ceiling > used ? ceiling - used : 0
-            let canAdmit = available > 0
-            return DesignResourceBudgetMetadata(
-                memoryCeilingBytes: ceiling,
-                usedMemoryBytes: used,
-                availableMemoryBytes: available,
-                activeHeavyVMs: health.activeHeavyVMs ?? 0,
-                canAdmit: canAdmit,
-                reason: canAdmit ? nil : "Memory ceiling exhausted (\(used)/\(ceiling) bytes)."
-            )
+        if let client, let budget = try? client.design(request, autoLaunch: false).resourceBudget {
+            return budget
         }
         return DesignResourceBudgetMetadata(
             memoryCeilingBytes: 0,
@@ -647,7 +633,10 @@ enum DesignCommands {
 
         RUN OPERATIONS (faber_design_run):
           open       Open a short-connection-safe design session lease
-          capture    Append immutable evidence at --base-revision
+          capture    Inspect the bound running target and append evidence at --base-revision
+                     Start the target with its manifest before opening the design session.
+                     Pass the manifest project id and --target to open. An optional
+                     --frame-digest pins the latest unexpired observation instead of inspecting.
           renew      Extend an active session lease (increments leaseGeneration)
           close      Close a session lease while preserving idempotency dedup records
           cancel     Request cooperative cancellation of a queued or running job

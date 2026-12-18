@@ -133,6 +133,62 @@ struct ResourceControlTests {
         #expect(router.governor.usage.reservedBytes == 2 * gib)
     }
 
+    @Test func sessionPublishedBeforeLeaseBindingIsCountedOnceAfterTwoRestarts() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let guest = Guest()
+        let first = try router(guest)
+        let scheduler = try first.guestScheduler()
+        let request = GuestJobRequest(guest: "vm:linux:faber-linux", platform: .linux, workloadKind: .vmGuest, jobId: "job")
+        guard case .admitted(let lease) = try scheduler.submit(request) else {
+            Issue.record("Expected initial guest reservation")
+            return
+        }
+        _ = try first.ledger.startSession(targetId: "job", platform: .linux, device: "faber-linux",
+                                          sessionId: "adapter-id", ramReservedBytes: 9 * gib, diskReservedBytes: 10 * gib)
+        for _ in 0..<2 {
+            let next = try router(guest)
+            try next.recoverReservations()
+            #expect(next.governor.usage.reservedBytes == 11 * gib)
+            #expect(next.governor.usage.activeHeavyVMs == 1)
+            let store = try next.guestScheduler().store
+            #expect(try store.record(leaseId: lease.leaseId)?.processIdentity == "adapter-id")
+        }
+    }
+
+    @Test func suspendedGuestCannotResumeOverAnotherProcessesReservation() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try router(Guest())
+        _ = try start(first)
+        _ = try first.handle("target.suspend", params)
+        let other = try router(Guest()).guestScheduler()
+        guard case .admitted = try other.submit(.init(guest: "other", jobId: "other")) else {
+            Issue.record("Expected one free slot after suspension")
+            return
+        }
+        #expect(throws: (any Error).self) { try first.handle("target.resume", params) }
+        #expect(first.governor.usage.reservedBytes == 2 * gib)
+        #expect(try first.ledger.sessions(includeSuspended: true).first?.status == "suspended")
+        #expect(try other.store.activeRecords().filter { $0.state == .suspended }.count == 1)
+    }
+
+    @Test func committedResumeWithSuspendedStoreChargesRAMAcrossTwoRestarts() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let guest = Guest()
+        let first = try router(guest)
+        _ = try start(first)
+        _ = try first.handle("target.suspend", params)
+        try first.ledger.beginResume("vm")
+        try first.ledger.finishResume("vm", running: true)
+        for _ in 0..<2 {
+            let next = try router(guest)
+            try next.recoverReservations()
+            #expect(next.governor.usage.reservedBytes == 11 * gib)
+            #expect(next.governor.usage.activeHeavyVMs == 1)
+            let store = try next.guestScheduler().store
+            #expect(try store.activeRecords().first?.ramReservedBytes == 9 * gib)
+        }
+    }
+
     @Test func interruptedResumeSurvivesRestartUntilVerifiedStop() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let guest = Guest()

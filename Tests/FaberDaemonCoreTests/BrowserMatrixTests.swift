@@ -7,10 +7,8 @@ import ImageIO
 import Testing
 @testable import FaberDaemonCore
 
-/// Encodes a real 2×2 RGBA PNG image via ImageIO so tests exercise real PNG decoding.
-private func makeValidTestPNG(r: UInt8 = 12, g: UInt8 = 34, b: UInt8 = 56) -> Data {
-    let width = 2
-    let height = 2
+/// Generate a real PNG, using a tiny frame by default to exercise dimension rejection.
+private func makeValidTestPNG(r: UInt8 = 12, g: UInt8 = 34, b: UInt8 = 56, width: Int = 2, height: Int = 2) -> Data {
     var pixels: [UInt8] = Array(repeating: 0, count: width * height * 4)
     for i in 0..<(width * height) {
         pixels[i * 4 + 0] = r
@@ -381,16 +379,16 @@ struct BrowserMatrixTests {
     // MARK: - Blocker 3: Server-Side runId Formal Evaluation & Strict jobOutcome
 
     @Test("matrix.web.evaluate enforces runId-backed formal evaluation, rejects self-reported counts, and never defaults omitted jobOutcome to known")
-    func serverSideRunIdFormalEvaluation() throws {
+    func serverSideRunIdFormalEvaluation() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-matrix-formal-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let paths = DaemonPaths(rootURL: root)
-        let router = try DaemonRouter(paths: paths, runtime: RuntimeSessions(paths: paths))
+        let transport = PoolMockW3CTransport()
+        let router = try router(root, transport: transport)
         let fixture = try loadFixture()
         let rows = try buildRows(required: fixture.required, caseDict: [:])
 
-        // Store 12 immutable, real decodable PNG capture blobs in ArtifactStore.
-        // Identical A/B pixels are allowed as long as each capture has unique provenance.
+        // Relabeling a tiny PNG twelve times must fail. The independent sessions below
+        // intentionally produce identical pixels at the correct measured dimensions.
         let sharedValidPNG = makeValidTestPNG(r: 20, g: 120, b: 220)
         var captureArtifacts: [String: String] = [:]
         for row in rows {
@@ -407,11 +405,14 @@ struct BrowserMatrixTests {
             captureArtifacts: captureArtifacts,
             jobOutcome: "known"
         )
-        _ = try router.freezeWebMatrixRun(frozen)
+        #expect(throws: JSONRPCError.self) { _ = try router.freezeWebMatrixRun(frozen) }
+        let measured = try router.handle("matrix.web.observe", plan())
+        #expect(try measured.decode(WebMatrixEvaluationResult.self).counts.pass == 6)
+        #expect(Set(await transport.deletedSessionIds).count == 12)
 
         // 0. Write-once enforcement: overwriting an existing runId pointer MUST be rejected.
         #expect(throws: JSONRPCError.self) {
-            _ = try router.freezeWebMatrixRun(frozen)
+            _ = try router.handle("matrix.web.observe", plan())
         }
 
         // 1. Formal runId evaluation succeeds with exit 0
@@ -421,6 +422,15 @@ struct BrowserMatrixTests {
         #expect(formalResult.counts == WebMatrixCounts(pass: 6, fail: 0, incomplete: 0))
         if case .object(let obj) = formalReply {
             #expect(obj["evaluationMode"] == .string("formal"))
+            guard case .array(let evidence) = obj["evidence"], case .object(let sample) = evidence.first,
+                  case .string(let digest) = sample["digest"] else {
+                Issue.record("Missing immutable observation evidence")
+                return
+            }
+            #expect(evidence.count == 12)
+            try FileManager.default.removeItem(at: router.artifacts.url(for: digest))
+            let recheck = try router.handle("matrix.web.evaluate", .object(["runId": .string("run-formal-001")]))
+            #expect(try recheck.decode(WebMatrixEvaluationResult.self).counts.pass == 0)
         } else {
             Issue.record("Expected JSON object reply")
         }
@@ -438,6 +448,12 @@ struct BrowserMatrixTests {
             _ = try router.handle("matrix.web.evaluate", .object([
                 "runId": .string("run-formal-001"),
                 "rows": try JSONValue(encoding: rows),
+            ]))
+        }
+
+        #expect(throws: JSONRPCError.self) {
+            _ = try router.handle("matrix.web.evaluate", .object([
+                "runId": .string("run-formal-001"), "jobOutcome": .string("known")
             ]))
         }
 
@@ -535,208 +551,120 @@ struct BrowserMatrixTests {
         }
     }
 
-    // MARK: - High 2: Real 3-Browser W3C Pool Wiring & Unavailable Product Isolation
+    private func router(_ root: URL, transport: PoolMockW3CTransport, safari: Bool = true) throws -> DaemonRouter {
+        let paths = DaemonPaths(rootURL: root)
+        let runtime = RuntimeSessions(paths: paths, windows: LocalVMManager(executor: MatrixGuest(), vmRootDirectory: root),
+            w3cClient: W3CWebDriverClient(transport: transport), w3cEndpoints: [
+                .safari: URL(string: "http://127.0.0.1:4444")!, .chrome: URL(string: "http://127.0.0.1:9515")!,
+                .firefox: URL(string: "http://127.0.0.1:4445")!
+            ], w3cGuestBundles: [
+                .safari: .init(bundleIdentifier: "com.apple.Safari", safariWebDriverEnabled: safari),
+                .chrome: .init(bundleIdentifier: "com.google.Chrome"), .firefox: .init(bundleIdentifier: "org.mozilla.firefox")
+            ])
+        return try DaemonRouter(paths: paths, runtime: runtime,
+            governor: ResourceGovernor(physicalRAM: 64 << 30, capacity: { _ in 200 << 30 }))
+    }
 
-    @Test("RuntimeSessions 3-browser W3C pool preserves Safari gap and continues real Chrome & Firefox verification")
+    private func plan() throws -> JSONValue {
+        let base = try loadFixture().required
+        let spec = WebMatrixRequiredSpec(targets: base.targets, scenes: base.scenes, viewportCSS: base.viewportCSS,
+            fixture: base.fixture, checks: base.checks, bundles: base.bundles, versions: [
+                "web-safari": ["s1", "sd1"], "web-chrome": ["134.0.6998.89", "134.0.6998.89"],
+                "web-firefox": ["136.0", "0.36.0"]
+            ], run: "run-formal-001")
+        return try JSONValue(encoding: DaemonRouter.WebObservationRequest(required: spec, scenes: base.scenes.map {
+            .init(id: $0, baseline: "http://127.0.0.1:4173/\($0)?build=A#ready",
+                  candidate: "http://127.0.0.1:4173/\($0)?build=B#ready", actionID: "go")
+        }))
+    }
+
+    @Test("Missing Safari leaves 4/6 with eight independent sessions and no leaked drivers")
     func threeBrowserPoolContinuesWhenSafariUnavailable() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-3browser-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let paths = DaemonPaths(rootURL: root)
         let transport = PoolMockW3CTransport()
-        let client = W3CWebDriverClient(transport: transport)
-        let bundles: [WebBrowserProduct: WebGuestBundleInfo] = [
-            .safari: WebGuestBundleInfo(bundleIdentifier: "com.apple.Safari", driverAvailable: true, safariWebDriverEnabled: false),
-            .chrome: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true),
-            .firefox: WebGuestBundleInfo(bundleIdentifier: "org.mozilla.firefox", driverAvailable: true),
-        ]
-        let runtime = RuntimeSessions(
-            paths: paths,
-            w3cClient: client,
-            w3cEndpoints: [
-                .safari: URL(string: "http://127.0.0.1:4444")!,
-                .chrome: URL(string: "http://127.0.0.1:9515")!,
-                .firefox: URL(string: "http://127.0.0.1:4445")!,
-            ],
-            w3cGuestBundles: bundles
-        )
-
-        let outcomes = await runtime.verifyThreeBrowserMatrix(
-            scenes: [
-                (id: "list", url: "http://127.0.0.1:4173/list", selectors: ["#list-root"]),
-                (id: "filter-dialog", url: "http://127.0.0.1:4173/filter", selectors: ["#filter-dialog"]),
-            ],
-            viewportCSS: [1024, 720]
-        )
-        #expect(outcomes.count == 3)
-
-        let safari = try #require(outcomes.first { $0.targetId == "web-safari" })
-        #expect(safari.available == false)
-        #expect(safari.errorCode == "PERMISSION_REQUIRED")
-        #expect(safari.missingReason?.contains("Safari WebDriver") == true)
-
-        let chrome = try #require(outcomes.first { $0.targetId == "web-chrome" })
-        #expect(chrome.available == true)
-        #expect(chrome.browserVersion == "134.0.6998.89")
-        #expect(chrome.driverVersion == "134.0.6998.89")
-        #expect(chrome.sidesVerified == ["A", "B"])
-        #expect(chrome.sessionIdsBySide["A"] != nil)
-        #expect(chrome.sessionIdsBySide["B"] != nil)
-        #expect(chrome.sessionIdsBySide["A"] != chrome.sessionIdsBySide["B"])
-        #expect(chrome.captureIds.count == 4)
-        #expect(chrome.keyboardVerified == true)
-        #expect(chrome.pointerVerified == true)
-        #expect(chrome.sessionClosed == true)
-
-        let firefox = try #require(outcomes.first { $0.targetId == "web-firefox" })
-        #expect(firefox.available == true)
-        #expect(firefox.browserVersion == "136.0")
-        #expect(firefox.driverVersion == "0.36.0")
-        #expect(firefox.sidesVerified == ["A", "B"])
-        #expect(firefox.sessionIdsBySide["A"] != nil)
-        #expect(firefox.sessionIdsBySide["B"] != nil)
-        #expect(firefox.sessionIdsBySide["A"] != firefox.sessionIdsBySide["B"])
-        #expect(firefox.captureIds.count == 4)
-        #expect(firefox.keyboardVerified == true)
-        #expect(firefox.pointerVerified == true)
-        #expect(firefox.sessionClosed == true)
-
-        // Zero leaked sessions after pool finishes
-        #expect(await client.activeSessionIds().isEmpty)
+        let router = try router(root, transport: transport, safari: false)
+        let reply = try router.handle("matrix.web.observe", plan())
+        let result = try reply.decode(WebMatrixEvaluationResult.self)
+        #expect(result.exitCode == 3)
+        #expect(result.counts == WebMatrixCounts(pass: 4, fail: 0, incomplete: 2))
+        #expect(Set(await transport.deletedSessionIds).count == 8)
+        #expect(try router.ledger.sessions().isEmpty)
+        #expect(try router.guestScheduler().store.activeRecords().isEmpty)
     }
 
-    @Test("Blocker 3: unprobed default RuntimeSessions rejects unconfigured guest drivers and no-op input fails verification")
-    func unprobedDefaultsAndNoOpInputRejected() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-unprobed-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let paths = DaemonPaths(rootURL: root)
-
-        // 1. Default RuntimeSessions without explicit guest probe proof MUST NOT assume driverAvailable=true
-        let defaultRuntime = RuntimeSessions(paths: paths)
-        let defaultOutcomes = await defaultRuntime.verifyThreeBrowserMatrix(
-            scenes: [(id: "list", url: "http://127.0.0.1:4173/list", selectors: ["#list-root"])],
-            viewportCSS: [1024, 720]
-        )
-        #expect(defaultOutcomes.count == 3)
-        #expect(defaultOutcomes.allSatisfy { $0.available == false && $0.errorCode == "DRIVER_UNAVAILABLE" })
-
-        // 2. When keyboard/pointer actions produce NO observable DOM/focus/click change, verification MUST fail
-        let noOpTransport = PoolMockW3CTransport(simulateInputEffects: false)
-        let noOpClient = W3CWebDriverClient(transport: noOpTransport)
-        let runtime = RuntimeSessions(
-            paths: paths,
-            w3cClient: noOpClient,
-            w3cEndpoints: [.chrome: URL(string: "http://127.0.0.1:9515")!],
-            w3cGuestBundles: [.chrome: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true)]
-        )
-        let outcomes = await runtime.verifyThreeBrowserMatrix(
-            scenes: [(id: "list", url: "http://127.0.0.1:4173/list", selectors: ["#list-root"])],
-            viewportCSS: [1024, 720],
-            products: [.chrome]
-        )
-        let chrome = try #require(outcomes.first)
-        #expect(chrome.available == false)
-        #expect(chrome.keyboardVerified == false)
-        #expect(chrome.pointerVerified == false)
-        #expect(chrome.sessionClosed == true)
-        #expect(await noOpClient.activeSessionIds().isEmpty)
+    @Test("Wrong query, build and undersized frames cannot qualify. Input delivery without change cannot pass.")
+    func invalidEvidence() throws {
+        for fault in ["url", "build", "tiny", "inert"] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let router = try router(root, transport: PoolMockW3CTransport(fault: fault))
+            let result = try router.handle("matrix.web.observe", plan()).decode(WebMatrixEvaluationResult.self)
+            #expect(result.exitCode == (fault == "inert" ? 1 : 3))
+            #expect(result.counts.pass == 0)
+            #expect(try router.ledger.sessions().isEmpty)
+        }
     }
 
-    @Test("Blocker 3: cold-start W3C session persists through start -> apply -> inspect -> daemon restart -> stop")
-    func coldStartW3CSessionStartApplyInspectRestartStop() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-w3c-restart-\(UUID().uuidString)")
+    @Test("Unconfigured product refuses before reservation and guest probe binds HTTP to the same Tart VM")
+    func probeAndReservation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let paths = DaemonPaths(rootURL: root)
+        for endpoints: [WebBrowserProduct: URL] in [[:], [.chrome: URL(string: "http://127.0.0.1:9515")!]] {
+            let runtime = RuntimeSessions(paths: paths, w3cEndpoints: endpoints, w3cGuestBundles: [:])
+            let router = try DaemonRouter(paths: paths, runtime: runtime)
+            let initial = router.governor.usage.reservedBytes
+            for _ in 0..<2 {
+                #expect(throws: JSONRPCError.self) {
+                    try router.handle("session.start", .object(["targetId": .string("web-chrome"), "platform": .string("web")]))
+                }
+            }
+            #expect(try router.guestScheduler().store.activeRecords().isEmpty)
+            #expect(router.governor.usage.reservedBytes == initial)
+        }
+        let transport = GuestWebDriverTransport(executor: MatrixGuest())
+        let bundle = try transport.probe(.chrome, endpoint: URL(string: "http://127.0.0.1:9515")!)
+        #expect(bundle.bundleIdentifier == "com.google.Chrome")
+        #expect(bundle.bundleVersion == "134.0.6998.89")
+        #expect(throws: WebBrowserIdentityError.self) {
+            try transport.probe(.firefox, endpoint: URL(string: "http://127.0.0.1:9515")!)
+        }
+    }
+
+    @Test("WebDriver daemon start, route, inspect, stale ref, act, restart and stop")
+    func coldStartThroughRouter() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
         let transport = PoolMockW3CTransport()
-        let endpoints: [WebBrowserProduct: URL] = [.chrome: URL(string: "http://127.0.0.1:9515")!]
-        let bundles: [WebBrowserProduct: WebGuestBundleInfo] = [
-            .chrome: WebGuestBundleInfo(bundleIdentifier: "com.google.Chrome", driverAvailable: true),
-        ]
-
-        // Boot 1: start -> apply -> inspect
-        let client1 = W3CWebDriverClient(transport: transport)
-        let runtime1 = RuntimeSessions(
-            paths: paths,
-            w3cClient: client1,
-            w3cEndpoints: endpoints,
-            w3cGuestBundles: bundles
-        )
-        let startReq = SessionStart(
-            targetId: "web-chrome",
-            platform: .web,
-            device: "chrome",
-            posture: nil,
-            viewport: [1024, 720],
-            baseURL: "http://127.0.0.1:4173",
-            bundleId: nil,
-            manifestPath: nil
-        )
-        let live = try runtime1.start(startReq)
-        #expect(live.metadata["w3cSessionId"] != nil)
-        #expect(live.metadata["w3cEndpoint"] == "http://127.0.0.1:9515")
-        #expect(live.metadata["browserProduct"] == "Google Chrome")
-        #expect(live.metadata["captureMode"] == "screenshot-only")
-
-        // Verify persisted in LiveSessionManager
-        let regsBeforeRestart = try runtime1.registrations()
-        #expect(regsBeforeRestart.contains { $0.sessionId == live.sessionId })
-
-        let session = Session(
-            session: live.sessionId,
-            targetId: "web-chrome",
-            platform: .web,
-            device: "chrome",
-            posture: nil,
-            captureKind: .settledStill,
-            epoch: 1,
-            status: "live",
-            manifestPath: nil
-        )
-
-        // Apply (navigate) MUST find the live W3C session
-        let update = try runtime1.prepareTarget(["routeId": .string("/list")], session: session)
-        try update.perform()
-
-        // Inspect MUST find the live W3C session (never "Missing live web session")
-        let inspectReq = try InspectRequest(
-            session: session.session,
-            epoch: 2,
-            timeoutMs: 5000
-        )
-        let observation = try runtime1.inspect(inspectReq, session: Session(
-            session: session.session,
-            targetId: session.targetId,
-            platform: session.platform,
-            device: session.device,
-            posture: nil,
-            captureKind: .settledStill,
-            epoch: 2,
-            status: session.status,
-            manifestPath: nil
-        ))
-        #expect(observation.routeObserved == "http://127.0.0.1:4173/list")
-        #expect(ReviewEvidenceAvailability.isReadableImage(at: observation.frame.clean.image))
-
-        // Boot 2: Simulate daemon restart (fresh W3CWebDriverClient + fresh RuntimeSessions, empty in-memory bindings)
-        let client2 = W3CWebDriverClient(transport: transport)
-        let runtime2 = RuntimeSessions(
-            paths: paths,
-            w3cClient: client2,
-            w3cEndpoints: endpoints,
-            w3cGuestBundles: bundles
-        )
-        #expect(await client2.activeSessionIds().isEmpty)
-
-        // Post-restart inspect still locates & rehydrates the W3C session
-        let postRestartObs = try runtime2.inspect(inspectReq, session: session)
-        #expect(postRestartObs.routeObserved == "http://127.0.0.1:4173/list")
-
-        // Post-restart stop sends real DELETE /session/{w3cSessionId} and removes registration
-        let stopOutcome = try runtime2.stop(session)
-        #expect(stopOutcome == .stopped)
-        let deletedIds = await transport.deletedSessionIds
-        #expect(deletedIds == [live.metadata["w3cSessionId"]!])
-        #expect(try runtime2.registrations().isEmpty)
-        #expect(await client2.activeSessionIds().isEmpty)
+        let first = try router(root, transport: transport)
+        let live = try first.handle("session.start", .object(["targetId": .string("web-chrome"), "platform": .string("web"),
+            "baseURL": .string("http://127.0.0.1:4173"), "viewport": .array([.integer(1024), .integer(720)])])).decode(Session.self)
+        let id = JSONValue.string(live.session)
+        _ = try first.handle("target.set", .object(["session": id, "routeId": .string("/list?build=A#ready")]))
+        let inspect = try JSONValue(encoding: InspectRequest(session: live.session, epoch: live.epoch + 1, timeoutMs: 5000))
+        let observed = try first.handle("inspect", inspect).decode(InspectObservation.self)
+        #expect(observed.routeObserved == "http://127.0.0.1:4173/list?build=A#ready")
+        #expect(observed.frame.clean.px == [2048, 1440])
+        #expect(observed.nodes.first?.nativeId == "go")
+        func tap(_ ref: String) throws -> ActReceipt {
+            let action = try ActRequest(session: live.session, epoch: observed.epoch, snapshot: observed.snapshot,
+                actionId: UUID().uuidString, action: .init(op: .tap, ref: ref), timeoutMs: 5000, thenInspect: true)
+            return try first.handle("act", JSONValue(encoding: action)).decode(ActReceipt.self)
+        }
+        #expect(throws: AgentFailure.self) { try tap("@e99") }
+        #expect(await transport.clicks == 0)
+        let receipt = try tap("@e1")
+        #expect(receipt.effect == .verified)
+        #expect(receipt.observation?.isGradable == true)
+        let second = try router(root, transport: transport)
+        try second.recoverReservations()
+        let reloaded = try second.handle("inspect", inspect).decode(InspectObservation.self)
+        #expect(reloaded.routeObserved == observed.routeObserved)
+        #expect(reloaded.snapshot != observed.snapshot)
+        _ = try second.handle("session.stop", .object(["session": id]))
+        #expect(await transport.deletedSessionIds.count == 1)
+        #expect(try second.ledger.sessions().isEmpty)
     }
 
     @Test("Med 2: deleting Baseline (A) image marks card, detail, summary, and ledger history INCOMPARABLE in lockstep")
@@ -799,16 +727,35 @@ struct BrowserMatrixTests {
     }
 }
 
+private struct MatrixGuest: RuntimeCommandExecutor {
+    func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+        let guest = LocalVMManager.defaultVMName(for: .macos)
+        guard spec.executable == "tart" else { throw POSIXError(.EINVAL) }
+        if spec.arguments.starts(with: ["get", guest]) {
+            return .init(exitCode: 0, stdoutString: #"{"Memory":8192,"State":"running"}"#)
+        }
+        guard spec.arguments.starts(with: ["exec", guest, "--"]) else { throw POSIXError(.EINVAL) }
+        if spec.arguments.contains("/usr/bin/plutil") {
+            return .init(exitCode: 0, stdoutString: spec.arguments.contains("CFBundleIdentifier") ? "com.google.Chrome" : "134.0.6998.89")
+        }
+        guard spec.arguments.contains("/usr/bin/curl"), spec.arguments.last == "http://127.0.0.1:9515/status"
+        else { throw POSIXError(.EINVAL) }
+        return .init(exitCode: 0, stdoutString: #"{"value":{"ready":true}}"# + "\n200")
+    }
+}
+
 private actor PoolMockW3CTransport: WebDriverHTTPTransport {
     private var sessionCounter = 0
-    private let simulateInputEffects: Bool
+    private let fault: String
+    var clicks: Int { clickCountBySession.values.reduce(0, +) }
+    private static let image = makeValidTestPNG(width: 2048, height: 1440).base64EncodedString()
     private var currentURLBySession: [String: String] = [:]
     private var keyCountBySession: [String: Int] = [:]
     private var clickCountBySession: [String: Int] = [:]
     private(set) var deletedSessionIds: [String] = []
 
-    init(simulateInputEffects: Bool = true) {
-        self.simulateInputEffects = simulateInputEffects
+    init(fault: String = "") {
+        self.fault = fault
     }
 
     func send(_ request: WebDriverHTTPRequest) async throws -> WebDriverHTTPResponse {
@@ -824,7 +771,9 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
             keyCountBySession[sid] = 0
             clickCountBySession[sid] = 0
             let caps: [String: Any]
-            if port == 9515 {
+            if port == 4444 {
+                caps = ["browserName": "safari", "browserVersion": "s1", "safari:driverVersion": "sd1"]
+            } else if port == 9515 {
                 caps = [
                     "browserName": "chrome",
                     "browserVersion": "134.0.6998.89",
@@ -847,7 +796,7 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
             if let body = request.body,
                let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                let url = obj["url"] as? String {
-                currentURLBySession[sessionId] = url
+                currentURLBySession[sessionId] = fault == "url" ? url.replacingOccurrences(of: "?build=", with: "?wrong=") : url
             }
             return try jsonResponse(["value": NSNull()])
         }
@@ -855,7 +804,7 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
             return try jsonResponse(["value": currentURLBySession[sessionId] ?? "http://127.0.0.1:4173/list"])
         }
         if request.method == "POST" && path.hasSuffix("/actions") {
-            if simulateInputEffects,
+            if fault != "inert",
                let body = request.body,
                let text = String(data: body, encoding: .utf8) {
                 if text.contains("\"type\":\"key\"") || text.contains("\"type\": \"key\"") {
@@ -875,7 +824,7 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
                 return try jsonResponse([
                     "value": [
                         "url": currentURLBySession[sessionId] ?? "http://127.0.0.1:4173/list",
-                        "activeElement": keys > 0 ? "button#focus-\(keys)" : "body",
+                        "activeElement": clicks > 0 ? "button#go" : keys > 0 ? "button#focus-\(keys)" : "body",
                         "keyCount": keys,
                         "clickCount": clicks,
                         "lastClicked": clicks > 0 ? "button#clicked-\(clicks)" : "",
@@ -901,9 +850,12 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
                let first = args.first as? [String] {
                 selectors = first
             }
+            if selectors.isEmpty { selectors = ["#go"] }
+            let url = currentURLBySession[sessionId] ?? ""
+            let build = fault == "build" ? "unknown" : (url.contains("build=A") ? "bundle-A" : "bundle-B")
             let elements: [[String: Any]] = selectors.map { sel in
                 [
-                    "selector": sel,
+                    "selector": sel, "elementID": "go", "role": "button", "enabled": true, "interactive": true,
                     "found": true,
                     "x": 16.0,
                     "y": 16.0,
@@ -925,13 +877,13 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
                         "outerHeight": 800,
                         "devicePixelRatio": 2.0,
                     ],
-                    "elements": elements,
+                    "elements": elements, "build": build, "fixture": "demo-200",
+                    "scene": url.contains("filter-dialog") ? "filter-dialog" : "list",
                 ],
             ])
         }
         if request.method == "GET" && path.hasSuffix("/screenshot") {
-            let png = makeValidTestPNG(r: 40, g: 80, b: 120)
-            return try jsonResponse(["value": png.base64EncodedString()])
+            return try jsonResponse(["value": fault == "tiny" ? makeValidTestPNG().base64EncodedString() : Self.image])
         }
         return try jsonResponse(["value": NSNull()])
     }

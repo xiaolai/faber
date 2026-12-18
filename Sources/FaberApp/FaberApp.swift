@@ -36,6 +36,7 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
     let canonicalSceneID: String?
     let syntheticAppName: String
     let appearance: IconAppearance
+    let selectedTargets: Set<PlatformTarget>
     let validationError: String?
 
     var isExportSheetFixture: Bool {
@@ -136,11 +137,18 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
             appearance = .defaultLight
         }
 
+        var selection = Set(PlatformTarget.allCases)
+        if let raw = cliOption("--design-fixture-selection") {
+            let ids = raw == "none" ? [] : raw.components(separatedBy: ",")
+            selection = Set(ids.compactMap(PlatformTarget.init(rawValue:)))
+            if selection.count != ids.count { validationError = "Invalid design fixture selection." }
+        }
         return FaberDesignFixtureLaunchConfig(
             fixtureID: fixtureID,
             canonicalSceneID: canonicalSceneID,
             syntheticAppName: appName,
             appearance: appearance,
+            selectedTargets: selection,
             validationError: validationError
         )
     }

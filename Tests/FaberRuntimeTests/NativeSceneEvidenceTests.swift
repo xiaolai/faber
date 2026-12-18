@@ -520,7 +520,8 @@ struct NativeSceneEvidenceTests {
             .init(exitCode: 0, stdoutString: quitJSON),
         ])
         let driver = DesktopObservationDriver(executor: guest)
-        let session = makeSession(metadata: ["observeIdentity": "1"])
+        let session = makeSession(metadata: ["observeIdentity": "1", "expectedPID": "5100",
+            "expectedLaunchGeneration": "5100-1700000001000000", "cleanQuitOnClose": "1"])
 
         let launched = try driver.cleanLaunch(
             session,
@@ -540,6 +541,7 @@ struct NativeSceneEvidenceTests {
         #expect(guest.history[0].arguments.contains("clean-launch"))
         #expect(guest.history[1].arguments.contains("identity"))
         #expect(guest.history[2].arguments.contains("clean-quit"))
+        #expect(guest.history[2].arguments.suffix(2) == ["--launch-generation", "5100-1700000001000000"])
     }
 
     // MARK: - 20-Iteration Deterministic A/A Harness
@@ -1011,7 +1013,7 @@ struct NativeSceneEvidenceTests {
         #expect(nonEnforced == nil)
     }
 
-    @Test("examples/faber.design.v1.json spacingBinding locator matches ExportSheetView.swift:148 uniquely")
+    @Test("examples/faber.design.v1.json spacingBinding locator matches the unique ExportSheetView.swift symbol")
     func designManifestSpacingLocatorSync() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -1026,16 +1028,16 @@ struct NativeSceneEvidenceTests {
         let symbol = try #require(binding["symbol"] as? String)
 
         #expect(file == "Sources/FaberApp/IconStudio/ExportSheetView.swift")
-        #expect(line == 148)
+        #expect(line > 0)
         #expect(symbol == "StudioMetrics.spaceXS")
 
         let source = try String(contentsOf: repoRoot.appendingPathComponent(file), encoding: .utf8)
         let lines = source.components(separatedBy: .newlines)
-        #expect(lines.count >= line)
+        try #require((1...lines.count).contains(line))
         #expect(lines[line - 1].contains(symbol))
 
         // Verify unique symbol binding in ExportSheetView.swift
         let matchingLines = lines.enumerated().filter { $0.element.contains(symbol) }.map { $0.offset + 1 }
-        #expect(matchingLines == [148])
+        #expect(matchingLines == [line])
     }
 }

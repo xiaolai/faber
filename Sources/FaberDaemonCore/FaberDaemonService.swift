@@ -212,6 +212,7 @@ final class DaemonRouter: Sendable {
                 return .object(["sessions": .array(rows)])
             case "app.run": return try app(value)
             case "matrix.run": return try matrix(value)
+            case "matrix.web.observe": return try observeWebMatrix(value)
             case "matrix.web.evaluate": return try webMatrixEvaluate(value)
             case "pins.op": return try pins(value)
             case "target.set":
@@ -245,32 +246,85 @@ final class DaemonRouter: Sendable {
             throw JSONRPCError.invalid()
         } catch let error as LiveRuntimeError {
             throw JSONRPCError.offline(error.localizedDescription)
+        } catch let error as WebBrowserIdentityError {
+            throw JSONRPCError(code: -32003, message: error.localizedDescription, data: .object([
+                "code": .string(error.code), "exitCode": .integer(Int64(error.exitCode)), "remediation": .string(error.remediation)
+            ]))
         } catch let error as VisualDiffError {
             throw JSONRPCError.invalid(error.localizedDescription)
         }
     }
 
-    private func currentDesignResourceBudget() -> DesignResourceBudgetMetadata {
-        let usage = governor.usage
-        let used = usage.reservedBytes
-        let ceiling = usage.memoryCeilingBytes
-        let available = ceiling > used ? ceiling - used : 0
-        let canAdmit = available > 0
-        return DesignResourceBudgetMetadata(
-            memoryCeilingBytes: ceiling,
-            usedMemoryBytes: used,
-            availableMemoryBytes: available,
-            activeHeavyVMs: usage.activeHeavyVMs,
-            canAdmit: canAdmit,
-            reason: canAdmit ? nil : "Memory ceiling exhausted (\(used)/\(ceiling) bytes)."
-        )
+    private func currentDesignResourceBudget(_ request: DesignRequest) -> DesignResourceBudgetMetadata {
+        func budget(_ usage: ResourceGovernor.Usage, admitted: Bool = false, reason: String?) -> DesignResourceBudgetMetadata {
+            let used = usage.reservedBytes
+            let ceiling = usage.memoryCeilingBytes
+            return DesignResourceBudgetMetadata(memoryCeilingBytes: ceiling, usedMemoryBytes: used,
+                availableMemoryBytes: ceiling > used ? ceiling - used : 0, activeHeavyVMs: usage.activeHeavyVMs,
+                canAdmit: admitted, reason: reason)
+        }
+        do {
+            guard let id = try ledger.designWorkloadSession(request),
+                  let session = try ledger.sessions().first(where: { $0.session == id }) else {
+                let usage = governor.usage
+                let detail = usage.reservedBytes >= usage.memoryCeilingBytes ? " Memory ceiling exhausted." : ""
+                return budget(usage, reason: "Admission unknown without a running project target." + detail)
+            }
+            let start = SessionStart(targetId: session.targetId, platform: session.platform,
+                device: session.device, posture: nil, viewport: nil, baseURL: nil, bundleId: nil, manifestPath: session.manifestPath)
+            let job = try guestJobRequest(for: start, charge: runtime.reservation(for: start))
+            let result = try guestScheduler().dryRun(job)
+            let admitted = result.availability == .available
+            return budget(result.usageSnapshot, admitted: admitted,
+                          reason: admitted ? nil : (result.queueReason ?? result.remediation ?? result.availability.rawValue))
+        } catch let failure as DesignContractError {
+            return budget(governor.usage, reason: failure.toReceipt(op: request.op).message)
+        } catch {
+            return budget(governor.usage, reason: "Admission unknown because target resources could not be resolved.")
+        }
+    }
+
+    private func captureDesign(_ request: DesignRequest) throws -> DesignReceipt {
+        guard let id = try ledger.designCaptureBinding(request) else {
+            // Includes idempotent replays and previously registered session-owned frames.
+            return try ledger.captureDesignEvidence(request, artifactStore: artifacts)
+        }
+        return try serialized(id) {
+            guard try ledger.designCaptureBinding(request) == id else {
+                return try ledger.captureDesignEvidence(request, artifactStore: artifacts)
+            }
+            guard let live = try ledger.sessions().first(where: { $0.session == id }) else {
+                throw DesignContractError.domain(code: .missingEvidence, message: "The bound live session ended.")
+            }
+            let ref: String
+            if request.frameDigest != nil {
+                guard let latest = try ledger.latestSnapshot(session: id) else {
+                    throw DesignContractError.domain(code: .missingEvidence, message: "No current live observation to pin.")
+                }
+                ref = latest
+            } else {
+                do {
+                    try requireCapability(.inspect, for: live.platform)
+                    defer { governor.touch(governorGuestKey(forSession: id)) }
+                    let inspect = try InspectRequest(session: id, epoch: live.epoch, timeoutMs: 10_000)
+                    let observation = try runtime.inspect(inspect, session: live)
+                    try persist(observation, in: live)
+                    ref = observation.snapshot
+                } catch {
+                    throw DesignContractError.domain(code: .missingEvidence, message: "Live inspection failed.",
+                        hint: "Check the bound target with faber inspect before retrying.", session: request.session)
+                }
+            }
+            return try ledger.captureDesignEvidence(request, artifactStore: artifacts,
+                liveSnapshot: .init(session: id, epoch: live.epoch, ref: ref))
+        }
     }
 
     private func handleDesign(method: String, value: JSONValue) throws -> JSONValue {
         let request: DesignRequest
         do {
             request = try value.decode(DesignRequest.self)
-        } catch let error as DesignContractError {
+        } catch {
             let fallbackOp: DesignOp
             if method.hasPrefix("design."),
                let parsed = DesignOp(rawValue: String(method.dropFirst("design.".count)))
@@ -279,7 +333,9 @@ final class DaemonRouter: Sendable {
             } else {
                 fallbackOp = .describe
             }
-            return try JSONValue(encoding: error.toReceipt(op: fallbackOp))
+            let failure = error as? DesignContractError
+                ?? .domain(code: .invalidInput, message: "Invalid design request arguments.")
+            return try JSONValue(encoding: failure.toReceipt(op: fallbackOp))
         }
 
         if method != "design.execute" {
@@ -314,7 +370,7 @@ final class DaemonRouter: Sendable {
                     }
                     webSuite = .webDesktop
                 }
-                let budget = request.dryRun == true ? currentDesignResourceBudget() : nil
+                let budget = request.dryRun == true ? currentDesignResourceBudget(request) : nil
                 let receipt = DesignReceipt(
                     op: .describe,
                     status: request.dryRun == true ? "dry_run" : "ok",
@@ -345,7 +401,7 @@ final class DaemonRouter: Sendable {
             if request.dryRun == true {
                 let receipt = try SQLiteLedger.preflightDryRun(
                     request,
-                    resourceBudget: currentDesignResourceBudget()
+                    resourceBudget: currentDesignResourceBudget(request)
                 )
                 return try JSONValue(encoding: receipt)
             }
@@ -363,7 +419,7 @@ final class DaemonRouter: Sendable {
             case .open:
                 receipt = try ledger.openDesignSession(request)
             case .capture:
-                receipt = try ledger.captureDesignEvidence(request, artifactStore: artifacts)
+                receipt = try captureDesign(request)
             case .renew:
                 receipt = try ledger.renewDesignLease(request)
             case .close:

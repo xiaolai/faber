@@ -162,6 +162,12 @@ public struct DesktopObservationDriver: NativeObservationDriver {
     ) throws -> NativeObservationMetadata? {
         guard session.platform == .macos, session.metadata["observeIdentity"] != "0" else { return nil }
         let identity = try verifyIdentity(session)
+        if let pid = session.metadata["expectedPID"], Int32(pid) != identity.pid {
+            throw LiveRuntimeError.ioFailed("MISSING_EVIDENCE: guest PID changed during inspection.")
+        }
+        if let generation = session.metadata["expectedLaunchGeneration"], generation != identity.launchGeneration {
+            throw LiveRuntimeError.ioFailed("MISSING_EVIDENCE: guest process restarted during inspection.")
+        }
         let routeObserved = normalizedNodes.flatMap { AXNormalizer.extractObservedRoute(from: $0) }
         let fixtureObserved = normalizedNodes.flatMap { AXNormalizer.extractObservedFixture(from: $0) }
 
@@ -420,6 +426,11 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         guard session.platform == .macos else { throw unsupported(session) }
         var args = ["clean-quit"] + (try bundleArguments(session))
         if let expectedPID { args += ["--expected-pid", "\(expectedPID)"] }
+        if session.metadata["cleanQuitOnClose"] == "1" {
+            guard let generation = session.metadata["expectedLaunchGeneration"], !generation.isEmpty,
+                  expectedPID != nil else { throw LiveRuntimeError.invalidInput("Missing fixture launch identity.") }
+            args += ["--launch-generation", generation]
+        }
         let output = try executor.execute(try mac(session, args))
         return try MacOSLiveAdapter.parseCleanQuitJSON(output.stdout, exitCode: output.exitCode)
     }

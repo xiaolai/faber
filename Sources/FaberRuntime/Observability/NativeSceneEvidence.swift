@@ -141,7 +141,8 @@ public enum NativeSceneEvidenceEvaluator {
         observation: InspectObservation?,
         evidence: NativeObservationMetadata?,
         expectation: NativeSceneExpectation,
-        transportFailure: IncomparableReason? = nil
+        transportFailure: IncomparableReason? = nil,
+        unfilteredNodes: [InspectNode]? = nil
     ) -> NativeSceneReport {
         var incomparable: [IncomparableReason] = []
         var failures: [String] = []
@@ -169,7 +170,7 @@ public enum NativeSceneEvidenceEvaluator {
                 fieldEvidence: fields,
                 routeObserved: nil,
                 fixtureObserved: nil,
-                selection: SelectionSnapshot(items: Dictionary(uniqueKeysWithValues: expectation.expectedItemIDs.map { ($0, .unknown) })),
+                selection: SelectionSnapshot(items: Dictionary(uniqueKeysWithValues: Set(expectation.expectedItemIDs).map { ($0, .unknown) })),
                 processIdentity: evidence?.processIdentity
             )
         }
@@ -190,7 +191,7 @@ public enum NativeSceneEvidenceEvaluator {
                 fieldEvidence: fields,
                 routeObserved: nil,
                 fixtureObserved: nil,
-                selection: SelectionSnapshot(items: Dictionary(uniqueKeysWithValues: expectation.expectedItemIDs.map { ($0, .unknown) })),
+                selection: SelectionSnapshot(items: Dictionary(uniqueKeysWithValues: Set(expectation.expectedItemIDs).map { ($0, .unknown) })),
                 processIdentity: evidence?.processIdentity
             )
         }
@@ -445,7 +446,7 @@ public enum NativeSceneEvidenceEvaluator {
         ))
 
         // 8. Per-item selection check (distinct member verification, never cardinality-only)
-        let selection = SelectionSnapshot.extract(from: observation.nodes, expectedItemIDs: expectation.expectedItemIDs)
+        let selection = SelectionSnapshot.extract(from: unfilteredNodes ?? observation.nodes, expectedItemIDs: expectation.expectedItemIDs)
         let expectedSorted = expectation.expectedSelectedIDs.sorted()
         let expectedFingerprint = expectedSorted.joined(separator: ",")
         let expectedItemsCoverSelection = expectation.expectedSelectedIDs.isSubset(of: Set(expectation.expectedItemIDs))

@@ -1,0 +1,34 @@
+{
+  "required": {
+    "run": "local-comparison-001",
+    "targets": {
+      "web-safari": ["safari", "safaridriver"],
+      "web-chrome": ["chrome", "chromedriver"],
+      "web-firefox": ["firefox", "geckodriver"]
+    },
+    "versions": {
+      "web-safari": ["SAFARI_VERSION", "SAFARIDRIVER_VERSION"],
+      "web-chrome": ["CHROME_VERSION", "CHROMEDRIVER_VERSION"],
+      "web-firefox": ["FIREFOX_VERSION", "GECKODRIVER_VERSION"]
+    },
+    "scenes": ["list", "filter-dialog"],
+    "viewportCSS": [1024, 720],
+    "fixture": "demo-200",
+    "checks": ["layout", "keyboard", "action"],
+    "bundles": { "A": "BASELINE_BUILD_ID", "B": "CANDIDATE_BUILD_ID" }
+  },
+  "scenes": [
+    {
+      "id": "list",
+      "baseline": "http://localhost:4173/list",
+      "candidate": "http://localhost:4174/list",
+      "actionID": "open-filter"
+    },
+    {
+      "id": "filter-dialog",
+      "baseline": "http://localhost:4173/filter",
+      "candidate": "http://localhost:4174/filter",
+      "actionID": "apply-filter"
+    }
+  ]
+}

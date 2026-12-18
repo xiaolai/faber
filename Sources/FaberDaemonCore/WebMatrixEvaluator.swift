@@ -652,6 +652,12 @@ public enum ReviewEvidenceAvailability {
         }
     }
 
+    static func matchesViewport(width: Int, height: Int, viewport: [Int], dpr: Double) -> Bool {
+        viewport.count == 2 && viewport.allSatisfy { $0 > 0 } && dpr.isFinite && dpr > 0
+            && (Double(viewport[0]) * dpr).rounded() == Double(width)
+            && (Double(viewport[1]) * dpr).rounded() == Double(height)
+    }
+
     /// Validates that raw bytes decode as a real PNG image with positive pixel dimensions.
     /// Rejects 8-byte PNG stubs, truncated files, JSON blobs, and non-PNG data.
     public static func validateDecodablePNG(_ data: Data) -> (width: Int, height: Int)? {

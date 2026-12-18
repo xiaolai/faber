@@ -21,6 +21,63 @@ struct GuestLeaseTests {
         return (GuestScheduler(governor: governor, store: store), dir)
     }
 
+    @Test func concurrentColdGuestsCompeteForOneSharedHostSlot() async throws {
+        let (first, dir) = try makeScheduler()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let second = GuestScheduler(
+            governor: ResourceGovernor(physicalRAM: 32 * gib, capacity: { _ in .max }),
+            store: try GuestReservationStore(url: dir.appendingPathComponent("guest-reservations.sqlite"))
+        )
+        let a = GuestJobRequest(guest: "guest-a", jobId: "a", hostGuestRAMBytes: 12 * gib)
+        let b = GuestJobRequest(guest: "guest-b", jobId: "b", hostGuestRAMBytes: 12 * gib)
+        #expect(first.dryRun(a).availability == .available)
+        #expect(second.dryRun(b).availability == .available)
+        async let left = first.submit(a, enqueueOnTemporaryShortage: false)
+        async let right = second.submit(b, enqueueOnTemporaryShortage: false)
+        let results = try await [left, right]
+        #expect(results.filter { if case .admitted = $0 { return true }; return false }.count == 1)
+        #expect(results.filter { if case .rejected = $0 { return true }; return false }.count == 1)
+        #expect(try first.store.activeGuestInstances().count == 1)
+        #expect(try second.store.activeRecords().count == 1)
+        #expect(try second.store.queuedRecords().isEmpty)
+        if case .admitted = results[0] {
+            #expect(second.dryRun(b).availability == .queued)
+        } else {
+            #expect(first.dryRun(a).availability == .queued)
+        }
+    }
+
+    @Test func liveStopRefundsOnlySelectedLeaseWithVerifiedExit() throws {
+        let (scheduler, dir) = try makeScheduler(physicalRAMGiB: 64)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        guard case .admitted(let a) = try scheduler.submit(.init(guest: "a", jobId: "standalone-vm")),
+              case .admitted(let b) = try scheduler.submit(.init(guest: "b", jobId: "live")) else {
+            Issue.record("Expected two leases")
+            return
+        }
+        _ = try scheduler.confirmLaunched(leaseId: a.leaseId, processIdentity: "standalone")
+        _ = try scheduler.confirmLaunched(leaseId: b.leaseId, processIdentity: "live")
+        let initial = try scheduler.store.activeRecords()
+        let beforeA = try scheduler.store.guestInstance(guest: "a")
+        for (identity, action) in [("live", "detach"), ("unknown", "stop")] {
+            try scheduler.reconcileLiveStop(
+                .init(ok: true, platform: .macos, sessionId: identity, action: action, detail: ""), candidates: initial
+            )
+            #expect(try scheduler.store.activeRecords() == initial)
+        }
+        let receipt = LiveActionReceipt(ok: true, platform: .macos, sessionId: "live", action: "stop", detail: "")
+        try scheduler.reconcileLiveStop(receipt, candidates: initial)
+        #expect(try scheduler.store.guestInstance(guest: "a") == beforeA)
+        #expect(scheduler.activeForegroundLeaseId(on: "a") == a.leaseId)
+        #expect(try scheduler.store.record(leaseId: b.leaseId)?.state == .released)
+        #expect(scheduler.governor.usage.reservedBytes == 11 * gib)
+        _ = try scheduler.store.advanceBootGeneration()
+        try scheduler.reconcileLiveStop(
+            .init(ok: true, platform: .macos, sessionId: "standalone", action: "stop", detail: ""), candidates: initial
+        )
+        #expect(try scheduler.store.record(leaseId: a.leaseId)?.state == .running)
+    }
+
     @Test func singleGuestSerializesNativeAndThreeBrowsers() throws {
         let (scheduler, dir) = try makeScheduler(physicalRAMGiB: 32)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -559,15 +616,24 @@ struct GuestLeaseTests {
             // Expected foreground contention on canonical guest key.
         }
 
-        // 3. Formal Web verification (Safari) gets `requiresExclusiveForeground: true`,
-        //    canonical guest key `web:safari`, and `captureKind: .settledStill` from metadata["captureMode"].
+        // Formal browsers contend for the same isolated guest as a native job.
+        for product in ["safari", "chrome", "firefox"] {
+            #expect(throws: JSONRPCError.self) {
+                try router.handle("session.start", JSONValue.object([
+                    "platform": .string("web"), "targetId": .string("web-" + product),
+                    "device": .string(product),
+                ]))
+            }
+        }
+        #expect(try store.activeRecords().count == 1)
+        _ = try router.handle("session.stop", .object(["session": .string("ephemeral-session-1")]))
         let webResult = try router.handle("session.start", JSONValue.object([
             "platform": .string("web"),
             "targetId": .string("web-safari"),
             "device": .string("safari"),
         ]))
         let webRec = try #require(try store.records(forJobId: "web-safari").first)
-        #expect(webRec.guest == "web:safari")
+        #expect(webRec.guest == macRec.guest)
         #expect(webRec.requiresForeground == true)
         #expect(webRec.workloadKind == .browserSafari)
         if case .object(let dict) = webResult, case .string(let captureKindRaw) = dict["captureKind"] {

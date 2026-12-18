@@ -7,12 +7,12 @@ import Foundation
 import OSLog
 import ScreenCaptureKit
 
-// MARK: - Faber macOS Isolated Guest Runner (Protocol v2)
+// MARK: - Faber macOS Isolated Guest Runner (Protocol v3)
 // Compiles cleanly with `swiftc faber-macos-guest.swift -o faber-macos-guest` inside an isolated
 // macOS Tart/VZ VM and services VirtioFSMailbox (`--mailbox <dir>`) or single-shot JSON CLI verbs:
 // `ax-tree`, `input` (base64 JSON), `logs`, `capture --output -`, `identity`, `clean-launch`, `clean-quit`.
 
-let guestProtocolVersion = 2
+let guestProtocolVersion = 3
 
 struct BoundsJSON: Codable {
     let x: Int
@@ -201,6 +201,10 @@ func inspectForegroundWindowAndSheet(pid: pid_t) -> (title: String?, ownerPID: I
             }
             var sheetsRef: CFTypeRef?
             let sheetCandidate: AXUIElement? = {
+                // A focused sheet can itself be returned as AXFocusedWindow.
+                var focusedRole: CFTypeRef?
+                if AXUIElementCopyAttributeValue(win, kAXRoleAttribute as CFString, &focusedRole) == .success,
+                   focusedRole as? String == "AXSheet" { return win }
                 if AXUIElementCopyAttributeValue(win, "AXSheets" as CFString, &sheetsRef) == .success,
                    let sheets = sheetsRef as? [AXUIElement], let first = sheets.first {
                     return first
@@ -319,7 +323,7 @@ func isAllowedAppBundlePath(_ path: String) -> Bool {
     return true
 }
 
-func performCleanQuit(bundleId: String, expectedPID: Int32? = nil) -> CleanQuitJSON {
+func performCleanQuit(bundleId: String, expectedPID: Int32? = nil, generation: String? = nil) -> CleanQuitJSON {
     let apps = activeRunningApps(bundleId: bundleId)
     if apps.isEmpty {
         if let expectedPID, isPIDAlive(expectedPID) {
@@ -361,8 +365,21 @@ func performCleanQuit(bundleId: String, expectedPID: Int32? = nil) -> CleanQuitJ
     }
 
     let pids = targets.map { Int32($0.processIdentifier) }
-    for app in targets {
-        _ = app.terminate()
+    if let generation {
+        guard bundleId == "com.lixiaolai.faber.macOS",
+              let pid = expectedPID, let app = targets.first, !generation.isEmpty,
+              app.bundleURL?.standardizedFileURL.path == "/Applications/Faber.app",
+              app.launchDate != nil, launchGenerationToken(for: app) == generation,
+              app.processIdentifier == pid, !app.isTerminated else {
+            return CleanQuitJSON(ok: false, errorCode: "stale_process", detail: "Launch generation changed.",
+                                 protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
+                                 terminatedPIDs: [], verifiedGone: false)
+        }
+        // Dedicated disposable fixture. A modal sheet can veto a normal Quit Apple event.
+        // Signal only the exact launch owned by the caller. Still require verified exit below.
+        _ = kill(pid, SIGTERM)
+    } else {
+        for app in targets { _ = app.terminate() }
     }
     let deadline = Date().addingTimeInterval(5.0)
     while Date() < deadline {
@@ -376,7 +393,7 @@ func performCleanQuit(bundleId: String, expectedPID: Int32? = nil) -> CleanQuitJ
                 terminatedPIDs: pids, verifiedGone: true
             )
         }
-        Thread.sleep(forTimeInterval: 0.1)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
     return CleanQuitJSON(
         ok: false, errorCode: "stale_process",
@@ -386,16 +403,68 @@ func performCleanQuit(bundleId: String, expectedPID: Int32? = nil) -> CleanQuitJ
     )
 }
 
+func forwardedArguments(_ tail: ArraySlice<String>) -> [String]? {
+    var remaining = tail
+    var values: [String] = []
+    while !remaining.isEmpty {
+        guard remaining.popFirst() == "--launch-arg", let value = remaining.popFirst() else { return nil }
+        values.append(value)
+    }
+    return values
+}
+
+func mailboxArguments(_ payload: [String: String]) -> [String]? {
+    let allowed: Set<String> = ["bundleId", "appPath", "expectedSha256", "previousPid",
+                                "sceneID", "fixtureAppName", "fixtureAppearance", "fixtureSelection"]
+    guard Set(payload.keys).isSubset(of: allowed) else { return nil }
+    guard let scene = payload["sceneID"] else {
+        return payload["fixtureAppName"] == nil && payload["fixtureAppearance"] == nil && payload["fixtureSelection"] == nil ? [] : nil
+    }
+    var args = ["--design-scene", scene, "--design-fixture-app-name", payload["fixtureAppName"] ?? "Faber Export Fixture"]
+    if let appearance = payload["fixtureAppearance"] { args += ["--design-fixture-appearance", appearance] }
+    if let selection = payload["fixtureSelection"] { args += ["--design-fixture-selection", selection] }
+    return args
+}
+
+func openArguments(bundleId: String, appPath: String, launch: [String]?) -> [String]? {
+    guard let launch else { return nil }
+    let args = ["-n", appPath]
+    if launch.isEmpty { return args }
+    guard bundleId == "com.lixiaolai.faber.macOS", appPath == "/Applications/Faber.app",
+          [4, 6, 8].contains(launch.count),
+          launch[0] == "--design-scene", launch[1] == "icon-studio.export-sheet",
+          launch[2] == "--design-fixture-app-name",
+          !launch[3].isEmpty, !launch[3].hasPrefix("-"), launch[3].utf8.count <= 256,
+          launch[3] == launch[3].trimmingCharacters(in: .whitespacesAndNewlines),
+          launch[3].rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+    var index = 4
+    if index < launch.count && launch[index] == "--design-fixture-appearance" {
+        guard ["default-light", "light", "dark", "clear", "tinted"].contains(launch[index + 1]) else { return nil }
+        index += 2
+    }
+    if index < launch.count {
+        guard index + 2 == launch.count, launch[index] == "--design-fixture-selection" else { return nil }
+        let value = launch[index + 1]
+        let items = value == "none" ? [] : value.components(separatedBy: ",")
+        guard Set(items).count == items.count,
+              Set(items).isSubset(of: ["apple", "android", "windows", "linux", "harmony", "web"]) else { return nil }
+    }
+    return args + ["--args"] + launch
+}
+
 func performCleanLaunch(
     bundleId: String,
     appPath: String,
     expectedSHA256: String? = nil,
-    previousPID: Int32? = nil
+    previousPID: Int32? = nil,
+    launchArguments: [String]?
 ) -> GuestIdentityJSON {
-    guard isAllowedAppBundlePath(appPath) else {
+    guard let openArgs = openArguments(bundleId: bundleId, appPath: appPath, launch: launchArguments),
+          isAllowedAppBundlePath(appPath),
+          Bundle(path: appPath)?.bundleIdentifier == bundleId else {
         return GuestIdentityJSON(
             ok: false, errorCode: "unverified_clean_launch",
-            detail: "Rejected disallowed or symlinked app bundle path '\(appPath)'.",
+            detail: "Rejected app bundle or design launch arguments.",
             protocolVersion: guestProtocolVersion, bundleIdentifier: bundleId,
             pid: 0, launchGeneration: "", executablePath: "", binarySHA256: "",
             isFrontmost: false, foregroundWindowTitle: nil, foregroundWindowOwnerPID: nil,
@@ -426,7 +495,7 @@ func performCleanLaunch(
             sheetOwnerPID: nil, matchingPIDs: [previousPID]
         )
     }
-    guard runShell("/usr/bin/open", ["-n", appPath]) == 0 else {
+    guard runShell("/usr/bin/open", openArgs) == 0 else {
         return GuestIdentityJSON(
             ok: false, errorCode: "unverified_clean_launch",
             detail: "open -n '\(appPath)' failed.",
@@ -444,6 +513,12 @@ func performCleanLaunch(
             return report
         }
         if report.pid > 0 {
+            // open(1) can return before the app has created its sheet. Never bind
+            // a pending process with an unavailable launch date to a new session.
+            if openArgs.count > 2 && (report.launchGeneration.hasSuffix("-0") || !report.hasActiveSheet) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                continue
+            }
             if let previousPID, report.pid == previousPID {
                 return GuestIdentityJSON(
                     ok: false, errorCode: "stale_process",
@@ -475,7 +550,7 @@ func performCleanLaunch(
             }
             return report
         }
-        Thread.sleep(forTimeInterval: 0.1)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
     return GuestIdentityJSON(
         ok: false, errorCode: "unverified_clean_launch",
@@ -557,7 +632,10 @@ func dumpAXNode(_ element: AXUIElement, depth: Int, maxDepth: Int) -> AXNodeJSON
         var chRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &chRef) == .success,
            let list = chRef as? [AXUIElement] {
-            children = list.prefix(64).map { dumpAXNode($0, depth: depth + 1, maxDepth: maxDepth) }
+            children = list.prefix(64).compactMap { child in
+                guard !CFEqual(child, element) else { return nil }
+                return dumpAXNode(child, depth: depth + 1, maxDepth: maxDepth)
+            }
         }
     }
     var actions: CFArray?
@@ -694,7 +772,7 @@ func runShell(_ executable: String, _ args: [String]) -> Int32 {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: executable)
     p.arguments = args
-    try? p.run()
+    do { try p.run() } catch { return -1 }
     p.waitUntilExit()
     return p.terminationStatus
 }
@@ -769,7 +847,9 @@ func printLogTail(pid: pid_t) throws {
 
 // MARK: - CLI & Mailbox Entrypoint
 
-let args = Array(CommandLine.arguments.dropFirst())
+let rawArgs = Array(CommandLine.arguments.dropFirst())
+let splitIndex = rawArgs.first == "clean-launch" ? rawArgs.firstIndex(of: "--launch-arg") ?? rawArgs.endIndex : rawArgs.endIndex
+let args = Array(rawArgs[..<splitIndex])
 func argument(_ name: String) -> String? {
     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
     return args[i + 1]
@@ -835,7 +915,8 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
                     bundleId: bid,
                     appPath: appPath,
                     expectedSHA256: req.payload?["expectedSha256"],
-                    previousPID: req.payload?["previousPid"].flatMap(Int32.init)
+                    previousPID: req.payload?["previousPid"].flatMap(Int32.init),
+                    launchArguments: mailboxArguments(req.payload ?? [:])
                 )
                 ok = report.ok
                 detail = report.detail ?? detail
@@ -846,7 +927,8 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
                 let bid = req.payload?["bundleId"] ?? targetBundle ?? ""
                 let report = performCleanQuit(
                     bundleId: bid,
-                    expectedPID: req.payload?["expectedPid"].flatMap(Int32.init)
+                    expectedPID: req.payload?["expectedPid"].flatMap(Int32.init),
+                    generation: req.payload?["launchGeneration"]
                 )
                 ok = report.ok
                 detail = report.detail
@@ -919,7 +1001,8 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
         bundleId: bid,
         appPath: appPath,
         expectedSHA256: argument("--expected-sha256"),
-        previousPID: argument("--previous-pid").flatMap(Int32.init)
+        previousPID: argument("--previous-pid").flatMap(Int32.init),
+        launchArguments: forwardedArguments(rawArgs[splitIndex...])
     )
     if let encoded = try? JSONEncoder().encode(report), let text = String(data: encoded, encoding: .utf8) {
         print(text)
@@ -930,7 +1013,8 @@ if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
         fputs("clean-quit requires --bundle-id.\n", stderr)
         exit(2)
     }
-    let report = performCleanQuit(bundleId: bid, expectedPID: argument("--expected-pid").flatMap(Int32.init))
+    let report = performCleanQuit(bundleId: bid, expectedPID: argument("--expected-pid").flatMap(Int32.init),
+                                  generation: argument("--launch-generation"))
     if let encoded = try? JSONEncoder().encode(report), let text = String(data: encoded, encoding: .utf8) {
         print(text)
     }

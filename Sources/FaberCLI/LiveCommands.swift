@@ -327,7 +327,10 @@ enum LiveCommands {
                 targetId: nil
             )
             let configuredRAM: UInt64?
-            if resolvedHost == nil, LocalVMManager.supportedPlatforms.contains(platform) {
+            if platform == .web, canonical.workloadKind != .browserPreview {
+                configuredRAM = try LocalVMManager(reservationCoordinator: scheduler)
+                    .configuredRAM(platform: .macos, name: nil)
+            } else if resolvedHost == nil, LocalVMManager.supportedPlatforms.contains(platform) {
                 configuredRAM = try? LocalVMManager(reservationCoordinator: scheduler)
                     .configuredRAM(platform: platform, name: resolvedDevice)
             } else {
@@ -366,9 +369,9 @@ enum LiveCommands {
                 session = try manager.start(
                     platform: platform,
                     options: LiveStartOptions(
-                        device: device,
+                        device: resolvedDevice,
                         posture: posture,
-                        host: host,
+                        host: resolvedHost,
                         port: port,
                         proxyJump: proxyJump,
                         baseURL: baseURL,
@@ -385,7 +388,7 @@ enum LiveCommands {
                 )
                 throw error
             }
-            _ = try? scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: session.sessionId)
+            _ = try scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: session.sessionId)
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(session) + "\n", stderr: "", exitCode: 0)
             }
@@ -396,23 +399,10 @@ enum LiveCommands {
             )
 
         case .stop(let platform, let sessionId, let host, let json):
+            let scheduler = try GuestScheduler.sharedPersistentScheduler()
+            let candidates = try scheduler.store.activeRecords()
             let receipt = try manager.stop(platform: platform, sessionId: sessionId, host: host)
-            if receipt.ok, let scheduler = try? GuestScheduler.sharedPersistentScheduler() {
-                let active = (try? scheduler.store.activeRecords()) ?? []
-                let faberPlatform = PlatformCapabilityMetadata.descriptor(for: platform).faberPlatform
-                let resolvedHost = LiveSessionStore.normalizedOptional(host) ?? "local"
-                for rec in active where rec.state.holdsResources {
-                    let matchesSession = sessionId.map { rec.processIdentity == $0 || rec.guest == $0 } ?? false
-                    let matchesPlatform = sessionId == nil && rec.platform == faberPlatform && rec.host == resolvedHost
-                    if matchesSession || matchesPlatform {
-                        _ = try? scheduler.confirmExit(
-                            leaseId: rec.leaseId,
-                            verified: true,
-                            releaseHostIfIdle: true
-                        )
-                    }
-                }
-            }
+            try scheduler.reconcileLiveStop(receipt, candidates: candidates)
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }

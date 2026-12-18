@@ -232,7 +232,8 @@ public final class LiveSessionManager: Sendable {
         options: LiveStartOptions = LiveStartOptions(),
         targetId: String? = nil,
         source: String = "cli",
-        windowsOwner: LocalVMManager? = nil
+        windowsOwner: LocalVMManager? = nil,
+        prepareRegistration: ((LiveSession) throws -> [String: String])? = nil
     ) throws -> LiveSession {
         let adapter = try adapter(for: platform)
         let resolvedHost = try runnerRegistry.resolvedHost(
@@ -283,6 +284,14 @@ public final class LiveSessionManager: Sendable {
             }
             metadata["targetId"] = LiveSessionStore.normalizedOptional(targetId) ?? metadata["targetId"]
                 ?? [platform.rawValue, started.posture?.rawValue].compactMap { $0 }.joined(separator: "-")
+            if let prepareRegistration {
+                let pending = LiveSession(
+                    sessionId: started.sessionId, platform: platform, device: started.device,
+                    posture: started.posture, host: started.host, status: started.status,
+                    startedAt: started.startedAt, metadata: metadata
+                )
+                metadata.merge(try prepareRegistration(pending)) { _, new in new }
+            }
             let session = LiveSession(
                 sessionId: started.sessionId, platform: platform, device: started.device,
                 posture: started.posture, host: started.host, status: started.status,

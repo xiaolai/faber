@@ -384,7 +384,9 @@ enum MCPServer {
                 manifest: MCPTransport.nonEmptyString(arguments["manifest"]),
                 scenarios: arguments["scenarios"] as? [String] ?? [],
                 targets: arguments["targets"] as? [String] ?? [],
-                json: true
+                json: true,
+                webObserve: MCPTransport.nonEmptyString(arguments["webObserve"]),
+                webRun: MCPTransport.nonEmptyString(arguments["webRun"])
             ))
 
         case "faber_diff":

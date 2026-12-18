@@ -10,6 +10,68 @@ import Testing
 struct SessionRPCTests {
     let root = URL(fileURLWithPath: "/tmp/faber-\(UUID().uuidString)")
 
+    @Test("A new manifest-bound design captures real observations and fences cross-target and stale frames")
+    func designCapture() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let runtime = Surface(root: root)
+        let service = try FaberDaemonService(paths: paths, runtime: runtime)
+        try service.start()
+        defer { service.stop() }
+        let client = FaberDaemonClient(paths: paths, timeout: 5)
+        let manifest = root.appendingPathComponent("faber.yaml")
+        let yaml = """
+        version: 1
+        project: {id: project, name: Test}
+        targets:
+          phone: {platform: web}
+        routes:
+          home:
+            title: Home
+            phone: {open: /phone}
+        """
+        try yaml.write(to: manifest, atomically: true, encoding: .utf8)
+        let live = try client.call("session.start", params: .object([
+            "targetId": .string("phone"), "platform": .string("web"), "manifestPath": .string(manifest.path)
+        ])).decode(Session.self)
+        let unknown = try client.design(DesignRequest(op: .describe, dryRun: true))
+        #expect(unknown.resourceBudget?.canAdmit == false)
+        #expect(unknown.resourceBudget?.reason?.contains("unknown") == true)
+        func open(_ project: String) throws -> DesignReceipt {
+            try client.design(DesignRequest(op: .open, projectId: project, operationId: "open",
+                targetId: "phone", ownerId: "owner", writerId: "writer"))
+        }
+        func capture(_ design: DesignReceipt, _ op: String, revision: Int64 = 0,
+                     target: String? = nil, digest: String? = nil, dryRun: Bool? = nil) throws -> DesignReceipt {
+            try client.design(DesignRequest(op: .capture, projectId: design.projectId, operationId: op,
+                session: design.session, targetId: target, writerId: "writer", epoch: design.epoch,
+                leaseGeneration: design.leaseGeneration, baseRevision: revision, frameDigest: digest, dryRun: dryRun))
+        }
+        let design = try open("project")
+        let preview = try capture(design, "dry", dryRun: true)
+        let budget = try #require(preview.resourceBudget)
+        #expect(budget.reason?.contains("unknown") != true)
+        #expect(try capture(design, "wrong", target: "another").code == .invalidInput)
+        let fresh = try capture(design, "first")
+        let evidence = try #require(fresh.evidence)
+        #expect(fresh.revision == 1 && !evidence.verified)
+        let digest = try #require(evidence.frameDigest)
+        #expect(try ArtifactStore(root: paths.artifactsURL).read(digest) == runtime.png)
+        let other = try open("other-project")
+        #expect(try capture(other, "cross").code == .missingEvidence)
+        #expect(try capture(design, "stale").code == .staleBase)
+        #expect(try capture(design, "pin", revision: 1, digest: digest).revision == 2)
+        let secondClient = FaberDaemonClient(paths: paths, timeout: 5)
+        let read = try secondClient.design(DesignRequest(op: .evidence, projectId: "project", evidenceId: evidence.id))
+        #expect(read.evidence == evidence)
+        let ledger = try SQLiteLedger(url: paths.databaseURL)
+        _ = try ledger.advanceEpoch(live.session)
+        #expect(try capture(design, "old", revision: 2, digest: digest).code == .missingEvidence)
+        try (yaml + "\n# changed").write(to: manifest, atomically: true, encoding: .utf8)
+        #expect(try capture(design, "changed", revision: 2).code == .missingEvidence)
+        #expect(try capture(design, "first").replayed == true)
+    }
+
     @Test("Subscribing produces a real preview, then receives settled frames across generation changes")
     func preview() throws {
         defer { try? FileManager.default.removeItem(at: root) }

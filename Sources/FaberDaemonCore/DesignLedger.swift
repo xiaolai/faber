@@ -25,7 +25,7 @@ public struct DesignInvariantReport: Equatable, Sendable {
 // MARK: - SQLiteLedger Design Extension (WI-002)
 
 extension SQLiteLedger {
-    static let designSchemaVersion = "1"
+    static let designSchemaVersion = "2"
 
     static let designSchema = """
         CREATE TABLE IF NOT EXISTS design_schema_meta (
@@ -50,6 +50,18 @@ extension SQLiteLedger {
             updated_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS design_sessions_project ON design_sessions(project_id, id);
+        CREATE TABLE IF NOT EXISTS design_live_targets (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
+            project_id TEXT NOT NULL, manifest_digest TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS design_live_bindings (
+            design_id TEXT PRIMARY KEY REFERENCES design_sessions(id),
+            live_id TEXT NOT NULL REFERENCES design_live_targets(session_id)
+        );
+        CREATE TABLE IF NOT EXISTS design_live_observations (
+            evidence_id TEXT PRIMARY KEY REFERENCES design_evidence(id),
+            snapshot_id INTEGER NOT NULL REFERENCES snapshots(snapshot_id)
+        );
         CREATE TABLE IF NOT EXISTS design_ops (
             project_id TEXT NOT NULL,
             operation_id TEXT NOT NULL,
@@ -526,6 +538,10 @@ extension SQLiteLedger {
                 ]
             )
 
+            let boundSession = try request.targetId.flatMap { try uniqueLiveTargetLocked(project: projectId, target: $0) }
+            if let id = boundSession {
+                try query("INSERT INTO design_live_bindings(design_id, live_id) VALUES (?,?)", [sessionId, id])
+            }
             let receipt = DesignReceipt(
                 op: .open,
                 status: "opened",
@@ -543,7 +559,10 @@ extension SQLiteLedger {
                 revision: 0,
                 frozen: false,
                 expired: false,
-                next: ["capture", "status", "renew", "close"]
+                next: boundSession == nil ? ["status", "renew", "close"] : ["capture", "status", "renew", "close"],
+                hint: boundSession == nil
+                    ? "No live target bound. Start the manifest target and open a new design session with its project id and --target."
+                    : nil
             )
             try recordOperationLocked(
                 projectId: projectId,
@@ -581,7 +600,7 @@ extension SQLiteLedger {
 
         return try transaction {
             if let existing = try lookupOperationLocked(projectId: projectId, operationId: operationId, requestDigest: digest) {
-                return existing
+                return try annotateReplayValidityLocked(existing, projectId: projectId, now: nowMs())
             }
             let now = nowMs()
             let lease = try loadAndValidateLeaseLocked(
@@ -671,7 +690,7 @@ extension SQLiteLedger {
 
         return try transaction {
             if let existing = try lookupOperationLocked(projectId: projectId, operationId: operationId, requestDigest: digest) {
-                return existing
+                return try annotateReplayValidityLocked(existing, projectId: projectId, now: nowMs())
             }
             let now = nowMs()
             let lease = try loadAndValidateLeaseLocked(
@@ -722,6 +741,119 @@ extension SQLiteLedger {
         }
     }
 
+    // Pin the original manifest identity to a live session. Replacing a manifest
+    // or restarting a target cannot transfer an existing design lease to another app.
+    func recordDesignLiveTargetLocked(_ id: String, targetId: String, platform: FaberPlatform, path: String) throws {
+        let url = URL(fileURLWithPath: path)
+        guard let data = try? Data(contentsOf: url) else { return }
+        let manifest: FaberManifest?
+        if url.lastPathComponent == "faber.routes.json" {
+            manifest = try? FaberManifest(legacyJSON: data)
+        } else if let yaml = String(data: data, encoding: .utf8) {
+            manifest = try? FaberManifest.parse(yaml: yaml)
+        } else {
+            return
+        }
+        guard let manifest, manifest.targets[targetId]?.platform == platform else { return }
+        try query("INSERT INTO design_live_targets(session_id, project_id, manifest_digest) VALUES (?,?,?)",
+                  [id, manifest.project.id, PureSwiftSHA256.hexDigest(of: data)])
+    }
+
+    private func uniqueLiveTargetLocked(project: String, target: String) throws -> String? {
+        let matches = try query("""
+            SELECT session_id FROM design_live_targets JOIN sessions USING(session_id)
+            WHERE project_id=? AND target_id=? AND status='running' LIMIT 2
+            """, [project, target])
+        guard matches.count <= 1 else {
+            throw DesignContractError.domain(code: .invalidInput, message: "Multiple running sessions match this project and target.",
+                                             hint: "Stop duplicate targets before opening a design session.")
+        }
+        return matches.first?[0]
+    }
+
+    private func boundTargetLocked(project: String, session: String) throws -> String? {
+        guard let row = try query("""
+            SELECT s.session_id, s.manifest_path, t.manifest_digest, s.status
+            FROM design_sessions d JOIN design_live_bindings b ON d.id=b.design_id
+            JOIN design_live_targets t ON b.live_id=t.session_id AND d.project_id=t.project_id
+            JOIN sessions s ON s.session_id=b.live_id AND d.target_id=s.target_id
+            WHERE d.id=? AND d.project_id=?
+            """, [session, project]).first else { return nil }
+        guard let id = row[0], let path = row[1], row[3] == "running",
+              let bytes = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              PureSwiftSHA256.hexDigest(of: bytes) == row[2] else {
+            throw DesignContractError.domain(code: .missingEvidence, message: "Bound target stopped or manifest changed.",
+                                             hint: "Restart the target and open a new design session.")
+        }
+        return id
+    }
+
+    func designWorkloadSession(_ request: DesignRequest) throws -> String? {
+        try lock.withLock {
+            guard let project = request.projectId else { return nil }
+            if let design = request.session, request.op != .open {
+                let lease = try loadSessionLocked(projectId: project, sessionId: design)
+                guard request.targetId == nil || request.targetId == lease.targetId else { return nil }
+                return try boundTargetLocked(project: project, session: design)
+            }
+            guard let target = request.targetId else { return nil }
+            return try uniqueLiveTargetLocked(project: project, target: target)
+        }
+    }
+
+    /// Check authorization before touching a guest. Repeat it inside the evidence
+    /// transaction because inspection may outlive the lease or a concurrent write.
+    func designCaptureBinding(_ request: DesignRequest) throws -> String? {
+        try lock.withLock {
+            guard let project = request.projectId, let operation = request.operationId, let id = request.session,
+                  let writer = request.writerId, let epoch = request.epoch, let generation = request.leaseGeneration,
+                  let revision = request.baseRevision else { return nil }
+            if try lookupOperationLocked(projectId: project, operationId: operation,
+                                         requestDigest: request.normalizedRequestDigest()) != nil { return nil }
+            let lease = try loadAndValidateLeaseLocked(projectId: project, sessionId: id, writerId: writer,
+                epoch: epoch, leaseGeneration: generation, operationId: operation, now: nowMs(), allowFrozen: false)
+            guard lease.revision == revision else {
+                throw DesignContractError.domain(code: .staleBase, message: "Refresh the design revision before capturing.")
+            }
+            guard request.targetId == nil || request.targetId == lease.targetId else {
+                throw DesignContractError.domain(code: .invalidInput, message: "Target differs from the design session.")
+            }
+            guard let live = try boundTargetLocked(project: project, session: id) else { return nil }
+            guard request.evidenceKind != .cold, request.receiptDigest == nil else {
+                throw DesignContractError.domain(code: .invalidInput, message: "Live capture generates its own receipt and cannot prove a cold start.")
+            }
+            return live
+        }
+    }
+
+    public struct LiveSnapshot: Sendable {
+        let session: String
+        let epoch: UInt64
+        let ref: String
+    }
+
+    private func liveFrameLocked(_ source: LiveSnapshot, project: String, design: String,
+                                 store: ArtifactStore?, now: Int64) throws -> (id: String, data: Data, expiry: Int64) {
+        guard let store, try boundTargetLocked(project: project, session: design) == source.session,
+              let row = try query("""
+                SELECT snapshot_id,snapshot_ref,revision,tree_json_sha256,clean_sha256,expires_at,platform
+                FROM snapshots JOIN sessions USING(session_id,epoch)
+                WHERE session_id=? AND epoch=? AND status='running' ORDER BY snapshot_id DESC LIMIT 1
+                """, [source.session, String(source.epoch)]).first,
+              let id = row[0], row[1] == source.ref, let treeHash = row[3], let frameHash = row[4],
+              let expiry = row[5].flatMap(Int64.init), expiry > now,
+              let tree = try? store.read(treeHash), PureSwiftSHA256.hexDigest(of: tree) == treeHash,
+              let observation = try? JSONDecoder().decode(InspectObservation.self, from: tree),
+              observation.isGradable, observation.session == source.session, observation.epoch == source.epoch,
+              observation.snapshot == source.ref, String(observation.revision) == row[2],
+              observation.platform.rawValue == row[6], let bytes = try? store.read(frameHash),
+              PureSwiftSHA256.hexDigest(of: bytes) == frameHash else {
+            throw DesignContractError.domain(code: .missingEvidence, message: "Live observation is stale, unstable or incomplete.",
+                                             hint: "Retry capture without a frame digest to inspect again.")
+        }
+        return (id, bytes, expiry)
+    }
+
     // MARK: - Optimistic Revision Capture & Immutable Evidence
 
     public func captureDesignEvidence(
@@ -730,7 +862,8 @@ extension SQLiteLedger {
         artifactStore: ArtifactStore? = nil,
         frameExpiresAt: Int64? = nil,
         allowSyntheticForTesting: Bool = false,
-        verified: Bool = false
+        verified: Bool = false,
+        liveSnapshot: LiveSnapshot? = nil
     ) throws -> DesignReceipt {
         guard request.op == .capture else {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'capture'.")
@@ -757,7 +890,7 @@ extension SQLiteLedger {
         return try transaction {
             // 1. Check idempotency BEFORE revision/state checks (per WI-002 spec).
             if let existing = try lookupOperationLocked(projectId: projectId, operationId: operationId, requestDigest: digest) {
-                return existing
+                return try annotateReplayValidityLocked(existing, projectId: projectId, now: nowMs())
             }
 
             let now = nowMs()
@@ -783,6 +916,11 @@ extension SQLiteLedger {
                 )
             }
 
+            let live = try liveSnapshot.map {
+                try liveFrameLocked($0, project: projectId, design: sessionId, store: artifactStore, now: now)
+            }
+            let frameData = live?.data ?? frameData
+            let frameExpiresAt = live?.expiry ?? frameExpiresAt
             if let frameExpiresAt, frameExpiresAt <= now {
                 throw DesignContractError.domain(
                     code: .missingEvidence,
@@ -985,7 +1123,7 @@ extension SQLiteLedger {
                 throw DesignContractError.domain(
                     code: .missingEvidence,
                     message: "Capture requires real frame bytes persisted in ArtifactStore (missing frame).",
-                    hint: "Capture a real frame through faberd or persist the frame artifact before referencing frameDigest.",
+                    hint: "Start a manifest target, then open a design session with its project id and --target.",
                     operationId: operationId,
                     session: sessionId,
                     epoch: lease.epoch
@@ -1045,6 +1183,10 @@ extension SQLiteLedger {
                 ]
             )
 
+            if let live {
+                try query("INSERT INTO design_live_observations(evidence_id,snapshot_id) VALUES (?,?)",
+                          [evidenceId, live.id])
+            }
             let receipt = DesignReceipt(
                 op: .capture,
                 status: "captured",
@@ -2143,10 +2285,12 @@ extension SQLiteLedger {
         } else {
             currentStatus = "active"
         }
-        let valid = (currentStatus == "active")
+        let generationMatches = historical.epoch == lease.epoch && historical.leaseGeneration == lease.leaseGeneration
+        let valid = currentStatus == "active" && generationMatches
+        let validity = currentStatus == "active" && !generationMatches ? "active with a newer lease" : currentStatus
         let invalidMessage = markReplayed
-            ? "Replayed historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(currentStatus)."
-            : "Historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(currentStatus)."
+            ? "Replayed historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(validity)."
+            : "Historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(validity)."
         return DesignReceipt(
             version: historical.version,
             op: historical.op,

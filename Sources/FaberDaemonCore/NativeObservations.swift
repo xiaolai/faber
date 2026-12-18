@@ -77,14 +77,14 @@ final class NativeObservations: Sendable {
         driver(live).close(live)
     }
 
-    func close(_ live: LiveSession) {
+    func close(_ live: LiveSession) throws {
         bindings.withLock { $0[live.sessionId] = nil }
         tails.withLock { $0[live.sessionId] = nil }
         sceneReports.withLock { $0[live.sessionId] = nil }
         if live.platform == .macos,
            live.metadata["cleanQuitOnClose"] == "1",
            let desktopDriver = driver(live) as? DesktopObservationDriver {
-            _ = try? desktopDriver.cleanQuit(live, expectedPID: live.metadata["expectedPID"].flatMap(Int32.init))
+            _ = try desktopDriver.cleanQuit(live, expectedPID: live.metadata["expectedPID"].flatMap(Int32.init))
         }
         driver(live).close(live)
     }
@@ -303,7 +303,8 @@ final class NativeObservations: Sendable {
         let report = NativeSceneEvidenceEvaluator.evaluate(
             observation: observed,
             evidence: sampled.evidence,
-            expectation: expectation
+            expectation: expectation,
+            unfilteredNodes: sampled.nodes
         )
         sceneReports.withLock { $0[sessionId] = report }
         return report

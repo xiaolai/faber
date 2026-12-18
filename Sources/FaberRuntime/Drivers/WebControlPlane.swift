@@ -254,9 +254,11 @@ public actor WebControlPlane {
 
     public static func join(app: String, open: String) -> String {
         if open.hasPrefix("http://") || open.hasPrefix("https://") { return open }
-        guard open.hasPrefix("/"), var components = URLComponents(string: app) else { return app }
-        components.path = open
-        components.fragment = nil
+        guard open.hasPrefix("/"), !open.hasPrefix("//"), var components = URLComponents(string: app),
+              let route = URLComponents(string: open) else { return app }
+        components.percentEncodedPath = route.percentEncodedPath
+        components.percentEncodedQuery = route.percentEncodedQuery ?? components.percentEncodedQuery
+        components.percentEncodedFragment = route.percentEncodedFragment
         return components.string ?? app
     }
 }

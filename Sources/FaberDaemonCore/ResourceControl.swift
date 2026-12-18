@@ -111,7 +111,7 @@ extension DaemonRouter {
         return entry
     }
 
-    private func configuredGuestRAMBytes(for charge: ResourceGovernor.Reservation) -> UInt64? {
+    func configuredGuestRAMBytes(for charge: ResourceGovernor.Reservation) -> UInt64? {
         switch charge.platform {
         case .macos, .windows, .linux:
             return charge.ramBytes > ResourceGovernor.gib ? charge.ramBytes - ResourceGovernor.gib : nil
@@ -145,30 +145,45 @@ extension DaemonRouter {
         return .sampledPreview
     }
 
-    func startSession(_ request: SessionStart) throws -> JSONValue {
-        try requireCapability(.start, for: request.platform)
-        if request.posture != nil { try requireCapability(.posture, for: request.platform) }
-        let entry = try routerSchedulerEntry()
-        let scheduler = entry.scheduler
-        let charge = try runtime.reservation(for: request)
-        let configuredRAM = configuredGuestRAMBytes(for: charge)
+    func guestJobRequest(for request: SessionStart, charge: ResourceGovernor.Reservation) throws -> GuestJobRequest {
+        let resolvedDevice = try (runtime as? RuntimeSessions)?.resolvedGuestDevice(for: request) ?? request.device
         let canonical = GuestScheduler.canonicalGuestDescriptor(
             platform: request.platform,
             host: "local",
-            device: request.device,
+            device: resolvedDevice,
             targetId: request.targetId
         )
-        let jobRequest = GuestJobRequest(
+        return GuestJobRequest(
             host: canonical.host,
             guest: canonical.guest,
             platform: request.platform,
             workloadKind: canonical.workloadKind,
             jobId: request.targetId,
-            hostGuestRAMBytes: configuredRAM,
+            hostGuestRAMBytes: charge.platform == .web && !canonical.standaloneHostPlatform ? nil : configuredGuestRAMBytes(for: charge),
             requiresExclusiveForeground: canonical.requiresExclusiveForeground,
             measured: false,
             standaloneHostPlatform: canonical.standaloneHostPlatform
         )
+    }
+
+    func startSession(_ initial: SessionStart) throws -> JSONValue {
+        // Pin the runner profile selection through charging, lock acquisition and launch.
+        let request: SessionStart
+        if let sessions = runtime as? RuntimeSessions, let platform = LivePlatform(rawValue: initial.platform.rawValue),
+           LocalVMManager.supportedPlatforms.contains(platform) {
+            let device = try sessions.resolvedGuestDevice(for: initial) ?? LocalVMManager.defaultVMName(for: platform)
+            request = SessionStart(targetId: initial.targetId, platform: initial.platform, device: device,
+                                   posture: initial.posture, viewport: initial.viewport, baseURL: initial.baseURL,
+                                   bundleId: initial.bundleId, manifestPath: initial.manifestPath)
+        } else {
+            request = initial
+        }
+        try requireCapability(.start, for: request.platform)
+        if request.posture != nil { try requireCapability(.posture, for: request.platform) }
+        let entry = try routerSchedulerEntry()
+        let scheduler = entry.scheduler
+        let charge = try runtime.reservation(for: request)
+        let jobRequest = try guestJobRequest(for: request, charge: charge)
 
         // Commit durable `.reserving` intent & canonical (host, guest, bootGeneration)
         // reservation BEFORE launching any runtime/VM.
@@ -229,6 +244,9 @@ extension DaemonRouter {
             guard live.platform.rawValue == request.platform.rawValue else {
                 throw JSONRPCError.offline("Unexpected runtime platform")
             }
+            // Persist the adapter identity before publishing the session in the other database.
+            // Recovery can now correlate either side of the ledger commit to one physical guest.
+            _ = try scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: live.sessionId)
             record = try ledger.startSession(
                 targetId: request.targetId,
                 platform: request.platform,
@@ -260,7 +278,6 @@ extension DaemonRouter {
             throw error
         }
 
-        _ = try scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: live.sessionId)
         entry.leaseBySession.withLock { $0[live.sessionId] = lease.leaseId }
         return try JSONValue(encoding: record)
     }
@@ -272,20 +289,37 @@ extension DaemonRouter {
         let sessionById = Dictionary(uniqueKeysWithValues: sessions.map { ($0.session, $0) })
 
         // Re-probe actual live processes, VMs, and adapter registrations instead of trusting SQLite alone.
-        let preRecoveryRecords = (try? scheduler.store.activeRecords()) ?? []
-        // Reconcile interrupted resumes: if `SQLiteLedger.beginResume` recorded `"unverified"`
-        // before a crash while `GuestReservationStore` still held `.suspended`, promote the
-        // reservation to `.unverified` BEFORE `scheduler.recover` so full RAM remains reserved.
+        let preRecoveryRecords = try scheduler.store.activeRecords()
+        // Older builds published sessions before recording the driver ID.
+        // Repair only a unique target+physical guest match, never guess between leases.
+        for rec in preRecoveryRecords where rec.state == .reserving && rec.processIdentity == nil {
+            let matches = sessions.filter { session in
+                guard session.targetId == rec.jobId, session.platform == rec.platform,
+                      !preRecoveryRecords.contains(where: { $0.processIdentity == session.session }) else { return false }
+                let descriptor = GuestScheduler.canonicalGuestDescriptor(
+                    platform: session.platform, host: rec.host, device: session.device, targetId: session.targetId
+                )
+                return descriptor.guest == rec.guest
+            }
+            guard matches.count == 1, let match = matches.first,
+                  preRecoveryRecords.filter({ $0.jobId == rec.jobId && $0.guest == rec.guest &&
+                      $0.host == rec.host && $0.state == .reserving }).count == 1 else { continue }
+            _ = try scheduler.store.updateState(
+                leaseId: rec.leaseId, state: .unverified, processIdentity: match.session
+            )
+        }
+        // Older builds could commit either resume transition before updating
+        // the suspended lease. Reacquire RAM before running liveness probes.
         for rec in preRecoveryRecords where rec.state == .suspended {
             let matchedSession = rec.processIdentity.flatMap { sessionById[$0] } ?? sessionById[rec.guest]
-            if let matchedSession, matchedSession.status == "unverified" {
+            if let matchedSession, ["unverified", "running"].contains(matchedSession.status) {
                 let ram = matchedSession.ramReservedBytes > 0 ? matchedSession.ramReservedBytes : rec.ramReservedBytes
-                _ = try? scheduler.store.updateState(
+                _ = try scheduler.store.updateState(
                     leaseId: rec.leaseId,
                     state: .unverified,
                     ramReservedBytes: ram
                 )
-                _ = try? scheduler.store.updateGuestInstanceState(
+                _ = try scheduler.store.updateGuestInstanceState(
                     host: rec.host,
                     guest: rec.guest,
                     state: .unverified
@@ -299,7 +333,7 @@ extension DaemonRouter {
             uniquingKeysWith: { _, latest in latest }
         )
         var vmStateByGuestKey: [String: String] = [:]
-        let hasTrackedVM = preRecoveryRecords.contains { [.macos, .linux, .windows].contains($0.platform) }
+        let hasTrackedVM = try scheduler.store.activeGuestInstances().contains { $0.guest.hasPrefix("vm:") }
         if let runtimeSessions, hasTrackedVM {
             for vm in runtimeSessions.windows.list().vms {
                 let faberPlatform = PlatformCapabilityMetadata.descriptor(for: vm.platform).faberPlatform
@@ -462,27 +496,22 @@ extension DaemonRouter {
                 throw JSONRPCError.offline("Guest exit was not verified. The RAM reservation remains active.")
             }
         }
-        let govKey = governorGuestKey(forSession: current.session)
-        try ledger.stopSession(current.session)
-        if let entry = try? routerSchedulerEntry() {
-            var leaseId = entry.leaseBySession.withLock { $0.removeValue(forKey: current.session) }
-            if leaseId == nil {
-                leaseId = (try? entry.scheduler.store.activeRecords())?.first(where: {
-                    $0.processIdentity == current.session || $0.guest == current.session
-                })?.leaseId
-            }
-            if let leaseId {
-                _ = try? entry.scheduler.confirmExit(
-                    leaseId: leaseId,
-                    verified: true,
-                    releaseHostIfIdle: true
-                )
-            }
+        let entry = try routerSchedulerEntry()
+        let matches = try entry.scheduler.store.activeRecords().filter {
+            $0.processIdentity == current.session && $0.platform == current.platform && $0.state.holdsResources
         }
-        governor.release(govKey)
-        if govKey != current.session {
+        guard matches.count <= 1 else { throw JSONRPCError.offline("Ambiguous guest reservation") }
+        try ledger.stopSession(current.session)
+        if let record = matches.first {
+            let guestStopped = record.platform == .web ? record.workloadKind == .browserPreview : outcome == .stopped
+            _ = try entry.scheduler.confirmExit(
+                leaseId: record.leaseId, verified: true, releaseHostIfIdle: guestStopped
+            )
+        } else {
+            // Old sessions predating the lease store were charged by adapter ID.
             governor.release(current.session)
         }
+        entry.leaseBySession.withLock { $0[current.session] = nil }
         media.end(session: current.session)
         if outcome == .detached {
             return .object(["ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)])
@@ -504,46 +533,41 @@ extension DaemonRouter {
         if op == .resume { try requireCapability(.start, for: session.platform) }
         let tag = "faber-" + ArtifactStore.sha256(Data(id.utf8)).prefix(24) +
             ((op == .suspend || op == .resume) ? "-sleep" : "-snapshot")
-        let entry = try? routerSchedulerEntry()
-        let leaseId = entry?.leaseBySession.withLock { $0[id] }
-            ?? (try? entry?.scheduler.store.activeRecords())?.first(where: {
-                $0.processIdentity == id || $0.guest == id
-            })?.leaseId
-        let leaseRec = leaseId.flatMap { try? entry?.scheduler.store.record(leaseId: $0) }
+        let entry = try routerSchedulerEntry()
+        let matching = try entry.scheduler.store.activeRecords().filter {
+            $0.processIdentity == id && $0.platform == session.platform && $0.state.holdsResources
+        }
+        guard matching.count <= 1 else { throw JSONRPCError.offline("Ambiguous guest reservation") }
+        let leaseRec = matching.first
+        let leaseId = leaseRec?.leaseId
         let govKey = leaseRec.map { GuestScheduler.guestKey(host: $0.host, guest: $0.guest) } ?? id
         if op == .resume {
+            let ram = try ledger.suspendedRAM(id)
             try governor.reserveResume(govKey)
-            do { try ledger.beginResume(id) }
-            catch { governor.markSuspended(govKey); throw error }
-            do { try runtime.checkpoint(op, session: session, tag: tag) }
-            catch CheckpointFailure.resumeUnverified {
-                if let leaseId {
-                    _ = try? entry?.scheduler.store.updateState(leaseId: leaseId, state: .unverified)
-                    _ = try? entry?.scheduler.store.updateGuestInstanceState(
-                        host: leaseRec?.host ?? "local",
-                        guest: leaseRec?.guest ?? id,
-                        state: .unverified
-                    )
-                }
-                throw JSONRPCError.offline("Resume was not confirmed. RAM remains reserved until a verified stop.")
+            do {
+                if let leaseRec { try entry.scheduler.reserveResume(leaseRec, ram: ram) }
             } catch {
-                try ledger.finishResume(id, running: false)
                 governor.markSuspended(govKey)
                 throw error
             }
-            try ledger.finishResume(id, running: true)
-            if let leaseId {
-                _ = try? entry?.scheduler.store.updateState(
-                    leaseId: leaseId,
-                    state: .running,
-                    ramReservedBytes: session.ramReservedBytes
-                )
-                _ = try? entry?.scheduler.store.updateGuestInstanceState(
-                    host: leaseRec?.host ?? "local",
-                    guest: leaseRec?.guest ?? id,
-                    state: .running
-                )
+            do {
+                try ledger.beginResume(id)
+            } catch {
+                if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }
+                governor.markSuspended(govKey)
+                throw error
             }
+            do { try runtime.checkpoint(op, session: session, tag: tag) }
+            catch CheckpointFailure.resumeUnverified {
+                throw JSONRPCError.offline("Resume was not confirmed. RAM remains reserved until a verified stop.")
+            } catch {
+                try ledger.finishResume(id, running: false)
+                if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }
+                governor.markSuspended(govKey)
+                throw error
+            }
+            if let leaseId { _ = try entry.scheduler.confirmLaunched(leaseId: leaseId, processIdentity: id) }
+            try ledger.finishResume(id, running: true)
         } else {
             try governor.checkDiskHeadroom()
             if op != .snapshot {
@@ -554,7 +578,7 @@ extension DaemonRouter {
             if op == .suspend {
                 try ledger.confirmSuspension(id)
                 if let leaseId {
-                    try? entry?.scheduler.confirmSuspended(leaseId: leaseId)
+                    try entry.scheduler.confirmSuspended(leaseId: leaseId)
                 } else {
                     governor.markSuspended(govKey)
                 }
@@ -750,10 +774,12 @@ public final class GuestScheduler: Sendable {
                 }
                 return CanonicalGuestDescriptor(
                     host: canonicalHost,
-                    guest: "web:\(product.productName)",
+                    guest: LocalVMManager.canonicalGuestKey(
+                        platform: .macos, vmName: LocalVMManager.defaultVMName(for: .macos)
+                    ),
                     workloadKind: kind,
                     requiresExclusiveForeground: true,
-                    standaloneHostPlatform: true
+                    standaloneHostPlatform: false
                 )
             }
             let previewGuest = normalizedDevice ?? "web:preview:\(normalizedTarget ?? "default")"
@@ -794,6 +820,12 @@ public final class GuestScheduler: Sendable {
     public static func isPreLaunchRefusal(_ error: Error) -> Bool {
         if error is ResourceGovernor.Refusal {
             return true
+        }
+        if let web = error as? WebBrowserIdentityError {
+            switch web {
+            case .driverUnavailable, .permissionRequired, .nonLoopbackEndpoint: return true
+            default: return false
+            }
         }
         if let rpc = error as? JSONRPCError {
             return rpc.code == -32602 || rpc.code == -32601
@@ -836,6 +868,28 @@ public final class GuestScheduler: Sendable {
         host == "local" ? guest : "\(host)::\(guest)"
     }
 
+    private func admission(
+        for request: GuestJobRequest, budget: ResourceGovernor.WorkloadBudget,
+        boot: UInt64, at url: URL?
+    ) -> GuestReservationStore.Admission {
+        let charge = budget.hostGuestReservation
+        let usage = governor.usage
+        let internalLimits = governor.guestInternalUsage(for: budget.guestId)
+        return GuestReservationStore.Admission(
+            instance: .init(
+                host: request.host, guest: request.guest, platform: charge.platform, bootGeneration: boot,
+                configuredRAMBytes: request.hostGuestRAMBytes ?? defaultConfiguredRAM(for: charge.platform),
+                hostRAMReservedBytes: charge.ramBytes, hostDiskReservedBytes: charge.growthBytes, state: .reserving
+            ),
+            ramLimit: usage.memoryCeilingBytes > ResourceGovernor.baselineBytes
+                ? usage.memoryCeilingBytes - ResourceGovernor.baselineBytes : 0,
+            diskLimit: governor.diskBudget(at: url), heavyLimit: usage.maxActiveHeavyVMs,
+            guestRAMLimit: internalLimits.internalRAMBudgetBytes,
+            guestDiskLimit: internalLimits.internalDiskBudgetBytes,
+            guestRAM: budget.guestInternalRAMBytes, guestDisk: budget.guestInternalDiskBytes
+        )
+    }
+
     /// Zero-side-effect preflight. Never writes to SQLite, mutates queues, or holds any reservation.
     public func dryRun(_ request: GuestJobRequest, at url: URL? = nil) -> ResourceGovernor.PreflightResult {
         stateLock.withLock {
@@ -847,7 +901,17 @@ public final class GuestScheduler: Sendable {
                 bootGeneration: try? store.currentBootGeneration()
             )
             let budget = request.workloadBudget(leaseId: "dryrun-\(request.jobId)")
-            return governor.dryRun(budget, at: url ?? volumeURL, activeForegroundJob: activeFG)
+            let result = governor.dryRun(budget, at: url ?? volumeURL, activeForegroundJob: activeFG)
+            guard result.availability == .available else { return result }
+            do {
+                let boot = try store.currentBootGeneration()
+                try store.checkCapacity(admission(for: request, budget: budget, boot: boot, at: url ?? volumeURL))
+                return result
+            } catch GuestReservationStore.Failure.capacityInsufficient(let reason) {
+                return result.denied(reason)
+            } catch {
+                return result.denied("Cannot verify shared guest capacity", unavailable: true)
+            }
         }
     }
 
@@ -879,11 +943,7 @@ public final class GuestScheduler: Sendable {
                 return .unavailable(remediation: preflight.remediation ?? "Resources unavailable")
             case .queued:
                 if !enqueueOnTemporaryShortage {
-                    return .queued(
-                        leaseId: leaseId,
-                        position: 0,
-                        reason: preflight.queueReason ?? "Temporarily queued"
-                    )
+                    return .rejected(reason: preflight.queueReason ?? "Temporarily unavailable. Retry later.")
                 }
                 return try enqueueUnlocked(
                     request: request,
@@ -896,9 +956,6 @@ public final class GuestScheduler: Sendable {
             case .available:
                 // Reserve BEFORE launch: persist `.reserving` in SQLite first (enforcing DB-level
                 // unique foreground lease per (host, guest, boot_generation)), then commit in governor.
-                let hostPlatform: FaberPlatform = (request.platform == .web && !request.standaloneHostPlatform)
-                    ? .macos : request.platform
-                let configuredRAM = request.hostGuestRAMBytes ?? defaultConfiguredRAM(for: hostPlatform)
                 let record = GuestReservationStore.Record(
                     host: request.host,
                     guest: request.guest,
@@ -917,12 +974,16 @@ public final class GuestScheduler: Sendable {
                     configuredHostRAMBytes: request.hostGuestRAMBytes
                 )
                 do {
-                    try store.insert(record)
+                    try store.insert(record, admission: admission(for: request, budget: budget, boot: bootGen, at: targetURL))
+                } catch GuestReservationStore.Failure.capacityInsufficient(let reason) {
+                    guard enqueueOnTemporaryShortage else { return .rejected(reason: reason) }
+                    return try enqueueUnlocked(request: request, budget: budget, leaseId: leaseId,
+                                               bootGen: bootGen, key: key, reason: reason)
                 } catch GuestReservationStore.Failure.foregroundContended(_, _, let holderLeaseId) {
                     // Another daemon instance sharing the same SQLite DB won the foreground lease!
                     let reason = "Foreground display lock on guest '\(request.guest)' (host '\(request.host)') is held by '\(holderLeaseId ?? "another instance")'"
                     if !enqueueOnTemporaryShortage {
-                        return .queued(leaseId: leaseId, position: 0, reason: reason)
+                        return .rejected(reason: reason)
                     }
                     return try enqueueUnlocked(
                         request: request,
@@ -936,29 +997,8 @@ public final class GuestScheduler: Sendable {
                 do {
                     _ = try governor.admitWorkload(budget, at: targetURL, activeForegroundJob: activeFG)
                 } catch {
-                    _ = try? store.updateState(leaseId: leaseId, state: .released, ramReservedBytes: 0, diskReservedBytes: 0)
+                    _ = try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: true)
                     throw error
-                }
-                // Persist physical guest instance RAM & state independently of individual job leases.
-                if preflight.reusedGuestId == nil {
-                    _ = try store.upsertGuestInstance(GuestReservationStore.GuestInstance(
-                        host: request.host,
-                        guest: request.guest,
-                        platform: hostPlatform,
-                        bootGeneration: bootGen,
-                        configuredRAMBytes: configuredRAM,
-                        hostRAMReservedBytes: budget.hostGuestReservation.ramBytes,
-                        hostDiskReservedBytes: budget.hostGuestReservation.growthBytes,
-                        state: .reserving
-                    ))
-                } else {
-                    // Warm reuse: never zero out or downgrade existing guest_instances RAM.
-                    _ = try store.updateGuestInstanceState(
-                        host: request.host,
-                        guest: request.guest,
-                        state: .running,
-                        bootGeneration: bootGen
-                    )
                 }
                 let lease = GuestLease(
                     leaseId: leaseId,
@@ -1156,6 +1196,26 @@ public final class GuestScheduler: Sendable {
         }
     }
 
+    fileprivate func reserveResume(_ record: GuestReservationStore.Record, ram: UInt64) throws {
+        try stateLock.withLock {
+            let request = GuestJobRequest(
+                host: record.host, guest: record.guest, platform: record.platform,
+                workloadKind: record.workloadKind, jobId: record.jobId,
+                hostGuestRAMBytes: ram > ResourceGovernor.gib ? ram - ResourceGovernor.gib : nil,
+                guestInternalDiskBytes: record.guestInternalDiskBytes,
+                requiresExclusiveForeground: record.requiresForeground, measured: record.measured
+            )
+            let budget = request.workloadBudget(leaseId: record.leaseId)
+            try store.reserveResume(record, admission: admission(
+                for: request, budget: budget, boot: record.bootGeneration, at: volumeURL
+            ))
+            governor.updateWorkloadState(record.leaseId, on: budget.guestId, state: .running)
+            if record.requiresForeground {
+                state.withLock { $0.foregroundHolderByGuest[budget.guestId] = record.leaseId }
+            }
+        }
+    }
+
     /// Confirm guest suspension (refunds RAM to 0, keeps disk reserved & preserves configured guest RAM).
     public func confirmSuspended(leaseId: String) throws {
         try stateLock.withLock {
@@ -1175,6 +1235,29 @@ public final class GuestScheduler: Sendable {
                 if s.foregroundHolderByGuest[key] == leaseId {
                     s.foregroundHolderByGuest[key] = nil
                 }
+            }
+        }
+    }
+
+    /// Only the selected session may release its pre-stop lease. A detached
+    /// registration has no evidence of process exit. A browser job can end
+    /// while the shared macOS guest remains running.
+    public func reconcileLiveStop(
+        _ receipt: LiveActionReceipt, candidates: [GuestReservationStore.Record]
+    ) throws {
+        guard receipt.ok, receipt.action == "stop", let id = receipt.sessionId, !id.isEmpty else { return }
+        let platform = PlatformCapabilityMetadata.descriptor(for: receipt.platform).faberPlatform
+        let matches = candidates.filter { $0.platform == platform && $0.processIdentity == id && $0.state.holdsResources }
+        guard matches.count == 1, let expected = matches.first else { return }
+        let guestStopped = platform != .windows && (platform != .web || expected.workloadKind == .browserPreview)
+        try stateLock.withLock {
+            do {
+                _ = try releaseAndPromoteUnlocked(
+                    record: expected, releaseHostIfIdle: guestStopped, expectedLiveStop: expected
+                )
+            } catch GuestReservationStore.Failure.staleStopReceipt {
+                // Another process changed the lease or the boot. Keep every charge.
+                return
             }
         }
     }
@@ -1614,7 +1697,8 @@ public final class GuestScheduler: Sendable {
 
     private func releaseAndPromoteUnlocked(
         record: GuestReservationStore.Record,
-        releaseHostIfIdle: Bool
+        releaseHostIfIdle: Bool,
+        expectedLiveStop: GuestReservationStore.Record? = nil
     ) throws -> [GuestLease] {
         let key = Self.guestKey(host: record.host, guest: record.guest)
         let terminalState: GuestReservationStore.ReservationState = record.cancelRequested ? .cancelled : .released
@@ -1624,7 +1708,8 @@ public final class GuestScheduler: Sendable {
             ramReservedBytes: 0,
             diskReservedBytes: 0,
             guestInternalRAMBytes: 0,
-            guestInternalDiskBytes: 0
+            guestInternalDiskBytes: 0,
+            expectedLiveStop: expectedLiveStop
         )
         let hasQueuedForGuest = try store.activeRecords(host: record.host, guest: record.guest)
             .contains { $0.state == .queued }
@@ -1724,7 +1809,9 @@ public final class GuestScheduler: Sendable {
                 reusedGuest: preflight.reusedGuestId != nil,
                 hostRAMCeilingBytes: hostCeiling,
                 guestInternalRAMCeilingBytes: internalLimits.internalRAMBudgetBytes,
-                guestInternalDiskCeilingBytes: internalLimits.internalDiskBudgetBytes
+                guestInternalDiskCeilingBytes: internalLimits.internalDiskBudgetBytes,
+                hostDiskCeilingBytes: governor.diskBudget(at: volumeURL),
+                heavyLimit: governor.usage.maxActiveHeavyVMs
             )
             switch outcome {
             case .notEligible:

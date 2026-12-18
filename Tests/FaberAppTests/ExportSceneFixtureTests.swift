@@ -371,3 +371,15 @@ struct ExportSceneFixtureTests {
         }
     }
 }
+
+@Test func fixtureLaunchSelectionIsExplicitAndValidated() throws {
+    func parse(_ ids: String) throws -> Set<PlatformTarget> {
+        try FaberDesignFixtureLaunchConfig.parseStrict(
+            arguments: ["FaberApp", "--design-scene", "icon-studio.export-sheet", "--design-fixture-selection", ids],
+            environment: [:]).selectedTargets
+    }
+    #expect(try parse("apple,web") == [.apple, .web])
+    #expect(try parse("none").isEmpty)
+    #expect(throws: (any Error).self) { try parse("apple,apple") }
+    #expect(throws: (any Error).self) { try parse("unknown") }
+}

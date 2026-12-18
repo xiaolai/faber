@@ -501,11 +501,12 @@ struct HIGInspectorCard: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(viewModel.runLedger.prefix(5)) { entry in
+                    let current = entry.currentSummary
                     HStack(spacing: WorkbenchMetrics.spaceSM) {
-                        Text(entry.verdict)
+                        Text(current.verdict)
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(entry.verdict == "PASS" ? Color.green : Color.orange)
-                        Text(entry.detail)
+                            .foregroundStyle(current.verdict == "PASS" ? Color.green : Color.orange)
+                        Text(current.verdict == entry.verdict ? current.detail : "Originally \(entry.verdict) · \(current.detail)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

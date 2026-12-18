@@ -240,6 +240,9 @@ struct DesignLedgerTests {
 
         // Old leaseGeneration=1 is now stale.
         let conn3 = try SQLiteLedger(url: database, nowMs: now)
+        let oldOpen = try openSession(conn3, ttlMs: 30_000)
+        #expect(oldOpen.replayed == true && oldOpen.sessionValid == false)
+        #expect(oldOpen.currentSessionStatus == "active" && oldOpen.leaseGeneration == 1)
         let frame1 = try putFrame(conn3, sessionId: sessionId, seed: 20)
         let frame2 = try putFrame(conn3, sessionId: sessionId, seed: 21)
         do {
@@ -285,6 +288,15 @@ struct DesignLedgerTests {
         // Dedup records are preserved after close: replaying `cap-ok` returns the original receipt!
         let replayedAfterClose = try conn3.captureDesignEvidence(capReq)
         #expect(replayedAfterClose.revision == 1 && replayedAfterClose.operationId == "cap-ok")
+        #expect(replayedAfterClose.expired == true && replayedAfterClose.sessionValid == false)
+        let oldRenew = try conn3.renewDesignLease(try DesignRequest(
+            op: .renew, projectId: "proj-1", operationId: "renew-1",
+            session: sessionId, writerId: "writer-1",
+            epoch: opened.epoch, leaseGeneration: opened.leaseGeneration, ttlMs: 60_000
+        ))
+        #expect(oldRenew.replayed == true && oldRenew.sessionValid == false)
+        #expect(oldRenew.expired == true && oldRenew.currentSessionStatus == "closed")
+        #expect(oldRenew.leaseGeneration == 2 && oldRenew.expiresAt == renewed.expiresAt)
 
         #expect(try conn3.verifyDesignInvariants().isClean)
     }

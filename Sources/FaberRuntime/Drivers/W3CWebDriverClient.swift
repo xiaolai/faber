@@ -241,19 +241,22 @@ public struct WebGuestBundleInfo: Codable, Equatable, Sendable {
     public let executablePath: String?
     public let driverAvailable: Bool
     public let safariWebDriverEnabled: Bool?
+    public let safariDriverVersion: String?
 
     public init(
         bundleIdentifier: String? = nil,
         bundleVersion: String? = nil,
         executablePath: String? = nil,
         driverAvailable: Bool = true,
-        safariWebDriverEnabled: Bool? = nil
+        safariWebDriverEnabled: Bool? = nil,
+        safariDriverVersion: String? = nil
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.bundleVersion = bundleVersion
         self.executablePath = executablePath
         self.driverAvailable = driverAvailable
         self.safariWebDriverEnabled = safariWebDriverEnabled
+        self.safariDriverVersion = safariDriverVersion
     }
 }
 
@@ -563,19 +566,22 @@ public struct W3CInteractionState: Codable, Equatable, Sendable {
     public let keyCount: Int
     public let clickCount: Int
     public let lastClickedDescriptor: String
+    public let inputCount: Int
 
     public init(
         url: String,
         activeElementDescriptor: String,
         keyCount: Int,
         clickCount: Int,
-        lastClickedDescriptor: String
+        lastClickedDescriptor: String,
+        inputCount: Int = 0
     ) {
         self.url = url
         self.activeElementDescriptor = activeElementDescriptor
         self.keyCount = keyCount
         self.clickCount = clickCount
         self.lastClickedDescriptor = lastClickedDescriptor
+        self.inputCount = inputCount
     }
 }
 
@@ -594,6 +600,7 @@ public struct W3CScreenshotCapture: Equatable, Sendable {
     public let pngData: Data
     public let captureMode: WebBrowserCaptureMode
     public let freshCapture: Bool
+    public let measurement: W3CDOMMeasurement?
     public let stableBeforeAndAfter: Bool
     public let fontsStatus: String
 
@@ -603,12 +610,14 @@ public struct W3CScreenshotCapture: Equatable, Sendable {
         captureMode: WebBrowserCaptureMode,
         freshCapture: Bool,
         stableBeforeAndAfter: Bool = false,
-        fontsStatus: String = "unknown"
+        fontsStatus: String = "unknown",
+        measurement: W3CDOMMeasurement? = nil
     ) {
         self.captureId = captureId
         self.pngData = pngData
         self.captureMode = captureMode
         self.freshCapture = freshCapture
+        self.measurement = measurement
         self.stableBeforeAndAfter = stableBeforeAndAfter
         self.fontsStatus = fontsStatus
     }
@@ -622,6 +631,10 @@ public struct W3CDOMElementRect: Codable, Equatable, Sendable {
     public let width: Double
     public let height: Double
     public let visible: Bool
+    public let elementID: String?
+    public let role: String?
+    public let interactive: Bool?
+    public let enabled: Bool?
 }
 
 public struct W3CDOMMeasurement: Codable, Equatable, Sendable {
@@ -631,6 +644,9 @@ public struct W3CDOMMeasurement: Codable, Equatable, Sendable {
     public let stableAcrossTwoFrames: Bool
     public let viewport: W3CViewportMetrics
     public let elements: [W3CDOMElementRect]
+    public let build: String?
+    public let scene: String?
+    public let fixture: String?
     public let accessibilitySource: WebAccessibilitySource
 }
 
@@ -641,7 +657,6 @@ public struct W3CDOMMeasurement: Codable, Equatable, Sendable {
 public actor W3CWebDriverClient {
     private let transport: any WebDriverHTTPTransport
     private var ownedSessions: [String: W3CWebDriverSession] = [:]
-    private var captureCounter: UInt64 = 0
 
     public init(transport: any WebDriverHTTPTransport = URLSessionWebDriverTransport()) {
         self.transport = transport
@@ -652,7 +667,8 @@ public actor W3CWebDriverClient {
     }
 
     public static func validateLoopbackEndpoint(_ endpoint: URL) throws {
-        guard let scheme = endpoint.scheme?.lowercased(), scheme == "http" || scheme == "https",
+        guard endpoint.user == nil, endpoint.password == nil, endpoint.query == nil, endpoint.fragment == nil,
+              let scheme = endpoint.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = endpoint.host?.lowercased(),
               host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
         else {
@@ -713,7 +729,8 @@ public actor W3CWebDriverClient {
             browserName: browserName,
             browserVersion: browserVersion,
             driverName: driverInfo.name,
-            driverVersion: driverInfo.version,
+            driverVersion: product == .safari && driverInfo.version == "unknown"
+                ? (guestBundle.safariDriverVersion ?? "unknown") : driverInfo.version,
             userAgent: caps["userAgent"] as? String,
             isPlaywrightEngine: (caps["playwright"] as? Bool) ?? false
         )
@@ -809,6 +826,8 @@ public actor W3CWebDriverClient {
           window.__faberInteractionProbeInstalled = true;
           window.__faberKeyCount = 0;
           window.__faberClickCount = 0;
+          window.__faberInputCount = 0;
+          document.addEventListener('input', () => { window.__faberInputCount += 1; }, true);
           window.__faberLastClicked = '';
           const describe = (el) => {
             if (!el) return '';
@@ -830,6 +849,7 @@ public actor W3CWebDriverClient {
           activeElement: active,
           keyCount: window.__faberKeyCount || 0,
           clickCount: window.__faberClickCount || 0,
+          inputCount: window.__faberInputCount || 0,
           lastClicked: window.__faberLastClicked || ''
         };
         """
@@ -843,7 +863,8 @@ public actor W3CWebDriverClient {
             activeElementDescriptor: raw["activeElement"] as? String ?? "",
             keyCount: (raw["keyCount"] as? NSNumber)?.intValue ?? 0,
             clickCount: (raw["clickCount"] as? NSNumber)?.intValue ?? 0,
-            lastClickedDescriptor: raw["lastClicked"] as? String ?? ""
+            lastClickedDescriptor: raw["lastClicked"] as? String ?? "",
+            inputCount: (raw["inputCount"] as? NSNumber)?.intValue ?? 0
         )
     }
 
@@ -1001,11 +1022,12 @@ public actor W3CWebDriverClient {
 
     public func screenshot(
         sessionId: String,
-        stabilitySelectors: [String] = []
+        stabilitySelectors: [String] = [],
+        includeIdentifiedElements: Bool = false
     ) async throws -> W3CScreenshotCapture {
         let session = try requireOwnedSession(sessionId)
         // Pre-screenshot fonts + two-RAF geometry stability check.
-        let pre = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors)
+        let pre = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
         let response = try await sendRaw(
             method: "GET",
             url: sessionURL(session, suffix: "screenshot"),
@@ -1021,42 +1043,53 @@ public actor W3CWebDriverClient {
             throw WebBrowserIdentityError.protocolError("WebDriver screenshot payload is not a valid PNG image.")
         }
         // Post-screenshot stability re-check to prove geometry & viewport did not shift during capture.
-        let post = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors)
+        let post = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
         let stableBeforeAndAfter = pre.stableAcrossTwoFrames
             && post.stableAcrossTwoFrames
             && pre.url == post.url
-            && pre.viewport.cssViewport == post.viewport.cssViewport
+            && pre.viewport == post.viewport
+            && pre.build == post.build && pre.scene == post.scene && pre.fixture == post.fixture
+            && pre.readyState == "complete" && post.readyState == "complete"
+            && pre.fontsStatus == post.fontsStatus && post.fontsStatus != "loading"
             && Self.elementsGeometricallyStable(pre.elements, post.elements)
 
         markCapabilityProven(sessionId: sessionId, key: "screenshot", source: "webdriver-live-screenshot")
-        captureCounter += 1
         return W3CScreenshotCapture(
-            captureId: "\(session.proof.targetId)-\(sessionId)-\(captureCounter)",
+            captureId: "\(session.proof.targetId)-\(UUID().uuidString)",
             pngData: pngData,
             captureMode: .screenshotOnly,
             freshCapture: true,
             stableBeforeAndAfter: stableBeforeAndAfter,
-            fontsStatus: post.fontsStatus
+            fontsStatus: post.fontsStatus, measurement: post
         )
     }
 
-    public func measureDOM(sessionId: String, selectors: [String]) async throws -> W3CDOMMeasurement {
+    public func measureDOM(sessionId: String, selectors: [String], includeIdentifiedElements: Bool = false) async throws -> W3CDOMMeasurement {
         let session = try requireOwnedSession(sessionId)
         // Await document.fonts.ready and compare bounding rects across two real requestAnimationFrame ticks.
         let script = """
         const selectors = arguments[0] || [];
+        const includeIDs = arguments[1] === true;
         const done = arguments[arguments.length - 1];
         const sample = () => {
-          const elements = selectors.map((sel) => {
+          const queried = includeIDs ? Array.from(document.querySelectorAll('[id]')).slice(0, 200)
+            .filter(el => el.id).map(el => '#' + CSS.escape(el.id)) : selectors;
+          const elements = queried.map((sel) => {
             const el = document.querySelector(sel);
             if (!el) return { selector: sel, found: false, x: 0, y: 0, width: 0, height: 0, visible: false };
             const r = el.getBoundingClientRect();
             const st = window.getComputedStyle(el);
             const visible = r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
-            return { selector: sel, found: true, x: r.x, y: r.y, width: r.width, height: r.height, visible };
+            return { selector: sel, found: true, x: r.x, y: r.y, width: r.width, height: r.height, visible,
+                     elementID: el.id, role: el.getAttribute('role') || el.tagName.toLowerCase(),
+                     enabled: !el.matches(':disabled,[aria-disabled="true"]'),
+                     interactive: el.matches('button,a[href],input,textarea,select,[role=button],[tabindex],[contenteditable]') };
           });
           return {
             url: window.location.href,
+            build: document.querySelector('meta[name="faber-build"]')?.content,
+            scene: document.querySelector('meta[name="faber-scene"]')?.content,
+            fixture: document.querySelector('meta[name="faber-fixture"]')?.content,
             readyState: document.readyState,
             fontsStatus: (document.fonts && document.fonts.status) ? document.fonts.status : 'unknown',
             viewport: {
@@ -1076,7 +1109,7 @@ public actor W3CWebDriverClient {
           if (f1.elements.length !== f2.elements.length) return false;
           for (let i = 0; i < f1.elements.length; i++) {
             const a = f1.elements[i], b = f2.elements[i];
-            if (a.found !== b.found || a.visible !== b.visible) return false;
+            if (a.selector !== b.selector || a.found !== b.found || a.visible !== b.visible) return false;
             if (!closeEnough(a.x, b.x) || !closeEnough(a.y, b.y) || !closeEnough(a.width, b.width) || !closeEnough(a.height, b.height)) return false;
           }
           return true;
@@ -1088,7 +1121,7 @@ public actor W3CWebDriverClient {
             requestAnimationFrame(() => {
               const frame2 = sample();
               done({
-                url: frame2.url,
+                url: frame2.url, build: frame2.build, scene: frame2.scene, fixture: frame2.fixture,
                 readyState: frame2.readyState,
                 fontsStatus: frame2.fontsStatus,
                 stableAcrossTwoFrames: framesStable(frame1, frame2),
@@ -1102,7 +1135,7 @@ public actor W3CWebDriverClient {
         let raw = try await requestJSON(
             method: "POST",
             url: sessionURL(session, suffix: "execute/async"),
-            bodyObject: ["script": script, "args": [selectors]]
+            bodyObject: ["script": script, "args": [selectors, includeIdentifiedElements]]
         )
         let vp = raw["viewport"] as? [String: Any] ?? [:]
         let metrics = W3CViewportMetrics(
@@ -1121,7 +1154,11 @@ public actor W3CWebDriverClient {
                 y: (item["y"] as? NSNumber)?.doubleValue ?? 0,
                 width: (item["width"] as? NSNumber)?.doubleValue ?? 0,
                 height: (item["height"] as? NSNumber)?.doubleValue ?? 0,
-                visible: item["visible"] as? Bool ?? false
+                visible: item["visible"] as? Bool ?? false,
+                elementID: item["elementID"] as? String,
+                role: item["role"] as? String,
+                interactive: item["interactive"] as? Bool,
+                enabled: item["enabled"] as? Bool
             )
         }
         markCapabilityProven(sessionId: sessionId, key: "measureDOM", source: "webdriver-live-execute-async")
@@ -1132,6 +1169,9 @@ public actor W3CWebDriverClient {
             stableAcrossTwoFrames: raw["stableAcrossTwoFrames"] as? Bool ?? false,
             viewport: metrics,
             elements: elements,
+            build: raw["build"] as? String,
+            scene: raw["scene"] as? String,
+            fixture: raw["fixture"] as? String,
             accessibilitySource: .domInferred
         )
     }
@@ -1139,7 +1179,11 @@ public actor W3CWebDriverClient {
     public func performKeyboardActions(sessionId: String, keys: [String]) async throws {
         let session = try requireOwnedSession(sessionId)
         var actions: [[String: Any]] = []
-        for key in keys {
+        let named = ["Tab": "\u{E004}", "Enter": "\u{E007}", "Escape": "\u{E00C}", "Backspace": "\u{E003}",
+                     "ArrowLeft": "\u{E012}", "ArrowUp": "\u{E013}", "ArrowRight": "\u{E014}", "ArrowDown": "\u{E015}"]
+        for label in keys {
+            let key = named[label] ?? label
+            guard key.unicodeScalars.count == 1 else { throw WebBrowserIdentityError.protocolError("Unsupported W3C key.") }
             actions.append(["type": "keyDown", "value": key])
             actions.append(["type": "keyUp", "value": key])
         }

@@ -148,6 +148,15 @@ public final class ResourceGovernor: Sendable {
         public let remediation: String?
         public let reclaimable: [ReclaimableItem]
         public let usageSnapshot: Usage
+
+        package func denied(_ reason: String, unavailable: Bool = false) -> Self {
+            Self(availability: unavailable ? .unavailable : .queued,
+                 displayState: unavailable ? .unavailable : .queued, reusedGuestId: reusedGuestId,
+                 incrementalHostRAMBytes: incrementalHostRAMBytes, incrementalHostDiskBytes: incrementalHostDiskBytes,
+                 incrementalGuestRAMBytes: incrementalGuestRAMBytes, incrementalGuestDiskBytes: incrementalGuestDiskBytes,
+                 exclusiveDisplayLockedBy: exclusiveDisplayLockedBy, queueReason: unavailable ? nil : reason,
+                 remediation: unavailable ? reason : nil, reclaimable: reclaimable, usageSnapshot: usageSnapshot)
+        }
     }
 
     public struct Reservation: Codable, Equatable, Sendable {
@@ -809,6 +818,11 @@ public final class ResourceGovernor: Sendable {
         }
         return Usage(memoryCeilingBytes: ceilingBytes, reservedBytes: ram, cloneGrowthBytes: growth,
                      activeHeavyVMs: heavy, maxActiveHeavyVMs: maxActiveHeavyVMs, pressure: state.pressure)
+    }
+
+    package func diskBudget(at url: URL?) -> UInt64 {
+        guard let available = capacity(url ?? volume), available >= Self.diskFloorBytes else { return 0 }
+        return available - Self.diskFloorBytes
     }
 
     public var usage: Usage { inventory.withLock { usage($0) } }
