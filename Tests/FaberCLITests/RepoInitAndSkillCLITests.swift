@@ -214,16 +214,127 @@ struct RepoInitAndSkillCLITests {
         let text = SkillCommands.bundledSkillContent
         #expect(text.contains("faber init"))
         #expect(text.contains("faber hig brief"))
-        #expect(text.contains("faber audit"))
+        #expect(text.contains("faber hig rule"))
+        #expect(text.contains("faber audit --assets --path"))
         #expect(text.contains("faber gate"))
+        #expect(text.contains("faber inspect --target"))
+        #expect(text.contains("faber live capture"))
         #expect(text.contains("faber hig learn"))
         #expect(text.contains("faber mcp"))
+        #expect(text.contains("faber_design_read"))
+        #expect(text.contains("faber_design_run"))
+
+        // Regression: no broken / non-existent CLI flags or MCP tools
+        #expect(!text.contains("faber hig explain"))
+        #expect(!text.contains("faber audit --asset "))
+        #expect(!text.contains("faber_design_mutate"))
 
         // Strict app-agnostic check
         let lowered = text.lowercased()
         #expect(!lowered.contains("mochie"))
         #expect(!lowered.contains("claviger"))
         #expect(!lowered.contains("gravitas"))
+    }
+
+    @Test("YAML quoting escapes ASCII control chars and Unicode line breaks")
+    func yamlControlCharEscaping() throws {
+        let raw = "Acme\u{0007}\u{001B}\u{007F}\u{0085}\u{2028}\u{2029}App"
+        let quoted = RepoInitAnalyzer.yamlQuoted(raw)
+        #expect(quoted == "\"Acme\\u0007\\u001b\\u007f\\u0085\\u2028\\u2029App\"")
+
+        // Verify YAMLParser + FaberManifest parse a manifest using yamlQuoted cleanly
+        let yaml = """
+        version: 1
+        project:
+          id: "acme"
+          name: \(quoted)
+        targets:
+          web:
+            platform: web
+            posture: desktop
+            viewport: [1440, 900]
+        """
+        let manifest = try FaberManifest.parse(yaml: yaml)
+        #expect(manifest.project.name == raw)
+    }
+
+    @Test("faber init skips FIFOs, .app/.framework/vendor dirs, prioritizes contracts/faber.routes.json, and tags module.json5 as harmony")
+    func initSafetyAndPriorityRegressions() throws {
+        let tmp = try makeTempDir(prefix: "faber-repo-init-safety")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        // Create a real FIFO named Package.swift — must be skipped without hanging
+        let fifoPath = tmp.appendingPathComponent("Package.swift").path
+        #expect(mkfifo(fifoPath, 0o644) == 0)
+
+        // Ignored dirs that must NOT trigger platform detection
+        try writeText("export default {};\n", to: tmp.appendingPathComponent("vendor/vite.config.ts"))
+        try writeText("export default {};\n", to: tmp.appendingPathComponent("third_party/vite.config.ts"))
+        try writeText("export default {};\n", to: tmp.appendingPathComponent("worktrees/vite.config.ts"))
+        try writeText("<plist/>", to: tmp.appendingPathComponent("Demo.app/Contents/Info.plist"))
+        try writeText("<plist/>", to: tmp.appendingPathComponent("Lib.framework/Info.plist"))
+
+        // HarmonyOS module.json5 alone must tag .harmony + extract scheme
+        try writeText("{ \"module\": { \"abilities\": [{ \"skills\": [{ \"uris\": [{ \"scheme\": \"harmonydemo\" }] }] }] } }\n", to: tmp.appendingPathComponent("entry/src/main/module.json5"))
+
+        // Alphabetically earlier lower-priority routes.json vs higher-priority contracts/faber.routes.json
+        try writeText("{ \"app\": \"WrongName\", \"deepLinkScheme\": \"wrong\" }\n", to: tmp.appendingPathComponent("a/routes.json"))
+        try writeText("{ \"app\": \"  RightName  \", \"deepLinkScheme\": \"right\" }\n", to: tmp.appendingPathComponent("contracts/faber.routes.json"))
+
+        let report = try RepoInitAnalyzer.analyze(directory: tmp.path, write: false, force: false)
+        #expect(report.detectedPlatforms == ["harmony"])
+        #expect(report.appName == "RightName")
+        #expect(report.routesFile == "contracts/faber.routes.json")
+        #expect(report.deepLinkSchemes.contains("harmonydemo"))
+        #expect(report.deepLinkSchemes.contains("right"))
+    }
+
+    @Test("CLI rejects conflicting --dir + positional dir and whitespace-only --dir")
+    func initAndSkillRejectInvalidDirArgs() throws {
+        let conflict = CLIRunner.run(arguments: ["init", "--dir", "/tmp", "/var", "--json"])
+        #expect(conflict.exitCode == 2)
+
+        let blankInit = CLIRunner.run(arguments: ["init", "--dir", "   ", "--json"])
+        #expect(blankInit.exitCode == 2)
+
+        let blankSkill = CLIRunner.run(arguments: ["skill", "install", "--dir", "   ", "--json"])
+        #expect(blankSkill.exitCode == 2)
+    }
+
+    @Test("faber skill install --target all pre-flights all targets atomically before writing any file")
+    func skillInstallAtomicPreFlightAcrossTargets() throws {
+        let fakeHome = try makeTempDir(prefix: "faber-skill-atomic")
+        defer { try? FileManager.default.removeItem(at: fakeHome) }
+
+        // Place a conflicting file at target #3 (claude)
+        let claudeSkill = SkillTarget.claude.skillFileURL(homeDirectory: fakeHome)
+        try writeText("custom local edit\n", to: claudeSkill)
+
+        #expect(throws: CLIError.self) {
+            _ = try SkillCommands.run(
+                .install(targets: SkillTarget.allCases, customDir: nil, force: false, json: true),
+                homeDirectory: fakeHome
+            )
+        }
+
+        // Targets #1 (agy) and #2 (codex) must NOT have been created
+        #expect(!FileManager.default.fileExists(atPath: SkillTarget.agy.skillFileURL(homeDirectory: fakeHome).path))
+        #expect(!FileManager.default.fileExists(atPath: SkillTarget.codex.skillFileURL(homeDirectory: fakeHome).path))
+
+        // Also test broken symlink rejection
+        let brokenHome = try makeTempDir(prefix: "faber-skill-symlink")
+        defer { try? FileManager.default.removeItem(at: brokenHome) }
+        let codexSkill = SkillTarget.codex.skillFileURL(homeDirectory: brokenHome)
+        try FileManager.default.createDirectory(at: codexSkill.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: codexSkill.path, withDestinationPath: "/nonexistent/dangling/SKILL.md")
+
+        #expect(throws: CLIError.self) {
+            _ = try SkillCommands.run(
+                .install(targets: SkillTarget.allCases, customDir: nil, force: true, json: true),
+                homeDirectory: brokenHome
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: SkillTarget.agy.skillFileURL(homeDirectory: brokenHome).path))
     }
 
     @Test("faber skill print, status, and install lifecycle works cleanly with --dir")

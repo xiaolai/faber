@@ -104,78 +104,78 @@ enum SkillCommands {
             return .skill(.print(json: json))
 
         case "install":
-            var targets: [SkillTarget]?
-            var customDir: String?
-            var force = false
-            var json = false
-
-            var i = 0
-            while i < rest.count {
-                let arg = rest[i]
-                if arg == "-h" || arg == "--help" {
-                    return .help(subcommand: "skill")
-                } else if arg == "--json" {
-                    json = true
-                    i += 1
-                } else if arg == "--force" || arg == "-f" {
-                    force = true
-                    i += 1
-                } else if let (flag, inlineValue) = CLIParser.splitFlag(arg) {
-                    switch flag {
-                    case "--target":
-                        let raw = try CLIParser.consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                        targets = try parseSkillTargets(raw)
-                    case "--dir":
-                        customDir = try CLIParser.consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                    default:
-                        throw CLIError.usage("Unknown option '\(flag)' for 'skill install'.")
-                    }
-                } else {
-                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'skill install'.")
-                }
+            guard let opts = try parseTargetOptions(rest, subcommand: "install", allowForce: true) else {
+                return .help(subcommand: "skill")
             }
-
-            if targets != nil && customDir != nil {
-                throw CLIError.usage("Cannot combine '--target' with '--dir' in 'skill install'.")
-            }
-            return .skill(.install(targets: targets ?? SkillTarget.allCases, customDir: customDir, force: force, json: json))
+            return .skill(.install(targets: opts.targets, customDir: opts.customDir, force: opts.force, json: opts.json))
 
         case "status":
-            var targets: [SkillTarget]?
-            var customDir: String?
-            var json = false
-
-            var i = 0
-            while i < rest.count {
-                let arg = rest[i]
-                if arg == "-h" || arg == "--help" {
-                    return .help(subcommand: "skill")
-                } else if arg == "--json" {
-                    json = true
-                    i += 1
-                } else if let (flag, inlineValue) = CLIParser.splitFlag(arg) {
-                    switch flag {
-                    case "--target":
-                        let raw = try CLIParser.consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                        targets = try parseSkillTargets(raw)
-                    case "--dir":
-                        customDir = try CLIParser.consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                    default:
-                        throw CLIError.usage("Unknown option '\(flag)' for 'skill status'.")
-                    }
-                } else {
-                    throw CLIError.usage("Unexpected positional argument '\(arg)' for 'skill status'.")
-                }
+            guard let opts = try parseTargetOptions(rest, subcommand: "status", allowForce: false) else {
+                return .help(subcommand: "skill")
             }
-
-            if targets != nil && customDir != nil {
-                throw CLIError.usage("Cannot combine '--target' with '--dir' in 'skill status'.")
-            }
-            return .skill(.status(targets: targets ?? SkillTarget.allCases, customDir: customDir, json: json))
+            return .skill(.status(targets: opts.targets, customDir: opts.customDir, json: opts.json))
 
         default:
             throw CLIError.usage("Unknown 'skill' subcommand '\(first)'. Valid subcommands: print, install, status.")
         }
+    }
+
+    private struct ParsedTargetOptions {
+        let targets: [SkillTarget]
+        let customDir: String?
+        let force: Bool
+        let json: Bool
+    }
+
+    private static func parseTargetOptions(
+        _ args: [String],
+        subcommand: String,
+        allowForce: Bool
+    ) throws -> ParsedTargetOptions? {
+        var targets: [SkillTarget]?
+        var customDir: String?
+        var force = false
+        var json = false
+
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return nil
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if allowForce && (arg == "--force" || arg == "-f") {
+                force = true
+                i += 1
+            } else if let (flag, inlineValue) = CLIParser.splitFlag(arg) {
+                switch flag {
+                case "--target":
+                    let raw = try CLIParser.consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    targets = try parseSkillTargets(raw)
+                case "--dir":
+                    let raw = try CLIParser.consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw CLIError.usage("Option '--dir' requires a non-blank directory path.")
+                    }
+                    customDir = raw
+                default:
+                    throw CLIError.usage("Unknown option '\(flag)' for 'skill \(subcommand)'.")
+                }
+            } else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'skill \(subcommand)'.")
+            }
+        }
+
+        if targets != nil && customDir != nil {
+            throw CLIError.usage("Cannot combine '--target' with '--dir' in 'skill \(subcommand)'.")
+        }
+        return ParsedTargetOptions(
+            targets: targets ?? SkillTarget.allCases,
+            customDir: customDir,
+            force: force,
+            json: json
+        )
     }
 
     private static func parseSkillTargets(_ raw: String) throws -> [SkillTarget] {
@@ -208,7 +208,16 @@ enum SkillCommands {
 
     // MARK: - Execution
 
-    static func run(_ subcommand: SkillSubcommand) throws -> CLIOutput {
+    private enum PlannedAction {
+        case install
+        case update
+        case upToDate
+    }
+
+    static func run(
+        _ subcommand: SkillSubcommand,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) throws -> CLIOutput {
         switch subcommand {
         case .print(let json):
             let receipt = SkillPrintReceipt(
@@ -218,41 +227,65 @@ enum SkillCommands {
                 content: bundledSkillContent
             )
             if json {
-                return CLIOutput(stdout: try encodeJSON(receipt), stderr: "", exitCode: 0)
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
             }
             return CLIOutput(stdout: bundledSkillContent, stderr: "", exitCode: 0)
 
         case .install(let targets, let customDir, let force, let json):
-            let destinations = resolveDestinations(targets: targets, customDir: customDir)
+            let destinations = resolveDestinations(targets: targets, customDir: customDir, homeDirectory: homeDirectory)
             let fm = FileManager.default
             let payload = bundledSkillData
             let expectedHash = bundledSkillSHA256
 
-            var results: [SkillTargetInstallResult] = []
+            // Phase 1: Pre-flight ALL destinations before mutating any file on disk.
+            var plan: [(label: String, url: URL, action: PlannedAction)] = []
             for dest in destinations {
-                let status: String
-                if fm.fileExists(atPath: dest.url.path) {
+                var st = stat()
+                if lstat(dest.url.path, &st) == 0 {
+                    let mode = st.st_mode & S_IFMT
+                    if mode == S_IFLNK {
+                        throw CLIError.runtime("Refusing to overwrite symlink at '\(dest.url.path)'.")
+                    }
+                    if mode == S_IFDIR {
+                        throw CLIError.runtime("Destination '\(dest.url.path)' is a directory, not a regular file.")
+                    }
+                    if mode != S_IFREG {
+                        throw CLIError.runtime("Destination '\(dest.url.path)' is not a regular file.")
+                    }
                     let existingData = try Data(contentsOf: dest.url)
                     let existingHash = PureSwiftSHA256.hexDigest(of: existingData)
                     if existingHash == expectedHash {
-                        status = "up_to_date"
+                        plan.append((dest.label, dest.url, .upToDate))
                     } else if !force {
                         throw CLIError.runtime(
                             "Existing skill at '\(dest.url.path)' differs from bundled skill. Pass --force to overwrite."
                         )
                     } else {
-                        try payload.write(to: dest.url, options: .atomic)
-                        status = "updated"
+                        plan.append((dest.label, dest.url, .update))
                     }
                 } else {
-                    try fm.createDirectory(at: dest.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try payload.write(to: dest.url, options: .atomic)
+                    plan.append((dest.label, dest.url, .install))
+                }
+            }
+
+            // Phase 2: Execute planned writes only after all targets pass pre-flight.
+            var results: [SkillTargetInstallResult] = []
+            for item in plan {
+                let status: String
+                switch item.action {
+                case .upToDate:
+                    status = "up_to_date"
+                case .update:
+                    try payload.write(to: item.url, options: .atomic)
+                    status = "updated"
+                case .install:
+                    try fm.createDirectory(at: item.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try payload.write(to: item.url, options: .atomic)
                     status = "installed"
                 }
-
                 results.append(SkillTargetInstallResult(
-                    target: dest.label,
-                    path: dest.url.path,
+                    target: item.label,
+                    path: item.url.path,
                     status: status,
                     sha256: expectedHash
                 ))
@@ -264,7 +297,7 @@ enum SkillCommands {
                 results: results
             )
             if json {
-                return CLIOutput(stdout: try encodeJSON(receipt), stderr: "", exitCode: 0)
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
             }
             var lines = ["Faber skill v\(CLIConstants.version) (\(expectedHash.prefix(12))):"]
             for r in results {
@@ -273,13 +306,16 @@ enum SkillCommands {
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
         case .status(let targets, let customDir, let json):
-            let destinations = resolveDestinations(targets: targets, customDir: customDir)
-            let fm = FileManager.default
+            let destinations = resolveDestinations(targets: targets, customDir: customDir, homeDirectory: homeDirectory)
             let expectedHash = bundledSkillSHA256
 
             var statuses: [SkillTargetStatus] = []
             for dest in destinations {
-                if fm.fileExists(atPath: dest.url.path), let existingData = try? Data(contentsOf: dest.url) {
+                var st = stat()
+                if lstat(dest.url.path, &st) == 0,
+                   (st.st_mode & S_IFMT) == S_IFREG,
+                   let existingData = try? Data(contentsOf: dest.url)
+                {
                     let hash = PureSwiftSHA256.hexDigest(of: existingData)
                     statuses.append(SkillTargetStatus(
                         target: dest.label,
@@ -305,7 +341,7 @@ enum SkillCommands {
                 targets: statuses
             )
             if json {
-                return CLIOutput(stdout: try encodeJSON(receipt), stderr: "", exitCode: 0)
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
             }
             var lines = ["Faber skill status (bundled v\(CLIConstants.version), sha256 \(expectedHash.prefix(12))):"]
             for s in statuses {
@@ -318,7 +354,8 @@ enum SkillCommands {
 
     private static func resolveDestinations(
         targets: [SkillTarget],
-        customDir: String?
+        customDir: String?,
+        homeDirectory: URL
     ) -> [(label: String, url: URL)] {
         if let customDir {
             let expanded = (customDir as NSString).expandingTildeInPath
@@ -326,13 +363,6 @@ enum SkillCommands {
             let skillURL = baseURL.appendingPathComponent("faber/SKILL.md")
             return [("custom", skillURL)]
         }
-        return targets.map { ($0.rawValue, $0.skillFileURL()) }
-    }
-
-    private static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(value)
-        return String(decoding: data, as: UTF8.self) + "\n"
+        return targets.map { ($0.rawValue, $0.skillFileURL(homeDirectory: homeDirectory)) }
     }
 }

@@ -255,8 +255,12 @@ extension CLIParser {
             faber \(CLIConstants.version) — Unified Icon Smith, Conformance Gate & Multi-OS Live Verifier
             Icon Targets: \(targets)
 
+            Project & Agent Setup Commands:
+              faber init [--dir <path>] [--write] [--force] [--json]
+              faber skill print | install | status [--target agy|codex|claude|cursor|all] [--dir <dir>] [--force] [--json]
+
             Icon Smith Commands:
-              faber init <dir> [--name <appName>] [--material editorial|glass|obsidian|emerald|white] [--app-id <id>] [--json]
+              faber init <dir> --name <appName> [--material editorial|glass|obsidian|emerald|white] [--app-id <id>] [--force] [--json]
               faber import-foreground <image> --out <png> [--size <px>] [--no-vision] [--json]
               faber sample-background <image> --out <png> [--size <px>] [--grain <strength>] [--json]
               faber validate <project.json|.icon> [--json]

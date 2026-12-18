@@ -1,3 +1,4 @@
+import FaberCore
 import FaberProtocol
 import Foundation
 
@@ -15,10 +16,15 @@ struct RepoInitReport: Codable, Equatable, Sendable {
 
 enum RepoInitAnalyzer {
     private static let ignoredDirectories: Set<String> = [
-        ".git", ".wt", "node_modules", ".build", ".swiftpm", ".next", ".nuxt",
-        ".svelte-kit", ".gradle", "DerivedData", "Pods", "Carthage", "target",
-        "bin", "obj", "dist", "build", "out", ".cache", "coverage",
-        "__pycache__", ".venv", "venv", ".idea", ".vscode", ".turbo",
+        ".git", ".wt", "worktrees", "node_modules", ".build", ".swiftpm",
+        ".next", ".nuxt", ".svelte-kit", ".gradle", "DerivedData", "Pods",
+        "Carthage", "vendor", "third_party", "target", "bin", "obj", "dist",
+        "build", "out", ".cache", "coverage", "__pycache__", ".venv", "venv",
+        ".idea", ".vscode", ".turbo",
+    ]
+
+    private static let ignoredDirectoryExtensions: Set<String> = [
+        "app", "framework", "xcframework", "xcassets", "dSYM", "bundle",
     ]
 
     private static let ignoredCSSPrefixes: Set<String> = [
@@ -52,7 +58,24 @@ enum RepoInitAnalyzer {
     ]
 
     private static let maxScanDepth = 6
+    private static let maxVisitedFiles = 20_000
     private static let maxReadBytes = 256 * 1024
+
+    // Precompiled regular expressions (zero per-file recompilation)
+    private static let swiftPackageNameRegex = try! NSRegularExpression(pattern: #"name:\s*"([^"]+)""#)
+    private static let projectYmlNameRegex = try! NSRegularExpression(pattern: #"(?m)^name:\s*["']?([A-Za-z0-9 _.-]+?)["']?\s*$"#)
+    private static let wordMacOSRegex = try! NSRegularExpression(pattern: #"\bmacOS\b"#)
+    private static let wordIOSRegex = try! NSRegularExpression(pattern: #"\biOS\b"#)
+    private static let windowsProtocolRegex = try! NSRegularExpression(pattern: #"Protocol[^>]*\bName="([^"]+)""#)
+    private static let androidSchemeRegex = try! NSRegularExpression(pattern: #"android:scheme="([^"]+)""#)
+    private static let harmonySchemeRegex = try! NSRegularExpression(pattern: #""scheme"\s*:\s*"([^"]+)""#)
+    private static let cssPrefixRegex = try! NSRegularExpression(pattern: #"--([a-z][a-z0-9]{1,24})-[a-z0-9-]+"#)
+    private static let codeTokenDeclRegex = try! NSRegularExpression(pattern: #"\b(?:enum|struct|object|class)\s+(DS|[A-Z][A-Za-z0-9]*Tokens)\b"#)
+    private static let tsExportTokenRegex = try! NSRegularExpression(pattern: #"\bexport\s+(?:const|enum)\s+(DS|[A-Z][A-Za-z0-9]*Tokens)\b"#)
+    private static let plistSchemesBlockRegex = try! NSRegularExpression(pattern: #"<key>\s*CFBundleURLSchemes\s*</key>\s*<array>([\s\S]*?)</array>"#)
+    private static let plistStringItemRegex = try! NSRegularExpression(pattern: #"<string>\s*([^<\s]+)\s*</string>"#)
+    private static let yamlInlineSchemesRegex = try! NSRegularExpression(pattern: #"CFBundleURLSchemes:\s*\[([^\]]+)\]"#)
+    private static let validSchemeRegex = try! NSRegularExpression(pattern: #"^[a-z][a-z0-9+.-]*$"#)
 
     static func analyze(directory: String, write: Bool, force: Bool) throws -> RepoInitReport {
         let fm = FileManager.default
@@ -64,7 +87,7 @@ enum RepoInitAnalyzer {
             throw CLIError.runtime("Directory does not exist: \(repoURL.path)")
         }
 
-        let files = collectFiles(under: repoURL, maxDepth: maxScanDepth)
+        let files = collectFiles(under: repoURL, maxDepth: maxScanDepth, maxFiles: maxVisitedFiles)
 
         var platforms = Set<FaberPlatform>()
         var platformSourcePaths: [FaberPlatform: [String]] = [:]
@@ -73,18 +96,20 @@ enum RepoInitAnalyzer {
         var cssTokenFilePrefixes = Set<String>()
         var codeTokenNamespaces = Set<String>()
 
+        func recordPlatform(_ platform: FaberPlatform, topDir: String?) {
+            platforms.insert(platform)
+            addSourcePath(topDir, for: platform, into: &platformSourcePaths)
+        }
+
         var routesFileCandidate: (priority: Int, relativePath: String)?
-        var routesManifestAppName: String?
-        var routesManifestWebURL: String?
-        var routesManifestTargets: [String: String] = [:]
-        var routesManifestMacBundleID: String?
+        var routesManifestInfo: (priority: Int, info: RoutesJSONInfo)?
 
         var projectYmlName: String?
         var slnOrXcodeprojName: String?
         var rootPackageJSONName: String?
         var swiftPackageName: String?
 
-        var appleMarkerFiles: [(rel: String, url: URL)] = []
+        var appleMarkerRelPaths: [String] = []
         var appleExplicitPlatformFound = false
 
         for entry in files {
@@ -96,27 +121,20 @@ enum RepoInitAnalyzer {
             let topDir = topDirectory(of: rel)
 
             // Route manifests
-            if lowerName == "faber.routes.json" {
-                let prio = rel == "contracts/faber.routes.json" ? 1 : (rel == "faber.routes.json" ? 2 : 3)
-                updateRouteCandidate(&routesFileCandidate, priority: prio, path: rel)
-                if let info = parseRoutesJSON(at: url) {
-                    if routesManifestAppName == nil { routesManifestAppName = info.app }
-                    if let scheme = info.deepLinkScheme, isValidCustomScheme(scheme) {
-                        deepLinkSchemes.insert(scheme.lowercased())
-                    }
-                    if routesManifestWebURL == nil { routesManifestWebURL = info.webBaseURL }
-                    if routesManifestMacBundleID == nil { routesManifestMacBundleID = info.macOSBundleID }
-                    for (k, v) in info.targets where routesManifestTargets[k] == nil {
-                        routesManifestTargets[k] = v
-                    }
+            if lowerName == "faber.routes.json" || lowerName == "routes.json" {
+                let prio: Int
+                if lowerName == "faber.routes.json" {
+                    prio = rel == "contracts/faber.routes.json" ? 1 : (rel == "faber.routes.json" ? 2 : 3)
+                } else {
+                    prio = rel == "contracts/routes.json" ? 4 : (rel == "routes.json" ? 5 : 6)
                 }
-            } else if lowerName == "routes.json" {
-                let prio = rel == "contracts/routes.json" ? 4 : (rel == "routes.json" ? 5 : 6)
                 updateRouteCandidate(&routesFileCandidate, priority: prio, path: rel)
                 if let info = parseRoutesJSON(at: url) {
-                    if routesManifestAppName == nil { routesManifestAppName = info.app }
                     if let scheme = info.deepLinkScheme, isValidCustomScheme(scheme) {
                         deepLinkSchemes.insert(scheme.lowercased())
+                    }
+                    if routesManifestInfo == nil || prio < routesManifestInfo!.priority {
+                        routesManifestInfo = (prio, info)
                     }
                 }
             } else if isWebRoutesFile(relativePath: rel) {
@@ -125,56 +143,48 @@ enum RepoInitAnalyzer {
 
             // Apple: Package.swift, *.xcodeproj, project.yml, Info.plist
             if name == "Package.swift" {
-                appleMarkerFiles.append((rel, url))
+                appleMarkerRelPaths.append(rel)
                 if let text = readSmallText(at: url) {
                     if swiftPackageName == nil {
-                        swiftPackageName = firstRegexGroup(#"name:\s*"([^"]+)""#, in: text)
+                        swiftPackageName = trimmedNonEmpty(firstMatch(swiftPackageNameRegex, in: text))
                     }
-                    let hasMac = text.contains(".macOS(")
-                    let hasIOS = text.contains(".iOS(")
-                    if hasMac {
-                        platforms.insert(.macos)
-                        addSourcePath(topDir, for: .macos, into: &platformSourcePaths)
+                    if text.contains(".macOS(") {
+                        recordPlatform(.macos, topDir: topDir)
                         appleExplicitPlatformFound = true
                     }
-                    if hasIOS {
-                        platforms.insert(.ios)
-                        addSourcePath(topDir, for: .ios, into: &platformSourcePaths)
+                    if text.contains(".iOS(") {
+                        recordPlatform(.ios, topDir: topDir)
                         appleExplicitPlatformFound = true
                     }
                 }
             } else if ext == "xcodeproj" {
-                appleMarkerFiles.append((rel, url))
+                appleMarkerRelPaths.append(rel)
                 if slnOrXcodeprojName == nil {
-                    slnOrXcodeprojName = url.deletingPathExtension().lastPathComponent
+                    slnOrXcodeprojName = trimmedNonEmpty(url.deletingPathExtension().lastPathComponent)
                 }
                 let pbx = url.appendingPathComponent("project.pbxproj")
                 if let text = readSmallText(at: pbx) {
                     if text.contains("MACOSX_DEPLOYMENT_TARGET") {
-                        platforms.insert(.macos)
-                        addSourcePath(topDir, for: .macos, into: &platformSourcePaths)
+                        recordPlatform(.macos, topDir: topDir)
                         appleExplicitPlatformFound = true
                     }
                     if text.contains("IPHONEOS_DEPLOYMENT_TARGET") {
-                        platforms.insert(.ios)
-                        addSourcePath(topDir, for: .ios, into: &platformSourcePaths)
+                        recordPlatform(.ios, topDir: topDir)
                         appleExplicitPlatformFound = true
                     }
                 }
             } else if lowerName == "project.yml" {
-                appleMarkerFiles.append((rel, url))
+                appleMarkerRelPaths.append(rel)
                 if let text = readSmallText(at: url) {
                     if projectYmlName == nil {
-                        projectYmlName = firstRegexGroup(#"(?m)^name:\s*["']?([A-Za-z0-9 _.-]+?)["']?\s*$"#, in: text)
+                        projectYmlName = trimmedNonEmpty(firstMatch(projectYmlNameRegex, in: text))
                     }
-                    if text.range(of: #"\bmacOS\b"#, options: .regularExpression) != nil {
-                        platforms.insert(.macos)
-                        addSourcePath(topDir, for: .macos, into: &platformSourcePaths)
+                    if hasMatch(wordMacOSRegex, in: text) {
+                        recordPlatform(.macos, topDir: topDir)
                         appleExplicitPlatformFound = true
                     }
-                    if text.range(of: #"\biOS\b"#, options: .regularExpression) != nil {
-                        platforms.insert(.ios)
-                        addSourcePath(topDir, for: .ios, into: &platformSourcePaths)
+                    if hasMatch(wordIOSRegex, in: text) {
+                        recordPlatform(.ios, topDir: topDir)
                         appleExplicitPlatformFound = true
                     }
                     for scheme in extractYAMLURLSchemes(from: text) where isValidCustomScheme(scheme) {
@@ -182,19 +192,17 @@ enum RepoInitAnalyzer {
                     }
                 }
             } else if name == "Info.plist" {
-                appleMarkerFiles.append((rel, url))
+                appleMarkerRelPaths.append(rel)
                 if let text = readSmallText(at: url) {
                     if text.contains("LSMinimumSystemVersion") || text.contains("NSPrincipalClass") {
-                        platforms.insert(.macos)
-                        addSourcePath(topDir, for: .macos, into: &platformSourcePaths)
+                        recordPlatform(.macos, topDir: topDir)
                         appleExplicitPlatformFound = true
                     }
                     if text.contains("UIRequiredDeviceCapabilities")
                         || text.contains("UIApplicationSceneManifest")
                         || text.contains("LSRequiresIPhoneOS")
                     {
-                        platforms.insert(.ios)
-                        addSourcePath(topDir, for: .ios, into: &platformSourcePaths)
+                        recordPlatform(.ios, topDir: topDir)
                         appleExplicitPlatformFound = true
                     }
                     for scheme in extractPlistURLSchemes(from: text) where isValidCustomScheme(scheme) {
@@ -205,13 +213,12 @@ enum RepoInitAnalyzer {
 
             // Windows: *.csproj, *.sln, Package.appxmanifest
             if ext == "csproj" || ext == "sln" || lowerName == "package.appxmanifest" {
-                platforms.insert(.windows)
-                addSourcePath(topDir, for: .windows, into: &platformSourcePaths)
+                recordPlatform(.windows, topDir: topDir)
                 if ext == "sln", slnOrXcodeprojName == nil {
-                    slnOrXcodeprojName = url.deletingPathExtension().lastPathComponent
+                    slnOrXcodeprojName = trimmedNonEmpty(url.deletingPathExtension().lastPathComponent)
                 }
                 if lowerName == "package.appxmanifest", let text = readSmallText(at: url) {
-                    for scheme in allRegexGroup1(#"Protocol[^>]*\bName="([^"]+)""#, in: text) where isValidCustomScheme(scheme) {
+                    for scheme in allMatches(windowsProtocolRegex, in: text) where isValidCustomScheme(scheme) {
                         deepLinkSchemes.insert(scheme.lowercased())
                     }
                 }
@@ -219,10 +226,9 @@ enum RepoInitAnalyzer {
 
             // Android: build.gradle, build.gradle.kts, AndroidManifest.xml
             if lowerName == "build.gradle" || lowerName == "build.gradle.kts" || name == "AndroidManifest.xml" {
-                platforms.insert(.android)
-                addSourcePath(topDir, for: .android, into: &platformSourcePaths)
+                recordPlatform(.android, topDir: topDir)
                 if name == "AndroidManifest.xml", let text = readSmallText(at: url) {
-                    for scheme in allRegexGroup1(#"android:scheme="([^"]+)""#, in: text) where isValidCustomScheme(scheme) {
+                    for scheme in allMatches(androidSchemeRegex, in: text) where isValidCustomScheme(scheme) {
                         deepLinkSchemes.insert(scheme.lowercased())
                     }
                 }
@@ -230,11 +236,13 @@ enum RepoInitAnalyzer {
 
             // HarmonyOS: oh-package.json5, AppScope/app.json5, module.json5
             if lowerName == "oh-package.json5" || rel.lowercased().hasSuffix("appscope/app.json5") {
-                platforms.insert(.harmony)
-                addSourcePath(topDir, for: .harmony, into: &platformSourcePaths)
-            } else if lowerName == "module.json5", let text = readSmallText(at: url) {
-                for scheme in allRegexGroup1(#""scheme"\s*:\s*"([^"]+)""#, in: text) where isValidCustomScheme(scheme) {
-                    deepLinkSchemes.insert(scheme.lowercased())
+                recordPlatform(.harmony, topDir: topDir)
+            } else if lowerName == "module.json5" {
+                recordPlatform(.harmony, topDir: topDir)
+                if let text = readSmallText(at: url) {
+                    for scheme in allMatches(harmonySchemeRegex, in: text) where isValidCustomScheme(scheme) {
+                        deepLinkSchemes.insert(scheme.lowercased())
+                    }
                 }
             }
 
@@ -245,28 +253,24 @@ enum RepoInitAnalyzer {
                 || lowerName.hasPrefix("svelte.config.")
                 || lowerName.hasPrefix("astro.config.")
             {
-                platforms.insert(.web)
-                addSourcePath(topDir, for: .web, into: &platformSourcePaths)
+                recordPlatform(.web, topDir: topDir)
             } else if lowerName == "package.json" {
                 if let pkg = parsePackageJSON(at: url) {
                     if rel == "package.json", rootPackageJSONName == nil {
                         rootPackageJSONName = pkg.name
                     }
                     if pkg.hasWebMarkers {
-                        platforms.insert(.web)
-                        addSourcePath(topDir, for: .web, into: &platformSourcePaths)
+                        recordPlatform(.web, topDir: topDir)
                     }
                 }
             }
 
             // Linux: *.desktop, meson.build, Cargo.toml / CMakeLists.txt with desktop markers
             if ext == "desktop" || lowerName == "meson.build" {
-                platforms.insert(.linux)
-                addSourcePath(topDir, for: .linux, into: &platformSourcePaths)
+                recordPlatform(.linux, topDir: topDir)
             } else if name == "Cargo.toml" || name == "CMakeLists.txt" {
                 if let text = readSmallText(at: url), hasLinuxDesktopMarkers(text) {
-                    platforms.insert(.linux)
-                    addSourcePath(topDir, for: .linux, into: &platformSourcePaths)
+                    recordPlatform(.linux, topDir: topDir)
                 }
             }
 
@@ -274,8 +278,7 @@ enum RepoInitAnalyzer {
             if ext == "css" || ext == "scss" || ext == "less" {
                 if let text = readSmallText(at: url) {
                     let isTokenFile = isTokenPath(rel)
-                    let matches = allRegexGroup1(#"--([a-z][a-z0-9]{1,24})-[a-z0-9-]+"#, in: text)
-                    for rawPrefix in matches {
+                    for rawPrefix in allMatches(cssPrefixRegex, in: text) {
                         let prefix = rawPrefix.lowercased()
                         guard !ignoredCSSPrefixes.contains(prefix) else { continue }
                         cssPrefixCounts[prefix, default: 0] += 1
@@ -289,10 +292,10 @@ enum RepoInitAnalyzer {
             // Code token enums/namespaces (Swift / TS / Kotlin / ArkTS)
             if ["swift", "ts", "tsx", "kt", "ets"].contains(ext), isTokenPath(rel) {
                 if let text = readSmallText(at: url) {
-                    for sym in allRegexGroup1(#"\b(?:enum|struct|object|class)\s+(DS|[A-Z][A-Za-z0-9]*Tokens)\b"#, in: text) {
+                    for sym in allMatches(codeTokenDeclRegex, in: text) {
                         codeTokenNamespaces.insert("\(sym).")
                     }
-                    for sym in allRegexGroup1(#"\bexport\s+(?:const|enum)\s+(DS|[A-Z][A-Za-z0-9]*Tokens)\b"#, in: text) {
+                    for sym in allMatches(tsExportTokenRegex, in: text) {
                         codeTokenNamespaces.insert("\(sym).")
                     }
                 }
@@ -300,16 +303,10 @@ enum RepoInitAnalyzer {
         }
 
         // Fallback if Apple project markers were found without explicit macOS/iOS distinction
-        if !appleMarkerFiles.isEmpty && !appleExplicitPlatformFound {
-            for (rel, _) in appleMarkerFiles {
-                let lower = rel.lowercased()
-                if lower.contains("ios") {
-                    platforms.insert(.ios)
-                    addSourcePath(topDirectory(of: rel), for: .ios, into: &platformSourcePaths)
-                } else {
-                    platforms.insert(.macos)
-                    addSourcePath(topDirectory(of: rel), for: .macos, into: &platformSourcePaths)
-                }
+        if !appleMarkerRelPaths.isEmpty && !appleExplicitPlatformFound {
+            for rel in appleMarkerRelPaths {
+                let targetPlatform: FaberPlatform = rel.lowercased().contains("ios") ? .ios : .macos
+                recordPlatform(targetPlatform, topDir: topDirectory(of: rel))
             }
         }
 
@@ -336,8 +333,9 @@ enum RepoInitAnalyzer {
         }
 
         let sortedSchemes = deepLinkSchemes.sorted()
+        let bestRoutesInfo = routesManifestInfo?.info
         let appName = resolveAppName(
-            routesManifestAppName: routesManifestAppName,
+            routesManifestAppName: bestRoutesInfo?.app,
             projectYmlName: projectYmlName,
             slnOrXcodeprojName: slnOrXcodeprojName,
             rootPackageJSONName: rootPackageJSONName,
@@ -353,9 +351,9 @@ enum RepoInitAnalyzer {
             sourcePaths: platformSourcePaths,
             tokenPrefixes: tokenPrefixes,
             deepLinkSchemes: sortedSchemes,
-            webBaseURL: routesManifestWebURL,
-            macOSBundleID: routesManifestMacBundleID,
-            targetApps: routesManifestTargets
+            webBaseURL: bestRoutesInfo?.webBaseURL,
+            macOSBundleID: bestRoutesInfo?.macOSBundleID,
+            targetApps: bestRoutesInfo?.targets ?? [:]
         )
 
         // Guarantee generated YAML round-trips cleanly through FaberManifest
@@ -364,13 +362,19 @@ enum RepoInitAnalyzer {
         let faberYamlURL = repoURL.appendingPathComponent(FaberManifest.defaultRelativePath)
         var wroteFile = false
         if write {
-            if fm.fileExists(atPath: faberYamlURL.path) && !force {
+            do {
+                _ = try SafeFileIO.writeFile(
+                    Data(generatedYaml.utf8),
+                    relativePath: FaberManifest.defaultRelativePath,
+                    under: repoURL.resolvingSymlinksInPath(),
+                    overwrite: force
+                )
+                wroteFile = true
+            } catch SafeFileIOError.fileAlreadyExists {
                 throw CLIError.runtime(
                     "Refusing to overwrite existing '\(faberYamlURL.path)'. Pass --force to overwrite."
                 )
             }
-            try generatedYaml.write(to: faberYamlURL, atomically: true, encoding: .utf8)
-            wroteFile = true
         }
 
         return RepoInitReport(
@@ -393,15 +397,15 @@ enum RepoInitAnalyzer {
         let url: URL
     }
 
-    private static func collectFiles(under root: URL, maxDepth: Int) -> [WalkEntry] {
+    private static func collectFiles(under root: URL, maxDepth: Int, maxFiles: Int) -> [WalkEntry] {
         let fm = FileManager.default
         var results: [WalkEntry] = []
 
         func walk(dir: URL, relPrefix: String, depth: Int) {
-            guard depth <= maxDepth else { return }
+            guard depth <= maxDepth, results.count < maxFiles else { return }
             guard let items = try? fm.contentsOfDirectory(
                 at: dir,
-                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles]
             ) else {
                 return
@@ -409,20 +413,22 @@ enum RepoInitAnalyzer {
 
             let sortedItems = items.sorted { $0.lastPathComponent < $1.lastPathComponent }
             for item in sortedItems {
+                guard results.count < maxFiles else { return }
                 let name = item.lastPathComponent
                 let rel = relPrefix.isEmpty ? name : "\(relPrefix)/\(name)"
-                let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
                 if values?.isSymbolicLink == true { continue }
 
-                let isDir = values?.isDirectory == true
-                if isDir {
+                if values?.isDirectory == true {
                     if ignoredDirectories.contains(name) { continue }
-                    if item.pathExtension.lowercased() == "xcodeproj" {
+                    let ext = item.pathExtension.lowercased()
+                    if ext == "xcodeproj" {
                         results.append(WalkEntry(relativePath: rel, url: item))
                         continue
                     }
+                    if ignoredDirectoryExtensions.contains(ext) { continue }
                     walk(dir: item, relPrefix: rel, depth: depth + 1)
-                } else {
+                } else if values?.isRegularFile == true {
                     results.append(WalkEntry(relativePath: rel, url: item))
                 }
             }
@@ -437,7 +443,7 @@ enum RepoInitAnalyzer {
     private static func topDirectory(of relativePath: String) -> String? {
         let components = relativePath.split(separator: "/")
         guard components.count > 1 else { return nil }
-        return String(components[0])
+        return trimmedNonEmpty(String(components[0]))
     }
 
     private static func addSourcePath(
@@ -445,7 +451,7 @@ enum RepoInitAnalyzer {
         for platform: FaberPlatform,
         into map: inout [FaberPlatform: [String]]
     ) {
-        guard let path, !path.isEmpty else { return }
+        guard let path = trimmedNonEmpty(path) else { return }
         var list = map[platform] ?? []
         if !list.contains(path) {
             list.append(path)
@@ -511,17 +517,19 @@ enum RepoInitAnalyzer {
         else {
             return nil
         }
-        let app = (obj["app"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scheme = (obj["deepLinkScheme"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let webBaseURL = (obj["webBaseURL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let macOSBundleID = (obj["macOSBundleID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targets = obj["targets"] as? [String: String] ?? [:]
+        let rawTargets = obj["targets"] as? [String: String] ?? [:]
+        var cleanTargets: [String: String] = [:]
+        for (k, v) in rawTargets {
+            if let ck = trimmedNonEmpty(k), let cv = trimmedNonEmpty(v) {
+                cleanTargets[ck] = cv
+            }
+        }
         return RoutesJSONInfo(
-            app: app?.isEmpty == false ? app : nil,
-            deepLinkScheme: scheme?.isEmpty == false ? scheme : nil,
-            webBaseURL: webBaseURL?.isEmpty == false ? webBaseURL : nil,
-            macOSBundleID: macOSBundleID?.isEmpty == false ? macOSBundleID : nil,
-            targets: targets
+            app: trimmedNonEmpty(obj["app"] as? String),
+            deepLinkScheme: trimmedNonEmpty(obj["deepLinkScheme"] as? String),
+            webBaseURL: trimmedNonEmpty(obj["webBaseURL"] as? String),
+            macOSBundleID: trimmedNonEmpty(obj["macOSBundleID"] as? String),
+            targets: cleanTargets
         )
     }
 
@@ -536,7 +544,7 @@ enum RepoInitAnalyzer {
         else {
             return nil
         }
-        let name = (obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmedNonEmpty(obj["name"] as? String)
         let scripts = (obj["scripts"] as? [String: String]) ?? [:]
         let deps = ((obj["dependencies"] as? [String: Any]) ?? [:])
             .merging((obj["devDependencies"] as? [String: Any]) ?? [:]) { a, _ in a }
@@ -554,33 +562,26 @@ enum RepoInitAnalyzer {
             return webScriptTokens.contains { lower.contains($0) }
         }
         return PackageJSONInfo(
-            name: name?.isEmpty == false ? name : nil,
+            name: name,
             hasWebMarkers: hasWebDep || hasWebScript
         )
     }
 
     private static func extractPlistURLSchemes(from text: String) -> [String] {
-        guard let block = firstRegexGroup(
-            #"<key>\s*CFBundleURLSchemes\s*</key>\s*<array>([\s\S]*?)</array>"#,
-            in: text
-        ) else {
+        guard let block = firstMatch(plistSchemesBlockRegex, in: text) else {
             return []
         }
-        return allRegexGroup1(#"<string>\s*([^<\s]+)\s*</string>"#, in: block)
+        return allMatches(plistStringItemRegex, in: block)
     }
 
     private static func extractYAMLURLSchemes(from text: String) -> [String] {
         var schemes: [String] = []
-        // Inline array: CFBundleURLSchemes: [foo, bar]
-        if let inline = firstRegexGroup(#"CFBundleURLSchemes:\s*\[([^\]]+)\]"#, in: text) {
+        if let inline = firstMatch(yamlInlineSchemesRegex, in: text) {
             for item in inline.split(separator: ",") {
                 let cleaned = item.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
                 if !cleaned.isEmpty { schemes.append(cleaned) }
             }
         }
-        // Block array:
-        // CFBundleURLSchemes:
-        //   - foo
         let lines = text.components(separatedBy: .newlines)
         var inSchemes = false
         var baseIndent = 0
@@ -613,7 +614,7 @@ enum RepoInitAnalyzer {
               !lower.contains("$"),
               !lower.contains("{"),
               !lower.contains("}"),
-              lower.range(of: #"^[a-z][a-z0-9+.-]*$"#, options: .regularExpression) != nil
+              hasMatch(validSchemeRegex, in: lower)
         else {
             return false
         }
@@ -628,16 +629,15 @@ enum RepoInitAnalyzer {
         swiftPackageName: String?,
         repoURL: URL
     ) -> String {
-        if let name = routesManifestAppName, !name.isEmpty { return name }
-        if let name = projectYmlName, !name.isEmpty { return name }
-        if let name = slnOrXcodeprojName, !name.isEmpty { return name }
-        if let rawPkg = rootPackageJSONName, !rawPkg.isEmpty {
+        if let name = trimmedNonEmpty(routesManifestAppName) { return name }
+        if let name = trimmedNonEmpty(projectYmlName) { return name }
+        if let name = trimmedNonEmpty(slnOrXcodeprojName) { return name }
+        if let rawPkg = trimmedNonEmpty(rootPackageJSONName) {
             let cleaned = rawPkg.hasPrefix("@") ? String(rawPkg.split(separator: "/").last ?? Substring(rawPkg)) : rawPkg
-            if !cleaned.isEmpty { return cleaned }
+            if let final = trimmedNonEmpty(cleaned) { return final }
         }
-        if let name = swiftPackageName, !name.isEmpty { return name }
-        let folder = repoURL.lastPathComponent
-        return folder.isEmpty ? "App" : folder
+        if let name = trimmedNonEmpty(swiftPackageName) { return name }
+        return trimmedNonEmpty(repoURL.lastPathComponent) ?? "App"
     }
 
     private static func sanitizeProjectID(_ appName: String) -> String {
@@ -655,6 +655,13 @@ enum RepoInitAnalyzer {
         }
         while result.hasSuffix("-") { result.removeLast() }
         return result.isEmpty ? "app" : result
+    }
+
+    private static func trimmedNonEmpty(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     // MARK: - YAML Generation
@@ -729,14 +736,14 @@ enum RepoInitAnalyzer {
         macOSBundleID: String?,
         targetApps: [String: String]
     ) -> String? {
-        if let mapped = targetApps[platform.rawValue], !mapped.isEmpty {
+        if let mapped = trimmedNonEmpty(targetApps[platform.rawValue]) {
             return mapped
         }
         switch platform {
         case .web:
-            return webBaseURL
+            return trimmedNonEmpty(webBaseURL)
         case .macos:
-            return macOSBundleID
+            return trimmedNonEmpty(macOSBundleID)
         default:
             return nil
         }
@@ -751,22 +758,36 @@ enum RepoInitAnalyzer {
         }
     }
 
-    private static func yamlQuoted(_ value: String) -> String {
-        let escaped = value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
-            .replacingOccurrences(of: "\r", with: "\\r")
-            .replacingOccurrences(of: "\t", with: " ")
-        return "\"\(escaped)\""
+    static func yamlQuoted(_ value: String) -> String {
+        var out = "\""
+        out.reserveCapacity(value.count + 2)
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x22: out += "\\\""
+            case 0x5C: out += "\\\\"
+            case 0x08: out += "\\b"
+            case 0x09: out += "\\t"
+            case 0x0A: out += "\\n"
+            case 0x0C: out += "\\f"
+            case 0x0D: out += "\\r"
+            case 0x00...0x1F, 0x7F, 0x85, 0x2028, 0x2029:
+                out += String(format: "\\u%04x", scalar.value)
+            default:
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        out += "\""
+        return out
     }
 
     // MARK: - Small File & Regex Helpers
 
     private static func readSmallData(at url: URL) -> Data? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = attrs[.size] as? NSNumber,
-              size.intValue <= maxReadBytes
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isSymbolicLink != true,
+              values.isRegularFile == true,
+              let size = values.fileSize,
+              size <= maxReadBytes
         else {
             return nil
         }
@@ -778,8 +799,12 @@ enum RepoInitAnalyzer {
         return String(data: data, encoding: .utf8)
     }
 
-    private static func firstRegexGroup(_ pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+    private static func hasMatch(_ regex: NSRegularExpression, in text: String) -> Bool {
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.firstMatch(in: text, range: range) != nil
+    }
+
+    private static func firstMatch(_ regex: NSRegularExpression, in text: String) -> String? {
         let range = NSRange(text.startIndex..., in: text)
         guard let match = regex.firstMatch(in: text, range: range),
               match.numberOfRanges > 1,
@@ -790,8 +815,7 @@ enum RepoInitAnalyzer {
         return String(text[r])
     }
 
-    private static func allRegexGroup1(_ pattern: String, in text: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+    private static func allMatches(_ regex: NSRegularExpression, in text: String) -> [String] {
         let range = NSRange(text.startIndex..., in: text)
         return regex.matches(in: text, range: range).compactMap { match -> String? in
             guard match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: text) else { return nil }

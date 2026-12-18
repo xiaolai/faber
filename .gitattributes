@@ -1,4 +1,6 @@
 # Preserve exact LF line endings on embedded and authoritative guidelines/spec assets
 # so SHA-256 digests verified against pins.lock.json stay identical on macOS, Linux, and Windows.
 Sources/FaberSpecRegistry/Bundled/** text eol=lf
+Sources/FaberCLI/Bundled/** text eol=lf
 guidelines/** text eol=lf
+skills/faber/** text eol=lf

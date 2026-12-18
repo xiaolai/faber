@@ -26,38 +26,40 @@ faber init --dir <repo> --write --json
 Before implementing a screen, toolbar, sheet, modal, or navigation surface, fetch the platform-specific HIG rules and surface constraints:
 
 ```bash
-faber hig brief --platform <macos|ios|android|windows|linux|harmony|web> --surface <kind> --json
+faber hig brief --platform <macos|ios|android|windows|linux|harmony|web> --surface <id>[,<id>] --json
 ```
 
-Use `faber hig list --platform <os> --json` to browse available rules and `faber hig explain <rule-id> --json` for rationale and remediation details.
+Use `faber hig list --platform <os> --json` to browse available rules, `faber hig rule <id> [--platform <os>] --json` for rationale and remediation details, and `faber hig crosswalk <pattern> --json` to compare native constructs across all 7 OSes.
 
 ### 3. Verify Static, Asset-Binary & Live Visuals (`audit` / `gate` / `capture` / `compare`)
 Run automated checks across static code, compiled asset binaries, and live rendered surfaces before claiming a UI change is complete:
 
 ```bash
 # Static HIG and design-token audit
-faber audit --static --platform <os> --path <repo-or-dir> --json
+faber audit <source-dir> --static --platform <os> --json
 
 # Asset-binary / icon-bundle audit
-faber audit --asset <path-to-bundle-or-app> --json
+faber audit --assets --path <dir> [--platform <os>] --json
 
 # Conformance gate (CI / pre-merge check)
-faber gate <target-path> --strict --json
+faber gate <target-dir> --strict --json
 
 # Live capture (inspect rendered UI tree + screenshot evidence)
-faber inspect --platform <os> --target <target-id> --json
-faber live capture --platform <os> --out <dir> --json
+faber inspect --target <id> [--som] [--logs] --json
+faber live capture <route-id|all> --repo <path> --platforms <csv> --out <dir> --json
+faber live snapshot --platform <os> --out <png> --json
 
 # Visual comparison against canonical baselines (SSIM + pixel diff)
 faber diff <before.png> <after.png> --out <diff-sheet.png> --json
 faber matrix --manifest <faber.yaml> --json
 ```
 
-### 4. Promote Recurring UI Scars (`faber hig learn`)
-When visual review or real-device testing uncovers a repeatable UI defect, promote it into a permanent local HIG rule so the same regression never ships twice:
+### 4. Promote Recurring UI Scars (`faber hig learn` & `promote`)
+When visual review or real-device testing uncovers a repeatable UI defect, record the scar and promote it into a permanent rule so the same regression never ships twice:
 
 ```bash
-faber hig learn --platform <os> --id <rule-id> --title "<short title>" --pattern "<regex-or-check>" --json
+faber hig learn --id <scar> --inbox <dir> --platform <os> --tier <assets|static> --note "<short note>" --detect "<pattern>" --json
+faber hig promote --id <scar> --inbox <dir> [--apply --rules <file>] --json
 ```
 
 ## CLI `--json` Contract & Exit Codes
@@ -83,7 +85,7 @@ Core MCP tool families:
 - `faber_hig`, `faber_audit`, `faber_spec`, `faber_pins` — JIT Design Atlas rules, static/live/asset audits, and versioned specs
 - `faber_inspect`, `faber_act`, `faber_matrix`, `faber_diff`, `faber_baseline` — live observation, interaction, matrix capture, and visual diffing
 - `faber_icon` — cross-platform app icon project init, validation, and compilation
-- `faber_design_read`, `faber_design_mutate` — structured design-contract inspection and mutations
+- `faber_design_read`, `faber_design_run` — structured design-contract inspection and execution
 
 ## Strict Product Boundary
 

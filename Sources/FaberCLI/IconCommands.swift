@@ -43,7 +43,8 @@ extension CLIParser {
     }
 
     private static func parseRepoInit(_ args: [String]) throws -> CLICommand {
-        var directory: String?
+        var dirFlagValue: String?
+        var positionalDir: String?
         var write = false
         var force = false
         var json = false
@@ -65,19 +66,30 @@ extension CLIParser {
             } else if let (flag, inlineValue) = splitFlag(arg) {
                 switch flag {
                 case "--dir":
-                    directory = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    let value = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+                    guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw CLIError.usage("Option '--dir' requires a non-blank directory path.")
+                    }
+                    dirFlagValue = value
                 default:
                     throw CLIError.usage("Unknown option '\(flag)' for 'init'.")
                 }
-            } else if directory == nil {
-                directory = arg
+            } else if positionalDir == nil {
+                guard !arg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw CLIError.usage("Directory argument for 'init' must not be blank.")
+                }
+                positionalDir = arg
                 i += 1
             } else {
                 throw CLIError.usage("Unexpected positional argument '\(arg)' for 'init'.")
             }
         }
 
-        return .initRepo(directory: directory, write: write, force: force, json: json)
+        if dirFlagValue != nil && positionalDir != nil {
+            throw CLIError.usage("Cannot specify both '--dir' and a positional directory for 'init'.")
+        }
+
+        return .initRepo(directory: dirFlagValue ?? positionalDir, write: write, force: force, json: json)
     }
 
     private static func parseIconProjectInit(_ args: [String]) throws -> CLICommand {
