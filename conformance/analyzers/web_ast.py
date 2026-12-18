@@ -82,23 +82,21 @@ INLINE_HTML_OUTLINE_NONE_RE = re.compile(
 )
 _NOT_PSEUDO_RE = re.compile(r":not\([^)]*\)", re.IGNORECASE)
 _NOT_FOCUS_VISIBLE_RE = re.compile(r":not\(\s*:focus-visible\s*\)", re.IGNORECASE)
-_BORDER_FIELD_VAR_RE = re.compile(
-    r"^(?:var\s*\(\s*--[A-Za-z0-9_-]*border[-_]field\s*\)\s*)+$",
+_BORDER_FIELD_TOKEN_NAME_RE = re.compile(r"^--[A-Za-z0-9_-]*border[-_]field$", re.IGNORECASE)
+_INVALID_FOCUS_SEL_RE = re.compile(
+    r"(?:\[\s*aria-invalid\s*=\s*[\"']?true[\"']?\s*\]|:invalid\b)",
     re.IGNORECASE,
 )
-_INVALID_FOCUS_SEL_RE = re.compile(r"(?:aria-invalid\s*=\s*[\"']?true[\"']?|:invalid\b)", re.IGNORECASE)
-_SEMANTIC_ERROR_VAR_RE = re.compile(
-    r"^(?:var\s*\(\s*--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)\s*\)\s*)+$",
+_SEMANTIC_ERROR_TOKEN_NAME_RE = re.compile(
+    r"^--[A-Za-z0-9_-]*(?:danger|error|destructive|invalid)$",
     re.IGNORECASE,
 )
 _META_TAG_RE = re.compile(r"""<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.IGNORECASE | re.DOTALL)
 _CONTENT_ATTR_BEFORE_RE = re.compile(r"(?:^|\s)content\s*=\s*$", re.IGNORECASE)
 _INVISIBLE_SHADOW_VALS = frozenset({"none", "0", "0px", "initial", "unset", "inherit"})
 _IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
-_TRANSPARENT_SHADOW_COLOR_RE = re.compile(
-    r"(?:\btransparent\b|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?%?\s*\)|/\s*0(?:\.0+)?%?\s*\)|#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b)",
-    re.IGNORECASE,
-)
+_ZERO_ALPHA_HEX_RE = re.compile(r"(?:#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b)", re.IGNORECASE)
+_COLOR_FN_RE = re.compile(r"\b(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\s*\(([^()]*)\)", re.IGNORECASE)
 _CSS_LENGTH_TOKEN_RE = re.compile(
     r"^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|pt|ch|vh|vw|vmin|vmax|%)?|0)$",
     re.IGNORECASE,
@@ -290,13 +288,117 @@ def _all_selectors_are_focus(selector: str) -> bool:
     return bool(parts) and all(_is_focus_subject(p) for p in parts)
 
 
+def _is_semantic_var_expr(val: str, token_name_re: re.Pattern[str]) -> bool:
+    """Recursively validate 1-4 whitespace-separated `var(--name[, fallback])` calls against `token_name_re`."""
+    s = val.strip()
+    if not s:
+        return False
+    # Extract top-level `var(...)` tokens; reject any non-var trailing/extra tokens
+    pos = 0
+    n = len(s)
+    count = 0
+    while pos < n:
+        while pos < n and s[pos].isspace():
+            pos += 1
+        if pos >= n:
+            break
+        m = re.match(r"var\s*\(", s[pos:], re.IGNORECASE)
+        if not m:
+            return False
+        open_idx = pos + m.end() - 1
+        depth = 1
+        j = open_idx + 1
+        while j < n and depth > 0:
+            if s[j] == "(":
+                depth += 1
+            elif s[j] == ")":
+                depth -= 1
+            j += 1
+        if depth != 0:
+            return False
+        inner = s[open_idx + 1 : j - 1].strip()
+        # Split inner at first top-level comma into (var_name, optional_fallback)
+        comma_idx = -1
+        d = 0
+        for idx, ch in enumerate(inner):
+            if ch == "(":
+                d += 1
+            elif ch == ")":
+                d -= 1
+            elif ch == "," and d == 0:
+                comma_idx = idx
+                break
+        if comma_idx == -1:
+            var_name = inner
+            if not token_name_re.match(var_name):
+                return False
+        else:
+            var_name = inner[:comma_idx].strip()
+            fallback = inner[comma_idx + 1 :].strip()
+            if not token_name_re.match(var_name):
+                return False
+            if not _is_semantic_var_expr(fallback, token_name_re):
+                return False
+        count += 1
+        pos = j
+    return count > 0
+
+
+def _strip_balanced_fn(text: str, fn_name: str) -> str:
+    """Remove balanced `fn_name(...)` calls from CSS value text."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    lower = text.lower()
+    prefix = f"{fn_name.lower()}("
+    while i < n:
+        if lower.startswith(prefix, i) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_-")):
+            j = i + len(prefix)
+            depth = 1
+            while j < n and depth > 0:
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                j += 1
+            i = j
+            continue
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+def _is_zero_alpha_token(tok: str) -> bool:
+    return bool(re.match(r"^[+-]?(?:0(?:\.0+)?|\.0+)%?$", tok.strip()))
+
+
+def _is_transparent_color_expr(layer: str) -> bool:
+    """Return True if `layer` specifies a fully transparent color (ignoring `transparent` inside `color-mix(...)`)."""
+    without_mix = _strip_balanced_fn(layer, "color-mix")
+    if re.search(r"\btransparent\b", without_mix, re.IGNORECASE):
+        return True
+    if _ZERO_ALPHA_HEX_RE.search(without_mix):
+        return True
+    for cm in _COLOR_FN_RE.finditer(without_mix):
+        args_str = cm.group(1).strip()
+        if "/" in args_str:
+            alpha_part = args_str.rsplit("/", 1)[1].strip()
+            if _is_zero_alpha_token(alpha_part):
+                return True
+        else:
+            comma_args = [a.strip() for a in args_str.split(",")]
+            if len(comma_args) == 4 and _is_zero_alpha_token(comma_args[3]):
+                return True
+    return False
+
+
 def _is_invalid_focus_selector(selector: str) -> bool:
-    """Return True only when every comma-separated selector's subject targets an invalid state outside `:not/:is/:where`."""
+    """Return True only when every comma-separated selector's subject directly targets an invalid state (excluding `:not/:is/:where/:has`)."""
     parts = _split_top_level_selectors(selector)
     if not parts:
         return False
     for p in parts:
-        subj = _strip_functional_pseudos(_selector_subject(p), ("not", "is", "where"))
+        subj = _strip_functional_pseudos(_selector_subject(p), ("not", "is", "where", "has"))
         if not _INVALID_FOCUS_SEL_RE.search(subj):
             return False
     return True
@@ -328,7 +430,7 @@ def _is_visible_shadow_value(clean_val: str) -> bool:
     for layer in layers:
         if layer in _INVISIBLE_SHADOW_VALS:
             continue
-        if _TRANSPARENT_SHADOW_COLOR_RE.search(layer):
+        if _is_transparent_color_expr(layer):
             continue
         if _is_zero_geometry_shadow_layer(layer):
             continue
@@ -402,7 +504,7 @@ def _has_focus_visible_indicator(code: str) -> bool:
             if p == "box-shadow":
                 if _is_visible_shadow_value(v):
                     return True
-            elif v not in _INVISIBLE_SHADOW_VALS and not _TRANSPARENT_SHADOW_COLOR_RE.search(v):
+            elif v not in _INVISIBLE_SHADOW_VALS and not _is_transparent_color_expr(v):
                 return True
     return False
 
@@ -594,9 +696,10 @@ def analyze_css(
                     )
                 if prop == "border-color":
                     clean_border_val = _IMPORTANT_RE.sub("", val).strip()
-                    is_field_border_var = bool(_BORDER_FIELD_VAR_RE.match(clean_border_val))
+                    is_field_border_var = _is_semantic_var_expr(clean_border_val, _BORDER_FIELD_TOKEN_NAME_RE)
                     is_invalid_semantic_err = bool(
-                        _is_invalid_focus_selector(selector) and _SEMANTIC_ERROR_VAR_RE.match(clean_border_val)
+                        _is_invalid_focus_selector(selector)
+                        and _is_semantic_var_expr(clean_border_val, _SEMANTIC_ERROR_TOKEN_NAME_RE)
                     )
                     if not is_field_border_var and not is_invalid_semantic_err and not has_allow_comment(
                         raw_lines, line_no, "raw-color", aliases=("TOK-002", "web.color.semantic")

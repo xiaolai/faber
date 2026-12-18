@@ -278,7 +278,44 @@ extension OrthogonalCommands {
         let ruleKey = appleCanonicalRuleKey(finding)
         let line = (finding["line"] as? Int) ?? 0
         let snippet = ((finding["snippet"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(ruleKey)|\(repoRelPath)|\(line)|\(snippet)"
+        let severity = ((finding["severity"] as? String) ?? "error").lowercased()
+        let confidence = ((finding["confidence"] as? String) ?? "measured").lowercased()
+        return "\(ruleKey)|\(repoRelPath)|\(line)|\(snippet)|\(severity)|\(confidence)"
+    }
+
+    private static func scopedBaselineFile(
+        originalBaselinePath: String,
+        platform: String,
+        sourceDirRel: String
+    ) -> URL? {
+        let url = URL(fileURLWithPath: originalBaselinePath)
+        guard let data = try? Data(contentsOf: url),
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (raw["mode"] as? String) == "multi-platform",
+              let results = raw["results"] as? [[String: Any]] else {
+            return nil
+        }
+        guard let matched = results.first(where: { ($0["platform"] as? String)?.lowercased() == platform.lowercased() }) else {
+            return nil
+        }
+        var combined: [[String: Any]] = []
+        if let fs = matched["findings"] as? [[String: Any]] { combined.append(contentsOf: fs) }
+        if let dfs = matched["deduplicatedFindings"] as? [[String: Any]] { combined.append(contentsOf: dfs) }
+        let hasScopedTag = combined.contains { $0["sourceDir"] != nil }
+        guard hasScopedTag else { return nil }
+        let filtered = combined.filter { item in
+            let sd = (item["sourceDir"] as? String) ?? ""
+            return sd == sourceDirRel
+        }
+        let scopedPayload: [String: Any] = [
+            "platform": platform,
+            "findings": filtered,
+        ]
+        guard let encoded = try? JSONSerialization.data(withJSONObject: scopedPayload) else { return nil }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-scoped-baseline-\(UUID().uuidString).json")
+        guard (try? encoded.write(to: tmp)) != nil else { return nil }
+        return tmp
     }
 
     private static func runMultiPlatformStaticAudit(
@@ -320,11 +357,25 @@ extension OrthogonalCommands {
             var lastObj: [String: Any] = [:]
 
             for dir in item.dirs {
+                let sourceDirRel = repoRelativeFindingPath(dir.path, dir: baseDir, baseDir: baseDir)
                 var subCommand = command
                 subCommand.platform = item.platform.rawValue
                 subCommand.platformExplicit = true
                 subCommand.targetPath = dir.path
                 subCommand.json = true
+
+                var tempScopedBaseline: URL? = nil
+                if item.dirs.count > 1, let baseBaseline = command.baseline {
+                    tempScopedBaseline = scopedBaselineFile(
+                        originalBaselinePath: baseBaseline,
+                        platform: item.platform.rawValue,
+                        sourceDirRel: sourceDirRel
+                    )
+                    if let scoped = tempScopedBaseline {
+                        subCommand.baseline = scoped.path
+                    }
+                }
+                defer { if let scoped = tempScopedBaseline { try? FileManager.default.removeItem(at: scoped) } }
 
                 let output = try higAudit(subCommand)
                 if output.exitCode == 1 {
@@ -347,12 +398,15 @@ extension OrthogonalCommands {
                 if let fs = obj["findings"] as? [[String: Any]] {
                     // Only deduplicate overlapping files across distinct `dirs`; preserve exact multiplicity within one scan.
                     var currentDirPaths = Set<String>()
-                    for f in fs {
+                    for var f in fs {
                         let relPath = repoRelativeFindingPath((f["path"] as? String) ?? "", dir: dir, baseDir: baseDir)
                         if !relPath.isEmpty && scannedFilePaths.contains(relPath) {
                             continue
                         }
                         if !relPath.isEmpty { currentDirPaths.insert(relPath) }
+                        if item.dirs.count > 1 {
+                            f["sourceDir"] = sourceDirRel
+                        }
                         mergedFindings.append(f)
                         mergedRelPaths.append(relPath)
                     }
@@ -400,7 +454,10 @@ extension OrthogonalCommands {
                 collected[iosIndex].deduplicatedFindings = dedupedIOSFindings
                 collected[iosIndex].deduplicatedSharedCount = dedupedIOSFindings.count
                 collected[iosIndex].deduplicatedAgainst = "macos"
-                if collected[iosIndex].hadFail && uniqueIOSFindings.filter({ $0["mutedReason"] == nil }).isEmpty {
+                // Never clear iOS's blocking status if macOS is not also failing.
+                if collected[iosIndex].hadFail
+                    && collected[macIndex].hadFail
+                    && uniqueIOSFindings.filter({ $0["mutedReason"] == nil }).isEmpty {
                     collected[iosIndex].hadFail = false
                 }
             }

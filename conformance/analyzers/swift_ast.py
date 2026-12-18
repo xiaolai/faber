@@ -646,6 +646,69 @@ def _check_apple_hig_rules(
                 )
 
 
+def _mask_inactive_platform_branches(source: str, platform: str) -> str:
+    """Blank out `#if os(...)` / `#elseif` / `#else` branches that are unsatisfiable on `platform`, preserving exact line numbers."""
+    plat = platform.lower()
+    if plat not in ("macos", "ios") or "#if" not in source:
+        return source
+    target_os = "macOS" if plat == "macos" else "iOS"
+    out_lines: List[str] = []
+    # Stack entries: (branch_active: bool, any_prev_guaranteed_true: bool, parent_active: bool)
+    stack: List[Tuple[bool, bool, bool]] = []
+    for raw_line in source.splitlines(keepends=True):
+        stripped = raw_line.strip()
+        m_if = re.match(r"^#\s*if\s+(.+)$", stripped)
+        m_elseif = re.match(r"^#\s*elseif\s+(.+)$", stripped)
+        m_else = re.match(r"^#\s*else\b", stripped)
+        m_endif = re.match(r"^#\s*endif\b", stripped)
+
+        parent_active = stack[-1][0] if stack else True
+        if m_if:
+            cond = m_if.group(1)
+            if re.search(r"\bos\(\s*(?:macOS|iOS)\s*\)", cond):
+                sat = _eval_swift_if_cond_for_os(cond, target_os)
+                # Guaranteed true when `!cond` is unsatisfiable on target_os
+                neg_sat = _eval_swift_if_cond_for_os(f"!({cond})", target_os)
+                active = parent_active and (sat is not False)
+                guaranteed = (sat is True) and (neg_sat is False)
+            else:
+                active = parent_active
+                guaranteed = False
+            stack.append((active, guaranteed, parent_active))
+            out_lines.append(raw_line)
+        elif m_elseif and stack:
+            _, prev_guaranteed, p_active = stack.pop()
+            cond = m_elseif.group(1)
+            if prev_guaranteed:
+                active = False
+                guaranteed = True
+            elif re.search(r"\bos\(\s*(?:macOS|iOS)\s*\)", cond):
+                sat = _eval_swift_if_cond_for_os(cond, target_os)
+                neg_sat = _eval_swift_if_cond_for_os(f"!({cond})", target_os)
+                active = p_active and (sat is not False)
+                guaranteed = (sat is True) and (neg_sat is False)
+            else:
+                active = p_active
+                guaranteed = False
+            stack.append((active, prev_guaranteed or guaranteed, p_active))
+            out_lines.append(raw_line)
+        elif m_else and stack:
+            _, prev_guaranteed, p_active = stack.pop()
+            active = p_active and (not prev_guaranteed)
+            stack.append((active, True, p_active))
+            out_lines.append(raw_line)
+        elif m_endif and stack:
+            stack.pop()
+            out_lines.append(raw_line)
+        else:
+            if parent_active:
+                out_lines.append(raw_line)
+            else:
+                newline = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
+                out_lines.append(newline)
+    return "".join(out_lines)
+
+
 def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos") -> Tuple[List[Finding], Dict[str, Any]]:
     """Analyze a Swift source file for Tier 1 scar rules and return `(findings, metadata)`."""
     findings: List[Finding] = []
@@ -654,6 +717,8 @@ def analyze_swift_with_meta(path: Path, source: str, *, platform: str = "macos")
     # Generated/DS.swift is verified by Tier 0 SHA-256 lock, not scanned as UI consumer code
     if path.name == "DS.swift" and "Generated" in path.parts:
         return findings, {"parser_backend": get_parser_backend()}
+
+    source = _mask_inactive_platform_branches(source, platform)
 
     root, source_bytes, backend = parse_source("swift", source)
     raw_lines = source.splitlines()

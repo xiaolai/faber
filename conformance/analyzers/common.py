@@ -706,6 +706,78 @@ def has_token_arithmetic(expr: str, token_prefixes: Sequence[str]) -> bool:
 _CONTINUATION_TAIL_RE = re.compile(r"(?:\?\?|\|\||[?:=(,{])\s*$")
 
 
+def _extract_local_expression_clause(raw_line: str, col_start: int, lit_len: int) -> Tuple[str, int]:
+    """Extract the immediate expression/prop clause containing the literal at `col_start` (stopping at `;`, `,`, or JSX prop boundaries)."""
+    # Walk backward from col_start respecting balanced (), {}, [] to find enclosing clause boundary
+    depth_p = depth_b = depth_k = 0
+    clause_start = 0
+    i = col_start - 1
+    while i >= 0:
+        ch = raw_line[i]
+        if ch == ")":
+            depth_p += 1
+        elif ch == "(":
+            if depth_p > 0:
+                depth_p -= 1
+            else:
+                # Include callee identifier right before '(' (e.g. `Text(currentShortcut ?? "Unassigned")`)
+                j = i - 1
+                while j >= 0 and (raw_line[j].isalnum() or raw_line[j] in "_."):
+                    j -= 1
+                clause_start = j + 1
+                break
+        elif ch == "}":
+            depth_b += 1
+        elif ch == "{":
+            if depth_b > 0:
+                depth_b -= 1
+            else:
+                # Include JSX prop name right before '={' (e.g. `shortcut={key ?? "Unassigned"}`)
+                prefix = raw_line[:i].rstrip()
+                m_prop = re.search(r"([A-Za-z_][A-Za-z0-9_-]*)\s*=$", prefix)
+                clause_start = m_prop.start(1) if m_prop else i + 1
+                break
+        elif ch == "]":
+            depth_k += 1
+        elif ch == "[":
+            if depth_k > 0:
+                depth_k -= 1
+            else:
+                clause_start = i + 1
+                break
+        elif depth_p == 0 and depth_b == 0 and depth_k == 0 and ch in (";", ","):
+            clause_start = i + 1
+            break
+        i -= 1
+
+    clause_end = raw_line.find(";", col_start + lit_len)
+    if clause_end == -1:
+        clause_end = len(raw_line)
+    # Also stop at unnested ',' or '}' after the literal
+    d_p = d_b = 0
+    for k in range(col_start + lit_len, clause_end):
+        c = raw_line[k]
+        if c == "(":
+            d_p += 1
+        elif c == ")":
+            if d_p == 0:
+                clause_end = k
+                break
+            d_p -= 1
+        elif c == "{":
+            d_b += 1
+        elif c == "}":
+            if d_b == 0:
+                clause_end = k
+                break
+            d_b -= 1
+        elif c == "," and d_p == 0 and d_b == 0:
+            clause_end = k
+            break
+    stmt_start = raw_line.rfind(";", 0, col_start) + 1
+    return raw_line[clause_start:clause_end], stmt_start
+
+
 def is_hotkey_unassigned_context(
     lines: Sequence[str],
     line_no: int,
@@ -721,15 +793,11 @@ def is_hotkey_unassigned_context(
     idx = line_no - 1
     if not (0 <= idx < len(lines)):
         return False
-    # 1. Local expression clause on the same line (bounded by `;` so sibling statements on one line never leak)
+    # 1. Local expression/prop clause on the same line (so sibling props/statements never leak)
     raw_line = lines[idx]
     stmt_start = 0
     if col_start is not None and 0 <= col_start <= len(raw_line):
-        stmt_start = raw_line.rfind(";", 0, col_start) + 1
-        stmt_end = raw_line.find(";", col_start + len(lit))
-        if stmt_end == -1:
-            stmt_end = len(raw_line)
-        local_clause = raw_line[stmt_start:stmt_end]
+        local_clause, stmt_start = _extract_local_expression_clause(raw_line, col_start, len(lit))
     else:
         local_clause = raw_line
     same_line = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", local_clause)

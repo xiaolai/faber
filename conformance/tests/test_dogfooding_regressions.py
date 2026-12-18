@@ -662,6 +662,37 @@ def test_codex_round3_edge_cases_2159(tmp_path: Path):
     assert mac_sat == {"IosOrNotDebug.swift"}
     assert ios_sat == {"IosNotDebug.swift", "IosOrNotDebug.swift"}
 
+    # 6. Round 5 edge cases: conditional #if os(iOS) ... #else ... #endif branch masking, JSX sibling prop isolation,
+    #    color-mix(..., transparent) & 3-arg rgba(255, 0, 0) visible, 4-arg rgb(0,0,0,0) transparent,
+    #    [data-aria-invalid=true] & :has(:invalid) rejected, var(--ds-border-field, var(--border-field)) accepted
+    branched = (
+        "import SwiftUI\nstruct B: View {\n  var body: some View {\n"
+        "#if os(iOS)\n    Divider()\n#else\n    EmptyView()\n#endif\n  }\n}\n"
+    )
+    assert analyze_swift(Path("B.swift"), branched, platform="macos") == []
+    assert len(analyze_swift(Path("B.swift"), branched, platform="ios")) == 1
+
+    jsx_prop = 'export const X = () => <Row shortcut={key} owner={owner ?? "Unassigned"} />;'
+    assert any(f.rule_id == "OPT-003" for f in analyze_ts_html(Path("Row.tsx"), jsx_prop))
+
+    visible_mix = """
+    .mix:focus-visible { outline: none; box-shadow: inset 0 0 0 var(--w) color-mix(in srgb, currentColor 80%, transparent); }
+    .rgb3:focus-visible { outline: none; box-shadow: 0 0 0 var(--w) rgba(255, 0, 0); }
+    .fb:focus { border-color: var(--ds-border-field, var(--border-field)); }
+    """
+    vis_f = analyze_css(Path("vis.css"), visible_mix)
+    assert not any(f.rule_id in ("web.focus.outline-none", "TOK-002") for f in vis_f), vis_f
+
+    bad_r5 = """
+    .rgb4:focus-visible { outline: none; box-shadow: 0 0 0 var(--w) rgb(0, 0, 0, 0); }
+    input[data-aria-invalid="true"]:focus { border-color: var(--danger); }
+    .box:has(:invalid):focus { border-color: var(--danger); }
+    """
+    bad_r5_f = analyze_css(Path("bad5.css"), bad_r5)
+    assert len([f for f in bad_r5_f if f.rule_id == "web.focus.outline-none"]) == 1
+    assert len([f for f in bad_r5_f if f.rule_id == "TOK-002"]) == 2
+
+
 
 
 
