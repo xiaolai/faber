@@ -138,25 +138,20 @@ extension OrthogonalCommands {
     }
 
     static func hig(_ verb: HIGVerb) throws -> CLIOutput {
-        let registry = GuidelinesRegistry()
+        // Lock HIG queries directly to the verified embedded `FaberSpecRegistry` bundle
+        // so Mac CLI/MCP and `PortableGuidelinesStore` read the exact same version & bytes.
+        let registry = GuidelinesRegistry(specRegistry: .shared)
         switch verb {
         case .list(let platform, let limit, let offset, let compact, let json):
-            let resolvedOffset = max(0, offset ?? 0)
-            let resolvedLimit = min(500, max(1, limit ?? 50))
-            var params: [String: Any] = [
-                "op": "list",
-                "limit": resolvedLimit,
-                "offset": resolvedOffset,
-                "compact": compact,
-            ]
-            if let platform, !platform.isEmpty { params["platform"] = platform }
-            if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
+            let (resolvedLimit, resolvedOffset): (Int, Int)
+            do {
+                (resolvedLimit, resolvedOffset) = try PortableGuidelinesStore.validatePagination(limit: limit, offset: offset)
+            } catch {
+                throw CLIError.usage(error.localizedDescription)
+            }
             let all = try registry.loadRules(platform: try platform.map { try specPlatform($0) })
             return emitPaginatedHIG(all, offset: resolvedOffset, limit: resolvedLimit, compact: compact, json: json, noun: "rule(s)")
         case .rule(let id, let platform, let json):
-            var params: [String: Any] = ["op": "rule", "id": id]
-            if let platform, !platform.isEmpty { params["platform"] = platform }
-            if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
             guard let rule = try registry.rule(idOrAlias: id, platform: try platform.map { try specPlatform($0) }) else {
                 let receipt = CLIErrorReceipt.make(
                     message: "Unknown guideline '\(id)'.",
@@ -169,7 +164,6 @@ extension OrthogonalCommands {
             }
             return emit(rule, exit: 0, json: json, plain: "\(rule.id) \(rule.title)")
         case .crosswalk(let pattern, let json):
-            if let forwarded = try forward(method: "hig.query", params: ["op": "crosswalk", "pattern": pattern]) { return forwarded }
             guard let row = try registry.crosswalk(patternID: pattern) else {
                 let receipt = CLIErrorReceipt.make(
                     message: "Unknown crosswalk pattern '\(pattern)'.",
@@ -182,17 +176,12 @@ extension OrthogonalCommands {
             }
             return emit(row, exit: 0, json: json, plain: "\(row.id) \(row.title)")
         case .search(let query, let platform, let limit, let offset, let compact, let json):
-            let resolvedOffset = max(0, offset ?? 0)
-            let resolvedLimit = min(500, max(1, limit ?? 50))
-            var params: [String: Any] = [
-                "op": "search",
-                "query": query,
-                "limit": resolvedLimit,
-                "offset": resolvedOffset,
-                "compact": compact,
-            ]
-            if let platform, !platform.isEmpty { params["platform"] = platform }
-            if let forwarded = try forward(method: "hig.query", params: params) { return forwarded }
+            let (resolvedLimit, resolvedOffset): (Int, Int)
+            do {
+                (resolvedLimit, resolvedOffset) = try PortableGuidelinesStore.validatePagination(limit: limit, offset: offset)
+            } catch {
+                throw CLIError.usage(error.localizedDescription)
+            }
             let all = try registry.searchRules(query: query, platform: try platform.map { try specPlatform($0) })
             return emitPaginatedHIG(all, offset: resolvedOffset, limit: resolvedLimit, compact: compact, json: json, noun: "match(es)")
         }

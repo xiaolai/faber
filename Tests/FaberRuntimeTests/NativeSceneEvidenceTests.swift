@@ -639,4 +639,235 @@ struct NativeSceneEvidenceTests {
         #expect(misidentifications == 0)
         #expect(falseUnknownUpgrades == 0)
     }
+
+    // MARK: - Audit High 1 Regressions
+
+    @Test("Evaluator requires exact single-PID match and rejects missing PID, launchGeneration, SHA-256, and toggle evidence")
+    func strictSinglePIDAndMissingEvidenceRejection() throws {
+        let obs = try makeObservation(tree: makeCheckboxTree(selected: Set(Self.allPlatforms)))
+        let expectation = try makeExpectation()
+
+        // 1. matchingPIDs contains a single PID that does not equal identity.pid -> ambiguousPID
+        let mismatchedPIDReport = NativeSceneEvidenceEvaluator.evaluate(
+            observation: obs,
+            evidence: NativeObservationMetadata(
+                routeObserved: Self.expectedRoute,
+                fixtureObserved: Self.expectedFixture,
+                processIdentity: makeIdentity(pid: 4200, matchingPIDs: [9999]),
+                helperProtocolVersion: 2
+            ),
+            expectation: expectation
+        )
+        #expect(mismatchedPIDReport.verdict == .incomparable)
+        #expect(mismatchedPIDReport.incomparableReasons.contains(.ambiguousPID))
+
+        // 2. Missing/non-positive PID -> unverifiedCleanLaunch
+        let zeroPIDReport = NativeSceneEvidenceEvaluator.evaluate(
+            observation: obs,
+            evidence: NativeObservationMetadata(
+                routeObserved: Self.expectedRoute,
+                fixtureObserved: Self.expectedFixture,
+                processIdentity: makeIdentity(pid: 0, matchingPIDs: []),
+                helperProtocolVersion: 2
+            ),
+            expectation: expectation
+        )
+        #expect(zeroPIDReport.verdict == .incomparable)
+        #expect(zeroPIDReport.incomparableReasons.contains(.unverifiedCleanLaunch))
+
+        // 3. Missing launchGeneration -> unverifiedCleanLaunch
+        let missingGenReport = NativeSceneEvidenceEvaluator.evaluate(
+            observation: obs,
+            evidence: NativeObservationMetadata(
+                routeObserved: Self.expectedRoute,
+                fixtureObserved: Self.expectedFixture,
+                processIdentity: makeIdentity(launchGeneration: "   "),
+                helperProtocolVersion: 2
+            ),
+            expectation: expectation
+        )
+        #expect(missingGenReport.verdict == .incomparable)
+        #expect(missingGenReport.incomparableReasons.contains(.unverifiedCleanLaunch))
+
+        // 4. Missing/malformed binarySHA256 even when expectation.expectedBinarySHA256 is nil -> unverifiedCleanLaunch
+        let noExpectedSHAExpectation = NativeSceneExpectation(
+            expectedRoute: Self.expectedRoute,
+            expectedFixture: Self.expectedFixture,
+            expectedBundleID: Self.expectedBundle,
+            expectedBinaryPath: Self.expectedBinaryPath,
+            expectedBinarySHA256: nil,
+            previousPID: 4100,
+            expectedWindowTitle: "Faber — Export",
+            requireSheet: true,
+            expectedViewport: try AgentRect(x: 0, y: 0, width: 640, height: 480),
+            expectedItemIDs: Self.allPlatforms,
+            expectedSelectedIDs: Set(Self.allPlatforms),
+            minimumHelperProtocolVersion: 2
+        )
+        let badSHAReport = NativeSceneEvidenceEvaluator.evaluate(
+            observation: obs,
+            evidence: NativeObservationMetadata(
+                routeObserved: Self.expectedRoute,
+                fixtureObserved: Self.expectedFixture,
+                processIdentity: makeIdentity(binarySHA256: ""),
+                helperProtocolVersion: 2
+            ),
+            expectation: noExpectedSHAExpectation
+        )
+        #expect(badSHAReport.verdict == .incomparable)
+        #expect(badSHAReport.incomparableReasons.contains(.unverifiedCleanLaunch))
+
+        // 5. Missing toggle coverage (expectedSelectedIDs not covered by expectedItemIDs) -> selectionStateUnknown
+        let uncoveredSelectionExpectation = NativeSceneExpectation(
+            expectedRoute: Self.expectedRoute,
+            expectedFixture: Self.expectedFixture,
+            expectedBundleID: Self.expectedBundle,
+            expectedBinaryPath: Self.expectedBinaryPath,
+            expectedBinarySHA256: Self.expectedBinarySHA,
+            previousPID: 4100,
+            expectedWindowTitle: "Faber — Export",
+            requireSheet: true,
+            expectedViewport: try AgentRect(x: 0, y: 0, width: 640, height: 480),
+            expectedItemIDs: ["apple", "android"],
+            expectedSelectedIDs: ["apple", "web"],
+            minimumHelperProtocolVersion: 2
+        )
+        let missingToggleReport = NativeSceneEvidenceEvaluator.evaluate(
+            observation: obs,
+            evidence: NativeObservationMetadata(
+                routeObserved: Self.expectedRoute,
+                fixtureObserved: Self.expectedFixture,
+                processIdentity: makeIdentity(),
+                helperProtocolVersion: 2
+            ),
+            expectation: uncoveredSelectionExpectation
+        )
+        #expect(missingToggleReport.verdict == .incomparable)
+        #expect(missingToggleReport.incomparableReasons.contains(.selectionStateUnknown))
+    }
+
+    @Test("Evaluator rejects unknown occlusion when foreground window evidence is absent or unverified")
+    func unknownOcclusionRejected() throws {
+        let obs = try makeObservation(tree: makeCheckboxTree(selected: Set(Self.allPlatforms)))
+        let expectation = try makeExpectation()
+
+        // 1. Missing foregroundWindowID (unknown occlusion even though occluded == false)
+        let unknownWindowIdentity = GuestProcessIdentity(
+            protocolVersion: 2,
+            bundleIdentifier: Self.expectedBundle,
+            pid: 4200,
+            launchGeneration: "4200-1700000000000000",
+            executablePath: Self.expectedBinaryPath,
+            binarySHA256: Self.expectedBinarySHA,
+            isFrontmost: true,
+            foregroundWindowTitle: "Faber — Export",
+            foregroundWindowOwnerPID: 4200,
+            foregroundWindowID: nil,
+            hasActiveSheet: true,
+            sheetTitle: "Export Icons",
+            sheetOwnerPID: 4200,
+            matchingPIDs: [4200]
+        )
+        let unknownWindowReport = NativeSceneEvidenceEvaluator.evaluate(
+            observation: obs,
+            evidence: NativeObservationMetadata(
+                routeObserved: Self.expectedRoute,
+                fixtureObserved: Self.expectedFixture,
+                processIdentity: unknownWindowIdentity,
+                occluded: false,
+                helperProtocolVersion: 2
+            ),
+            expectation: expectation
+        )
+        #expect(unknownWindowReport.verdict == .incomparable)
+        #expect(unknownWindowReport.incomparableReasons.contains(.occluded))
+
+        // 2. Explicit unverified occlusion fieldEvidence
+        let unverifiedFieldReport = NativeSceneEvidenceEvaluator.evaluate(
+            observation: obs,
+            evidence: NativeObservationMetadata(
+                routeObserved: Self.expectedRoute,
+                fixtureObserved: Self.expectedFixture,
+                processIdentity: makeIdentity(),
+                occluded: false,
+                helperProtocolVersion: 2,
+                fieldEvidence: [
+                    ObservedFieldEvidence(field: "occlusion", requested: "unoccluded", observed: nil, verified: false, reason: .occluded),
+                ]
+            ),
+            expectation: expectation
+        )
+        #expect(unverifiedFieldReport.verdict == .incomparable)
+        #expect(unverifiedFieldReport.incomparableReasons.contains(.occluded))
+    }
+
+    @Test("DesktopObservationDriver enables macOS identity observation by default and populates real occlusion, route, and fixture")
+    func desktopDriverDefaultProductionEvidence() throws {
+        let clearIdentityJSON = """
+        {"ok":true,"detail":"Verified","protocolVersion":2,"bundleIdentifier":"\(Self.expectedBundle)",
+         "pid":5200,"launchGeneration":"5200-1700000002000000","executablePath":"\(Self.expectedBinaryPath)",
+         "binarySHA256":"\(Self.expectedBinarySHA)","isFrontmost":true,"foregroundWindowTitle":"Faber — Export",
+         "foregroundWindowOwnerPID":5200,"foregroundWindowID":88,"hasActiveSheet":true,
+         "sheetTitle":"Export Icons","sheetOwnerPID":5200,"matchingPIDs":[5200]}
+        """
+        let occludedIdentityJSON = """
+        {"ok":true,"detail":"Verified","protocolVersion":2,"bundleIdentifier":"\(Self.expectedBundle)",
+         "pid":5200,"launchGeneration":"5200-1700000002000000","executablePath":"\(Self.expectedBinaryPath)",
+         "binarySHA256":"\(Self.expectedBinarySHA)","isFrontmost":false,"foregroundWindowTitle":"Other App",
+         "foregroundWindowOwnerPID":9999,"foregroundWindowID":99,"hasActiveSheet":true,
+         "sheetTitle":"Export Icons","sheetOwnerPID":5200,"matchingPIDs":[5200]}
+        """
+        let guest = MockGuestExecutor([
+            .init(exitCode: 0, stdoutString: clearIdentityJSON),
+            .init(exitCode: 0, stdoutString: occludedIdentityJSON),
+        ])
+        let driver = DesktopObservationDriver(executor: guest)
+        // Notice: no `observeIdentity: "1"` metadata flag required in production!
+        let session = makeSession(metadata: ["route": "forged.route", "fixture": "forged.fixture"])
+        let obs = try makeObservation(tree: makeCheckboxTree(selected: Set(Self.allPlatforms)))
+
+        let clearEvidence = try #require(try driver.observedEvidence(session, normalizedNodes: obs.nodes))
+        #expect(!clearEvidence.occluded)
+        #expect(clearEvidence.routeObserved == Self.expectedRoute)
+        #expect(clearEvidence.fixtureObserved == Self.expectedFixture)
+        #expect(clearEvidence.fieldEvidence.first { $0.field == "occlusion" }?.verified == true)
+
+        let occludedEvidence = try #require(try driver.observedEvidence(session, normalizedNodes: obs.nodes))
+        #expect(occludedEvidence.occluded)
+        #expect(occludedEvidence.fieldEvidence.first { $0.field == "occlusion" }?.verified == false)
+    }
+
+    @Test("Production NativeObservations and ExportSheetView/FaberApp wire evaluateScene, fixture gate, and AX markers")
+    func productionWiringContractCheck() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let nativeObsSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/FaberDaemonCore/NativeObservations.swift"),
+            encoding: .utf8
+        )
+        #expect(nativeObsSource.contains("evaluateSample("))
+        #expect(nativeObsSource.contains("sceneExpectation(from: live)"))
+        #expect(nativeObsSource.contains("latestSceneReport(for "))
+        #expect(nativeObsSource.contains("observedEvidence(live, normalizedNodes: normalizedNodes)"))
+
+        let faberAppSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/FaberApp/FaberApp.swift"),
+            encoding: .utf8
+        )
+        #expect(faberAppSource.contains("--design-fixture"))
+        #expect(faberAppSource.contains("FABER_DESIGN_FIXTURE"))
+        #expect(faberAppSource.contains("ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)"))
+
+        let exportSheetSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/FaberApp/IconStudio/ExportSheetView.swift"),
+            encoding: .utf8
+        )
+        #expect(exportSheetSource.contains("faber.route"))
+        #expect(exportSheetSource.contains("studio.export-sheet"))
+        #expect(exportSheetSource.contains("export.subtitle"))
+        #expect(exportSheetSource.contains("ExportSheetAccessibilityID.platformToggle(target)"))
+    }
 }

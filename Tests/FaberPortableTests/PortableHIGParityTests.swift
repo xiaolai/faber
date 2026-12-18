@@ -349,4 +349,107 @@ struct PortableHIGParityTests {
             #expect(cliReceipt.supportedOperations == ["hig/list", "design/describe"])
         }
     }
+
+    // MARK: - Audit High 6 & Med 1 Regressions
+
+    @Test("MCP 2025-06-18 exposes outputSchema in tools/list and structuredContent in tools/call for success and errors")
+    func mcp20250618StructuredOutputContract() throws {
+        let server = PortableMCPServer()
+        let defs = PortableMCPServer.toolDefinitions()
+        #expect(defs.count == 2)
+        for def in defs {
+            let obj = try #require(def.objectValue)
+            let schema = try #require(obj["outputSchema"]?.objectValue)
+            #expect(schema["type"]?.stringValue == "object")
+            let required = try #require(schema["required"]?.arrayValue)
+            #expect(!required.isEmpty)
+        }
+
+        // Success: faber_hig returns both content[0].text and structuredContent matching identically
+        let higResp = server.callTool(
+            name: "faber_hig",
+            arguments: ["op": .string("list"), "platform": .string("macos"), "limit": .int(3), "offset": .int(0)]
+        )
+        let higObj = try #require(higResp.objectValue)
+        #expect(higObj["isError"]?.boolValue == false)
+        let higStructured = try #require(higObj["structuredContent"]?.objectValue)
+        #expect(higStructured["ok"]?.boolValue == true)
+        #expect(higStructured["count"]?.intValue == 3)
+        #expect(higStructured["rules"]?.arrayValue?.count == 3)
+
+        // Success: faber_design_read returns structuredContent matching DesignDescribeReceipt
+        let designResp = server.callTool(
+            name: "faber_design_read",
+            arguments: ["op": .string("describe")]
+        )
+        let designObj = try #require(designResp.objectValue)
+        #expect(designObj["isError"]?.boolValue == false)
+        let designStructured = try #require(designObj["structuredContent"]?.objectValue)
+        #expect(designStructured["ok"]?.boolValue == true)
+        #expect(designStructured["guidelinesSHA256"]?.stringValue == FaberSpecRegistry.shared.pin.guidelinesSHA256)
+
+        // Error: structuredContent carries PortableCLIErrorReceipt
+        let errResp = server.callTool(
+            name: "faber_hig",
+            arguments: ["op": .string("list"), "limit": .int(0)]
+        )
+        let errObj = try #require(errResp.objectValue)
+        #expect(errObj["isError"]?.boolValue == true)
+        let errStructured = try #require(errObj["structuredContent"]?.objectValue)
+        #expect(errStructured["ok"]?.boolValue == false)
+        #expect(errStructured["exitCode"]?.intValue == 2)
+    }
+
+    @Test("Embedded FaberSpecRegistry bundle matches authoritative guidelines SHA-256, rule counts, LF line endings, and rejects corrupt bundles")
+    func canonicalBundleParityLFAndCorruptRejection() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        // 1. .gitattributes enforces LF on Bundled/**
+        let gitattributes = try String(
+            contentsOf: repoRoot.appendingPathComponent(".gitattributes"),
+            encoding: .utf8
+        )
+        #expect(gitattributes.contains("Sources/FaberSpecRegistry/Bundled/** text eol=lf"))
+
+        // 2. Embedded bundle vs authoritative guidelines/ directory: exact SHA-256, version, and rule count parity
+        let embeddedStore = PortableGuidelinesStore(registry: .shared)
+        let diskStore = try PortableGuidelinesStore.load(root: repoRoot)
+        #expect(embeddedStore.registry.registryVersion == diskStore.registry.registryVersion)
+        #expect(embeddedStore.registry.pin.guidelinesSHA256 == diskStore.registry.pin.guidelinesSHA256)
+
+        let embeddedAll = try embeddedStore.loadRules()
+        let diskAll = try diskStore.loadRules()
+        #expect(embeddedAll.count == diskAll.count)
+        #expect(embeddedAll.map(\.id) == diskAll.map(\.id))
+
+        for platform in PlatformID.allCases {
+            let embeddedBytes = try #require(embeddedStore.registry.rulePacks[platform])
+            let diskBytes = try #require(diskStore.registry.rulePacks[platform])
+            #expect(PureSwiftSHA256.hexDigest(of: embeddedBytes) == PureSwiftSHA256.hexDigest(of: diskBytes))
+            // Verify zero CRLF bytes in bundled rule packs
+            #expect(!embeddedBytes.contains(0x0D), "Found CR byte in bundled \(platform.guidelinesKey) rule pack")
+        }
+
+        // 3. Corrupt/tampered bundle fails explicitly instead of silently skipping
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-corrupt-bundle-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: repoRoot.appendingPathComponent("guidelines"),
+            to: tmpDir.appendingPathComponent("guidelines")
+        )
+        try FileManager.default.copyItem(
+            at: repoRoot.appendingPathComponent("stacks"),
+            to: tmpDir.appendingPathComponent("stacks")
+        )
+        let tamperedURL = tmpDir.appendingPathComponent("guidelines/macos/rules.yaml")
+        try Data("tampered: true\n".utf8).write(to: tamperedURL)
+        #expect(throws: Error.self) {
+            _ = try PortableGuidelinesStore.load(root: tmpDir)
+        }
+    }
 }

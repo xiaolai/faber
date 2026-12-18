@@ -94,6 +94,8 @@ public struct CrosswalkPattern: Codable, Equatable, Hashable, Sendable, Identifi
 
 public enum GuidelinesRegistryError: Error, LocalizedError, Equatable, Sendable {
     case guidelinesDirectoryNotFound(searchedPaths: [String])
+    case missingRulePack(platform: String, path: String)
+    case corruptBundle(detail: String)
     case invalidYAML(path: String, detail: String)
     case invalidJSON(path: String, detail: String)
 
@@ -101,6 +103,10 @@ public enum GuidelinesRegistryError: Error, LocalizedError, Equatable, Sendable 
         switch self {
         case .guidelinesDirectoryNotFound(let paths):
             "Guidelines directory not found. Searched: \(paths.joined(separator: ", "))."
+        case .missingRulePack(let platform, let path):
+            "Missing required rule pack for platform '\(platform)' at '\(path)'."
+        case .corruptBundle(let detail):
+            "Corrupt guidelines bundle: \(detail)"
         case .invalidYAML(let path, let detail):
             "Invalid YAML at '\(path)': \(detail)"
         case .invalidJSON(let path, let detail):
@@ -113,9 +119,26 @@ public enum GuidelinesRegistryError: Error, LocalizedError, Equatable, Sendable 
 
 public struct GuidelinesRegistry: Sendable {
     public let guidelinesDirectory: URL?
+    public let specRegistry: FaberSpecRegistry?
 
-    public init(guidelinesDirectory: URL? = nil) {
+    public init(guidelinesDirectory: URL? = nil, specRegistry: FaberSpecRegistry? = nil) {
         self.guidelinesDirectory = guidelinesDirectory
+        self.specRegistry = specRegistry
+    }
+
+    public init(specRegistry: FaberSpecRegistry) {
+        self.guidelinesDirectory = nil
+        self.specRegistry = specRegistry
+    }
+
+    /// Canonical embedded or explicitly bound spec registry version.
+    public var bundleVersion: String {
+        (specRegistry ?? .shared).registryVersion
+    }
+
+    /// Canonical embedded or explicitly bound `pins.lock.json` SHA-256 digest.
+    public var bundleSHA256: String {
+        (specRegistry ?? .shared).pin.guidelinesSHA256
     }
 
     public func resolveGuidelinesDirectory() throws -> URL {
@@ -202,52 +225,50 @@ public struct GuidelinesRegistry: Sendable {
     }
 
     public func loadRules(platform: PlatformID? = nil) throws -> [GuidelineRule] {
+        // Default path (no explicit filesystem override): lock strictly to the exact same
+        // embedded `FaberSpecRegistry` bundle and version as `PortableGuidelinesStore`.
+        if guidelinesDirectory == nil {
+            let store = PortableGuidelinesStore(registry: specRegistry ?? .shared)
+            return try store.loadRules(platform: platform)
+        }
+
         let root = try resolveGuidelinesDirectory()
         let fm = FileManager.default
-        let targetPlatforms: [String]
-        if let platform {
-            targetPlatforms = [platform.guidelinesKey]
-        } else {
-            let contents = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-            targetPlatforms = contents.compactMap { url in
-                var isDir: ObjCBool = false
-                if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-                    return url.lastPathComponent
+        let lockURL = root.appendingPathComponent("pins.lock.json")
+        if fm.fileExists(atPath: lockURL.path) {
+            let repoCandidate = root.deletingLastPathComponent()
+            if fm.fileExists(atPath: repoCandidate.appendingPathComponent("stacks").path) {
+                do {
+                    let store = try PortableGuidelinesStore.load(root: repoCandidate)
+                    return try store.loadRules(platform: platform)
+                } catch let error as GuidelinesRegistryError {
+                    throw error
+                } catch {
+                    throw GuidelinesRegistryError.corruptBundle(detail: error.localizedDescription)
                 }
-                return nil
-            }.sorted()
+            }
+        }
+
+        let targetPlatforms: [PlatformID]
+        if let platform {
+            targetPlatforms = [platform]
+        } else {
+            targetPlatforms = PlatformID.allCases.sorted { $0.guidelinesKey < $1.guidelinesKey }
         }
 
         var rules: [GuidelineRule] = []
-        for plat in targetPlatforms {
+        for target in targetPlatforms {
+            let plat = target.guidelinesKey
             let fileURL = root.appendingPathComponent(plat).appendingPathComponent("rules.yaml")
-            guard fm.fileExists(atPath: fileURL.path) else { continue }
-            let raw = try String(contentsOf: fileURL, encoding: .utf8)
-            let parsed = try MiniYAMLParser.parse(raw, path: fileURL.path)
-            guard let doc = parsed.mapValue else { continue }
-            let ruleList = doc["rules"]?.arrayValue ?? []
-            for item in ruleList {
-                guard let m = item.mapValue, let id = m["id"]?.stringValue else { continue }
-                let aliases = (m["legacy_aliases"]?.arrayValue ?? []).compactMap(\.stringValue)
-                rules.append(
-                    GuidelineRule(
-                        id: id,
-                        platform: doc["platform"]?.stringValue ?? plat,
-                        tier: m["tier"]?.stringValue ?? "static",
-                        severity: m["severity"]?.stringValue ?? "error",
-                        confidence: m["confidence"]?.stringValue ?? "measured",
-                        title: m["title"]?.stringValue ?? id,
-                        description: m["description"]?.stringValue ?? "",
-                        appliesWhen: m["applies_when"]?.stringValue ?? "",
-                        skipWhen: m["skip_when"]?.stringValue ?? "",
-                        officialCitation: m["official_citation"]?.stringValue ?? "",
-                        nativeFix: m["native_fix"]?.stringValue ?? "",
-                        legacyAliases: aliases,
-                        engineID: m["engine_id"]?.stringValue,
-                        since: m["since"]?.stringValue, until: m["until"]?.stringValue,
-                        threshold: m["threshold"]?.stringValue, goldenSnippet: m["golden_snippet"]?.stringValue
-                    )
-                )
+            guard fm.fileExists(atPath: fileURL.path) else {
+                throw GuidelinesRegistryError.missingRulePack(platform: plat, path: fileURL.path)
+            }
+            let data = try Data(contentsOf: fileURL)
+            do {
+                let parsed = try PortableGuidelinesStore.parseRules(from: data, platformKey: plat)
+                rules.append(contentsOf: parsed)
+            } catch let error as PortableGuidelinesError {
+                throw GuidelinesRegistryError.invalidYAML(path: fileURL.path, detail: error.localizedDescription)
             }
         }
         return rules

@@ -3,11 +3,96 @@ import FaberCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Restricted fixture launch configuration parsed from CLI flags (`--design-fixture`)
+/// or environment (`FABER_DESIGN_FIXTURE`). Never enables real filesystem export or pickers.
+struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
+    static let exportSheetIdentifiers: Set<String> = [
+        "export-sheet",
+        "studio.export-sheet",
+        "export",
+        "1",
+        "true",
+    ]
+
+    let fixtureID: String?
+    let syntheticAppName: String
+    let appearance: IconAppearance
+
+    var isExportSheetFixture: Bool {
+        guard let fixtureID else { return false }
+        return Self.exportSheetIdentifiers.contains(fixtureID.lowercased())
+    }
+
+    static func current() -> FaberDesignFixtureLaunchConfig {
+        parse(
+            arguments: ProcessInfo.processInfo.arguments,
+            environment: ProcessInfo.processInfo.environment
+        )
+    }
+
+    static func parse(
+        arguments: [String],
+        environment: [String: String]
+    ) -> FaberDesignFixtureLaunchConfig {
+        func cliOption(_ name: String) -> String? {
+            let prefix = "\(name)="
+            var idx = 0
+            while idx < arguments.count {
+                let arg = arguments[idx]
+                if arg == name {
+                    if idx + 1 < arguments.count, !arguments[idx + 1].hasPrefix("--") {
+                        return arguments[idx + 1]
+                    }
+                    return "studio.export-sheet"
+                }
+                if arg.hasPrefix(prefix) {
+                    return String(arg.dropFirst(prefix.count))
+                }
+                idx += 1
+            }
+            return nil
+        }
+
+        let rawFixture = (cliOption("--design-fixture") ?? environment["FABER_DESIGN_FIXTURE"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let fixtureID = (rawFixture?.isEmpty == false) ? rawFixture : nil
+
+        let rawAppName = (cliOption("--design-fixture-app-name") ?? environment["FABER_DESIGN_FIXTURE_APP_NAME"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let appName = (rawAppName?.isEmpty == false) ? rawAppName! : "SyntheticIcon"
+
+        let rawAppearance = (cliOption("--design-fixture-appearance") ?? environment["FABER_DESIGN_FIXTURE_APPEARANCE"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let appearance: IconAppearance = switch rawAppearance {
+        case "dark": .dark
+        case "clear": .clear
+        case "tinted": .tinted
+        default: .defaultLight
+        }
+
+        return FaberDesignFixtureLaunchConfig(
+            fixtureID: fixtureID,
+            syntheticAppName: appName,
+            appearance: appearance
+        )
+    }
+
+    @MainActor
+    func applyIfActive(to studioViewModel: StudioViewModel) {
+        guard isExportSheetFixture else { return }
+        studioViewModel.project.name = syntheticAppName
+        studioViewModel.selectedAppearance = appearance
+        studioViewModel.isShowingExportSheet = true
+    }
+}
+
 /// Pure declarative SwiftUI macOS 26+ Faber application shell.
 /// Under `-DFABER_APP_STORE`: compiles strictly Icon Studio (`"Faber - an icon smith"`) with zero daemon/runtime coupling.
 /// Direct build: single-window 3-column shell switching in-place between Workbench (`⌘0`), Icon Studio (`⇧⌘I`), and Design Atlas (`⇧⌘H`).
 @main
 struct FaberApp: App {
+    private let fixtureLaunchConfig = FaberDesignFixtureLaunchConfig.current()
     @State private var viewModel = StudioViewModel()
     #if !FABER_APP_STORE
     @State private var workbenchViewModel = WorkbenchViewModel()
@@ -87,8 +172,12 @@ struct FaberApp: App {
                 isInspectorPresented: $isInspectorPresented,
                 toolbarDisplayMode: toolbarDisplayModeBinding,
                 userCustomizedWindowFrame: $userCustomizedWindowFrame,
-                resetStageRequestCount: resetStageRequestCount
+                resetStageRequestCount: resetStageRequestCount,
+                fixtureMode: fixtureLaunchConfig.isExportSheetFixture
             )
+            .onAppear {
+                fixtureLaunchConfig.applyIfActive(to: viewModel)
+            }
             .frame(
                 minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
                 minHeight: StudioMetrics.windowMinHeight
@@ -174,8 +263,15 @@ struct FaberApp: App {
                 isInspectorPresented: $isInspectorPresented,
                 toolbarDisplayMode: toolbarDisplayModeBinding,
                 userCustomizedWindowFrame: $userCustomizedWindowFrame,
-                resetStageRequestCount: resetStageRequestCount
+                resetStageRequestCount: resetStageRequestCount,
+                fixtureMode: fixtureLaunchConfig.isExportSheetFixture
             )
+            .onAppear {
+                if fixtureLaunchConfig.isExportSheetFixture {
+                    activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
+                    fixtureLaunchConfig.applyIfActive(to: viewModel)
+                }
+            }
             .frame(
                 minWidth: StudioMetrics.sidebarCollapsedMinWindowWidth,
                 minHeight: WorkbenchMetrics.windowMinHeight
@@ -657,6 +753,7 @@ struct FaberMainWindowView: View {
     var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly)
     var userCustomizedWindowFrame: Binding<Bool> = .constant(false)
     var resetStageRequestCount: Int = 0
+    var fixtureMode: Bool = false
 
     @State private var selectedAtlasPlatformFilter: String?
     @State private var pendingEraAdoption: FaberEraTargetEditor.Adoption?
@@ -821,7 +918,7 @@ struct FaberMainWindowView: View {
                 reloadAtlasDigest()
             }
         }
-        .modifier(StudioDialogsModifier(viewModel: studioViewModel))
+        .modifier(StudioDialogsModifier(viewModel: studioViewModel, fixtureMode: fixtureMode))
         .confirmationDialog(
             "Use these rules?",
             isPresented: Binding(
@@ -873,6 +970,7 @@ struct StudioWorkspaceView: View {
     var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly)
     var userCustomizedWindowFrame: Binding<Bool> = .constant(false)
     var resetStageRequestCount: Int = 0
+    var fixtureMode: Bool = false
 
     var body: some View {
         FaberSplitWorkspaceShell(
@@ -913,12 +1011,13 @@ struct StudioWorkspaceView: View {
                 }
             }
         }
-        .modifier(StudioDialogsModifier(viewModel: viewModel))
+        .modifier(StudioDialogsModifier(viewModel: viewModel, fixtureMode: fixtureMode))
     }
 }
 
 private struct StudioDialogsModifier: ViewModifier {
     @Bindable var viewModel: StudioViewModel
+    var fixtureMode: Bool = false
     @Environment(\.undoManager) private var undoManager
 
     func body(content: Content) -> some View {
@@ -966,7 +1065,7 @@ private struct StudioDialogsModifier: ViewModifier {
                 }
             }
             .sheet(isPresented: $viewModel.isShowingExportSheet) {
-                ExportSheetView(viewModel: viewModel)
+                ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)
             }
     }
 }

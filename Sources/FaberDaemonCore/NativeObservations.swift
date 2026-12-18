@@ -16,11 +16,16 @@ final class NativeObservations: Sendable {
     }
     private let bindings = Mutex<[String: (snapshot: String, index: AXIdentityIndex)]>([:])
     private let tails = Mutex<[String: Tail]>([:])
+    private let sceneReports = Mutex<[String: NativeSceneReport]>([:])
 
     init(store: ArtifactStore, mobile: any NativeObservationDriver, desktop: any NativeObservationDriver) {
         self.store = store
         self.mobile = mobile
         self.desktop = desktop
+    }
+
+    func latestSceneReport(for sessionId: String) -> NativeSceneReport? {
+        sceneReports.withLock { $0[sessionId] }
     }
 
     private func driver(_ live: LiveSession) -> any NativeObservationDriver {
@@ -34,6 +39,7 @@ final class NativeObservations: Sendable {
     func close(_ live: LiveSession) {
         bindings.withLock { $0[live.sessionId] = nil }
         tails.withLock { $0[live.sessionId] = nil }
+        sceneReports.withLock { $0[live.sessionId] = nil }
         driver(live).close(live)
     }
 
@@ -109,10 +115,26 @@ final class NativeObservations: Sendable {
             let stable = matched && clock.now <= deadline
             if !retry || stable || clock.now >= deadline {
                 let normalizedNodes = try AXNormalizer.normalize(next)
-                let evidence = try source.observedEvidence(live)
-                // Strictly derive routeObserved from independent guest/AX observation —
+                let rawEvidence: NativeObservationMetadata?
+                if let desktopDriver = source as? DesktopObservationDriver {
+                    rawEvidence = try desktopDriver.observedEvidence(live, normalizedNodes: normalizedNodes)
+                } else {
+                    rawEvidence = try source.observedEvidence(live)
+                }
+                // Strictly derive routeObserved and fixtureObserved from independent guest/AX observation —
                 // never copy dispatched route/fixture parameters from LiveSession metadata.
-                let routeObserved = evidence?.routeObserved ?? AXNormalizer.extractObservedRoute(from: normalizedNodes)
+                let routeObserved = rawEvidence?.routeObserved ?? AXNormalizer.extractObservedRoute(from: normalizedNodes)
+                let fixtureObserved = rawEvidence?.fixtureObserved ?? AXNormalizer.extractObservedFixture(from: normalizedNodes)
+                let evidence = rawEvidence.map { ev in
+                    NativeObservationMetadata(
+                        routeObserved: routeObserved,
+                        fixtureObserved: fixtureObserved,
+                        processIdentity: ev.processIdentity,
+                        occluded: ev.occluded,
+                        helperProtocolVersion: ev.helperProtocolVersion,
+                        fieldEvidence: ev.fieldEvidence
+                    )
+                }
                 return Sample(frame: last, px: px, nodes: normalizedNodes, bracketed: exact,
                               skewMs: UInt((skew + 999_999) / 1_000_000), stable: stable,
                               routeObserved: routeObserved, evidence: evidence)
@@ -163,7 +185,71 @@ final class NativeObservations: Sendable {
 
     func inspect(_ request: InspectRequest, live: LiveSession) throws -> InspectObservation {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
-        return try observation(sample(live, until: deadline, retry: false), request: request, live: live)
+        let sampled = try sample(live, until: deadline, retry: false)
+        let observed = try observation(sampled, request: request, live: live)
+        if let expectation = Self.sceneExpectation(from: live) {
+            let report = evaluateSample(sampled, observed: observed, sessionId: live.sessionId, expectation: expectation)
+            if live.metadata["enforceSceneEvidence"] == "1" && !report.isPass {
+                let details = report.incomparableReasons.map(\.rawValue) + report.failureReasons
+                let suffix = details.isEmpty ? report.verdict.rawValue : details.joined(separator: ",")
+                throw JSONRPCError.offline("Native scene evidence \(report.verdict.rawValue): \(suffix)")
+            }
+        }
+        return observed
+    }
+
+    private func evaluateSample(
+        _ sampled: Sample,
+        observed: InspectObservation,
+        sessionId: String,
+        expectation: NativeSceneExpectation
+    ) -> NativeSceneReport {
+        let report = NativeSceneEvidenceEvaluator.evaluate(
+            observation: observed,
+            evidence: sampled.evidence,
+            expectation: expectation
+        )
+        sceneReports.withLock { $0[sessionId] = report }
+        return report
+    }
+
+    /// Decodes an optional `NativeSceneExpectation` from `LiveSession.metadata` so production
+    /// `inspect` calls automatically evaluate native scene evidence via `evaluateScene`.
+    static func sceneExpectation(from live: LiveSession) -> NativeSceneExpectation? {
+        if let rawJSON = live.metadata["sceneExpectation"],
+           let data = rawJSON.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(NativeSceneExpectation.self, from: data) {
+            return decoded
+        }
+        guard let expectedRoute = live.metadata["expectedRoute"], !expectedRoute.isEmpty,
+              let expectedFixture = live.metadata["expectedFixture"], !expectedFixture.isEmpty,
+              let expectedBundleID = live.metadata["bundleId"], !expectedBundleID.isEmpty else {
+            return nil
+        }
+        let itemIDs = (live.metadata["expectedItemIDs"] ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let selectedIDs = Set(
+            (live.metadata["expectedSelectedIDs"] ?? "")
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        return NativeSceneExpectation(
+            expectedRoute: expectedRoute,
+            expectedFixture: expectedFixture,
+            expectedBundleID: expectedBundleID,
+            expectedBinaryPath: live.metadata["expectedBinaryPath"],
+            expectedBinarySHA256: live.metadata["expectedBinarySHA256"],
+            previousPID: live.metadata["previousPID"].flatMap(Int32.init),
+            expectedWindowTitle: live.metadata["expectedWindowTitle"],
+            requireSheet: live.metadata["requireSheet"] != "0",
+            expectedViewport: nil,
+            expectedItemIDs: itemIDs,
+            expectedSelectedIDs: selectedIDs,
+            minimumHelperProtocolVersion: live.metadata["minimumHelperProtocolVersion"].flatMap(Int.init) ?? 2
+        )
     }
 
     /// Evaluates a native scene against `expectation` using strictly independent observations.
@@ -178,11 +264,7 @@ final class NativeObservations: Sendable {
         do {
             let sampled = try sample(live, until: deadline, retry: false)
             let observed = try observation(sampled, request: request, live: live)
-            return NativeSceneEvidenceEvaluator.evaluate(
-                observation: observed,
-                evidence: sampled.evidence,
-                expectation: expectation
-            )
+            return evaluateSample(sampled, observed: observed, sessionId: live.sessionId, expectation: expectation)
         } catch let error as LiveRuntimeError {
             let desc = error.localizedDescription.lowercased()
             let reason: IncomparableReason
@@ -197,19 +279,23 @@ final class NativeObservations: Sendable {
             } else {
                 reason = .guestUnavailable
             }
-            return NativeSceneEvidenceEvaluator.evaluate(
+            let report = NativeSceneEvidenceEvaluator.evaluate(
                 observation: nil,
                 evidence: nil,
                 expectation: expectation,
                 transportFailure: reason
             )
+            sceneReports.withLock { $0[live.sessionId] = report }
+            return report
         } catch {
-            return NativeSceneEvidenceEvaluator.evaluate(
+            let report = NativeSceneEvidenceEvaluator.evaluate(
                 observation: nil,
                 evidence: nil,
                 expectation: expectation,
                 transportFailure: .guestUnavailable
             )
+            sceneReports.withLock { $0[live.sessionId] = report }
+            return report
         }
     }
 

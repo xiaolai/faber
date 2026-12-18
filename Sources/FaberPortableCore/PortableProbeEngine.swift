@@ -528,8 +528,10 @@ public struct PortableMCPServer: Sendable {
                 let receipt = try store.listCompact(platform: platform, limit: limit, offset: offset)
                 text = try PortableProbeCLI.encodeJSON(receipt)
             }
+            let structured = try PortableJSONValue.parse(Data(text.utf8))
             return .object([
                 "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
+                "structuredContent": structured,
                 "isError": .bool(false),
             ])
         } catch let error as PortableGuidelinesError {
@@ -590,8 +592,10 @@ public struct PortableMCPServer: Sendable {
         )
         do {
             let text = try PortableProbeCLI.encodeJSON(receipt)
+            let structured = try PortableJSONValue.parse(Data(text.utf8))
             return .object([
                 "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
+                "structuredContent": structured,
                 "isError": .bool(false),
             ])
         } catch {
@@ -615,10 +619,14 @@ public struct PortableMCPServer: Sendable {
         )
         let text = (try? PortableProbeCLI.encodeJSON(receipt))
             ?? #"{"ok":false,"error":{"code":"RUNTIME_ERROR","message":"Encoding failed","retryable":false},"exitCode":1}"#
-        return .object([
+        var payload: [String: PortableJSONValue] = [
             "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
             "isError": .bool(true),
-        ])
+        ]
+        if let structured = try? PortableJSONValue.parse(Data(text.utf8)) {
+            payload["structuredContent"] = structured
+        }
+        return .object(payload)
     }
 
     public static func toolDefinitions() -> [PortableJSONValue] {
@@ -667,6 +675,25 @@ public struct PortableMCPServer: Sendable {
                         ]),
                     ]),
                 ]),
+                "outputSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "ok": .object(["type": .string("boolean")]),
+                        "mode": .object(["type": .string("string")]),
+                        "total": .object(["type": .string("integer")]),
+                        "count": .object(["type": .string("integer")]),
+                        "offset": .object(["type": .string("integer")]),
+                        "limit": .object(["type": .string("integer")]),
+                        "truncated": .object(["type": .string("boolean")]),
+                        "compact": .object(["type": .string("boolean")]),
+                        "rules": .object(["type": .string("array")]),
+                    ]),
+                    "required": .array([
+                        .string("ok"), .string("mode"), .string("total"), .string("count"),
+                        .string("offset"), .string("limit"), .string("truncated"), .string("compact"), .string("rules"),
+                    ]),
+                    "additionalProperties": .bool(true),
+                ]),
                 "annotations": .object([
                     "readOnlyHint": .bool(true),
                     "idempotentHint": .bool(true),
@@ -700,6 +727,28 @@ public struct PortableMCPServer: Sendable {
                             "description": .string("Optional operation name to evaluate."),
                         ]),
                     ]),
+                ]),
+                "outputSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "ok": .object(["type": .string("boolean")]),
+                        "mode": .object(["type": .string("string")]),
+                        "controllerOS": .object(["type": .string("string")]),
+                        "controllerArch": .object(["type": .string("string")]),
+                        "executorOS": .object(["type": .string("string")]),
+                        "isolation": .object(["type": .string("string")]),
+                        "guidelinesRelease": .object(["type": .string("string")]),
+                        "guidelinesSHA256": .object(["type": .string("string")]),
+                        "supportedOperations": .object(["type": .string("array")]),
+                        "capabilities": .object(["type": .string("array")]),
+                        "observed": .object(["type": .string("array")]),
+                    ]),
+                    "required": .array([
+                        .string("ok"), .string("mode"), .string("controllerOS"), .string("controllerArch"),
+                        .string("executorOS"), .string("isolation"), .string("guidelinesRelease"),
+                        .string("guidelinesSHA256"), .string("supportedOperations"), .string("capabilities"), .string("observed"),
+                    ]),
+                    "additionalProperties": .bool(true),
                 ]),
                 "annotations": .object([
                     "readOnlyHint": .bool(true),

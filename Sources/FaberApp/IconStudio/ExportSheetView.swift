@@ -2,6 +2,23 @@ import FaberCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Stable accessibility identifiers exposed by `ExportSheetView` for independent native scene
+/// observation (`AXNormalizer.extractObservedRoute`, `extractObservedFixture`, and `SelectionSnapshot`).
+enum ExportSheetAccessibilityID {
+    static let sheet = "export.sheet"
+    static let route = "faber.route"
+    static let routeValue = "studio.export-sheet"
+    static let fixture = "faber.fixture"
+    static let subtitle = "export.subtitle"
+    static let toggleAll = "export.toggleAll"
+    static let closeButton = "export.close"
+    static let exportButton = "export.action"
+
+    static func platformToggle(_ target: PlatformTarget) -> String {
+        target.rawValue
+    }
+}
+
 /// Native macOS `.sheet` for exporting universal all-platform icon packs to a chosen folder
 /// and revealing the output directory in Finder.
 struct ExportSheetView: View {
@@ -14,6 +31,8 @@ struct ExportSheetView: View {
         self.viewModel = viewModel
         _state = State(initialValue: ExportSheetSelectionState(fixtureMode: fixtureMode))
     }
+
+    var isFixtureMode: Bool { state.fixtureMode }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,6 +56,7 @@ struct ExportSheetView: View {
                                 }
                             }
                         }
+                        .accessibilityIdentifier(ExportSheetAccessibilityID.platformToggle(target))
                     }
                 } header: {
                     HStack {
@@ -47,6 +67,7 @@ struct ExportSheetView: View {
                         }
                         .controlSize(.small)
                         .buttonStyle(.borderless)
+                        .accessibilityIdentifier(ExportSheetAccessibilityID.toggleAll)
                     }
                 }
 
@@ -91,6 +112,16 @@ struct ExportSheetView: View {
             Divider()
             footer
         }
+        .accessibilityIdentifier(ExportSheetAccessibilityID.sheet)
+        .overlay(alignment: .topLeading) {
+            Text(ExportSheetAccessibilityID.routeValue)
+                .font(.system(size: 1))
+                .opacity(0.001)
+                .allowsHitTesting(false)
+                .accessibilityLabel(ExportSheetAccessibilityID.routeValue)
+                .accessibilityValue(ExportSheetAccessibilityID.routeValue)
+                .accessibilityIdentifier(ExportSheetAccessibilityID.route)
+        }
         .frame(
             minWidth: StudioMetrics.exportSheetMinWidth,
             idealWidth: StudioMetrics.exportSheetIdealWidth,
@@ -123,6 +154,7 @@ struct ExportSheetView: View {
                 ))
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(ExportSheetAccessibilityID.subtitle)
             }
             Spacer()
         }
@@ -135,6 +167,7 @@ struct ExportSheetView: View {
                 dismiss()
             }
             .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier(ExportSheetAccessibilityID.closeButton)
 
             Spacer()
 
@@ -152,6 +185,7 @@ struct ExportSheetView: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .disabled(state.isExportDisabled(isExporting: viewModel.isExporting))
+            .accessibilityIdentifier(ExportSheetAccessibilityID.exportButton)
         }
         .padding(StudioMetrics.spaceLG)
     }

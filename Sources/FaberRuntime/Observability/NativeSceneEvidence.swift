@@ -222,13 +222,31 @@ public enum NativeSceneEvidenceEvaluator {
             reason: helperOK ? nil : .staleHelper
         ))
 
-        // 3. Process, binary, PID, window, and sheet identity verification
+        // 3. Process, binary, PID, launch generation, SHA-256, window, and sheet identity verification
         if let identity = evidence?.processIdentity {
             if identity.matchingPIDs.count > 1 {
                 addIncomparable(.ambiguousPID)
                 fields.append(ObservedFieldEvidence(
                     field: "processPID",
                     requested: "unique:\(expectation.expectedBundleID)",
+                    observed: identity.matchingPIDs.map(String.init).joined(separator: ","),
+                    verified: false,
+                    reason: .ambiguousPID
+                ))
+            } else if identity.pid <= 0 || identity.matchingPIDs.isEmpty {
+                addIncomparable(.unverifiedCleanLaunch)
+                fields.append(ObservedFieldEvidence(
+                    field: "processPID",
+                    requested: "unique:\(expectation.expectedBundleID)",
+                    observed: identity.pid > 0 ? "\(identity.pid)" : nil,
+                    verified: false,
+                    reason: .unverifiedCleanLaunch
+                ))
+            } else if identity.matchingPIDs != [identity.pid] {
+                addIncomparable(.ambiguousPID)
+                fields.append(ObservedFieldEvidence(
+                    field: "processPID",
+                    requested: "exact:\(identity.pid)",
                     observed: identity.matchingPIDs.map(String.init).joined(separator: ","),
                     verified: false,
                     reason: .ambiguousPID
@@ -251,6 +269,19 @@ public enum NativeSceneEvidenceEvaluator {
                     reason: nil
                 ))
             }
+
+            let launchGeneration = identity.launchGeneration.trimmingCharacters(in: .whitespacesAndNewlines)
+            let launchGenerationOK = !launchGeneration.isEmpty
+            if !launchGenerationOK {
+                addIncomparable(.unverifiedCleanLaunch)
+            }
+            fields.append(ObservedFieldEvidence(
+                field: "launchGeneration",
+                requested: "non-empty",
+                observed: launchGenerationOK ? launchGeneration : nil,
+                verified: launchGenerationOK,
+                reason: launchGenerationOK ? nil : .unverifiedCleanLaunch
+            ))
 
             if identity.bundleIdentifier != expectation.expectedBundleID {
                 addIncomparable(.windowMismatch)
@@ -275,15 +306,34 @@ public enum NativeSceneEvidenceEvaluator {
                 ))
             }
 
-            if let expectedSHA = expectation.expectedBinarySHA256 {
-                let shaMatches = identity.binarySHA256.lowercased() == expectedSHA.lowercased()
+            let shaTrimmed = identity.binarySHA256.trimmingCharacters(in: .whitespacesAndNewlines)
+            let shaFormatValid = shaTrimmed.count == 64 && shaTrimmed.allSatisfy(\.isHexDigit)
+            if !shaFormatValid {
+                addIncomparable(.unverifiedCleanLaunch)
+                fields.append(ObservedFieldEvidence(
+                    field: "binarySHA256",
+                    requested: expectation.expectedBinarySHA256 ?? "64-hex",
+                    observed: shaTrimmed.isEmpty ? nil : shaTrimmed,
+                    verified: false,
+                    reason: .unverifiedCleanLaunch
+                ))
+            } else if let expectedSHA = expectation.expectedBinarySHA256 {
+                let shaMatches = shaTrimmed.lowercased() == expectedSHA.lowercased()
                 if !shaMatches { addIncomparable(.staleProcess) }
                 fields.append(ObservedFieldEvidence(
                     field: "binarySHA256",
                     requested: expectedSHA,
-                    observed: identity.binarySHA256,
+                    observed: shaTrimmed,
                     verified: shaMatches,
                     reason: shaMatches ? nil : .staleProcess
+                ))
+            } else {
+                fields.append(ObservedFieldEvidence(
+                    field: "binarySHA256",
+                    requested: "64-hex",
+                    observed: shaTrimmed,
+                    verified: true,
+                    reason: nil
                 ))
             }
 
@@ -322,17 +372,35 @@ public enum NativeSceneEvidenceEvaluator {
             ))
         }
 
-        // 4. Occlusion check
-        let occluded = evidence?.occluded == true
-        if occluded {
+        // 4. Occlusion check (unknown occlusion is never treated as clear)
+        let explicitOcclusionEvidence = evidence?.fieldEvidence.first(where: { $0.field == "occlusion" })
+        let occlusionStatus: (verified: Bool, observed: String?)
+        if let evidence {
+            if evidence.occluded {
+                occlusionStatus = (false, "occluded")
+            } else if let explicit = explicitOcclusionEvidence {
+                let clear = explicit.verified && explicit.observed == "clear"
+                occlusionStatus = (clear, explicit.observed ?? "unknown")
+            } else if let identity = evidence.processIdentity,
+                      identity.foregroundWindowOwnerPID != nil,
+                      identity.foregroundWindowID != nil {
+                let clear = identity.isFrontmost && identity.foregroundWindowOwnerPID == identity.pid
+                occlusionStatus = (clear, clear ? "clear" : "occluded")
+            } else {
+                occlusionStatus = (false, "unknown")
+            }
+        } else {
+            occlusionStatus = (false, nil)
+        }
+        if !occlusionStatus.verified {
             addIncomparable(.occluded)
         }
         fields.append(ObservedFieldEvidence(
             field: "occlusion",
             requested: "unoccluded",
-            observed: occluded ? "occluded" : "clear",
-            verified: !occluded,
-            reason: occluded ? .occluded : nil
+            observed: occlusionStatus.observed,
+            verified: occlusionStatus.verified,
+            reason: occlusionStatus.verified ? nil : .occluded
         ))
 
         // 5. Viewport check
@@ -380,7 +448,8 @@ public enum NativeSceneEvidenceEvaluator {
         let selection = SelectionSnapshot.extract(from: observation.nodes, expectedItemIDs: expectation.expectedItemIDs)
         let expectedSorted = expectation.expectedSelectedIDs.sorted()
         let expectedFingerprint = expectedSorted.joined(separator: ",")
-        if selection.hasUnknownState {
+        let expectedItemsCoverSelection = expectation.expectedSelectedIDs.isSubset(of: Set(expectation.expectedItemIDs))
+        if selection.hasUnknownState || !expectedItemsCoverSelection {
             addIncomparable(.selectionStateUnknown)
             fields.append(ObservedFieldEvidence(
                 field: "selection",

@@ -128,21 +128,73 @@ public struct DesktopObservationDriver: NativeObservationDriver {
     }
 
     public func observedEvidence(_ session: LiveSession) throws -> NativeObservationMetadata? {
-        guard session.platform == .macos, session.metadata["observeIdentity"] == "1" else { return nil }
+        try observedEvidence(session, normalizedNodes: nil)
+    }
+
+    /// Queries the isolated macOS guest helper for process/window identity and combines it with
+    /// independently observed AX route/fixture markers (never copying dispatched session metadata).
+    /// Enabled by default on macOS observation sessions unless explicitly disabled (`observeIdentity == "0"`).
+    public func observedEvidence(
+        _ session: LiveSession,
+        normalizedNodes: [InspectNode]?
+    ) throws -> NativeObservationMetadata? {
+        guard session.platform == .macos, session.metadata["observeIdentity"] != "0" else { return nil }
         let identity = try verifyIdentity(session)
+        let routeObserved = normalizedNodes.flatMap { AXNormalizer.extractObservedRoute(from: $0) }
+        let fixtureObserved = normalizedNodes.flatMap { AXNormalizer.extractObservedFixture(from: $0) }
+
+        let foregroundKnown = identity.foregroundWindowOwnerPID != nil && identity.foregroundWindowID != nil
+        let isClear = identity.isFrontmost && foregroundKnown && identity.foregroundWindowOwnerPID == identity.pid
+        let occluded = !isClear
+
+        let pidExact = identity.pid > 0 && identity.matchingPIDs == [identity.pid]
+        let pidReason: IncomparableReason?
+        if identity.matchingPIDs.count > 1 || (identity.matchingPIDs.count == 1 && identity.matchingPIDs[0] != identity.pid) {
+            pidReason = .ambiguousPID
+        } else if !pidExact {
+            pidReason = .unverifiedCleanLaunch
+        } else {
+            pidReason = nil
+        }
+
+        let launchGen = identity.launchGeneration.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasLaunchGen = !launchGen.isEmpty
+        let hasValidSHA = identity.binarySHA256.count == 64 && identity.binarySHA256.allSatisfy(\.isHexDigit)
+
         return NativeObservationMetadata(
-            routeObserved: nil,
-            fixtureObserved: nil,
+            routeObserved: routeObserved,
+            fixtureObserved: fixtureObserved,
             processIdentity: identity,
-            occluded: false,
+            occluded: occluded,
             helperProtocolVersion: identity.protocolVersion,
             fieldEvidence: [
                 ObservedFieldEvidence(
                     field: "processPID",
                     requested: session.metadata["bundleId"],
-                    observed: "\(identity.pid)",
-                    verified: identity.matchingPIDs.count == 1 && identity.pid > 0,
-                    reason: identity.matchingPIDs.count > 1 ? .ambiguousPID : nil
+                    observed: identity.pid > 0 ? "\(identity.pid)" : nil,
+                    verified: pidExact,
+                    reason: pidReason
+                ),
+                ObservedFieldEvidence(
+                    field: "launchGeneration",
+                    requested: "non-empty",
+                    observed: hasLaunchGen ? launchGen : nil,
+                    verified: hasLaunchGen,
+                    reason: hasLaunchGen ? nil : .unverifiedCleanLaunch
+                ),
+                ObservedFieldEvidence(
+                    field: "binarySHA256",
+                    requested: "64-hex",
+                    observed: hasValidSHA ? identity.binarySHA256 : nil,
+                    verified: hasValidSHA,
+                    reason: hasValidSHA ? nil : .unverifiedCleanLaunch
+                ),
+                ObservedFieldEvidence(
+                    field: "occlusion",
+                    requested: "unoccluded",
+                    observed: foregroundKnown ? (isClear ? "clear" : "occluded") : nil,
+                    verified: isClear,
+                    reason: isClear ? nil : .occluded
                 ),
             ]
         )
