@@ -378,17 +378,31 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             break
         func_scopes.append(scope)
 
-    # Collect window parameter/variable names AND stored properties AND inferred aliases (`let win = parent` / `NSApp.mainWindow`).
+    # Collect local/parameter window variables in `outermost_func` AND stored `let`/`var` window properties
+    # across the file (for `self.<prop>.contentView = ...`, including inside extensions, without picking up
+    # parameters from unrelated methods!).
     outermost_func = func_scopes[-1] if func_scopes else scopes[0]
     innermost = scopes[0]
     win_vars = {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(outermost_func)}
-    if enclosing_type_scope:
-        win_vars |= {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(enclosing_type_scope)}
+    stored_win_props = {
+        m.group(1)
+        for m in re.finditer(
+            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?(?:NSWindow|NSWindowController)\b",
+            code,
+        )
+    }
     for wm in re.finditer(
         r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*\??\.\s*)*(?:mainWindow|keyWindow|window)\b",
         outermost_func,
     ):
         win_vars.add(wm.group(1))
+    if stored_win_props:
+        for wm in re.finditer(
+            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*self\s*\??\.\s*([A-Za-z_][A-Za-z0-9_]*)\b",
+            outermost_func,
+        ):
+            if wm.group(2) in stored_win_props:
+                win_vars.add(wm.group(1))
     changed = True
     while changed and win_vars:
         changed = False
@@ -404,6 +418,9 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
         lhs = assign_m.group(1).strip()
         if re.search(r"\b(?:mainWindow|keyWindow)\s*\??\.\s*contentView$|\.\s*window\s*\??\.\s*contentView$", lhs):
             return False
+        for sp in stored_win_props:
+            if re.search(rf"\bself\s*\??\.\s*{re.escape(sp)}\s*\??\.\s*contentView$", lhs):
+                return False
         for wv in win_vars:
             if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView$", lhs):
                 return False
@@ -415,6 +432,12 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
                 innermost,
             ):
                 return False
+            for sp in stored_win_props:
+                if re.search(
+                    rf"\bself\s*\??\.\s*{re.escape(sp)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b",
+                    innermost,
+                ):
+                    return False
             for wv in win_vars:
                 if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b", innermost):
                     return False

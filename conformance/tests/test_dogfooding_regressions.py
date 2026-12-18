@@ -1775,6 +1775,87 @@ def test_codex_round11_hardening_2166(tmp_path: Path):
     assert [f for f in analyze_swift(Path("R11Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
 
 
+def test_codex_round12_hardening_2166(tmp_path: Path):
+    # 1. Empty harmony/Generated + unlocked harmonyos/Generated/DSTokens.ets still fails PROV-002 (P0)
+    h_root = tmp_path / "harmony_alias"
+    (h_root / "harmony" / "Generated").mkdir(parents=True)
+    (h_root / "harmonyos" / "Generated").mkdir(parents=True)
+    (h_root / "harmonyos" / "Generated" / "DSTokens.ets").write_text("export const x = 1;\n", encoding="utf-8")
+    h_res = run_gate(h_root, strict=True, platform="harmony")
+    assert h_res["verdict"] == "FAIL"
+    assert any(f["rule_id"] == "PROV-002" for f in h_res["findings"])
+
+    # 2. Child-only Tier 2 evidence under web/evidence/state-matrix.json is evaluated under --platform web (P1)
+    w_root = tmp_path / "web_child_t2"
+    (w_root / "web" / "evidence").mkdir(parents=True)
+    (w_root / "web" / "evidence" / "state-matrix.json").write_text("{corrupt", encoding="utf-8")
+    w_res = run_gate(w_root, strict=True, platform="web")
+    assert w_res["verdict"] == "FAIL"
+    assert w_res["tiers"]["tier2"] == "FAIL"
+
+    # 3. CSS: non-ring conditional rule doesn't revoke; later visible @media beats earlier revocation;
+    #    @layer !important beats unlayered !important; @media inside @layer keeps layer priority;
+    #    .f:has(:is([aria-invalid] > .wrap) > input:focus-visible) allowed
+    css_good = """
+    .c1:has(> :focus-visible) { outline: solid; }
+    .c1 > input:focus-visible { outline: none; }
+    @media screen { .c1:has(:focus-visible) { color: var(--fg); } }
+
+    @media (min-width: 700px) { .c2:has(:focus-visible) { outline-style: none; } }
+    @media screen {
+      .c2:has(:focus-visible) { outline: solid; }
+      .c2 input:focus-visible { outline: none; }
+    }
+
+    .c3:has(:is([aria-invalid] > .wrap) > input:focus-visible) { border-color: var(--error); }
+    """
+    g12 = analyze_css(Path("r12_good.css"), css_good)
+    assert not any(f.rule_id in ("web.focus.outline-none", "TOK-002") for f in g12)
+
+    css_bad = """
+    .imp:has(:focus-visible) { outline: solid !important; }
+    @layer base { .imp:has(:focus-visible) { outline-style: none !important; } }
+    .imp input:focus-visible { outline: none; }
+
+    .lm:has(:focus-visible) { outline-style: none; }
+    @layer base { @media screen { .lm:has(:focus-visible) { outline: solid; } .lm input:focus-visible { outline: none; } } }
+    """
+    assert len([f for f in analyze_css(Path("r12_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 2
+
+    # 4. Swift: unrelated method parameter `track(panel: NSWindow)` doesn't disqualify `hud()` local NSPanel;
+    #    extension method assigning `self.parent.contentView = NSHostingView(...)` on stored `var parent: NSWindow!` is flagged
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    final class PanelMgr {
+        func track(panel: NSWindow) {}
+        func hud() {
+            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.contentView = NSHostingView(rootView: Text("HUD"))
+        }
+    }
+    """
+    assert [f for f in analyze_swift(Path("R12Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    final class Holder {
+        var parent: NSWindow!
+    }
+    extension Holder {
+        func sneaky() {
+            let _ = NSPanel.init(contentRect: .zero, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)
+            self.parent.contentView = NSHostingView(rootView: Text("Main"))
+        }
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R12Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
+
+
+
 
 
 

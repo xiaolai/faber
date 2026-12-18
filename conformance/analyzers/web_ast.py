@@ -673,7 +673,7 @@ def _is_invalid_selector_branch(single_selector: str, *, _depth: int = 0, _in_ha
         compounds = _split_top_level_compounds(cleaned)
         if len(compounds) > 1:
             for comp in compounds[:-1]:
-                if _is_invalid_selector_branch(comp, _depth=_depth + 1, _in_has=False):
+                if _is_invalid_selector_branch(comp, _depth=_depth + 1, _in_has=True):
                     return True
     # Walk top-level functional pseudos on the subject: skip `[...]` attribute selectors
     # (so quoted strings cannot impersonate `:has(:invalid)`), skip `:not(...)`, and for
@@ -942,12 +942,13 @@ def _collect_composite_focus_parent_decls(
                 continue
             parsed_decls: List[tuple[str, str, int]] = []
             decl_off = 0
-            # Layered normal rules have lower cascade priority than unlayered normal rules.
-            layer_bias = -100_000_000 if cur_layer else 0
             for decl in body.split(";"):
                 decl_stripped = decl.strip()
                 if ":" in decl_stripped:
                     prop, val = decl_stripped.split(":", 1)
+                    is_imp = bool(_IMPORTANT_RE.search(val))
+                    # CSS Cascade Level 5: layered normal < unlayered normal < unlayered !important < layered !important.
+                    layer_bias = (100_000_000 if is_imp else -100_000_000) if cur_layer else 0
                     parsed_decls.append(
                         (prop.strip().lower(), val.strip(), layer_bias + base_offset + block_start + decl_off)
                     )
@@ -1005,6 +1006,9 @@ def _media_kind(selector: str) -> Optional[str]:
     return None
 
 
+_RING_PROPS = frozenset({"box-shadow", "outline", "outline-width", "outline-style", "outline-color"})
+
+
 def _find_conditionally_revoked_parents(
     code: str,
     global_any_decls: Dict[str, List[tuple[str, str, int]]],
@@ -1012,15 +1016,15 @@ def _find_conditionally_revoked_parents(
     *,
     base_offset: int = 0,
     target_media: Optional[str] = None,
-) -> tuple[Set[str], Set[str]]:
-    """Return parent selectors whose ring is revoked inside any compatible `@media`/`@container`/`@supports` block."""
-    revoked_any: Set[str] = set()
-    revoked_direct: Set[str] = set()
-    stack: List[tuple[int, int, Dict[str, List[tuple[str, str, int]]], Dict[str, List[tuple[str, str, int]]]]] = [
-        (0, len(code), global_any_decls, global_direct_decls)
+) -> tuple[Dict[str, int], Dict[str, int]]:
+    """Return `{selector: max_revocation_offset}` for parent selectors revoked inside any compatible `@media`/`@container`/`@supports` block."""
+    revoked_any: Dict[str, int] = {}
+    revoked_direct: Dict[str, int] = {}
+    stack: List[tuple[int, int, Dict[str, List[tuple[str, str, int]]], Dict[str, List[tuple[str, str, int]]], bool]] = [
+        (0, len(code), global_any_decls, global_direct_decls, False)
     ]
     while stack:
-        start, end, cur_any, cur_direct = stack.pop()
+        start, end, cur_any, cur_direct, cur_layer = stack.pop()
         i = start
         while i < end:
             brace_idx = code.find("{", i, end)
@@ -1034,13 +1038,18 @@ def _find_conditionally_revoked_parents(
                 mk = _media_kind(selector)
                 if target_media is not None and mk is not None and mk != target_media:
                     continue
-                local_any, local_direct = _collect_composite_focus_parent_decls(body, base_offset=base_offset + block_start)
+                local_any, local_direct = _collect_composite_focus_parent_decls(
+                    body, base_offset=base_offset + block_start, in_layer=cur_layer
+                )
                 merged_any = _merge_parent_decls(cur_any, local_any)
                 merged_direct = _merge_parent_decls(cur_direct, local_direct)
-                for k in local_any:
+                for k, ldecls in local_any.items():
+                    if not any(p in _RING_PROPS for p, _, _ in ldecls):
+                        continue
+                    max_off = max(t[2] for t in ldecls)
                     is_vis = _effective_box_shadow_is_visible(merged_any[k]) or _effective_outline_is_visible(merged_any[k])
                     if not is_vis:
-                        revoked_any.add(k)
+                        revoked_any[k] = max(revoked_any.get(k, -10**12), max_off)
                     if k in global_direct_decls:
                         combined_d = sorted(
                             merged_direct.get(k, []) + merged_any.get(k, []),
@@ -1049,8 +1058,11 @@ def _find_conditionally_revoked_parents(
                         if not (
                             _effective_box_shadow_is_visible(combined_d) or _effective_outline_is_visible(combined_d)
                         ):
-                            revoked_direct.add(k)
-                for k in local_direct:
+                            revoked_direct[k] = max(revoked_direct.get(k, -10**12), max_off)
+                for k, ldecls in local_direct.items():
+                    if not any(p in _RING_PROPS for p, _, _ in ldecls):
+                        continue
+                    max_off = max(t[2] for t in ldecls)
                     combined_d = sorted(
                         merged_any.get(k, []) + merged_direct.get(k, []),
                         key=lambda t: t[2],
@@ -1059,10 +1071,10 @@ def _find_conditionally_revoked_parents(
                         _effective_box_shadow_is_visible(combined_d)
                         or _effective_outline_is_visible(combined_d)
                     ):
-                        revoked_direct.add(k)
-                stack.append((block_start, close_idx, merged_any, merged_direct))
+                        revoked_direct[k] = max(revoked_direct.get(k, -10**12), max_off)
+                stack.append((block_start, close_idx, merged_any, merged_direct, cur_layer))
             elif selector.startswith("@layer"):
-                stack.append((block_start, close_idx, cur_any, cur_direct))
+                stack.append((block_start, close_idx, cur_any, cur_direct, True))
     return revoked_any, revoked_direct
 
 
@@ -1206,29 +1218,53 @@ def analyze_css(
     # Precompute stylesheet-wide conditional revocations ONCE per media kind (O(N), avoiding quadratic rescanning).
     has_focus_pseudo = ":focus-within" in code.lower() or ":focus-visible" in code.lower()
     if has_focus_pseudo:
-        top_rev_by_media: Dict[Optional[str], tuple[Set[str], Set[str]]] = {
+        top_rev_by_media: Dict[Optional[str], tuple[Dict[str, int], Dict[str, int]]] = {
             mk: _find_conditionally_revoked_parents(
                 code, composite_any_decls, composite_direct_decls, base_offset=0, target_media=mk
             )
             for mk in (None, "screen", "print")
         }
     else:
-        top_rev_by_media = {None: (set(), set()), "screen": (set(), set()), "print": (set(), set())}
+        top_rev_by_media = {None: ({}, {}), "screen": ({}, {}), "print": ({}, {})}
     top_rev_any, top_rev_direct = top_rev_by_media[None]
+
+    def _effective_revoked_set(rev_map: Dict[str, int], local_decls: Dict[str, List[tuple[str, str, int]]]) -> Set[str]:
+        out: Set[str] = set()
+        for k, rev_off in rev_map.items():
+            # If the current region explicitly restores a visible ring AFTER the revocation offset, it wins!
+            if k in local_decls and (
+                _effective_box_shadow_is_visible(local_decls[k]) or _effective_outline_is_visible(local_decls[k])
+            ):
+                if max(t[2] for t in local_decls[k]) > rev_off:
+                    continue
+            out.add(k)
+        return out
+
+    def _merge_rev_maps(a: Dict[str, int], b: Dict[str, int]) -> Dict[str, int]:
+        if not b:
+            return a
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = max(out.get(k, -10**12), v)
+        return out
+
     region_stack: List[
         tuple[
             int,
             int,
             Dict[str, List[tuple[str, str, int]]],
             Dict[str, List[tuple[str, str, int]]],
-            Set[str],
-            Set[str],
+            Dict[str, int],
+            Dict[str, int],
+            bool,
         ]
     ] = [
-        (0, len(code), composite_any_decls, composite_direct_decls, top_rev_any, top_rev_direct)
+        (0, len(code), composite_any_decls, composite_direct_decls, top_rev_any, top_rev_direct, False)
     ]
     while region_stack:
-        region_start, region_end, active_any_decls, active_direct_decls, revoked_any, revoked_direct = region_stack.pop()
+        region_start, region_end, active_any_decls, active_direct_decls, revoked_any_map, revoked_direct_map, cur_in_layer = region_stack.pop()
+        revoked_any = _effective_revoked_set(revoked_any_map, active_any_decls)
+        revoked_direct = _effective_revoked_set(revoked_direct_map, active_direct_decls)
         active_any_parents = _visible_parents_from_decls(active_any_decls) - revoked_any
         active_direct_parents = _visible_parents_from_decls(active_direct_decls) - revoked_direct
         i = region_start
@@ -1241,28 +1277,28 @@ def analyze_css(
             block_start_offset = brace_idx + 1
             i = close_idx + 1
 
-            # Push remainder of current region first (preserving its region-wide revocations!),
+            # Push remainder of current region first (preserving its region-wide revocations & layer state!),
             # then nested @media/@container/@supports/@layer block on top for exact source-order DFS.
             if selector.startswith(("@media", "@container", "@supports", "@layer")):
-                is_layer_block = selector.startswith("@layer")
+                child_in_layer = cur_in_layer or selector.startswith("@layer")
                 local_any_d, local_direct_d = _collect_composite_focus_parent_decls(
-                    body, base_offset=block_start_offset, in_layer=is_layer_block
+                    body, base_offset=block_start_offset, in_layer=child_in_layer
                 )
                 merged_any_d = _merge_parent_decls(active_any_decls, local_any_d)
                 merged_direct_d = _merge_parent_decls(active_direct_decls, local_direct_d)
                 mk = _media_kind(selector)
-                base_rev_any, base_rev_direct = top_rev_by_media[mk] if mk is not None else (revoked_any, revoked_direct)
+                base_rev_any, base_rev_direct = top_rev_by_media[mk] if mk is not None else (revoked_any_map, revoked_direct_map)
                 if has_focus_pseudo and (":focus-within" in body.lower() or ":focus-visible" in body.lower()):
                     child_rev_any, child_rev_direct = _find_conditionally_revoked_parents(
                         body, merged_any_d, merged_direct_d, base_offset=block_start_offset, target_media=mk
                     )
                 else:
-                    child_rev_any, child_rev_direct = set(), set()
-                eff_child_rev_any = base_rev_any | child_rev_any
-                eff_child_rev_direct = base_rev_direct | child_rev_direct
+                    child_rev_any, child_rev_direct = {}, {}
+                eff_child_rev_any = _merge_rev_maps(base_rev_any, child_rev_any)
+                eff_child_rev_direct = _merge_rev_maps(base_rev_direct, child_rev_direct)
                 if i < region_end:
                     region_stack.append(
-                        (i, region_end, active_any_decls, active_direct_decls, revoked_any, revoked_direct)
+                        (i, region_end, active_any_decls, active_direct_decls, revoked_any_map, revoked_direct_map, cur_in_layer)
                     )
                 region_stack.append(
                     (
@@ -1272,6 +1308,7 @@ def analyze_css(
                         merged_direct_d,
                         eff_child_rev_any,
                         eff_child_rev_direct,
+                        child_in_layer,
                     )
                 )
                 break
