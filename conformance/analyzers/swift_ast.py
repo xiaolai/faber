@@ -186,11 +186,11 @@ def is_swift_file_for_platform(
     ) or bool(_IOS_TOKEN_RE.search(stem))
 
     if has_macos_path and not has_ios_path:
-        if plat == "ios" and re.search(r"#\s*if\b[^\n]*\bos\(\s*iOS\s*\)", strip_c_comments(source, nested_block=True)):
+        if plat == "ios" and re.search(r"^\s*#\s*(?:if|elseif)\b[^\n]*\bos\(\s*iOS\s*\)", strip_c_comments(source, nested_block=True), re.MULTILINE):
             return True
         return plat == "macos"
     if has_ios_path and not has_macos_path:
-        if plat == "macos" and re.search(r"#\s*if\b[^\n]*\bos\(\s*macOS\s*\)", strip_c_comments(source, nested_block=True)):
+        if plat == "macos" and re.search(r"^\s*#\s*(?:if|elseif)\b[^\n]*\bos\(\s*macOS\s*\)", strip_c_comments(source, nested_block=True), re.MULTILINE):
             return True
         return plat == "ios"
 
@@ -664,14 +664,25 @@ def _mask_inactive_platform_branches(source: str, platform: str) -> str:
     out_lines: List[str] = []
     # Stack entries: (branch_active: bool, any_prev_guaranteed_true: bool, parent_active: bool)
     stack: List[Tuple[bool, bool, bool]] = []
-    in_triple_string = False
+    triple_close_token: Optional[str] = None
     for raw_line, clean_line in zip(raw_lines, clean_lines):
-        # Track Swift triple-quoted multiline string boundaries so lines inside `""" ... """`
-        # are never misinterpreted as `#if`/`#else`/`#endif` directives.
-        triple_count = clean_line.count('"""')
-        was_in_triple = in_triple_string
-        if triple_count % 2 == 1:
-            in_triple_string = not in_triple_string
+        # Track Swift multiline string boundaries (including raw strings `#""" ... """#`).
+        was_in_triple = triple_close_token is not None
+        scan_pos = 0
+        while scan_pos < len(clean_line):
+            if triple_close_token is not None:
+                close_idx = clean_line.find(triple_close_token, scan_pos)
+                if close_idx == -1:
+                    break
+                scan_pos = close_idx + len(triple_close_token)
+                triple_close_token = None
+            else:
+                m_open = re.search(r'(#*)"""', clean_line[scan_pos:])
+                if not m_open:
+                    break
+                hashes = m_open.group(1)
+                triple_close_token = '"""' + hashes
+                scan_pos += m_open.end()
         if was_in_triple:
             parent_active = stack[-1][0] if stack else True
             if parent_active:

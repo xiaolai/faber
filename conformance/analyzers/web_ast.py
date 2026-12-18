@@ -429,7 +429,14 @@ def _is_transparent_color_expr(layer: str) -> bool:
         if _is_color_mix_fully_transparent(mix_inner):
             return True
     without_mix = _strip_balanced_fn(layer, "color-mix")
-    for args_str in _extract_balanced_fn_calls(without_mix, _COLOR_FN_START_RE):
+    # Strip `var(...)` first so fallback colors inside `var(--ring, transparent)` / `var(--ring, rgba(0,0,0,0))`
+    # do not invalidate defined custom properties, while `rgb(var(--ring-rgb) / 0)` keeps `/ 0` outside `var()`.
+    without_vars = _strip_balanced_fn(without_mix, "var")
+    if re.search(r"\btransparent\b", without_vars, re.IGNORECASE):
+        return True
+    if _ZERO_ALPHA_HEX_RE.search(without_vars):
+        return True
+    for args_str in _extract_balanced_fn_calls(without_vars, _COLOR_FN_START_RE):
         s = args_str.strip()
         slash_idx = -1
         d = 0
@@ -448,12 +455,6 @@ def _is_transparent_color_expr(layer: str) -> bool:
             comma_args = _split_top_level_selectors(s)
             if len(comma_args) == 4 and _is_zero_alpha_token(comma_args[3]):
                 return True
-    # Strip `var(...)` after checking color functions so `var(--ring, transparent)` fallback does not invalidate defined vars.
-    without_vars = _strip_balanced_fn(without_mix, "var")
-    if re.search(r"\btransparent\b", without_vars, re.IGNORECASE):
-        return True
-    if _ZERO_ALPHA_HEX_RE.search(without_vars):
-        return True
     return False
 
 
@@ -476,7 +477,7 @@ def _is_zero_geometry_shadow_layer(layer: str) -> bool:
     """Return True if all length tokens in a box-shadow layer are zero (e.g. `0 0 0 0 currentColor`, `0 0 rgb(var(--rgb))`)."""
     # Strip color functions first so `var(...)` inside `rgb(var(--rgb))` is not mistaken for a length expression.
     geom_part = layer
-    for fn in ("color-mix", "rgba", "rgb", "hsla", "hsl", "hwb", "oklch", "oklab", "lch", "lab", "color"):
+    for fn in ("color-mix", "light-dark", "rgba", "rgb", "hsla", "hsl", "hwb", "oklch", "oklab", "lch", "lab", "color"):
         geom_part = _strip_balanced_fn(geom_part, fn)
     without_fns = re.sub(r"[A-Za-z_-]+\s*\([^)]*\)", "", geom_part)
     low = geom_part.lower()

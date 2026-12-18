@@ -823,11 +823,15 @@ def is_hotkey_unassigned_context(
         prev_clean = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", _trailing_continuation_clause(lines[idx - 1]))
         if HOTKEY_CONTEXT_RE.search(prev_clean):
             return True
-    # 3. Enclosing block header up to 4 lines above: only when the literal's local clause is a
-    #    bare return/fallback literal (e.g. `return "Unassigned"`) without its own non-hotkey binding.
-    bare_clause = local_clause.replace(lit, "").strip()
-    is_bare_fallback = bool(re.match(r"^(?:return\b)?\s*$", bare_clause))
-    if not is_bare_fallback:
+    # 3. Enclosing block header up to 4 lines above:
+    #    - Skip if the literal is a continuation of a non-hotkey expression on the previous line (e.g. `owner={owner ??\n"Unassigned"}`).
+    #    - Skip if the local clause is a JSX prop/element binding with an unrelated field (e.g. `owner={owner ?? "Unassigned"}`).
+    #    - Allow `return "Unassigned"` and `return key ?? "Unassigned"` inside hotkey-named functions/properties.
+    if stmt_start == 0 and idx > 0 and _CONTINUATION_TAIL_RE.search(lines[idx - 1].rstrip()):
+        return False
+    if "=" in local_clause or "<" in local_clause:
+        return False
+    if re.search(r"\b(?:owner|user|assignee|author|member|agent|person)\b", local_clause, re.IGNORECASE):
         return False
     brace_balance = 0
     for i in range(idx - 1, max(-1, idx - 5), -1):
