@@ -245,10 +245,10 @@ CHROME_NATIVE_ALLOW_ALIASES = ("appkit-bridge", "macos.chrome.native", "SDK-001"
 
 APPKIT_WINDOW_CHROME_RE = re.compile(
     r"\btitlebarAppearsTransparent\s*=(?!=)\s*(?!false\b)\S+"
-    r"|\.styleMask\.(?:insert|formUnion)\s*\((?:(?!\b(?:subtracting|remove)\b)[^)])*\.fullSizeContentView\b"
-    r"|\.styleMask\.remove\s*\([^)]*\.titled\b"
-    r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:\[[^\]]*\.fullSizeContentView\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*\.fullSizeContentView\b)"
-    r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
+    r"|\.styleMask\.(?:insert|formUnion)\s*\((?:(?!\b(?:subtracting|remove)\b)[^)])*(?:\.fullSizeContentView|\.borderless)\b"
+    r"|\.styleMask\.(?:remove|subtract)\s*\([^)]*\.titled\b"
+    r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:\[[^\]]*(?:\.fullSizeContentView|\.borderless)\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*(?:\.fullSizeContentView|\.borderless)\b)"
+    r"|\bstandardWindowButton\s*\([^)]*\)\s*[?!]?\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
     r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?NSWindow\b"
     r"|\b(?:AppKit\.)?NSWindow(?:\.init)?\s*\("
     r"|\b(?:let|var)\s+[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:AppKit\.)?NSWindow\s*=\s*\.init\s*\("
@@ -379,23 +379,34 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             break
         func_scopes.append(scope)
 
-    # Collect local/parameter window variables in `outermost_func` AND stored `let`/`var` window properties
-    # declared ONLY on the same enclosing type (including extensions of that same type, never unrelated classes!).
+    # Collect stored `let`/`var` window properties AND stored nonactivating NSPanel properties
+    # declared ONLY on the same enclosing type (including extensions of that same type).
     outermost_func = func_scopes[-1] if func_scopes else scopes[0]
     innermost = scopes[0]
     win_vars = {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(outermost_func)}
     stored_win_props: set[str] = set()
+    stored_nonactivating_panels: set[str] = set()
     if enclosing_type_name:
+        type_bodies: List[str] = []
         for tm in re.finditer(
             rf"\b(?:class|struct|enum|actor|extension)\s+{re.escape(enclosing_type_name)}\b[^{{]*\{{",
             code,
         ):
             tbody, _ = extract_brace_block(code, tm.end() - 1)
+            type_bodies.append(tbody)
             for pm in re.finditer(
                 r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?(?:NSWindow|NSWindowController)\b",
                 tbody,
             ):
                 stored_win_props.add(pm.group(1))
+        combined_type = "\n".join(type_bodies)
+        for pm in re.finditer(
+            r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?NSPanel\b",
+            combined_type,
+        ):
+            pname = pm.group(1)
+            if _has_direct_non_activating_nspanel_call(combined_type):
+                stored_nonactivating_panels.add(pname)
     local_decls_in_func = {
         m.group(1)
         for m in re.finditer(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b", outermost_func)
@@ -429,6 +440,19 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
     if shorthand_m:
         bound_var = shorthand_m.group(1)
     prefix_slice = code[max(0, pos - 240) : pos]
+    # Reject direct `window.contentView?.addSubview(NSVisualEffectView())` / `mainWindow?.contentView?.addSubview(...)`
+    subview_m = re.search(r"([^\n;{}]+?)\s*\.\s*addSubview\s*\(\s*$", prefix_slice)
+    if subview_m:
+        recv = subview_m.group(1).strip()
+        if re.search(r"\b(?:mainWindow|keyWindow)\s*[?!]?\.\s*contentView[?!]?$|\.\s*window\s*[?!]?\.\s*contentView[?!]?$", recv):
+            return False
+        for sp in stored_win_props:
+            if re.search(rf"\bself\s*[?!]?\.\s*{re.escape(sp)}\s*[?!]?\.\s*contentView[?!]?$", recv):
+                return False
+        for wv in win_vars:
+            if re.search(rf"\b{re.escape(wv)}\s*[?!]?\.\s*contentView[?!]?$", recv):
+                return False
+
     assign_m = re.search(r"([^\n;{}]+?)\s*=\s*$", prefix_slice)
     if assign_m:
         lhs = assign_m.group(1).strip()
@@ -471,6 +495,10 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             return True
         if panel_re is not None and panel_re.search(scope):
             return True
+        if stored_nonactivating_panels:
+            sp_re = re.compile(r"\b(?:" + "|".join(re.escape(p) for p in sorted(stored_nonactivating_panels)) + r")\b")
+            if sp_re.search(scope):
+                return True
     return False
 
 HIDDEN_TITLEBAR_RE = re.compile(

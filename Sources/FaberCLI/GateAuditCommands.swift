@@ -49,18 +49,13 @@ enum GateAuditCommands {
         let bridge = GateBridge()
 
         let receipt: GateReceipt
-        if let childPlatformDirs = detectMultiPlatformSpikeDirectories(at: targetURL) {
-            let filteredDirs = platform.map { target in childPlatformDirs.filter { $0.0 == target } } ?? childPlatformDirs
-            if !filteredDirs.isEmpty {
-                receipt = try runAggregatedGate(
-                    rootURL: targetURL,
-                    childPlatformDirs: filteredDirs,
-                    options: options,
-                    bridge: bridge
-                )
-            } else {
-                receipt = try bridge.run(targetURL: targetURL, options: options)
-            }
+        if platform == nil, let childPlatformDirs = detectMultiPlatformSpikeDirectories(at: targetURL) {
+            receipt = try runAggregatedGate(
+                rootURL: targetURL,
+                childPlatformDirs: childPlatformDirs,
+                options: options,
+                bridge: bridge
+            )
         } else {
             receipt = try bridge.run(targetURL: targetURL, options: options)
         }

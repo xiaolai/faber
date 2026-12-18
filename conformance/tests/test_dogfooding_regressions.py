@@ -1980,6 +1980,63 @@ def test_codex_round14_final_p1_hardening_2166(tmp_path: Path):
     assert len([f for f in analyze_swift(Path("R14Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
 
 
+def test_codex_round15_hardening_2166():
+    # 1. CSS: bare `.f { outline-style: none !important }` overrides parent ring; nested `@layer base { @layer controls { ... } }`
+    #    ranks below `@layer overrides`; deeper descendant `.f .wrapper input:focus-visible` is exempted
+    css_bad = """
+    .f:has(:focus-visible) { outline: solid; }
+    .f { outline-style: none !important; }
+    .f input:focus-visible { outline: none; }
+
+    @layer base, overrides;
+    @layer base {
+      @layer controls { .nl:has(:focus-visible) { outline: solid; } }
+    }
+    @layer overrides { .nl:has(:focus-visible) { outline-style: none; } }
+    .nl input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("r15_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 2
+
+    css_good = """
+    .f:has(:focus-visible) { outline: solid; }
+    .f .wrapper input:focus-visible { outline: none; }
+    """
+    assert [f for f in analyze_css(Path("r15_good.css"), css_good) if f.rule_id == "web.focus.outline-none"] == []
+
+    # 2. Swift: `.styleMask = .borderless`, `.styleMask.subtract(.titled)`, `standardWindowButton(.closeButton)!.isHidden = true`,
+    #    `w.contentView?.addSubview(NSVisualEffectView())` all flagged; stored nonactivating NSPanel across init()/show() exempt
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func badChrome(w: NSWindow) {
+        w.styleMask = .borderless
+        w.styleMask.subtract(.titled)
+        w.standardWindowButton(.closeButton)!.isHidden = true
+        let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.contentView?.addSubview(NSVisualEffectView())
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R15Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 4
+
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    final class OverlayController {
+        let panel: NSPanel
+        init() {
+            self.panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        }
+        func show() {
+            panel.contentView = NSHostingView(rootView: Text("HUD"))
+        }
+    }
+    """
+    assert [f for f in analyze_swift(Path("R15Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+
+
 
 
 

@@ -947,15 +947,19 @@ def _collect_composite_focus_parent_decls(
     base_offset: int = 0,
     in_layer: bool = False,
     layer_rank: Optional[int] = None,
+    layer_name: Optional[str] = None,
     layer_order: Optional[Dict[str, int]] = None,
 ) -> tuple[Dict[str, List[tuple[str, str, int]]], Dict[str, List[tuple[str, str, int]]]]:
-    """Collect cascade-ordered declarations for unconditional parent focus-ring rules (respecting named `@layer` order)."""
+    """Collect cascade-ordered declarations for unconditional parent focus-ring rules (respecting named/nested `@layer` order & bare `!important` resets)."""
     decls_any: Dict[str, List[tuple[str, str, int]]] = {}
     decls_direct: Dict[str, List[tuple[str, str, int]]] = {}
+    bare_imp_decls: Dict[str, List[tuple[str, str, int]]] = {}
     l_order = layer_order if layer_order is not None else _parse_layer_order(code)
-    stack: List[tuple[int, int, bool, Optional[int]]] = [(0, len(code), in_layer, layer_rank)]
+    stack: List[tuple[int, int, bool, Optional[int], Optional[str]]] = [
+        (0, len(code), in_layer, layer_rank, layer_name)
+    ]
     while stack:
-        start, end, cur_layer, cur_rank = stack.pop()
+        start, end, cur_layer, cur_rank, cur_lname = stack.pop()
         i = start
         while i < end:
             brace_idx = code.find("{", i, end)
@@ -965,17 +969,20 @@ def _collect_composite_focus_parent_decls(
             body, close_idx = extract_brace_block(code, brace_idx)
             block_start = brace_idx + 1
             i = close_idx + 1
-            # Recurse iteratively into unconditional @layer blocks (preserving DFS order & named layer priority)
+            # Recurse iteratively into unconditional @layer blocks (preserving nested layer names & priority)
             if selector.startswith("@layer"):
-                lname = _layer_name_from_at_rule(selector)
-                next_rank = _layer_rank_for(lname, l_order)
+                raw_lname = _layer_name_from_at_rule(selector)
+                full_lname = f"{cur_lname}.{raw_lname}" if (cur_lname and raw_lname) else (raw_lname or cur_lname)
+                next_rank = _layer_rank_for(full_lname, l_order)
                 if i < end:
-                    stack.append((i, end, cur_layer, cur_rank))
-                stack.append((block_start, close_idx, True, next_rank))
+                    stack.append((i, end, cur_layer, cur_rank, cur_lname))
+                stack.append((block_start, close_idx, True, next_rank, full_lname))
                 break
             if selector.startswith("@"):
                 continue
-            if ":focus-within" not in selector.lower() and ":focus-visible" not in selector.lower():
+            has_focus_sel = ":focus-within" in selector.lower() or ":focus-visible" in selector.lower()
+            has_imp_ring = "!important" in body.lower() and any(p in body.lower() for p in ("outline", "box-shadow"))
+            if not has_focus_sel and not has_imp_ring:
                 continue
             parsed_decls: List[tuple[str, str, int]] = []
             decl_off = 0
@@ -996,6 +1003,14 @@ def _collect_composite_focus_parent_decls(
                     )
                 decl_off += len(decl) + 1
             if not parsed_decls:
+                continue
+            if not has_focus_sel:
+                imp_ring_decls = [t for t in parsed_decls if t[0] in _RING_PROPS and _IMPORTANT_RE.search(t[1])]
+                if imp_ring_decls:
+                    for part in _split_top_level_selectors(selector):
+                        norm_p = _normalize_css_selector(part)
+                        if norm_p:
+                            bare_imp_decls.setdefault(norm_p, []).extend(imp_ring_decls)
                 continue
             for part in _split_top_level_selectors(selector):
                 stripped = part.strip()
@@ -1018,6 +1033,11 @@ def _collect_composite_focus_parent_decls(
                 norm_base = _normalize_css_selector(base)
                 target_map = decls_any if m_any else decls_direct
                 target_map.setdefault(norm_base, []).extend(parsed_decls)
+    for k, imp_list in bare_imp_decls.items():
+        if k in decls_any:
+            decls_any[k].extend(imp_list)
+        if k in decls_direct:
+            decls_direct[k].extend(imp_list)
     for d in decls_any.values():
         d.sort(key=lambda t: t[2])
     for d in decls_direct.values():
@@ -1165,7 +1185,7 @@ def _is_composite_inner_field_with_parent_ring(
         return False
     for p in parts:
         depth_p = depth_b = 0
-        last_comb = -1
+        comb_positions: List[int] = []
         for idx, ch in enumerate(p):
             if ch == "(":
                 depth_p += 1
@@ -1176,32 +1196,45 @@ def _is_composite_inner_field_with_parent_ring(
             elif ch == "]":
                 depth_b = max(0, depth_b - 1)
             elif depth_p == 0 and depth_b == 0 and ch in (" ", "\t", "\n", ">"):
-                last_comb = idx
-        if last_comb == -1:
+                comb_positions.append(idx)
+        if not comb_positions:
             return False
-        # Determine whether the combinator separating ancestor and child is a direct-child `>`.
-        comb_segment = p[: last_comb + 1]
-        is_direct_child = comb_segment.rstrip(" \t\n").endswith(">")
-        ancestor = _normalize_css_selector(comb_segment.rstrip(" \t\n>"))
+        last_comb = comb_positions[-1]
         child = p[last_comb + 1 :].strip()
-        if not ancestor or not _INNER_FORM_CONTROL_RE.match(child):
+        if not _INNER_FORM_CONTROL_RE.match(child):
             return False
-        if (revoked_direct and ancestor in revoked_direct) or (revoked_any and ancestor in revoked_any):
-            return False
-        if direct_decls and ancestor in direct_decls:
-            combined = sorted(
-                (any_decls.get(ancestor, []) if any_decls else []) + direct_decls[ancestor],
-                key=lambda t: t[2],
-            )
-            if not (_effective_box_shadow_is_visible(combined) or _effective_outline_is_visible(combined)):
-                return False
-            if is_direct_child:
+
+        # Collect candidate ancestor prefixes (immediate parent first, then outer ancestors for `.f .wrap input`).
+        matched_parent = False
+        seen_anc: Set[str] = set()
+        for ci in reversed(comb_positions):
+            comb_segment = p[: ci + 1]
+            is_immediate = ci == last_comb
+            is_direct_child = is_immediate and comb_segment.rstrip(" \t\n").endswith(">")
+            ancestor = _normalize_css_selector(comb_segment.rstrip(" \t\n>"))
+            if not ancestor or ancestor in seen_anc:
                 continue
-        if ancestor in any_parents:
-            continue
-        if is_direct_child and ancestor in direct_parents:
-            continue
-        return False
+            seen_anc.add(ancestor)
+            if (revoked_direct and ancestor in revoked_direct) or (revoked_any and ancestor in revoked_any):
+                continue
+            if direct_decls and ancestor in direct_decls:
+                combined = sorted(
+                    (any_decls.get(ancestor, []) if any_decls else []) + direct_decls[ancestor],
+                    key=lambda t: t[2],
+                )
+                if not (_effective_box_shadow_is_visible(combined) or _effective_outline_is_visible(combined)):
+                    continue
+                if is_direct_child:
+                    matched_parent = True
+                    break
+            if ancestor in any_parents:
+                matched_parent = True
+                break
+            if is_direct_child and ancestor in direct_parents:
+                matched_parent = True
+                break
+        if not matched_parent:
+            return False
     return True
 
 
@@ -1392,19 +1425,8 @@ def analyze_css(
                 merged_direct_d = _merge_parent_decls(active_direct_decls, local_direct_d)
                 mk = _media_kind(selector)
                 base_rev_any, base_rev_direct = top_rev_by_media[mk] if mk is not None else (revoked_any_map, revoked_direct_map)
-                if has_focus_pseudo and (":focus-within" in body.lower() or ":focus-visible" in body.lower()):
-                    child_rev_any, child_rev_direct = _find_conditionally_revoked_parents(
-                        body,
-                        merged_any_d,
-                        merged_direct_d,
-                        base_offset=block_start_offset,
-                        target_media=mk,
-                        layer_order=stylesheet_layer_order,
-                    )
-                else:
-                    child_rev_any, child_rev_direct = {}, {}
-                eff_child_rev_any = _merge_rev_maps(base_rev_any, child_rev_any)
-                eff_child_rev_direct = _merge_rev_maps(base_rev_direct, child_rev_direct)
+                eff_child_rev_any = base_rev_any
+                eff_child_rev_direct = base_rev_direct
                 if i < region_end:
                     region_stack.append(
                         (
