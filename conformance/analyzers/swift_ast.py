@@ -361,6 +361,11 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
     if _WINDOW_CONTENT_ASSIGN_RE.search(innermost):
         return False
     win_vars = {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(outermost_func)}
+    for wm in re.finditer(
+        r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*\??\.\s*)*(?:mainWindow|keyWindow|window)\b",
+        outermost_func,
+    ):
+        win_vars.add(wm.group(1))
     changed = True
     while changed and win_vars:
         changed = False
@@ -369,7 +374,7 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
                 win_vars.add(am.group(1))
                 changed = True
     for wv in win_vars:
-        if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=\s*(?!nil\b)", innermost):
+        if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=[ \t]*(?!nil\b)[^\s\n]", innermost):
             return False
 
     if enclosing_is_panel_subclass:

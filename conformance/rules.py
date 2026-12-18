@@ -69,7 +69,7 @@ ALL_RULES: Dict[str, RuleSpec] = {
     "SDK-001": RuleSpec(
         "SDK-001", "SDK", "tier1", "error",
         "Zero Hand-Rolled Window Chrome",
-        "Forbids NSWindow, NSHostingView, NSVisualEffectView, NSApplicationDelegate, titlebarAppearsTransparent, and fake traffic lights.",
+        "Forbids custom NSWindow subclasses/instantiations, titlebarAppearsTransparent, .fullSizeContentView mutations, standardWindowButton hiding, non-overlay NSHostingView/NSVisualEffectView, and fake traffic lights.",
     ),
     "SDK-002": RuleSpec(
         "SDK-002", "SDK", "tier2", "error",

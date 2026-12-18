@@ -99,7 +99,7 @@ _ZERO_ALPHA_HEX_RE = re.compile(r"(?:#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b)", re.IGNO
 _COLOR_FN_START_RE = re.compile(r"\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\s*\(", re.IGNORECASE)
 _ATTR_BRACKET_RE = re.compile(r'\[((?:[^\]"\'\\]|\\.|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')*)\]')
 _ARIA_INVALID_ATTR_RE = re.compile(
-    r"^\s*aria-invalid(?:\s*=\s*[\"']?true[\"']?)?\s*$",
+    r"^\s*aria-invalid(?:\s*=\s*[\"']?true[\"']?(?:\s+[is])?)?\s*$",
     re.IGNORECASE,
 )
 _CSS_LENGTH_TOKEN_RE = re.compile(
@@ -867,6 +867,7 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
     eff_width = effective.get("outline-width")
     if eff_width and (eff_width[1] or not outline_imp) and _ZERO_LENGTH_TOKEN_RE.match(eff_width[0]):
         return False
+    shorthand_has_visible_style = False
     shorthand_zero_width = False
     shorthand_transparent = False
     if "outline" in effective:
@@ -878,24 +879,25 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
                 stripped_v = _strip_balanced_fn(stripped_v, fn)
             tokens = stripped_v.split()
             shorthand_zero_width = any(_ZERO_LENGTH_TOKEN_RE.match(t) for t in tokens)
-            if not shorthand_transparent and not shorthand_zero_width and not any(t in {"none", "hidden"} for t in tokens):
-                if any(t in _OUTLINE_VISIBLE_STYLES for t in tokens):
-                    return True
-    if "outline-style" in effective:
-        st = effective["outline-style"][0]
-        if st in _OUTLINE_VISIBLE_STYLES:
-            has_visible_width = (
-                "outline-width" in effective
-                and effective["outline-width"][0] not in _INVISIBLE_SHADOW_VALS
-                and not _ZERO_LENGTH_TOKEN_RE.match(effective["outline-width"][0])
-            )
-            has_visible_color = (
-                "outline-color" in effective and not _is_transparent_color_expr(effective["outline-color"][0])
-            )
-            if (not shorthand_zero_width or has_visible_width) and (not shorthand_transparent or has_visible_color):
-                if "outline-width" not in effective or has_visible_width:
-                    return True
-    return False
+            if not any(t in {"none", "hidden"} for t in tokens):
+                shorthand_has_visible_style = any(t in _OUTLINE_VISIBLE_STYLES for t in tokens)
+
+    explicit_style_visible = bool("outline-style" in effective and effective["outline-style"][0] in _OUTLINE_VISIBLE_STYLES)
+    explicit_width_visible = bool(
+        "outline-width" in effective
+        and effective["outline-width"][0] not in _INVISIBLE_SHADOW_VALS
+        and not _ZERO_LENGTH_TOKEN_RE.match(effective["outline-width"][0])
+    )
+    explicit_color_visible = bool(
+        "outline-color" in effective and not _is_transparent_color_expr(effective["outline-color"][0])
+    )
+
+    has_visible_style = shorthand_has_visible_style or explicit_style_visible
+    has_visible_width = (not shorthand_zero_width or explicit_width_visible) and (
+        "outline-width" not in effective or explicit_width_visible
+    )
+    has_visible_color = not shorthand_transparent or explicit_color_visible
+    return has_visible_style and has_visible_width and has_visible_color
 
 
 def _collect_composite_focus_parent_decls(
@@ -1067,16 +1069,17 @@ def _is_composite_inner_field_with_parent_ring(
         child = p[last_comb + 1 :].strip()
         if not ancestor or not _INNER_FORM_CONTROL_RE.match(child):
             return False
-        if is_direct_child and direct_decls and ancestor in direct_decls:
+        if direct_decls and ancestor in direct_decls:
             if (revoked_direct and ancestor in revoked_direct) or (revoked_any and ancestor in revoked_any):
                 return False
             combined = sorted(
                 (any_decls.get(ancestor, []) if any_decls else []) + direct_decls[ancestor],
                 key=lambda t: t[2],
             )
-            if _effective_box_shadow_is_visible(combined) or _effective_outline_is_visible(combined):
+            if not (_effective_box_shadow_is_visible(combined) or _effective_outline_is_visible(combined)):
+                return False
+            if is_direct_child:
                 continue
-            return False
         if ancestor in any_parents:
             continue
         if is_direct_child and ancestor in direct_parents:
@@ -1197,6 +1200,10 @@ def analyze_css(
                 child_rev_any, child_rev_direct = _find_conditionally_revoked_parents(
                     body, merged_any_d, merged_direct_d, base_offset=block_start_offset
                 )
+                restored_any = _visible_parents_from_decls(local_any_d)
+                restored_direct = _visible_parents_from_decls(local_direct_d)
+                eff_child_rev_any = (revoked_any - restored_any) | child_rev_any
+                eff_child_rev_direct = (revoked_direct - restored_direct) | child_rev_direct
                 if i < region_end:
                     region_stack.append(
                         (i, region_end, active_any_decls, active_direct_decls, revoked_any, revoked_direct)
@@ -1207,8 +1214,8 @@ def analyze_css(
                         close_idx,
                         merged_any_d,
                         merged_direct_d,
-                        child_rev_any,
-                        child_rev_direct,
+                        eff_child_rev_any,
+                        eff_child_rev_direct,
                     )
                 )
                 break

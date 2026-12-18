@@ -190,5 +190,85 @@ struct DogfoodingRegressionTests {
         let iosFindings = try #require(iosObj["findings"] as? [[String: Any]])
         #expect(iosFindings.isEmpty)
     }
+
+    @Test("Aggregated multi-platform gate handles platform-prefixed paths, scoped baselines, cross-platform rejection, malformed baseline receipts, and missing lockfiles (#2166)")
+    func aggregatedGatePlatformAndBaselineParity() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("faber-agg-gate-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let macDir = root.appendingPathComponent("macos", isDirectory: true)
+        let webDir = root.appendingPathComponent("web", isDirectory: true)
+        try fm.createDirectory(at: macDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: webDir, withIntermediateDirectories: true)
+
+        let macGen = macDir.appendingPathComponent("Generated", isDirectory: true)
+        let webGen = webDir.appendingPathComponent("Generated", isDirectory: true)
+        try fm.createDirectory(at: macGen, withIntermediateDirectories: true)
+        try fm.createDirectory(at: webGen, withIntermediateDirectories: true)
+        let emptySHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        try "".write(to: macGen.appendingPathComponent("DS.swift"), atomically: true, encoding: .utf8)
+        try "".write(to: webGen.appendingPathComponent("tokens.css"), atomically: true, encoding: .utf8)
+
+        try #"{"files":{"Generated/DS.swift":"\#(emptySHA)"}}"#
+            .write(to: macDir.appendingPathComponent("faber.lock.json"), atomically: true, encoding: .utf8)
+        try #"{"files":{"Generated/tokens.css":"\#(emptySHA)"}}"#
+            .write(to: webDir.appendingPathComponent("faber.lock.json"), atomically: true, encoding: .utf8)
+
+        try "import AppKit\nfunc f(w: NSWindow) { w.titlebarAppearsTransparent = true }\n"
+            .write(to: macDir.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        try ".card { color: #112233; }\n"
+            .write(to: webDir.appendingPathComponent("style.css"), atomically: true, encoding: .utf8)
+
+        // 1. Full aggregated gate emits platform-prefixed relative paths for both macos and web
+        let fullOut = CLIRunner.run(arguments: ["gate", root.path, "--strict", "--json"])
+        #expect(fullOut.exitCode == 1)
+        let fullObj = try #require(JSONSerialization.jsonObject(with: Data(fullOut.stdout.utf8)) as? [String: Any])
+        let fullFindings = try #require(fullObj["findings"] as? [[String: Any]])
+        let paths = Set(fullFindings.compactMap { $0["path"] as? String })
+        #expect(paths == ["macos/App.swift", "web/style.css"])
+
+        // 2. Filtered --platform web against full baseline suppresses web/style.css with resolved_count == 0 (macOS untouched)
+        let fullBase = root.appendingPathComponent("full-baseline.json")
+        try Data(fullOut.stdout.utf8).write(to: fullBase)
+        let webScoped = CLIRunner.run(arguments: ["gate", root.path, "--platform", "web", "--baseline", fullBase.path, "--strict", "--json"])
+        #expect(webScoped.exitCode == 0)
+        let webScopedObj = try #require(JSONSerialization.jsonObject(with: Data(webScoped.stdout.utf8)) as? [String: Any])
+        #expect(webScopedObj["platform"] as? String == "web")
+        let webBaseInfo = try #require(webScopedObj["baseline"] as? [String: Any])
+        #expect(webBaseInfo["suppressed_count"] as? Int == 1)
+        #expect(webBaseInfo["resolved_count"] as? Int == 0)
+
+        // 3. Cross-platform baseline (platform="macos") rejected when gating --platform web with structured PROV-002 receipt
+        let macOnlyOut = CLIRunner.run(arguments: ["gate", root.path, "--platform", "macos", "--strict", "--json"])
+        let macBase = root.appendingPathComponent("mac-baseline.json")
+        try Data(macOnlyOut.stdout.utf8).write(to: macBase)
+        let crossOut = CLIRunner.run(arguments: ["gate", root.path, "--platform", "web", "--baseline", macBase.path, "--strict", "--json"])
+        #expect(crossOut.exitCode == 1)
+        let crossObj = try #require(JSONSerialization.jsonObject(with: Data(crossOut.stdout.utf8)) as? [String: Any])
+        let crossFindings = try #require(crossObj["findings"] as? [[String: Any]])
+        #expect(crossFindings.first?["ruleId"] as? String == "PROV-002")
+
+        // 4. Malformed baseline emits structured PROV-002 receipt (never generic CLI error)
+        let badBase = root.appendingPathComponent("bad-baseline.json")
+        try "{not-json".write(to: badBase, atomically: true, encoding: .utf8)
+        let badOut = CLIRunner.run(arguments: ["gate", root.path, "--baseline", badBase.path, "--strict", "--json"])
+        #expect(badOut.exitCode == 1)
+        let badObj = try #require(JSONSerialization.jsonObject(with: Data(badOut.stdout.utf8)) as? [String: Any])
+        #expect(badObj["verdict"] as? String == "FAIL")
+        let badFindings = try #require(badObj["findings"] as? [[String: Any]])
+        #expect(badFindings.first?["ruleId"] as? String == "PROV-002")
+
+        // 5. Missing lockfiles with web/Generated/tokens.css still fails closed with PROV-002 under --platform web
+        let unlockedRoot = root.appendingPathComponent("unlocked", isDirectory: true)
+        let unlockedGen = unlockedRoot.appendingPathComponent("web/Generated", isDirectory: true)
+        try fm.createDirectory(at: unlockedGen, withIntermediateDirectories: true)
+        try ":root { --c: #112233; }\n".write(to: unlockedGen.appendingPathComponent("tokens.css"), atomically: true, encoding: .utf8)
+        let unlockedOut = CLIRunner.run(arguments: ["gate", unlockedRoot.path, "--platform", "web", "--strict", "--json"])
+        #expect(unlockedOut.exitCode == 1)
+        let unlockedObj = try #require(JSONSerialization.jsonObject(with: Data(unlockedOut.stdout.utf8)) as? [String: Any])
+        let unlockedFindings = try #require(unlockedObj["findings"] as? [[String: Any]])
+        #expect(unlockedFindings.contains { ($0["ruleId"] as? String) == "PROV-002" })
+    }
     #endif
 }

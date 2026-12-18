@@ -1602,6 +1602,58 @@ def test_codex_round8_hardening_2166(tmp_path: Path):
     assert [f for f in analyze_swift(Path("R8Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
 
 
+def test_codex_round9_hardening_2166():
+    # 1. CSS: direct-child revocation catches descendant `.f input`, sibling @media revocation carries into overlapping @media,
+    #    longhand outline-color/outline-width restores shorthand, and [aria-invalid=true i] accepted
+    css_bad = """
+    .f:has(:focus-visible) { outline: solid; }
+    .f:has(> :focus-visible) { outline-style: none; }
+    .f input:focus-visible { outline: none; }
+
+    .ov:has(:focus-visible) { outline: solid; }
+    @media screen { .ov:has(:focus-visible) { outline-style: none; } }
+    @media (min-width: 700px) { .ov input:focus-visible { outline: none; } }
+    """
+    assert len([f for f in analyze_css(Path("r9_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 2
+
+    css_good = """
+    .c1:has(:focus-visible) { outline: solid transparent; outline-color: var(--ring); }
+    .c1 input:focus-visible { outline: none; }
+    .c2:has(:focus-visible) { outline: 0 solid red; outline-width: 2px; }
+    .c2 input:focus-visible { outline: none; }
+    .field:has([aria-invalid=true i]):focus-visible { border-color: var(--error); }
+    """
+    g9 = analyze_css(Path("r9_good.css"), css_good)
+    assert not any(f.rule_id in ("web.focus.outline-none", "TOK-002") for f in g9)
+
+    # 2. Swift: `let win = NSApp.mainWindow; win?.contentView = NSHostingView(...)` flagged;
+    #    `parent.contentView = nil` in same function as panel overlay does NOT disqualify panel
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func mainAlias() {
+        let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let win = NSApp.mainWindow
+        win?.contentView = NSHostingView(rootView: Text("Main"))
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R9Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
+
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    func clearAndShow(parent: NSWindow) {
+        parent.contentView = nil
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.contentView = NSHostingView(rootView: Text("HUD"))
+    }
+    """
+    assert [f for f in analyze_swift(Path("R9Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+
+
 
 
 
