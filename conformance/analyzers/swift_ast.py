@@ -250,11 +250,11 @@ APPKIT_WINDOW_CHROME_RE = re.compile(
     r"|\bstyleMask\s*(?:=(?!=)|\|=)\s*(?:\[[^\]]*\.fullSizeContentView\b|(?:(?!\b(?:subtracting|remove)\b)[^\n;{}])*\.fullSizeContentView\b)"
     r"|\bstandardWindowButton\s*\([^)]*\)\s*\??\.\s*(?:isHidden\s*=\s*true|removeFromSuperview\s*\()"
     r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?NSWindow\b"
-    r"|\b(?:AppKit\.)?NSWindow\s*\("
+    r"|\b(?:AppKit\.)?NSWindow(?:\.init)?\s*\("
 )
 
 APPKIT_HOSTING_VIEW_RE = re.compile(
-    r"\b(?:AppKit\.)?(?:NSHostingView(?:<[^>]+>)?|NSVisualEffectView)\s*\("
+    r"\b(?:AppKit\.)?(?:NSHostingView(?:<[^>]+>)?|NSVisualEffectView)(?:\.init)?\s*\("
     r"|\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]+>)?\s*:\s*(?:AppKit\.)?(?:NSHostingView|NSVisualEffectView)\b"
 )
 
@@ -321,27 +321,55 @@ def _enclosing_brace_scopes(code: str, pos: int) -> List[str]:
 
 
 _TYPE_DECL_HEADER_RE = re.compile(r"\b(?:class|struct|enum|actor|extension|protocol)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+_WINDOW_VAR_DECL_RE = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:AppKit\.)?(?:NSWindow|NSWindowController)\b"
+)
+_WINDOW_CONTENT_ASSIGN_RE = re.compile(
+    r"\b(?:mainWindow|keyWindow)\s*\??\.\s*contentView\s*=|NSApp\.windows\b|\.\s*window\s*\??\.\s*contentView\s*="
+)
 
 
 def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> bool:
-    """Return True only when the hosting/effect view at `pos` is inside a non-activating NSPanel overlay scope (never a main/NSWindow scope)."""
+    """Return True only when the hosting/effect view at `pos` belongs to a non-activating NSPanel overlay (never an NSWindow)."""
     scopes = _enclosing_brace_scopes(code, pos)
+    line_start = code.rfind("\n", 0, pos) + 1
+    line_end = code.find("\n", pos)
+    if line_end == -1:
+        line_end = len(code)
+    curr_line = code[line_start:line_end]
+    if _WINDOW_CONTENT_ASSIGN_RE.search(curr_line):
+        return False
     if not scopes:
         return bool(_has_direct_non_activating_nspanel_call(code) and not MAIN_WINDOW_TARGET_RE.search(code))
+
+    # Collect enclosing function/control-flow scopes up to (but not crossing) the enclosing type declaration.
+    func_scopes: List[str] = []
+    enclosing_is_panel_subclass = False
+    for scope in scopes:
+        header = scope.split("{", 1)[0]
+        type_match = _TYPE_DECL_HEADER_RE.search(header)
+        if type_match:
+            enclosing_is_panel_subclass = bool(panel_names and type_match.group(1) in panel_names)
+            break
+        func_scopes.append(scope)
+
+    # Check if any enclosing function/control-flow scope assigns contentView on a window parameter/variable or mainWindow.
+    outermost_func = func_scopes[-1] if func_scopes else scopes[0]
+    if _WINDOW_CONTENT_ASSIGN_RE.search(outermost_func):
+        return False
+    win_vars = {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(outermost_func)}
+    for wv in win_vars:
+        if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=", outermost_func):
+            return False
+
+    if enclosing_is_panel_subclass:
+        return True
     panel_re = (
         re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(panel_names)) + r")\b")
         if panel_names
         else None
     )
-    # Walk outward from innermost control-flow block (`if`/`else`/etc.) up through the enclosing function/init,
-    # stopping at the enclosing type declaration (which only qualifies if ITSELF is a non-activating NSPanel subclass).
-    for scope in scopes:
-        if MAIN_WINDOW_TARGET_RE.search(scope):
-            return False
-        header = scope.split("{", 1)[0]
-        type_match = _TYPE_DECL_HEADER_RE.search(header)
-        if type_match:
-            return bool(panel_names and type_match.group(1) in panel_names)
+    for scope in func_scopes:
         if _has_direct_non_activating_nspanel_call(scope):
             return True
         if panel_re is not None and panel_re.search(scope):

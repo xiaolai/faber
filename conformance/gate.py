@@ -173,10 +173,21 @@ def _finding_fingerprint(path_str: str, rule_id: str, snippet: str, root: Path, 
     )
 
 
-def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, ...]]:
+def _load_baseline(
+    baseline_path: Path,
+    root: Path,
+    *,
+    platform: Optional[str] = None,
+) -> Counter[Tuple[str, ...]]:
     """Load baseline findings from a gate JSON receipt or dedicated baseline JSON file."""
     data = json.loads(baseline_path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
+        raw_bp_plat = str(data.get("platform") or "").strip()
+        if platform is not None and raw_bp_plat:
+            if platform_key(raw_bp_plat.lower()) != platform:
+                raise ValueError(
+                    f"Baseline platform '{raw_bp_plat}' does not match requested --platform '{platform}'."
+                )
         raw_entries = data.get("findings")
         if not isinstance(raw_entries, list):
             raw_entries = data.get("entries", [])
@@ -185,6 +196,7 @@ def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, ...]]:
     else:
         raise ValueError(f"Invalid baseline JSON structure in {baseline_path}")
 
+    allowed_exts = PLATFORM_EXTENSIONS[platform] if platform is not None else None
     counts: Counter[Tuple[str, ...]] = Counter()
     for item in raw_entries:
         if not isinstance(item, dict):
@@ -193,6 +205,10 @@ def _load_baseline(baseline_path: Path, root: Path) -> Counter[Tuple[str, ...]]:
         if not rule_id:
             continue
         path_str = str(item.get("path", ""))
+        if allowed_exts is not None and path_str:
+            ext = Path(path_str).suffix.lower()
+            if ext in EXTENSION_ANALYZERS and ext not in allowed_exts:
+                continue
         snippet = str(item.get("snippet", ""))
         counts[_finding_fingerprint(path_str, rule_id, snippet, root, str(item.get("message") or ""))] += 1
     return counts
@@ -285,7 +301,7 @@ def _check_repo_level_guards(
                         )
             except Exception:
                 pass
-        elif p.name == "Cargo.toml" and platform in (None, "linux"):
+        elif p.name == "Cargo.toml":
             try:
                 cargo_text = p.read_text(encoding="utf-8")
                 for forbidden in ("tauri", "tauri-build", "wry"):
@@ -443,7 +459,7 @@ def run_gate(
     baseline_counts: Optional[Counter[Tuple[str, ...]]] = None
     if baseline_path is not None:
         try:
-            baseline_counts = _load_baseline(baseline_path, root)
+            baseline_counts = _load_baseline(baseline_path, root, platform=norm_platform)
         except Exception as exc:
             err = make_finding("PROV-002", f"Failed to load baseline '{baseline_path}': {exc}", path=str(baseline_path))
             err_receipt = {

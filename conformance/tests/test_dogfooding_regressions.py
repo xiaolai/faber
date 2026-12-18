@@ -1440,6 +1440,100 @@ def test_codex_round6_final_p1_hardening_2166(tmp_path: Path):
     assert run_gate(linux_ev, strict=True, require_tier2=True, platform="linux")["verdict"] == "PASS"
 
 
+def test_codex_round7_hardening_2166(tmp_path: Path):
+    # 1. Cross-platform baseline rejected (P0) + Cargo.toml tauri guard active on macOS/Windows (P0) + filtered resolved count (P1)
+    shared_dir = tmp_path / "cross_plat_base"
+    shared_dir.mkdir()
+    (shared_dir / "Shared.swift").write_text("import SwiftUI\nstruct S: View { var body: some View { Divider() } }\n", encoding="utf-8")
+    mac_res = run_gate(shared_dir, strict=True, platform="macos")
+    assert mac_res["verdict"] == "FAIL"
+    mac_bp = tmp_path / "mac_base.json"
+    mac_bp.write_text(json.dumps(mac_res), encoding="utf-8")
+    ios_res = run_gate(shared_dir, strict=True, platform="ios", baseline_path=mac_bp)
+    assert ios_res["verdict"] == "FAIL"
+    assert any(f["rule_id"] == "PROV-002" for f in ios_res["findings"])
+
+    cargo_dir = tmp_path / "cargo_mac"
+    cargo_dir.mkdir()
+    (cargo_dir / "Cargo.toml").write_text('[dependencies]\ntauri = "2"\n', encoding="utf-8")
+    assert run_gate(cargo_dir, strict=True, platform="macos")["verdict"] == "FAIL"
+    assert run_gate(cargo_dir, strict=True, platform="windows")["verdict"] == "FAIL"
+
+    mixed_dir = tmp_path / "mixed_resolved"
+    mixed_dir.mkdir()
+    (mixed_dir / "a.css").write_text(".c { color: #112233; }\n", encoding="utf-8")
+    (mixed_dir / "App.swift").write_text("import SwiftUI\nstruct A: View { var body: some View { Divider() } }\n", encoding="utf-8")
+    mixed_base = tmp_path / "mixed_base.json"
+    mixed_base.write_text(json.dumps(run_gate(mixed_dir, strict=True)), encoding="utf-8")
+    web_only = run_gate(mixed_dir, strict=True, platform="web", baseline_path=mixed_base)
+    assert web_only["verdict"] == "PASS"
+    assert web_only["baseline"]["resolved_count"] == 0
+
+    # 2. CSS P1s: direct-child override, nested @media revocation, outline:2px var(--ring) vs outline-style:solid,
+    #    escaped .sm\:invalid\:border-red-500, and [aria-invalid=true] > input:focus-visible inside :has()
+    css_bad = """
+    .f:has(:focus-visible) { outline: solid; }
+    .f:has(> :focus-visible) { outline-style: none; }
+    .f > input:focus-visible { outline: none; }
+
+    @media screen {
+      .n:has(:focus-visible) { box-shadow: 0 0 0 var(--w) var(--ring); }
+      .n input:focus-visible { outline: none; }
+      @media (max-width: 700px) {
+        .n:has(:focus-visible) { box-shadow: none; }
+      }
+    }
+
+    .nostyle:has(:focus-visible) { outline: 2px var(--ring); }
+    .nostyle input:focus-visible { outline: none; }
+
+    .esc:has(.sm\\:invalid\\:border-red-500):focus-visible { border-color: var(--error); }
+    """
+    b7 = analyze_css(Path("r7_bad.css"), css_bad)
+    assert len([f for f in b7 if f.rule_id == "web.focus.outline-none"]) == 3
+    assert len([f for f in b7 if f.rule_id == "TOK-002"]) == 1
+
+    css_good = """
+    .styleonly:has(:focus-visible) { outline-style: solid; }
+    .styleonly input:focus-visible { outline: none; }
+    .wrap:has([aria-invalid=true] > input:focus-visible) { border-color: var(--error); }
+    """
+    g7 = analyze_css(Path("r7_good.css"), css_good)
+    assert not any(f.rule_id in ("web.focus.outline-none", "TOK-002") for f in g7)
+
+    # 3. Swift P1s: NSWindow.init(...), parent: NSWindow with addChildWindow(panel) exempt,
+    #    parent.contentView = NSHostingView(...) inside nested if block flagged
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    func attachOverlay(parent: NSWindow) {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.contentView = NSHostingView(rootView: Text("HUD"))
+        parent.addChildWindow(panel, ordered: .above)
+    }
+    """
+    assert [f for f in analyze_swift(Path("R7Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func explicitInit() {
+        let _ = NSWindow.init(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
+    }
+
+    func sneakyNested(parent: NSWindow, cond: Bool) {
+        if cond {
+            let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            parent.contentView = NSHostingView(rootView: Text("Sneaky"))
+        }
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R7Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 2
+
+
+
 
 
 
