@@ -281,6 +281,12 @@ extension WorkbenchViewModel {
             rebuildFromManifest(loaded)
         } catch {
             projectLoadError = error.localizedDescription
+            FaberErrorLog.log(
+                level: .error,
+                source: .app,
+                component: "project.open",
+                message: "Failed to open project at \(loadTarget.path): \(error.localizedDescription)"
+            )
         }
     }
 

@@ -39,6 +39,12 @@ do {
     try daemon.start()
     withExtendedLifetime(signals) { dispatchMain() }
 } catch {
+    FaberErrorLog.log(
+        level: .error,
+        source: .daemon,
+        component: "daemon.lifecycle",
+        message: "\(FaberRuntimeProfile.current.daemonName) failed to start: \(error.localizedDescription)"
+    )
     FileHandle.standardError.write(Data("\(FaberRuntimeProfile.current.daemonName): \(error.localizedDescription)\n".utf8))
     exit(3)
 }

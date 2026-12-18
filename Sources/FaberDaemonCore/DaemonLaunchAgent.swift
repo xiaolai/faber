@@ -7,7 +7,11 @@ enum DaemonLaunchAgent {
     static var label: String { FaberRuntimeProfile.current.daemonLabel }
     static var legacyLabels: [String] { FaberRuntimeProfile.current.legacyDaemonLabels }
 
-    static func job(executable: String) -> [String: Any] {
+    static func job(
+        executable: String,
+        logsDirectoryPath: String = FaberErrorLog.defaultLogsDirectory.path
+    ) -> [String: Any] {
+        let base = logsDirectoryPath.hasSuffix("/") ? String(logsDirectoryPath.dropLast()) : logsDirectoryPath
         var plist: [String: Any] = [
             "Label": label,
             "ProgramArguments": [executable],
@@ -15,11 +19,20 @@ enum DaemonLaunchAgent {
             "RunAtLoad": false,
             "Umask": 0o077,
             "ThrottleInterval": 1,
+            "StandardOutPath": "\(base)/\(FaberErrorLog.daemonStdoutFileName)",
+            "StandardErrorPath": "\(base)/\(FaberErrorLog.daemonStderrFileName)",
         ]
         if FaberRuntimeProfile.current.isDev {
             plist["EnvironmentVariables"] = ["FABER_PROFILE": FaberRuntimeProfile.Kind.dev.rawValue]
         }
         return plist
+    }
+
+    static func job(
+        executable: String,
+        logsDirectory: URL
+    ) -> [String: Any] {
+        job(executable: executable, logsDirectoryPath: logsDirectory.standardizedFileURL.path)
     }
 
     /// One-time cleanup of legacy LaunchAgent labels/plists so migrated machines
@@ -64,9 +77,12 @@ enum DaemonLaunchAgent {
         // session. It does not modify the user's login items or run at login.
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        let logsDirectory = try FaberErrorLog.ensureLogsDirectory()
         let plist = directory.appendingPathComponent(label + ".plist")
-        let data = try PropertyListSerialization.data(fromPropertyList: job(executable: executable.path),
-                                                       format: .xml, options: 0)
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: job(executable: executable.path, logsDirectory: logsDirectory),
+            format: .xml, options: 0
+        )
         try data.write(to: plist, options: .atomic)
         // A simultaneous client may have bootstrapped first. Never use -k,
         // which could kill a healthy daemon with in-flight actions.

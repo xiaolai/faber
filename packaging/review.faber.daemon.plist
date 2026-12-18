@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Replace __FABERD_PATH__ with an absolute path before bootstrapping.
+    <!-- Replace __FABERD_PATH__ and __FABER_LOGS_DIR__ with absolute paths before bootstrapping.
          FaberDaemonClient generates this job on demand for the current login. -->
     <key>Label</key>
     <string>review.faber.daemon</string>
@@ -18,5 +18,9 @@
     <integer>63</integer>
     <key>ThrottleInterval</key>
     <integer>1</integer>
+    <key>StandardOutPath</key>
+    <string>__FABER_LOGS_DIR__/faberd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__FABER_LOGS_DIR__/faberd.err.log</string>
 </dict>
 </plist>

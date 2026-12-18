@@ -95,6 +95,7 @@ enum MCPToolRegistry {
         "vm",             // Host VM bootstrap/lifecycle (superseded by faber_target provision/up)
         "contact-sheet",  // Local PNG montage helper
         "skill",          // Local host agent skill installer/status helper
+        "logs",           // Direct-from-disk structured error log inspector (works when faberd is down)
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]

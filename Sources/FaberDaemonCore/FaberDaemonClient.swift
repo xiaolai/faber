@@ -14,6 +14,7 @@ public struct DaemonPaths: Sendable, Equatable {
     public var mediaURL: URL { customMediaURL ?? directory.appendingPathComponent("media.sock") }
     public var databaseURL: URL { rootURL.appendingPathComponent("state/faber.db") }
     public var artifactsURL: URL { rootURL.appendingPathComponent("artifacts/sha256", isDirectory: true) }
+    public var logsURL: URL { rootURL.appendingPathComponent("logs", isDirectory: true) }
 
     public init(rootURL: URL) {
         self.rootURL = rootURL.standardizedFileURL

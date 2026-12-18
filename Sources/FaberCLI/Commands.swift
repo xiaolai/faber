@@ -330,6 +330,8 @@ enum CLIRunner {
                 return try OrthogonalCommands.status(json: json)
             case .review(let request):
                 return ReviewCommands.run(request)
+            case .logs(let options):
+                return try LogsCommand.run(options)
             case .design(let command):
                 return DesignCommands.run(command)
             }

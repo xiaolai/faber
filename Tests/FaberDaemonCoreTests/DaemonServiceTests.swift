@@ -113,7 +113,7 @@ struct DaemonServiceTests {
         let template = repo.appendingPathComponent("packaging/review.faber.daemon.plist")
         let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: template), format: nil)
         let job = try #require(plist as? NSDictionary)
-        #expect(job == DaemonLaunchAgent.job(executable: "__FABERD_PATH__") as NSDictionary)
+        #expect(job == DaemonLaunchAgent.job(executable: "__FABERD_PATH__", logsDirectoryPath: "__FABER_LOGS_DIR__") as NSDictionary)
     }
 
     @Test("Legacy LaunchAgent cleanup unloads and removes com.lixiaolai.faber.daemon plists")

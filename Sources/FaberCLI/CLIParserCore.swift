@@ -163,6 +163,7 @@ enum CLICommand: Equatable, Sendable {
     case pins(PinsVerb)
     case daemon(DaemonVerb)
     case status(json: Bool)
+    case logs(LogsOptions)
     case design(DesignCommand)
     case review(ReviewRequest)
 }
@@ -232,6 +233,8 @@ enum CLIParser {
             return try parseDaemon(Array(arguments.dropFirst()))
         case "status":
             return try parseStatus(Array(arguments.dropFirst()))
+        case "logs":
+            return try LogsCommand.parse(Array(arguments.dropFirst()))
         // v3 commands
         case "routes":
             return try parseRoutes(Array(arguments.dropFirst()))

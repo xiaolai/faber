@@ -479,7 +479,16 @@ extension DaemonRouter {
         } catch {
             // Never release RAM on an unverified save or stop. No driver output
             // is exposed here, since it may contain guest data.
-            evictionError.withLock { $0 = "Guest eviction could not be verified. Check target list and retry." }
+            let message = "Guest eviction could not be verified. Check target list and retry."
+            evictionError.withLock { $0 = message }
+            FaberErrorLog.log(
+                level: .error,
+                source: .daemon,
+                component: "resource.governor",
+                sessionId: sessionId(forGovernorGuestKey: victim.id),
+                message: message,
+                directory: paths.logsURL
+            )
         }
     }
 

@@ -21,7 +21,11 @@ public final class MediaHub: Sendable {
     private let state = Mutex(State())
 
     let allowsListeners: Bool
-    public init(allowsListeners: Bool = false) { self.allowsListeners = allowsListeners }
+    let logsDirectory: URL?
+    public init(allowsListeners: Bool = false, logsDirectory: URL? = nil) {
+        self.allowsListeners = allowsListeners
+        self.logsDirectory = logsDirectory
+    }
 
     func hasSubscribers(session: String) -> Bool {
         let hash = MediaFrameHeader.sessionHash(session)
@@ -56,7 +60,7 @@ public final class MediaHub: Sendable {
             }
             let generation = max(generation, state.streams[hash]?.generation ?? 0)
             let subscriber = Subscriber(hash: hash, generation: generation, maxFps: maxFps,
-                                        peer: peer, dedicated: dedicated)
+                                        peer: peer, dedicated: dedicated, logsDirectory: logsDirectory)
             if !dedicated, let peer, let socket = state.listeners[peer] { _ = subscriber.attach(socket) }
             if let first = state.streams[hash]?.keyframe { subscriber.enqueue(first) }
             state.subscriptions[token] = subscriber
@@ -155,6 +159,7 @@ private final class Subscriber: Sendable {
     let hash: UInt64
     let peer: Data?
     let dedicated: Bool
+    let logsDirectory: URL?
     private let interval: UInt64
     private struct State {
         var socket: UnixSocket?
@@ -165,10 +170,11 @@ private final class Subscriber: Sendable {
     }
     private let state: Mutex<State>
 
-    init(hash: UInt64, generation: UInt64, maxFps: Int?, peer: Data?, dedicated: Bool) {
+    init(hash: UInt64, generation: UInt64, maxFps: Int?, peer: Data?, dedicated: Bool, logsDirectory: URL? = nil) {
         self.peer = peer
         self.dedicated = dedicated
         self.hash = hash
+        self.logsDirectory = logsDirectory
         state = Mutex(State(generation: generation))
         interval = maxFps.map { 1_000_000_000 / UInt64($0) } ?? 0
     }
@@ -224,6 +230,17 @@ private final class Subscriber: Sendable {
             try socket.writeFrame(frame)
         } catch {
             socket.close()
+            let logsDir = self.logsDirectory
+            let message = "Media socket frame write failed: \(error.localizedDescription)"
+            DispatchQueue.global(qos: .background).async {
+                FaberErrorLog.log(
+                    level: .warn,
+                    source: .daemon,
+                    component: "media.socket",
+                    message: message,
+                    directory: logsDir
+                )
+            }
             return
         }
         state.withLock { state in

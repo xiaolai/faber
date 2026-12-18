@@ -32,7 +32,15 @@ extension WorkbenchViewModel {
             lastStaticAuditSummary = "\(platform.displayTitle): \(result.sourceFilesScanned) source · \(result.assetFilesScanned) assets · \(result.receipt.findings.count) finding(s)"
             return result
         } catch {
-            lastStaticAuditSummary = "Static audit error: \(error.localizedDescription)"
+            let msg = "Static audit error: \(error.localizedDescription)"
+            lastStaticAuditSummary = msg
+            FaberErrorLog.log(
+                level: .error,
+                source: .app,
+                component: "workbench.staticAudit",
+                platform: platform.rawValue,
+                message: msg
+            )
             return nil
         }
     }
@@ -62,6 +70,13 @@ extension WorkbenchViewModel {
         } catch {
             daemonConnected = false
             daemonError = error.localizedDescription
+            FaberErrorLog.log(
+                level: .error,
+                source: .app,
+                component: "workbench.daemon",
+                rpcMethod: "session.list",
+                message: error.localizedDescription
+            )
         }
     }
 
@@ -91,6 +106,13 @@ extension WorkbenchViewModel {
             if !preservingErrors {
                 daemonConnected = false
                 daemonError = error.localizedDescription
+                FaberErrorLog.log(
+                    level: .error,
+                    source: .app,
+                    component: "workbench.daemon",
+                    rpcMethod: "session.list",
+                    message: error.localizedDescription
+                )
             }
             return false
         }
@@ -285,8 +307,18 @@ extension WorkbenchViewModel {
                 )
                 targets[idx].isApplying = false
                 guard let res = results[sid] else {
-                    targets[idx].lastError = "Missing target.set result for session \(sid)"
+                    let msg = "Missing target.set result for session \(sid)"
+                    targets[idx].lastError = msg
                     targets[idx].statusWord = .issues
+                    FaberErrorLog.log(
+                        level: .error,
+                        source: .app,
+                        component: "workbench.targetSet",
+                        platform: targets[idx].platform.rawValue,
+                        sessionId: sid,
+                        rpcMethod: "target.set",
+                        message: msg
+                    )
                     await refreshSessionsFromDaemon(preservingErrors: true)
                     continue
                 }
@@ -299,6 +331,15 @@ extension WorkbenchViewModel {
                 if let err = res.error, !err.isEmpty {
                     targets[idx].lastError = err
                     targets[idx].statusWord = .issues
+                    FaberErrorLog.log(
+                        level: .error,
+                        source: .app,
+                        component: "workbench.targetSet",
+                        platform: targets[idx].platform.rawValue,
+                        sessionId: sid,
+                        rpcMethod: "target.set",
+                        message: err
+                    )
                 } else {
                     targets[idx].lastError = nil
                     let isSampled = targets[idx].captureKind == .sampledPreview
@@ -366,9 +407,12 @@ extension WorkbenchViewModel {
             targets[updatedIdx].isApplying = false
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].statusWord = .offline
+            let surfacedError: String
+            var surfacedRemediation: String?
             if let clientError = error as? DaemonClientError {
                 if let remediation = clientError.remediationMessage {
                     targets[updatedIdx].runtimeRemediation = remediation
+                    surfacedRemediation = remediation
                 }
                 if case .rpcError(let code, _, _) = clientError {
                     if code == -32005 {
@@ -377,10 +421,20 @@ extension WorkbenchViewModel {
                         targets[updatedIdx].runtimeStatus = "UNKNOWN"
                     }
                 }
-                targets[updatedIdx].lastError = clientError.localizedDescription
+                surfacedError = clientError.localizedDescription
             } else {
-                targets[updatedIdx].lastError = error.localizedDescription
+                surfacedError = error.localizedDescription
             }
+            targets[updatedIdx].lastError = surfacedError
+            FaberErrorLog.log(
+                level: .error,
+                source: .app,
+                component: "workbench.session",
+                platform: target.platform.rawValue,
+                rpcMethod: "session.start",
+                message: surfacedError,
+                remediation: surfacedRemediation
+            )
         }
     }
 
@@ -405,6 +459,15 @@ extension WorkbenchViewModel {
             guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].lastError = error.localizedDescription
+            FaberErrorLog.log(
+                level: .error,
+                source: .app,
+                component: "workbench.session",
+                platform: targets[updatedIdx].platform.rawValue,
+                sessionId: sid,
+                rpcMethod: "session.stop",
+                message: error.localizedDescription
+            )
             await refreshSessionsFromDaemon(preservingErrors: true)
         }
     }
@@ -442,14 +505,33 @@ extension WorkbenchViewModel {
                 targets[updatedIdx].lastError = nil
                 targets[updatedIdx].statusWord = targets[updatedIdx].sessionId != nil ? .live : .offline
             } else {
-                targets[updatedIdx].lastError = receipt.remediation ?? "Provisioning \(target.platform.displayTitle) failed (\(receipt.status))."
+                let msg = receipt.remediation ?? "Provisioning \(target.platform.displayTitle) failed (\(receipt.status))."
+                targets[updatedIdx].lastError = msg
                 targets[updatedIdx].statusWord = .offline
+                FaberErrorLog.log(
+                    level: .error,
+                    source: .app,
+                    component: "workbench.provision",
+                    platform: target.platform.rawValue,
+                    rpcMethod: "target.provision",
+                    errorCode: receipt.status,
+                    message: msg,
+                    remediation: receipt.remediation
+                )
             }
         } catch {
             guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].lastError = error.localizedDescription
             targets[updatedIdx].statusWord = .offline
+            FaberErrorLog.log(
+                level: .error,
+                source: .app,
+                component: "workbench.provision",
+                platform: target.platform.rawValue,
+                rpcMethod: "target.provision",
+                message: error.localizedDescription
+            )
             recordLedgerEntry(
                 kind: "target.provision",
                 verdict: "ERROR",
@@ -503,6 +585,13 @@ extension WorkbenchViewModel {
             )
         } catch {
             daemonError = error.localizedDescription
+            FaberErrorLog.log(
+                level: .error,
+                source: .app,
+                component: "workbench.matrix",
+                rpcMethod: "matrix.run",
+                message: error.localizedDescription
+            )
         }
     }
 
@@ -680,6 +769,16 @@ extension WorkbenchViewModel {
             if failure.code == .outcomeUnknown {
                 targets[idx].statusWord = .issues
             }
+            FaberErrorLog.log(
+                level: .error,
+                source: .app,
+                component: "workbench.\(actionKind)",
+                platform: targets[idx].platform.rawValue,
+                sessionId: targets[idx].sessionId,
+                rpcMethod: actionKind,
+                errorCode: failure.code.rawValue,
+                message: failure.message
+            )
             recordLedgerEntry(
                 kind: actionKind,
                 verdict: failure.code.rawValue,
@@ -692,6 +791,17 @@ extension WorkbenchViewModel {
         let isAmbiguous = (error as? DaemonClientError)?.isAmbiguousPostDispatchFailure == true || (error is POSIXError)
         targets[idx].lastError = error.localizedDescription
         targets[idx].statusWord = .issues
+        FaberErrorLog.log(
+            level: .error,
+            source: .app,
+            component: "workbench.\(actionKind)",
+            platform: targets[idx].platform.rawValue,
+            sessionId: targets[idx].sessionId,
+            rpcMethod: actionKind,
+            errorCode: isAmbiguous ? "OUTCOME_UNKNOWN" : nil,
+            message: error.localizedDescription,
+            remediation: (error as? DaemonClientError)?.remediationMessage
+        )
         recordLedgerEntry(
             kind: actionKind,
             verdict: isAmbiguous ? "OUTCOME_UNKNOWN" : "ERROR",

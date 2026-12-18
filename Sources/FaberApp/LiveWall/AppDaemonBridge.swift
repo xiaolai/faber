@@ -347,7 +347,9 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         do {
             return try await asyncClient.health()
         } catch {
-            throw Self.mapClientError(error, socketPath: controlSocketURL.path)
+            let mapped = Self.mapClientError(error, socketPath: controlSocketURL.path)
+            Self.logRPCFailure(method: "daemon.health", error: mapped, logsDirectory: daemonPaths.logsURL)
+            throw mapped
         }
     }
 
@@ -355,7 +357,9 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         do {
             return try await asyncClient.listSessions(targetId: targetId, platform: platform)
         } catch {
-            throw Self.mapClientError(error, socketPath: controlSocketURL.path)
+            let mapped = Self.mapClientError(error, socketPath: controlSocketURL.path)
+            Self.logRPCFailure(method: "session.list", platform: platform?.rawValue, error: mapped, logsDirectory: daemonPaths.logsURL)
+            throw mapped
         }
     }
 
@@ -513,11 +517,14 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     func subscribeMedia(session: String, codecPref: String = "jpeg", maxFps: Int = 30) async throws -> MediaSubscribeReceipt {
         let client = coreClient
         let socketPath = controlSocketURL.path
+        let logsURL = daemonPaths.logsURL
         let stream: MediaStream = try await Task.detached(priority: .userInitiated) {
             do {
                 return try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps)
             } catch {
-                throw Self.mapClientError(error, socketPath: socketPath)
+                let mapped = Self.mapClientError(error, socketPath: socketPath)
+                Self.logRPCFailure(method: "media.subscribe", sessionId: session, error: mapped, logsDirectory: logsURL)
+                throw mapped
             }
         }.value
         await mediaHub.attach(session: session, stream: stream)
@@ -606,8 +613,50 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         do {
             return try await asyncClient.call(method, params: params, timeout: timeout)
         } catch {
-            throw Self.mapClientError(error, socketPath: controlSocketURL.path)
+            let mapped = Self.mapClientError(error, socketPath: controlSocketURL.path)
+            var platform: String?
+            var sessionId: String?
+            if case .object(let obj) = params {
+                if case .string(let p) = obj["platform"] { platform = p }
+                if case .string(let s) = obj["session"] { sessionId = s }
+            }
+            Self.logRPCFailure(
+                method: method,
+                platform: platform,
+                sessionId: sessionId,
+                error: mapped,
+                logsDirectory: daemonPaths.logsURL
+            )
+            throw mapped
         }
+    }
+
+    private nonisolated static func logRPCFailure(
+        method: String,
+        platform: String? = nil,
+        sessionId: String? = nil,
+        error: DaemonClientError,
+        logsDirectory: URL
+    ) {
+        let errorCode: String
+        switch error {
+        case .daemonUnavailable: errorCode = "DAEMON_UNAVAILABLE"
+        case .invalidResponse: errorCode = "INVALID_RESPONSE"
+        case .rpcError(let code, _, _): errorCode = String(code)
+        case .agentFailure(let failure): errorCode = failure.code.rawValue
+        }
+        FaberErrorLog.log(
+            level: .error,
+            source: .app,
+            component: "daemon.rpc",
+            platform: platform,
+            sessionId: sessionId,
+            rpcMethod: method,
+            errorCode: errorCode,
+            message: error.localizedDescription,
+            remediation: error.remediationMessage,
+            directory: logsDirectory
+        )
     }
 
     private func decodeValue<T: Decodable>(_ type: T.Type, from value: JSONValue) throws -> T {

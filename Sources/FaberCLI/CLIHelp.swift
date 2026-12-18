@@ -9,6 +9,8 @@ extension CLIParser {
         switch subcommand?.lowercased() {
         case "review":
             return ReviewCommands.helpText()
+        case "logs":
+            return LogsCommand.helpText()
         case "design":
             return DesignCommands.helpText()
         case "init":

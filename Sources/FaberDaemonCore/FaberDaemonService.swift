@@ -52,17 +52,42 @@ public final class FaberDaemonService: Sendable {
     }
 
     public func start() throws {
-        try server.start {
-            try router.ledger.beginBoot()
-            try router.recoverReservations()
-            monitor.withLock { $0 = MemoryPressureMonitor(router: router) }
-            reviewWatcher.withLock { $0 = ReviewWatcher(engine: .init(ledger: router.ledger, artifacts: router.artifacts)) }
+        do {
+            try server.start {
+                try router.ledger.beginBoot()
+                try router.recoverReservations()
+                monitor.withLock { $0 = MemoryPressureMonitor(router: router) }
+                reviewWatcher.withLock { $0 = ReviewWatcher(engine: .init(ledger: router.ledger, artifacts: router.artifacts)) }
+            }
+            FaberErrorLog.log(
+                level: .info,
+                source: .daemon,
+                component: "daemon.lifecycle",
+                message: "\(FaberRuntimeProfile.current.daemonName) started (pid=\(getpid()))",
+                directory: router.paths.logsURL
+            )
+        } catch {
+            FaberErrorLog.log(
+                level: .error,
+                source: .daemon,
+                component: "daemon.lifecycle",
+                message: "\(FaberRuntimeProfile.current.daemonName) start failed: \(error.localizedDescription)",
+                directory: router.paths.logsURL
+            )
+            throw error
         }
     }
     public func stop() {
         reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
         server.stop()
+        FaberErrorLog.log(
+            level: .info,
+            source: .daemon,
+            component: "daemon.lifecycle",
+            message: "\(FaberRuntimeProfile.current.daemonName) stopped (pid=\(getpid()))",
+            directory: router.paths.logsURL
+        )
     }
 }
 
@@ -122,7 +147,7 @@ final class DaemonRouter: Sendable {
     let ledger: SQLiteLedger
     let artifacts: ArtifactStore
     let paths: DaemonPaths
-    let media = MediaHub(allowsListeners: true)
+    let media: MediaHub
     let runtime: any SessionRuntime
     let governor: ResourceGovernor
     let designCoordinator: DesignJobCoordinator
@@ -170,6 +195,7 @@ final class DaemonRouter: Sendable {
         self.governor = governor ?? ResourceGovernor(volume: paths == .standard
             ? LocalVMManager.defaultVMRootDirectory : paths.rootURL.appendingPathComponent("vms"))
         self.paths = paths
+        self.media = MediaHub(allowsListeners: true, logsDirectory: paths.logsURL)
         self.runtime = runtime
         self.designProfile = designProfile
         self.designJobExecutor = designJobExecutor
@@ -180,11 +206,17 @@ final class DaemonRouter: Sendable {
 
     func handle(_ method: String, _ params: JSONValue?) throws -> JSONValue {
         let value = params ?? .object([:])
-        guard case .object(let fields) = value else { throw JSONRPCError.invalid() }
+        guard case .object(let fields) = value else {
+            let err = JSONRPCError.invalid()
+            logRPCError(method: method, fields: [:], error: err)
+            throw err
+        }
         do {
             switch method {
             case "daemon.health":
                 return try health()
+            case "daemon.logs":
+                return try daemonLogs(value)
             case "runtime.capabilities":
                 return try runtimeCapabilities()
             case "target.provision":
@@ -247,20 +279,149 @@ final class DaemonRouter: Sendable {
             default: throw JSONRPCError(code: -32601, message: "Method not found")
             }
         } catch let refusal as ResourceGovernor.Refusal {
-            throw JSONRPCError(code: -32003, message: refusal.localizedDescription, data: .object([
+            let err = JSONRPCError(code: -32003, message: refusal.localizedDescription, data: .object([
                 "exitCode": .integer(3), "capacity": try JSONValue(encoding: refusal)
             ]))
+            logRPCError(method: method, fields: fields, error: err)
+            throw err
         } catch is AgentContractError {
-            throw JSONRPCError.invalid()
+            let err = JSONRPCError.invalid()
+            logRPCError(method: method, fields: fields, error: err)
+            throw err
         } catch let error as LiveRuntimeError {
-            throw JSONRPCError.offline(error.localizedDescription)
+            let err = JSONRPCError.offline(error.localizedDescription)
+            logRPCError(method: method, fields: fields, error: err)
+            throw err
         } catch let error as WebBrowserIdentityError {
-            throw JSONRPCError(code: -32003, message: error.localizedDescription, data: .object([
+            let err = JSONRPCError(code: -32003, message: error.localizedDescription, data: .object([
                 "code": .string(error.code), "exitCode": .integer(Int64(error.exitCode)), "remediation": .string(error.remediation)
             ]))
+            logRPCError(method: method, fields: fields, error: err, remediation: error.remediation)
+            throw err
         } catch let error as VisualDiffError {
-            throw JSONRPCError.invalid(error.localizedDescription)
+            let err = JSONRPCError.invalid(error.localizedDescription)
+            logRPCError(method: method, fields: fields, error: err)
+            throw err
+        } catch let error as JSONRPCError {
+            logRPCError(method: method, fields: fields, error: error)
+            throw error
+        } catch let failure as AgentFailure {
+            FaberErrorLog.log(
+                level: .error,
+                source: .daemon,
+                component: "daemon.rpc",
+                platform: Self.stringField("platform", in: fields),
+                sessionId: Self.stringField("session", in: fields),
+                rpcMethod: method,
+                errorCode: failure.code.rawValue,
+                message: failure.message,
+                directory: paths.logsURL
+            )
+            throw failure
+        } catch {
+            FaberErrorLog.log(
+                level: .error,
+                source: .daemon,
+                component: "daemon.rpc",
+                platform: Self.stringField("platform", in: fields),
+                sessionId: Self.stringField("session", in: fields),
+                rpcMethod: method,
+                errorCode: error is DecodingError ? "-32602" : "-32603",
+                message: error.localizedDescription,
+                directory: paths.logsURL
+            )
+            throw error
         }
+    }
+
+    private static func stringField(_ key: String, in fields: [String: JSONValue]) -> String? {
+        if case .string(let val) = fields[key], !val.isEmpty {
+            return val
+        }
+        return nil
+    }
+
+    private func logRPCError(
+        method: String,
+        fields: [String: JSONValue],
+        error: JSONRPCError,
+        remediation: String? = nil
+    ) {
+        var resolvedRemediation = remediation
+        if resolvedRemediation == nil,
+           case .object(let dataObj) = error.data,
+           case .string(let rem) = dataObj["remediation"],
+           !rem.isEmpty {
+            resolvedRemediation = rem
+        }
+        FaberErrorLog.log(
+            level: .error,
+            source: .daemon,
+            component: "daemon.rpc",
+            platform: Self.stringField("platform", in: fields),
+            sessionId: Self.stringField("session", in: fields),
+            rpcMethod: method,
+            errorCode: String(error.code),
+            message: error.message,
+            remediation: resolvedRemediation,
+            directory: paths.logsURL
+        )
+    }
+
+    private func daemonLogs(_ value: JSONValue) throws -> JSONValue {
+        struct LogsParams: Decodable {
+            let source: String?
+            let level: String?
+            let since: String?
+            let limit: Int?
+        }
+        let params = try value.decode(LogsParams.self)
+        let source: FaberLogQuerySource
+        if let rawSource = params.source?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !rawSource.isEmpty {
+            guard let parsed = FaberLogQuerySource(rawValue: rawSource) else {
+                throw JSONRPCError.invalid("Invalid source '\(rawSource)'. Expected: all, daemon, app, stderr.")
+            }
+            source = parsed
+        } else {
+            source = .all
+        }
+
+        let level: FaberLogLevel
+        if let rawLevel = params.level?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !rawLevel.isEmpty {
+            guard let parsed = FaberLogLevel(rawValue: rawLevel) else {
+                throw JSONRPCError.invalid("Invalid level '\(rawLevel)'. Expected: error, warn, info.")
+            }
+            level = parsed
+        } else {
+            level = .warn
+        }
+
+        let sinceDate: Date?
+        if let rawSince = params.since?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawSince.isEmpty {
+            guard let resolved = FaberErrorLog.resolveSince(rawSince) else {
+                throw JSONRPCError.invalid("Invalid since '\(rawSince)'. Expected duration like 15m, 1h, 24h or ISO-8601 timestamp.")
+            }
+            sinceDate = resolved
+        } else {
+            sinceDate = nil
+        }
+
+        let limit = params.limit ?? 100
+        guard (1...10_000).contains(limit) else {
+            throw JSONRPCError.invalid("Invalid limit \(limit). Expected 1...10000.")
+        }
+
+        let report = FaberErrorLog.report(
+            source: source,
+            level: level,
+            since: sinceDate,
+            limit: limit,
+            directory: paths.logsURL
+        )
+        return try JSONValue(encoding: report)
     }
 
     private func currentDesignResourceBudget(_ request: DesignRequest) -> DesignResourceBudgetMetadata {
@@ -513,6 +674,19 @@ final class DaemonRouter: Sendable {
             fromLan: params.fromLan,
             execute: !(params.dryRun ?? false)
         )
+        if !receipt.ok {
+            FaberErrorLog.log(
+                level: .error,
+                source: .daemon,
+                component: "target.provision",
+                platform: normalizedPlatform,
+                rpcMethod: "target.provision",
+                errorCode: receipt.status,
+                message: "Provisioning \(normalizedPlatform) failed (\(receipt.status))",
+                remediation: receipt.remediation,
+                directory: paths.logsURL
+            )
+        }
         return try JSONValue(encoding: receipt)
     }
 
@@ -670,6 +844,14 @@ final class DaemonRouter: Sendable {
                     guard let sampled else { return }
                     Thread.sleep(forTimeInterval: sampled ? 1 : 1.0 / 30)
                 } catch {
+                    FaberErrorLog.log(
+                        level: .error,
+                        source: .daemon,
+                        component: "media.preview",
+                        sessionId: id,
+                        message: "Media frame capture failed: \(error.localizedDescription)",
+                        directory: self.paths.logsURL
+                    )
                     self.serialized(id) {
                         self.previewing.withLock { _ = $0.remove(id) }
                         self.media.end(session: id)

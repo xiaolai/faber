@@ -118,6 +118,15 @@ actor MediaStreamHub {
                     let frame = try stream.readFrame()
                     continuation.yield(frame)
                 } catch {
+                    if await self.shouldContinue(session: session, id: id) {
+                        FaberErrorLog.log(
+                            level: .warn,
+                            source: .app,
+                            component: "media.socket",
+                            sessionId: session,
+                            message: "Media socket disconnected: \(error.localizedDescription)"
+                        )
+                    }
                     break
                 }
             }

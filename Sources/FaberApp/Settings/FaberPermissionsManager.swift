@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import FaberProtocol
 import Foundation
 import Observation
 
@@ -174,7 +175,14 @@ final class FaberPermissionsManager {
                     relativeTo: nil
                 )
             } catch {
-                lastErrorMessage = "Could not persist bookmark for \(folderURL.lastPathComponent): \(error.localizedDescription)"
+                let msg = "Could not persist bookmark for \(folderURL.lastPathComponent): \(error.localizedDescription)"
+                lastErrorMessage = msg
+                FaberErrorLog.log(
+                    level: .warn,
+                    source: .app,
+                    component: "permissions",
+                    message: msg
+                )
                 return nil
             }
         }
