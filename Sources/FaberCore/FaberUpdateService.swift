@@ -253,6 +253,7 @@ public enum FaberUpdateError: Error, LocalizedError, Equatable, Sendable {
     case bundleVersionMismatch(expected: String, actual: String)
     case bundleNotNewer(installed: String, staged: String)
     case missingDirectHelpers(String)
+    case daemonBusy(String)
 
     public var errorDescription: String? {
         switch self {
@@ -286,6 +287,8 @@ public enum FaberUpdateError: Error, LocalizedError, Equatable, Sendable {
             return "Refusing to install non-newer build \(staged) over installed \(installed)."
         case .missingDirectHelpers(let detail):
             return "Staged update is missing required Direct-build helpers: \(detail)"
+        case .daemonBusy(let reason):
+            return reason
         }
     }
 }
@@ -368,7 +371,10 @@ public enum FaberUpdateFeedParser {
     private static func pickAsset(from assets: [GitHubAssetPayload], platformKey: String) -> GitHubAssetPayload? {
         let lowerKey = platformKey.lowercased()
         guard lowerKey == "macos" else { return nil }
-        let excludedKeywords = ["linux", "windows", "win32", "win64", "x86_64", "x64", "amd64", "intel"]
+        let excludedKeywords = [
+            "linux", "windows", "win32", "win64", "ubuntu", "debian", "fedora",
+            "x86_64", "x86-64", "x64", "amd64", "amd-64", "intel"
+        ]
         let eligible = assets.filter { asset in
             let lower = asset.name.lowercased()
             let validExt = lower.hasSuffix(".dmg") || lower.hasSuffix(".zip")
@@ -377,8 +383,12 @@ public enum FaberUpdateFeedParser {
         }
         return eligible.first(where: { nameMatches($0.name, suffixes: [".dmg"], keywords: ["arm64", "universal"]) })
             ?? eligible.first(where: { nameMatches($0.name, suffixes: [".dmg"], keywords: ["macos", "darwin", "mac"]) })
+            ?? eligible.first(where: {
+                nameMatches($0.name, suffixes: [".zip"], keywords: ["macos", "darwin", "mac"])
+                    && nameMatches($0.name, suffixes: [".zip"], keywords: ["arm64", "universal"])
+            })
             ?? eligible.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
-            ?? eligible.first(where: { nameMatches($0.name, suffixes: [".zip"], keywords: ["arm64", "universal", "macos", "darwin", "mac"]) })
+            ?? eligible.first(where: { nameMatches($0.name, suffixes: [".zip"], keywords: ["macos", "darwin", "mac"]) })
     }
 
     private static func nameMatches(_ name: String, suffixes: [String], keywords: [String]) -> Bool {
@@ -811,7 +821,7 @@ public enum FaberUpdateVerifier {
               for helper_name in faber faberd; do
                 if [ -f "${CLI_BACKUP_DIR}/bin/${helper_name}" ]; then
                   if ! mv -f "${CLI_BACKUP_DIR}/bin/${helper_name}" \(qCLIDir)"/${helper_name}"; then
-                    ROLLBACK_OK=0
+                    RB_FAILED=1
                   fi
                 fi
               done
@@ -820,19 +830,19 @@ public enum FaberUpdateVerifier {
                 if [ -e "${CLI_BACKUP_DIR}/share/${asset_dir}" ] || [ -L "${CLI_BACKUP_DIR}/share/${asset_dir}" ]; then
                   if [ -e "$dst_asset" ] || [ -L "$dst_asset" ]; then
                     if ! rm -rf "$dst_asset"; then
-                      ROLLBACK_OK=0
+                      RB_FAILED=1
                     fi
                   fi
                   if [ ! -e "$dst_asset" ] && [ ! -L "$dst_asset" ]; then
                     if ! mv "${CLI_BACKUP_DIR}/share/${asset_dir}" "$dst_asset"; then
-                      ROLLBACK_OK=0
+                      RB_FAILED=1
                     fi
                   fi
                 fi
               done
               for added_dir in $ADDED_ASSET_DIRS; do
                 if ! rm -rf \(qCLIShareDir)"/${added_dir}"; then
-                  ROLLBACK_OK=0
+                  RB_FAILED=1
                 fi
               done
             fi
@@ -893,19 +903,19 @@ public enum FaberUpdateVerifier {
         trap cleanup_staging EXIT
 
         rollback() {
-          ROLLBACK_OK=1
+          RB_FAILED=0
           if [ "$SWAPPED" -eq 1 ] && [ -e "$BACKUP" ]; then
             if [ -e "$TARGET" ]; then
               rm -rf "$FAILED_TARGET" 2>/dev/null || true
               if ! mv "$TARGET" "$FAILED_TARGET"; then
-                ROLLBACK_OK=0
+                RB_FAILED=1
               fi
             fi
             if [ ! -e "$TARGET" ]; then
               if mv "$BACKUP" "$TARGET"; then
                 rm -rf "$FAILED_TARGET" 2>/dev/null || true
               else
-                ROLLBACK_OK=0
+                RB_FAILED=1
               fi
             fi
           fi
@@ -914,7 +924,7 @@ public enum FaberUpdateVerifier {
             "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null || true
             if [ -e "$DAEMON_PLIST_BACKUP" ]; then
               if ! mv -f "$DAEMON_PLIST_BACKUP" "$DAEMON_PLIST"; then
-                ROLLBACK_OK=0
+                RB_FAILED=1
               fi
             else
               rm -f "$DAEMON_PLIST" 2>/dev/null || true
@@ -923,17 +933,20 @@ public enum FaberUpdateVerifier {
           if [ "$BOOTED_OUT" -eq 1 ]; then
             if [ -e "$DAEMON_PLIST" ]; then
               if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST" 2>/dev/null; then
-                ROLLBACK_OK=0
+                RB_FAILED=1
                 append_failure "Rollback failed to re-bootstrap previous faberd LaunchAgent."
               fi
               if ! "$LAUNCHCTL" kickstart -k "$SERVICE" 2>/dev/null; then
-                ROLLBACK_OK=0
+                RB_FAILED=1
                 append_failure "Rollback failed to restart previous faberd LaunchAgent."
               fi
             fi
           fi
           if [ -e "$TARGET" ]; then
             "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+          fi
+          if [ "$RB_FAILED" -eq 0 ]; then
+            ROLLBACK_OK=1
           fi
         }
 
@@ -1051,14 +1064,11 @@ public enum FaberUpdateVerifier {
           done
           if wait "$PROBE_PID" 2>/dev/null && [ "$PROBE_TIMED_OUT" -eq 0 ]; then
             HEALTH_OUT="$(cat "$HEALTH_TMP" 2>/dev/null || true)"
-            PID_OK=1
+            PID_OK=0
             if [ -n "$LA_PID" ]; then
               case "$HEALTH_OUT" in
-                *"\\"pid\\":${LA_PID}"*|*"\\"pid\\": ${LA_PID}"*)
+                *"\\"pid\\":${LA_PID},"*|*"\\"pid\\":${LA_PID}}"*|*"\\"pid\\":${LA_PID} "*|*"\\"pid\\": ${LA_PID},"*|*"\\"pid\\": ${LA_PID}}"*|*"\\"pid\\": ${LA_PID} "*)
                   PID_OK=1
-                  ;;
-                *)
-                  PID_OK=0
                   ;;
               esac
             fi

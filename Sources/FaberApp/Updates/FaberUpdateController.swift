@@ -4,6 +4,7 @@ import FaberCore
 import FaberDaemonCore
 import Foundation
 import Observation
+import SQLite3
 
 /// Direct-build update controller wiring `FaberUpdateChecker`, Dock tile red-dot badge,
 /// Menu Bar tray icon red-dot composite, and 1-click Update & Restart with `faberd` LaunchAgent sync (Decision #272).
@@ -170,10 +171,6 @@ final class FaberUpdateController {
         defer { isInstalling = false }
 
         if update.downloadURL != nil {
-            if await Self.hasActiveStandardDaemonWork() {
-                checker.markState(.failed("Active faberd sessions are running. Stop active sessions before installing the update and restarting."))
-                return
-            }
             let allowHTTP = ProcessInfo.processInfo.environment["FABER_UPDATE_FEED_URL"] != nil
             let targetAppURL = targetAppURLProvider()
             do {
@@ -186,6 +183,9 @@ final class FaberUpdateController {
                 }
                 var didSaveRecoverySnapshot = false
                 do {
+                    if let activeReason = await Self.activeStandardDaemonBlockerReason() {
+                        throw FaberUpdateError.daemonBusy(activeReason)
+                    }
                     try onBeforeTermination?()
                     didSaveRecoverySnapshot = true
                     let helper = try installer.syncDaemonAndLaunchSwap(
@@ -196,21 +196,17 @@ final class FaberUpdateController {
                         failureLogURL: failureLogURLProvider(),
                         requestAppTermination: appTerminationRequester
                     )
-                    // If app termination was cancelled, disarm the detached swap helper promptly
-                    // so a later user quit never triggers a stale swap over newer edits.
-                    Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(1.5))
-                        guard let self, case .readyToRestart(let pending) = self.state else { return }
-                        if helper.isRunning {
-                            helper.terminate()
-                        }
-                        await Task.detached(priority: .utility) {
-                            helper.waitUntilExit()
-                        }.value
-                        self.onCancelTermination?()
-                        if self.consumePersistedUpdateFailureIfAny() == nil {
-                            self.checker.markState(.available(pending))
-                        }
+                    // NSApp.terminate(nil) only returns when termination was cancelled.
+                    // Disarm the detached swap helper immediately so no stale swap can fire on a later quit.
+                    if helper.isRunning {
+                        helper.terminate()
+                    }
+                    await Task.detached(priority: .utility) {
+                        helper.waitUntilExit()
+                    }.value
+                    onCancelTermination?()
+                    if consumePersistedUpdateFailureIfAny() == nil {
+                        checker.markState(.available(update))
                     }
                 } catch {
                     if didSaveRecoverySnapshot {
@@ -229,17 +225,44 @@ final class FaberUpdateController {
         }
     }
 
-    private nonisolated static func hasActiveStandardDaemonWork() async -> Bool {
-        let socketPath = DaemonPaths.standard.controlURL.path
-        guard FileManager.default.fileExists(atPath: socketPath) else { return false }
+    private nonisolated static func activeStandardDaemonBlockerReason() async -> String? {
         return await Task.detached(priority: .utility) {
-            let client = FaberDaemonClient(paths: .standard, timeout: 2)
-            guard let response = try? client.call("session.list", params: nil, autoLaunch: false),
-                  case .object(let dict) = response,
-                  case .array(let sessions) = dict["sessions"] else {
-                return false
+            // 1. Check active queued/running/cancelling design jobs in SQLite ledger (read-only).
+            let dbPath = DaemonPaths.standard.databaseURL.path
+            if FileManager.default.fileExists(atPath: dbPath) {
+                var db: OpaquePointer?
+                if sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db {
+                    defer { sqlite3_close(db) }
+                    var stmt: OpaquePointer?
+                    let sql = "SELECT COUNT(*) FROM design_jobs WHERE state IN ('queued', 'running', 'cancelling')"
+                    if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+                        defer { sqlite3_finalize(stmt) }
+                        if sqlite3_step(stmt) == SQLITE_ROW, sqlite3_column_int(stmt, 0) > 0 {
+                            return "Active faberd design jobs are queued or running. Wait for them to finish before restarting."
+                        }
+                    }
+                }
             }
-            return !sessions.isEmpty
+
+            // 2. Check active runtime sessions via daemon RPC when control socket is present.
+            let socketPath = DaemonPaths.standard.controlURL.path
+            guard FileManager.default.fileExists(atPath: socketPath) else { return nil }
+            let client = FaberDaemonClient(paths: .standard, timeout: 2)
+            do {
+                let response = try client.call("session.list", params: nil, autoLaunch: false)
+                if case .object(let dict) = response,
+                   case .array(let sessions) = dict["sessions"],
+                   !sessions.isEmpty {
+                    return "Active faberd sessions are running. Stop active sessions before installing the update and restarting."
+                }
+                return nil
+            } catch {
+                // Fail closed if the daemon socket is alive/busy and cannot confirm idle state.
+                if (try? client.health(autoLaunch: false)) != nil {
+                    return "Unable to confirm faberd is idle before restarting. Retry after current daemon work completes."
+                }
+                return nil
+            }
         }.value
     }
 

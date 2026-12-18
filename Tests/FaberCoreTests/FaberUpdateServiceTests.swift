@@ -126,8 +126,8 @@ struct FaberUpdateServiceTests {
               "browser_download_url": "https://github.com/xiaolai/faber/releases/download/v0.3.5/Faber-0.3.5-linux-arm64.zip"
             },
             {
-              "name": "Faber-0.3.5-macos-x86_64.dmg",
-              "browser_download_url": "https://github.com/xiaolai/faber/releases/download/v0.3.5/Faber-0.3.5-macos-x86_64.dmg"
+              "name": "Faber-0.3.5-macos-x86-64.dmg",
+              "browser_download_url": "https://github.com/xiaolai/faber/releases/download/v0.3.5/Faber-0.3.5-macos-x86-64.dmg"
             },
             {
               "name": "Faber-0.3.5-arm64.dmg",
