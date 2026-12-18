@@ -768,19 +768,24 @@ public enum FaberUpdateVerifier {
                       fail_and_rollback "Failed to stage CLI resource ${asset_dir}."
                       exit 1
                     fi
-                    if [ -e "$dst_asset" ]; then
+                    if [ -e "$dst_asset" ] || [ -L "$dst_asset" ]; then
                       if ! mv "$dst_asset" "${CLI_BACKUP_DIR}/share/${asset_dir}"; then
                         rm -rf "$tmp_asset" 2>/dev/null || true
                         fail_and_rollback "Failed to back up CLI resource ${asset_dir}."
                         exit 1
                       fi
+                      if ! mv "$tmp_asset" "$dst_asset"; then
+                        rm -rf "$tmp_asset" 2>/dev/null || true
+                        fail_and_rollback "Failed to install CLI resource ${asset_dir}."
+                        exit 1
+                      fi
                     else
+                      if ! mv "$tmp_asset" "$dst_asset"; then
+                        rm -rf "$tmp_asset" 2>/dev/null || true
+                        fail_and_rollback "Failed to install CLI resource ${asset_dir}."
+                        exit 1
+                      fi
                       ADDED_ASSET_DIRS="${ADDED_ASSET_DIRS} ${asset_dir}"
-                    fi
-                    if ! mv "$tmp_asset" "$dst_asset"; then
-                      rm -rf "$tmp_asset" 2>/dev/null || true
-                      fail_and_rollback "Failed to install CLI resource ${asset_dir}."
-                      exit 1
                     fi
                   fi
                 done
@@ -798,10 +803,17 @@ public enum FaberUpdateVerifier {
                 fi
               done
               for asset_dir in \(assetList); do
-                if [ -e "${CLI_BACKUP_DIR}/share/${asset_dir}" ]; then
-                  rm -rf \(qCLIShareDir)"/${asset_dir}" 2>/dev/null || true
-                  if ! mv "${CLI_BACKUP_DIR}/share/${asset_dir}" \(qCLIShareDir)"/${asset_dir}"; then
-                    ROLLBACK_OK=0
+                dst_asset=\(qCLIShareDir)"/${asset_dir}"
+                if [ -e "${CLI_BACKUP_DIR}/share/${asset_dir}" ] || [ -L "${CLI_BACKUP_DIR}/share/${asset_dir}" ]; then
+                  if [ -e "$dst_asset" ] || [ -L "$dst_asset" ]; then
+                    if ! rm -rf "$dst_asset"; then
+                      ROLLBACK_OK=0
+                    fi
+                  fi
+                  if [ ! -e "$dst_asset" ] && [ ! -L "$dst_asset" ]; then
+                    if ! mv "${CLI_BACKUP_DIR}/share/${asset_dir}" "$dst_asset"; then
+                      ROLLBACK_OK=0
+                    fi
                   fi
                 fi
               done
@@ -992,10 +1004,13 @@ public enum FaberUpdateVerifier {
         READY=0
         READY_TRY=0
         while [ "$READY_TRY" -lt \(maxReadiness) ]; do
-          if "$NEW_FABER" daemon status --json >/dev/null 2>&1; then
-            READY=1
-            break
-          fi
+          HEALTH_OUT="$(/usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$NEW_FABER" daemon status --json 2>/dev/null || true)"
+          case "$HEALTH_OUT" in
+            *'"mode":"daemon"'*|*'"mode": "daemon"'*)
+              READY=1
+              break
+              ;;
+          esac
           sleep 0.25
           READY_TRY=$((READY_TRY + 1))
         done
@@ -1036,10 +1051,17 @@ public enum FaberUpdateVerifier {
 /// validate target -> same-volume staging -> download -> SHA-256 -> background extract DMG/ZIP -> bundle ID, version/build, non-downgrade, helpers & publisher codesign verify -> bootout faberd -> transactional swap with rollback -> sync, kickstart & daemon.health verify -> relaunch.
 @MainActor
 public final class FaberMacUpdateInstaller {
-    private let session: URLSession
+    public typealias ToolRunner = @Sendable (String, [String]) throws -> (exitCode: Int32, stderr: String)
 
-    public init(session: URLSession = .shared) {
+    private let session: URLSession
+    private let toolRunner: ToolRunner
+
+    public init(
+        session: URLSession = .shared,
+        toolRunner: @escaping ToolRunner = FaberMacUpdateInstaller.runTool
+    ) {
         self.session = session
+        self.toolRunner = toolRunner
     }
 
     public func downloadVerifyAndStage(
@@ -1076,6 +1098,7 @@ public final class FaberMacUpdateInstaller {
         }
 
         let installedIdentity = Self.readInstalledVersion(of: targetAppURL)
+        let runner = toolRunner
 
         let stagedAppURL = try await Task.detached(priority: .userInitiated) {
             if let expectedSHA = update.sha256, !expectedSHA.isEmpty {
@@ -1090,9 +1113,9 @@ public final class FaberMacUpdateInstaller {
 
             let extractedAppURL: URL
             if ext == "dmg" {
-                extractedAppURL = try Self.extractAppFromDMG(downloadedFile, into: stagingRoot)
+                extractedAppURL = try Self.extractAppFromDMG(downloadedFile, into: stagingRoot, runTool: runner)
             } else {
-                extractedAppURL = try Self.extractAppFromZip(downloadedFile, into: stagingRoot)
+                extractedAppURL = try Self.extractAppFromZip(downloadedFile, into: stagingRoot, runTool: runner)
             }
 
             try FaberUpdateVerifier.verifyStagedBundleMetadata(
@@ -1100,7 +1123,11 @@ public final class FaberMacUpdateInstaller {
                 expectedUpdate: update,
                 installedVersion: installedIdentity
             )
-            try Self.verifyPublisherAndCodeSignature(stagedAppURL: extractedAppURL, installedTargetURL: targetAppURL)
+            try Self.verifyPublisherAndCodeSignature(
+                stagedAppURL: extractedAppURL,
+                installedTargetURL: targetAppURL,
+                runTool: runner
+            )
             return extractedAppURL
         }.value
 
@@ -1165,10 +1192,14 @@ public final class FaberMacUpdateInstaller {
         return FaberVersionIdentity(version: shortVersion, build: build)
     }
 
-    private nonisolated static func extractAppFromZip(_ zipURL: URL, into stagingRoot: URL) throws -> URL {
+    private nonisolated static func extractAppFromZip(
+        _ zipURL: URL,
+        into stagingRoot: URL,
+        runTool: ToolRunner
+    ) throws -> URL {
         let unpackDir = stagingRoot.appendingPathComponent("unpacked", isDirectory: true)
         try FileManager.default.createDirectory(at: unpackDir, withIntermediateDirectories: true)
-        let status = try runTool("/usr/bin/ditto", arguments: ["-x", "-k", zipURL.path, unpackDir.path])
+        let status = try runTool("/usr/bin/ditto", ["-x", "-k", zipURL.path, unpackDir.path])
         guard status.exitCode == 0 else {
             throw FaberUpdateError.extractionFailed(status.stderr)
         }
@@ -1178,15 +1209,19 @@ public final class FaberMacUpdateInstaller {
         return appURL
     }
 
-    private nonisolated static func extractAppFromDMG(_ dmgURL: URL, into stagingRoot: URL) throws -> URL {
+    private nonisolated static func extractAppFromDMG(
+        _ dmgURL: URL,
+        into stagingRoot: URL,
+        runTool: ToolRunner
+    ) throws -> URL {
         let mountDir = stagingRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountDir, withIntermediateDirectories: true)
-        let attach = try runTool("/usr/bin/hdiutil", arguments: ["attach", dmgURL.path, "-nobrowse", "-readonly", "-mountpoint", mountDir.path])
+        let attach = try runTool("/usr/bin/hdiutil", ["attach", dmgURL.path, "-nobrowse", "-readonly", "-mountpoint", mountDir.path])
         guard attach.exitCode == 0 else {
             throw FaberUpdateError.extractionFailed(attach.stderr)
         }
         defer {
-            _ = try? runTool("/usr/bin/hdiutil", arguments: ["detach", mountDir.path, "-quiet"])
+            _ = try? runTool("/usr/bin/hdiutil", ["detach", mountDir.path, "-quiet"])
         }
         guard let mountedApp = findAppBundle(in: mountDir) else {
             throw FaberUpdateError.extractionFailed("No .app bundle found in DMG.")
@@ -1198,10 +1233,11 @@ public final class FaberMacUpdateInstaller {
 
     private nonisolated static func verifyPublisherAndCodeSignature(
         stagedAppURL: URL,
-        installedTargetURL: URL
+        installedTargetURL: URL,
+        runTool: ToolRunner
     ) throws {
         // 1. Extract expected publisher TeamIdentifier from the currently installed Faber.app.
-        let installedInfo = try runTool("/usr/bin/codesign", arguments: ["-dvv", installedTargetURL.path])
+        let installedInfo = try runTool("/usr/bin/codesign", ["-dvv", installedTargetURL.path])
         guard installedInfo.exitCode == 0,
               let expectedTeamID = FaberUpdateVerifier.parseTeamIdentifier(fromCodesignInfo: installedInfo.stderr) else {
             throw FaberUpdateError.codeSignatureInvalid("Installed Faber.app does not carry a verifiable Apple TeamIdentifier.")
@@ -1211,10 +1247,10 @@ public final class FaberMacUpdateInstaller {
         let requirement = "=anchor apple generic and identifier \"\(FaberUpdateVerifier.expectedBundleIdentifier)\" and certificate leaf[subject.OU] = \"\(expectedTeamID)\""
         let verifyResult = try runTool(
             "/usr/bin/codesign",
-            arguments: ["--verify", "--deep", "--strict", "-R", requirement, stagedAppURL.path]
+            ["--verify", "--deep", "--strict", "-R", requirement, stagedAppURL.path]
         )
         guard verifyResult.exitCode == 0 else {
-            if let stagedInfo = try? runTool("/usr/bin/codesign", arguments: ["-dvv", stagedAppURL.path]),
+            if let stagedInfo = try? runTool("/usr/bin/codesign", ["-dvv", stagedAppURL.path]),
                let actualTeamID = FaberUpdateVerifier.parseTeamIdentifier(fromCodesignInfo: stagedInfo.stderr),
                actualTeamID != expectedTeamID {
                 throw FaberUpdateError.publisherIdentityMismatch(expected: expectedTeamID, actual: actualTeamID)
@@ -1234,7 +1270,7 @@ public final class FaberMacUpdateInstaller {
         return items.first(where: { $0.pathExtension.lowercased() == "app" })
     }
 
-    private nonisolated static func runTool(_ executable: String, arguments: [String]) throws -> (exitCode: Int32, stderr: String) {
+    public nonisolated static func runTool(_ executable: String, arguments: [String]) throws -> (exitCode: Int32, stderr: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments

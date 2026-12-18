@@ -343,9 +343,6 @@ struct FaberUpdateServiceTests {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockInstallerURLProtocol.self]
         let session = URLSession(configuration: config)
-        let installer = FaberMacUpdateInstaller(session: session)
-
-        var observedStates: [FaberUpdateState] = []
         let update = FaberAvailableUpdate(
             version: "0.3.5",
             build: 9,
@@ -353,27 +350,68 @@ struct FaberUpdateServiceTests {
             sha256: zipSHA
         )
 
+        // 1. Rejection path: installed bundle has TEAM_FABER1, staged bundle signed by EVIL_TEAM9.
+        let rejectingInstaller = FaberMacUpdateInstaller(session: session) { exe, args in
+            if exe == "/usr/bin/codesign" {
+                if args.first == "-dvv", let path = args.last {
+                    if path == installedApp.path {
+                        return (0, "TeamIdentifier=TEAM_FABER1\n")
+                    }
+                    return (0, "TeamIdentifier=EVIL_TEAM9\n")
+                }
+                if args.first == "--verify" {
+                    return (1, "code failed to satisfy specified code requirement(s)")
+                }
+            }
+            return try FaberMacUpdateInstaller.runTool(exe, arguments: args)
+        }
+
+        var observedStates: [FaberUpdateState] = []
         do {
-            _ = try await installer.downloadVerifyAndStage(
+            _ = try await rejectingInstaller.downloadVerifyAndStage(
                 update: update,
                 targetAppURL: installedApp
             ) { state in
                 observedStates.append(state)
             }
-            Issue.record("Expected unsigned bundle to fail publisher codesign verification")
+            Issue.record("Expected mismatched publisher team to fail verification")
         } catch let error as FaberUpdateError {
-            if case .codeSignatureInvalid = error {
-                // Expected rejection path.
-            } else {
-                Issue.record("Expected codeSignatureInvalid, got \(error)")
-            }
+            #expect(error == .publisherIdentityMismatch(expected: "TEAM_FABER1", actual: "EVIL_TEAM9"))
         }
 
         #expect(observedStates == [.downloading(progress: nil), .verifying])
-        // Verify zero leaked staging directories remain next to installedApp.
-        let leftovers = try fm.contentsOfDirectory(atPath: appsDir.path)
+        let leftoversAfterReject = try fm.contentsOfDirectory(atPath: appsDir.path)
             .filter { $0.hasPrefix(".faber-update-stage-") }
-        #expect(leftovers.isEmpty)
+        #expect(leftoversAfterReject.isEmpty)
+
+        // 2. Acceptance path: staged bundle satisfies exact Developer ID + TeamIdentifier requirement.
+        let expectedRequirement = "=anchor apple generic and identifier \"com.lixiaolai.faber.macOS\" and certificate leaf[subject.OU] = \"TEAM_FABER1\""
+        let acceptingInstaller = FaberMacUpdateInstaller(session: session) { exe, args in
+            if exe == "/usr/bin/codesign" {
+                if args.first == "-dvv" {
+                    return (0, "TeamIdentifier=TEAM_FABER1\n")
+                }
+                if args.first == "--verify" {
+                    #expect(args.contains("--deep"))
+                    #expect(args.contains("--strict"))
+                    #expect(args.contains(expectedRequirement))
+                    return (0, "")
+                }
+            }
+            return try FaberMacUpdateInstaller.runTool(exe, arguments: args)
+        }
+
+        var acceptedStates: [FaberUpdateState] = []
+        let staged = try await acceptingInstaller.downloadVerifyAndStage(
+            update: update,
+            targetAppURL: installedApp
+        ) { state in
+            acceptedStates.append(state)
+        }
+        defer { try? fm.removeItem(at: staged.stagingRootURL) }
+        #expect(acceptedStates == [.downloading(progress: nil), .verifying, .readyToRestart(update)])
+        #expect(staged.stagingRootURL.deletingLastPathComponent().standardizedFileURL == appsDir.standardizedFileURL)
+        #expect(fm.fileExists(atPath: staged.stagedAppURL.path))
     }
 
     @Test("SHA-256 verifier, TeamIdentifier parser, LaunchAgent plist XML, and read-only bundle validation work accurately")
@@ -653,10 +691,12 @@ private struct SwapScriptTestFixture {
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: oldTargetFaber.path)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: oldTargetFaberd.path)
 
-        let newFaberExit = failDaemonHealth ? "1" : "0"
+        let stagedFaberBody = failDaemonHealth
+            ? "#!/bin/sh\necho '{\"mode\":\"local\",\"daemon\":null}'\nexit 0\n"
+            : "#!/bin/sh\necho '{\"mode\":\"daemon\",\"ok\":true}'\nexit 0\n"
         let stagedFaber = stagedApp.appendingPathComponent("Contents/Helpers/faber")
         let stagedFaberd = stagedApp.appendingPathComponent("Contents/Helpers/faberd")
-        try "#!/bin/sh\necho NEW_FABER_0.3.5\nexit \(newFaberExit)\n".write(to: stagedFaber, atomically: true, encoding: .utf8)
+        try stagedFaberBody.write(to: stagedFaber, atomically: true, encoding: .utf8)
         try "#!/bin/sh\necho NEW_FABERD_0.3.5\nexit 0\n".write(to: stagedFaberd, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagedFaber.path)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagedFaberd.path)

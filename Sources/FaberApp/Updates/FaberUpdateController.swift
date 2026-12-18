@@ -112,9 +112,15 @@ final class FaberUpdateController {
         }
     }
 
-    func startPeriodicChecksIfNeeded(fixtureMode: Bool = false) {
+    func startPeriodicChecksIfNeeded(fixtureMode: Bool = false, onPersistedFailure: (() -> Void)? = nil) {
         guard !didStartPeriodicChecks, !fixtureMode else { return }
-        consumePersistedUpdateFailureIfAny()
+        let persistedFailure = consumePersistedUpdateFailureIfAny()
+        if persistedFailure != nil {
+            // Surface rollback failure visibly and defer automatic background overwrite until manual check.
+            onPersistedFailure?()
+            didStartPeriodicChecks = true
+            return
+        }
         if ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] == "1" {
             return
         }
@@ -141,6 +147,9 @@ final class FaberUpdateController {
 
     func checkForUpdates(manual: Bool = true) async {
         _ = await checker.checkForUpdates(manual: manual)
+        if manual && ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] != "1" {
+            checker.startPeriodicChecks()
+        }
     }
 
     func setSimulatedAvailableUpdate(_ update: FaberAvailableUpdate?) {

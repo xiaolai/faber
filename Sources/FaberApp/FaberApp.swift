@@ -398,7 +398,10 @@ struct FaberApp: App {
                     activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
-                    updateController.startPeriodicChecksIfNeeded(fixtureMode: false)
+                    updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
+                        NSApp?.activate(ignoringOtherApps: true)
+                        openSettings()
+                    }
                 }
             }
             .defaultAppStorage(appStorageDefaults)
