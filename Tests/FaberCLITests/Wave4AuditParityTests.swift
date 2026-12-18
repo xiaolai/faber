@@ -14,6 +14,7 @@ struct Wave4AuditParityTests {
     }
 
     private func audit(_ args: [String], mcp: [String: Any], expected: Int32) throws -> [String: Any] {
+        setenv("FABER_CONTROL_MODE", "local", 1)
         let cli = CLIRunner.run(arguments: ["audit", "--json", "--strict"] + args)
         #expect(cli.exitCode == expected, "stderr: \(cli.stderr) stdout: \(cli.stdout)")
         let request: [String: Any] = [
