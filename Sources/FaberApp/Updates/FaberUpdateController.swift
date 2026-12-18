@@ -28,6 +28,7 @@ final class FaberUpdateController {
     private(set) var lastCheckedAt: Date?
     private(set) var badgeState: FaberUpdateBadgeState = .from(availableUpdate: nil)
     private var didStartPeriodicChecks = false
+    private var isInstalling = false
 
     init(
         checker: FaberUpdateChecker = FaberUpdateChecker(),
@@ -90,8 +91,11 @@ final class FaberUpdateController {
         case .available(let update):
             return "Update \(update.displayVersion) is available"
         case .downloading(let progress):
-            let pct = Int((min(max(progress, 0), 1) * 100).rounded())
-            return "Downloading update… \(pct)%"
+            if let progress {
+                let pct = Int((min(max(progress, 0), 1) * 100).rounded())
+                return "Downloading update… \(pct)%"
+            }
+            return "Downloading update…"
         case .verifying:
             return "Verifying signature and checksum…"
         case .readyToRestart(let update):
@@ -124,23 +128,33 @@ final class FaberUpdateController {
     }
 
     func installAvailableUpdateAndRestart() async {
-        guard let update = availableUpdate else { return }
+        guard !isInstalling, !state.isBusy, let update = availableUpdate else { return }
+        isInstalling = true
+        defer { isInstalling = false }
+
         if update.downloadURL != nil {
             let allowHTTP = ProcessInfo.processInfo.environment["FABER_UPDATE_FEED_URL"] != nil
+            let targetAppURL = targetAppURLProvider()
             do {
                 let staged = try await installer.downloadVerifyAndStage(
                     update: update,
+                    targetAppURL: targetAppURL,
                     allowInsecureHTTP: allowHTTP
                 ) { [weak self] nextState in
                     self?.checker.markState(nextState)
                 }
-                try installer.syncDaemonAndLaunchSwap(
-                    stagedAppURL: staged.stagedAppURL,
-                    stagingRootURL: staged.stagingRootURL,
-                    targetAppURL: targetAppURLProvider(),
-                    daemonPlistURL: daemonPlistURLProvider(),
-                    requestAppTermination: appTerminationRequester
-                )
+                do {
+                    try installer.syncDaemonAndLaunchSwap(
+                        stagedAppURL: staged.stagedAppURL,
+                        stagingRootURL: staged.stagingRootURL,
+                        targetAppURL: targetAppURL,
+                        daemonPlistURL: daemonPlistURLProvider(),
+                        requestAppTermination: appTerminationRequester
+                    )
+                } catch {
+                    try? FileManager.default.removeItem(at: staged.stagingRootURL)
+                    throw error
+                }
             } catch {
                 checker.markState(.failed(error.localizedDescription))
             }

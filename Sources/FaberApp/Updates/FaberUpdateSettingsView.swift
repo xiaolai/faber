@@ -17,7 +17,10 @@ struct FaberUpdateSettingsView: View {
 
                 LabeledContent("Status") {
                     HStack(spacing: 6) {
-                        if controller.badgeState.showsBadge {
+                        if controller.state.isBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else if controller.badgeState.showsBadge {
                             Circle()
                                 .fill(Color.red)
                                 .frame(width: 7, height: 7)

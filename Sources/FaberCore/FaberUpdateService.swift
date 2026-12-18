@@ -144,7 +144,7 @@ public enum FaberUpdateState: Equatable, Sendable {
     case checking
     case upToDate
     case available(FaberAvailableUpdate)
-    case downloading(progress: Double)
+    case downloading(progress: Double?)
     case verifying
     case readyToRestart(FaberAvailableUpdate)
     case failed(String)
@@ -160,7 +160,7 @@ public enum FaberUpdateState: Equatable, Sendable {
 
     public var isBusy: Bool {
         switch self {
-        case .checking, .downloading, .verifying:
+        case .checking, .downloading, .verifying, .readyToRestart:
             return true
         default:
             return false
@@ -244,10 +244,14 @@ public enum FaberUpdateError: Error, LocalizedError, Equatable, Sendable {
     case missingDownloadURL
     case insecureDownloadURL(String)
     case invalidTargetBundle(String)
+    case readOnlyTargetBundle(String)
     case checksumMismatch(expected: String, actual: String)
     case extractionFailed(String)
     case codeSignatureInvalid(String)
+    case publisherIdentityMismatch(expected: String, actual: String)
     case bundleIdentifierMismatch(expected: String, actual: String)
+    case bundleVersionMismatch(expected: String, actual: String)
+    case missingDirectHelpers(String)
 
     public var errorDescription: String? {
         switch self {
@@ -263,14 +267,22 @@ public enum FaberUpdateError: Error, LocalizedError, Equatable, Sendable {
             return "Refusing non-HTTPS update download URL: \(raw)"
         case .invalidTargetBundle(let path):
             return "Self-update requires running from an installed Faber.app bundle (found \(path))."
+        case .readOnlyTargetBundle(let path):
+            return "Cannot update read-only or non-writable installation at \(path). Move Faber.app to Applications first."
         case .checksumMismatch(let expected, let actual):
             return "Update checksum mismatch (expected \(expected.prefix(12))…, got \(actual.prefix(12))…)."
         case .extractionFailed(let detail):
             return "Failed to unpack update archive: \(detail)"
         case .codeSignatureInvalid(let detail):
             return "Update signature verification failed: \(detail)"
+        case .publisherIdentityMismatch(let expected, let actual):
+            return "Update publisher signing team mismatch (expected \(expected), got \(actual))."
         case .bundleIdentifierMismatch(let expected, let actual):
             return "Update bundle identifier mismatch (expected \(expected), got \(actual))."
+        case .bundleVersionMismatch(let expected, let actual):
+            return "Update bundle version mismatch (expected \(expected), got \(actual))."
+        case .missingDirectHelpers(let detail):
+            return "Staged update is missing required Direct-build helpers: \(detail)"
         }
     }
 }
@@ -397,6 +409,7 @@ public final class FaberUpdateChecker {
     public var onStateChanged: ((FaberUpdateState, FaberAvailableUpdate?) -> Void)?
 
     private var periodicTask: Task<Void, Never>?
+    private var stateGeneration: UInt64 = 0
 
     public init(
         feedURL: URL? = nil,
@@ -447,12 +460,15 @@ public final class FaberUpdateChecker {
 
     @discardableResult
     public func checkForUpdates(manual: Bool = false) async -> FaberUpdateState {
-        if case .downloading = state { return state }
-        if case .verifying = state { return state }
+        // Never overlap an in-flight check or overwrite an active download/verify/restart flow.
+        guard !state.isBusy else { return state }
 
         transition(to: .checking, available: availableUpdate)
+        let fetchGeneration = stateGeneration
         do {
             let response = try await transport.fetch(url: feedURL, etag: manual ? nil : cachedETag)
+            // Discard stale responses if another transition (e.g., install started) superseded this check.
+            guard stateGeneration == fetchGeneration else { return state }
             lastCheckedAt = Date()
 
             if response.statusCode == 304 {
@@ -467,11 +483,11 @@ public final class FaberUpdateChecker {
                 return state
             }
 
+            let remote = try FaberUpdateFeedParser.parse(data: response.data, platformKey: platformKey)
+            // Commit ETag strictly after parsing succeeds so malformed payloads are never cached as valid.
             if let etag = response.etag, !etag.isEmpty {
                 cachedETag = etag
             }
-
-            let remote = try FaberUpdateFeedParser.parse(data: response.data, platformKey: platformKey)
             if remote.identity.isNewer(than: currentVersion) {
                 transition(to: .available(remote), available: remote)
             } else {
@@ -479,6 +495,7 @@ public final class FaberUpdateChecker {
             }
             return state
         } catch {
+            guard stateGeneration == fetchGeneration else { return state }
             transition(to: .failed(error.localizedDescription), available: availableUpdate)
             return state
         }
@@ -499,16 +516,18 @@ public final class FaberUpdateChecker {
     }
 
     private func transition(to newState: FaberUpdateState, available: FaberAvailableUpdate?) {
+        stateGeneration &+= 1
         state = newState
         availableUpdate = available
         onStateChanged?(newState, available)
     }
 }
 
-/// Cryptographic, LaunchAgent plist, and atomic swap helpers for Direct Faber.app updates (Decision #272).
+/// Cryptographic, publisher-identity, LaunchAgent plist, and atomic swap helpers for Direct Faber.app updates (Decision #272).
 public enum FaberUpdateVerifier {
     public static let expectedBundleIdentifier = "com.lixiaolai.faber.macOS"
     public static let daemonLaunchAgentLabel = "com.lixiaolai.faber.daemon"
+    public static let cliAssetDirectories = ["conformance", "stacks", "guidelines", "schemas"]
 
     public static func sha256Hex(of data: Data) -> String {
         #if canImport(CryptoKit)
@@ -524,6 +543,43 @@ public enum FaberUpdateVerifier {
         let actual = sha256Hex(of: data)
         guard !normalizedExpected.isEmpty, actual == normalizedExpected else {
             throw FaberUpdateError.checksumMismatch(expected: normalizedExpected, actual: actual)
+        }
+    }
+
+    /// Extracts the `TeamIdentifier` from `codesign -dvv` stderr output.
+    public static func parseTeamIdentifier(fromCodesignInfo output: String) -> String? {
+        for line in output.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("TeamIdentifier=") {
+                let value = String(trimmed.dropFirst("TeamIdentifier=".count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty && value.lowercased() != "not set" {
+                    return value
+                }
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Validates that `targetAppURL` is an existing `.app` bundle inside a writable parent directory
+    /// BEFORE terminating the app or modifying any daemon state.
+    public static func validateTargetBundleWritable(_ targetAppURL: URL) throws {
+        guard targetAppURL.pathExtension.lowercased() == "app" else {
+            throw FaberUpdateError.invalidTargetBundle(targetAppURL.path)
+        }
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: targetAppURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw FaberUpdateError.invalidTargetBundle(targetAppURL.path)
+        }
+        let parentDir = targetAppURL.deletingLastPathComponent()
+        let probeURL = parentDir.appendingPathComponent(".faber-update-write-probe-\(UUID().uuidString)")
+        do {
+            try Data().write(to: probeURL, options: .withoutOverwriting)
+            try? fm.removeItem(at: probeURL)
+        } catch {
+            throw FaberUpdateError.readOnlyTargetBundle(targetAppURL.path)
         }
     }
 
@@ -558,13 +614,13 @@ public enum FaberUpdateVerifier {
         """
     }
 
-    /// Generates a detached POSIX shell script that:
-    /// 1. Waits for `parentPID` (`Faber.app`) to exit cleanly,
-    /// 2. Boots out the existing `com.lixiaolai.faber.daemon` LaunchAgent (`faberd`),
-    /// 3. Atomically swaps `stagedAppPath` into `targetAppPath` (with rollback on error),
-    /// 4. Refreshes regular-file copies in `~/.local/bin/{faber,faberd}` if present,
-    /// 5. Syncs the `com.lixiaolai.faber.daemon` LaunchAgent plist to the new bundled `faberd` and kickstarts it,
-    /// 6. Relaunches `Faber.app` and cleans up temporary staging files.
+    /// Generates a detached POSIX shell script with full rollback guarantees:
+    /// 1. Waits for `parentPID` to exit cleanly; ABORTS without touching anything if still alive at timeout.
+    /// 2. Boots out `com.lixiaolai.faber.daemon` (verifying unload if loaded).
+    /// 3. Moves `targetAppPath` to a unique backup path (never deleting any pre-existing backup) and moves `stagedAppPath` into place.
+    /// 4. Refreshes regular-file copies in `cliInstallDir` (`faber`, `faberd`) AND matching `share/faber/{conformance,stacks,guidelines,schemas}` resources.
+    /// 5. Atomically writes the updated `com.lixiaolai.faber.daemon` LaunchAgent plist, bootstraps it, and kickstarts it — rolling back on ANY failure.
+    /// 6. Relaunches `Faber.app` (`open -n`); ONLY deletes the unique backup and staging artifacts after all steps succeed.
     public static func buildAtomicSwapScript(
         parentPID: Int32,
         stagedAppPath: String,
@@ -572,18 +628,31 @@ public enum FaberUpdateVerifier {
         daemonPlistPath: String,
         daemonLabel: String = daemonLaunchAgentLabel,
         cliInstallDir: String? = nil,
-        stagingRootPath: String? = nil
+        stagingRootPath: String? = nil,
+        backupToken: String = UUID().uuidString,
+        parentWaitMaxIterations: Int = 150,
+        launchctlPath: String = "/bin/launchctl",
+        openPath: String = "/usr/bin/open"
     ) -> String {
         let qStaged = shellQuote(stagedAppPath)
         let qTarget = shellQuote(targetAppPath)
-        let qBackup = shellQuote("\(targetAppPath).faber-update-backup")
+        let qBackup = shellQuote("\(targetAppPath).faber-backup-\(backupToken)")
+        let qFailedTarget = shellQuote("\(targetAppPath).faber-failed-\(backupToken)")
         let qDaemonLabel = shellQuote(daemonLabel)
         let qDaemonPlist = shellQuote(daemonPlistPath)
+        let qDaemonPlistBackup = shellQuote("\(daemonPlistPath).bak-\(backupToken)")
         let qDaemonDir = shellQuote(URL(fileURLWithPath: daemonPlistPath).deletingLastPathComponent().path)
         let qNewFaberd = shellQuote("\(targetAppPath)/Contents/Helpers/faberd")
         let qNewFaber = shellQuote("\(targetAppPath)/Contents/Helpers/faber")
+        let qResourcesDir = shellQuote("\(targetAppPath)/Contents/Resources")
         let qCLIDir = cliInstallDir.map(shellQuote) ?? ""
+        let qCLIShareDir = cliInstallDir.map {
+            shellQuote(URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("share/faber").path)
+        } ?? ""
         let qStagingRoot = stagingRootPath.map(shellQuote) ?? ""
+        let qLaunchctl = shellQuote(launchctlPath)
+        let qOpen = shellQuote(openPath)
+        let maxIterations = max(1, parentWaitMaxIterations)
 
         let plistContent = buildDaemonLaunchAgentPlistXML(
             executablePath: "\(targetAppPath)/Contents/Helpers/faberd",
@@ -593,8 +662,10 @@ public enum FaberUpdateVerifier {
 
         let cliSyncBlock: String
         if !qCLIDir.isEmpty {
+            let assetList = cliAssetDirectories.joined(separator: " ")
             cliSyncBlock = """
             if [ -d \(qCLIDir) ]; then
+              DID_SYNC_CLI=0
               for helper_name in faber faberd; do
                 if [ "$helper_name" = "faber" ]; then
                   helper_src=\(qNewFaber)
@@ -604,73 +675,172 @@ public enum FaberUpdateVerifier {
                 helper_dst=\(qCLIDir)"/${helper_name}"
                 if [ -x "$helper_src" ] && [ -f "$helper_dst" ] && [ ! -L "$helper_dst" ]; then
                   tmp_dst=\(qCLIDir)"/.${helper_name}.update.$$"
-                  if cp "$helper_src" "$tmp_dst" && chmod 755 "$tmp_dst"; then
-                    mv -f "$tmp_dst" "$helper_dst" || rm -f "$tmp_dst"
-                  else
-                    rm -f "$tmp_dst"
+                  if ! (cp "$helper_src" "$tmp_dst" && chmod 755 "$tmp_dst" && mv -f "$tmp_dst" "$helper_dst"); then
+                    rm -f "$tmp_dst" 2>/dev/null || true
+                    rollback
+                    exit 1
                   fi
+                  DID_SYNC_CLI=1
                 fi
               done
+              if [ "$DID_SYNC_CLI" -eq 1 ]; then
+                mkdir -p \(qCLIShareDir) || { rollback; exit 1; }
+                for asset_dir in \(assetList); do
+                  src_asset=\(qResourcesDir)"/${asset_dir}"
+                  dst_asset=\(qCLIShareDir)"/${asset_dir}"
+                  if [ -d "$src_asset" ]; then
+                    tmp_asset=\(qCLIShareDir)"/.${asset_dir}.update.$$"
+                    rm -rf "$tmp_asset" 2>/dev/null || true
+                    if ! cp -R "$src_asset" "$tmp_asset"; then
+                      rm -rf "$tmp_asset" 2>/dev/null || true
+                      rollback
+                      exit 1
+                    fi
+                    rm -rf "$dst_asset" 2>/dev/null || true
+                    if ! mv "$tmp_asset" "$dst_asset"; then
+                      rm -rf "$tmp_asset" 2>/dev/null || true
+                      rollback
+                      exit 1
+                    fi
+                  fi
+                done
+              fi
             fi
             """
         } else {
             cliSyncBlock = ""
         }
 
-        let cleanupBlock = qStagingRoot.isEmpty
-            ? "rm -f \"$0\" 2>/dev/null || true"
-            : "rm -rf \(qStagingRoot) 2>/dev/null || true\nrm -f \"$0\" 2>/dev/null || true"
+        let stagingCleanup = qStagingRoot.isEmpty ? "" : "rm -rf \(qStagingRoot) 2>/dev/null || true"
 
         return """
         #!/bin/sh
-        set -e
+        set -u
         UID_NUM="$(id -u)"
         DOMAIN="gui/${UID_NUM}"
         SERVICE="${DOMAIN}/"\(qDaemonLabel)
+        LAUNCHCTL=\(qLaunchctl)
+        OPEN_BIN=\(qOpen)
+        STAGED=\(qStaged)
+        TARGET=\(qTarget)
+        BACKUP=\(qBackup)
+        FAILED_TARGET=\(qFailedTarget)
+        DAEMON_PLIST=\(qDaemonPlist)
+        DAEMON_PLIST_BACKUP=\(qDaemonPlistBackup)
+        DAEMON_DIR=\(qDaemonDir)
+        NEW_FABERD=\(qNewFaberd)
+        SWAPPED=0
+        PLIST_MODIFIED=0
 
-        # 1. Wait up to 30s for parent Faber.app to terminate cleanly.
+        rollback() {
+          if [ "$SWAPPED" -eq 1 ] && [ -e "$BACKUP" ]; then
+            if [ -e "$TARGET" ]; then
+              rm -rf "$FAILED_TARGET" 2>/dev/null || true
+              mv "$TARGET" "$FAILED_TARGET" 2>/dev/null || true
+            fi
+            mv "$BACKUP" "$TARGET" 2>/dev/null || true
+            rm -rf "$FAILED_TARGET" 2>/dev/null || true
+          fi
+          if [ "$PLIST_MODIFIED" -eq 1 ]; then
+            "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null || true
+            if [ -e "$DAEMON_PLIST_BACKUP" ]; then
+              mv -f "$DAEMON_PLIST_BACKUP" "$DAEMON_PLIST" 2>/dev/null || true
+              "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST" 2>/dev/null || true
+              "$LAUNCHCTL" kickstart -k "$SERVICE" 2>/dev/null || true
+            fi
+          fi
+          if [ -e "$TARGET" ]; then
+            "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+          fi
+        }
+
+        # 1. Wait for parent Faber.app to terminate cleanly; abort if still running at timeout.
         WAITED=0
         while kill -0 \(parentPID) 2>/dev/null; do
           sleep 0.2
           WAITED=$((WAITED + 1))
-          if [ "$WAITED" -ge 150 ]; then
-            break
+          if [ "$WAITED" -ge \(maxIterations) ]; then
+            echo "Parent process \(parentPID) did not exit in time; aborting update swap." >&2
+            exit 1
           fi
         done
 
-        # 2. Boot out existing faberd LaunchAgent before swapping the app bundle.
-        /bin/launchctl bootout "$SERVICE" 2>/dev/null || true
-
-        # 3. Atomic bundle swap with rollback on failure.
-        rm -rf \(qBackup)
-        if [ -e \(qTarget) ]; then
-          mv \(qTarget) \(qBackup)
-        fi
-        if mv \(qStaged) \(qTarget); then
-          rm -rf \(qBackup)
-        else
-          if [ -e \(qBackup) ]; then
-            mv \(qBackup) \(qTarget)
+        # 2. Boot out existing faberd LaunchAgent if loaded; fail cleanly if it cannot be unloaded.
+        if "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
+          if ! "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null; then
+            if "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
+              echo "Failed to boot out existing $SERVICE; aborting update swap." >&2
+              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+              exit 1
+            fi
           fi
+        fi
+
+        # 3. Atomic bundle swap preserving a unique backup until ALL steps succeed.
+        if [ -e "$BACKUP" ]; then
+          echo "Unexpected existing backup at $BACKUP; aborting update swap." >&2
           exit 1
         fi
+        if [ -e "$TARGET" ]; then
+          if ! mv "$TARGET" "$BACKUP"; then
+            exit 1
+          fi
+        fi
+        if ! mv "$STAGED" "$TARGET"; then
+          if [ -e "$BACKUP" ]; then
+            mv "$BACKUP" "$TARGET" 2>/dev/null || true
+          fi
+          "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+          exit 1
+        fi
+        SWAPPED=1
 
-        # 4. Refresh ~/.local/bin helper copies if installed as regular files.
+        # 4. Refresh standalone ~/.local/bin helper copies and matching ~/.local/share/faber resources.
         \(cliSyncBlock)
 
         # 5. Sync and kickstart com.lixiaolai.faber.daemon pointing to the new bundled faberd.
-        if [ -x \(qNewFaberd) ]; then
-          mkdir -p \(qDaemonDir)
-          chmod 700 \(qDaemonDir) 2>/dev/null || true
-          printf '%s\\n' \(qPlistContent) > \(qDaemonPlist)".tmp.$$"
-          mv -f \(qDaemonPlist)".tmp.$$" \(qDaemonPlist)
-          /bin/launchctl bootstrap "$DOMAIN" \(qDaemonPlist) 2>/dev/null || true
-          /bin/launchctl kickstart -k "$SERVICE" 2>/dev/null || true
+        if [ ! -x "$NEW_FABERD" ]; then
+          echo "Updated bundle missing executable faberd at $NEW_FABERD; rolling back." >&2
+          rollback
+          exit 1
+        fi
+        mkdir -p "$DAEMON_DIR" || { rollback; exit 1; }
+        chmod 700 "$DAEMON_DIR" 2>/dev/null || true
+        if [ -e "$DAEMON_PLIST" ]; then
+          cp "$DAEMON_PLIST" "$DAEMON_PLIST_BACKUP" || { rollback; exit 1; }
+        fi
+        if ! printf '%s\\n' \(qPlistContent) > "${DAEMON_PLIST}.tmp.$$"; then
+          rm -f "${DAEMON_PLIST}.tmp.$$" 2>/dev/null || true
+          rollback
+          exit 1
+        fi
+        if ! mv -f "${DAEMON_PLIST}.tmp.$$" "$DAEMON_PLIST"; then
+          rm -f "${DAEMON_PLIST}.tmp.$$" 2>/dev/null || true
+          rollback
+          exit 1
+        fi
+        PLIST_MODIFIED=1
+
+        if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST"; then
+          rollback
+          exit 1
+        fi
+        if ! "$LAUNCHCTL" kickstart -k "$SERVICE"; then
+          rollback
+          exit 1
         fi
 
-        # 6. Relaunch Faber.app and clean up staging artifacts.
-        /usr/bin/open -n \(qTarget)
-        \(cleanupBlock)
+        # 6. Relaunch Faber.app; rollback if relaunch fails.
+        if ! "$OPEN_BIN" -n "$TARGET"; then
+          rollback
+          exit 1
+        fi
+
+        # 7. All steps succeeded — clean up unique backup, plist backup, staging artifacts, and self.
+        rm -rf "$BACKUP" 2>/dev/null || true
+        rm -f "$DAEMON_PLIST_BACKUP" 2>/dev/null || true
+        \(stagingCleanup)
+        rm -f "$0" 2>/dev/null || true
         """
     }
 
@@ -690,7 +860,7 @@ public enum FaberUpdateVerifier {
 
 #if os(macOS)
 /// Direct-distribution macOS self-updater:
-/// download -> SHA-256 -> extract DMG/ZIP -> codesign & bundle-ID verify -> bootout faberd -> atomic swap -> sync & kickstart LaunchAgent -> relaunch.
+/// validate target -> download -> SHA-256 -> background extract DMG/ZIP -> bundle ID, version, helper & publisher codesign verify -> bootout faberd -> atomic swap with rollback -> sync & kickstart LaunchAgent -> relaunch.
 @MainActor
 public final class FaberMacUpdateInstaller {
     private let session: URLSession
@@ -701,9 +871,12 @@ public final class FaberMacUpdateInstaller {
 
     public func downloadVerifyAndStage(
         update: FaberAvailableUpdate,
+        targetAppURL: URL = Bundle.main.bundleURL,
         allowInsecureHTTP: Bool = false,
         onState: @escaping @MainActor (FaberUpdateState) -> Void
     ) async throws -> (stagedAppURL: URL, stagingRootURL: URL) {
+        try FaberUpdateVerifier.validateTargetBundleWritable(targetAppURL)
+
         guard let downloadURL = update.downloadURL else {
             throw FaberUpdateError.missingDownloadURL
         }
@@ -712,34 +885,46 @@ public final class FaberMacUpdateInstaller {
             throw FaberUpdateError.insecureDownloadURL(downloadURL.absoluteString)
         }
 
-        onState(.downloading(progress: 0.1))
+        onState(.downloading(progress: nil))
         let (data, response) = try await session.data(from: downloadURL)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw FaberUpdateError.invalidResponse
         }
 
         onState(.verifying)
-        if let expectedSHA = update.sha256, !expectedSHA.isEmpty {
-            try FaberUpdateVerifier.verifySHA256(data: data, expectedHex: expectedSHA)
-        }
-
         let stagingRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-update-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
-
-        let ext = downloadURL.pathExtension.lowercased()
-        let downloadedFile = stagingRoot.appendingPathComponent("update.\(ext.isEmpty ? "dmg" : ext)")
-        try data.write(to: downloadedFile, options: .atomic)
-
-        let stagedAppURL: URL
-        if ext == "dmg" {
-            stagedAppURL = try extractAppFromDMG(downloadedFile, into: stagingRoot)
-        } else {
-            stagedAppURL = try extractAppFromZip(downloadedFile, into: stagingRoot)
+        var committed = false
+        defer {
+            if !committed {
+                try? FileManager.default.removeItem(at: stagingRoot)
+            }
         }
 
-        try verifyBundleIdentity(of: stagedAppURL)
-        try verifyCodeSignature(of: stagedAppURL)
+        let stagedAppURL = try await Task.detached(priority: .userInitiated) {
+            if let expectedSHA = update.sha256, !expectedSHA.isEmpty {
+                try FaberUpdateVerifier.verifySHA256(data: data, expectedHex: expectedSHA)
+            }
+
+            try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+
+            let ext = downloadURL.pathExtension.lowercased()
+            let downloadedFile = stagingRoot.appendingPathComponent("update.\(ext.isEmpty ? "dmg" : ext)")
+            try data.write(to: downloadedFile, options: .atomic)
+
+            let extractedAppURL: URL
+            if ext == "dmg" {
+                extractedAppURL = try Self.extractAppFromDMG(downloadedFile, into: stagingRoot)
+            } else {
+                extractedAppURL = try Self.extractAppFromZip(downloadedFile, into: stagingRoot)
+            }
+
+            try Self.verifyStagedBundle(extractedAppURL, expectedUpdate: update)
+            try Self.verifyPublisherAndCodeSignature(stagedAppURL: extractedAppURL, installedTargetURL: targetAppURL)
+            return extractedAppURL
+        }.value
+
+        committed = true
         onState(.readyToRestart(update))
         return (stagedAppURL, stagingRoot)
     }
@@ -751,9 +936,7 @@ public final class FaberMacUpdateInstaller {
         daemonPlistURL: URL? = nil,
         requestAppTermination: @escaping @MainActor () -> Void
     ) throws {
-        guard targetAppURL.pathExtension.lowercased() == "app" else {
-            throw FaberUpdateError.invalidTargetBundle(targetAppURL.path)
-        }
+        try FaberUpdateVerifier.validateTargetBundleWritable(targetAppURL)
 
         let resolvedDaemonPlist = daemonPlistURL
             ?? FileManager.default.homeDirectoryForCurrentUser
@@ -780,12 +963,17 @@ public final class FaberMacUpdateInstaller {
         helper.standardInput = FileHandle.nullDevice
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice
-        try helper.run()
+        do {
+            try helper.run()
+        } catch {
+            try? FileManager.default.removeItem(at: scriptURL)
+            throw error
+        }
 
         requestAppTermination()
     }
 
-    private func extractAppFromZip(_ zipURL: URL, into stagingRoot: URL) throws -> URL {
+    private nonisolated static func extractAppFromZip(_ zipURL: URL, into stagingRoot: URL) throws -> URL {
         let unpackDir = stagingRoot.appendingPathComponent("unpacked", isDirectory: true)
         try FileManager.default.createDirectory(at: unpackDir, withIntermediateDirectories: true)
         let status = try runTool("/usr/bin/ditto", arguments: ["-x", "-k", zipURL.path, unpackDir.path])
@@ -798,7 +986,7 @@ public final class FaberMacUpdateInstaller {
         return appURL
     }
 
-    private func extractAppFromDMG(_ dmgURL: URL, into stagingRoot: URL) throws -> URL {
+    private nonisolated static func extractAppFromDMG(_ dmgURL: URL, into stagingRoot: URL) throws -> URL {
         let mountDir = stagingRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountDir, withIntermediateDirectories: true)
         let attach = try runTool("/usr/bin/hdiutil", arguments: ["attach", dmgURL.path, "-nobrowse", "-readonly", "-mountpoint", mountDir.path])
@@ -816,7 +1004,7 @@ public final class FaberMacUpdateInstaller {
         return copiedApp
     }
 
-    private func verifyBundleIdentity(of appURL: URL) throws {
+    private nonisolated static func verifyStagedBundle(_ appURL: URL, expectedUpdate: FaberAvailableUpdate) throws {
         guard let bundle = Bundle(url: appURL),
               let identifier = bundle.bundleIdentifier,
               identifier == FaberUpdateVerifier.expectedBundleIdentifier else {
@@ -826,16 +1014,49 @@ public final class FaberMacUpdateInstaller {
                 actual: actual
             )
         }
-    }
 
-    private func verifyCodeSignature(of appURL: URL) throws {
-        let result = try runTool("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", appURL.path])
-        guard result.exitCode == 0 else {
-            throw FaberUpdateError.codeSignatureInvalid(result.stderr)
+        let stagedVersion = (bundle.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
+        if let expectedSemver = FaberSemver(parsing: expectedUpdate.version) {
+            guard let actualSemver = FaberSemver(parsing: stagedVersion), actualSemver == expectedSemver else {
+                throw FaberUpdateError.bundleVersionMismatch(expected: expectedSemver.description, actual: stagedVersion.isEmpty ? "<missing>" : stagedVersion)
+            }
+        }
+
+        let faberdURL = appURL.appendingPathComponent("Contents/Helpers/faberd")
+        guard FileManager.default.isExecutableFile(atPath: faberdURL.path) else {
+            throw FaberUpdateError.missingDirectHelpers("Contents/Helpers/faberd")
         }
     }
 
-    private func findAppBundle(in directory: URL) -> URL? {
+    private nonisolated static func verifyPublisherAndCodeSignature(
+        stagedAppURL: URL,
+        installedTargetURL: URL
+    ) throws {
+        // 1. Extract expected publisher TeamIdentifier from the currently installed Faber.app.
+        let installedInfo = try runTool("/usr/bin/codesign", arguments: ["-dvv", installedTargetURL.path])
+        guard installedInfo.exitCode == 0,
+              let expectedTeamID = FaberUpdateVerifier.parseTeamIdentifier(fromCodesignInfo: installedInfo.stderr) else {
+            throw FaberUpdateError.codeSignatureInvalid("Installed Faber.app does not carry a verifiable Apple TeamIdentifier.")
+        }
+
+        // 2. Verify deep strict signature + designated Apple Developer ID requirement matching our bundle ID & TeamIdentifier.
+        let requirement = "=anchor apple generic and identifier \"\(FaberUpdateVerifier.expectedBundleIdentifier)\" and certificate leaf[subject.OU] = \"\(expectedTeamID)\""
+        let verifyResult = try runTool(
+            "/usr/bin/codesign",
+            arguments: ["--verify", "--deep", "--strict", "-R", requirement, stagedAppURL.path]
+        )
+        guard verifyResult.exitCode == 0 else {
+            // Check if the staged bundle has a different TeamIdentifier for a clearer error.
+            if let stagedInfo = try? runTool("/usr/bin/codesign", arguments: ["-dvv", stagedAppURL.path]),
+               let actualTeamID = FaberUpdateVerifier.parseTeamIdentifier(fromCodesignInfo: stagedInfo.stderr),
+               actualTeamID != expectedTeamID {
+                throw FaberUpdateError.publisherIdentityMismatch(expected: expectedTeamID, actual: actualTeamID)
+            }
+            throw FaberUpdateError.codeSignatureInvalid(verifyResult.stderr)
+        }
+    }
+
+    private nonisolated static func findAppBundle(in directory: URL) -> URL? {
         guard let items = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil,
@@ -846,7 +1067,7 @@ public final class FaberMacUpdateInstaller {
         return items.first(where: { $0.pathExtension.lowercased() == "app" })
     }
 
-    private func runTool(_ executable: String, arguments: [String]) throws -> (exitCode: Int32, stderr: String) {
+    private nonisolated static func runTool(_ executable: String, arguments: [String]) throws -> (exitCode: Int32, stderr: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -854,8 +1075,9 @@ public final class FaberMacUpdateInstaller {
         process.standardError = stderrPipe
         process.standardOutput = FileHandle.nullDevice
         try process.run()
-        process.waitUntilExit()
+        // Drain stderr BEFORE waitUntilExit so a verbose child never deadlocks on a full pipe buffer.
         let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
         let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return (process.terminationStatus, errText)
     }
