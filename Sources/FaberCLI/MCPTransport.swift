@@ -6,6 +6,7 @@ import Foundation
 
 enum MCPTransport {
     private static let toolQueue = DispatchQueue(label: "com.lixiaolai.faber.mcp.tools", qos: .userInitiated)
+    private static let controlQueue = DispatchQueue(label: "com.lixiaolai.faber.mcp.control", qos: .userInitiated, attributes: .concurrent)
 
     struct ExtractedFrame: Sendable {
         let payload: Data
@@ -13,9 +14,10 @@ enum MCPTransport {
     }
 
     /// Runs the JSON-RPC 2.0 stdio loop until EOF on stdin.
-    /// Fast protocol methods (`initialize`, `ping`, `tools/list`) respond immediately on the reader loop,
-    /// while `tools/call` executes asynchronously on a dedicated serial worker queue so slow calls never
-    /// block `ping` and pipelined tool calls execute in deterministic FIFO order.
+    /// Fast protocol methods (`initialize`, `ping`, `tools/list`) respond immediately on the reader loop.
+    /// Fast control-plane `tools/call` requests (`faber_design_read`, `faber_design_run(op=cancel)`, `faber_status`)
+    /// execute on a dedicated concurrent control queue so they NEVER block behind slow build/verify jobs
+    /// running on `toolQueue`.
     static func runStdio(
         input: FileHandle = .standardInput,
         output: FileHandle = .standardOutput,
@@ -34,7 +36,8 @@ enum MCPTransport {
         func dispatchFrame(_ frame: ExtractedFrame) {
             if isToolCallFrame(frame.payload) {
                 group.enter()
-                toolQueue.async {
+                let targetQueue = isFastControlToolCallFrame(frame.payload) ? controlQueue : toolQueue
+                targetQueue.async {
                     defer { group.leave() }
                     if let responseData = handler(frame.payload) {
                         send(responseData, frame.usedContentLength)
@@ -82,6 +85,29 @@ enum MCPTransport {
             return false
         }
         return method == "tools/call"
+    }
+
+    /// Identifies short control-plane tool calls that must never block behind slow mutating/build calls.
+    static func isFastControlToolCallFrame(_ data: Data) -> Bool {
+        guard let rawObject = try? JSONSerialization.jsonObject(with: data),
+              let request = rawObject as? [String: Any],
+              request["method"] as? String == "tools/call",
+              let params = request["params"] as? [String: Any],
+              let name = params["name"] as? String
+        else {
+            return false
+        }
+        if name == "faber_design_read" || name == "faber_status" {
+            return true
+        }
+        if name == "faber_design_run",
+           let args = params["arguments"] as? [String: Any],
+           let op = args["op"] as? String,
+           op == "cancel"
+        {
+            return true
+        }
+        return false
     }
 
     static func extractNextFrame(from buffer: inout Data) -> ExtractedFrame? {
@@ -181,30 +207,43 @@ enum MCPTransport {
         return toolResult(output)
     }
 
-    static func toolResult(_ output: CLIOutput) -> [String: Any] {
+    static func toolResult(
+        _ output: CLIOutput,
+        includeStructuredContent: Bool = false
+    ) -> [String: Any] {
         let text = !output.stdout.isEmpty
             ? output.stdout.trimmingCharacters(in: .newlines)
             : output.stderr.trimmingCharacters(in: .newlines)
+        let parsedObject: [String: Any]? = text.data(using: .utf8)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+
         if output.exitCode != 0 {
-            if let data = text.data(using: .utf8),
-               (try? JSONSerialization.jsonObject(with: data)) is [String: Any]
-            {
-                return [
+            if let parsedObject {
+                var result: [String: Any] = [
                     "content": [["type": "text", "text": text]],
                     "isError": true,
                 ]
+                if includeStructuredContent {
+                    result["structuredContent"] = parsedObject
+                }
+                return result
             }
             return mcpToolError(
                 text.isEmpty ? "Command exited with status \(output.exitCode)." : text,
                 code: output.exitCode == 2 ? "USAGE_ERROR" : (output.exitCode == 3 ? "INFRA_UNAVAILABLE" : "RUNTIME_ERROR"),
                 retryable: output.exitCode == 3,
-                exitCode: output.exitCode
+                exitCode: output.exitCode,
+                includeStructuredContent: includeStructuredContent
             )
         }
-        return [
+        var result: [String: Any] = [
             "content": [["type": "text", "text": text]],
             "isError": false,
         ]
+        if includeStructuredContent, let parsedObject {
+            result["structuredContent"] = parsedObject
+        }
+        return result
     }
 
     static func mcpToolError(
@@ -212,7 +251,8 @@ enum MCPTransport {
         code: String = "USAGE_ERROR",
         hint: String? = nil,
         retryable: Bool = false,
-        exitCode: Int32 = 2
+        exitCode: Int32 = 2,
+        includeStructuredContent: Bool = false
     ) -> [String: Any] {
         let receipt = CLIErrorReceipt.make(
             message: message,
@@ -223,10 +263,17 @@ enum MCPTransport {
         )
         let text = (try? CLIRunner.encodeJSON(receipt))
             ?? #"{"ok":false,"error":{"code":"RUNTIME_ERROR","message":"Encoding failed","hint":"Retry","retryable":false},"exitCode":1}"#
-        return [
+        var result: [String: Any] = [
             "content": [["type": "text", "text": text]],
             "isError": true,
         ]
+        if includeStructuredContent,
+           let data = text.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            result["structuredContent"] = parsed
+        }
+        return result
     }
 
     static func serializeResult(id: Any, result: [String: Any]) -> Data? {
@@ -295,6 +342,27 @@ enum MCPTransport {
             throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer.")
         }
         return intVal
+    }
+
+    static func strictInt64Arg(_ value: Any?, name: String) throws -> Int64? {
+        guard let value else { return nil }
+        if value is NSNull {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer (got null).")
+        }
+        if value is String {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a string.")
+        }
+        guard let number = value as? NSNumber else {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer.")
+        }
+        if CFGetTypeID(number) == CFBooleanGetTypeID() {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a boolean.")
+        }
+        let objCType = String(cString: number.objCType)
+        if objCType == "d" || objCType == "f" {
+            throw MCPServer.MCPDispatchError("Argument '\(name)' must be an integer, not a floating-point number.")
+        }
+        return number.int64Value
     }
 
     static func uintArg(_ value: Any?) -> UInt? {

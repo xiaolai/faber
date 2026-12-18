@@ -6,18 +6,59 @@ import Foundation
 
 // MARK: - MCP JSON-RPC 2.0 Server (Typed Command Dispatch)
 
+final class MCPServerSession: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _protocolVersion: String
+    private var _initialized: Bool = false
+    let profile: DesignBuildProfile
+
+    init(
+        protocolVersion: String = DesignContract.legacyMCPProtocolVersion,
+        profile: DesignBuildProfile = .macDesignEnabled
+    ) {
+        self._protocolVersion = protocolVersion
+        self.profile = profile
+    }
+
+    var protocolVersion: String {
+        lock.withLock { _protocolVersion }
+    }
+
+    var initialized: Bool {
+        lock.withLock { _initialized }
+    }
+
+    var supportsStructuredOutput: Bool {
+        DesignContract.supportsStructuredOutput(for: protocolVersion)
+    }
+
+    @discardableResult
+    func negotiate(clientVersion: String?) -> String {
+        let negotiated = DesignContract.negotiateMCPProtocolVersion(clientVersion)
+        lock.withLock { _protocolVersion = negotiated }
+        return negotiated
+    }
+
+    func markInitialized() {
+        lock.withLock { _initialized = true }
+    }
+}
+
 enum MCPServer {
-    static let protocolVersion = "2025-03-26"
+    static let protocolVersion = DesignContract.defaultMCPProtocolVersion
+    static let supportedProtocolVersions = DesignContract.supportedMCPProtocolVersions
     static let orthogonalToolNames = MCPToolRegistry.orthogonalToolNames
 
     typealias ExtractedFrame = MCPTransport.ExtractedFrame
 
     static func runStdio(
         input: FileHandle = .standardInput,
-        output: FileHandle = .standardOutput
+        output: FileHandle = .standardOutput,
+        profile: DesignBuildProfile = .macDesignEnabled
     ) {
+        let session = MCPServerSession(profile: profile)
         MCPTransport.runStdio(input: input, output: output) { payload in
-            handleMessageData(payload)
+            handleMessageData(payload, session: session)
         }
     }
 
@@ -25,15 +66,24 @@ enum MCPServer {
         MCPTransport.extractNextFrame(from: &buffer)
     }
 
-    static func toolDefinitions() -> [[String: Any]] {
-        MCPToolRegistry.toolDefinitions()
+    static func toolDefinitions(
+        profile: DesignBuildProfile = .macDesignEnabled,
+        includeOutputSchema: Bool = false
+    ) -> [[String: Any]] {
+        MCPToolRegistry.toolDefinitions(profile: profile, includeOutputSchema: includeOutputSchema)
     }
 
     // MARK: - Message Dispatch
 
-    /// Handles a single JSON-RPC 2.0 request/notification payload and returns serialized response JSON,
-    /// or `nil` for notifications (requests without an `id`).
+    /// Stateless convenience entry point (defaults to legacy `2025-03-26` compatibility when called
+    /// directly without an `initialize` handshake).
     static func handleMessageData(_ data: Data) -> Data? {
+        handleMessageData(data, session: MCPServerSession())
+    }
+
+    /// Handles a single JSON-RPC 2.0 request/notification payload within an `MCPServerSession`
+    /// and returns serialized response JSON, or `nil` for notifications (requests without an `id`).
+    static func handleMessageData(_ data: Data, session: MCPServerSession) -> Data? {
         guard let rawObject = try? JSONSerialization.jsonObject(with: data),
               let request = rawObject as? [String: Any]
         else {
@@ -53,7 +103,7 @@ enum MCPServer {
         switch method {
         case "initialize":
             let clientVersion = params["protocolVersion"] as? String
-            let negotiatedVersion = (clientVersion?.isEmpty == false) ? clientVersion! : protocolVersion
+            let negotiatedVersion = session.negotiate(clientVersion: clientVersion)
             let result: [String: Any] = [
                 "protocolVersion": negotiatedVersion,
                 "capabilities": [
@@ -67,20 +117,29 @@ enum MCPServer {
             return isNotification ? nil : MCPTransport.serializeResult(id: id!, result: result)
 
         case "notifications/initialized", "initialized":
+            session.markInitialized()
             return nil
 
         case "ping":
             return isNotification ? nil : MCPTransport.serializeResult(id: id!, result: [:])
 
         case "tools/list":
-            return isNotification ? nil : MCPTransport.serializeResult(id: id!, result: ["tools": toolDefinitions()])
+            let tools = toolDefinitions(
+                profile: session.profile,
+                includeOutputSchema: session.supportsStructuredOutput
+            )
+            return isNotification ? nil : MCPTransport.serializeResult(id: id!, result: ["tools": tools])
 
         case "tools/call":
             guard let toolName = params["name"] as? String, !toolName.isEmpty else {
                 return isNotification ? nil : MCPTransport.serializeError(id: id!, code: -32602, message: "Invalid params: missing tool 'name'")
             }
             let toolArgs = params["arguments"] as? [String: Any] ?? [:]
-            let result = callTool(name: toolName, arguments: toolArgs)
+            let result = callTool(
+                name: toolName,
+                arguments: toolArgs,
+                includeStructuredContent: session.supportsStructuredOutput
+            )
             return isNotification ? nil : MCPTransport.serializeResult(id: id!, result: result)
 
         default:
@@ -91,27 +150,41 @@ enum MCPServer {
 
     // MARK: - Typed Tool Dispatch (Zero Argv Stringification)
 
-    static func callTool(name: String, arguments: [String: Any]) -> [String: Any] {
+    static func callTool(
+        name: String,
+        arguments: [String: Any],
+        includeStructuredContent: Bool = false
+    ) -> [String: Any] {
         do {
             let command = try buildCommand(name: name, arguments: arguments)
-            return MCPTransport.toolResult(CLIRunner.execute(command, wantsJSON: true))
+            return MCPTransport.toolResult(
+                CLIRunner.execute(command, wantsJSON: true),
+                includeStructuredContent: includeStructuredContent
+            )
         } catch let error as MCPDispatchError {
             return MCPTransport.mcpToolError(
                 error.message,
                 code: error.code,
                 hint: error.hint,
                 retryable: error.retryable,
-                exitCode: error.exitCode
+                exitCode: error.exitCode,
+                includeStructuredContent: includeStructuredContent
             )
         } catch let error as CLIError {
             return MCPTransport.mcpToolError(
                 error.localizedDescription,
                 code: error.exitCode == 2 ? "USAGE_ERROR" : (error.exitCode == 3 ? "INFRA_UNAVAILABLE" : "RUNTIME_ERROR"),
                 retryable: error.exitCode == 3,
-                exitCode: error.exitCode
+                exitCode: error.exitCode,
+                includeStructuredContent: includeStructuredContent
             )
         } catch {
-            return MCPTransport.mcpToolError(error.localizedDescription, code: "USAGE_ERROR", exitCode: 2)
+            return MCPTransport.mcpToolError(
+                error.localizedDescription,
+                code: "USAGE_ERROR",
+                exitCode: 2,
+                includeStructuredContent: includeStructuredContent
+            )
         }
     }
 
@@ -260,6 +333,27 @@ enum MCPServer {
 
         case "faber_spec":
             return try buildSpecCommand(arguments)
+
+        case "faber_design_read":
+            return .design(try DesignCommands.buildRequestFromMCP(
+                toolName: name,
+                expectedGroup: .read,
+                arguments: arguments
+            ))
+
+        case "faber_design_run":
+            return .design(try DesignCommands.buildRequestFromMCP(
+                toolName: name,
+                expectedGroup: .run,
+                arguments: arguments
+            ))
+
+        case "faber_design_source":
+            return .design(try DesignCommands.buildRequestFromMCP(
+                toolName: name,
+                expectedGroup: .source,
+                arguments: arguments
+            ))
 
         default:
             throw MCPDispatchError(

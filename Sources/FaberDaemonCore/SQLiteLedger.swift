@@ -25,9 +25,9 @@ public final class SQLiteLedger: @unchecked Sendable {
         case corruptRecord
     }
 
-    private let db: OpaquePointer
-    private let lock = NSLock()
-    private let nowMs: @Sendable () -> Int64
+    let db: OpaquePointer
+    let lock = NSLock()
+    let nowMs: @Sendable () -> Int64
 
     public init(url: URL, nowMs: @escaping @Sendable () -> Int64 = {
         Int64(Date.now.timeIntervalSince1970 * 1_000)
@@ -57,6 +57,7 @@ public final class SQLiteLedger: @unchecked Sendable {
         try query("PRAGMA foreign_keys=ON")
         try transaction {
             guard sqlite3_exec(db, Self.schema, nil, nil, nil) == SQLITE_OK else { throw sqliteError }
+            try migrateDesignSchemaLocked()
         }
     }
 
@@ -119,9 +120,10 @@ public final class SQLiteLedger: @unchecked Sendable {
     /// The daemon has just acquired both sockets. Keep durable identities and
     /// action outcomes, but never dispatch a new action using pre-boot refs.
     func beginBoot() throws {
-        try lock.withLock {
+        try transaction {
             _ = try query("UPDATE sessions SET epoch=epoch+1,updated_at=? WHERE status='running'",
                           [String(nowMs())])
+            try reconcileDesignAfterBootLocked()
         }
     }
 
@@ -481,13 +483,13 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
-    private static func json(_ value: some Encodable) throws -> String {
+    static func json(_ value: some Encodable) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return String(decoding: try encoder.encode(value), as: UTF8.self)
     }
 
-    private func transaction<T>(_ body: () throws -> T) throws -> T {
+    func transaction<T>(_ body: () throws -> T) throws -> T {
         try lock.withLock {
             try query("BEGIN IMMEDIATE")
             do {
@@ -501,12 +503,12 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
-    private var sqliteError: Failure { .sqlite(String(cString: sqlite3_errmsg(db))) }
+    var sqliteError: Failure { .sqlite(String(cString: sqlite3_errmsg(db))) }
 
     /// All user data goes through bound parameters, including strings containing
     /// embedded NULs. SQLite's declared column affinities convert numeric values.
     @discardableResult
-    private func query(_ sql: String, _ values: [String?] = []) throws -> [[String?]] {
+    func query(_ sql: String, _ values: [String?] = []) throws -> [[String?]] {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw sqliteError }
         defer { sqlite3_finalize(statement) }

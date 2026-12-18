@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberCLI
@@ -42,32 +43,82 @@ struct CLIMCPParityGateTests {
         #expect(!cliSubcommands.isEmpty)
 
         let mappedKeys = Set(MCPToolRegistry.cliToMCPToolMap.keys)
+        let multiToolKeys = MCPToolRegistry.multiToolCLISubcommands
+        let allMappedCLICommands = mappedKeys.union(multiToolKeys)
         let allowlisted = MCPToolRegistry.cliOnlyAllowlist
 
-        // No overlap between mapped and allowlisted subcommands.
-        #expect(mappedKeys.intersection(allowlisted).isEmpty,
-                "Subcommands cannot be both MCP-mapped and CLI-only allowlisted: \(mappedKeys.intersection(allowlisted))")
+        // No overlap between mapped and allowlisted subcommands (design is NEVER allowlisted).
+        #expect(allMappedCLICommands.intersection(allowlisted).isEmpty,
+                "Subcommands cannot be both MCP-mapped and CLI-only allowlisted: \(allMappedCLICommands.intersection(allowlisted))")
+        #expect(!allowlisted.contains("design"))
 
         // Every CLI subcommand must be accounted for.
-        let unmapped = cliSubcommands.subtracting(mappedKeys).subtracting(allowlisted)
+        let unmapped = cliSubcommands.subtracting(allMappedCLICommands).subtracting(allowlisted)
         #expect(unmapped.isEmpty,
-                "CLI subcommands missing from MCPToolRegistry.cliToMCPToolMap or cliOnlyAllowlist: \(unmapped.sorted())")
+                "CLI subcommands missing from MCPToolRegistry.cliToMCPToolMap, multiToolCLISubcommands, or cliOnlyAllowlist: \(unmapped.sorted())")
 
         // No stale entries in either registry.
-        let staleMapped = mappedKeys.subtracting(cliSubcommands)
-        #expect(staleMapped.isEmpty, "Stale cliToMCPToolMap entries not in CLIParser.parse: \(staleMapped.sorted())")
+        let staleMapped = allMappedCLICommands.subtracting(cliSubcommands)
+        #expect(staleMapped.isEmpty, "Stale MCP registry entries not in CLIParser.parse: \(staleMapped.sorted())")
         let staleAllowlisted = allowlisted.subtracting(cliSubcommands)
         #expect(staleAllowlisted.isEmpty, "Stale cliOnlyAllowlist entries not in CLIParser.parse: \(staleAllowlisted.sorted())")
 
         // Every mapped MCP tool name must exist in toolDefinitions().
         let toolNames = Set(MCPServer.toolDefinitions().compactMap { $0["name"] as? String })
         #expect(toolNames == Set(MCPToolRegistry.orthogonalToolNames))
+        #expect(MCPToolRegistry.legacyMacToolNames.count == 14)
+        #expect(MCPToolRegistry.orthogonalToolNames.count == 17)
         for (cliCmd, mcpTool) in MCPToolRegistry.cliToMCPToolMap {
             #expect(toolNames.contains(mcpTool), "CLI '\(cliCmd)' maps to unknown MCP tool '\(mcpTool)'")
         }
+        for mapping in MCPToolRegistry.cliOpToMCPToolMap {
+            #expect(toolNames.contains(mapping.tool), "CLI '\(mapping.command) \(mapping.op)' maps to unknown MCP tool '\(mapping.tool)'")
+        }
         let referencedTools = Set(MCPToolRegistry.cliToMCPToolMap.values)
+            .union(MCPToolRegistry.cliOpToMCPToolMap.map(\.tool))
         #expect(referencedTools == toolNames,
                 "Every MCP tool must have a CLI counterpart: \(toolNames.symmetricDifference(referencedTools))")
+    }
+
+    @Test("(command, op) parity maps every design op to its exact MCP tool and enum across all 3 build profiles")
+    func designCommandOpParityAndBuildProfiles() throws {
+        // 1. Mac design disabled -> exact 14 legacy tools
+        let disabledTools = MCPToolRegistry.toolDefinitions(profile: .macDesignDisabled)
+        #expect(disabledTools.count == 14)
+        #expect(disabledTools.compactMap { $0["name"] as? String } == MCPToolRegistry.legacyMacToolNames)
+
+        // 2. Mac design enabled -> 17 tools (14 legacy + 3 design) with exact (command, op) enum parity
+        let enabledTools = MCPToolRegistry.toolDefinitions(profile: .macDesignEnabled, includeOutputSchema: true)
+        #expect(enabledTools.count == 17)
+        let byName = Dictionary(uniqueKeysWithValues: enabledTools.compactMap { def -> (String, [String: Any])? in
+            guard let name = def["name"] as? String else { return nil }
+            return (name, def)
+        })
+
+        for op in DesignOp.allCases {
+            let mapping = MCPToolRegistry.cliOpToMCPToolMap.first { $0.command == "design" && $0.op == op.rawValue }
+            let resolved = try #require(mapping, "Missing (design, \(op.rawValue)) mapping")
+            #expect(resolved.tool == op.toolGroup.rawValue)
+
+            let toolDef = try #require(byName[resolved.tool])
+            let inputSchema = try #require(toolDef["inputSchema"] as? [String: Any])
+            let props = try #require(inputSchema["properties"] as? [String: [String: Any]])
+            let opEnum = try #require(props["op"]?["enum"] as? [String])
+            #expect(opEnum.contains(op.rawValue), "MCP tool '\(resolved.tool)' missing op '\(op.rawValue)' in schema enum")
+
+            // MCP 2025-06-18 outputSchema must be present
+            let outputSchema = try #require(toolDef["outputSchema"] as? [String: Any])
+            #expect(outputSchema["type"] as? String == "object")
+        }
+
+        // 3. Offline portable profile -> faber_hig (list only) + faber_design_read (describe only)
+        let portableTools = MCPToolRegistry.toolDefinitions(profile: .offlinePortable, includeOutputSchema: true)
+        let portableNames = portableTools.compactMap { $0["name"] as? String }
+        #expect(portableNames == ["faber_hig", "faber_design_read"])
+        let higProps = try #require((portableTools[0]["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
+        #expect(higProps["op"]?["enum"] as? [String] == ["list"])
+        let designProps = try #require((portableTools[1]["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
+        #expect(designProps["op"]?["enum"] as? [String] == ["describe"])
     }
 
     @Test("Every MCP tool schema enforces additionalProperties: false, valid enums/bounds, required keys, and annotations")

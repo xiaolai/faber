@@ -1,13 +1,34 @@
+import FaberProtocol
 import Foundation
 
 // MARK: - MCP Tool Registry & JSON Schema Definitions
 
 enum MCPToolRegistry {
-    static let orthogonalToolNames = [
+    static let legacyMacToolNames = [
         "faber_status", "faber_doctor", "faber_target", "faber_app", "faber_inspect", "faber_act",
         "faber_matrix", "faber_diff", "faber_baseline", "faber_audit", "faber_hig", "faber_pins",
         "faber_icon", "faber_spec",
     ]
+
+    static let designToolNames = [
+        "faber_design_read", "faber_design_run", "faber_design_source",
+    ]
+
+    static let orthogonalToolNames = legacyMacToolNames + designToolNames
+
+    struct CLIOpMapping: Hashable, Sendable {
+        let command: String
+        let op: String
+        let tool: String
+    }
+
+    /// Maps `(command, op)` pairs for multi-tool CLI commands (such as `faber design <op>`).
+    static let cliOpToMCPToolMap: [CLIOpMapping] = DesignOp.allCases.map { op in
+        CLIOpMapping(command: "design", op: op.rawValue, tool: op.toolGroup.rawValue)
+    }
+
+    /// Top-level CLI commands dispatched via `(command, op)` rather than 1:1 `cliToMCPToolMap`.
+    static let multiToolCLISubcommands: Set<String> = Set(cliOpToMCPToolMap.map(\.command))
 
     /// Maps each top-level CLI subcommand exposed to agents to the MCP tool that reflects it.
     static let cliToMCPToolMap: [String: String] = [
@@ -48,7 +69,157 @@ enum MCPToolRegistry {
     private static let doctorPlatforms = ["all", "macos", "ios", "android", "windows", "linux", "harmony", "web"]
     private static let postures = ["phone", "tablet", "desktop", "folded", "half-open", "unfolded"]
 
-    static func toolDefinitions() -> [[String: Any]] {
+    static func toolDefinitions(
+        profile: DesignBuildProfile = .macDesignEnabled,
+        includeOutputSchema: Bool = false
+    ) -> [[String: Any]] {
+        let rawTools: [[String: Any]]
+        switch profile {
+        case .macDesignDisabled:
+            rawTools = legacyToolDefinitions()
+        case .macDesignEnabled:
+            rawTools = legacyToolDefinitions() + designToolDefinitions()
+        case .offlinePortable:
+            rawTools = [
+                tool(
+                    "faber_hig",
+                    "List bundled HIG guidelines offline.",
+                    [
+                        "op": enumProp(["list"], "Offline HIG operation."),
+                        "platform": enumProp(allPlatforms, "Platform filter."),
+                        "limit": intProp("Maximum rules returned by list.", min: 1, max: 500, defaultValue: 50),
+                        "offset": intProp("Zero-based offset for list pagination.", min: 0, defaultValue: 0),
+                        "compact": boolProp("Return compact rule summaries (default true).", defaultValue: true),
+                        "full": boolProp("Return full guideline records instead of compact summaries.", defaultValue: false),
+                    ],
+                    required: ["op"],
+                    annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+                ),
+                tool(
+                    "faber_design_read",
+                    "Discover offline design capabilities and supported operations.",
+                    [
+                        "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
+                        "op": enumProp(["describe"], "Offline read-only design discovery operation."),
+                        "profile": enumProp(DesignBuildProfile.allCases.map(\.rawValue), "Build capability profile."),
+                    ],
+                    required: ["op"],
+                    annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+                ),
+            ]
+        }
+        guard includeOutputSchema else { return rawTools }
+        return rawTools.map { entry in
+            var copy = entry
+            let name = entry["name"] as? String ?? ""
+            copy["outputSchema"] = outputSchema(for: name)
+            return copy
+        }
+    }
+
+    private static func designToolDefinitions() -> [[String: Any]] {
+        let readOps = DesignOp.allCases.filter { $0.toolGroup == .read }.map(\.rawValue)
+        let runOps = DesignOp.allCases.filter { $0.toolGroup == .run }.map(\.rawValue)
+        let sourceOps = DesignOp.allCases.filter { $0.toolGroup == .source }.map(\.rawValue)
+        let evidenceKinds = DesignEvidenceKind.allCases.map(\.rawValue)
+        let profiles = DesignBuildProfile.allCases.map(\.rawValue)
+        return [
+            tool(
+                "faber_design_read",
+                "Read-only design contract discovery, session status, operation/job results, and immutable evidence.",
+                [
+                    "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
+                    "op": enumProp(readOps, "Read-only design operation (describe, status, result, evidence)."),
+                    "projectId": stringProp("Authorized project identifier."),
+                    "operationId": stringProp("Operation identifier for lost-receipt recovery."),
+                    "targetOperationId": stringProp("Target operation identifier when querying result."),
+                    "session": stringProp("Design session identifier."),
+                    "jobId": stringProp("Async design job identifier."),
+                    "evidenceId": stringProp("Immutable design evidence identifier."),
+                    "suite": stringProp("Frozen suite identifier for describe."),
+                    "dryRun": boolProp("Inspect dry-run capability or budget metadata without side effects.", defaultValue: false),
+                    "limit": intProp("Maximum evidence records to return.", min: 1, max: 500, defaultValue: 50),
+                    "offset": intProp("Zero-based offset for paginated evidence queries.", min: 0, defaultValue: 0),
+                    "profile": enumProp(profiles, "Build capability profile for describe."),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_design_run",
+                "Manage design session leases (open, renew, close), append evidence (capture), cancel async jobs, or invoke staged runtime operations.",
+                [
+                    "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
+                    "op": enumProp(runOps, "Design session or runtime operation."),
+                    "projectId": stringProp("Authorized project identifier."),
+                    "operationId": stringProp("Idempotency key scoped to projectId."),
+                    "session": stringProp("Design session identifier."),
+                    "targetId": stringProp("Target identifier bound to the session."),
+                    "ownerId": stringProp("Authorized principal identifier."),
+                    "writerId": stringProp("Active lease writer identifier."),
+                    "epoch": intProp("Current daemon/session epoch.", min: 0),
+                    "leaseGeneration": intProp("Current monotonic lease generation.", min: 0),
+                    "baseRevision": intProp("Expected session revision for optimistic writes.", min: 0),
+                    "ttlMs": intProp("Requested lease TTL in milliseconds.", min: 1, max: Int(DesignContract.maxLeaseTTLMs)),
+                    "sceneDigest": stringProp("64-char lowercase SHA-256 scene digest."),
+                    "sourceDigest": stringProp("64-char lowercase SHA-256 source digest."),
+                    "buildId": stringProp("Build identifier."),
+                    "frameDigest": stringProp("64-char lowercase SHA-256 captured frame digest."),
+                    "receiptDigest": stringProp("64-char lowercase SHA-256 receipt digest."),
+                    "evidenceKind": enumProp(evidenceKinds, "Evidence capture kind (preview, warm, cold)."),
+                    "jobId": stringProp("Async job identifier for cancel."),
+                    "binding": stringProp("Declarative preview binding identifier."),
+                    "points": intProp("Discrete spacing/point value for preview.", min: 0, max: 1024),
+                    "suite": stringProp("Frozen verification suite identifier."),
+                    "baseline": stringProp("Immutable baseline artifact identifier."),
+                    "candidate": stringProp("Immutable candidate artifact identifier."),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+            tool(
+                "faber_design_source",
+                "Apply or revert verified design patches against authorized project source files (staged for WI-005).",
+                [
+                    "version": intProp("Design contract version.", min: 1, max: 1, defaultValue: 1),
+                    "op": enumProp(sourceOps, "Source write operation (apply or revert)."),
+                    "projectId": stringProp("Authorized project identifier."),
+                    "operationId": stringProp("Idempotency key scoped to projectId."),
+                    "session": stringProp("Design session identifier."),
+                    "writerId": stringProp("Active lease writer identifier."),
+                    "epoch": intProp("Current daemon/session epoch.", min: 0),
+                    "leaseGeneration": intProp("Current monotonic lease generation.", min: 0),
+                    "sourceDigest": stringProp("Expected 64-char lowercase SHA-256 source file digest."),
+                    "receiptDigest": stringProp("Verified cold receipt or original apply receipt digest."),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: true)
+            ),
+        ]
+    }
+
+    private static func outputSchema(for toolName: String) -> [String: Any] {
+        if designToolNames.contains(toolName) {
+            return [
+                "type": "object",
+                "properties": [
+                    "version": ["type": "integer"],
+                    "op": ["type": "string"],
+                    "status": ["type": "string"],
+                    "verified": ["type": "boolean"],
+                    "exitCode": ["type": "integer"],
+                ],
+                "required": ["version", "op", "status", "verified", "exitCode"],
+                "additionalProperties": true,
+            ]
+        }
+        return [
+            "type": "object",
+            "additionalProperties": true,
+        ]
+    }
+
+    private static func legacyToolDefinitions() -> [[String: Any]] {
         [
             tool(
                 "faber_status",

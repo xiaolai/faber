@@ -7,6 +7,8 @@ extension CLIParser {
             return orthogonal
         }
         switch subcommand?.lowercased() {
+        case "design":
+            return DesignCommands.helpText()
         case "init":
             return """
             Usage: faber init <dir> [options]
