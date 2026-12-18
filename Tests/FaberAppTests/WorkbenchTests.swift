@@ -19,9 +19,8 @@ struct WorkbenchTests {
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber - an icon smith")
         #else
         #expect(WorkbenchMode.isAppStoreBuild == false)
-        #expect(WorkbenchMode.availableModes == [.workbench, .iconStudio, .designAtlas])
+        #expect(WorkbenchMode.availableModes == [.workbench, .designAtlas])
         #expect(WorkbenchMode.workbench.displayName == "Workbench")
-        #expect(WorkbenchMode.iconStudio.displayName == "Icon Studio")
         #expect(WorkbenchMode.designAtlas.displayName == "Design Atlas")
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber")
         #endif
@@ -141,15 +140,19 @@ struct WorkbenchTests {
         let vm = WorkbenchViewModel(manifest: manifest)
 
         // Lenses & shortcuts
-        #expect(WorkbenchLens.allCases == [.focus, .compare, .review])
+        #expect(WorkbenchLens.allCases == [.focus, .compare, .review, .icon])
         #expect(WorkbenchLens.focus.shortcutKey == "1")
         #expect(WorkbenchLens.compare.shortcutKey == "2")
         #expect(WorkbenchLens.review.shortcutKey == "3")
+        #expect(WorkbenchLens.icon.shortcutKey == "4")
+        #expect(WorkbenchLens.icon.displayName == "App Icon")
         #expect(vm.activeLens == .focus)
         vm.selectLens(.compare)
         #expect(vm.activeLens == .compare)
         vm.selectLens(.review)
         #expect(vm.activeLens == .review)
+        vm.selectLens(.icon)
+        #expect(vm.activeLens == .icon)
         vm.selectLens(.focus)
 
         // Device-class filtering (Desktop vs Phone)
@@ -760,6 +763,91 @@ struct WorkbenchTests {
             )
             _ = mainView.body
         }
+    }
+
+    @Test("Canonical 7-OS target ordering, all-OS Focus filmstrip, and Desktop/Mobile sidebar groups (#2178)")
+    @MainActor
+    func canonicalSevenOSOrderAndAllOSFocusFilmstrip() throws {
+        let manifest = WorkbenchManifestStore.makeStarterManifest()
+        let vm = WorkbenchViewModel(manifest: manifest)
+
+        // Canonical 7-OS order: macOS, iOS, Android, HarmonyOS, Windows, Linux, Web (desktop before phone)
+        let platforms = vm.targets.map(\.platform)
+        #expect(platforms == [.macos, .ios, .android, .harmony, .windows, .linux, .web, .web])
+
+        // Sidebar Desktop & Mobile groups cover all 7 OSes cleanly
+        #expect(vm.desktopTargets.map(\.platform) == [.macos, .windows, .linux, .web])
+        #expect(vm.mobileTargets.map(\.platform) == [.ios, .android, .harmony, .web])
+        let webPhone = try #require(vm.mobileTargets.first(where: { $0.platform == .web }))
+        #expect(vm.targetDisplayTitle(for: webPhone) == "Web Phone")
+
+        // Focus filmstrip includes ALL non-focused targets across both Desktop and Mobile (all 7 OSes visible)
+        vm.focusTarget("macosMain")
+        #expect(vm.focusPeerTargets.count == vm.targets.count - 1)
+        #expect(vm.focusPeerTargets.map(\.platform) == [.ios, .android, .harmony, .windows, .linux, .web, .web])
+        #expect(!vm.focusPeerTargets.contains(where: { $0.id == "macosMain" }))
+    }
+
+    @Test("Persisted iconStudio mode migrates to Workbench App Icon lens, never wakes sleeping guests, and supports Linked + Standalone sync (#2178)")
+    @MainActor
+    func appIconLensMigrationAndLinkedStandaloneSync() throws {
+        // Legacy persisted "iconStudio" migrates to .workbench + .icon lens
+        let migrated = WorkbenchMode.resolvePersistedDirectMode(rawValue: "iconStudio")
+        #expect(migrated.mode == .workbench)
+        #expect(migrated.initialLens == .icon)
+
+        let atlas = WorkbenchMode.resolvePersistedDirectMode(rawValue: "designAtlas")
+        #expect(atlas.mode == .designAtlas)
+        #expect(atlas.initialLens == nil)
+
+        let fallback = WorkbenchMode.resolvePersistedDirectMode(rawValue: "unknown-mode")
+        #expect(fallback.mode == .workbench)
+        #expect(fallback.initialLens == nil)
+
+        // Switching to App Icon lens never wakes sleeping guests
+        let wb = WorkbenchViewModel()
+        if let idx = wb.targets.firstIndex(where: { $0.id == "macosMain" }) {
+            wb.targets[idx].statusWord = .asleep
+            wb.targets[idx].isAsleep = true
+        }
+        wb.selectLens(.icon)
+        #expect(wb.activeLens == .icon)
+        #expect(wb.targets.first(where: { $0.id == "macosMain" })?.isAsleep == true)
+
+        // Linked sync updates project name & bundle ID unless manually overridden
+        let studio = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: false)
+        studio.syncFromWorkbenchProject(name: "Mochie", bundleIdentifier: "im.mochie.app")
+        #expect(studio.isStandaloneIconMode == false)
+        #expect(studio.project.name == "Mochie")
+        #expect(studio.project.bundleIdentifier == "im.mochie.app")
+
+        // Manual override is respected on subsequent project syncs
+        studio.project.name = "Custom Icon Name"
+        studio.hasManualProjectNameOverride = true
+        studio.syncFromWorkbenchProject(name: "Another App", bundleIdentifier: "com.example.another")
+        #expect(studio.project.name == "Custom Icon Name")
+        #expect(studio.project.bundleIdentifier == "com.example.another")
+
+        // Standalone mode detaches from project cleanly
+        studio.enterStandaloneIconMode()
+        #expect(studio.isStandaloneIconMode == true)
+        #expect(studio.project.name == "Untitled Icon")
+        #expect(studio.project.bundleIdentifier == nil)
+
+        // Smoke check FaberMainWindowView body with App Icon lens active
+        let atlasVM = HIGAtlasViewModel()
+        var activeMode: WorkbenchMode = .workbench
+        var leftVisible = true
+        var inspectorVisible = true
+        let mainView = FaberMainWindowView(
+            activeWorkspace: Binding(get: { activeMode }, set: { activeMode = $0 }),
+            workbenchViewModel: wb,
+            studioViewModel: studio,
+            atlasViewModel: atlasVM,
+            leftSidebarVisible: Binding(get: { leftVisible }, set: { leftVisible = $0 }),
+            isInspectorPresented: Binding(get: { inspectorVisible }, set: { inspectorVisible = $0 })
+        )
+        _ = mainView.body
     }
     #endif
 }

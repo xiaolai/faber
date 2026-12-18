@@ -269,6 +269,30 @@ final class StudioViewModel {
     var assets: [String: Data]
     var hiddenLayerIDs: Set<UUID> = []
     var selectedLayerID: UUID?
+    /// Tracks whether the user explicitly detached into Standalone Icon mode (no Workbench project link).
+    var isStandaloneIconMode: Bool = false
+    /// Tracks manual Inspector edits so Workbench project sync does not overwrite user overrides.
+    var hasManualProjectNameOverride: Bool = false
+    var hasManualBundleIDOverride: Bool = false
+
+    func syncFromWorkbenchProject(name: String, bundleIdentifier: String?) {
+        isStandaloneIconMode = false
+        if !hasManualProjectNameOverride {
+            project.name = name
+        }
+        if !hasManualBundleIDOverride, let bundleIdentifier, !bundleIdentifier.isEmpty {
+            project.bundleIdentifier = bundleIdentifier
+        }
+    }
+
+    func enterStandaloneIconMode() {
+        isStandaloneIconMode = true
+        hasManualProjectNameOverride = false
+        hasManualBundleIDOverride = false
+        project.name = "Untitled Icon"
+        project.bundleIdentifier = nil
+        scheduleSessionAutosave()
+    }
 
     // MARK: - Stage & Appearance State
     var selectedAppearance: IconAppearance = .defaultLight {

@@ -173,7 +173,7 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
 
 /// Pure declarative SwiftUI macOS 26+ Faber application shell.
 /// Under `-DFABER_APP_STORE`: compiles strictly Icon Studio (`"Faber - an icon smith"`) with zero daemon/runtime coupling.
-/// Direct build: single-window 3-column shell switching in-place between Workbench (`⌘0`), Icon Studio (`⇧⌘I`), and Design Atlas (`⇧⌘H`).
+/// Direct build: single-window 3-column shell switching in-place between Workbench (`⌘0`, with Focus/Compare/Review/App Icon lenses) and Design Atlas (`⇧⌘H`).
 @main
 struct FaberApp: App {
     private let fixtureLaunchConfig: FaberDesignFixtureLaunchConfig
@@ -182,7 +182,7 @@ struct FaberApp: App {
     #if DirectStudio && !FABER_APP_STORE
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var workbenchViewModel = WorkbenchViewModel()
+    @State private var workbenchViewModel: WorkbenchViewModel
     @State private var atlasViewModel = HIGAtlasViewModel()
     @State private var updateController = FaberUpdateController()
     @AppStorage private var activeWorkspaceRaw: String
@@ -205,8 +205,22 @@ struct FaberApp: App {
             : .standard
         self.appStorageDefaults = defaults
         #if DirectStudio && !FABER_APP_STORE
+        let initialWorkbench = WorkbenchViewModel()
+        if config.isExportSheetFixture {
+            defaults.set(WorkbenchMode.workbench.rawValue, forKey: "faber.ui.activeWorkspace")
+            initialWorkbench.selectLens(.icon)
+        } else if let persistedRaw = defaults.string(forKey: "faber.ui.activeWorkspace") {
+            let resolved = WorkbenchMode.resolvePersistedDirectMode(rawValue: persistedRaw)
+            if persistedRaw == WorkbenchMode.iconStudio.rawValue {
+                defaults.set(resolved.mode.rawValue, forKey: "faber.ui.activeWorkspace")
+            }
+            if let initialLens = resolved.initialLens {
+                initialWorkbench.selectLens(initialLens)
+            }
+        }
+        _workbenchViewModel = State(initialValue: initialWorkbench)
         _activeWorkspaceRaw = AppStorage(
-            wrappedValue: config.isExportSheetFixture ? WorkbenchMode.iconStudio.rawValue : WorkbenchMode.workbench.rawValue,
+            wrappedValue: WorkbenchMode.workbench.rawValue,
             "faber.ui.activeWorkspace",
             store: defaults
         )
@@ -235,12 +249,12 @@ struct FaberApp: App {
 
     #if DirectStudio && !FABER_APP_STORE
     private var activeWorkspace: WorkbenchMode {
-        WorkbenchMode(rawValue: activeWorkspaceRaw) ?? .workbench
+        WorkbenchMode.resolvePersistedDirectMode(rawValue: activeWorkspaceRaw).mode
     }
 
     private var activeWorkspaceBinding: Binding<WorkbenchMode> {
         Binding(
-            get: { WorkbenchMode(rawValue: activeWorkspaceRaw) ?? .workbench },
+            get: { WorkbenchMode.resolvePersistedDirectMode(rawValue: activeWorkspaceRaw).mode },
             set: { activeWorkspaceRaw = $0.rawValue }
         )
     }
@@ -396,11 +410,18 @@ struct FaberApp: App {
             .onAppear {
                 if fixtureLaunchConfig.isExportSheetFixture {
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: true)
-                    activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
+                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    workbenchViewModel.selectLens(.icon)
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
                     viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
                     workbenchViewModel.restorePendingUpdatePinsIfPresent()
+                    if workbenchViewModel.projectURL != nil {
+                        viewModel.syncFromWorkbenchProject(
+                            name: workbenchViewModel.projectDisplayName,
+                            bundleIdentifier: workbenchViewModel.primaryBundleIdentifier
+                        )
+                    }
                     updateController.onBeforeTermination = { [viewModel, workbenchViewModel] in
                         try workbenchViewModel.savePendingUpdatePinsSnapshot()
                         do {
@@ -467,19 +488,22 @@ struct FaberApp: App {
                 Divider()
 
                 Button("Import Foreground…") {
-                    activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
+                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    workbenchViewModel.selectLens(.icon)
                     viewModel.isImportingForeground = true
                 }
                 .keyboardShortcut("i", modifiers: .command)
 
                 Button("Sample Background Texture…") {
-                    activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
+                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    workbenchViewModel.selectLens(.icon)
                     viewModel.isSamplingBackground = true
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
 
                 Button("Export All Platforms…") {
-                    activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
+                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    workbenchViewModel.selectLens(.icon)
                     viewModel.isShowingExportSheet = true
                 }
                 .keyboardShortcut("e", modifiers: .command)
@@ -502,21 +526,12 @@ struct FaberApp: App {
 
                 Divider()
 
-                if activeWorkspace == .iconStudio {
-                    ForEach(ContextMode.allCases) { mode in
-                        Button(mode.displayName) {
-                            viewModel.contextMode = mode
-                        }
-                        .keyboardShortcut(mode.shortcutDigit, modifiers: .command)
+                ForEach(WorkbenchLens.allCases) { lens in
+                    Button(lens.displayName) {
+                        activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                        workbenchViewModel.selectLens(lens)
                     }
-                } else {
-                    ForEach(WorkbenchLens.allCases) { lens in
-                        Button(lens.displayName) {
-                            activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
-                            workbenchViewModel.selectLens(lens)
-                        }
-                        .keyboardShortcut(lens.shortcutKey, modifiers: .command)
-                    }
+                    .keyboardShortcut(lens.shortcutKey, modifiers: .command)
                 }
 
                 Divider()
@@ -526,8 +541,9 @@ struct FaberApp: App {
                 }
                 .keyboardShortcut("0", modifiers: .command)
 
-                Button("Icon Studio") {
-                    activeWorkspaceRaw = WorkbenchMode.iconStudio.rawValue
+                Button("App Icon") {
+                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    workbenchViewModel.selectLens(.icon)
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
 
@@ -965,7 +981,7 @@ private struct FaberSidebarResizeHandle: View {
 }
 
 #if DirectStudio && !FABER_APP_STORE
-/// Single-window 3-column shell hosting Workbench, Icon Studio, and Design Atlas inside ONE persistent `FaberSplitWorkspaceShell`.
+/// Single-window 3-column shell hosting Workbench (Focus/Compare/Review/App Icon) and Design Atlas inside ONE persistent `FaberSplitWorkspaceShell`.
 struct FaberMainWindowView: View {
     @Binding var activeWorkspace: WorkbenchMode
     @Bindable var workbenchViewModel: WorkbenchViewModel
@@ -980,6 +996,14 @@ struct FaberMainWindowView: View {
 
     @State private var selectedAtlasPlatformFilter: String?
     @State private var pendingEraAdoption: FaberEraTargetEditor.Adoption?
+
+    private var isAppIconLensActive: Bool {
+        activeWorkspace == .workbench && workbenchViewModel.activeLens == .icon
+    }
+
+    private var isLinkedToWorkbenchProject: Bool {
+        workbenchViewModel.projectURL != nil && !studioViewModel.isStandaloneIconMode
+    }
 
     var body: some View {
         FaberSplitWorkspaceShell(
@@ -997,19 +1021,30 @@ struct FaberMainWindowView: View {
             inspectorMaxWidth: WorkbenchMetrics.inspectorMaxWidth
         ) {
             switch activeWorkspace {
-            case .workbench:
-                FaberWorkbenchSidebarView(viewModel: workbenchViewModel)
-            case .iconStudio:
-                SidebarView(viewModel: studioViewModel)
+            case .workbench, .iconStudio:
+                if workbenchViewModel.activeLens == .icon {
+                    SidebarView(viewModel: studioViewModel)
+                } else {
+                    FaberWorkbenchSidebarView(
+                        viewModel: workbenchViewModel,
+                        studioViewModel: studioViewModel
+                    )
+                }
             case .designAtlas:
                 DesignAtlasSidebarView(viewModel: atlasViewModel)
             }
         } detail: {
             switch activeWorkspace {
-            case .workbench:
-                FaberWorkbenchStageView(viewModel: workbenchViewModel)
-            case .iconStudio:
-                CenterStageView(viewModel: studioViewModel)
+            case .workbench, .iconStudio:
+                if workbenchViewModel.activeLens == .icon {
+                    VStack(spacing: 0) {
+                        appIconLensHeaderBar
+                        Divider()
+                        CenterStageView(viewModel: studioViewModel)
+                    }
+                } else {
+                    FaberWorkbenchStageView(viewModel: workbenchViewModel)
+                }
             case .designAtlas:
                 DesignAtlasDetailView(
                     viewModel: atlasViewModel,
@@ -1018,10 +1053,12 @@ struct FaberMainWindowView: View {
             }
         } inspector: {
             switch activeWorkspace {
-            case .workbench:
-                HIGInspectorCard(viewModel: workbenchViewModel)
-            case .iconStudio:
-                InspectorView(viewModel: studioViewModel)
+            case .workbench, .iconStudio:
+                if workbenchViewModel.activeLens == .icon {
+                    InspectorView(viewModel: studioViewModel)
+                } else {
+                    HIGInspectorCard(viewModel: workbenchViewModel)
+                }
             case .designAtlas:
                 DesignAtlasInspectorView(
                     viewModel: atlasViewModel,
@@ -1031,7 +1068,7 @@ struct FaberMainWindowView: View {
             }
         }
         .toolbar {
-            // Leading native Apple HIG Sidebar toggle + Workspace switcher (Sidebar first next to traffic lights).
+            // Leading native Apple HIG Sidebar toggle + 2-mode Workspace switcher (Workbench | Design Atlas).
             ToolbarItem(placement: .navigation) {
                 Button {
                     leftSidebarVisible.toggle()
@@ -1055,7 +1092,7 @@ struct FaberMainWindowView: View {
                 }
             }
 
-            // Native Apple HIG icon buttons for center stage mode / platform context.
+            // Native Apple HIG 4-lens Workbench switcher (Focus | Compare | Review | App Icon).
             if activeWorkspace == .designAtlas {
                 ToolbarItem(placement: .principal) {
                     Color.clear
@@ -1065,31 +1102,15 @@ struct FaberMainWindowView: View {
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItemGroup(placement: .principal) {
-                    switch activeWorkspace {
-                    case .workbench:
-                        ForEach(WorkbenchLens.allCases) { lens in
-                            Toggle(isOn: Binding(
-                                get: { workbenchViewModel.activeLens == lens },
-                                set: { if $0 { workbenchViewModel.selectLens(lens) } }
-                            )) {
-                                Label(lens.displayName, systemImage: lens.symbolName)
-                            }
-                            .help(lens.toolbarTooltip)
-                            .accessibilityLabel(lens.displayName)
+                    ForEach(WorkbenchLens.allCases) { lens in
+                        Toggle(isOn: Binding(
+                            get: { workbenchViewModel.activeLens == lens },
+                            set: { if $0 { workbenchViewModel.selectLens(lens) } }
+                        )) {
+                            Label(lens.displayName, systemImage: lens.symbolName)
                         }
-                    case .iconStudio:
-                        ForEach(ContextMode.allCases) { mode in
-                            Toggle(isOn: Binding(
-                                get: { studioViewModel.contextMode == mode },
-                                set: { if $0 { studioViewModel.contextMode = mode } }
-                            )) {
-                                Label(mode.displayName, systemImage: mode.systemImage)
-                            }
-                            .help(mode.toolbarTooltip)
-                            .accessibilityLabel(mode.displayName)
-                        }
-                    case .designAtlas:
-                        EmptyView()
+                        .help(lens.toolbarTooltip)
+                        .accessibilityLabel(lens.displayName)
                     }
                 }
             }
@@ -1097,22 +1118,22 @@ struct FaberMainWindowView: View {
             // Native Apple HIG trailing action icon buttons (zero text-pill clutter in Icon Only mode).
             ToolbarItemGroup(placement: .automatic) {
                 switch activeWorkspace {
-                case .workbench:
-                    Toggle(isOn: Binding(
-                        get: { workbenchViewModel.scaleMode == .oneToOne },
-                        set: { workbenchViewModel.scaleMode = $0 ? .oneToOne : .fit }
-                    )) {
-                        Label(
-                            workbenchViewModel.scaleMode == .oneToOne ? "1:1 Scale" : "Fit Stage",
-                            systemImage: workbenchViewModel.scaleMode == .oneToOne
-                                ? "1.square"
-                                : "arrow.up.left.and.arrow.down.right"
-                        )
+                case .workbench, .iconStudio:
+                    if !isAppIconLensActive {
+                        Toggle(isOn: Binding(
+                            get: { workbenchViewModel.scaleMode == .oneToOne },
+                            set: { workbenchViewModel.scaleMode = $0 ? .oneToOne : .fit }
+                        )) {
+                            Label(
+                                workbenchViewModel.scaleMode == .oneToOne ? "1:1 Scale" : "Fit Stage",
+                                systemImage: workbenchViewModel.scaleMode == .oneToOne
+                                    ? "1.square"
+                                    : "arrow.up.left.and.arrow.down.right"
+                            )
+                        }
+                        .help(workbenchViewModel.scaleMode == .oneToOne ? "Switch to Fit Stage" : "Switch to 1:1 Pixel Scale")
+                        .accessibilityLabel(workbenchViewModel.scaleMode == .oneToOne ? "1:1 Pixel Scale" : "Fit to Stage")
                     }
-                    .help(workbenchViewModel.scaleMode == .oneToOne ? "Switch to Fit Stage" : "Switch to 1:1 Pixel Scale")
-                    .accessibilityLabel(workbenchViewModel.scaleMode == .oneToOne ? "1:1 Pixel Scale" : "Fit to Stage")
-                case .iconStudio:
-                    EmptyView()
                 case .designAtlas:
                     Button {
                         isInspectorPresented.toggle()
@@ -1138,6 +1159,10 @@ struct FaberMainWindowView: View {
                     if accessed { url.stopAccessingSecurityScopedResource() }
                 }
                 workbenchViewModel.loadProject(at: url)
+                studioViewModel.syncFromWorkbenchProject(
+                    name: workbenchViewModel.projectDisplayName,
+                    bundleIdentifier: workbenchViewModel.primaryBundleIdentifier
+                )
                 reloadAtlasDigest()
             }
         }
@@ -1173,9 +1198,50 @@ struct FaberMainWindowView: View {
             }
         }
         .onKeyPress { press in
-            guard activeWorkspace == .workbench else { return .ignored }
+            guard activeWorkspace == .workbench && workbenchViewModel.activeLens != .icon else { return .ignored }
             return FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: workbenchViewModel)
         }
+    }
+
+    private var appIconLensHeaderBar: some View {
+        HStack(spacing: WorkbenchMetrics.spaceMD) {
+            Menu {
+                if isLinkedToWorkbenchProject {
+                    Text("Linked to \(workbenchViewModel.projectDisplayName)")
+                    Divider()
+                }
+                Button {
+                    studioViewModel.enterStandaloneIconMode()
+                } label: {
+                    Label("New Standalone Icon", systemImage: "app.dashed")
+                }
+                Button {
+                    workbenchViewModel.isShowingProjectImporter = true
+                } label: {
+                    Label("Open Project…", systemImage: "folder.badge.plus")
+                }
+            } label: {
+                HStack(spacing: WorkbenchMetrics.spaceXS) {
+                    Image(systemName: isLinkedToWorkbenchProject ? "link" : "app.dashed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isLinkedToWorkbenchProject ? Color.accentColor : Color.secondary)
+                    Text(isLinkedToWorkbenchProject ? workbenchViewModel.projectDisplayName : "Standalone Icon")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+            }
+            .menuStyle(.borderedButton)
+            .controlSize(.small)
+            .fixedSize()
+            .help(isLinkedToWorkbenchProject ? "Linked to \(workbenchViewModel.projectDisplayName) — switch to Standalone Icon or open another project" : "Standalone Icon — link to a Workbench project or start a new standalone icon")
+
+            ContextNavigatorBar(viewModel: studioViewModel)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, WorkbenchMetrics.spaceLG)
+        .frame(height: WorkbenchMetrics.iconLensHeaderHeight)
+        .background(.bar)
     }
 
     private func reloadAtlasDigest() {
@@ -1310,6 +1376,7 @@ private extension WorkbenchLens {
         case .focus: "Focus Lens (⌘1)"
         case .compare: "Compare Lens (⌘2)"
         case .review: "Review Lens (⌘3)"
+        case .icon: "App Icon Lens (⌘4 / ⇧⌘I)"
         }
     }
 }

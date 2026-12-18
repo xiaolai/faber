@@ -83,6 +83,11 @@ enum WorkbenchMetrics {
     static let stageHUDReservedHeight: CGFloat = 52
     static let iconButtonSize: CGFloat = 28
     static let wakeIconSize: CGFloat = 24
+    static let projectIconThumbSize: CGFloat = 34
+    static let projectIconCornerRadius: CGFloat = 8
+    static let targetIconWidth: CGFloat = 16
+    static let iconLensHeaderHeight: CGFloat = 40
+    static let compareDevicePickerWidth: CGFloat = 152
     static let compactLineLimit: Int = 2
     static let detailLineLimit: Int = 4
 

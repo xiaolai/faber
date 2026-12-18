@@ -35,7 +35,20 @@ struct CompareStageView: View {
 
     private var compareHeaderBar: some View {
         HStack(spacing: WorkbenchMetrics.spaceSM) {
-            Text("\(viewModel.selectedDeviceClass.displayName) Class · \(viewModel.orderedCompareTargets.count)/\(WorkbenchMetrics.compareMaxInlineColumns) columns")
+            Picker("Device Class", selection: Binding(
+                get: { viewModel.selectedDeviceClass },
+                set: { viewModel.selectDeviceClass($0) }
+            )) {
+                ForEach(WorkbenchDeviceClass.allCases) { devClass in
+                    Text(devClass.displayName).tag(devClass)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: WorkbenchMetrics.compareDevicePickerWidth)
+
+            Text("\(viewModel.orderedCompareTargets.count)/\(WorkbenchMetrics.compareMaxInlineColumns) columns")
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)

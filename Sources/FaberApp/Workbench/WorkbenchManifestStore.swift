@@ -19,10 +19,21 @@ enum WorkbenchManifestStore {
         }
     }
 
+    /// Canonical 7-OS display order: macOS, iOS, Android, HarmonyOS, Windows, Linux, Web.
+    static func canonicalPlatformRank(_ platform: FaberPlatform) -> Int {
+        switch platform {
+        case .macos: 0
+        case .ios: 1
+        case .android: 2
+        case .harmony: 3
+        case .windows: 4
+        case .linux: 5
+        case .web: 6
+        }
+    }
+
     static func buildTargets(from manifest: FaberManifest) -> [WorkbenchTargetState] {
-        let sortedIDs = manifest.targets.keys.sorted()
-        return sortedIDs.compactMap { id in
-            guard let spec = manifest.targets[id] else { return nil }
+        let built: [WorkbenchTargetState] = manifest.targets.compactMap { id, spec in
             let devClass = WorkbenchDeviceClass.classify(platform: spec.platform, posture: spec.posture)
             var foldablePostures: [FaberPosture] = []
             if spec.platform == .android || spec.platform == .harmony {
@@ -58,6 +69,15 @@ enum WorkbenchManifestStore {
                 unverifiedSettings: [],
                 lastError: nil
             )
+        }
+        return built.sorted { lhs, rhs in
+            let lhsRank = canonicalPlatformRank(lhs.platform)
+            let rhsRank = canonicalPlatformRank(rhs.platform)
+            if lhsRank != rhsRank { return lhsRank < rhsRank }
+            if lhs.deviceClass != rhs.deviceClass {
+                return lhs.deviceClass == .desktop
+            }
+            return lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending
         }
     }
 

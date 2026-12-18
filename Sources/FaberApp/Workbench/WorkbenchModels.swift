@@ -44,9 +44,24 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
         #if !DirectStudio || FABER_APP_STORE
         [.iconStudio]
         #else
-        [.workbench, .iconStudio, .designAtlas]
+        [.workbench, .designAtlas]
         #endif
     }
+
+    #if DirectStudio && !FABER_APP_STORE
+    /// Migrates persisted `@AppStorage("faber.ui.activeWorkspace")` values into the 2-mode Direct shell:
+    /// legacy `"iconStudio"` maps to `.workbench` with the `.icon` (`App Icon`) lens active.
+    static func resolvePersistedDirectMode(rawValue: String) -> (mode: WorkbenchMode, initialLens: WorkbenchLens?) {
+        switch rawValue {
+        case WorkbenchMode.iconStudio.rawValue:
+            return (.workbench, .icon)
+        case WorkbenchMode.designAtlas.rawValue:
+            return (.designAtlas, nil)
+        default:
+            return (.workbench, nil)
+        }
+    }
+    #endif
 
     static var applicationDisplayTitle: String {
         #if !DirectStudio || FABER_APP_STORE
@@ -61,11 +76,12 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
 
 // MARK: - Operate Workbench Enums & Models
 
-/// Three calm Stage Lenses in Faber Workbench (`⌘1`, `⌘2`, `⌘3`).
+/// Four calm Stage Lenses in Faber Workbench (`⌘1`, `⌘2`, `⌘3`, `⌘4` / `⇧⌘I`).
 enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
     case focus
     case compare
     case review
+    case icon
 
     var id: String { rawValue }
 
@@ -74,6 +90,7 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .focus: "Focus"
         case .compare: "Compare"
         case .review: "Review"
+        case .icon: "App Icon"
         }
     }
 
@@ -82,6 +99,7 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .focus: "rectangle.inset.filled"
         case .compare: "rectangle.split.2x1"
         case .review: "square.grid.3x2"
+        case .icon: "app.dashed"
         }
     }
 
@@ -90,6 +108,7 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .focus: "1"
         case .compare: "2"
         case .review: "3"
+        case .icon: "4"
         }
     }
 }

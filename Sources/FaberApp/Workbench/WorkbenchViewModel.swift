@@ -174,6 +174,36 @@ final class WorkbenchViewModel {
         manifest.project.name
     }
 
+    var primaryBundleIdentifier: String? {
+        let preferredPlatforms: [FaberPlatform] = [.macos, .ios, .android, .harmony]
+        for platform in preferredPlatforms {
+            if let spec = manifest.targets.values.first(where: { $0.platform == platform }),
+               let app = spec.app?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !app.isEmpty,
+               app.contains("."),
+               !app.contains("://"),
+               !app.lowercased().hasSuffix(".exe") {
+                return app
+            }
+        }
+        return nil
+    }
+
+    var desktopTargets: [WorkbenchTargetState] {
+        targets.filter { $0.deviceClass == .desktop }
+    }
+
+    var mobileTargets: [WorkbenchTargetState] {
+        targets.filter { $0.deviceClass == .phone }
+    }
+
+    func targetDisplayTitle(for target: WorkbenchTargetState) -> String {
+        if target.platform == .web && target.deviceClass == .phone {
+            return "Web Phone"
+        }
+        return target.platform.displayTitle
+    }
+
     var focusedTarget: WorkbenchTargetState? {
         targets.first(where: { $0.id == focusedTargetId }) ?? targets.first
     }
@@ -182,9 +212,9 @@ final class WorkbenchViewModel {
         targets.filter { $0.deviceClass == selectedDeviceClass }
     }
 
+    /// All non-focused targets in canonical 7-OS order so the Focus filmstrip shows every OS.
     var focusPeerTargets: [WorkbenchTargetState] {
-        let classToMatch = focusedTarget?.deviceClass ?? selectedDeviceClass
-        return targets.filter { $0.deviceClass == classToMatch && $0.id != focusedTarget?.id }
+        targets.filter { $0.id != focusedTarget?.id }
     }
 
     var orderedCompareTargets: [WorkbenchTargetState] {

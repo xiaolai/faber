@@ -54,6 +54,7 @@ struct InspectorView: View {
                         get: { viewModel.project.name },
                         set: {
                             viewModel.project.name = $0
+                            viewModel.hasManualProjectNameOverride = true
                             viewModel.scheduleSessionAutosave()
                         }
                     )
@@ -71,6 +72,7 @@ struct InspectorView: View {
                         get: { viewModel.project.bundleIdentifier ?? "" },
                         set: {
                             viewModel.project.bundleIdentifier = $0.isEmpty ? nil : $0
+                            viewModel.hasManualBundleIDOverride = true
                             viewModel.scheduleSessionAutosave()
                         }
                     )

@@ -6,12 +6,13 @@ import UniformTypeIdentifiers
 /// Left sidebar for the Operate Workbench mode inside the unified single-window shell.
 struct FaberWorkbenchSidebarView: View {
     @Bindable var viewModel: WorkbenchViewModel
+    var studioViewModel: StudioViewModel? = nil
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
                 projectHeaderSection
-                deviceClassFilterSection
+                targetsSection
                 screensSection
                 declaredScenariosSection
                 openPinsSection
@@ -27,8 +28,15 @@ struct FaberWorkbenchSidebarView: View {
     private var projectHeaderSection: some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
             HStack(spacing: WorkbenchMetrics.spaceSM) {
-                Image(systemName: "folder.fill")
-                    .foregroundStyle(Color.accentColor)
+                Button {
+                    viewModel.selectLens(.icon)
+                } label: {
+                    projectIconThumbnail
+                }
+                .buttonStyle(.plain)
+                .help("Open App Icon Lens (⌘4)")
+                .accessibilityLabel("Edit App Icon")
+
                 VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                     Text(viewModel.projectDisplayName)
                         .font(.callout.weight(.semibold))
@@ -72,20 +80,102 @@ struct FaberWorkbenchSidebarView: View {
         }
     }
 
-    private var deviceClassFilterSection: some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-            sectionHeader("Device Class")
-            Picker("Device Class", selection: Binding(
-                get: { viewModel.selectedDeviceClass },
-                set: { viewModel.selectDeviceClass($0) }
-            )) {
-                ForEach(WorkbenchDeviceClass.allCases) { devClass in
-                    Text(devClass.displayName).tag(devClass)
+    @ViewBuilder
+    private var projectIconThumbnail: some View {
+        let thumbShape = RoundedRectangle(
+            cornerRadius: WorkbenchMetrics.projectIconCornerRadius,
+            style: .continuous
+        )
+        if let cgImage = studioViewModel?.studioPreviewImage ?? studioViewModel?.previewImage {
+            let image = Image(decorative: cgImage, scale: 1.0)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(
+                    width: WorkbenchMetrics.projectIconThumbSize,
+                    height: WorkbenchMetrics.projectIconThumbSize
+                )
+            Group {
+                if studioViewModel?.usedNativeIctool == true {
+                    image
+                } else {
+                    image.clipShape(thumbShape)
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
+            .overlay {
+                thumbShape
+                    .strokeBorder(
+                        Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
+                        lineWidth: WorkbenchMetrics.hairlineWidth
+                    )
+            }
+        } else {
+            ZStack {
+                thumbShape
+                    .fill(Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity))
+                Image(systemName: "app.dashed")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .frame(
+                width: WorkbenchMetrics.projectIconThumbSize,
+                height: WorkbenchMetrics.projectIconThumbSize
+            )
+        }
+    }
+
+    private var targetsSection: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            sectionHeader("Targets (\(viewModel.targets.count))")
+
+            if !viewModel.desktopTargets.isEmpty {
+                targetGroup(title: "Desktop", targets: viewModel.desktopTargets)
+            }
+
+            if !viewModel.mobileTargets.isEmpty {
+                targetGroup(title: "Mobile", targets: viewModel.mobileTargets)
+            }
+        }
+    }
+
+    private func targetGroup(title: String, targets: [WorkbenchTargetState]) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, WorkbenchMetrics.spaceSM)
+                .padding(.top, WorkbenchMetrics.spaceXXS)
+
+            ForEach(targets) { target in
+                let isSelected = viewModel.focusedTargetId == target.id
+                Button {
+                    viewModel.focusTarget(target.id)
+                } label: {
+                    HStack(spacing: WorkbenchMetrics.spaceSM) {
+                        Image(systemName: target.platform.symbolName)
+                            .font(.caption)
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                            .frame(width: WorkbenchMetrics.targetIconWidth)
+                        Text(viewModel.targetDisplayTitle(for: target))
+                            .font(.callout.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Circle()
+                            .fill(target.statusWord.badgeColor)
+                            .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                    }
+                    .padding(.horizontal, WorkbenchMetrics.spaceSM)
+                    .padding(.vertical, WorkbenchMetrics.spaceSMTight)
+                    .background(
+                        isSelected ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Focus \(viewModel.targetDisplayTitle(for: target)) (\(target.statusWord.rawValue))")
+            }
         }
     }
 
@@ -234,12 +324,18 @@ struct FaberWorkbenchStageView: View {
                     CompareStageView(viewModel: viewModel)
                 case .review:
                     ReviewStageView(viewModel: viewModel)
+                case .icon:
+                    ContentUnavailableView(
+                        "App Icon",
+                        systemImage: "app.dashed",
+                        description: Text("Design and export all-platform app icons inside Faber Workbench.")
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            if viewModel.activeLens != .review {
+            if viewModel.activeLens != .review && viewModel.activeLens != .icon {
                 floatingStageHUD
                     .padding(.bottom, WorkbenchMetrics.spaceLG)
             }
