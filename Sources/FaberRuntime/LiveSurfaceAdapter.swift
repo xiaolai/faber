@@ -93,7 +93,7 @@ public enum DevicePosture: String, CaseIterable, Codable, Hashable, Sendable {
         case .halfOpen: (673, 841)
         case .unfolded: (841, 841)
         case .tablet: (1024, 1366)
-        case .desktop: (1440, 900)
+        case .desktop: (1920, 1080)
         }
     }
 

@@ -56,8 +56,8 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     public let agentScriptPath: String?
     public let activationSettleMilliseconds: Int
 
-    public static let defaultViewportWidth = 1440
-    public static let defaultViewportHeight = 900
+    public static let defaultViewportWidth = 1920
+    public static let defaultViewportHeight = 1080
     public static let agentExecutable = "faber-win-agent.ps1"
     public static let defaultRemoteScriptExpression = "(Join-Path $env:USERPROFILE '.faber\\faber-win-agent.ps1')"
     private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])

@@ -210,9 +210,10 @@ public actor WebControlPlane {
                 throw ControlPlaneError.unavailable("matrix cell \(id) is not an admitted web target")
             }
             let url = Self.join(app: app, open: open)
-            let viewport = target.viewport ?? [1280, 800]
-            let width = viewport.count == 2 ? viewport[0] : 1280
-            let height = viewport.count == 2 ? viewport[1] : 800
+            let desktop = DevicePosture.desktop.defaultViewport
+            let viewport = target.viewport ?? [desktop.width, desktop.height]
+            let width = viewport.count == 2 ? viewport[0] : desktop.width
+            let height = viewport.count == 2 ? viewport[1] : desktop.height
             let session = "matrix-\(id)"
             try await driver.open(session: session, url: url, width: width, height: height)
             let epoch = await driver.epoch(of: session) ?? 1

@@ -326,8 +326,11 @@ public struct TargetProvisioner: Sendable {
             return make(status: "failed", platform: "macos", name: name, channel: channel, source: "tart-oci", steps: steps,
                         remediation: "tart clone failed.", exitCode: 1)
         }
-        let set = RuntimeCommandSpec(executable: "tart", arguments: ["set", name, "--cpu", "4", "--memory", "8192"])
-        guard perform(set, id: "tart-set", detail: "Set 4 CPUs and 8 GiB of guest RAM.", steps: &steps, execute: execute) else {
+        let set = RuntimeCommandSpec(
+            executable: "tart",
+            arguments: ["set", name, "--cpu", "4", "--memory", "8192", "--display", LocalVMManager.defaultMacOSDisplay]
+        )
+        guard perform(set, id: "tart-set", detail: "Set 4 CPUs, 8 GiB of guest RAM, and 1920x1080 display.", steps: &steps, execute: execute) else {
             return make(status: "failed", platform: "macos", name: name, channel: channel, source: "tart-oci", steps: steps,
                         remediation: "tart set failed.", exitCode: 1)
         }

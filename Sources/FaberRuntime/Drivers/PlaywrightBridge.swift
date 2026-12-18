@@ -5,6 +5,8 @@ import Foundation
 /// One Node process, one Chromium, many isolated browser contexts.
 /// Screencast frames come from CDP `Page.startScreencast`. A dropped reply does not relaunch or click again.
 public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @unchecked Sendable {
+    public static let defaultDesktopViewport: (width: Int, height: Int) = DevicePosture.desktop.defaultViewport
+    public static let defaultDeviceScaleFactor: Double = 2
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
@@ -638,7 +640,11 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
       const entry = contexts.get(msg.session);
       if (msg.op === 'open') {
         const b = await ensureBrowser();
-        const contextOptions = { viewport: { width: msg.width, height: msg.height }, deviceScaleFactor: 1 };
+        const scale = (typeof msg.deviceScaleFactor === 'number' && msg.deviceScaleFactor > 0) ? msg.deviceScaleFactor : 2;
+        const contextOptions = {
+          viewport: { width: msg.width || 1920, height: msg.height || 1080 },
+          deviceScaleFactor: scale,
+        };
         if (msg.theme === 'dark' || msg.theme === 'light') contextOptions.colorScheme = msg.theme;
         const context = await b.newContext(contextOptions);
         const page = await context.newPage();
@@ -650,7 +656,15 @@ public final class PlaywrightBridge: WebContextTransport, WebFaultInjection, @un
       }
       if (msg.op === 'navigate') {
         if (!entry) {
-          return await handle({ op: 'open', session: msg.session, url: msg.url, width: msg.width || 1440, height: msg.height || 900, theme: msg.theme });
+          return await handle({
+            op: 'open',
+            session: msg.session,
+            url: msg.url,
+            width: msg.width || 1920,
+            height: msg.height || 1080,
+            deviceScaleFactor: msg.deviceScaleFactor,
+            theme: msg.theme,
+          });
         }
         if (msg.width > 0 && msg.height > 0) {
           await entry.page.setViewportSize({ width: msg.width, height: msg.height });

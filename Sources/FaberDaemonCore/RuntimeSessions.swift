@@ -300,8 +300,9 @@ struct RuntimeSessions: SessionRuntime {
         if platform == .web {
             let saved = webPool.savedState(for: session.session)
             var resolvedURL = saved?.url ?? live.metadata["currentURL"] ?? live.metadata["baseURL"] ?? "http://127.0.0.1:3000"
-            var resolvedWidth = saved?.width ?? Int(live.metadata["viewportWidth"] ?? "") ?? (live.posture?.defaultViewport.width ?? 1440)
-            var resolvedHeight = saved?.height ?? Int(live.metadata["viewportHeight"] ?? "") ?? (live.posture?.defaultViewport.height ?? 900)
+            let defaultDesktop = DevicePosture.desktop.defaultViewport
+            var resolvedWidth = saved?.width ?? Int(live.metadata["viewportWidth"] ?? "") ?? (live.posture?.defaultViewport.width ?? defaultDesktop.width)
+            var resolvedHeight = saved?.height ?? Int(live.metadata["viewportHeight"] ?? "") ?? (live.posture?.defaultViewport.height ?? defaultDesktop.height)
             if let posture = change.posture, posture != live.posture {
                 resolvedWidth = posture.defaultViewport.width
                 resolvedHeight = posture.defaultViewport.height
@@ -404,8 +405,9 @@ struct RuntimeSessions: SessionRuntime {
                 throw JSONRPCError.offline("Missing live web session")
             }
             let fallbackURL = live.metadata["currentURL"] ?? live.metadata["baseURL"] ?? "http://127.0.0.1:3000"
-            let fallbackWidth = Int(live.metadata["viewportWidth"] ?? "") ?? (live.posture?.defaultViewport.width ?? 1440)
-            let fallbackHeight = Int(live.metadata["viewportHeight"] ?? "") ?? (live.posture?.defaultViewport.height ?? 900)
+            let defaultDesktop = DevicePosture.desktop.defaultViewport
+            let fallbackWidth = Int(live.metadata["viewportWidth"] ?? "") ?? (live.posture?.defaultViewport.width ?? defaultDesktop.width)
+            let fallbackHeight = Int(live.metadata["viewportHeight"] ?? "") ?? (live.posture?.defaultViewport.height ?? defaultDesktop.height)
             let fallbackTheme = live.metadata["theme"]
             let pool = webPool
             return try RuntimeSync.wait {

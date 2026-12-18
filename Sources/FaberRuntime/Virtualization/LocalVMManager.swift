@@ -287,6 +287,7 @@ public struct LocalVMManager: Sendable {
     public static let supportedPlatforms: [LivePlatform] = [.macos, .linux, .windows]
     package static let checkpointableLinuxName = "faber-linux-qemu"
     public static let defaultMacOSImage = "ghcr.io/cirruslabs/macos-sequoia-base:latest"
+    public static let defaultMacOSDisplay = "1920x1080"
 
     public let executor: any RuntimeCommandExecutor
     public let vmRootDirectory: URL
@@ -759,7 +760,7 @@ public struct LocalVMManager: Sendable {
             let memMB = memoryGiB * 1024
             let setSpec = RuntimeCommandSpec(
                 executable: "tart",
-                arguments: ["set", vmName, "--cpu", "\(cpus)", "--memory", "\(memMB)"]
+                arguments: ["set", vmName, "--cpu", "\(cpus)", "--memory", "\(memMB)", "--display", Self.defaultMacOSDisplay]
             )
             commands.append(setSpec.displayString)
             try executor.executeChecked(setSpec)

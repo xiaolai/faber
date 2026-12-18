@@ -279,6 +279,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             "url": safeURL,
             "colorScheme": theme.rawValue,
             "viewport": ["width": viewportWidth, "height": viewportHeight],
+            "deviceScaleFactor": 2,
             "browser": normalizedBrowser,
             "action": actionPayload,
             "daemonDir": daemonDirectory.path,
@@ -463,7 +464,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             "  const vpChanged = !state.viewport || state.viewport.width !== cfg.viewport.width || state.viewport.height !== cfg.viewport.height;",
             "  if (!state.context || state.colorScheme !== cfg.colorScheme) {",
             "    if (state.context) await state.context.close().catch(() => {});",
-            "    state.context = await state.browser.newContext({ viewport: cfg.viewport, colorScheme: cfg.colorScheme });",
+            "    state.context = await state.browser.newContext({ viewport: cfg.viewport, colorScheme: cfg.colorScheme, deviceScaleFactor: cfg.deviceScaleFactor || 2 });",
             "    state.page = await state.context.newPage();",
             "    state.colorScheme = cfg.colorScheme; state.viewport = cfg.viewport; state.currentUrl = null; state.requestedUrl = null;",
             "  } else if (vpChanged && state.page) {",
@@ -586,7 +587,8 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
           try {
             const context = await browser.newContext({
               viewport: cfg.viewport,
-              colorScheme: cfg.colorScheme
+              colorScheme: cfg.colorScheme,
+              deviceScaleFactor: cfg.deviceScaleFactor || 2
             });
             const page = await context.newPage();
             const result = await executeOnPage(page, cfg, true);
