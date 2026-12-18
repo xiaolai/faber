@@ -99,7 +99,7 @@ _ZERO_ALPHA_HEX_RE = re.compile(r"(?:#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b)", re.IGNO
 _COLOR_FN_START_RE = re.compile(r"\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\s*\(", re.IGNORECASE)
 _ATTR_BRACKET_RE = re.compile(r'\[((?:[^\]"\'\\]|\\.|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')*)\]')
 _ARIA_INVALID_ATTR_RE = re.compile(
-    r"^\s*aria-invalid(?:\s*=\s*[\"']?true[\"']?(?:\s+[is])?)?\s*$",
+    r'^\s*aria-invalid(?:\s*=\s*(?:(?:"true"|\'true\')(?:\s*[is])?|true(?:\s+[is])?))?\s*$',
     re.IGNORECASE,
 )
 _CSS_LENGTH_TOKEN_RE = re.compile(
@@ -882,19 +882,28 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
             if not any(t in {"none", "hidden"} for t in tokens):
                 shorthand_has_visible_style = any(t in _OUTLINE_VISIBLE_STYLES for t in tokens)
 
-    explicit_style_visible = bool("outline-style" in effective and effective["outline-style"][0] in _OUTLINE_VISIBLE_STYLES)
+    explicit_style_visible = bool(
+        "outline-style" in effective
+        and (effective["outline-style"][1] or not outline_imp)
+        and effective["outline-style"][0] in _OUTLINE_VISIBLE_STYLES
+    )
     explicit_width_visible = bool(
         "outline-width" in effective
+        and (effective["outline-width"][1] or not outline_imp)
         and effective["outline-width"][0] not in _INVISIBLE_SHADOW_VALS
         and not _ZERO_LENGTH_TOKEN_RE.match(effective["outline-width"][0])
     )
     explicit_color_visible = bool(
-        "outline-color" in effective and not _is_transparent_color_expr(effective["outline-color"][0])
+        "outline-color" in effective
+        and (effective["outline-color"][1] or not outline_imp)
+        and not _is_transparent_color_expr(effective["outline-color"][0])
     )
 
     has_visible_style = shorthand_has_visible_style or explicit_style_visible
     has_visible_width = (not shorthand_zero_width or explicit_width_visible) and (
-        "outline-width" not in effective or explicit_width_visible
+        "outline-width" not in effective
+        or not (effective["outline-width"][1] or not outline_imp)
+        or explicit_width_visible
     )
     has_visible_color = not shorthand_transparent or explicit_color_visible
     return has_visible_style and has_visible_width and has_visible_color
@@ -976,14 +985,26 @@ def _merge_parent_decls(
     return merged
 
 
+def _media_kind(selector: str) -> Optional[str]:
+    low = selector.lower()
+    if not low.startswith("@media"):
+        return None
+    if re.search(r"\bprint\b", low) and not re.search(r"\bscreen\b", low):
+        return "print"
+    if re.search(r"\bscreen\b", low) and not re.search(r"\bprint\b", low):
+        return "screen"
+    return None
+
+
 def _find_conditionally_revoked_parents(
     code: str,
     global_any_decls: Dict[str, List[tuple[str, str, int]]],
     global_direct_decls: Dict[str, List[tuple[str, str, int]]],
     *,
     base_offset: int = 0,
+    target_media: Optional[str] = None,
 ) -> tuple[Set[str], Set[str]]:
-    """Return parent selectors whose inherited ring is revoked inside any nested `@media`/`@container`/`@supports` block."""
+    """Return parent selectors whose inherited ring is revoked inside any compatible `@media`/`@container`/`@supports` block."""
     if not global_any_decls and not global_direct_decls:
         return set(), set()
     revoked_any: Set[str] = set()
@@ -1003,6 +1024,9 @@ def _find_conditionally_revoked_parents(
             block_start = brace_idx + 1
             i = close_idx + 1
             if selector.startswith(("@media", "@container", "@supports")):
+                mk = _media_kind(selector)
+                if target_media is not None and mk is not None and mk != target_media:
+                    continue
                 local_any, local_direct = _collect_composite_focus_parent_decls(body, base_offset=base_offset + block_start)
                 merged_any = _merge_parent_decls(cur_any, local_any)
                 merged_direct = _merge_parent_decls(cur_direct, local_direct)
@@ -1012,9 +1036,13 @@ def _find_conditionally_revoked_parents(
                     ):
                         revoked_any.add(k)
                 for k in local_direct:
-                    if k in global_direct_decls and not (
-                        _effective_box_shadow_is_visible(merged_direct[k])
-                        or _effective_outline_is_visible(merged_direct[k])
+                    combined_d = sorted(
+                        merged_any.get(k, []) + merged_direct.get(k, []),
+                        key=lambda t: t[2],
+                    )
+                    if (k in global_direct_decls or k in global_any_decls) and not (
+                        _effective_box_shadow_is_visible(combined_d)
+                        or _effective_outline_is_visible(combined_d)
                     ):
                         revoked_direct.add(k)
                 stack.append((block_start, close_idx, merged_any, merged_direct))
@@ -1069,9 +1097,9 @@ def _is_composite_inner_field_with_parent_ring(
         child = p[last_comb + 1 :].strip()
         if not ancestor or not _INNER_FORM_CONTROL_RE.match(child):
             return False
+        if (revoked_direct and ancestor in revoked_direct) or (revoked_any and ancestor in revoked_any):
+            return False
         if direct_decls and ancestor in direct_decls:
-            if (revoked_direct and ancestor in revoked_direct) or (revoked_any and ancestor in revoked_any):
-                return False
             combined = sorted(
                 (any_decls.get(ancestor, []) if any_decls else []) + direct_decls[ancestor],
                 key=lambda t: t[2],
@@ -1197,13 +1225,21 @@ def analyze_css(
                 local_any_d, local_direct_d = _collect_composite_focus_parent_decls(body, base_offset=block_start_offset)
                 merged_any_d = _merge_parent_decls(active_any_decls, local_any_d)
                 merged_direct_d = _merge_parent_decls(active_direct_decls, local_direct_d)
+                mk = _media_kind(selector)
+                # Recompute compatible sibling revocations when entering a media-typed block (e.g. `@media screen` excludes `@media print`)
+                if mk is not None:
+                    base_rev_any, base_rev_direct = _find_conditionally_revoked_parents(
+                        code, active_any_decls, active_direct_decls, base_offset=0, target_media=mk
+                    )
+                else:
+                    base_rev_any, base_rev_direct = revoked_any, revoked_direct
                 child_rev_any, child_rev_direct = _find_conditionally_revoked_parents(
-                    body, merged_any_d, merged_direct_d, base_offset=block_start_offset
+                    body, merged_any_d, merged_direct_d, base_offset=block_start_offset, target_media=mk
                 )
                 restored_any = _visible_parents_from_decls(local_any_d)
                 restored_direct = _visible_parents_from_decls(local_direct_d)
-                eff_child_rev_any = (revoked_any - restored_any) | child_rev_any
-                eff_child_rev_direct = (revoked_direct - restored_direct) | child_rev_direct
+                eff_child_rev_any = (base_rev_any - restored_any) | child_rev_any
+                eff_child_rev_direct = (base_rev_direct - restored_direct) | child_rev_direct
                 if i < region_end:
                     region_stack.append(
                         (i, region_end, active_any_decls, active_direct_decls, revoked_any, revoked_direct)

@@ -269,6 +269,33 @@ struct DogfoodingRegressionTests {
         let unlockedObj = try #require(JSONSerialization.jsonObject(with: Data(unlockedOut.stdout.utf8)) as? [String: Any])
         let unlockedFindings = try #require(unlockedObj["findings"] as? [[String: Any]])
         #expect(unlockedFindings.contains { ($0["ruleId"] as? String) == "PROV-002" })
+
+        // 6. Duplicate fingerprints consume baseline budget 1-for-1 (2 identical violations, 1-entry baseline -> 1 suppressed, 1 new)
+        try ".card { color: #112233; }\n.card2 { color: #112233; }\n"
+            .write(to: webDir.appendingPathComponent("style.css"), atomically: true, encoding: .utf8)
+        let dupOut = CLIRunner.run(arguments: ["gate", root.path, "--platform", "web", "--baseline", fullBase.path, "--strict", "--json"])
+        #expect(dupOut.exitCode == 1)
+        let dupObj = try #require(JSONSerialization.jsonObject(with: Data(dupOut.stdout.utf8)) as? [String: Any])
+        let dupBaseInfo = try #require(dupObj["baseline"] as? [String: Any])
+        #expect(dupBaseInfo["suppressed_count"] as? Int == 1)
+        #expect(dupBaseInfo["new_findings_count"] as? Int == 1)
+
+        // 7. Fully baselined Tier 2 evidence reconstructs tiers["tier2"] == "PASS" (never "SKIPPED")
+        try ".card { color: #112233; }\n".write(to: webDir.appendingPathComponent("style.css"), atomically: true, encoding: .utf8)
+        let webEvDir = webDir.appendingPathComponent("evidence", isDirectory: true)
+        try fm.createDirectory(at: webEvDir, withIntermediateDirectories: true)
+        try """
+        {"platform":"web","bundleId":"com.example.web","windowTitle":"WebApp","placeholderCount":1,"states":{"multi_view":true,"populated_scrolled":true,"interactive":true,"light_mode":true,"dark_mode":true}}
+        """.write(to: webEvDir.appendingPathComponent("state-matrix.json"), atomically: true, encoding: .utf8)
+        let t2First = CLIRunner.run(arguments: ["gate", root.path, "--platform", "web", "--require-tier2", "--strict", "--json"])
+        #expect(t2First.exitCode == 1)
+        let t2Base = root.appendingPathComponent("t2-baseline.json")
+        try Data(t2First.stdout.utf8).write(to: t2Base)
+        let t2Second = CLIRunner.run(arguments: ["gate", root.path, "--platform", "web", "--require-tier2", "--baseline", t2Base.path, "--strict", "--json"])
+        #expect(t2Second.exitCode == 0)
+        let t2SecondObj = try #require(JSONSerialization.jsonObject(with: Data(t2Second.stdout.utf8)) as? [String: Any])
+        let t2Tiers = try #require(t2SecondObj["tiers"] as? [String: String])
+        #expect(t2Tiers["tier2"] == "PASS")
     }
     #endif
 }

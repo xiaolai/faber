@@ -353,13 +353,11 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             break
         func_scopes.append(scope)
 
-    # Collect window parameter/variable names AND inferred aliases (`let win = parent`), then check
-    # ONLY the innermost scope `scopes[0]` (never a mutually exclusive sibling `else` branch!) for
-    # non-nil window contentView assignments.
+    # Collect window parameter/variable names AND inferred aliases (`let win = parent` / `NSApp.mainWindow`).
+    # Check whether THIS hosting/effect view expression is assigned to a window's contentView (directly,
+    # including multiline `parent.contentView =\n NSHostingView(...)`, or via a local variable `let h = NSHostingView(...); win.contentView = h`).
     outermost_func = func_scopes[-1] if func_scopes else scopes[0]
     innermost = scopes[0]
-    if _WINDOW_CONTENT_ASSIGN_RE.search(innermost):
-        return False
     win_vars = {m.group(1) for m in _WINDOW_VAR_DECL_RE.finditer(outermost_func)}
     for wm in re.finditer(
         r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*\??\.\s*)*(?:mainWindow|keyWindow|window)\b",
@@ -373,9 +371,28 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             if am.group(2) in win_vars and am.group(1) not in win_vars:
                 win_vars.add(am.group(1))
                 changed = True
-    for wv in win_vars:
-        if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=[ \t]*(?!nil\b)[^\s\n]", innermost):
+
+    # Look backward from `pos` across whitespace/newlines to inspect the assignment LHS for this expression
+    prefix_slice = code[max(0, pos - 240) : pos]
+    assign_m = re.search(r"([^\n;{}]+?)\s*=\s*$", prefix_slice)
+    if assign_m:
+        lhs = assign_m.group(1).strip()
+        if re.search(r"\b(?:mainWindow|keyWindow)\s*\??\.\s*contentView$|\.\s*window\s*\??\.\s*contentView$", lhs):
             return False
+        for wv in win_vars:
+            if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView$", lhs):
+                return False
+        var_m = re.search(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?$", lhs)
+        if var_m:
+            bound_var = var_m.group(1)
+            if re.search(
+                rf"(?:\b(?:mainWindow|keyWindow)\s*\??\.\s*contentView|\.\s*window\s*\??\.\s*contentView)\s*=\s*{re.escape(bound_var)}\b",
+                innermost,
+            ):
+                return False
+            for wv in win_vars:
+                if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView\s*=\s*{re.escape(bound_var)}\b", innermost):
+                    return False
 
     if enclosing_is_panel_subclass:
         return True

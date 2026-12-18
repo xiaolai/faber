@@ -1653,6 +1653,61 @@ def test_codex_round9_hardening_2166():
     assert [f for f in analyze_swift(Path("R9Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
 
 
+def test_codex_round10_hardening_2166():
+    # 1. CSS: conditional direct-child revocation catches descendant `.f input`; `@media print` does not cross into `@media screen`;
+    #    normal longhand does not beat `!important` invisible shorthand; quoted `[aria-invalid="true"i]` accepted
+    css_bad = """
+    .f:has(:focus-visible) { outline: solid; }
+    @media screen { .f:has(> :focus-visible) { outline-style: none; } }
+    @media (min-width: 700px) { .f input:focus-visible { outline: none; } }
+
+    .imp1:has(:focus-visible) { outline: solid transparent !important; outline-color: red; }
+    .imp1 input:focus-visible { outline: none; }
+
+    .imp2:has(:focus-visible) { outline: 0 solid red !important; outline-width: 2px; }
+    .imp2 input:focus-visible { outline: none; }
+    """
+    assert len([f for f in analyze_css(Path("r10_bad.css"), css_bad) if f.rule_id == "web.focus.outline-none"]) == 3
+
+    css_good = """
+    .ps:has(:focus-visible) { outline: solid; }
+    @media print { .ps:has(:focus-visible) { outline-style: none; } }
+    @media screen { .ps input:focus-visible { outline: none; } }
+
+    .qi:has([aria-invalid="true"i]):focus-visible { border-color: var(--error); }
+    """
+    g10 = analyze_css(Path("r10_good.css"), css_good)
+    assert not any(f.rule_id in ("web.focus.outline-none", "TOK-002") for f in g10)
+
+    # 2. Swift: multiline `parent.contentView =\n NSHostingView(...)` flagged;
+    #    unrelated `win?.contentView = NSView()` does NOT disqualify `panel.contentView = NSHostingView(...)`
+    swift_bad = """
+    import AppKit
+    import SwiftUI
+
+    func multilineAssign(parent: NSWindow) {
+        let _ = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        parent.contentView =
+            NSHostingView(rootView: Text("Sneaky"))
+    }
+    """
+    assert len([f for f in analyze_swift(Path("R10Bad.swift"), swift_bad, platform="macos") if f.rule_id == "SDK-001"]) == 1
+
+    swift_good = """
+    import AppKit
+    import SwiftUI
+
+    func unrelatedWinView() {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let win = NSApp.mainWindow
+        win?.contentView = NSView()
+        panel.contentView = NSHostingView(rootView: Text("HUD"))
+    }
+    """
+    assert [f for f in analyze_swift(Path("R10Good.swift"), swift_good, platform="macos") if f.rule_id == "SDK-001"] == []
+
+
+
 
 
 

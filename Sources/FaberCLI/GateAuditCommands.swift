@@ -76,10 +76,12 @@ enum GateAuditCommands {
             }
         } else if let platform {
             let rootLock = targetURL.appendingPathComponent("faber.lock.json")
+            let rootGenerated = targetURL.appendingPathComponent("Generated", isDirectory: true)
             let candidateDir = targetURL.appendingPathComponent(platform.rawValue, isDirectory: true)
             let candidateGenerated = candidateDir.appendingPathComponent("Generated", isDirectory: true)
             var isGenDir: ObjCBool = false
             if !FileManager.default.fileExists(atPath: rootLock.path),
+               !FileManager.default.fileExists(atPath: rootGenerated.path),
                FileManager.default.fileExists(atPath: candidateGenerated.path, isDirectory: &isGenDir),
                isGenDir.boolValue {
                 receipt = try runAggregatedGate(
