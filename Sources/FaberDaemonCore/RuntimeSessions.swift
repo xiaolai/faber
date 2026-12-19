@@ -273,6 +273,26 @@ struct RuntimeSessions: SessionRuntime {
         return nil
     }
 
+    /// Never let discovery bind a daemon session to an unrelated booted guest.
+    /// The daemon may later inject input into or shut down the resolved device.
+    static func boundMobileGuest(_ platform: LivePlatform, _ selection: String?) throws -> String {
+        switch platform {
+        case .ios:
+            guard let selection, UUID(uuidString: selection) != nil else {
+                throw JSONRPCError.invalid("Provision iOS or select a Simulator UDID.")
+            }
+            return selection
+        case .android:
+            guard let selection, AndroidLiveAdapter.isEmulatorSerial(selection) ||
+                    selection.wholeMatch(of: /avd:[a-zA-Z0-9][a-zA-Z0-9_.-]*/) != nil else {
+                throw JSONRPCError.invalid("Provision Android or select avd:<name> or a connected emulator-<port>.")
+            }
+            return selection
+        default:
+            throw JSONRPCError.invalid("Expected iOS or Android.")
+        }
+    }
+
     func start(_ request: SessionStart) throws -> LiveSession {
         let target = try request.manifestPath.map { path -> FaberManifest.Target in
             let manifest = try FaberManifest.load(from: URL(fileURLWithPath: path))
@@ -297,13 +317,9 @@ struct RuntimeSessions: SessionRuntime {
             } else { device = installation.phone }
             if platform == .android, let name = device { device = "avd:" + name }
         }
-        if platform == .android {
-            // A runner profile must not opt the daemon into a physical phone.
-            device = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: device)
-            if let device, !AndroidLiveAdapter.isEmulatorSerial(device),
-               device.wholeMatch(of: /avd:[a-zA-Z0-9][a-zA-Z0-9_.-]*/) == nil {
-                throw JSONRPCError.invalid("Use avd:<name> or a connected emulator-<port>.")
-            }
+        if platform == .ios || platform == .android {
+            let selection = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: device)
+            device = try Self.boundMobileGuest(platform, selection)
         }
         if platform == .harmony {
             guard let selection = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: device) else {

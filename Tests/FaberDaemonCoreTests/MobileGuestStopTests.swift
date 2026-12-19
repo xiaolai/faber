@@ -14,6 +14,17 @@ struct MobileGuestStopTests {
     private let header = "List of devices attached\n"
     private func cleanup() { try? FileManager.default.removeItem(at: root) }
 
+    @Test func daemonNeverAdoptsAnUnselectedGuest() throws {
+        for platform in [LivePlatform.ios, .android] {
+            for missing in [nil, "", "booted", "physical-serial"] as [String?] {
+                #expect(throws: JSONRPCError.self) { try RuntimeSessions.boundMobileGuest(platform, missing) }
+            }
+        }
+        #expect(try RuntimeSessions.boundMobileGuest(.ios, udid) == udid)
+        #expect(try RuntimeSessions.boundMobileGuest(.android, serial) == serial)
+        #expect(try RuntimeSessions.boundMobileGuest(.android, "avd:qa-36") == "avd:qa-36")
+    }
+
     private final class Commands: RuntimeCommandExecutor {
         let issued = Mutex<[[String]]>([])
         let replies: [String]
