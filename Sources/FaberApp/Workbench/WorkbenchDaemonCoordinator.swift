@@ -341,39 +341,13 @@ extension WorkbenchViewModel {
             return sessionManifestURL == manifestURL && target?.sessionId == sessionId && target?.epoch == epoch
         }, displayed: { targetState(id: targetId)?.latestObservation?.snapshot == $0.snapshot },
            inspect: { try await daemonClient.inspect(request: $0) },
-           grade: { await Self.computeContrastReport(for: $0) },
+           grade: { await GraderBridge.computeContrastReport(for: $0) },
            audit: { try await daemonClient.runAudit(targetPath: nil, session: sessionId,
                                                     snapshot: $0.snapshot, platform: $0.platform) },
            showObservation: { updateObservation($0, for: targetId) },
            showContrast: { updateContrastReport($0, for: targetId) },
            showAudit: { updateAuditReceipt($0, for: targetId) },
            report: { await handlePostDispatchFailure($0, targetId: targetId, actionKind: $1) })
-    }
-
-    private nonisolated static func computeContrastReport(for observation: InspectObservation) async -> GraderContrastReport {
-        guard observation.isGradable else {
-            return GraderContrastReport(minTextRatio: nil, minUIRatio: nil, contrastStatus: "UNMEASURED", checkedColorPairs: 0)
-        }
-        return await Task.detached(priority: .utility) {
-            let unmeasured = GraderContrastReport(minTextRatio: nil, minUIRatio: nil, contrastStatus: "UNMEASURED", checkedColorPairs: 0)
-            do {
-                let tempURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("faber-inspect-\(UUID().uuidString).json")
-                defer { try? FileManager.default.removeItem(at: tempURL) }
-                let encoded = try JSONEncoder().encode(observation)
-                try encoded.write(to: tempURL)
-                let imgPath = observation.frame.clean.image
-                let imgURL = FileManager.default.fileExists(atPath: imgPath) ? URL(fileURLWithPath: imgPath) : nil
-                let receipt = try GraderBridge().gradeInspectObservation(
-                    inspectJSONURL: tempURL,
-                    imageURL: imgURL,
-                    platform: observation.platform.specPlatformID.rawValue
-                )
-                return receipt.contrast ?? unmeasured
-            } catch {
-                return unmeasured
-            }
-        }.value
     }
 
     // MARK: - Scenario Broadcast & Applying State

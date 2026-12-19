@@ -77,5 +77,8 @@ mod tests {
     }
 }
 
+pub mod discovery;
+pub mod era;
+pub mod live;
 pub mod manifest;
 pub mod yaml;

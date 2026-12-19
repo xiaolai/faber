@@ -1,5 +1,6 @@
 //! Semantic validation after wire decoding. Both legacy upgrades and current
 //! manifests use this normalized representation. No paths are opened here.
+pub mod legacy;
 use crate::yaml::Value;
 use std::collections::BTreeMap;
 type Map = BTreeMap<String, Value>;

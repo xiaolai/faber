@@ -107,31 +107,19 @@ final class WorkbenchViewModel {
     }
 
     static func clearPendingUpdatePinsSnapshot(at url: URL = WorkbenchViewModel.pendingUpdatePinsURL) {
-        try? FileManager.default.removeItem(at: url)
+        WorkbenchWorkflow.discardSnapshot(at: url)
     }
 
-    /// Persists unsynced or offline Workbench pins across Update & Restart so they are never lost
-    /// and never permanently block future updates.
     func savePendingUpdatePinsSnapshot(to url: URL = WorkbenchViewModel.pendingUpdatePinsURL) throws {
-        guard let data = try WorkbenchWorkflow.snapshot(pins: pins, pending: &unsyncedPinIDs,
-            pid: ProcessInfo.processInfo.processIdentifier) else { return }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        try WorkbenchWorkflow.saveSnapshot(at: url, pins: pins, pending: &unsyncedPinIDs)
     }
 
-    /// Restores any unsynced/offline Workbench pins saved before Update & Restart.
     @discardableResult
     func restorePendingUpdatePinsIfPresent(
-        from url: URL = WorkbenchViewModel.pendingUpdatePinsURL,
-        allowSamePIDForTesting: Bool = false
+        from url: URL = WorkbenchViewModel.pendingUpdatePinsURL, allowSamePIDForTesting: Bool = false
     ) -> Bool {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              WorkbenchWorkflow.restore(data, pid: ProcessInfo.processInfo.processIdentifier, allowSame: allowSamePIDForTesting,
-                                        pins: &pins, pending: &unsyncedPinIDs) else { return false }
-        try? fm.removeItem(at: url)
-        return true
+        WorkbenchWorkflow.loadSnapshot(at: url, allowSame: allowSamePIDForTesting,
+                                       pins: &pins, pending: &unsyncedPinIDs)
     }
 
     // MARK: - Daemon Sync, In-Process Static Audit & Run Ledger

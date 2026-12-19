@@ -21,7 +21,9 @@ def reference(p, s, flow, profile, op, pt, payload):
         kind = 2
     sizes = [(1440, 900), (390, 844), (1120, 740)]
     allowed = (flow or pt, pt and profile, payload, 1, 0)[op]
-    return [valid, folded, rank, kind, *sizes[kind], allowed]
+    priority = (0, 1 + min(s, 2), 4 + min(s, 2), 10, 0)[op]
+    recipe = int(flow and profile and pt) * (1 + payload)
+    return [valid, folded, rank, kind, *sizes[kind], allowed, priority, recipe]
 
 
 def compare(rows, model, rust):
@@ -45,7 +47,7 @@ def main():
     rows = list(cases())
     data = "".join(" ".join(map(str, row)) + "\n" for row in rows).encode()
     model = subprocess.check_output([opts.model.resolve()], input=data, timeout=120)
-    rust = subprocess.check_output([opts.rust.resolve(), "--json"], input=data, timeout=120)
+    rust = subprocess.check_output([opts.rust.resolve(), "--json"], input=data.replace(b"\n", b" probe\n"), timeout=120)
     compare(rows, model.splitlines(), rust.splitlines())
     print(json.dumps(dict(ok=True, cases=len(rows),
                           inputSha256=hashlib.sha256(data).hexdigest(),

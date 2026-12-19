@@ -21,7 +21,7 @@ private func isolatedAndroidReply(_ spec: RuntimeCommandSpec) -> RuntimeCommandO
 }
 
 private final class StubLiveWallExecutor: RuntimeCommandExecutor, @unchecked Sendable {
-    let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
+    let fakePNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
 
     func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
         if let reply = isolatedAndroidReply(spec) { return reply }
@@ -38,6 +38,9 @@ private final class StubLiveWallExecutor: RuntimeCommandExecutor, @unchecked Sen
             if cmd.contains("/bin/cat") {
                 return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
             }
+        }
+        if spec.executable == "limactl", spec.arguments.contains("grim") || spec.arguments.last?.contains("grim -") == true {
+            return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
         }
         if spec.executable == "adb" && spec.arguments.contains("screencap") {
             return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())

@@ -13,3 +13,7 @@
 #include "scheduling.h"
 #include "document.h"
 #include "storage.h"
+#include "icon_edit.h"
+#include "services.h"
+#include "live.h"
+#include "update.h"

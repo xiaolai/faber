@@ -1,0 +1,30 @@
+use faber_project::live::*;
+use std::io::{self, BufRead};
+fn main() -> Result<(), &'static str> {
+    if !std::env::args().skip(1).eq(["--json"]) {
+        return Err("expected --json");
+    }
+    for line in io::stdin().lock().lines() {
+        let s = line.map_err(|_| "read")?;
+        let mut fields = s.split_whitespace();
+        let mut values = [0u64; 7];
+        for v in &mut values {
+            *v = fields
+                .next()
+                .ok_or("short")?
+                .parse()
+                .map_err(|_| "number")?
+        }
+        let [a, b, c, d, e, f, g] = values;
+        if fields.next().is_some() || [a, c, d, e].iter().any(|x| *x > 1) || g > 255 {
+            return Err("invalid row");
+        }
+        let result = [
+            faber_live_frame_v1(a == 1, b, c == 1, d == 1, e == 1) as u8,
+            faber_live_finish_v1(b, f, c, d == 1) as u8,
+            faber_live_step_v1(g as u8, a == 1, e == 1),
+        ];
+        println!("{result:?}");
+    }
+    Ok(())
+}

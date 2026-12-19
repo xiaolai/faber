@@ -155,7 +155,9 @@ struct MobileProvisioningTests {
         let retry = config.importImage(platform: "harmony", path: archive.path, execute: true)
         #expect(retry.ok && retry.steps.contains { $0.id == "image-reuse" })
         try f.write(installed, "different local image")
-        #expect(config.importImage(platform: "harmony", path: archive.path, execute: true).exitCode == 5)
+        let conflict = config.importImage(platform: "harmony", path: archive.path, execute: true)
+        #expect(conflict.exitCode == 5, "Unexpected import outcome: \(conflict.remediation ?? conflict.status)")
+        #expect(conflict.remediation?.contains("Refusing to overwrite") == true)
         #expect(try String(contentsOf: installed, encoding: .utf8) == "different local image")
     }
 

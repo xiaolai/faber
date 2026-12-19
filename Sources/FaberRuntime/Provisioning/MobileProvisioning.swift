@@ -100,6 +100,9 @@ final class MobileProvisioning {
             guard fd >= 0 else { throw Failure(3, "Unable to lock the mobile installation.") }
             defer { close(fd) }
             guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure(3, "Another provision of this runtime is in progress.") }
+            // A concurrent fork can retain the open file description until exec.
+            // Release our lock explicitly before close so an immediate retry can acquire it.
+            defer { _ = flock(fd, LOCK_UN) }
             let installation = try options.governor.withTemporaryReservation(platform: target, at: directory) {
                 guard let result = try acquire() else { throw Failure(3, "No installed runtime was discovered.") }
                 return result

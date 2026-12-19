@@ -310,3 +310,31 @@ public struct GraderBridge: Sendable {
         )
     }
 }
+
+extension GraderBridge {
+    package static func computeContrastReport(for observation: InspectObservation) async -> GraderContrastReport {
+        guard observation.isGradable else {
+            return GraderContrastReport(minTextRatio: nil, minUIRatio: nil, contrastStatus: "UNMEASURED", checkedColorPairs: 0)
+        }
+        return await Task.detached(priority: .utility) {
+            let unmeasured = GraderContrastReport(minTextRatio: nil, minUIRatio: nil, contrastStatus: "UNMEASURED", checkedColorPairs: 0)
+            do {
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("faber-inspect-\(UUID().uuidString).json")
+                defer { try? FileManager.default.removeItem(at: tempURL) }
+                let encoded = try JSONEncoder().encode(observation)
+                try encoded.write(to: tempURL)
+                let imgPath = observation.frame.clean.image
+                let imgURL = FileManager.default.fileExists(atPath: imgPath) ? URL(fileURLWithPath: imgPath) : nil
+                let receipt = try GraderBridge().gradeInspectObservation(
+                    inspectJSONURL: tempURL,
+                    imageURL: imgURL,
+                    platform: observation.platform.specPlatformID.rawValue
+                )
+                return receipt.contrast ?? unmeasured
+            } catch {
+                return unmeasured
+            }
+        }.value
+    }
+}

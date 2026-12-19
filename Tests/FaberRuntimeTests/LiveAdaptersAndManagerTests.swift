@@ -162,7 +162,7 @@ struct LiveAdaptersAndManagerTests {
 
     @Test("LiveSessionManager orchestrates status, start, route, posture, captureMatrix, flow, and stop")
     func sessionManagerEndToEndOrchestration() throws {
-        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let fakePNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         let mock = MockCommandExecutor { spec in
             if let output = Self.foldableFixture(spec) { return output }
             if spec.executable == "which" {
@@ -494,7 +494,7 @@ struct LiveAdaptersAndManagerTests {
         #expect(bounded1 != bounded2)
 
         // Capture matrix with both chat.detail and chat_detail writes two distinct PNG files
-        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let fakePNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         let capMock = MockCommandExecutor { spec in
             if let output = Self.foldableFixture(spec) { return output }
             if spec.executable == "adb" && spec.arguments.contains("screencap") {
@@ -1787,7 +1787,7 @@ struct LiveAdaptersAndManagerTests {
         defer { try? FileManager.default.removeItem(at: tmp) }
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 
-        let pngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D])
+        let pngHeader = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         let uiDumpXML = """
         <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
         <hierarchy rotation="0">

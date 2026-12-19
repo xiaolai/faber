@@ -87,32 +87,11 @@ extension WorkbenchViewModel {
         return applied.adoption
     }
 
-    /// Confirmed write of one era field. Restores the file if the manifest no longer parses.
+    /// Confirmed write of one era field. Rejects invalid edits before publication.
     @discardableResult
     func commitEraAdoption(_ adoption: FaberEraTargetEditor.Adoption) -> Bool {
-        guard let url = faberYAMLURL,
-              let yaml = try? String(contentsOf: url, encoding: .utf8),
-              let applied = FaberEraTargetEditor.apply(
-                yaml: yaml,
-                platformKey: adoption.platformKey,
-                field: adoption.field,
-                proposed: adoption.proposed
-              ),
-              applied.adoption.previous == adoption.previous else {
-            return false
-        }
-        do {
-            try applied.yaml.write(to: url, atomically: true, encoding: .utf8)
-        } catch {
-            return false
-        }
-        guard (try? FaberManifest.parse(yaml: applied.yaml)) != nil else {
-            try? yaml.write(to: url, atomically: true, encoding: .utf8)
-            return false
-        }
-        if let parsed = try? FaberManifest.parse(yaml: applied.yaml) {
-            manifest = parsed
-        }
+        guard let url = faberYAMLURL, let parsed = try? EraEditor.commit(adoption, at: url) else { return false }
+        manifest = parsed
         noteEraShift(platformKey: adoption.platformKey)
         refreshEraAttention()
         return true
@@ -127,36 +106,18 @@ extension WorkbenchViewModel {
     }
 
     func loadProject(at url: URL) {
-        let fm = FileManager.default
-        var isDir: ObjCBool = false
-        let repoURL: URL
-        let loadTarget: URL
-        if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-            repoURL = url.standardizedFileURL
-            loadTarget = repoURL
-        } else {
-            loadTarget = url.standardizedFileURL
-            if url.lastPathComponent == "faber.routes.json" {
-                repoURL = url.deletingLastPathComponent().deletingLastPathComponent()
-            } else {
-                repoURL = url.deletingLastPathComponent()
-            }
-        }
+        let document = ProjectDocument(url)
+        let repoURL = document.root
 
         // Persist and activate security-scoped bookmark for the project folder so App Sandbox
         // retains read/write access across launches and in-process audits.
         _ = permissionsManager?.grantFolderAccess(for: repoURL)
 
         do {
-            let loaded: FaberManifest
-            if loadTarget.pathExtension.lowercased() == "yaml" || loadTarget.pathExtension.lowercased() == "yml" || loadTarget.pathExtension.lowercased() == "json" {
-                loaded = try FaberManifest.load(from: loadTarget)
-            } else {
-                loaded = try FaberManifest.load(fromRepo: repoURL)
-            }
+            let loaded = try document.load()
             manifest = loaded
             projectURL = repoURL
-            openedManifestURL = isDir.boolValue ? nil : loadTarget
+            openedManifestURL = document.source
             projectLoadError = nil
             userDefaults.set(repoURL.path, forKey: Self.lastOpenedManifestKey)
             rebuildFromManifest(loaded)
@@ -166,7 +127,7 @@ extension WorkbenchViewModel {
                 level: .error,
                 source: .app,
                 component: "project.open",
-                message: "Failed to open project at \(loadTarget.path): \(error.localizedDescription)"
+                message: "Failed to open project at \(url.path): \(error.localizedDescription)"
             )
         }
     }
@@ -178,11 +139,7 @@ extension WorkbenchViewModel {
             return
         }
         let url = permissionsManager?.resolveBookmarkedURL(for: saved) ?? URL(fileURLWithPath: saved)
-        let yaml = url.appendingPathComponent(FaberManifest.defaultRelativePath)
-        let legacy = url.appendingPathComponent(FaberManifest.legacyRelativePath)
-        if FileManager.default.fileExists(atPath: yaml.path) || FileManager.default.fileExists(atPath: legacy.path) {
-            loadProject(at: url)
-        }
+        if ProjectDocument(url).available { loadProject(at: url) }
     }
 
     func rebuildFromManifest(_ manifest: FaberManifest) {
@@ -263,8 +220,7 @@ extension WorkbenchViewModel {
 
     private var faberYAMLURL: URL? {
         guard let projectURL else { return nil }
-        let yaml = projectURL.appendingPathComponent(FaberManifest.defaultRelativePath)
-        return FileManager.default.fileExists(atPath: yaml.path) ? yaml : nil
+        return ProjectDocument(openedManifestURL ?? projectURL).yamlURL
     }
 
     private var projectYAMLText: String? {

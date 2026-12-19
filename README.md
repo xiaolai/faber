@@ -71,10 +71,10 @@ Runs, captures, inspects, diffs, and grades real native apps across local and re
 
 ## Build from source
 
-Packaged builds require a recent stable Rust toolchain with Cargo on the build machine. The [Rust workspace](docs/RUST-CORE.md) links statically into the Swift host. The [model verification workflow](verification/README.md) runs separately. Users need neither toolchain.
+All builds require a recent stable Rust toolchain with Cargo on the build machine. The [Rust workspace](docs/RUST-CORE.md) links statically into the Swift host. The [model verification workflow](verification/README.md) runs separately. Users need neither toolchain.
 
 ```bash
-# Run both the Swift reference path and the production Rust path
+# Exercise SwiftPM plugin and packaged builds with the same Rust core
 swift test
 bash scripts/with-rust.sh test
 bash scripts/check-review-core.sh

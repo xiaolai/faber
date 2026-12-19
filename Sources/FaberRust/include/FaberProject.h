@@ -17,3 +17,12 @@ uint16_t faber_project_dimension_v1(uint8_t kind, uint8_t height);
 typedef void (*FaberYAMLVisit)(void *, uint8_t, int64_t, double, const uint8_t *, size_t, size_t, size_t);
 uint8_t faber_project_parse_v1(const uint8_t *, size_t, void *, FaberYAMLVisit);
 uint8_t faber_project_validate_v1(const uint8_t *, size_t, void *, FaberYAMLVisit);
+uint8_t faber_project_upgrade_v1(const uint8_t *, size_t, void *, FaberYAMLVisit);
+#include <stdbool.h>
+// Bits 0...6 are target IDs minus 1, then Apple marker, Next.js, tokens,
+// text probe required. Bits 16...23 contain the route candidate priority.
+uint32_t faber_project_probe_v1(const uint8_t *, size_t, const uint8_t *, size_t);
+// 0 no executable, 1 build, 2 build with demo controls
+uint8_t faber_project_recipe_v1(bool shared, bool build, bool entry, bool demo);
+typedef struct { size_t start, size; uint8_t result; } FaberEra;
+FaberEra faber_project_era_v1(uint8_t op, const char *text, const char *platform, const char *field, const char *version);

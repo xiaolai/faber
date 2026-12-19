@@ -21,7 +21,7 @@ struct RuntimeRegressionTests {
                 if spec.arguments.last == "name" { return .init(exitCode: 0, stdoutString: "Fold\nOK\n") }
             }
             if spec.executable == "adb", spec.arguments.contains("screencap") {
-                return RuntimeCommandOutput(exitCode: 0, stdout: Data([137, 80, 78, 71, 13, 10, 26, 10]))
+                return RuntimeCommandOutput(exitCode: 0, stdout: Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!)
             }
             return RuntimeCommandOutput(exitCode: spec.executable == "adb" ? 0 : 1)
         }
@@ -169,7 +169,9 @@ struct RuntimeRegressionTests {
         }
 
         func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
-            .init(ok: true, platform: platform, outputPath: outputPath, bytes: 8)
+            let data = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+            try data.write(to: URL(fileURLWithPath: outputPath))
+            return .init(ok: true, platform: platform, outputPath: outputPath, bytes: data.count)
         }
     }
 

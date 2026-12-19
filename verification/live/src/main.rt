@@ -1,0 +1,49 @@
+#[total]
+pub fn frame(ok:u64, bytes:u64, file:u64, identity:u64, grade:u64) -> u64
+    ensures { result ≡ 1 → (ok ≡ 1) × (0 < bytes) × (file ≡ 1) }
+    ensures { result ≡ 1 → (identity ≡ 1) × (grade ≡ 1) }
+    ensures { bytes ≡ 0 → result ≡ 0 }
+    ensures { ok ≡ 1 → 0 < bytes → file ≡ 1 → identity ≡ 1 → grade ≡ 1 → result ≡ 1 }
+{
+    if ok == 1 && bytes > 0 && file == 1 && identity == 1 && grade == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn finish(planned:u64, received:u64, problems:u64, valid:u64) -> u64
+    ensures { result ≡ 1 → (0 < planned) × (planned ≡ received) }
+    ensures { result ≡ 1 → (problems ≡ 0) × (valid ≡ 1) }
+    ensures { planned ≡ 0 → result ≡ 0 }
+    ensures { 0 < planned → received ≡ planned → problems ≡ 0 → valid ≡ 1 → result ≡ 1 }
+{
+    if planned > 0 && received == planned && problems == 0 && valid == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn step(phase:u64, success:u64, first:u64) -> u64
+    ensures { phase ≡ 0 → first ≡ 1 → result ≡ 1 }
+    ensures { phase ≡ 0 → first ≡ 0 → result ≡ 2 }
+    ensures { 0 < phase → success ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 5 → (phase ≡ 4) × (success ≡ 1) }
+{
+    if phase == 0 { if first == 1 { 1 } else { 2 } }
+    else if success != 1 { 0 } else if phase == 1 { 2 } else if phase == 2 { 3 }
+    else if phase == 3 { 4 } else if phase == 4 { 5 } else { 0 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let a:u64 = fields.next().unwrap().parse().unwrap();
+        let b:u64 = fields.next().unwrap().parse().unwrap();
+        let c:u64 = fields.next().unwrap().parse().unwrap();
+        let d:u64 = fields.next().unwrap().parse().unwrap();
+        let e:u64 = fields.next().unwrap().parse().unwrap();
+        let f:u64 = fields.next().unwrap().parse().unwrap();
+        let g:u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        println!("{} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e));
+    }
+}

@@ -1,5 +1,13 @@
 // swift-tools-version: 6.2
 import PackageDescription
+import Foundation
+
+// The wrapper supplies a content-addressed archive for custom scratch paths.
+// A plain SwiftPM invocation builds the identical crate in its plugin sandbox.
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let suppliedCore = Context.environment["FABER_CORE_ARCHIVE"]
+let pluginRoot = root.appending(path: ".build/plugins/outputs/\(root.lastPathComponent.lowercased())/FaberSpecRegistry/destination/RustCore")
+let archive = suppliedCore ?? pluginRoot.appending(path: "target/release/libfaber_bridge.a").path
 
 let directStudio = TargetDependencyCondition.when(traits: ["DirectStudio"])
 
@@ -26,6 +34,7 @@ let package = Package(
         .default(enabledTraits: ["DirectStudio"]),
     ],
     targets: [
+        .plugin(name: "RustCore", capability: .buildTool()),
         .systemLibrary(name: "FaberRust", path: "Sources/FaberRust"),
         .binaryTarget(
             name: "Sparkle",
@@ -38,7 +47,9 @@ let package = Package(
             path: "Sources/FaberSpecRegistry",
             // Verified plain-file copies (zero symlinks) of immutable guidelines and stack pins.
             // Embed only immutable data, never stack scripts, into standalone tools and MAS.
-            resources: [.embedInCode("Bundled")]
+            resources: [.embedInCode("Bundled")],
+            linkerSettings: [.unsafeFlags(["-Xlinker", archive]), .linkedLibrary("sqlite3")],
+            plugins: suppliedCore == nil ? ["RustCore"] : []
         ),
         .target(
             name: "FaberPortableCore",

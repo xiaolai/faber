@@ -293,3 +293,27 @@ extension WorkbenchWorkflow {
         }
     }
 }
+
+extension WorkbenchWorkflow {
+    package static func discardSnapshot(at url: URL) {
+        guard let data = try? Data(contentsOf: url),
+              (try? JSONDecoder().decode(Snapshot.self, from: data)) != nil else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    package static func saveSnapshot(at url: URL, pins: [PinRecord], pending: inout Set<String>) throws {
+        guard let data = try snapshot(pins: pins, pending: &pending, pid: ProcessInfo.processInfo.processIdentifier)
+        else { discardSnapshot(at: url); return }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+    }
+
+    package static func loadSnapshot(at url: URL, allowSame: Bool, pins: inout [PinRecord],
+                                     pending: inout Set<String>) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              restore(data, pid: ProcessInfo.processInfo.processIdentifier, allowSame: allowSame,
+                      pins: &pins, pending: &pending) else { return false }
+        discardSnapshot(at: url)
+        return true
+    }
+}

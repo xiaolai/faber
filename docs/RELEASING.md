@@ -4,7 +4,7 @@ Ship one Developer ID build for Apple silicon. Homebrew installs the app and lin
 
 ## Build and sign
 
-1. Update `VERSION`, the CLI version and the core fallback version. Increase `APP_BUILD` in `scripts/build-app.sh` on every release, including a rebuild of the same marketing version. Run `swift test`, `bash scripts/with-rust.sh test` and `bash scripts/check-review-core.sh`. Build from a clean checkout with Cargo using `scripts/build-app.sh`. Plain SwiftPM builds exercise reference policies. Do not distribute those binaries.
+1. Update `VERSION`, the CLI version and the core fallback version. Increase `APP_BUILD` in `scripts/build-app.sh` on every release, including a rebuild of the same marketing version. Run `swift test`, `bash scripts/with-rust.sh test` and `bash scripts/check-review-core.sh`. Build from a clean checkout with Cargo using `scripts/build-app.sh`. SwiftPM uses the offline Rust plugin. For custom scratch paths and packaging, use the wrapper to supply a content-addressed static library.
 2. Use the release Mac with the Developer ID identity, notary profile and existing Sparkle signing account in Keychain. Preserve the signing key across releases. The script checks the embedded public key before signing.
 3. Use a fresh output directory and a plain text file for in-app notes.
 

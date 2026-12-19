@@ -8,7 +8,9 @@ fn main() -> Result<(), &'static str> {
     for row in io::stdin().lock().lines() {
         let line = row.map_err(|_| "read error")?;
         let mut fields = line.split_whitespace();
-        let legacy = fields.clone().count() == 4;
+        let width = fields.clone().count();
+        let legacy = width == 4;
+        let extended = width == 8 && line.ends_with(" probe");
         let mut values = [0u8; 7];
         for n in &mut values[..if legacy { 4 } else { 7 }] {
             *n = fields
@@ -18,7 +20,7 @@ fn main() -> Result<(), &'static str> {
                 .map_err(|_| "invalid integer")?;
         }
         let [p, s, flow, profile, op, pt, payload] = values;
-        if fields.next().is_some()
+        if (fields.next().is_some() && !extended)
             || !(1..=7).contains(&p)
             || s > 6
             || profile > 1
@@ -37,8 +39,20 @@ fn main() -> Result<(), &'static str> {
             faber_project_dimension_v1(kind, 0),
             faber_project_dimension_v1(kind, 1),
             manifest::eligible(op, flow == 1, pt == 1, profile == 1, payload == 1) as u16,
+            discovery::priority(op, s) as u16,
+            discovery::faber_project_recipe_v1(flow == 1, profile == 1, pt == 1, payload == 1)
+                as u16,
         ];
-        println!("{:?}", &result[..if legacy { 6 } else { 7 }]);
+        println!(
+            "{:?}",
+            &result[..if legacy {
+                6
+            } else if extended {
+                9
+            } else {
+                7
+            }]
+        );
     }
     Ok(())
 }

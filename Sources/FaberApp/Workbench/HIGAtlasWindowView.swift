@@ -1,4 +1,5 @@
 import FaberConformance
+import FaberProtocol
 import Observation
 import SwiftUI
 

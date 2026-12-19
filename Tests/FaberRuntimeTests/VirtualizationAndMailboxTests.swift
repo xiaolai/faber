@@ -476,7 +476,7 @@ struct VirtualizationAndMailboxTests {
 
     @Test("LiveSessionManager.captureMatrix supports --bundle-id, --settle-ms, and emits state-matrix.json")
     func captureMatrixEmitsStateMatrixManifest() throws {
-        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x77, 0x88])
+        let fakePNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         let mock = MockCommandExecutor { spec in
             if spec.executable == "/usr/bin/ssh", let cmd = spec.arguments.last {
                 if cmd.contains("FABER_TARGET_BUNDLE_ID") {

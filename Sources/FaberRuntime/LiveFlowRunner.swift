@@ -1,3 +1,4 @@
+import FaberRust
 import FaberConformance
 import Foundation
 
@@ -190,13 +191,15 @@ public struct LiveFlowRunner: Sendable {
         for (idx, step) in flow.steps.enumerated() {
             var commands: [String] = []
             do {
-                if idx == 0 {
+                var phase = LiveWorkflow.Phase.start.next(success: true, first: idx == 0)
+                if phase == .navigate {
                     let nav = try navigate(
                         manifest, step.fromRoute, platform, theme, nil, host, device,
                         port, proxyJump, nil, repoPath, allowHostWindow, flowSessionId, source
                     )
                     commands.append(contentsOf: nav.commands)
-                    guard nav.ok else { throw LiveRuntimeError.ioFailed(nav.detail) }
+                    phase = phase?.next(success: nav.ok)
+                    guard phase == .act else { throw LiveRuntimeError.ioFailed(nav.detail) }
                     flowSessionId = nav.sessionId
                 }
 
@@ -205,7 +208,8 @@ public struct LiveFlowRunner: Sendable {
                     platform, liveAction, host, device, port, proxyJump, allowHostWindow, flowSessionId, source
                 )
                 commands.append(contentsOf: actReceipt.commands)
-                guard actReceipt.ok else { throw LiveRuntimeError.ioFailed(actReceipt.detail) }
+                phase = phase?.next(success: actReceipt.ok)
+                guard phase == .capture else { throw LiveRuntimeError.ioFailed(actReceipt.detail) }
 
                 if resolvedSettleMs > 0 {
                     Thread.sleep(forTimeInterval: Double(resolvedSettleMs) / 1000.0)
@@ -227,14 +231,13 @@ public struct LiveFlowRunner: Sendable {
                 let session = LiveSessionStore.sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                 let cap = try adapter.capture(outputPath: shotURL.path, session: session)
                 commands.append(contentsOf: cap.commands)
-                guard cap.ok && cap.bytes > 0 else {
+                phase = phase?.next(success: LiveWorkflow.accepted(cap, on: platform, at: shotURL))
+                guard phase == .verify else {
                     throw LiveRuntimeError.ioFailed("Flow step capture on '\(platform.rawValue)' produced an empty frame at '\(shotURL.path)'.")
                 }
 
-                let needsVisualGrade = verifyVisual || step.assertions.contains { expr in
-                    let trimmed = expr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    return trimmed.hasPrefix("visual.") || trimmed.hasPrefix("entropy")
-                }
+                let expressions = step.assertions.compactMap(LiveWorkflow.Expression.init)
+                let needsVisualGrade = verifyVisual || expressions.contains(where: \.visual)
                 var visualGrade: GraderReceipt?
                 if needsVisualGrade {
                     visualGrade = try grader.gradeCapture(
@@ -242,26 +245,7 @@ public struct LiveFlowRunner: Sendable {
                     )
                 }
 
-                let builtinAssertionKeys: Set<String> = [
-                    "route", "currentroute", "observedroute", "fromroute", "toroute", "platform",
-                    "action", "posture", "layout", "theme", "appearance",
-                    "bytes", "capture.bytes", "screenshot.bytes",
-                    "screenshot.exists", "capture.exists",
-                    "screenshot.nonempty", "capture.nonempty",
-                    "visual.verdict", "visual.grade", "visual.entropy", "entropy", "visual.findingcount",
-                ]
-                let needsAXTree = step.assertions.contains { expr in
-                    let lhs = expr
-                        .split(whereSeparator: { $0 == "=" || $0 == "!" || $0 == "<" || $0 == ">" })
-                        .first?
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .components(separatedBy: " contains ")
-                        .first?
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    guard !lhs.isEmpty else { return false }
-                    if assertionFacts[lhs] != nil { return false }
-                    return !builtinAssertionKeys.contains(lhs.lowercased())
-                }
+                let needsAXTree = expressions.contains { $0.accessibility && assertionFacts[$0.key] == nil }
                 let liveAXTree: LiveAXTreeReceipt? = needsAXTree
                     ? (try? registry.axTree(
                         platform: platform, process: cleanBundleId, host: host, device: device,
@@ -289,7 +273,7 @@ public struct LiveFlowRunner: Sendable {
                     stepFailures.append("Visual grade failed: \(gradeDetail)")
                 }
 
-                let stepOK = stepFailures.isEmpty
+                let stepOK = phase?.next(success: stepFailures.isEmpty) == .complete
                 if !stepOK {
                     for failure in stepFailures {
                         errors.append("Step \(idx) (\(step.fromRoute) -> \(step.toRoute)): \(failure)")
@@ -317,8 +301,11 @@ public struct LiveFlowRunner: Sendable {
             }
         }
 
+        let completed = faber_live_finish_v1(UInt64(flow.steps.count), UInt64(stepReceipts.count),
+                                             UInt64(errors.count), stepReceipts.allSatisfy(\.ok))
+        if !completed && errors.isEmpty { errors.append("Flow has no complete steps.") }
         let flowReport = LiveFlowReport(
-            ok: errors.isEmpty, flowId: flow.id, flowTitle: flow.title,
+            ok: completed, flowId: flow.id, flowTitle: flow.title,
             platform: platform, outputDirectory: outputDirectory.path,
             steps: stepReceipts, errors: errors
         )
@@ -361,24 +348,12 @@ public struct LiveFlowRunner: Sendable {
             return LiveFlowAssertionResult(expression: rawExpression, passed: false, detail: "Empty assertion expression.")
         }
 
-        let operators = ["==", "!=", ">=", "<=", ">", "<", " contains "]
-        var matchedOp: String?
-        var splitRange: Range<String.Index>?
-        for op in operators {
-            if let range = expr.range(of: op) {
-                matchedOp = op.trimmingCharacters(in: .whitespaces)
-                splitRange = range
-                break
-            }
-        }
-
-        guard let op = matchedOp, let range = splitRange else {
+        guard let expression = LiveWorkflow.Expression(expr) else {
             return LiveFlowAssertionResult(expression: expr, passed: false, detail: "Unsupported assertion syntax '\(expr)'.")
         }
-
-        let lhs = expr[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawRHS = expr[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        let rhs = stripOuterQuotes(rawRHS)
+        let lhs = expression.key
+        let op = expression.op
+        let rhs = stripOuterQuotes(expression.rhs)
 
         guard let actualRaw = resolveAssertionValue(for: lhs, context: context) else {
             return LiveFlowAssertionResult(
@@ -389,27 +364,16 @@ public struct LiveFlowRunner: Sendable {
         }
 
         let actual = stripOuterQuotes(actualRaw)
-        let passed: Bool
-        switch op {
-        case "==": passed = (actual.caseInsensitiveCompare(rhs) == .orderedSame)
-        case "!=": passed = (actual.caseInsensitiveCompare(rhs) != .orderedSame)
-        case "contains": passed = actual.localizedCaseInsensitiveContains(rhs)
-        case ">=", "<=", ">", "<":
-            guard let lhsNum = Double(actual), let rhsNum = Double(rhs) else {
-                return LiveFlowAssertionResult(
-                    expression: expr, passed: false,
-                    detail: "Assertion '\(expr)' failed: expected numeric comparison, got '\(actual)' vs '\(rhs)'."
-                )
-            }
-            switch op {
-            case ">=": passed = lhsNum >= rhsNum
-            case "<=": passed = lhsNum <= rhsNum
-            case ">": passed = lhsNum > rhsNum
-            case "<": passed = lhsNum < rhsNum
-            default: passed = false
-            }
-        default: passed = false
+        let code = faber_live_compare_v1(expression.code, actual.caseInsensitiveCompare(rhs) == .orderedSame,
+                                         actual.localizedCaseInsensitiveContains(rhs), Double(actual) ?? .nan,
+                                         Double(rhs) ?? .nan)
+        guard code != 2 else {
+            return LiveFlowAssertionResult(
+                expression: expr, passed: false,
+                detail: "Assertion '\(expr)' failed: expected numeric comparison, got '\(actual)' vs '\(rhs)'."
+            )
         }
+        let passed = code == 1
 
         let detail = passed
             ? "Assertion '\(expr)' passed (actual='\(actual)')."

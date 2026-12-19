@@ -83,12 +83,7 @@ pub unsafe extern "C" fn faber_project_validate_v1(
     let Ok(s) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(input, len) }) else {
         return 0;
     };
-    // JSON permits literal NEL, LS and PS inside strings. The YAML lexer
-    // treats them as line breaks, so protect them before reading JSON.
-    let normalized = s
-        .replace('\u{85}', "\\u0085")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029");
+    let normalized = protect_json(s);
     match parse(&normalized)
         .map_err(|e| e.message)
         .and_then(|v| faber_project::manifest::validate(&v))
@@ -99,4 +94,130 @@ pub unsafe extern "C" fn faber_project_validate_v1(
             0
         }
     }
+}
+
+fn protect_json(s: &str) -> String {
+    // JSON permits literal NEL, LS and PS inside strings. The YAML lexer
+    // treats them as line breaks, so protect them before reading JSON.
+    s.replace('\u{85}', "\\u0085")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+/// # Safety
+/// Borrowing rules match faber_project_parse_v1. The input is an expanded
+/// legacy wire record, serialized by the host's schema decoder.
+#[no_mangle]
+pub unsafe extern "C" fn faber_project_upgrade_v1(
+    input: *const u8,
+    len: usize,
+    ctx: *mut c_void,
+    visit: Option<Visit>,
+) -> u8 {
+    let Some(visit) = visit else { return 0 };
+    if input.is_null() || len > isize::MAX as usize {
+        return 0;
+    }
+    let Ok(s) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(input, len) }) else {
+        return 0;
+    };
+    match parse(&protect_json(s))
+        .map_err(|e| e.message)
+        .and_then(|v| faber_project::manifest::legacy::upgrade(&v))
+    {
+        Ok(v) => {
+            Sink(ctx, visit).visit(&v);
+            1
+        }
+        Err(e) => {
+            visit(ctx, 7, 0, 0., e.as_ptr(), e.len(), 1, 1);
+            0
+        }
+    }
+}
+/// # Safety
+/// Both UTF-8 spans must remain readable for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_project_probe_v1(
+    path: *const u8,
+    n: usize,
+    body: *const u8,
+    m: usize,
+) -> u32 {
+    if path.is_null() || body.is_null() || n > isize::MAX as usize || m > isize::MAX as usize {
+        return 0;
+    }
+    let Ok(p) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(path, n) }) else {
+        return 0;
+    };
+    let Ok(s) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(body, m) }) else {
+        return 0;
+    };
+    use faber_project::discovery::*;
+    u32::from(classify(p, s)) | (u32::from(route_priority(p)) << 16)
+}
+/// # Safety
+/// The UTF-8 expression must be readable for len bytes during the call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_live_expression_v1(
+    input: *const u8,
+    len: usize,
+) -> faber_project::live::Expression {
+    if input.is_null() || len > isize::MAX as usize {
+        return Default::default();
+    }
+    std::str::from_utf8(unsafe { std::slice::from_raw_parts(input, len) })
+        .map(faber_project::live::expression)
+        .unwrap_or_default()
+}
+#[repr(C)]
+#[derive(Default)]
+pub struct Era {
+    start: usize,
+    size: usize,
+    result: u8,
+}
+/// # Safety
+/// Each input must be a readable, NUL-terminated UTF-8 string for this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_project_era_v1(
+    op: u8,
+    src: *const i8,
+    key: *const i8,
+    field: *const i8,
+    version: *const i8,
+) -> Era {
+    use faber_project::era;
+    let [Some(src), Some(key), Some(field), Some(version)] = [src, key, field, version].map(|p| {
+        if p.is_null() {
+            return None;
+        }
+        unsafe { std::ffi::CStr::from_ptr(p) }.to_str().ok()
+    }) else {
+        return Era::default();
+    };
+    let mut out = Era::default();
+    out.result = match op {
+        0 => match era::block(src, key) {
+            None => 0,
+            Some((_, false)) => 1,
+            Some((_, true)) => 2,
+        },
+        1 | 2 => {
+            let Some(range) = era::field(src, key, field) else {
+                return out;
+            };
+            if op == 2
+                && (!era::valid(version) || field == "minOS" || src[range.clone()] == *version)
+            {
+                return out;
+            }
+            out.start = range.start;
+            out.size = range.len();
+            1
+        }
+        3 => u8::from(era::valid(version)),
+        4 => u8::from(era::precedes(src, version)),
+        _ => 0,
+    };
+    out
 }

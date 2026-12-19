@@ -25,9 +25,9 @@ def exercise(binaries, root):
     env = dict(os.environ, FABER_HOME=str(root / "profile"))
     cli, daemon = binaries / "faber", binaries / "faberd"
     required = {
-        cli: ("visual_compare", "project_parse", "project_validate", "icon_export_plan"),
+        cli: ("visual_compare", "project_parse", "project_validate", "project_upgrade", "icon_export_plan"),
         daemon: ("review_apply", "review_transaction", "review_history", "matrix_cell",
-                 "checkpoint_step", "parity_web"),
+                 "checkpoint_step", "parity_web", "sql_open", "review_route", "live_frame"),
     }
     for executable, names in required.items():
         symbols = subprocess.check_output(["nm", str(executable)], text=True)

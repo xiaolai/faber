@@ -4,6 +4,30 @@ import Testing
 
 @Suite("Project parsing through the protocol boundary")
 struct ProjectBoundaryTests {
+    @Test func eraCommitPreservesBytesAndRejectsStaleOrInvalidDocuments() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".yaml")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let yaml = """
+        version: 1
+        project: {id: era, name: Éditeur}
+        platforms:
+          ios: # targetOS: 19
+            minOS: "26.0"
+            targetOS: '26.1' # keep
+        targets: {iosMain: {platform: ios}}
+        routes: {home: {title: Home, iosMain: {open: "sample://home"}}}
+        """.replacingOccurrences(of: "\n", with: "\r\n")
+        let preview = try #require(EraEditor.apply(yaml: yaml, platformKey: "ios", field: "targetOS", proposed: "27.0"))
+        let invalid = Data((yaml + "\r\ninvalid: [").utf8)
+        try invalid.write(to: url)
+        #expect(throws: (any Error).self) { try EraEditor.commit(preview.adoption, at: url) }
+        #expect(try Data(contentsOf: url) == invalid)
+        try Data(yaml.utf8).write(to: url)
+        #expect(try EraEditor.commit(preview.adoption, at: url) != nil)
+        #expect(try EraEditor.commit(preview.adoption, at: url) == nil)
+        #expect(try Data(contentsOf: url) == Data(yaml.replacingOccurrences(of: "'26.1'", with: "'27.0'").utf8))
+    }
+
     @Test func scalarsAndLocations() throws {
         #expect(try YAMLParser.parse(#"[0o20, 16.0, "\0", 9223372036854775807]"#)
             == .array([.integer(16), .number(16), .string("\0"), .integer(.max)]))

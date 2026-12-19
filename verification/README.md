@@ -6,7 +6,7 @@ The [Rust workspace](../core/) contains the decision libraries, small JSON tools
 
 Run `bash scripts/check-review-core.sh` from the repository root. The CI job checks out just the core, the script and one example. It builds a fresh scratch copy of the core with an empty Cargo home, an offline dependency resolver and a restricted tool path. It tests, builds in release mode, builds the bridge archive and lets Cargo package and rebuild each independent domain crate. The release CLI then replays [the compatibility trace](../examples/review-lease-trace.json).
 
-Run `swift test --filter sharedReviewLeaseTrace` and `bash scripts/with-rust.sh test --filter sharedReviewLeaseTrace` on macOS to run the same trace through the reference and Rust-linked engines using a temporary SQLite ledger and a PNG. Each row contains the operation number, clock in milliseconds, agent, expected generation and digest match flag, followed by the five expected response fields documented for the CLI. The trace starts without a holder. It covers the last valid millisecond, expiration, takeover by the same agent, stale writes, a new owner and an observation gap.
+Run `swift test --filter sharedReviewLeaseTrace` and `bash scripts/with-rust.sh test --filter sharedReviewLeaseTrace` on macOS to run the same trace through both SwiftPM and packaged Rust linkage using a temporary SQLite ledger and a PNG. Each row contains the operation number, clock in milliseconds, agent, expected generation and digest match flag, followed by the five expected response fields documented for the CLI. The trace starts without a holder. It covers the last valid millisecond, expiration, takeover by the same agent, stale writes, a new owner and an observation gap.
 
 ## Verification server
 

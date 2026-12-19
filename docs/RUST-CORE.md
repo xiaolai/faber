@@ -68,29 +68,29 @@ The offline check in [check-review-core.sh](../scripts/check-review-core.sh) sta
 
 ## Current implementation
 
-The packaged app, CLI and daemon use the static library in [core/bridge](../core/bridge/). Build them with `scripts/build-app.sh` or `scripts/with-rust.sh build`. The wrapper compiles Cargo offline, keys the archive path by content to invalidate the Swift link step, and enables `FABER_RUST_CORE`. An error in a linked decision never selects Swift at runtime. Plain `swift test` remains a reference build during migration. Test the packaged path separately with `scripts/with-rust.sh test`. Neither build needs a proof tool.
+SwiftPM builds [the static library](../core/bridge/) offline with the RustCore plugin. Install stable Cargo and system SQLite development headers on the build host. Run `swift test` in the default build directory. Use `bash scripts/with-rust.sh test --scratch-path .build/direct` for custom build directories. Packaging uses this wrapper to supply a content-addressed archive. Both paths require Rust and use the same implementation. Neither path invokes a prover.
 
-The following decisions have moved into Rust. The last column identifies work left in the host. An entire row is not yet a portable end-to-end service.
+The table distinguishes shared decisions from work still performed by the host.
 
 | Crate under core | Rust decisions in linked builds | Remaining host work |
 |---|---|---|
-| review | Lease transitions, mutation acceptance, revision creation, replay, session refresh and late frame rejection, transaction sequencing, SQL statement catalog, quota, log windows, foreground watching | Authorization and request decoding, synchronous SQLite port, image reads, polling and async transport |
-| project | YAML tree, numbers and diagnostics, normalized manifest references, geometry, operation eligibility, target defaults and platform ordering | Codable wire shape, command and desktop bindings, legacy upgrades, discovery and file access |
+| review | Lease transitions, mutation acceptance, revision creation, replay, session refresh and late frame rejection, transaction sequencing, SQLite connection and statements, durable event append, design dispatch, update safety, quota, log windows, foreground watching | Authorization and request decoding, wire payload binding, image reads, polling and async transport |
+| project | YAML tree, numbers and diagnostics, normalized manifest references, geometry, operation eligibility, target defaults, legacy upgrade, discovery priority, desktop recipes, era field ranges, flow and capture verdicts | Codable wire shape, repository traversal, image decode, file access and platform calls |
 | evidence | Design lease and replay, pin verification, matrix evidence classification and summary | Evidence collection, positive rule measurements, artifact decode, export and messages |
 | visual | Masked pixel classification, coverage, RGBA heatmap, RGB windowed SSIM | Decode, mask rasterization, dHash, final thresholds, structural and run comparisons |
 | policy | Optical limits and warning flags shared by audit and inspector | Ink and contrast measurement, localization |
-| icon | Edit and transform checks, move and delete, reset, draw geometry, snapshot and undo choices, export ordering and publication eligibility | Asset identity, undo stack, native rasterization and platform compilers, file replacement and recovery I/O |
+| icon | Atomic layer edits, tray validation, repository ranking, preview supersession, reset, draw geometry, snapshot and undo choices, export ordering and publication eligibility | Asset identity, undo stack, native rasterization and platform compilers, file replacement and recovery I/O |
 | conformance | Blocking status, skipped and failed audits, desktop exit policy, SDK freshness | Analyzer execution, source parsing, registry storage, diagnostics |
-| resources | Admission and eviction, FIFO promotion, reservation recovery and cancellation, checkpoint and resume compensation | Inventory, host locks and persistence, invoking hypervisors |
+| resources | Admission and eviction, FIFO promotion, SQLite journals, reservation recovery and cancellation, checkpoint and resume compensation | Inventory and host locks, invoking hypervisors |
 | parity | Browser operation sequencing, matrix publication, engine dispatch, refresh fences and parity thresholds | Browser transport, DOM queries, driver handles, navigation and evidence collection |
-| workbench | Compare eligibility, column limit, posture visibility and broadcast | Selection, drafts, window routing, session coordination |
+| workbench | Compare eligibility, column limit, posture visibility, session reconciliation, inspection effects, pin merging, browser intents and publication fences | Native view state, user drafts, window routing and RPC transport |
 
 The domain CLIs expose numerical test inputs with `--json`. They are not wire replacements for existing `faber` commands. The latter retain their public receipt formats. The C header in [FaberExports.h](../Sources/FaberRust/include/FaberExports.h) is the native entry point. Keep the numeric ID maps in each header local to that ABI. The icon and project platform IDs have different meanings.
 
 ### Verification and remaining boundaries
 
-The linked Review port runs BEGIN, application, COMMIT and any required ROLLBACK under the ledger lock. Failed BEGIN does not roll back a caller transaction. A rejected commit restores the activity snapshot. The event append checks the previous cursor and operation receipts reference a matching event. The host still owns the connection and binds Swift wire payloads. Tests cover deferred commit failure, reopen, replay, invalid streams and late frames.
+The linked Review port runs BEGIN, application, COMMIT and any required ROLLBACK under the ledger lock. Failed BEGIN does not roll back a caller transaction. A rejected commit restores the activity snapshot. The event append checks the previous cursor and operation receipts reference a matching event. Rust owns SQLite handles and statements. Swift binds wire payloads through the C API. Tests cover deferred commit failure, reopen, replay, invalid streams and late frames.
 
 Run the independent models with `verification/run.py` on the proof machine and check the report against the source tree with `--check-inputs`. Rattle is absent from the product build graph. Proofs cover the stated total functions. They do not establish parser correctness, SQLite durability, actual guest behavior or platform rendering. Run `scripts/check-review-core.sh` for the clean offline build, both Swift test configurations for adapters, and `scripts/check-linked-core.py` against the linked binaries on an isolated Mac.
 
-The application still contains Swift orchestration in project discovery, local pins, device and browser effects, native rendering, and persistence adapters. The Swift reference configuration remains available for plain SwiftPM. The packaged build uses the linked path. A successful capture and a passing A/B comparison have separate meanings. A cached audit without a positive measurement cannot clear a pin.
+The host performs device and browser effects, native rendering, decoding and storage I/O. The live workflow requires decoded frames with matching identities and complete receipts. A successful capture and a passing A/B comparison have separate meanings. A cached audit without a positive measurement cannot clear a pin.

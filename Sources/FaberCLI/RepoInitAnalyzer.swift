@@ -65,8 +65,6 @@ enum RepoInitAnalyzer {
     // Precompiled regular expressions (zero per-file recompilation)
     private static let swiftPackageNameRegex = try! NSRegularExpression(pattern: #"name:\s*"([^"]+)""#)
     private static let projectYmlNameRegex = try! NSRegularExpression(pattern: #"(?m)^name:\s*["']?([A-Za-z0-9 _.-]+?)["']?\s*$"#)
-    private static let wordMacOSRegex = try! NSRegularExpression(pattern: #"\bmacOS\b"#)
-    private static let wordIOSRegex = try! NSRegularExpression(pattern: #"\biOS\b"#)
     private static let windowsProtocolRegex = try! NSRegularExpression(pattern: #"Protocol[^>]*\bName="([^"]+)""#)
     private static let androidSchemeRegex = try! NSRegularExpression(pattern: #"android:scheme="([^"]+)""#)
     private static let harmonySchemeRegex = try! NSRegularExpression(pattern: #""scheme"\s*:\s*"([^"]+)""#)
@@ -146,192 +144,56 @@ enum RepoInitAnalyzer {
             let topDir = topDirectory(of: rel)
             let appleScope = topDir ?? ""
 
-            // Route manifests & web route files (collect candidates first; parse winning manifest after walk)
-            if lowerName == "faber.routes.json" || lowerName == "routes.json" {
-                let prio: Int
-                if lowerName == "faber.routes.json" {
-                    prio = rel == "contracts/faber.routes.json" ? 1 : (rel == "faber.routes.json" ? 2 : 3)
-                } else {
-                    prio = rel == "contracts/routes.json" ? 4 : (rel == "routes.json" ? 5 : 6)
-                }
+            let probe = ProjectProbe(rel)
+            if probe.priority > 0 {
                 routeCandidates.append(RouteFileCandidate(
-                    priority: prio,
-                    relativePath: rel,
-                    url: url,
-                    isFaberRoutes: lowerName == "faber.routes.json",
-                    isJSONManifest: true
-                ))
-            } else if isWebRoutesFile(relativePath: rel) {
-                routeCandidates.append(RouteFileCandidate(
-                    priority: 10,
-                    relativePath: rel,
-                    url: url,
-                    isFaberRoutes: false,
-                    isJSONManifest: false
-                ))
-                webRouteFileURLs.append(url)
+                    priority: probe.priority, relativePath: rel, url: url,
+                    isFaberRoutes: lowerName == "faber.routes.json", isJSONManifest: probe.priority < 10))
+                if probe.priority == 10 { webRouteFileURLs.append(url) }
             }
-
-            // Apple: Package.swift, *.xcodeproj, project.yml, Info.plist
-            if name == "Package.swift" {
+            let source = ext == "xcodeproj" ? url.appendingPathComponent("project.pbxproj") : url
+            let text = probe.needsText ? readSmallText(at: source) : nil
+            let result = text.map { ProjectProbe(rel, contents: $0) } ?? probe
+            let detected = result.platforms
+            for platform in detected { recordPlatform(platform, topDir: topDir) }
+            if result.apple {
                 appleMarkerRelPaths.append(rel)
-                if let text = readSmallText(at: url) {
-                    if swiftPackageName == nil {
-                        swiftPackageName = trimmedNonEmpty(firstMatch(swiftPackageNameRegex, in: text))
-                    }
-                    if text.contains(".macOS(") {
-                        recordPlatform(.macos, topDir: topDir)
-                        appleExplicitScopes.insert(appleScope)
-                    }
-                    if text.contains(".iOS(") {
-                        recordPlatform(.ios, topDir: topDir)
-                        appleExplicitScopes.insert(appleScope)
-                    }
+                if !detected.isEmpty { appleExplicitScopes.insert(appleScope) }
+            }
+            if (ext == "sln" || ext == "xcodeproj"), slnOrXcodeprojName == nil {
+                slnOrXcodeprojName = trimmedNonEmpty(url.deletingPathExtension().lastPathComponent)
+            }
+            if name == "Package.swift", swiftPackageName == nil, let text {
+                swiftPackageName = trimmedNonEmpty(firstMatch(swiftPackageNameRegex, in: text))
+            } else if lowerName == "project.yml", let text {
+                if projectYmlName == nil { projectYmlName = trimmedNonEmpty(firstMatch(projectYmlNameRegex, in: text)) }
+                for scheme in extractYAMLURLSchemes(from: text) {
+                    recordScheme(scheme, for: detected.isEmpty ? [.macos, .ios] : detected)
                 }
-            } else if ext == "xcodeproj" {
-                appleMarkerRelPaths.append(rel)
-                if slnOrXcodeprojName == nil {
-                    slnOrXcodeprojName = trimmedNonEmpty(url.deletingPathExtension().lastPathComponent)
-                }
-                let pbx = url.appendingPathComponent("project.pbxproj")
-                if let text = readSmallText(at: pbx) {
-                    if text.contains("MACOSX_DEPLOYMENT_TARGET") {
-                        recordPlatform(.macos, topDir: topDir)
-                        appleExplicitScopes.insert(appleScope)
-                    }
-                    if text.contains("IPHONEOS_DEPLOYMENT_TARGET") {
-                        recordPlatform(.ios, topDir: topDir)
-                        appleExplicitScopes.insert(appleScope)
-                    }
-                }
-            } else if lowerName == "project.yml" {
-                appleMarkerRelPaths.append(rel)
-                if let text = readSmallText(at: url) {
-                    if projectYmlName == nil {
-                        projectYmlName = trimmedNonEmpty(firstMatch(projectYmlNameRegex, in: text))
-                    }
-                    var ymlPlatforms: [FaberPlatform] = []
-                    if hasMatch(wordMacOSRegex, in: text) {
-                        recordPlatform(.macos, topDir: topDir)
-                        appleExplicitScopes.insert(appleScope)
-                        ymlPlatforms.append(.macos)
-                    }
-                    if hasMatch(wordIOSRegex, in: text) {
-                        recordPlatform(.ios, topDir: topDir)
-                        appleExplicitScopes.insert(appleScope)
-                        ymlPlatforms.append(.ios)
-                    }
-                    let schemeTargets = ymlPlatforms.isEmpty ? [.macos, .ios] : ymlPlatforms
-                    for scheme in extractYAMLURLSchemes(from: text) {
-                        recordScheme(scheme, for: schemeTargets)
-                    }
-                }
-            } else if name == "Info.plist" {
-                appleMarkerRelPaths.append(rel)
-                if let text = readSmallText(at: url) {
-                    var plistPlatforms: [FaberPlatform] = []
-                    if text.contains("LSMinimumSystemVersion") || text.contains("NSPrincipalClass") {
-                        recordPlatform(.macos, topDir: topDir)
-                        appleExplicitScopes.insert(appleScope)
-                        plistPlatforms.append(.macos)
-                    }
-                    if text.contains("UIRequiredDeviceCapabilities")
-                        || text.contains("UIApplicationSceneManifest")
-                        || text.contains("LSRequiresIPhoneOS")
-                    {
-                        recordPlatform(.ios, topDir: topDir)
-                        appleExplicitScopes.insert(appleScope)
-                        plistPlatforms.append(.ios)
-                    }
-                    if plistPlatforms.isEmpty {
-                        let lowerRel = rel.lowercased()
-                        if lowerRel.contains("ios") {
-                            plistPlatforms = [.ios]
-                        } else if lowerRel.contains("macos") {
-                            plistPlatforms = [.macos]
-                        } else {
-                            plistPlatforms = [.macos, .ios]
-                        }
-                    }
-                    for scheme in extractPlistURLSchemes(from: text) {
-                        recordScheme(scheme, for: plistPlatforms)
-                    }
+            } else if name == "Info.plist", let text {
+                let fallback: [FaberPlatform] = rel.lowercased().contains("ios") ? [.ios]
+                    : rel.lowercased().contains("macos") ? [.macos] : [.macos, .ios]
+                for scheme in extractPlistURLSchemes(from: text) {
+                    recordScheme(scheme, for: detected.isEmpty ? fallback : detected)
                 }
             }
-
-            // Windows: *.csproj, *.sln, Package.appxmanifest
-            if ext == "csproj" || ext == "sln" || lowerName == "package.appxmanifest" {
-                recordPlatform(.windows, topDir: topDir)
-                if ext == "sln", slnOrXcodeprojName == nil {
-                    slnOrXcodeprojName = trimmedNonEmpty(url.deletingPathExtension().lastPathComponent)
-                }
-                if lowerName == "package.appxmanifest", let text = readSmallText(at: url) {
-                    for scheme in allMatches(windowsProtocolRegex, in: text) {
-                        recordScheme(scheme, for: [.windows])
-                    }
-                }
+            if lowerName == "package.appxmanifest" || name == "AndroidManifest.xml" || lowerName == "module.json5",
+               let body = readSmallText(at: url) {
+                let pattern = lowerName == "module.json5" ? harmonySchemeRegex
+                    : name == "AndroidManifest.xml" ? androidSchemeRegex : windowsProtocolRegex
+                for scheme in allMatches(pattern, in: body) { recordScheme(scheme, for: detected) }
             }
-
-            // Android: build.gradle, build.gradle.kts, AndroidManifest.xml
-            if lowerName == "build.gradle" || lowerName == "build.gradle.kts" || name == "AndroidManifest.xml" {
-                recordPlatform(.android, topDir: topDir)
-                if name == "AndroidManifest.xml", let text = readSmallText(at: url) {
-                    for scheme in allMatches(androidSchemeRegex, in: text) {
-                        recordScheme(scheme, for: [.android])
-                    }
-                }
-            }
-
-            // HarmonyOS: oh-package.json5, AppScope/app.json5, module.json5
-            if lowerName == "oh-package.json5" || rel.lowercased().hasSuffix("appscope/app.json5") {
-                recordPlatform(.harmony, topDir: topDir)
-            } else if lowerName == "module.json5" {
-                recordPlatform(.harmony, topDir: topDir)
-                if let text = readSmallText(at: url) {
-                    for scheme in allMatches(harmonySchemeRegex, in: text) {
-                        recordScheme(scheme, for: [.harmony])
-                    }
-                }
-            }
-
-            // Web: vite.config.*, next.config.*, nuxt.config.*, svelte.config.*, astro.config.*, package.json
-            if lowerName.hasPrefix("vite.config.")
-                || lowerName.hasPrefix("next.config.")
-                || lowerName.hasPrefix("nuxt.config.")
-                || lowerName.hasPrefix("svelte.config.")
-                || lowerName.hasPrefix("astro.config.")
-            {
-                if lowerName.hasPrefix("next.config.") {
-                    detectedNextJS = true
-                }
-                recordPlatform(.web, topDir: topDir)
-            } else if lowerName == "package.json" {
-                if let pkg = parsePackageJSON(at: url) {
-                    if rel == "package.json", rootPackageJSONName == nil {
-                        rootPackageJSONName = pkg.name
-                    }
-                    if pkg.hasNextJS {
-                        detectedNextJS = true
-                    }
-                    if pkg.hasWebMarkers {
-                        recordPlatform(.web, topDir: topDir)
-                    }
-                }
-            }
-
-            // Linux: *.desktop, meson.build, Cargo.toml / CMakeLists.txt with desktop markers
-            if ext == "desktop" || lowerName == "meson.build" {
-                recordPlatform(.linux, topDir: topDir)
-            } else if name == "Cargo.toml" || name == "CMakeLists.txt" {
-                if let text = readSmallText(at: url), hasLinuxDesktopMarkers(text) {
-                    recordPlatform(.linux, topDir: topDir)
-                }
+            if result.next { detectedNextJS = true }
+            if lowerName == "package.json", let pkg = parsePackageJSON(at: url) {
+                if rel == "package.json", rootPackageJSONName == nil { rootPackageJSONName = pkg.name }
+                if pkg.hasNextJS { detectedNextJS = true }
+                if pkg.hasWebMarkers { recordPlatform(.web, topDir: topDir) }
             }
 
             // Design token CSS custom properties
             if ext == "css" || ext == "scss" || ext == "less" {
                 if let text = readSmallText(at: url) {
-                    let isTokenFile = isTokenPath(rel)
+                    let isTokenFile = probe.tokens
                     for rawPrefix in allMatches(cssPrefixRegex, in: text) {
                         let prefix = rawPrefix.lowercased()
                         guard !ignoredCSSPrefixes.contains(prefix) else { continue }
@@ -344,7 +206,7 @@ enum RepoInitAnalyzer {
             }
 
             // Code token enums/namespaces (Swift / TS / Kotlin / ArkTS)
-            if ["swift", "ts", "tsx", "kt", "ets"].contains(ext), isTokenPath(rel) {
+            if ["swift", "ts", "tsx", "kt", "ets"].contains(ext), probe.tokens {
                 if let text = readSmallText(at: url) {
                     for sym in allMatches(codeTokenDeclRegex, in: text) {
                         codeTokenNamespaces.insert("\(sym).")
@@ -553,16 +415,6 @@ enum RepoInitAnalyzer {
         }
     }
 
-    private static func isWebRoutesFile(relativePath: String) -> Bool {
-        let lower = relativePath.lowercased()
-        let candidates = [
-            "src/routes.ts", "src/routes.tsx", "src/routes.js", "src/routes.jsx",
-            "src/router.ts", "src/router.tsx", "src/router.js", "src/router.jsx",
-            "app/routes.ts", "app/routes.tsx",
-        ]
-        return candidates.contains { lower == $0 || lower.hasSuffix("/\($0)") }
-    }
-
     private static func extractWebRoutePaths(from urls: [URL]) -> [String] {
         var paths: [String] = []
         var seen = Set<String>()
@@ -585,26 +437,6 @@ enum RepoInitAnalyzer {
         return Array(paths.prefix(16))
     }
 
-    private static func isTokenPath(_ relativePath: String) -> Bool {
-        let lower = relativePath.lowercased()
-        return lower.contains("token")
-            || lower.contains("theme")
-            || lower.contains("designsystem")
-            || lower.contains("design-system")
-            || lower.contains("/ds/")
-            || lower.hasPrefix("ds/")
-    }
-
-    private static func hasLinuxDesktopMarkers(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        let markers = [
-            "gtk4", "gtk-rs", "libadwaita", "adw", "iced", "egui", "eframe",
-            "slint", "tauri", "relm4", "fltk", "qt5", "qt6", "wxwidgets",
-            "sdl2", "wayland", "x11", "gdk", "pkg_check_modules(gtk",
-        ]
-        return markers.contains { lower.contains($0) }
-    }
-
     private struct LinuxClient {
         let desktop: LinuxDesktop
         let sourcePaths: [String]
@@ -618,7 +450,7 @@ enum RepoInitAnalyzer {
 
     /// Detect explicit desktop layouts. Never execute a Makefile or copy a desktop entry's Exec line.
     private static func detectLinuxClients(in files: [WalkEntry]) -> [LinuxClient] {
-        LinuxDesktop.allCases.compactMap { desktop in
+        LinuxDesktop.allCases.compactMap { desktop -> LinuxClient? in
             let path = "linux/\(desktop.rawValue)"
             let entries = files.filter { $0.relativePath.hasPrefix(path + "/") }
             func text(_ file: String) -> String? {
@@ -636,14 +468,17 @@ enum RepoInitAnalyzer {
                 paths.append("core")
             }
             // Only offer an on-target build for a known output and a matching main package.
-            if let makefile = text("Makefile"), makefile.split(separator: "\n").contains(where: { $0.hasPrefix("build:") }),
-               let match = makefile.firstMatch(of: /go build -o build\/([A-Za-z0-9][A-Za-z0-9._-]*) \.\/cmd\/\1(?:\s|$)/),
-               paths.contains("core"), match.1 == "mochie-\(desktop.rawValue)",
-               let main = text("cmd/\(match.1)/main_linux.go") ?? text("cmd/\(match.1)/main.go") {
-                let demo = main.contains(#""demo-state""#) && main.contains(#""color-scheme""#)
-                    && main.contains(demoStates.joined(separator: "|"))
+            let makefile = text("Makefile") ?? ""
+            let output = "mochie-\(desktop.rawValue)"
+            let match = makefile.firstMatch(of: /go build -o build\/([A-Za-z0-9][A-Za-z0-9._-]*) \.\/cmd\/\1(?:\s|$)/)
+            let builds = makefile.split(separator: "\n").contains { $0.hasPrefix("build:") } && match.map { String($0.1) == output } == true
+            let main = text("cmd/\(output)/main_linux.go") ?? text("cmd/\(output)/main.go")
+            let demo = main.map { $0.contains(#""demo-state""#) && $0.contains(#""color-scheme""#)
+                && $0.contains(demoStates.joined(separator: "|")) } ?? false
+            let recipe = ProjectProbe.recipe(shared: paths.contains("core"), build: builds, entry: main != nil, demo: demo)
+            if recipe > 0 {
                 return LinuxClient(desktop: desktop, sourcePaths: paths,
-                                   executable: "\(path)/build/\(match.1)", supportsDemo: demo)
+                                   executable: "\(path)/build/\(output)", supportsDemo: recipe == 2)
             }
             return LinuxClient(desktop: desktop, sourcePaths: paths, executable: nil, supportsDemo: false)
         }

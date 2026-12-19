@@ -15,7 +15,7 @@ package struct ProjectTargetPolicy: Sendable {
     package let disclosedPostures: [FaberPosture]
     package let defaultViewport: [Int]
 
-    private static func platformID(_ value: FaberPlatform) -> UInt8 {
+    fileprivate static func platformID(_ value: FaberPlatform) -> UInt8 {
         switch value {
         case .macos: 1
         case .ios: 2
@@ -60,5 +60,30 @@ package struct ProjectTargetPolicy: Sendable {
         isPhone = kind == 1
         defaultViewport = [Int(faber_project_dimension_v1(kind, 0)), Int(faber_project_dimension_v1(kind, 1))]
         disclosedPostures = foldable ? [.phone, .tablet, .folded, .halfOpen, .unfolded, .desktop] : []
+    }
+}
+
+/// Facts from a single bounded source probe. The host is responsible for file access.
+package struct ProjectProbe {
+    private let bits: UInt32
+    package init(_ path: String, contents: String = "") {
+        bits = path.utf8CString.withUnsafeBufferPointer { p in
+            contents.utf8CString.withUnsafeBufferPointer { body in
+                faber_project_probe_v1(
+                    UnsafeRawPointer(p.baseAddress!).assumingMemoryBound(to: UInt8.self), p.count - 1,
+                    UnsafeRawPointer(body.baseAddress!).assumingMemoryBound(to: UInt8.self), body.count - 1)
+            }
+        }
+    }
+    package var priority: Int { Int(bits >> 16) }
+    package var apple: Bool { bits & 128 != 0 }
+    package var next: Bool { bits & 256 != 0 }
+    package var tokens: Bool { bits & 512 != 0 }
+    package var needsText: Bool { bits & 1024 != 0 }
+    package var platforms: [FaberPlatform] {
+        FaberPlatform.allCases.filter { bits & (1 << (ProjectTargetPolicy.platformID($0) - 1)) != 0 }
+    }
+    package static func recipe(shared: Bool, build: Bool, entry: Bool, demo: Bool) -> UInt8 {
+        faber_project_recipe_v1(shared, build, entry, demo)
     }
 }

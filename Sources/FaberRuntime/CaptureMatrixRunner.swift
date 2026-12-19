@@ -1,3 +1,4 @@
+import FaberRust
 import CryptoKit
 import FaberConformance
 import Foundation
@@ -181,7 +182,16 @@ public struct CaptureMatrixRunner: Sendable {
         var errors: [String] = []
         var platformFailureDetails: [(platform: LivePlatform, message: String)] = []
 
+        var planned: UInt64 = 0
         for platform in platforms {
+            let platformRoutes = targetRoutes.filter { $0.platforms.contains(platform) }
+            guard !platformRoutes.isEmpty else {
+                let detail = "No selected route is declared for \(platform.rawValue)."
+                errors.append(detail)
+                platformFailureDetails.append((platform, detail))
+                continue
+            }
+            planned += UInt64(platformRoutes.count) * UInt64(resolvedThemes.count)
             let adapter: any LiveSurfaceAdapter
             do {
                 adapter = try registry.adapter(for: platform)
@@ -192,7 +202,6 @@ public struct CaptureMatrixRunner: Sendable {
                 continue
             }
 
-            let platformRoutes = targetRoutes.filter { $0.platforms.contains(platform) }
             for route in platformRoutes {
                 for theme in resolvedThemes {
                     let safeRoute = RuntimeInputSanitizer.sanitizeFilenameComponent(route.id)
@@ -225,6 +234,9 @@ public struct CaptureMatrixRunner: Sendable {
                         )
                         let session = LiveSessionStore.sessionWithBundleId(baseSession, bundleId: cleanBundleId)
                         let receipt = try adapter.capture(outputPath: outFile.path, session: session)
+                        guard LiveWorkflow.accepted(receipt, on: platform, at: outFile) else {
+                            throw LiveRuntimeError.ioFailed("Missing, invalid or mismatched matrix frame.")
+                        }
                         let cellId = "\(route.id)-\(platform.rawValue)-\(theme.rawValue)\(fixture.map { "-\($0.lowercased())" } ?? "")"
                         var visualGrade: GraderReceipt?
                         if verifyVisual {
@@ -279,7 +291,9 @@ public struct CaptureMatrixRunner: Sendable {
             }
         }
 
-        let matrixOK = errors.isEmpty && !captures.isEmpty
+        let matrixOK = faber_live_finish_v1(planned, UInt64(matrixCells.count), UInt64(errors.count),
+                                             matrixCells.allSatisfy { $0.ok && !$0.sha256.isEmpty })
+        if !matrixOK && errors.isEmpty { errors.append("Matrix evidence is incomplete.") }
         let matrixManifest = StateMatrixManifest(
             app: manifest.app,
             bundleId: cleanBundleId,

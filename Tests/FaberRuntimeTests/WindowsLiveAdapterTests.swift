@@ -231,7 +231,7 @@ struct WindowsLiveAdapterTests {
 
     @Test("LiveSessionManager orchestrates Windows axTree, start with port/proxyJump, captureMatrix, and error propagation")
     func sessionManagerWindowsIntegration() throws {
-        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xAA, 0xBB])
+        let fakePNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         let axJSON = """
         {"automationId":"Root","name":"Mochie","controlType":"Window","bounds":{"x":0,"y":0,"width":1440,"height":900},"isEnabled":true,"hasKeyboardFocus":true,"children":[]}
         """

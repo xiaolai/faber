@@ -1,7 +1,7 @@
 //! Restricted single-document YAML. Coordinates use Unicode scalars. Consumers
 //! can translate the offending line to native grapheme offsets when displaying it.
 use std::collections::BTreeMap;
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Null,
     Bool(bool),

@@ -49,7 +49,7 @@ jobs:
       - name: Run legacy sandbox test suite (-DFABER_APP_STORE)
         env:
           FABER_APP_STORE_TESTS: "1"
-        run: swift test --disable-default-traits -Xswiftc -DFABER_APP_STORE --scratch-path .build/app-store
+        run: bash scripts/with-rust.sh test --disable-default-traits -Xswiftc -DFABER_APP_STORE --scratch-path .build/app-store
 
       - name: Set up Python
         uses: actions/setup-python@v5

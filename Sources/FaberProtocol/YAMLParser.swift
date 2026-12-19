@@ -20,14 +20,15 @@ public enum YAMLParser {
 import FaberRust
 
 /// Materialize the Rust tree without re-parsing JSON or losing numeric types.
-private final class ParsedDocument {
+final class ParsedDocument {
     var stack = [JSONValue]()
     var failure: YAMLParseError?
 
-    func read(_ source: String) throws -> JSONValue {
+    func read(_ source: String, upgrading: Bool = false) throws -> JSONValue {
+        let parse = upgrading ? faber_project_upgrade_v1 : faber_project_parse_v1
         let context = Unmanaged.passUnretained(self).toOpaque()
         let ok = source.utf8CString.withUnsafeBufferPointer { buffer in
-            faber_project_parse_v1(UnsafeRawPointer(buffer.baseAddress!).assumingMemoryBound(to: UInt8.self),
+            parse(UnsafeRawPointer(buffer.baseAddress!).assumingMemoryBound(to: UInt8.self),
                                    buffer.count - 1, context) { ctx, kind, integer, number, ptr, count, line, column in
                 let doc = Unmanaged<ParsedDocument>.fromOpaque(ctx!).takeUnretainedValue()
                 guard doc.failure == nil else { return }
@@ -59,6 +60,7 @@ private final class ParsedDocument {
             }
         }
         if let failure {
+            if upgrading { throw ManifestError(failure.message) }
             let lines = source.drop(while: { $0 == "\u{feff}" }).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             guard lines.indices.contains(failure.line - 1) else { throw failure }
             let prefix = lines[failure.line - 1].unicodeScalars.prefix(failure.column - 1)
