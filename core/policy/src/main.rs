@@ -22,7 +22,44 @@ fn evaluate(row: &str) -> Option<u8> {
         .then(|| faber_optical_warnings_v1(a, b, c, d, e, f))
 }
 
+fn update_matrix() -> ExitCode {
+    use faber_policy::update::*;
+    for line in io::stdin().lock().lines() {
+        let Ok(row) = line else {
+            return ExitCode::from(2);
+        };
+        let mut values = row.split_ascii_whitespace().map(|v| match v {
+            "1" => Some(true),
+            "0" => Some(false),
+            _ => None,
+        });
+        let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)] =
+            std::array::from_fn(|_| values.next().flatten())
+        else {
+            return ExitCode::from(2);
+        };
+        if values.next().is_some() {
+            return ExitCode::from(2);
+        }
+        let decisions = [
+            u8::from(faber_update_newer_v1(a, b, c, d, e, f)),
+            rank(a, b, c, d, e, f),
+            faber_update_feed_v1(a, b, c, d),
+            faber_update_start_v1(a, b, c, d),
+            response(a, b, c, d),
+            faber_update_staged_v1(a, b, c, d, e, f),
+            u8::from(faber_update_busy_v1(a, b, c)),
+            faber_update_archive_v1(a, b, c),
+        ];
+        println!("{decisions:?}");
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
+    if std::env::args().skip(1).eq(["--update-matrix", "--json"]) {
+        return update_matrix();
+    }
     if !std::env::args().skip(1).eq(["--json"]) {
         eprintln!("faber-policy --json expects rows of coverage survival android pwa light dark");
         return ExitCode::from(2);

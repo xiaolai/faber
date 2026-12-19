@@ -3,6 +3,7 @@ import argparse
 import itertools
 import json
 import subprocess
+from pathlib import Path
 
 
 def main(model, rust):
@@ -22,6 +23,7 @@ def main(model, rust):
     matrix = list(itertools.product(flag, repeat=6))
     data = "".join(" ".join(map(str, row)) + "\n" for row in matrix)
     actual = run(rust, "stack-matrix", "--json")
+    updates = run(Path(rust).with_name("faber-policy"), "--update-matrix", "--json")
     data = "".join("stack " + line for line in data.splitlines(keepends=True))
     expected = run(model)
     widths = {
@@ -31,15 +33,18 @@ def main(model, rust):
         "projectAuditCases": 6, "staticAuditCases": 6,
     }
     groups = tuple(widths.items())
-    if len(actual) != len(matrix)*len(groups) or len(expected) != len(actual):
+    if (len(actual) != len(matrix)*len(groups) or len(updates) != len(matrix)
+            or len(expected) != len(actual) + len(updates)):
         raise ValueError("incomplete stack comparison")
-    for i, (got, want) in enumerate(zip(actual, expected)):
-        row, group = divmod(i, len(groups))
-        name, width = groups[group]
-        values = list(map(int, want.split()))
-        if len(values) != width or json.loads(got) != values:
-            raise ValueError((name, matrix[row], want, got))
+    for row, flags in enumerate(matrix):
+        for group, (name, width) in enumerate((*groups, ("updateCases", 8))):
+            want = expected[row*(len(groups)+1) + group]
+            got = updates[row] if name == "updateCases" else actual[row*len(groups)+group]
+            values = list(map(int, want.split()))
+            if len(values) != width or json.loads(got) != values:
+                raise ValueError((name, flags, want, got))
     counts = {key: len(matrix)*width for key, width in groups}
+    counts["updateCases"] = len(matrix)*8
     print(json.dumps({"ok": True, "conformanceCases": len(rows), **counts}))
 
 

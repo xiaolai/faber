@@ -1,6 +1,7 @@
 #if DirectStudio && !FABER_APP_STORE
 import AppKit
 import FaberCore
+import FaberRust
 import FaberDaemonCore
 import FaberProtocol
 import Foundation
@@ -198,7 +199,7 @@ final class FaberUpdateController {
 
     func installAvailableUpdateAndRestart() async {
         let initial = HostPolicy.destination(enabled: profile.selfUpdateEnabled,
-            busy: isFixtureMode || isInstalling || state.isBusy, available: availableUpdate != nil,
+            busy: faber_update_busy_v1(isFixtureMode, isInstalling, state.isBusy), available: availableUpdate != nil,
             download: availableUpdate?.downloadURL != nil, signed: false, page: availableUpdate?.releasePageURL != nil)
         if initial == .disabled {
             checker.markState(.failed(Self.devUpdateDisabledMessage))
@@ -214,7 +215,7 @@ final class FaberUpdateController {
                 FaberMacUpdateInstaller.hasVerifiablePublisherSignature(at: targetAppURL)
             }.value
         }
-        let destination = HostPolicy.destination(enabled: profile.selfUpdateEnabled, busy: isFixtureMode || state.isBusy,
+        let destination = HostPolicy.destination(enabled: profile.selfUpdateEnabled, busy: faber_update_busy_v1(isFixtureMode, false, state.isBusy),
             available: availableUpdate == update, download: update.downloadURL != nil,
             signed: signed, page: update.releasePageURL != nil)
         switch destination {

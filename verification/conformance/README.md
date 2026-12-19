@@ -5,11 +5,11 @@ Run on the [verification host](../rattle/README.md) with the pinned toolchain.
 ```sh
 out=$(mktemp -d)
 bash verification/conformance/prove.sh "$RATTLE_SOURCE" "$out/model"
-cargo build --manifest-path core/Cargo.toml --frozen --release -p faber-conformance
+cargo build --manifest-path core/Cargo.toml --frozen --release -p faber-conformance -p faber-policy
 python3 verification/conformance/check.py --model "$out/model" --rust core/target/release/faber-conformance
 ```
 
-Eighty-one total functions and 332 postconditions cover blocking, evidence
+Eighty-nine total functions and 374 postconditions cover blocking, evidence
 precedence, desktop exits, seven toolchain readiness rules, harvest and
 rule selection, baseline drift and grading. The Android negative control
 reverses the emulator condition. A generic compiler failure is rejected.
@@ -25,7 +25,8 @@ rubric sources, visibility, radar alerts and clean-corpus selection. Five cover
 WinUI controls, mobile dimensions and keyboard insets. Six cover
 fixture filters, preflight, results, exit codes and evidence completeness. Six cover
 project traversal, pin integrity, registry selection and contrast eligibility. Six cover
-source and binary findings plus Linux desktop scope.
+source and binary findings plus Linux desktop scope. Eight cover version, archive,
+release and update lifecycle decisions via the sibling faber-policy binary.
 Proofs cover the model. Rust comparisons check bounded inputs. Host fact
 collection, color arithmetic and ABI translation need independent tests.
 The installed stack and evidence adapters use the signed Rust helper

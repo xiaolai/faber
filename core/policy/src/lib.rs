@@ -67,3 +67,4 @@ pub mod observation;
 pub mod portable;
 pub mod smoke;
 pub mod spec_registry;
+pub mod update;

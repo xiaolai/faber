@@ -41,3 +41,4 @@ uint8_t faber_static_asset_v1(int64_t bytes, bool svg, bool root, bool raster, b
                               int64_t width, int64_t height, bool icon);
 uint8_t faber_desktop_rule_v1(bool gnome, bool window, bool allow, bool qml, bool token, bool hex);
 bool faber_desktop_path_v1(bool absolute, bool parent, bool ignored, bool safe, bool dir);
+#include "FaberUpdatePolicy.h"

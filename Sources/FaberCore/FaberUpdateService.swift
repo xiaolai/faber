@@ -19,33 +19,12 @@ public struct FaberSemver: Equatable, Comparable, Hashable, Sendable, CustomStri
     }
 
     public init?(parsing raw: String) {
-        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("v") || trimmed.hasPrefix("V") {
-            trimmed.removeFirst()
-        }
-        // Strip optional build metadata (+...) or prerelease (-...) for core numeric comparison.
-        if let plusIdx = trimmed.firstIndex(of: "+") {
-            trimmed = String(trimmed[..<plusIdx])
-        }
-        if let dashIdx = trimmed.firstIndex(of: "-") {
-            trimmed = String(trimmed[..<dashIdx])
-        }
-        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count >= 2, parts.count <= 3,
-              let maj = Int(parts[0]), maj >= 0,
-              let min = Int(parts[1]), min >= 0 else {
-            return nil
-        }
-        let pat: Int
-        if parts.count == 3 {
-            guard let parsedPatch = Int(parts[2]), parsedPatch >= 0 else { return nil }
-            pat = parsedPatch
-        } else {
-            pat = 0
-        }
-        self.major = maj
-        self.minor = min
-        self.patch = pat
+        let bytes = Array(raw.utf8)
+        var fields = [Int64](repeating: 0, count: 3)
+        guard faber_update_version_v1(bytes, bytes.count, &fields),
+              let major = Int(exactly: fields[0]), let minor = Int(exactly: fields[1]),
+              let patch = Int(exactly: fields[2]) else { return nil }
+        self.init(major: major, minor: minor, patch: patch)
     }
 
     public var description: String {
@@ -53,9 +32,8 @@ public struct FaberSemver: Equatable, Comparable, Hashable, Sendable, CustomStri
     }
 
     public static func < (lhs: FaberSemver, rhs: FaberSemver) -> Bool {
-        if lhs.major != rhs.major { return lhs.major < rhs.major }
-        if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
-        return lhs.patch < rhs.patch
+        faber_update_less_v1(Int64(lhs.major), Int64(lhs.minor), Int64(lhs.patch),
+                             Int64(rhs.major), Int64(rhs.minor), Int64(rhs.patch))
     }
 }
 
@@ -82,20 +60,11 @@ public struct FaberVersionIdentity: Equatable, Hashable, Sendable {
 
     /// Returns `true` when `self` is strictly newer than `other`.
     public func isNewer(than other: FaberVersionIdentity) -> Bool {
-        if let lhsSemver = FaberSemver(parsing: version),
-           let rhsSemver = FaberSemver(parsing: other.version) {
-            if lhsSemver != rhsSemver {
-                return lhsSemver > rhsSemver
-            }
-            if build > 0, other.build > 0 {
-                return build > other.build
-            }
-            return false
-        }
-        if build > 0, other.build > 0 {
-            return build > other.build
-        }
-        return false
+        let lhs = FaberSemver(parsing: version)
+        let rhs = FaberSemver(parsing: other.version)
+        let higher = lhs.flatMap { left in rhs.map { left > $0 } } ?? false
+        return faber_update_newer_v1(lhs != nil && rhs != nil, lhs == rhs, higher,
+                                     build > 0, other.build > 0, build > other.build)
     }
 }
 
@@ -338,9 +307,14 @@ public enum FaberUpdateFeedParser {
     public static func parse(data: Data, platformKey: String = "macos") throws -> FaberAvailableUpdate {
         let decoder = JSONDecoder()
 
-        if let manifest = try? decoder.decode(ManifestPayload.self, from: data),
-           let rawVersion = manifest.version,
-           FaberSemver(parsing: rawVersion) != nil {
+        let manifest = try? decoder.decode(ManifestPayload.self, from: data)
+        let release = try? decoder.decode(GitHubReleasePayload.self, from: data)
+        let feed = faber_update_feed_v1(
+            manifest?.version.flatMap { FaberSemver(parsing: $0) } != nil,
+            release?.tag_name.flatMap { FaberSemver(parsing: $0) } != nil,
+            release?.draft == true, release?.prerelease == true
+        )
+        if feed == 1, let manifest, let rawVersion = manifest.version {
             let platformArtifact = manifest.platforms?[platformKey]
             let downloadURLString = platformArtifact?.url ?? manifest.url
             let sha = platformArtifact?.sha256 ?? manifest.sha256
@@ -355,12 +329,7 @@ public enum FaberUpdateFeedParser {
             )
         }
 
-        if let release = try? decoder.decode(GitHubReleasePayload.self, from: data),
-           let tagName = release.tag_name,
-           FaberSemver(parsing: tagName) != nil {
-            guard release.draft != true, release.prerelease != true else {
-                throw FaberUpdateError.invalidManifest
-            }
+        if feed == 2, let release, let tagName = release.tag_name {
             let matchingAsset = pickAsset(from: release.assets ?? [], platformKey: platformKey)
             return FaberAvailableUpdate(
                 version: tagName,
@@ -377,33 +346,13 @@ public enum FaberUpdateFeedParser {
     }
 
     private static func pickAsset(from assets: [GitHubAssetPayload], platformKey: String) -> GitHubAssetPayload? {
-        let lowerKey = platformKey.lowercased()
-        guard lowerKey == "macos" else { return nil }
-        let excludedKeywords = [
-            "linux", "windows", "win32", "win64", "ubuntu", "debian", "fedora",
-            "x86_64", "x86-64", "x64", "amd64", "amd-64", "intel"
-        ]
-        let eligible = assets.filter { asset in
-            let lower = asset.name.lowercased()
-            let validExt = lower.hasSuffix(".dmg") || lower.hasSuffix(".zip")
-            let isExcluded = excludedKeywords.contains { lower.contains($0) }
-            return validExt && !isExcluded
+        let mac = platformKey.lowercased() == "macos"
+        let ranks = assets.map { asset in
+            let bytes = Array(asset.name.utf8)
+            return faber_update_asset_rank_v1(mac, bytes, bytes.count)
         }
-        return eligible.first(where: { nameMatches($0.name, suffixes: [".dmg"], keywords: ["arm64", "universal"]) })
-            ?? eligible.first(where: { nameMatches($0.name, suffixes: [".dmg"], keywords: ["macos", "darwin", "mac"]) })
-            ?? eligible.first(where: {
-                nameMatches($0.name, suffixes: [".zip"], keywords: ["macos", "darwin", "mac"])
-                    && nameMatches($0.name, suffixes: [".zip"], keywords: ["arm64", "universal"])
-            })
-            ?? eligible.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
-            ?? eligible.first(where: { nameMatches($0.name, suffixes: [".zip"], keywords: ["macos", "darwin", "mac"]) })
-    }
-
-    private static func nameMatches(_ name: String, suffixes: [String], keywords: [String]) -> Bool {
-        let lower = name.lowercased()
-        let hasSuffix = suffixes.contains { lower.hasSuffix($0) }
-        let hasKeyword = keywords.contains { lower.contains($0) }
-        return hasSuffix && hasKeyword
+        let index = faber_rule_selection_v1(ranks, ranks.count)
+        return assets.indices.contains(index) ? assets[index] : nil
     }
 
     private static func normalizeDigest(_ raw: String?) -> String? {
@@ -422,7 +371,7 @@ public enum FaberUpdateFeedParser {
 public final class FaberUpdateChecker {
     public static let defaultFeedURL = URL(string: "https://api.github.com/repos/xiaolai/faber/releases/latest")!
     public static let defaultReleasePageURL = URL(string: "https://github.com/xiaolai/faber/releases/latest")!
-    public static let defaultCheckInterval: TimeInterval = 4 * 60 * 60
+    public static let defaultCheckInterval: TimeInterval = faber_update_interval_v1(.nan)
 
     public let feedURL: URL
     public let currentVersion: FaberVersionIdentity
@@ -459,7 +408,7 @@ public final class FaberUpdateChecker {
             self.feedURL = Self.defaultFeedURL
         }
         self.currentVersion = currentVersion
-        self.checkInterval = max(60, checkInterval)
+        self.checkInterval = faber_update_interval_v1(checkInterval)
         self.platformKey = platformKey
         self.transport = transport
         self.discovery = discovery
@@ -493,28 +442,30 @@ public final class FaberUpdateChecker {
     @discardableResult
     public func checkForUpdates(manual: Bool = false) async -> FaberUpdateState {
         // Never overlap an in-flight check or overwrite an active download/verify/restart flow.
-        guard !state.isBusy else { return state }
+        let start = faber_update_start_v1(state.isBusy, discovery != nil, manual, cachedETag != nil)
+        guard start != 0 else { return state }
 
         transition(to: .checking, available: availableUpdate)
         let fetchGeneration = stateGeneration
         do {
             let remote: FaberAvailableUpdate?
-            if let discovery {
+            if start == 1, let discovery {
                 remote = try await discovery()
                 guard stateGeneration == fetchGeneration else { return state }
                 lastCheckedAt = Date()
             } else {
-                let response = try await transport.fetch(url: feedURL, etag: manual ? nil : cachedETag)
-                guard stateGeneration == fetchGeneration else { return state }
+                let response = try await transport.fetch(url: feedURL, etag: start == 3 ? cachedETag : nil)
+                let plan = faber_update_response_v1(stateGeneration == fetchGeneration, Int64(response.statusCode),
+                                                    availableUpdate != nil)
+                guard plan != 0 else { return state }
                 lastCheckedAt = Date()
-
-                if response.statusCode == 304 {
+                switch plan {
+                case 1, 2:
                     let nextState: FaberUpdateState = availableUpdate.map { .available($0) } ?? .upToDate
                     transition(to: nextState, available: availableUpdate)
                     return nextState
-                }
-                guard (200...299).contains(response.statusCode) else {
-                    throw FaberUpdateError.httpStatus(response.statusCode)
+                case 3: break
+                default: throw FaberUpdateError.httpStatus(response.statusCode)
                 }
                 remote = try FaberUpdateFeedParser.parse(data: response.data, platformKey: platformKey)
                 // Commit the validator only after successful parsing.
@@ -637,23 +588,26 @@ public enum FaberUpdateVerifier {
 
         let stagedVersion = (bundle.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
         let stagedBuild = (bundle.infoDictionary?["CFBundleVersion"] as? String).flatMap(Int.init) ?? 0
-        if let expectedSemver = FaberSemver(parsing: expectedUpdate.version) {
-            guard let actualSemver = FaberSemver(parsing: stagedVersion), actualSemver == expectedSemver else {
-                throw FaberUpdateError.bundleVersionMismatch(
-                    expected: expectedSemver.description,
-                    actual: stagedVersion.isEmpty ? "<missing>" : stagedVersion
-                )
-            }
+        let expected = FaberSemver(parsing: expectedUpdate.version)
+        let actual = FaberSemver(parsing: stagedVersion)
+        let stagedIdentity = FaberVersionIdentity(version: stagedVersion, build: stagedBuild)
+        let validation = faber_update_staged_v1(
+            expected != nil, expected == actual, expectedUpdate.build > 0, stagedBuild == expectedUpdate.build,
+            installedVersion != nil, installedVersion.map { stagedIdentity.isNewer(than: $0) } ?? false
+        )
+        if validation == 1 {
+            throw FaberUpdateError.bundleVersionMismatch(
+                expected: expected?.description ?? expectedUpdate.version,
+                actual: stagedVersion.isEmpty ? "<missing>" : stagedVersion
+            )
         }
-        if expectedUpdate.build > 0 && stagedBuild != expectedUpdate.build {
+        if validation == 2 {
             throw FaberUpdateError.bundleVersionMismatch(
                 expected: "\(expectedUpdate.version) (build \(expectedUpdate.build))",
                 actual: "\(stagedVersion) (build \(stagedBuild))"
             )
         }
-
-        let stagedIdentity = FaberVersionIdentity(version: stagedVersion, build: stagedBuild)
-        if let installedVersion, !stagedIdentity.isNewer(than: installedVersion) {
+        if validation == 3, let installedVersion {
             throw FaberUpdateError.bundleNotNewer(
                 installed: "\(installedVersion.version) (build \(installedVersion.build))",
                 staged: "\(stagedIdentity.version) (build \(stagedIdentity.build))"
@@ -1350,15 +1304,9 @@ public final class FaberMacUpdateInstaller {
             try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
 
             let rawExt = downloadURL.pathExtension.lowercased()
-            let effectiveExt: String
-            if rawExt == "dmg" || rawExt == "zip" {
-                effectiveExt = rawExt
-            } else if data.count >= 4, data[data.startIndex] == 0x50, data[data.index(after: data.startIndex)] == 0x4B {
-                // PK\x03\x04 ZIP magic header for extensionless download endpoints.
-                effectiveExt = "zip"
-            } else {
-                effectiveExt = "dmg"
-            }
+            let archive = faber_update_archive_v1(rawExt == "dmg", rawExt == "zip",
+                                                   data.count >= 4 && data.starts(with: [0x50, 0x4B]))
+            let effectiveExt = archive == 2 ? "zip" : "dmg"
             let downloadedFile = stagingRoot.appendingPathComponent("update.\(effectiveExt)")
             try data.write(to: downloadedFile, options: .atomic)
 
