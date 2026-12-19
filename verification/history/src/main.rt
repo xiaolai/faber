@@ -1,0 +1,45 @@
+#[total]
+pub fn conflict(same: u64, automatic: u64, following: u64) -> bool
+    ensures { same ≡ 0 → result ≡ true }
+    ensures { automatic ≡ 1 → following ≡ 0 → result ≡ true }
+    ensures { same ≡ 1 → automatic ≡ 0 → result ≡ false }
+    ensures { same ≡ 1 → following ≡ 1 → result ≡ false }
+{
+    (same == 0) | ((automatic == 1) & (following == 0))
+}
+
+#[total]
+pub fn append(success: u64, duplicate: u64) -> bool
+    ensures { result ≡ true → (success ≡ 1) × (duplicate ≡ 0) }
+    ensures { success ≡ 1 → duplicate ≡ 0 → result ≡ true }
+{
+    (success == 1) & (duplicate == 0)
+}
+
+#[total]
+pub fn emit(automatic: u64, added: u64, changed: u64) -> bool
+    ensures { automatic ≡ 0 → result ≡ true }
+    ensures { added ≡ 1 → result ≡ true }
+    ensures { changed ≡ 1 → result ≡ true }
+    ensures { automatic ≡ 1 → added ≡ 0 → changed ≡ 0 → result ≡ false }
+{
+    (automatic == 0) | (added == 1) | (changed == 1)
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let same: u64 = fields.next().unwrap().parse().unwrap();
+        let automatic: u64 = fields.next().unwrap().parse().unwrap();
+        let following: u64 = fields.next().unwrap().parse().unwrap();
+        let success: u64 = fields.next().unwrap().parse().unwrap();
+        let duplicate: u64 = fields.next().unwrap().parse().unwrap();
+        let changed: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        let added = append(success, duplicate) as u64;
+        println!("{} {} {}", conflict(same, automatic, following) as u64, added, emit(automatic, added, changed) as u64);
+    }
+}

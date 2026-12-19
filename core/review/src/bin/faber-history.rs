@@ -1,0 +1,50 @@
+use faber_review_core::history::{Change, Failure, Mutation, Observation, Tracking};
+use std::io::{self, BufRead};
+fn main() -> io::Result<()> {
+    if std::env::args().nth(1).as_deref() != Some("--json") {
+        std::process::exit(2)
+    }
+    for row in io::stdin().lock().lines() {
+        let row = row?;
+        let bits: Vec<_> = row
+            .split_whitespace()
+            .map(|v| match v {
+                "1" => true,
+                "0" => false,
+                _ => std::process::exit(2),
+            })
+            .collect();
+        let [same_head, automatic, following, success, same_digest, problem_changed] = bits[..]
+        else {
+            std::process::exit(2)
+        };
+        match (Change {
+            op: Mutation::Observe,
+            current: Tracking {
+                following,
+                foreground: false,
+            },
+            requested: Tracking::default(),
+            sequence: 1,
+            is_new: false,
+            automatic,
+            observation: Observation {
+                same_head,
+                success,
+                same_digest,
+                problem_changed,
+            },
+        })
+        .plan()
+        {
+            Ok(p) => println!(
+                "[0,{},{}]",
+                u8::from(p.insert_revision),
+                u8::from(p.append_event)
+            ),
+            Err(Failure::Conflict) => println!("[1,0,0]"),
+            _ => std::process::exit(1),
+        }
+    }
+    Ok(())
+}

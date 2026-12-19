@@ -2,6 +2,8 @@
 //! transitions and commits the event, lease and operation receipt atomically.
 //! Times are nonnegative milliseconds on the same trusted clock.
 #![forbid(unsafe_code)]
+pub mod history;
+pub mod storage;
 
 use std::num::NonZeroU64;
 

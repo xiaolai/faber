@@ -46,7 +46,7 @@ struct ReviewSource {
     }
 }
 
-private struct ReviewFailure: Error {
+struct ReviewFailure: Error {
     let receipt: ReviewReceipt
 
     static let invalid = Self(receipt: .failure("invalidRequest", "Invalid review request.",
@@ -138,7 +138,7 @@ struct ReviewEngine {
     #endif
 
     private func transaction<T>(_ body: () throws -> T) throws -> T {
-        try ledger.transaction {
+        try ledger.reviewTransaction {
             guard try ledger.supportsReviewSchemaLocked() else {
                 throw ReviewFailure(receipt: .failure("unsupported", "This review database requires a different version.",
                                                       recovery: "Open it with a compatible Faber build."))
@@ -269,10 +269,10 @@ struct ReviewEngine {
         var issue: ReviewIssue?
         switch request.op {
         case .follow, .unfollow, .stop, .revokeAccess:
-            output.following = request.op == .follow
-            if request.op == .follow { output.foregroundOnly = request.foreground == true ? true : nil }
-            ledger.reviewActivity[output.id] = output.following && output.foregroundOnly == true ? .now : nil
-            try ledger.updateReviewOutput(output, revoked: request.op == .revokeAccess)
+            let plan = try ReviewHistoryPlan(request, current: output, original: output)
+            plan.apply(to: &output)
+            try ledger.updateReviewOutput(output, revoked: plan.revoked)
+            ledger.reviewActivity[output.id] = plan.refreshActivity ? .now : nil
         case .mark:
             // The producer may have kept an earlier revision on screen while typing.
             guard let id = request.revisionId, let note = request.note,
@@ -316,11 +316,12 @@ struct ReviewEngine {
                         result: ReviewReceipt = .init(), appendEvent: Bool = true, automatic: Bool = false) throws -> ReviewReceipt {
         var receipt = result
         receipt.outputId = output.id
-        receipt.cursor = try ledger.reviewCursor(output.id)
-        let revoked = request.op == .revokeAccess
-        if !revoked {
+        let plan = try ReviewReceiptPlan(request.op, cursor: ledger.reviewCursor(output.id),
+                                         append: appendEvent, automatic: automatic)
+        receipt.cursor = plan.cursor
+        if plan.includeOutput {
             receipt.outputs = [output]
-            receipt.revisionId = request.op == .deliver ? nil : issue?.revisionId ?? output.revisionId
+            receipt.revisionId = plan.includeRevision ? issue?.revisionId ?? output.revisionId : nil
             receipt.issueId = issue?.id
             if let issue {
                 receipt.issues = [issue]
@@ -329,7 +330,6 @@ struct ReviewEngine {
             if let revision { receipt.revisions = [revision] }
         }
         if appendEvent {
-            receipt.cursor += 1
             let event = ReviewEvent(sequence: receipt.cursor, op: request.op, outputId: output.id,
                                     revisionId: result.ok ? receipt.revisionId : nil, issueId: issue?.id,
                                     note: result.ok ? request.note : result.message,
@@ -338,7 +338,7 @@ struct ReviewEngine {
             try ledger.insertReviewEvent(event)
             receipt.events = [event]
         }
-        if !automatic, let key = request.operationId {
+        if plan.saveOperation, let key = request.operationId {
             try ledger.insertReviewOperation(profile: profile, operation: key, digest: digest, output: output.id, receipt: receipt)
         }
         return receipt
@@ -379,46 +379,42 @@ struct ReviewEngine {
                     guard source.authorized else { throw ReviewFailure.denied }
                     guard try ledger.reviewSource(path: source.path, rootID: source.rootID, profile: profile) == nil
                     else { throw ReviewFailure.conflict("This file was opened concurrently.") }
-                    if case .failure(let error) = capture { throw error }
-                    try ledger.insertReviewSource(source, profile: profile)
                     output = source.output
                 } else {
                     output = try authorized(source.output.id).output
-                    guard output.revisionId == source.output.revisionId, !automatic || output.following else {
-                        throw ReviewFailure.conflict("The selected output changed during capture.")
-                    }
-                    if request.op == .open { output.following = request.following ?? true }
-                }
-                if request.op == .open {
-                    // An existing explicit CLI follow must outlive windows. A foreground
-                    // grant stays active only while at least one viewer polls status.
-                    let persistent = !isNew && source.output.following && source.output.foregroundOnly != true
-                    output.foregroundOnly = request.foreground == true && !persistent ? true : nil
-                    if output.foregroundOnly == true { ledger.reviewActivity[output.id] = .now }
                 }
                 let head = try output.revisionId.flatMap { try ledger.reviewRevision($0, output: output.id) }
-                let previous = output
-                let result: ReviewReceipt
-                var revision = head
+                let png: ReviewPNG?
+                let failure: ReviewFailure?
                 switch capture {
-                case .failure(let error):
-                    result = error.receipt
-                    output.problem = result.message
-                case .success(let png):
-                    if head?.digest != png.digest {
-                        let next = ReviewRevision(id: UUID().uuidString, outputId: output.id,
-                                                  digest: png.digest, width: png.width, height: png.height,
-                                                  sequence: (head?.sequence ?? 0) + 1)
-                        try ledger.insertReviewRevision(next)
-                        output.revisionId = next.id
-                        revision = next
-                    }
-                    output.problem = nil
-                    result = ReviewReceipt()
+                case .success(let image): (png, failure) = (image, nil)
+                case .failure(let error): (png, failure) = (nil, error)
                 }
-                if output != source.output { try ledger.updateReviewOutput(output) }
-                return try finish(request, digest: digest, output: output, revision: revision, result: result,
-                                  appendEvent: !automatic || output != previous, automatic: automatic)
+                let plan = try ReviewHistoryPlan(request, current: output, original: source.output,
+                                                 isNew: isNew, automatic: automatic, head: head,
+                                                 capturedDigest: png?.digest, failure: failure)
+                if isNew { try ledger.insertReviewSource(source, profile: profile) }
+                let previous = output
+                plan.apply(to: &output)
+                var revision = head
+                if plan.insertRevision {
+                    guard let png else { throw ReviewFailure.invalid }
+                    let next = ReviewRevision(id: UUID().uuidString, outputId: output.id,
+                                              digest: png.digest, width: png.width, height: png.height,
+                                              sequence: plan.sequence)
+                    try ledger.insertReviewRevision(next)
+                    output.revisionId = next.id
+                    revision = next
+                }
+                output.problem = failure?.receipt.message
+                if output != previous { try ledger.updateReviewOutput(output) }
+                let receipt = try finish(request, digest: digest, output: output, revision: revision,
+                                         result: failure?.receipt ?? ReviewReceipt(),
+                                         appendEvent: plan.appendEvent, automatic: automatic)
+                if request.op == .open {
+                    ledger.reviewActivity[output.id] = plan.refreshActivity ? .now : nil
+                }
+                return receipt
             }
         }
     }
