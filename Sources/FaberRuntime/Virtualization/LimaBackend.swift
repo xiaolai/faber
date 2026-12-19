@@ -33,6 +33,24 @@ enum LinuxDesktopTemplate {
         return min(4, max(1, Int((share - overhead) / ResourceGovernor.gib)))
     }
 
+    /// Reuse the same package and service definitions on older, mount-free
+    /// Ubuntu guests. The host never interprets a guest provisioning script.
+    static let upgrade = #"""
+    import pathlib, subprocess, sys, yaml
+    marker = pathlib.Path("/etc/faber-desktop")
+    if marker.read_text().strip() != sys.argv[1]:
+        raise SystemExit("Unexpected Linux guest profile.")
+    if subprocess.run(["systemctl", "--user", "is-active", "--quiet",
+                       "faber-mochie-" + sys.argv[1] + ".service"]).returncode == 0:
+        raise SystemExit("Stop the active Mochie preview before upgrading the guest.")
+    steps = yaml.safe_load(sys.argv[2])["provision"]
+    if [step["mode"] for step in steps] != ["system", "user"]:
+        raise SystemExit("Unexpected Linux guest provision steps.")
+    for step in steps:
+        prefix = ["sudo", "-n"] if step["mode"] == "system" else []
+        subprocess.run(prefix + ["/bin/bash", "-c", step["script"]], check=True)
+    """#
+
     static func render(_ desktop: LinuxDesktop, from url: URL, memoryGiB: Int) throws -> String {
         let template = try String(contentsOf: url, encoding: .utf8)
         guard template.contains("@FABER_DESKTOP@"), template.contains("/etc/faber-desktop"),
@@ -230,6 +248,32 @@ public struct LimaBackend: Sendable {
 
         if let desktop {
             try LinuxLiveAdapter(executor: executor).verifyDesktopGuest(desktop: desktop, instance: vmName)
+            if existing != nil {
+                let shell = ["shell", "--workdir=/tmp", vmName, "--"]
+                let probe = RuntimeCommandSpec(executable: "limactl", arguments: shell + [
+                    "sh", "-c", "test -f /etc/faber-native-shell && test -f ~/.config/systemd/user/faber-shell.service"
+                ])
+                let status = try executor.execute(probe)
+                if status.exitCode == 1 {
+                    guard let source = FaberPaths.resolveBundledAssetPath(relative: LinuxDesktopTemplate.asset) else {
+                        throw LiveRuntimeError.ioFailed("Cannot find \(LinuxDesktopTemplate.asset).")
+                    }
+                    let yaml = try LinuxDesktopTemplate.render(desktop, from: URL(fileURLWithPath: source), memoryGiB: memoryGiB)
+                    guard yaml.contains("/etc/faber-native-shell") else {
+                        throw LiveRuntimeError.ioFailed("Update the installed Linux desktop template before upgrading this guest.")
+                    }
+                    let command = RuntimeCommandSpec(executable: "limactl", arguments: shell + [
+                        "/usr/bin/python3", "-I", "-c", LinuxDesktopTemplate.upgrade, desktop.rawValue, yaml
+                    ])
+                    let result = try executor.execute(command)
+                    guard result.exitCode == 0 else {
+                        throw LiveRuntimeError.ioFailed("Could not upgrade \(vmName). Stop active previews and check guest package access and faber-shell.service.")
+                    }
+                    commands.append("limactl shell \(vmName) (upgrade native desktop)")
+                } else if status.exitCode != 0 {
+                    throw LiveRuntimeError.ioFailed("Could not inspect the Linux desktop services in \(vmName).")
+                }
+            }
         }
 
         let cli = FaberRuntimeProfile.current.cliName

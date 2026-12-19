@@ -69,6 +69,7 @@ struct LinuxPreview {
             throw JSONRPCError.offline("The running Linux preview did not match the project and scene.")
         }
         return ["linuxDesktop": desktop.rawValue, "linuxProject": proof.projectKey,
+                "linuxShell": proof.observedDesktop, "linuxNativeDesktop": String(proof.nativeDesktop),
                 "linuxPID": String(proof.pid), "linuxScene": scene, "theme": theme,
                 "viewportWidth": String(size[0]), "viewportHeight": String(size[1])]
     }
@@ -83,7 +84,9 @@ struct LinuxPreview {
         let proof = try LinuxLiveAdapter().inspectDesktop(desktop: desktop, instance: desktop.defaultDevice)
         guard proof.desktop == desktop, proof.projectKey == live.metadata["linuxProject"],
               String(proof.pid) == live.metadata["linuxPID"], proof.scene == live.metadata["linuxScene"],
-              proof.theme == live.metadata["theme"] else {
+              proof.theme == live.metadata["theme"],
+              proof.observedDesktop == (live.metadata["linuxShell"] ?? "sway"),
+              String(proof.nativeDesktop) == (live.metadata["linuxNativeDesktop"] ?? "false") else {
             throw JSONRPCError.offline("The Linux client process changed. Reopen the target.")
         }
         return proof

@@ -1,5 +1,5 @@
 # Rendered by TargetProvisioner for a dedicated GNOME or KDE client preview.
-# Sway is the compositor. These guests do not constitute native shell evidence.
+# Each native Wayland shell runs on a virtual monitor provided by Sway.
 vmType: vz
 os: Linux
 arch: default
@@ -39,13 +39,13 @@ provision:
       fi
       if [ -f /etc/faber-desktop ]; then
         test "$(cat /etc/faber-desktop)" = "$desktop"
-        exit 0
+        if [ -f /etc/faber-native-shell ]; then exit 0; fi
       fi
       export DEBIAN_FRONTEND=noninteractive
       apt-get update
       packages=(sway grim slurp ydotool wtype xdg-utils dbus-user-session dbus-bin
                 libglib2.0-bin python3-gi gir1.2-atspi-2.0 at-spi2-core fonts-noto-cjk
-                ca-certificates git make rsync)
+                ca-certificates git make rsync libgl1-mesa-dri libegl-mesa0 xwayland pipewire wireplumber)
       go_version=""
       for version in 1.26 1.25; do
         if LC_ALL=C apt-cache policy "golang-$version-go" | grep -E 'Candidate: [0-9]'; then
@@ -57,10 +57,12 @@ provision:
       packages+=("golang-$go_version-go")
       case "$desktop" in
         gnome)
-          packages+=(libgtk-4-1 libadwaita-1-0 adwaita-icon-theme gsettings-desktop-schemas)
+          packages+=(gnome-shell mutter-dev-bin gnome-settings-daemon gnome-session-bin
+                     gnome-backgrounds xdg-desktop-portal-gnome libgtk-4-1 libadwaita-1-0 adwaita-icon-theme gsettings-desktop-schemas)
           ;;
         kde)
-          packages+=(build-essential cmake extra-cmake-modules qt6-base-dev qt6-declarative-dev
+          packages+=(plasma-workspace plasma-desktop kwin-wayland xdg-desktop-portal-kde
+                     build-essential cmake extra-cmake-modules qt6-base-dev qt6-declarative-dev
                      qt6-wayland libkirigami-dev libkf6iconthemes-dev breeze-icon-theme
                      kde-style-breeze kde-style-breeze-data
                      qml6-module-org-kde-kirigami qml6-module-org-kde-desktop
@@ -73,6 +75,7 @@ provision:
       apt-get install -y --no-install-recommends "${packages[@]}"
       ln -sfn "/usr/lib/go-$go_version/bin/go" /usr/local/bin/go
       /usr/local/bin/go version
+      touch /etc/faber-native-shell
       printf '%s\n' "$desktop" > /etc/faber-desktop
   - mode: user
     script: |
@@ -83,6 +86,7 @@ provision:
       mkdir -p "$HOME/.config/systemd/user" "$HOME/.config/sway"
       cat > "$HOME/.config/sway/config" <<'SWAYCFG'
       output HEADLESS-1 resolution 1440x900 scale 1
+      for_window [app_id="org.gnome.Mutter.Mdk"] fullscreen enable
       default_border none
       default_floating_border none
       exec dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK XDG_RUNTIME_DIR
@@ -93,6 +97,7 @@ provision:
       After=dbus.service
 
       [Service]
+      UnsetEnvironment=SWAYSOCK WAYLAND_DISPLAY
       Environment=WLR_BACKENDS=headless
       Environment=WLR_LIBINPUT_NO_DEVICES=1
       Environment=WLR_RENDERER=pixman
@@ -105,6 +110,53 @@ provision:
       UNIT
       systemctl --user daemon-reload
       systemctl --user enable --now faber-sway.service
+      if [ ! -e "$HOME/.config/systemd/user/faber-shell.service" ]; then
+        systemctl --user restart faber-sway.service
+      fi
+      # Sway provides an off-screen monitor and a deterministic capture path.
+      # Only the nested compositor owns client windows.
+      cat > "$HOME/.config/systemd/user/faber-shell.service" <<'UNIT'
+      [Unit]
+      Description=Faber desktop session
+      Requires=faber-sway.service pipewire.socket wireplumber.service
+      After=faber-sway.service dbus.service pipewire.socket wireplumber.service
+      PartOf=faber-sway.service
+
+      [Service]
+      Environment=WAYLAND_DISPLAY=wayland-1
+      Environment=XDG_SESSION_TYPE=wayland
+      Environment=LIBGL_ALWAYS_SOFTWARE=1
+      Environment=GSK_RENDERER=cairo
+      Environment=QT_QUICK_BACKEND=software
+      ExecStartPre=/bin/bash -c 'for i in {1..100}; do test ! -S "%t/wayland-1" || exit 0; sleep 0.1; done; exit 1'
+      Restart=on-failure
+      RestartSec=3
+      UNIT
+      case "$(cat /etc/faber-desktop)" in
+        gnome)
+          gsettings set org.gnome.desktop.session idle-delay 0
+          gsettings set org.gnome.desktop.screensaver lock-enabled false
+          cat >> "$HOME/.config/systemd/user/faber-shell.service" <<'UNIT'
+      Environment=XDG_CURRENT_DESKTOP=GNOME
+      ExecStart=/usr/bin/gnome-shell --devkit --wayland-display=wayland-faber
+      # Dismiss the startup overview before a project opens. The virtual
+      # display is dedicated to this shell, never the host or another project.
+      ExecStartPost=/bin/bash -ec 'for i in {1..150}; do if busctl --user --quiet status org.gnome.Shell >/dev/null 2>&1 && test -S "%t/wayland-faber"; then sleep 2; /usr/bin/swaymsg -s %t/sway-ipc.*.sock "[app_id=org.gnome.Mutter.Mdk] fullscreen enable"; busctl --user set-property org.gnome.Shell /org/gnome/Shell org.gnome.Shell OverviewActive b false; exit 0; fi; sleep 0.1; done; exit 1'
+      UNIT
+          ;;
+        kde)
+          cat >> "$HOME/.config/systemd/user/faber-shell.service" <<'UNIT'
+      Environment=XDG_CURRENT_DESKTOP=KDE
+      Environment=KDE_SESSION_VERSION=6
+      Environment=KDE_FULL_SESSION=true
+      ExecStart=/usr/bin/kwin_wayland --wayland-display wayland-1 --socket wayland-faber --width 1440 --height 900 /usr/bin/plasmashell
+      ExecStartPost=/bin/bash -ec 'for i in {1..150}; do if busctl --user --quiet status org.kde.plasmashell >/dev/null 2>&1 && test -S "%t/wayland-faber"; then exit 0; fi; sleep 0.1; done; exit 1'
+      UNIT
+          ;;
+      esac
+      printf '\n[Install]\nWantedBy=default.target\n' >> "$HOME/.config/systemd/user/faber-shell.service"
+      systemctl --user daemon-reload
+      systemctl --user enable --now faber-shell.service
 
 probes:
   - script: |
@@ -114,5 +166,7 @@ probes:
       command -v grim
       /usr/local/bin/go version
       systemctl --user is-active faber-sway.service
+      systemctl --user is-active faber-shell.service
+      test -S "/run/user/$(id -u)/wayland-faber"
       python3 -c "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"
     hint: "The selected Linux client requires its own provisioned Faber preview guest."

@@ -84,13 +84,16 @@ enum LinuxPreviewGuest {
     elif previous:
         run("systemctl", "--user", "stop", unit)
 
-    mode = sway("output HEADLESS-1 mode --custom " + width + "x" + height)
-    if not mode or not all(command.get("success") for command in mode):
-        raise SystemExit("Faber: Could not set the headless output dimensions.")
+    if not native:
+        mode = sway("output HEADLESS-1 mode --custom " + width + "x" + height)
+        if not mode or not all(command.get("success") for command in mode):
+            raise SystemExit("Faber: Could not set the headless output dimensions.")
     env = dict(WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(runtime), XDG_SESSION_TYPE="wayland",
                XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(state / "data"),
                XDG_STATE_HOME=str(state / "state"), XDG_CACHE_HOME=str(state / "cache"),
                DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(runtime / "bus"))
+    if native:
+        env["XDG_CURRENT_DESKTOP"] = "GNOME" if desktop == "gnome" else "KDE"
     if desktop == "gnome":
         env.update(GDK_BACKEND="wayland", GSK_RENDERER="cairo", GTK_A11Y="atspi")
     else:
@@ -98,6 +101,9 @@ enum LinuxPreviewGuest {
                    QT_STYLE_OVERRIDE="Breeze", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
         if theme != "system":
             env["KDE_COLOR_SCHEME_PATH"] = str(scheme)
+    if native and desktop == "gnome":
+        run("busctl", "--user", "set-property", "org.gnome.Shell", "/org/gnome/Shell",
+            "org.gnome.Shell", "OverviewActive", "b", "false")
     run("systemd-run", "--user", "--quiet", "--unit=" + unit, "--collect",
         "--property=Type=exec", "--working-directory=" + str(binary.parent),
         *["--setenv=" + k + "=" + v for k, v in env.items()], "--", str(binary),
@@ -141,10 +147,12 @@ enum LinuxPreviewGuest {
 
     compositor = main_pid("faber-sway.service")
     socket = runtime / f"sway-ipc.{os.getuid()}.{compositor}.sock"
-    displays = [s.name for s in runtime.glob("wayland-*") if s.is_socket()]
-    if not compositor or not socket.is_socket() or len(displays) != 1:
-        raise SystemExit("Faber: The guest requires a single running Faber Sway compositor.")
-    display = displays[0]
+    displays = [s.name for s in runtime.glob("wayland-*") if s.is_socket() and s.name != "wayland-faber"]
+    native = Path("/etc/faber-native-shell").exists()
+    if not compositor or (not native and not socket.is_socket()) or len(displays) != 1:
+        raise SystemExit("Faber: The guest requires a single running virtual display.")
+    display = "wayland-faber" if native else displays[0]
+    shell = ("gnome-shell" if desktop == "gnome" else "plasma") if native else "sway"
 
     def sway(*args):
         return json.loads(run("swaymsg", "-s", str(socket), "-r", *args))
@@ -154,9 +162,68 @@ enum LinuxPreviewGuest {
             return True
         return any(visible(child, pid) for child in node.get("nodes", []) + node.get("floating_nodes", []))
 
+    def bus_owner(name, executable):
+        answer = run("busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                     "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", name)
+        pid = int(answer.split()[1])
+        proc = Path("/proc") / str(pid)
+        try:
+            actual = (proc / "exe").readlink()
+        except PermissionError:
+            # KWin restricts access to /proc/PID/exe. Still require the service
+            # PID, D-Bus owner, socket peer and configured executable to agree.
+            if executable != "kwin_wayland" or (proc / "comm").read_text().strip() != executable:
+                raise
+            actual = Path((proc / "cmdline").read_bytes().split(b"\0")[0].decode())
+        if actual != Path("/usr/bin") / executable:
+            raise SystemExit("Faber: Wrong process owns the desktop session.")
+        return pid
+
+    def verify_shell():
+        import socket as ipc, struct
+        if desktop == "gnome":
+            owner = bus_owner("org.gnome.Shell", "gnome-shell")
+        else:
+            owner = bus_owner("org.kde.KWin", "kwin_wayland")
+            bus_owner("org.kde.plasmashell", "plasmashell")
+        with ipc.socket(ipc.AF_UNIX, ipc.SOCK_STREAM) as connection:
+            connection.settimeout(2)
+            connection.connect(str(runtime / display))
+            peer, uid, _ = struct.unpack("3i", connection.getsockopt(ipc.SOL_SOCKET, ipc.SO_PEERCRED, 12))
+        if peer != owner or uid != os.getuid() or owner != main_pid("faber-shell.service"):
+            raise SystemExit("Faber: Desktop shell and Wayland display ownership disagree.")
+
+    if native:
+        try:
+            verify_shell()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            raise SystemExit("Faber: Native desktop unavailable. Inspect faber-shell.service in the guest.")
+
+    def native_window(pid):
+        # Bind the client to this shell, then require a live accessible top-level window.
+        if desktop == "gnome" and run("busctl", "--user", "get-property", "org.gnome.Shell",
+                                      "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive") != "b false":
+            return False
+        env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        if b"WAYLAND_DISPLAY=wayland-faber" not in env:
+            return False
+        import gi
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi
+        tree = Atspi.get_desktop(0)
+        for index in range(tree.get_child_count()):
+            app = tree.get_child_at_index(index)
+            if not app or app.get_process_id() != pid:
+                continue
+            for i in range(app.get_child_count()):
+                window = app.get_child_at_index(i)
+                if window and window.get_state_set().contains(Atspi.StateType.VISIBLE):
+                    return True
+        return False
+
     def evidence():
         pid = main_pid(unit)
-        if pid <= 1 or not visible(sway("-t", "get_tree"), pid):
+        if pid <= 1 or not (native_window(pid) if native else visible(sway("-t", "get_tree"), pid)):
             return None
         proc = Path("/proc") / str(pid)
         binary = (proc / "exe").readlink()
@@ -173,7 +240,7 @@ enum LinuxPreviewGuest {
             return None
         scene, theme, width, height = argv[2::2]
         return dict(desktop=desktop, projectKey=key, pid=pid, appID="im.mochie.app." + desktop,
-                    toolkit="gtk4" if desktop == "gnome" else "kirigami", observedDesktop="sway",
-                    nativeDesktop=False, scene=scene, theme=theme, width=int(width), height=int(height))
+                    toolkit="gtk4" if desktop == "gnome" else "kirigami", observedDesktop=shell,
+                    nativeDesktop=native, scene=scene, theme=theme, width=int(width), height=int(height))
     """#
 }

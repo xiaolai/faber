@@ -13,11 +13,11 @@ Both targets use `platform: linux`. The managed preview currently supports the M
 | linux-gnome | gnome | gtk4 | `make -C linux/gnome build` | `linux/gnome/build/mochie-gnome` |
 | linux-kde | kde | kirigami | `make -C linux/kde build` | `linux/kde/build/mochie-kde` |
 
-Provision each guest once. Start both targets for a comparison. The first boot installs packages and compiles the clients, so allow time for downloads.
+Run setup for each guest. The same command upgrades an older managed Sway guest in place. Stop any active preview first. Setup preserves the guest disk and cached builds, and refuses an unrelated or host-mounted guest. Start both targets for a comparison. The first boot installs packages and compiles the clients, so allow time for downloads.
 
 ```sh
-faber target provision linux --name faber-linux-gnome --json
-faber target provision linux --name faber-linux-kde --json
+faber vm setup linux --name faber-linux-gnome --json
+faber vm setup linux --name faber-linux-kde --json
 faber target up --id linux-gnome --manifest faber.yaml --json
 faber target up --id linux-kde --manifest faber.yaml --json
 faber target list --json
@@ -38,7 +38,9 @@ faber audit --live --target linux-kde --json
 
 The paired matrix covers `populated`, `empty`, `error`, `offline`, `prefs` and `narrow`. Each route opens the corresponding `demo:<scene>` in both clients. A source change rebuilds and relaunches the affected client in its guest. Shared core edits affect both. Unsaved in-process state may reset.
 
-The guest runs the actual GTK or Kirigami app under headless Sway. An observed frame with `nativeDesktop: false` provides evidence about the app window. GNOME Shell and Plasma integration require separate desktop sessions. Check any layout findings against the captured frame and accessibility tree.
+Each new guest runs a native Wayland compositor. GNOME Shell owns the GTK window through Mutter, and KWin manages the Kirigami window alongside Plasma Shell. Sway supplies a 1440×900 off-screen monitor for both desktops. The requested width and height are client launch arguments. Screenshots include the desktop panels, decorations and surrounding workspace. These nested sessions exercise desktop integration without testing a physical display, login manager or hardware acceleration.
+
+In the inspection JSON, look for `nativeDesktop: true` with `observedDesktop: "gnome-shell"` or `"plasma"`. Faber checks the shell’s D-Bus identity and Wayland socket owner, the client process and loaded toolkit, and a visible AT-SPI window. It refuses a missing or mismatched native session. A legacy guest with `observedDesktop: "sway"` and `nativeDesktop: false` still supports window-only preview until setup upgrades it. For startup failures, inspect `journalctl --user -u faber-shell.service` inside the affected guest.
 
 Agents can use `faber_target` with `op: up`, `id` and `manifest`, followed by `op: set` with `route`, `theme`, `width` and `height`. Use `faber_inspect`, `faber_matrix`, `faber_audit` and `faber_pins` for evidence and feedback.
 

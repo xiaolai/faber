@@ -273,7 +273,7 @@ public struct TargetProvisioner: Sendable {
         let dest = vmRoot.appendingPathComponent("linux/\(name).yaml")
         var steps = [TargetProvisionStep(
             id: "cloud-init",
-            detail: desktop.map { "Isolated \($0.title) client preview (\($0.toolkit)) on sway with Go, grim and AT-SPI. \(memoryGiB) GiB RAM, no host mounts." }
+            detail: desktop.map { "Isolated \($0.title) desktop session with \($0.toolkit), Go, grim and AT-SPI. \(memoryGiB) GiB RAM, no host mounts." }
                 ?? "Lima cloud-init installs sway, grim, ydotool, python3-gi, and fonts-noto-cjk.",
             command: dest.path,
             state: execute ? "done" : "planned"
@@ -291,7 +291,7 @@ public struct TargetProvisioner: Sendable {
             executable: "limactl",
             arguments: ["create", "--name=\(name)", "--vm-type=vz", "--cpus=4", "--memory=\(memoryGiB)", "--disk=30", "--tty=false", (execute || desktop != nil) ? dest.path : template.path]
         )
-        let ok = perform(spec, id: "limactl-create", detail: "Create the Lima Sway guest from the Ubuntu cloud image.", steps: &steps, execute: execute)
+        let ok = perform(spec, id: "limactl-create", detail: "Create the Lima guest from the Ubuntu cloud image.", steps: &steps, execute: execute)
         return make(
             status: ok ? (execute ? "provisioned" : "planned") : "failed",
             platform: "linux", name: name, channel: channel, source: "lima-simplestreams", steps: steps,

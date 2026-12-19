@@ -49,6 +49,13 @@ struct LinuxDesktopPreviewTests {
         #expect(yaml.contains("forwardAgent: false"))
         #expect(yaml.contains("libkirigami-dev"))
         #expect(yaml.contains("libadwaita-1-0"))
+        #expect(yaml.contains("gnome-shell --devkit --wayland-display=wayland-faber"))
+        #expect(yaml.contains("kwin_wayland --wayland-display wayland-1 --socket wayland-faber"))
+        #expect(yaml.contains("/usr/bin/plasmashell"))
+        #expect(yaml.contains("faber-shell.service"))
+        #expect(yaml.contains("pipewire.socket wireplumber.service"))
+        #expect(yaml.contains("OverviewActive b false"))
+        #expect(yaml.contains("/etc/faber-native-shell"))
         #expect(!yaml.contains("ydotoold"))
         #expect(yaml.contains("/etc/faber-desktop"))
         #expect(executor.executedSpecs.count == 1)
@@ -145,6 +152,10 @@ struct LinuxDesktopPreviewTests {
         for desktop in LinuxDesktop.allCases {
             let start = try adapter.buildStartCommand(instance: desktop.defaultDevice, host: nil)
             #expect(start.arguments.contains("--timeout=20m"))
+            let capture = try adapter.buildHeadlessCaptureCommand(instance: desktop.defaultDevice, logicalSize: true)
+            #expect(capture.displayString.contains("WAYLAND_DISPLAY=wayland-1"))
+            #expect(capture.displayString.contains("faber-shell.service"))
+            #expect(capture.displayString.contains("grim -s 1 -"))
         }
     }
 
@@ -250,6 +261,43 @@ struct LinuxDesktopPreviewTests {
                 try adapter.launchDesktop(desktop: .kde, instance: LinuxDesktop.kde.defaultDevice,
                                           projectRoot: output == payload ? project.appendingPathComponent("other") : project,
                                           rebuild: false)
+            }
+        }
+    }
+
+    @Test("Inspection never changes GNOME overview state or starts the compositor")
+    func shellProbe() {
+        #expect(LinuxPreviewGuest.probe.contains("get-property"))
+        #expect(!LinuxPreviewGuest.probe.contains("set-property"))
+        #expect(LinuxPreviewGuest.launch.contains("set-property"))
+        #expect(LinuxPreviewGuest.probe.contains("SO_PEERCRED"))
+        #expect(LinuxPreviewGuest.probe.contains("org.kde.plasmashell"))
+        #expect(LinuxPreviewGuest.probe.contains("org.kde.KWin"))
+        #expect(LinuxPreviewGuest.probe.contains("org.gnome.Shell"))
+        #expect(LinuxPreviewGuest.probe.contains("get_process_id()"))
+    }
+
+    @Test("Native evidence must identify the matching desktop shell", arguments: LinuxDesktop.allCases)
+    func nativeProof(_ desktop: LinuxDesktop) throws {
+        let expected = desktop == .gnome ? "gnome-shell" : "plasma"
+        let payload = proof(desktop, project: URL(fileURLWithPath: "/project")).stdoutString
+        for name in ["gnome-shell", "plasma", "unknown"] {
+            for native in [true, false] {
+                let output = payload.replacingOccurrences(of: "sway", with: name)
+                    .replacingOccurrences(of: "false", with: String(native))
+                let executor = MockCommandExecutor { spec in
+                    RuntimeCommandOutput(exitCode: 0, stdoutString: spec.arguments.last == LinuxPreviewGuest.identity
+                        ? desktop.rawValue : output)
+                }
+                let adapter = LinuxLiveAdapter(executor: executor)
+                if native && name == expected {
+                    let result = try adapter.inspectDesktop(desktop: desktop, instance: desktop.defaultDevice)
+                    #expect(result.nativeDesktop && result.observedDesktop == expected)
+                } else {
+                    #expect(throws: LiveRuntimeError.self) {
+                        try adapter.inspectDesktop(desktop: desktop, instance: desktop.defaultDevice)
+                    }
+                }
             }
         }
     }

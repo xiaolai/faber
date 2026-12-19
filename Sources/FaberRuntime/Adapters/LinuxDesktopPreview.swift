@@ -161,7 +161,9 @@ extension LinuxLiveAdapter {
         }
         guard let evidence = try? JSONDecoder().decode(LinuxDesktopEvidence.self, from: result.stdout),
               evidence.desktop == desktop, evidence.toolkit == desktop.toolkit,
-              evidence.pid > 1, evidence.observedDesktop == "sway", !evidence.nativeDesktop,
+              evidence.pid > 1,
+              evidence.observedDesktop == (evidence.nativeDesktop
+                  ? (desktop == .gnome ? "gnome-shell" : "plasma") : "sway"),
               evidence.appID == "im.mochie.app.\(desktop.rawValue)",
               evidence.projectKey.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
               Self.validPreview(evidence.scene, evidence.theme, evidence.width, evidence.height) else {

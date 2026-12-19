@@ -588,6 +588,9 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     public func buildCaptureCommand(instance: String, host: String?) throws -> RuntimeCommandSpec {
         let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
+        if LinuxDesktopTemplate.profile(cleanInstance) != nil {
+            return try buildHeadlessCaptureCommand(instance: cleanInstance, host: host)
+        }
         let local = RuntimeCommandSpec(
             executable: "limactl",
             arguments: ["shell", cleanInstance, "--", "grim", "-"]
@@ -606,7 +609,21 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
         let grim = logicalSize ? "grim -s 1 -" : "grim -"
         let script: String
-        if let waylandDisplay, !waylandDisplay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if LinuxDesktopTemplate.profile(cleanInstance) != nil {
+            // grim captures the outer virtual monitor, including the nested
+            // shell. Never guess between the display and the app socket.
+            script = """
+            set -eu
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+            systemctl --user is-active --quiet faber-sway.service
+            if [ -f /etc/faber-native-shell ]; then
+              systemctl --user is-active --quiet faber-shell.service
+              test -S "$XDG_RUNTIME_DIR/wayland-faber"
+            fi
+            export WAYLAND_DISPLAY=wayland-1
+            exec \(grim)
+            """
+        } else if let waylandDisplay, !waylandDisplay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let cleanDisplay = try RuntimeInputSanitizer.validateDeviceIdentifier(waylandDisplay)
             script = "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; export WAYLAND_DISPLAY=\"\(cleanDisplay)\"; exec \(grim)"
         } else {
