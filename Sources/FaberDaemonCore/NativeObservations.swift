@@ -1,3 +1,4 @@
+import FaberRust
 #if !FABER_APP_STORE
 import FaberCore
 import FaberProtocol
@@ -155,11 +156,13 @@ final class NativeObservations: Sendable {
             let last = try source.frame(live)
             let px = try dimensions(last)
             let skew = DispatchTime.now().uptimeNanoseconds - began
-            let sameGeometry = px == firstSize && first.scale == last.scale && first.captureKind == last.captureKind
+            let sameGeometry = faber_observe_sample_geometry_v1(px == firstSize, first.scale == last.scale, first.captureKind == last.captureKind)
             let exact = sameGeometry && first.png == last.png
-            let matched = try sameGeometry && tree == next && similar(first.png, last.png, px: px)
-            let stable = matched && clock.now <= deadline
-            if !retry || stable || clock.now >= deadline {
+            let semantic = tree == next
+            let pixels = sameGeometry && semantic ? try similar(first.png, last.png, px: px) : false
+            let now = clock.now
+            let stable = faber_observe_sample_stable_v1(sameGeometry, semantic, pixels, now <= deadline)
+            if faber_observe_sample_finish_v1(retry, stable, now >= deadline) {
                 let normalizedNodes = try AXNormalizer.normalize(next)
                 let rawEvidence: NativeObservationMetadata?
                 if let desktopDriver = source as? DesktopObservationDriver {
@@ -387,8 +390,8 @@ final class NativeObservations: Sendable {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
         let stale = AgentFailure(code: .staleRef, message: "The guest, viewport or element changed. Inspect again.",
                                  actionId: request.actionId)
-        guard live.sessionId == request.session, previous.session == request.session, previous.epoch == request.epoch,
-              previous.snapshot == request.snapshot, previous.platform.rawValue == live.platform.rawValue,
+        guard faber_observe_activity_epoch_v1(live.sessionId == request.session && previous.session == request.session,
+                  previous.epoch == request.epoch, previous.snapshot == request.snapshot, previous.platform.rawValue == live.platform.rawValue),
               let viewport = previous.viewport else { throw stale }
         func receipt(_ dispatch: ActReceipt.Dispatch, _ sample: Sample? = nil) throws -> ActReceipt {
             var result: InspectObservation?
@@ -402,38 +405,39 @@ final class NativeObservations: Sendable {
         }
 
         let action = request.action
-        guard (action.durationMs ?? 0) <= min(request.timeoutMs, 30_000) else { return try receipt(.rejected) }
+        guard faber_observe_duration_v1(UInt64(action.durationMs ?? 0), UInt64(request.timeoutMs)) else { return try receipt(.rejected) }
         let w = viewport.width, h = viewport.height
         let sx = 1 / previous.frame.toPx[0]
         func clamp(_ x: Double, _ y: Double) -> [Double] {
-            [max(0, min(w - sx, x)), max(0, min(h - sx, y))]
+            [faber_observe_position_v1(x, w, sx, true), faber_observe_position_v1(y, h, sx, true)]
         }
-        func inside(_ p: [Double]) -> Bool { (0..<w).contains(p[0]) && (0..<h).contains(p[1]) }
+        func inside(_ p: [Double]) -> Bool {
+            p.count == 2 && faber_observe_position_v1(p[0], w, sx, false) >= 0 && faber_observe_position_v1(p[1], h, sx, false) >= 0
+        }
         var point = action.xy ?? action.norm.map { clamp($0[0] * w, $0[1] * h) }
         let source = driver(live)
         if let ref = action.ref ?? action.target {
             let binding = bindings.withLock { $0[live.sessionId] }
             let identities = binding?.snapshot == previous.snapshot ? binding?.index : AXIdentityIndex(previous.nodes)
             let bound = previous.nodes.filter { action.ref != nil ? $0.ref == ref : $0.nativeId == ref || $0.name == ref }
-            guard bound.count == 1, let old = bound.first, old.interactive, old.enabled, old.visible != false,
+            guard let old = bound.first, faber_observe_activity_binding_v1(bound.count == 1, old.interactive, old.enabled, old.visible != false),
                   let raw = try? source.tree(live), let current = try? AXNormalizer.normalize(raw),
                   let node = current.first(where: { $0.ref == old.ref }),
-                  identities?.matchesPath(to: node, in: AXIdentityIndex(current)) == true,
-                  node.enabled, node.interactive, node.visible != false else { throw stale }
+                  faber_observe_activity_binding_v1(identities?.matchesPath(to: node, in: AXIdentityIndex(current)) == true,
+                    node.interactive, node.enabled, node.visible != false) else { throw stale }
             let hit = node.hit ?? node.bounds
             func near(_ a: AgentRect, _ b: AgentRect) -> Bool {
-                abs(a.x - b.x) <= 2 && abs(a.y - b.y) <= 2 &&
-                abs(a.width - b.width) <= 2 && abs(a.height - b.height) <= 2
+                faber_observe_near_v1(a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height)
             }
-            guard near(node.bounds, old.bounds), near(hit, old.hit ?? old.bounds),
-                  hit.width > 0, hit.height > 0 else { throw stale }
+            guard faber_observe_activity_hit_v1(near(node.bounds, old.bounds), near(hit, old.hit ?? old.bounds),
+                  hit.width > 0, hit.height > 0) else { throw stale }
             point = [hit.x + hit.width / 2, hit.y + hit.height / 2]
         }
         if point != nil || action.op == .scroll {
             guard let frame = try? source.frame(live), (try? dimensions(frame)) == previous.frame.clean.px,
                   frame.scale == previous.frame.toPx[0] else { throw stale }
         }
-        guard point.map(inside) != false, action.endXY.map(inside) != false else { return try receipt(.rejected) }
+        guard faber_observe_activity_inside_v1(point.map(inside) != false, action.endXY.map(inside) != false) else { return try receipt(.rejected) }
         let commands: [LiveInputAction]
         switch action.op {
         case .tap:

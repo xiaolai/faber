@@ -1,3 +1,4 @@
+import FaberRust
 #if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
@@ -63,20 +64,19 @@ extension DaemonRouter {
             let sessions = candidates[scenario.target] ?? []
             let fixture = scenario.fixture.flatMap { manifest.fixtures[$0]?[scenario.target] }
             let reason: String?
-            if sessions.isEmpty {
-                reason = "TARGET_OFFLINE"
-            } else if sessions.count != 1 {
-                reason = "AMBIGUOUS_TARGET"
-            } else if sessions[0].platform != target.platform {
-                reason = "PLATFORM_MISMATCH"
-            } else if let desktop = target.desktop, sessions[0].device != desktop.defaultDevice {
-                reason = "DESKTOP_MISMATCH"
-            } else if scenario.contrast != nil || scenario.locale != nil || scenario.textScale != nil {
-                reason = "UNSUPPORTED_SETTINGS"
-            } else if let name = scenario.fixture,
-                      fixture?.seed != nil || fixture?.ready == nil || binding.fixtures?[name]?.seedData != nil {
-                reason = "UNSUPPORTED_FIXTURE"
-            } else {
+            let sessionStatus = faber_observe_matrix_session_v1(sessions.isEmpty, sessions.count > 1,
+                sessions.first?.platform == target.platform, target.desktop.map { sessions.first?.device == $0.defaultDevice } ?? true)
+            let settings = faber_observe_matrix_settings_v1(scenario.contrast != nil || scenario.locale != nil || scenario.textScale != nil,
+                scenario.fixture != nil, fixture?.seed != nil || scenario.fixture.flatMap { binding.fixtures?[$0]?.seedData } != nil,
+                fixture?.ready != nil)
+            switch (sessionStatus, settings) {
+            case (1, _): reason = "TARGET_OFFLINE"
+            case (2, _): reason = "AMBIGUOUS_TARGET"
+            case (3, _): reason = "PLATFORM_MISMATCH"
+            case (4, _): reason = "DESKTOP_MISMATCH"
+            case (_, 1): reason = "UNSUPPORTED_SETTINGS"
+            case (_, 2): reason = "UNSUPPORTED_FIXTURE"
+            default:
                 reason = captureCell(&cell, scenario: scenario, session: sessions[0], target: target,
                                      binding: binding, fixtureReady: fixture?.ready)
             }
@@ -216,10 +216,9 @@ extension DaemonRouter {
     }
 
     private static func localSceneURL(_ string: String) -> Bool {
-        guard let url = URLComponents(string: string), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              ["localhost", "127.0.0.1", "[::1]"].contains(url.host?.lowercased() ?? ""),
-              url.user == nil, url.password == nil else { return false }
-        return true
+        guard let url = URLComponents(string: string), let host = url.host?.lowercased(), !host.utf8.contains(0) else { return false }
+        return faber_observe_matrix_web_origin_v1(["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            faber_observe_classify_v1(host, 5) == 1 && url.user == nil && url.password == nil)
     }
 
     private func observeSlot(runtime: RuntimeSessions, session: Session, product: WebBrowserProduct,
@@ -491,20 +490,18 @@ extension DaemonRouter {
 
     private static func sanitizeWebMatrixRunId(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              trimmed.wholeMatch(of: /[A-Za-z0-9._-]+/) != nil,
-              !trimmed.contains("..")
-        else {
+        guard !trimmed.utf8.contains(0), faber_observe_classify_v1(trimmed, 0) == 1 else {
             throw JSONRPCError.invalid("Invalid web matrix runId '\(raw)'.")
         }
         return trimmed
     }
 
     private static func inferredBrowserProduct(for targetId: String) -> String? {
-        switch targetId.lowercased() {
-        case "web-safari", "safari": return "Safari"
-        case "web-chrome", "chrome": return "Google Chrome"
-        case "web-firefox", "firefox": return "Mozilla Firefox"
+        guard !targetId.utf8.contains(0) else { return nil }
+        switch faber_observe_classify_v1(targetId, 1) {
+        case 1: return "Safari"
+        case 2: return "Google Chrome"
+        case 3: return "Mozilla Firefox"
         default: return nil
         }
     }
@@ -549,10 +546,10 @@ extension DaemonRouter {
                 return nil
             }
             guard observed.isGradable else { return "UNSETTLED_FRAME" }
-            guard let route = observed.routeObserved, !route.isEmpty,
+            guard let route = observed.routeObserved, faber_observe_matrix_route_v1(!route.isEmpty,
                   route == scenario.route || route == binding.open ||
                   (session.platform == .web && (route == requested ||
-                      route == WebControlPlane.join(app: target.app ?? "", open: binding.open))) else {
+                      route == WebControlPlane.join(app: target.app ?? "", open: binding.open)))) else {
                 return "UNVERIFIED_ROUTE"
             }
             if let size = target.viewport {
@@ -560,7 +557,7 @@ extension DaemonRouter {
                       viewport.height == Double(size[1]) else { return "UNVERIFIED_VIEWPORT" }
             }
             for marker in [binding.ready, fixtureReady].compactMap({ $0 }) {
-                guard observed.nodes.contains(where: { $0.nativeId == marker && $0.visible != false }) else {
+                guard observed.nodes.contains(where: { faber_observe_matrix_ready_v1($0.visible != false, $0.nativeId == marker) }) else {
                     return "MISSING_READY_MARKER"
                 }
             }

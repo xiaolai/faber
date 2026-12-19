@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 #if canImport(ImageIO)
@@ -408,7 +409,7 @@ public enum WebMatrixEvaluator {
         var captureIdCounts: [String: Int] = [:]
         for row in rows {
             let key = WebMatrixCellKey(target: row.target, scene: row.scene)
-            if !keySet.contains(key) || !validSides.contains(row.side) {
+            if !faber_observe_matrix_target_v1(keySet.contains(key), validSides.contains(row.side)) {
                 rejected += 1
             } else if let cap = row.capture, !cap.isEmpty {
                 captureIdCounts[cap, default: 0] += 1
@@ -431,16 +432,11 @@ public enum WebMatrixEvaluator {
             let bReused = b.flatMap(\.capture).map { (captureIdCounts[$0] ?? 0) != 1 } ?? false
             let reused = aReused || bReused
 
-            let validA: Bool
-            if let a {
-                validA = required.checks.allSatisfy { a.checks[$0] == "passed" }
-            } else {
-                validA = false
-            }
+            let validA = faber_observe_matrix_baseline_v1(a != nil, required.checks.allSatisfy { a?.checks[$0] == "passed" })
 
             let bResults: Set<String>
             let failedChecks: [String]
-            if let b, !reused {
+            if faber_observe_matrix_candidate_v1(b != nil, reused), let b {
                 bResults = Set(required.checks.map { b.checks[$0] ?? "" })
                 failedChecks = required.checks.filter { b.checks[$0] == "failed" }
             } else {
@@ -459,22 +455,23 @@ public enum WebMatrixEvaluator {
                 preservedDupFailures = []
             }
 
-            let gap = !validA || bResults.isEmpty || !bResults.isSubset(of: ["passed", "failed"])
+            let cell = faber_observe_cell_v1(validA, bResults.isEmpty, bResults.isSubset(of: ["passed", "failed"]),
+                                                bResults.contains("failed"))
+            let gap = cell.gap
             if gap { gapCount += 1 }
-
             let outcome: WebMatrixCellOutcome
-            if bResults.contains("failed") {
-                outcome = .fail
-                failCount += 1
-            } else if gap {
-                outcome = .incomplete
-                incompleteCount += 1
-            } else {
+            switch cell.outcome {
+            case 0:
                 outcome = .pass
                 passCount += 1
+            case 1:
+                outcome = .fail
+                failCount += 1
+            default:
+                outcome = .incomplete
+                incompleteCount += 1
             }
-
-            let regressionAttributed = (outcome == .fail) && validA
+            let regressionAttributed = cell.attributed
             let reason = diagnosticReason(
                 outcome: outcome,
                 validA: validA,
@@ -505,19 +502,7 @@ public enum WebMatrixEvaluator {
             ))
         }
 
-        let pending = (jobOutcome != "known")
-        let exitCode: Int32
-        if rejected > 0 {
-            exitCode = 2
-        } else if pending {
-            exitCode = 5
-        } else if failCount > 0 {
-            exitCode = 1
-        } else if gapCount > 0 {
-            exitCode = 3
-        } else {
-            exitCode = 0
-        }
+        let exitCode = Int32(faber_observe_matrix_exit_v1(rejected > 0, jobOutcome != "known", failCount > 0, gapCount > 0))
 
         return WebMatrixEvaluationResult(
             run: required.run,
@@ -538,31 +523,22 @@ public enum WebMatrixEvaluator {
         side: String
     ) -> WebMatrixObservationRow? {
         let found = rows.filter { $0.target == key.target && $0.scene == key.scene && $0.side == side }
-        guard found.count == 1, let row = found.first else {
-            return nil
-        }
-        guard row.run == required.run,
-              row.fixture == required.fixture,
-              row.viewportCSS == required.viewportCSS
-        else {
-            return nil
-        }
+        guard let row = found.first, faber_observe_matrix_row_v1(found.count == 1, row.run == required.run,
+                  row.fixture == required.fixture, row.viewportCSS == required.viewportCSS) else { return nil }
         guard let targetSpec = required.targets[key.target], targetSpec.count == 2,
               let canonicalSpec = canonicalTargetSpecs[key.target],
               let rowProduct = row.product,
               let rowDriver = row.driver,
-              rowProduct == targetSpec[0],
-              rowDriver == targetSpec[1],
-              canonicalSpec.products.contains(rowProduct.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()),
-              rowDriver.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == canonicalSpec.driver
+              faber_observe_matrix_product_v1(rowProduct == targetSpec[0], rowDriver == targetSpec[1],
+              canonicalSpec.products.contains(rowProduct.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) &&
+              rowDriver.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == canonicalSpec.driver)
         else {
             return nil
         }
         guard let versionSpec = required.versions[key.target], versionSpec.count == 2,
               let obsVer = row.observedVersion, !obsVer.isEmpty,
               let drvVer = row.driverVersion, !drvVer.isEmpty,
-              obsVer == versionSpec[0],
-              drvVer == versionSpec[1]
+              faber_observe_matrix_version_v1(obsVer == versionSpec[0], drvVer == versionSpec[1])
         else {
             return nil
         }
@@ -570,14 +546,8 @@ public enum WebMatrixEvaluator {
               !expectedBundle.isEmpty,
               let rowBundle = row.bundle?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rowBundle.isEmpty,
-              rowBundle == expectedBundle
+              faber_observe_matrix_capture_v1(rowBundle == expectedBundle, row.capture?.isEmpty == false, row.freshCapture == true)
         else {
-            return nil
-        }
-        guard let capture = row.capture, !capture.isEmpty else {
-            return nil
-        }
-        guard row.freshCapture == true else {
             return nil
         }
         return row

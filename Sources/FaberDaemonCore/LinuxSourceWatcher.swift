@@ -62,9 +62,11 @@ final class LinuxSourceWatcher: @unchecked Sendable {
             if !errors.isEmpty { errors = errors.filter { active.contains($0.key) } }
         }
         for session in sessions {
-            guard let desktop = LinuxDesktop.allCases.first(where: { $0.defaultDevice == session.device }),
-                  let path = session.manifestPath,
-                  let live = try? runtime.nativeGuest(session), live.metadata["linuxDesktop"] == desktop.rawValue else { continue }
+            let desktop = LinuxDesktop.allCases.first { $0.defaultDevice == session.device }
+            guard let live = try? runtime.nativeGuest(session),
+                  faber_observe_linux_watch_v1(active.contains(session.session), session.manifestPath != nil, desktop != nil,
+                    live.metadata["linuxDesktop"] == desktop?.rawValue),
+                  let desktop, let path = session.manifestPath else { continue }
             let id = session.session
             let root = URL(fileURLWithPath: path).resolvingSymlinksInPath().deletingLastPathComponent()
             let signature = try? LinuxSourceStamp.signature(root: root, desktop: desktop)

@@ -1,3 +1,4 @@
+import FaberRust
 #if !FABER_APP_STORE
 import FaberProtocol
 import FaberRuntime
@@ -15,14 +16,13 @@ struct ExportSheetPilot {
 
     init?(platform: LivePlatform, bundle: String?, arguments: [String]?) throws {
         guard let args = arguments, args.contains(where: { $0.hasPrefix("--design-") }) else { return nil }
-        guard platform == .macos, bundle == Self.bundle, args.count.isMultiple(of: 2) else {
+        guard faber_observe_pilot_target_v1(platform == .macos, bundle == Self.bundle, args.count.isMultiple(of: 2)) else {
             throw JSONRPCError.invalid("Design scenes require a macOS Faber target and option/value pairs.")
         }
         var fields: [String: String] = [:]
         for index in stride(from: 0, to: args.count, by: 2) {
             let key = args[index]
-            guard ["--design-scene", "--design-fixture-app-name", "--design-fixture-appearance",
-                   "--design-fixture-selection"].contains(key),
+            guard !key.utf8.contains(0), faber_observe_classify_v1(key, 2) == 1,
                   fields.updateValue(args[index + 1], forKey: key) == nil else {
                 throw JSONRPCError.invalid("Unknown or duplicate design option.")
             }
@@ -32,21 +32,20 @@ struct ExportSheetPilot {
         let expected = fields["--design-fixture-selection"]
         let ids = expected.map { $0 == "none" ? [] : $0.components(separatedBy: ",") } ?? Self.items
         selection = Set(ids)
-        guard fields["--design-scene"] == Self.scene, !name.isEmpty, name.utf8.count <= 256,
-              name == name.trimmingCharacters(in: .whitespacesAndNewlines), !name.hasPrefix("-"),
-              name.rangeOfCharacter(from: .controlCharacters) == nil,
+        guard faber_observe_pilot_config_v1(fields["--design-scene"] == Self.scene,
+              !name.utf8.contains(0) && faber_observe_classify_v1(name, 3) == 1 && name.rangeOfCharacter(from: .controlCharacters) == nil,
               DesktopObservationDriver.acceptedFixtureAppearances.contains(appearance),
-              selection.count == ids.count, selection.isSubset(of: Set(Self.items)) else {
+              selection.count == ids.count && selection.isSubset(of: Set(Self.items))) else {
             throw JSONRPCError.invalid("Unsupported export sheet fixture.")
         }
     }
 
     func metadata(for identity: GuestProcessIdentity) throws -> [String: String] {
-        guard identity.protocolVersion >= 3, identity.bundleIdentifier == Self.bundle,
-              identity.pid > 0, identity.matchingPIDs == [identity.pid], !identity.launchGeneration.isEmpty,
-              !identity.launchGeneration.hasSuffix("-0"),
-              identity.executablePath.hasPrefix(Self.app + "/Contents/MacOS/"),
-              identity.binarySHA256.count == 64, identity.binarySHA256.allSatisfy(\.isHexDigit) else {
+        guard faber_observe_pilot_identity_v1(identity.protocolVersion >= 3, identity.bundleIdentifier == Self.bundle,
+                  identity.pid > 0 && identity.matchingPIDs == [identity.pid],
+                  !identity.launchGeneration.isEmpty && !identity.launchGeneration.hasSuffix("-0")),
+              faber_observe_pilot_binary_v1(identity.executablePath.hasPrefix(Self.app + "/Contents/MacOS/"),
+                !identity.binarySHA256.utf8.contains(0) && faber_observe_text_v1(identity.binarySHA256, 4) == 1) else {
             throw JSONRPCError.offline("MISSING_EVIDENCE: install guest helper v3 and verify the Faber launch.")
         }
         let label = appearance == "default-light" ? "Light" : appearance.capitalized
@@ -61,8 +60,8 @@ struct ExportSheetPilot {
     }
 
     func launch(_ live: LiveSession, native: NativeObservations) throws -> [String: String] {
-        guard live.host == "local", live.metadata["mode"] == "vz-vm",
-              live.metadata["bundleId"] == Self.bundle else {
+        guard faber_observe_pilot_launch_v1(live.host == "local", live.metadata["mode"] == "vz-vm",
+              live.metadata["bundleId"] == Self.bundle) else {
             throw JSONRPCError.invalid("The export fixture requires a managed local macOS guest.")
         }
         let identity = try native.cleanLaunch(live, appPath: Self.app, sceneID: Self.scene,
@@ -71,7 +70,7 @@ struct ExportSheetPilot {
                                                                 selection.isEmpty ? "none" : selection.sorted().joined(separator: ",")])
         do { return try metadata(for: identity) }
         catch {
-            if identity.pid > 0, identity.bundleIdentifier == Self.bundle, identity.matchingPIDs == [identity.pid] {
+            if faber_observe_pilot_quit_v1(identity.pid > 0, identity.bundleIdentifier == Self.bundle, identity.matchingPIDs == [identity.pid]) {
                 _ = try? native.cleanQuit(live, expectedPID: identity.pid)
             }
             throw error

@@ -1603,6 +1603,662 @@ pub fn capture_session(save: u64, created: u64, url: u64) -> u64
     if save == 0 { 0 } else if created == 0 { 1 } else if url == 1 { 2 } else { 0 }
 }
 
+#[total]
+pub fn linux_recipe(linux: u64, device: u64, app: u64, target: u64) -> u64
+    ensures { linux ≡ 0 → device ≡ 0 → app ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { linux ≡ 0 → device ≡ 0 → app ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { linux ≡ 0 → device ≡ 0 → app ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { linux ≡ 0 → device ≡ 0 → app ≡ 1 → target ≡ 1 → result ≡ 0 }
+    ensures { linux ≡ 0 → device ≡ 1 → app ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { linux ≡ 0 → device ≡ 1 → app ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { linux ≡ 0 → device ≡ 1 → app ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { linux ≡ 0 → device ≡ 1 → app ≡ 1 → target ≡ 1 → result ≡ 0 }
+    ensures { linux ≡ 1 → device ≡ 0 → app ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { linux ≡ 1 → device ≡ 0 → app ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { linux ≡ 1 → device ≡ 0 → app ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { linux ≡ 1 → device ≡ 0 → app ≡ 1 → target ≡ 1 → result ≡ 0 }
+    ensures { linux ≡ 1 → device ≡ 1 → app ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { linux ≡ 1 → device ≡ 1 → app ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { linux ≡ 1 → device ≡ 1 → app ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { linux ≡ 1 → device ≡ 1 → app ≡ 1 → target ≡ 1 → result ≡ 1 }
+{
+    if linux == 1 && device == 1 && app == 1 && target == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn linux_inputs(command: u64, simple: u64, sources: u64) -> u64
+    ensures { command ≡ 0 → simple ≡ 0 → sources ≡ 0 → result ≡ 0 }
+    ensures { command ≡ 0 → simple ≡ 0 → sources ≡ 1 → result ≡ 0 }
+    ensures { command ≡ 0 → simple ≡ 1 → sources ≡ 0 → result ≡ 0 }
+    ensures { command ≡ 0 → simple ≡ 1 → sources ≡ 1 → result ≡ 0 }
+    ensures { command ≡ 1 → simple ≡ 0 → sources ≡ 0 → result ≡ 0 }
+    ensures { command ≡ 1 → simple ≡ 0 → sources ≡ 1 → result ≡ 0 }
+    ensures { command ≡ 1 → simple ≡ 1 → sources ≡ 0 → result ≡ 0 }
+    ensures { command ≡ 1 → simple ≡ 1 → sources ≡ 1 → result ≡ 1 }
+{
+    if command == 1 && simple == 1 && sources == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn linux_demo(declared: u64, known: u64) -> u64
+    ensures { declared ≡ 0 → known ≡ 0 → result ≡ 0 }
+    ensures { declared ≡ 0 → known ≡ 1 → result ≡ 0 }
+    ensures { declared ≡ 1 → known ≡ 0 → result ≡ 0 }
+    ensures { declared ≡ 1 → known ≡ 1 → result ≡ 1 }
+{
+    if declared == 1 && known == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn linux_bound(local: u64, device: u64, instance: u64, target: u64) -> u64
+    ensures { local ≡ 0 → device ≡ 0 → instance ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → device ≡ 0 → instance ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → device ≡ 0 → instance ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → device ≡ 0 → instance ≡ 1 → target ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → device ≡ 1 → instance ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → device ≡ 1 → instance ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → device ≡ 1 → instance ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → device ≡ 1 → instance ≡ 1 → target ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → device ≡ 0 → instance ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → device ≡ 0 → instance ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → device ≡ 0 → instance ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → device ≡ 0 → instance ≡ 1 → target ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → device ≡ 1 → instance ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → device ≡ 1 → instance ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → device ≡ 1 → instance ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → device ≡ 1 → instance ≡ 1 → target ≡ 1 → result ≡ 1 }
+{
+    if local == 1 && device == 1 && instance == 1 && target == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn linux_evidence(project: u64, desktop: u64, scene: u64, theme: u64) -> u64
+    ensures { project ≡ 0 → desktop ≡ 0 → scene ≡ 0 → theme ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 0 → desktop ≡ 0 → scene ≡ 0 → theme ≡ 1 → result ≡ 0 }
+    ensures { project ≡ 0 → desktop ≡ 0 → scene ≡ 1 → theme ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 0 → desktop ≡ 0 → scene ≡ 1 → theme ≡ 1 → result ≡ 0 }
+    ensures { project ≡ 0 → desktop ≡ 1 → scene ≡ 0 → theme ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 0 → desktop ≡ 1 → scene ≡ 0 → theme ≡ 1 → result ≡ 0 }
+    ensures { project ≡ 0 → desktop ≡ 1 → scene ≡ 1 → theme ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 0 → desktop ≡ 1 → scene ≡ 1 → theme ≡ 1 → result ≡ 0 }
+    ensures { project ≡ 1 → desktop ≡ 0 → scene ≡ 0 → theme ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 1 → desktop ≡ 0 → scene ≡ 0 → theme ≡ 1 → result ≡ 0 }
+    ensures { project ≡ 1 → desktop ≡ 0 → scene ≡ 1 → theme ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 1 → desktop ≡ 0 → scene ≡ 1 → theme ≡ 1 → result ≡ 0 }
+    ensures { project ≡ 1 → desktop ≡ 1 → scene ≡ 0 → theme ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 1 → desktop ≡ 1 → scene ≡ 0 → theme ≡ 1 → result ≡ 0 }
+    ensures { project ≡ 1 → desktop ≡ 1 → scene ≡ 1 → theme ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 1 → desktop ≡ 1 → scene ≡ 1 → theme ≡ 1 → result ≡ 1 }
+{
+    if project == 1 && desktop == 1 && scene == 1 && theme == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn linux_running(pid: u64, shell: u64, native: u64) -> u64
+    ensures { pid ≡ 0 → shell ≡ 0 → native ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 0 → shell ≡ 0 → native ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 0 → shell ≡ 1 → native ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 0 → shell ≡ 1 → native ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 1 → shell ≡ 0 → native ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 1 → shell ≡ 0 → native ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 1 → shell ≡ 1 → native ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 1 → shell ≡ 1 → native ≡ 1 → result ≡ 1 }
+{
+    if pid == 1 && shell == 1 && native == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn linux_watch(active: u64, manifest: u64, known: u64, matching: u64) -> u64
+    ensures { active ≡ 0 → manifest ≡ 0 → known ≡ 0 → matching ≡ 0 → result ≡ 0 }
+    ensures { active ≡ 0 → manifest ≡ 0 → known ≡ 0 → matching ≡ 1 → result ≡ 0 }
+    ensures { active ≡ 0 → manifest ≡ 0 → known ≡ 1 → matching ≡ 0 → result ≡ 0 }
+    ensures { active ≡ 0 → manifest ≡ 0 → known ≡ 1 → matching ≡ 1 → result ≡ 0 }
+    ensures { active ≡ 0 → manifest ≡ 1 → known ≡ 0 → matching ≡ 0 → result ≡ 0 }
+    ensures { active ≡ 0 → manifest ≡ 1 → known ≡ 0 → matching ≡ 1 → result ≡ 0 }
+    ensures { active ≡ 0 → manifest ≡ 1 → known ≡ 1 → matching ≡ 0 → result ≡ 0 }
+    ensures { active ≡ 0 → manifest ≡ 1 → known ≡ 1 → matching ≡ 1 → result ≡ 0 }
+    ensures { active ≡ 1 → manifest ≡ 0 → known ≡ 0 → matching ≡ 0 → result ≡ 0 }
+    ensures { active ≡ 1 → manifest ≡ 0 → known ≡ 0 → matching ≡ 1 → result ≡ 0 }
+    ensures { active ≡ 1 → manifest ≡ 0 → known ≡ 1 → matching ≡ 0 → result ≡ 0 }
+    ensures { active ≡ 1 → manifest ≡ 0 → known ≡ 1 → matching ≡ 1 → result ≡ 0 }
+    ensures { active ≡ 1 → manifest ≡ 1 → known ≡ 0 → matching ≡ 0 → result ≡ 0 }
+    ensures { active ≡ 1 → manifest ≡ 1 → known ≡ 0 → matching ≡ 1 → result ≡ 0 }
+    ensures { active ≡ 1 → manifest ≡ 1 → known ≡ 1 → matching ≡ 0 → result ≡ 0 }
+    ensures { active ≡ 1 → manifest ≡ 1 → known ≡ 1 → matching ≡ 1 → result ≡ 1 }
+{
+    if active == 1 && manifest == 1 && known == 1 && matching == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pilot_target(mac: u64, bundle: u64, pairs: u64) -> u64
+    ensures { mac ≡ 0 → bundle ≡ 0 → pairs ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 0 → bundle ≡ 0 → pairs ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 0 → bundle ≡ 1 → pairs ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 0 → bundle ≡ 1 → pairs ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 1 → bundle ≡ 0 → pairs ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 1 → bundle ≡ 0 → pairs ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 1 → bundle ≡ 1 → pairs ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 1 → bundle ≡ 1 → pairs ≡ 1 → result ≡ 1 }
+{
+    if mac == 1 && bundle == 1 && pairs == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pilot_config(scene: u64, name: u64, appearance: u64, selection: u64) -> u64
+    ensures { scene ≡ 0 → name ≡ 0 → appearance ≡ 0 → selection ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 0 → name ≡ 0 → appearance ≡ 0 → selection ≡ 1 → result ≡ 0 }
+    ensures { scene ≡ 0 → name ≡ 0 → appearance ≡ 1 → selection ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 0 → name ≡ 0 → appearance ≡ 1 → selection ≡ 1 → result ≡ 0 }
+    ensures { scene ≡ 0 → name ≡ 1 → appearance ≡ 0 → selection ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 0 → name ≡ 1 → appearance ≡ 0 → selection ≡ 1 → result ≡ 0 }
+    ensures { scene ≡ 0 → name ≡ 1 → appearance ≡ 1 → selection ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 0 → name ≡ 1 → appearance ≡ 1 → selection ≡ 1 → result ≡ 0 }
+    ensures { scene ≡ 1 → name ≡ 0 → appearance ≡ 0 → selection ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 1 → name ≡ 0 → appearance ≡ 0 → selection ≡ 1 → result ≡ 0 }
+    ensures { scene ≡ 1 → name ≡ 0 → appearance ≡ 1 → selection ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 1 → name ≡ 0 → appearance ≡ 1 → selection ≡ 1 → result ≡ 0 }
+    ensures { scene ≡ 1 → name ≡ 1 → appearance ≡ 0 → selection ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 1 → name ≡ 1 → appearance ≡ 0 → selection ≡ 1 → result ≡ 0 }
+    ensures { scene ≡ 1 → name ≡ 1 → appearance ≡ 1 → selection ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 1 → name ≡ 1 → appearance ≡ 1 → selection ≡ 1 → result ≡ 1 }
+{
+    if scene == 1 && name == 1 && appearance == 1 && selection == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pilot_identity(helper: u64, bundle: u64, pid: u64, generation: u64) -> u64
+    ensures { helper ≡ 0 → bundle ≡ 0 → pid ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { helper ≡ 0 → bundle ≡ 0 → pid ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { helper ≡ 0 → bundle ≡ 0 → pid ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { helper ≡ 0 → bundle ≡ 0 → pid ≡ 1 → generation ≡ 1 → result ≡ 0 }
+    ensures { helper ≡ 0 → bundle ≡ 1 → pid ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { helper ≡ 0 → bundle ≡ 1 → pid ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { helper ≡ 0 → bundle ≡ 1 → pid ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { helper ≡ 0 → bundle ≡ 1 → pid ≡ 1 → generation ≡ 1 → result ≡ 0 }
+    ensures { helper ≡ 1 → bundle ≡ 0 → pid ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { helper ≡ 1 → bundle ≡ 0 → pid ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { helper ≡ 1 → bundle ≡ 0 → pid ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { helper ≡ 1 → bundle ≡ 0 → pid ≡ 1 → generation ≡ 1 → result ≡ 0 }
+    ensures { helper ≡ 1 → bundle ≡ 1 → pid ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { helper ≡ 1 → bundle ≡ 1 → pid ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { helper ≡ 1 → bundle ≡ 1 → pid ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { helper ≡ 1 → bundle ≡ 1 → pid ≡ 1 → generation ≡ 1 → result ≡ 1 }
+{
+    if helper == 1 && bundle == 1 && pid == 1 && generation == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pilot_binary(path: u64, hash: u64) -> u64
+    ensures { path ≡ 0 → hash ≡ 0 → result ≡ 0 }
+    ensures { path ≡ 0 → hash ≡ 1 → result ≡ 0 }
+    ensures { path ≡ 1 → hash ≡ 0 → result ≡ 0 }
+    ensures { path ≡ 1 → hash ≡ 1 → result ≡ 1 }
+{
+    if path == 1 && hash == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pilot_launch(local: u64, vz: u64, bundle: u64) -> u64
+    ensures { local ≡ 0 → vz ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 0 → bundle ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 1 → bundle ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 1 → bundle ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → vz ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → vz ≡ 0 → bundle ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → vz ≡ 1 → bundle ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → vz ≡ 1 → bundle ≡ 1 → result ≡ 1 }
+{
+    if local == 1 && vz == 1 && bundle == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pilot_quit(pid: u64, bundle: u64, matches: u64) -> u64
+    ensures { pid ≡ 0 → bundle ≡ 0 → matches ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 0 → bundle ≡ 0 → matches ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 0 → bundle ≡ 1 → matches ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 0 → bundle ≡ 1 → matches ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 1 → bundle ≡ 0 → matches ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 1 → bundle ≡ 0 → matches ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 1 → bundle ≡ 1 → matches ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 1 → bundle ≡ 1 → matches ≡ 1 → result ≡ 1 }
+{
+    if pid == 1 && bundle == 1 && matches == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn input_linux(local: u64, instance: u64, backend: u64, clean: u64) -> u64
+    ensures { local ≡ 0 → instance ≡ 0 → backend ≡ 0 → clean ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → instance ≡ 0 → backend ≡ 0 → clean ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → instance ≡ 0 → backend ≡ 1 → clean ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → instance ≡ 0 → backend ≡ 1 → clean ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → instance ≡ 1 → backend ≡ 0 → clean ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → instance ≡ 1 → backend ≡ 0 → clean ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → instance ≡ 1 → backend ≡ 1 → clean ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → instance ≡ 1 → backend ≡ 1 → clean ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → instance ≡ 0 → backend ≡ 0 → clean ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → instance ≡ 0 → backend ≡ 0 → clean ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → instance ≡ 0 → backend ≡ 1 → clean ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → instance ≡ 0 → backend ≡ 1 → clean ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → instance ≡ 1 → backend ≡ 0 → clean ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → instance ≡ 1 → backend ≡ 0 → clean ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → instance ≡ 1 → backend ≡ 1 → clean ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → instance ≡ 1 → backend ≡ 1 → clean ≡ 1 → result ≡ 1 }
+{
+    if local == 1 && instance == 1 && backend == 1 && clean == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn input_managed(desktop: u64, project: u64, pid: u64) -> u64
+    ensures { desktop ≡ 0 → project ≡ 0 → pid ≡ 0 → result ≡ 0 }
+    ensures { desktop ≡ 0 → project ≡ 0 → pid ≡ 1 → result ≡ 0 }
+    ensures { desktop ≡ 0 → project ≡ 1 → pid ≡ 0 → result ≡ 0 }
+    ensures { desktop ≡ 0 → project ≡ 1 → pid ≡ 1 → result ≡ 0 }
+    ensures { desktop ≡ 1 → project ≡ 0 → pid ≡ 0 → result ≡ 0 }
+    ensures { desktop ≡ 1 → project ≡ 0 → pid ≡ 1 → result ≡ 0 }
+    ensures { desktop ≡ 1 → project ≡ 1 → pid ≡ 0 → result ≡ 0 }
+    ensures { desktop ≡ 1 → project ≡ 1 → pid ≡ 1 → result ≡ 1 }
+{
+    if desktop == 1 && project == 1 && pid == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn input_remote(matching: u64, foreign: u64) -> u64
+    ensures { matching ≡ 0 → foreign ≡ 0 → result ≡ 0 }
+    ensures { matching ≡ 0 → foreign ≡ 1 → result ≡ 0 }
+    ensures { matching ≡ 1 → foreign ≡ 0 → result ≡ 0 }
+    ensures { matching ≡ 1 → foreign ≡ 1 → result ≡ 1 }
+{
+    if matching == 1 && foreign == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn input_windows(remote: u64, transport: u64) -> u64
+    ensures { remote ≡ 0 → transport ≡ 0 → result ≡ 0 }
+    ensures { remote ≡ 0 → transport ≡ 1 → result ≡ 0 }
+    ensures { remote ≡ 1 → transport ≡ 0 → result ≡ 0 }
+    ensures { remote ≡ 1 → transport ≡ 1 → result ≡ 1 }
+{
+    if remote == 1 && transport == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn input_owner(machine: u64, pid: u64) -> u64
+    ensures { machine ≡ 0 → pid ≡ 0 → result ≡ 0 }
+    ensures { machine ≡ 0 → pid ≡ 1 → result ≡ 0 }
+    ensures { machine ≡ 1 → pid ≡ 0 → result ≡ 0 }
+    ensures { machine ≡ 1 → pid ≡ 1 → result ≡ 1 }
+{
+    if machine == 1 && pid == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn sample_geometry(size: u64, scale: u64, source: u64) -> u64
+    ensures { size ≡ 0 → scale ≡ 0 → source ≡ 0 → result ≡ 0 }
+    ensures { size ≡ 0 → scale ≡ 0 → source ≡ 1 → result ≡ 0 }
+    ensures { size ≡ 0 → scale ≡ 1 → source ≡ 0 → result ≡ 0 }
+    ensures { size ≡ 0 → scale ≡ 1 → source ≡ 1 → result ≡ 0 }
+    ensures { size ≡ 1 → scale ≡ 0 → source ≡ 0 → result ≡ 0 }
+    ensures { size ≡ 1 → scale ≡ 0 → source ≡ 1 → result ≡ 0 }
+    ensures { size ≡ 1 → scale ≡ 1 → source ≡ 0 → result ≡ 0 }
+    ensures { size ≡ 1 → scale ≡ 1 → source ≡ 1 → result ≡ 1 }
+{
+    if size == 1 && scale == 1 && source == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn sample_stable(geometry: u64, semantic: u64, pixels: u64, timely: u64) -> u64
+    ensures { geometry ≡ 0 → semantic ≡ 0 → pixels ≡ 0 → timely ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 0 → semantic ≡ 0 → pixels ≡ 0 → timely ≡ 1 → result ≡ 0 }
+    ensures { geometry ≡ 0 → semantic ≡ 0 → pixels ≡ 1 → timely ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 0 → semantic ≡ 0 → pixels ≡ 1 → timely ≡ 1 → result ≡ 0 }
+    ensures { geometry ≡ 0 → semantic ≡ 1 → pixels ≡ 0 → timely ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 0 → semantic ≡ 1 → pixels ≡ 0 → timely ≡ 1 → result ≡ 0 }
+    ensures { geometry ≡ 0 → semantic ≡ 1 → pixels ≡ 1 → timely ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 0 → semantic ≡ 1 → pixels ≡ 1 → timely ≡ 1 → result ≡ 0 }
+    ensures { geometry ≡ 1 → semantic ≡ 0 → pixels ≡ 0 → timely ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 1 → semantic ≡ 0 → pixels ≡ 0 → timely ≡ 1 → result ≡ 0 }
+    ensures { geometry ≡ 1 → semantic ≡ 0 → pixels ≡ 1 → timely ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 1 → semantic ≡ 0 → pixels ≡ 1 → timely ≡ 1 → result ≡ 0 }
+    ensures { geometry ≡ 1 → semantic ≡ 1 → pixels ≡ 0 → timely ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 1 → semantic ≡ 1 → pixels ≡ 0 → timely ≡ 1 → result ≡ 0 }
+    ensures { geometry ≡ 1 → semantic ≡ 1 → pixels ≡ 1 → timely ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 1 → semantic ≡ 1 → pixels ≡ 1 → timely ≡ 1 → result ≡ 1 }
+{
+    if geometry == 1 && semantic == 1 && pixels == 1 && timely == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn activity_epoch(session: u64, epoch: u64, snapshot: u64, platform: u64) -> u64
+    ensures { session ≡ 0 → epoch ≡ 0 → snapshot ≡ 0 → platform ≡ 0 → result ≡ 0 }
+    ensures { session ≡ 0 → epoch ≡ 0 → snapshot ≡ 0 → platform ≡ 1 → result ≡ 0 }
+    ensures { session ≡ 0 → epoch ≡ 0 → snapshot ≡ 1 → platform ≡ 0 → result ≡ 0 }
+    ensures { session ≡ 0 → epoch ≡ 0 → snapshot ≡ 1 → platform ≡ 1 → result ≡ 0 }
+    ensures { session ≡ 0 → epoch ≡ 1 → snapshot ≡ 0 → platform ≡ 0 → result ≡ 0 }
+    ensures { session ≡ 0 → epoch ≡ 1 → snapshot ≡ 0 → platform ≡ 1 → result ≡ 0 }
+    ensures { session ≡ 0 → epoch ≡ 1 → snapshot ≡ 1 → platform ≡ 0 → result ≡ 0 }
+    ensures { session ≡ 0 → epoch ≡ 1 → snapshot ≡ 1 → platform ≡ 1 → result ≡ 0 }
+    ensures { session ≡ 1 → epoch ≡ 0 → snapshot ≡ 0 → platform ≡ 0 → result ≡ 0 }
+    ensures { session ≡ 1 → epoch ≡ 0 → snapshot ≡ 0 → platform ≡ 1 → result ≡ 0 }
+    ensures { session ≡ 1 → epoch ≡ 0 → snapshot ≡ 1 → platform ≡ 0 → result ≡ 0 }
+    ensures { session ≡ 1 → epoch ≡ 0 → snapshot ≡ 1 → platform ≡ 1 → result ≡ 0 }
+    ensures { session ≡ 1 → epoch ≡ 1 → snapshot ≡ 0 → platform ≡ 0 → result ≡ 0 }
+    ensures { session ≡ 1 → epoch ≡ 1 → snapshot ≡ 0 → platform ≡ 1 → result ≡ 0 }
+    ensures { session ≡ 1 → epoch ≡ 1 → snapshot ≡ 1 → platform ≡ 0 → result ≡ 0 }
+    ensures { session ≡ 1 → epoch ≡ 1 → snapshot ≡ 1 → platform ≡ 1 → result ≡ 1 }
+{
+    if session == 1 && epoch == 1 && snapshot == 1 && platform == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn activity_binding(unique: u64, interactive: u64, enabled: u64, visible: u64) -> u64
+    ensures { unique ≡ 0 → interactive ≡ 0 → enabled ≡ 0 → visible ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → interactive ≡ 0 → enabled ≡ 0 → visible ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 0 → interactive ≡ 0 → enabled ≡ 1 → visible ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → interactive ≡ 0 → enabled ≡ 1 → visible ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 0 → interactive ≡ 1 → enabled ≡ 0 → visible ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → interactive ≡ 1 → enabled ≡ 0 → visible ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 0 → interactive ≡ 1 → enabled ≡ 1 → visible ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → interactive ≡ 1 → enabled ≡ 1 → visible ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → interactive ≡ 0 → enabled ≡ 0 → visible ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → interactive ≡ 0 → enabled ≡ 0 → visible ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → interactive ≡ 0 → enabled ≡ 1 → visible ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → interactive ≡ 0 → enabled ≡ 1 → visible ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → interactive ≡ 1 → enabled ≡ 0 → visible ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → interactive ≡ 1 → enabled ≡ 0 → visible ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → interactive ≡ 1 → enabled ≡ 1 → visible ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → interactive ≡ 1 → enabled ≡ 1 → visible ≡ 1 → result ≡ 1 }
+{
+    if unique == 1 && interactive == 1 && enabled == 1 && visible == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn activity_hit(bounds: u64, hit: u64, width: u64, height: u64) -> u64
+    ensures { bounds ≡ 0 → hit ≡ 0 → width ≡ 0 → height ≡ 0 → result ≡ 0 }
+    ensures { bounds ≡ 0 → hit ≡ 0 → width ≡ 0 → height ≡ 1 → result ≡ 0 }
+    ensures { bounds ≡ 0 → hit ≡ 0 → width ≡ 1 → height ≡ 0 → result ≡ 0 }
+    ensures { bounds ≡ 0 → hit ≡ 0 → width ≡ 1 → height ≡ 1 → result ≡ 0 }
+    ensures { bounds ≡ 0 → hit ≡ 1 → width ≡ 0 → height ≡ 0 → result ≡ 0 }
+    ensures { bounds ≡ 0 → hit ≡ 1 → width ≡ 0 → height ≡ 1 → result ≡ 0 }
+    ensures { bounds ≡ 0 → hit ≡ 1 → width ≡ 1 → height ≡ 0 → result ≡ 0 }
+    ensures { bounds ≡ 0 → hit ≡ 1 → width ≡ 1 → height ≡ 1 → result ≡ 0 }
+    ensures { bounds ≡ 1 → hit ≡ 0 → width ≡ 0 → height ≡ 0 → result ≡ 0 }
+    ensures { bounds ≡ 1 → hit ≡ 0 → width ≡ 0 → height ≡ 1 → result ≡ 0 }
+    ensures { bounds ≡ 1 → hit ≡ 0 → width ≡ 1 → height ≡ 0 → result ≡ 0 }
+    ensures { bounds ≡ 1 → hit ≡ 0 → width ≡ 1 → height ≡ 1 → result ≡ 0 }
+    ensures { bounds ≡ 1 → hit ≡ 1 → width ≡ 0 → height ≡ 0 → result ≡ 0 }
+    ensures { bounds ≡ 1 → hit ≡ 1 → width ≡ 0 → height ≡ 1 → result ≡ 0 }
+    ensures { bounds ≡ 1 → hit ≡ 1 → width ≡ 1 → height ≡ 0 → result ≡ 0 }
+    ensures { bounds ≡ 1 → hit ≡ 1 → width ≡ 1 → height ≡ 1 → result ≡ 1 }
+{
+    if bounds == 1 && hit == 1 && width == 1 && height == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn activity_inside(start: u64, end: u64) -> u64
+    ensures { start ≡ 0 → end ≡ 0 → result ≡ 0 }
+    ensures { start ≡ 0 → end ≡ 1 → result ≡ 0 }
+    ensures { start ≡ 1 → end ≡ 0 → result ≡ 0 }
+    ensures { start ≡ 1 → end ≡ 1 → result ≡ 1 }
+{
+    if start == 1 && end == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_row(unique: u64, run: u64, fixture: u64, viewport: u64) -> u64
+    ensures { unique ≡ 0 → run ≡ 0 → fixture ≡ 0 → viewport ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → run ≡ 0 → fixture ≡ 0 → viewport ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 0 → run ≡ 0 → fixture ≡ 1 → viewport ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → run ≡ 0 → fixture ≡ 1 → viewport ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 0 → run ≡ 1 → fixture ≡ 0 → viewport ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → run ≡ 1 → fixture ≡ 0 → viewport ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 0 → run ≡ 1 → fixture ≡ 1 → viewport ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → run ≡ 1 → fixture ≡ 1 → viewport ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → run ≡ 0 → fixture ≡ 0 → viewport ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → run ≡ 0 → fixture ≡ 0 → viewport ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → run ≡ 0 → fixture ≡ 1 → viewport ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → run ≡ 0 → fixture ≡ 1 → viewport ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → run ≡ 1 → fixture ≡ 0 → viewport ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → run ≡ 1 → fixture ≡ 0 → viewport ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → run ≡ 1 → fixture ≡ 1 → viewport ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → run ≡ 1 → fixture ≡ 1 → viewport ≡ 1 → result ≡ 1 }
+{
+    if unique == 1 && run == 1 && fixture == 1 && viewport == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_version(browser: u64, driver: u64) -> u64
+    ensures { browser ≡ 0 → driver ≡ 0 → result ≡ 0 }
+    ensures { browser ≡ 0 → driver ≡ 1 → result ≡ 0 }
+    ensures { browser ≡ 1 → driver ≡ 0 → result ≡ 0 }
+    ensures { browser ≡ 1 → driver ≡ 1 → result ≡ 1 }
+{
+    if browser == 1 && driver == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_capture(bundle: u64, capture: u64, fresh: u64) -> u64
+    ensures { bundle ≡ 0 → capture ≡ 0 → fresh ≡ 0 → result ≡ 0 }
+    ensures { bundle ≡ 0 → capture ≡ 0 → fresh ≡ 1 → result ≡ 0 }
+    ensures { bundle ≡ 0 → capture ≡ 1 → fresh ≡ 0 → result ≡ 0 }
+    ensures { bundle ≡ 0 → capture ≡ 1 → fresh ≡ 1 → result ≡ 0 }
+    ensures { bundle ≡ 1 → capture ≡ 0 → fresh ≡ 0 → result ≡ 0 }
+    ensures { bundle ≡ 1 → capture ≡ 0 → fresh ≡ 1 → result ≡ 0 }
+    ensures { bundle ≡ 1 → capture ≡ 1 → fresh ≡ 0 → result ≡ 0 }
+    ensures { bundle ≡ 1 → capture ≡ 1 → fresh ≡ 1 → result ≡ 1 }
+{
+    if bundle == 1 && capture == 1 && fresh == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_product(product: u64, driver: u64, canonical: u64) -> u64
+    ensures { product ≡ 0 → driver ≡ 0 → canonical ≡ 0 → result ≡ 0 }
+    ensures { product ≡ 0 → driver ≡ 0 → canonical ≡ 1 → result ≡ 0 }
+    ensures { product ≡ 0 → driver ≡ 1 → canonical ≡ 0 → result ≡ 0 }
+    ensures { product ≡ 0 → driver ≡ 1 → canonical ≡ 1 → result ≡ 0 }
+    ensures { product ≡ 1 → driver ≡ 0 → canonical ≡ 0 → result ≡ 0 }
+    ensures { product ≡ 1 → driver ≡ 0 → canonical ≡ 1 → result ≡ 0 }
+    ensures { product ≡ 1 → driver ≡ 1 → canonical ≡ 0 → result ≡ 0 }
+    ensures { product ≡ 1 → driver ≡ 1 → canonical ≡ 1 → result ≡ 1 }
+{
+    if product == 1 && driver == 1 && canonical == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_target(complete: u64, declared: u64) -> u64
+    ensures { complete ≡ 0 → declared ≡ 0 → result ≡ 0 }
+    ensures { complete ≡ 0 → declared ≡ 1 → result ≡ 0 }
+    ensures { complete ≡ 1 → declared ≡ 0 → result ≡ 0 }
+    ensures { complete ≡ 1 → declared ≡ 1 → result ≡ 1 }
+{
+    if complete == 1 && declared == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_baseline(exists: u64, passed: u64) -> u64
+    ensures { exists ≡ 0 → passed ≡ 0 → result ≡ 0 }
+    ensures { exists ≡ 0 → passed ≡ 1 → result ≡ 0 }
+    ensures { exists ≡ 1 → passed ≡ 0 → result ≡ 0 }
+    ensures { exists ≡ 1 → passed ≡ 1 → result ≡ 1 }
+{
+    if exists == 1 && passed == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_attributed(failure: u64, valid: u64) -> u64
+    ensures { failure ≡ 0 → valid ≡ 0 → result ≡ 0 }
+    ensures { failure ≡ 0 → valid ≡ 1 → result ≡ 0 }
+    ensures { failure ≡ 1 → valid ≡ 0 → result ≡ 0 }
+    ensures { failure ≡ 1 → valid ≡ 1 → result ≡ 1 }
+{
+    if failure == 1 && valid == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_web_origin(scheme: u64, local: u64) -> u64
+    ensures { scheme ≡ 0 → local ≡ 0 → result ≡ 0 }
+    ensures { scheme ≡ 0 → local ≡ 1 → result ≡ 0 }
+    ensures { scheme ≡ 1 → local ≡ 0 → result ≡ 0 }
+    ensures { scheme ≡ 1 → local ≡ 1 → result ≡ 1 }
+{
+    if scheme == 1 && local == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_route(route: u64, matches: u64) -> u64
+    ensures { route ≡ 0 → matches ≡ 0 → result ≡ 0 }
+    ensures { route ≡ 0 → matches ≡ 1 → result ≡ 0 }
+    ensures { route ≡ 1 → matches ≡ 0 → result ≡ 0 }
+    ensures { route ≡ 1 → matches ≡ 1 → result ≡ 1 }
+{
+    if route == 1 && matches == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_ready(visible: u64, marker: u64) -> u64
+    ensures { visible ≡ 0 → marker ≡ 0 → result ≡ 0 }
+    ensures { visible ≡ 0 → marker ≡ 1 → result ≡ 0 }
+    ensures { visible ≡ 1 → marker ≡ 0 → result ≡ 0 }
+    ensures { visible ≡ 1 → marker ≡ 1 → result ≡ 1 }
+{
+    if visible == 1 && marker == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn input_mac(local: u64, vz: u64, remote: u64, runner: u64) -> u64
+    ensures { local ≡ 0 → vz ≡ 0 → remote ≡ 0 → runner ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 0 → remote ≡ 0 → runner ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 0 → remote ≡ 1 → runner ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 0 → remote ≡ 1 → runner ≡ 1 → result ≡ 1 }
+    ensures { local ≡ 0 → vz ≡ 1 → remote ≡ 0 → runner ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 1 → remote ≡ 0 → runner ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 1 → remote ≡ 1 → runner ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → vz ≡ 1 → remote ≡ 1 → runner ≡ 1 → result ≡ 1 }
+    ensures { local ≡ 1 → vz ≡ 0 → remote ≡ 0 → runner ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → vz ≡ 0 → remote ≡ 0 → runner ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → vz ≡ 0 → remote ≡ 1 → runner ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → vz ≡ 0 → remote ≡ 1 → runner ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → vz ≡ 1 → remote ≡ 0 → runner ≡ 0 → result ≡ 1 }
+    ensures { local ≡ 1 → vz ≡ 1 → remote ≡ 0 → runner ≡ 1 → result ≡ 1 }
+    ensures { local ≡ 1 → vz ≡ 1 → remote ≡ 1 → runner ≡ 0 → result ≡ 1 }
+    ensures { local ≡ 1 → vz ≡ 1 → remote ≡ 1 → runner ≡ 1 → result ≡ 1 }
+{
+    if local == 1 && vz == 1 { 1 } else if local == 0 && remote == 1 && runner == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn sample_finish(retry: u64, stable: u64, expired: u64) -> u64
+    ensures { retry ≡ 0 → stable ≡ 0 → expired ≡ 0 → result ≡ 1 }
+    ensures { retry ≡ 0 → stable ≡ 0 → expired ≡ 1 → result ≡ 1 }
+    ensures { retry ≡ 0 → stable ≡ 1 → expired ≡ 0 → result ≡ 1 }
+    ensures { retry ≡ 0 → stable ≡ 1 → expired ≡ 1 → result ≡ 1 }
+    ensures { retry ≡ 1 → stable ≡ 0 → expired ≡ 0 → result ≡ 0 }
+    ensures { retry ≡ 1 → stable ≡ 0 → expired ≡ 1 → result ≡ 1 }
+    ensures { retry ≡ 1 → stable ≡ 1 → expired ≡ 0 → result ≡ 1 }
+    ensures { retry ≡ 1 → stable ≡ 1 → expired ≡ 1 → result ≡ 1 }
+{
+    if retry == 0 || stable == 1 || expired == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_gap(baseline: u64, empty: u64, valid: u64) -> u64
+    ensures { baseline ≡ 0 → empty ≡ 0 → valid ≡ 0 → result ≡ 1 }
+    ensures { baseline ≡ 0 → empty ≡ 0 → valid ≡ 1 → result ≡ 1 }
+    ensures { baseline ≡ 0 → empty ≡ 1 → valid ≡ 0 → result ≡ 1 }
+    ensures { baseline ≡ 0 → empty ≡ 1 → valid ≡ 1 → result ≡ 1 }
+    ensures { baseline ≡ 1 → empty ≡ 0 → valid ≡ 0 → result ≡ 1 }
+    ensures { baseline ≡ 1 → empty ≡ 0 → valid ≡ 1 → result ≡ 0 }
+    ensures { baseline ≡ 1 → empty ≡ 1 → valid ≡ 0 → result ≡ 1 }
+    ensures { baseline ≡ 1 → empty ≡ 1 → valid ≡ 1 → result ≡ 1 }
+{
+    if baseline == 0 || empty == 1 || valid == 0 { 1 } else { 0 }
+}
+
+#[total]
+pub fn matrix_result(failure: u64, gap: u64) -> u64
+    ensures { failure ≡ 0 → gap ≡ 0 → result ≡ 0 }
+    ensures { failure ≡ 0 → gap ≡ 1 → result ≡ 2 }
+    ensures { failure ≡ 1 → gap ≡ 0 → result ≡ 1 }
+    ensures { failure ≡ 1 → gap ≡ 1 → result ≡ 1 }
+{
+    if failure == 1 { 1 } else if gap == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn matrix_exit(rejected: u64, pending: u64, failure: u64, gap: u64) -> u64
+    ensures { rejected ≡ 0 → pending ≡ 0 → failure ≡ 0 → gap ≡ 0 → result ≡ 0 }
+    ensures { rejected ≡ 0 → pending ≡ 0 → failure ≡ 0 → gap ≡ 1 → result ≡ 3 }
+    ensures { rejected ≡ 0 → pending ≡ 0 → failure ≡ 1 → gap ≡ 0 → result ≡ 1 }
+    ensures { rejected ≡ 0 → pending ≡ 0 → failure ≡ 1 → gap ≡ 1 → result ≡ 1 }
+    ensures { rejected ≡ 0 → pending ≡ 1 → failure ≡ 0 → gap ≡ 0 → result ≡ 5 }
+    ensures { rejected ≡ 0 → pending ≡ 1 → failure ≡ 0 → gap ≡ 1 → result ≡ 5 }
+    ensures { rejected ≡ 0 → pending ≡ 1 → failure ≡ 1 → gap ≡ 0 → result ≡ 5 }
+    ensures { rejected ≡ 0 → pending ≡ 1 → failure ≡ 1 → gap ≡ 1 → result ≡ 5 }
+    ensures { rejected ≡ 1 → pending ≡ 0 → failure ≡ 0 → gap ≡ 0 → result ≡ 2 }
+    ensures { rejected ≡ 1 → pending ≡ 0 → failure ≡ 0 → gap ≡ 1 → result ≡ 2 }
+    ensures { rejected ≡ 1 → pending ≡ 0 → failure ≡ 1 → gap ≡ 0 → result ≡ 2 }
+    ensures { rejected ≡ 1 → pending ≡ 0 → failure ≡ 1 → gap ≡ 1 → result ≡ 2 }
+    ensures { rejected ≡ 1 → pending ≡ 1 → failure ≡ 0 → gap ≡ 0 → result ≡ 2 }
+    ensures { rejected ≡ 1 → pending ≡ 1 → failure ≡ 0 → gap ≡ 1 → result ≡ 2 }
+    ensures { rejected ≡ 1 → pending ≡ 1 → failure ≡ 1 → gap ≡ 0 → result ≡ 2 }
+    ensures { rejected ≡ 1 → pending ≡ 1 → failure ≡ 1 → gap ≡ 1 → result ≡ 2 }
+{
+    if rejected == 1 { 2 } else if pending == 1 { 5 } else if failure == 1 { 1 } else if gap == 1 { 3 } else { 0 }
+}
+
+#[total]
+pub fn matrix_session(missing: u64, ambiguous: u64, platform: u64, desktop: u64) -> u64
+    ensures { missing ≡ 0 → ambiguous ≡ 0 → platform ≡ 0 → desktop ≡ 0 → result ≡ 3 }
+    ensures { missing ≡ 0 → ambiguous ≡ 0 → platform ≡ 0 → desktop ≡ 1 → result ≡ 3 }
+    ensures { missing ≡ 0 → ambiguous ≡ 0 → platform ≡ 1 → desktop ≡ 0 → result ≡ 4 }
+    ensures { missing ≡ 0 → ambiguous ≡ 0 → platform ≡ 1 → desktop ≡ 1 → result ≡ 0 }
+    ensures { missing ≡ 0 → ambiguous ≡ 1 → platform ≡ 0 → desktop ≡ 0 → result ≡ 2 }
+    ensures { missing ≡ 0 → ambiguous ≡ 1 → platform ≡ 0 → desktop ≡ 1 → result ≡ 2 }
+    ensures { missing ≡ 0 → ambiguous ≡ 1 → platform ≡ 1 → desktop ≡ 0 → result ≡ 2 }
+    ensures { missing ≡ 0 → ambiguous ≡ 1 → platform ≡ 1 → desktop ≡ 1 → result ≡ 2 }
+    ensures { missing ≡ 1 → ambiguous ≡ 0 → platform ≡ 0 → desktop ≡ 0 → result ≡ 1 }
+    ensures { missing ≡ 1 → ambiguous ≡ 0 → platform ≡ 0 → desktop ≡ 1 → result ≡ 1 }
+    ensures { missing ≡ 1 → ambiguous ≡ 0 → platform ≡ 1 → desktop ≡ 0 → result ≡ 1 }
+    ensures { missing ≡ 1 → ambiguous ≡ 0 → platform ≡ 1 → desktop ≡ 1 → result ≡ 1 }
+    ensures { missing ≡ 1 → ambiguous ≡ 1 → platform ≡ 0 → desktop ≡ 0 → result ≡ 1 }
+    ensures { missing ≡ 1 → ambiguous ≡ 1 → platform ≡ 0 → desktop ≡ 1 → result ≡ 1 }
+    ensures { missing ≡ 1 → ambiguous ≡ 1 → platform ≡ 1 → desktop ≡ 0 → result ≡ 1 }
+    ensures { missing ≡ 1 → ambiguous ≡ 1 → platform ≡ 1 → desktop ≡ 1 → result ≡ 1 }
+{
+    if missing == 1 { 1 } else if ambiguous == 1 { 2 } else if platform == 0 { 3 } else if desktop == 0 { 4 } else { 0 }
+}
+
+#[total]
+pub fn matrix_settings(settings: u64, fixture: u64, seeded: u64, ready: u64) -> u64
+    ensures { settings ≡ 0 → fixture ≡ 0 → seeded ≡ 0 → ready ≡ 0 → result ≡ 0 }
+    ensures { settings ≡ 0 → fixture ≡ 0 → seeded ≡ 0 → ready ≡ 1 → result ≡ 0 }
+    ensures { settings ≡ 0 → fixture ≡ 0 → seeded ≡ 1 → ready ≡ 0 → result ≡ 0 }
+    ensures { settings ≡ 0 → fixture ≡ 0 → seeded ≡ 1 → ready ≡ 1 → result ≡ 0 }
+    ensures { settings ≡ 0 → fixture ≡ 1 → seeded ≡ 0 → ready ≡ 0 → result ≡ 2 }
+    ensures { settings ≡ 0 → fixture ≡ 1 → seeded ≡ 0 → ready ≡ 1 → result ≡ 0 }
+    ensures { settings ≡ 0 → fixture ≡ 1 → seeded ≡ 1 → ready ≡ 0 → result ≡ 2 }
+    ensures { settings ≡ 0 → fixture ≡ 1 → seeded ≡ 1 → ready ≡ 1 → result ≡ 2 }
+    ensures { settings ≡ 1 → fixture ≡ 0 → seeded ≡ 0 → ready ≡ 0 → result ≡ 1 }
+    ensures { settings ≡ 1 → fixture ≡ 0 → seeded ≡ 0 → ready ≡ 1 → result ≡ 1 }
+    ensures { settings ≡ 1 → fixture ≡ 0 → seeded ≡ 1 → ready ≡ 0 → result ≡ 1 }
+    ensures { settings ≡ 1 → fixture ≡ 0 → seeded ≡ 1 → ready ≡ 1 → result ≡ 1 }
+    ensures { settings ≡ 1 → fixture ≡ 1 → seeded ≡ 0 → ready ≡ 0 → result ≡ 1 }
+    ensures { settings ≡ 1 → fixture ≡ 1 → seeded ≡ 0 → ready ≡ 1 → result ≡ 1 }
+    ensures { settings ≡ 1 → fixture ≡ 1 → seeded ≡ 1 → ready ≡ 0 → result ≡ 1 }
+    ensures { settings ≡ 1 → fixture ≡ 1 → seeded ≡ 1 → ready ≡ 1 → result ≡ 1 }
+{
+    if settings == 1 { 1 } else if fixture == 1 && (seeded == 1 || ready == 0) { 2 } else { 0 }
+}
+
+#[total]
+pub fn matrix_candidate(present: u64, reused: u64) -> u64
+    ensures { present ≡ 0 → reused ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → reused ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → reused ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 1 → reused ≡ 1 → result ≡ 0 }
+{
+    if present == 1 && reused == 0 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -1626,7 +2282,7 @@ fn main() {
         let complete: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let eligible = gate(unique, visible, enabled, gradable, rules, route, frame);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
             replay_status(closed, expired, frozen, identity), eligible, verdict(eligible, failed, complete),
             cell(closed,expired,frozen,allow,writer,identity,failed,complete),
             summary(unique,frozen,visible,failed,complete),
@@ -1650,6 +2306,7 @@ fn main() {
             image_kind(closed,expired,frozen,allow), image_stage(expired,frozen,allow,writer,identity), image_unattend(frozen,allow,writer), image_produced(allow,writer), image_golden(writer,identity,unique), image_copy(identity,unique), disk_admit(unique,visible),
             ax_keep(closed,expired,frozen), ax_continue(expired,frozen,allow), guest_launch(frozen,allow), guest_rollback(allow,writer), rgba_frame(writer,identity,unique,visible), compressed_frame(identity,unique,visible), wda_url(unique,visible,enabled,gradable), wda_ready(visible,enabled), fold_valid(enabled,gradable,rules,route), tree_available(gradable,rules,route), identity_required(rules,route,frame,failed), identity_pid(route,frame,failed,complete), foreground(frame,failed,complete), scene_sheet(failed,complete,closed), scene_selection(complete,closed,expired), scene_verdict(closed,expired), scene_frame(expired,frozen), scene_marker(frozen,allow,writer), capture_save(allow,writer,identity), capture_valid(writer,identity), capture_origin(identity,unique,visible), scene_occlusion(unique,visible,enabled,gradable), scene_snapshot(visible,enabled), scene_window(enabled,gradable), desktop_mac(gradable,rules),
             video_live(closed,expired,frozen,allow), video_recovery(expired,frozen,allow), video_wait(frozen,allow), device_bound(allow,writer,identity,unique), avd_verified(writer,identity), scene_enforce(identity,unique), capture_count(unique,visible,enabled),
-            ax_path(closed,expired,frozen), ax_step(expired,frozen,allow), ax_toggle(frozen,allow), selection_item(allow,writer,identity,unique), capture_cell(writer,identity,unique), capture_status(identity,unique,visible), capture_target(unique,visible), capture_session(visible,enabled,gradable));
+            ax_path(closed,expired,frozen), ax_step(expired,frozen,allow), ax_toggle(frozen,allow), selection_item(allow,writer,identity,unique), capture_cell(writer,identity,unique), capture_status(identity,unique,visible), capture_target(unique,visible), capture_session(visible,enabled,gradable),
+            linux_recipe(closed,expired,frozen,allow), linux_inputs(expired,frozen,allow), linux_demo(frozen,allow), linux_bound(allow,writer,identity,unique), linux_evidence(writer,identity,unique,visible), linux_running(identity,unique,visible), linux_watch(unique,visible,enabled,gradable), pilot_target(visible,enabled,gradable), pilot_config(enabled,gradable,rules,route), pilot_identity(gradable,rules,route,frame), pilot_binary(rules,route), pilot_launch(route,frame,failed), pilot_quit(frame,failed,complete), input_linux(failed,complete,closed,expired), input_managed(complete,closed,expired), input_remote(closed,expired), input_windows(expired,frozen), input_owner(frozen,allow), sample_geometry(allow,writer,identity), sample_stable(writer,identity,unique,visible), activity_epoch(identity,unique,visible,enabled), activity_binding(unique,visible,enabled,gradable), activity_hit(visible,enabled,gradable,rules), activity_inside(enabled,gradable), matrix_row(gradable,rules,route,frame), matrix_version(rules,route), matrix_capture(route,frame,failed), matrix_product(frame,failed,complete), matrix_target(failed,complete), matrix_baseline(complete,closed), matrix_attributed(closed,expired), matrix_web_origin(expired,frozen), matrix_route(frozen,allow), matrix_ready(allow,writer), input_mac(writer,identity,unique,visible), sample_finish(identity,unique,visible), matrix_gap(unique,visible,enabled), matrix_result(visible,enabled), matrix_exit(enabled,gradable,rules,route), matrix_session(gradable,rules,route,frame), matrix_settings(rules,route,frame,failed), matrix_candidate(route,frame));
     }
 }

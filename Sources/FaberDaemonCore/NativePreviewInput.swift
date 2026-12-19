@@ -32,36 +32,35 @@ extension RuntimeSessions {
                   !device.isEmpty, info["allowHostWindow"] == "1", info["mode"] == "local-window") else { throw invalid }
         switch live.platform {
         case .ios:
-            guard live.host == "local", UUID(uuidString: device) != nil, info["simulator"] == device else { throw invalid }
+            guard faber_observe_device_bound_v1(live.host == "local", UUID(uuidString: device) != nil, info["simulator"] == device, true) else { throw invalid }
         case .android:
-            guard live.host == "local", AndroidLiveAdapter.isEmulatorSerial(device),
-                  info["serial"] == device, info["avdName"]?.isEmpty == false else { throw invalid }
+            guard faber_observe_device_bound_v1(live.host == "local", AndroidLiveAdapter.isEmulatorSerial(device),
+                  info["serial"] == device, info["avdName"]?.isEmpty == false) else { throw invalid }
         case .harmony:
-            guard live.host == "local", HarmonyOSLiveAdapter.isLocalEmulatorTarget(device),
-                  info["target"] == device, info["emulatorName"]?.isEmpty == false else { throw invalid }
+            guard faber_observe_device_bound_v1(live.host == "local", HarmonyOSLiveAdapter.isLocalEmulatorTarget(device),
+                  info["target"] == device, info["emulatorName"]?.isEmpty == false) else { throw invalid }
         case .linux:
             // grim -s 1 captures the outer monitor including the nested shell.
             // Never stretch an app crop to fit that monitor or guess its origin.
-            guard live.host == "local", info["instance"] == device, info["backend"] == "lima",
-                  info["linuxLaunchError"] == nil else { throw invalid }
+            guard faber_observe_input_linux_v1(live.host == "local", info["instance"] == device, info["backend"] == "lima",
+                  info["linuxLaunchError"] == nil) else { throw invalid }
             if LocalVMManager.isManagedLinuxDesktop(.linux, name: device) {
                 guard let preview = try LinuxPreview(path: session.manifestPath, targetId: session.targetId, device: device),
-                      info["linuxDesktop"] == preview.desktop.rawValue,
-                      info["linuxProject"] == LinuxDesktopEvidence.key(for: preview.root),
-                      let pid = info["linuxPID"].flatMap(Int.init), pid > 1 else { throw invalid }
+                      let pid = info["linuxPID"].flatMap(Int.init),
+                      faber_observe_input_managed_v1(info["linuxDesktop"] == preview.desktop.rawValue,
+                        info["linuxProject"] == LinuxDesktopEvidence.key(for: preview.root), pid > 1) else { throw invalid }
             }
         case .macos:
             guard info["vmName"] == device else { throw invalid }
-            if live.host == "local" {
-                guard info["mode"] == "vz-vm" else { throw invalid }
-            } else {
-                guard info["mode"] == "remote-host", try matchesRunner(live) else { throw invalid }
-            }
+            let local = live.host == "local"
+            let remote = info["mode"] == "remote-host"
+            let runner = !local && remote ? try matchesRunner(live) : false
+            guard faber_observe_input_mac_v1(local, info["mode"] == "vz-vm", remote, runner) else { throw invalid }
         case .windows:
-            guard live.host != "local", info["transport"] == "ssh-win-agent" else { throw invalid }
+            guard faber_observe_input_windows_v1(live.host != "local", info["transport"] == "ssh-win-agent") else { throw invalid }
             if let pid = info["vmPID"] {
                 let owner = try windows.windowsGuest(forwardedHost: live.host)
-                guard info["vmName"] == owner.name, pid == String(owner.pid) else { throw invalid }
+                guard faber_observe_input_owner_v1(info["vmName"] == owner.name, pid == String(owner.pid)) else { throw invalid }
             } else {
                 guard try matchesRunner(live) else { throw invalid }
             }
@@ -74,8 +73,8 @@ extension RuntimeSessions {
         let expected = try SSHConnectionSpec.parse(host)
         let actual = try SSHConnectionSpec.parse(live.host)
         let name = actual.host.split(separator: "@").last?.lowercased() ?? ""
-        return expected == actual && !name.hasPrefix("127.") &&
-            !["", "local", "localhost", "::1", "[::1]", "0.0.0.0"].contains(name)
+        return faber_observe_input_remote_v1(expected == actual,
+            !name.utf8.contains(0) && faber_observe_classify_v1(name, 4) == 1)
     }
 }
 

@@ -151,6 +151,85 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             native_observation::faber_observe_capture_status_v1(identity, unique, visible) as u8,
             native_observation::faber_observe_capture_target_v1(unique, visible),
             native_observation::faber_observe_capture_session_v1(visible, enabled, gradable),
+            native_observation::daemon::faber_observe_linux_recipe_v1(
+                closed, expired, frozen, allow,
+            ) as u8,
+            native_observation::daemon::faber_observe_linux_inputs_v1(expired, frozen, allow) as u8,
+            native_observation::daemon::faber_observe_linux_demo_v1(frozen, allow) as u8,
+            native_observation::daemon::faber_observe_linux_bound_v1(
+                allow, writer, identity, unique,
+            ) as u8,
+            native_observation::daemon::faber_observe_linux_evidence_v1(
+                writer, identity, unique, visible,
+            ) as u8,
+            native_observation::daemon::faber_observe_linux_running_v1(identity, unique, visible)
+                as u8,
+            native_observation::daemon::faber_observe_linux_watch_v1(
+                unique, visible, enabled, gradable,
+            ) as u8,
+            native_observation::daemon::faber_observe_pilot_target_v1(visible, enabled, gradable)
+                as u8,
+            native_observation::daemon::faber_observe_pilot_config_v1(
+                enabled, gradable, rules, route,
+            ) as u8,
+            native_observation::daemon::faber_observe_pilot_identity_v1(
+                gradable, rules, route, frame,
+            ) as u8,
+            native_observation::daemon::faber_observe_pilot_binary_v1(rules, route) as u8,
+            native_observation::daemon::faber_observe_pilot_launch_v1(route, frame, failed) as u8,
+            native_observation::daemon::faber_observe_pilot_quit_v1(frame, failed, complete) as u8,
+            native_observation::daemon::faber_observe_input_linux_v1(
+                failed, complete, closed, expired,
+            ) as u8,
+            native_observation::daemon::faber_observe_input_managed_v1(complete, closed, expired)
+                as u8,
+            native_observation::daemon::faber_observe_input_remote_v1(closed, expired) as u8,
+            native_observation::daemon::faber_observe_input_windows_v1(expired, frozen) as u8,
+            native_observation::daemon::faber_observe_input_owner_v1(frozen, allow) as u8,
+            native_observation::daemon::faber_observe_sample_geometry_v1(allow, writer, identity)
+                as u8,
+            native_observation::daemon::faber_observe_sample_stable_v1(
+                writer, identity, unique, visible,
+            ) as u8,
+            native_observation::daemon::faber_observe_activity_epoch_v1(
+                identity, unique, visible, enabled,
+            ) as u8,
+            native_observation::daemon::faber_observe_activity_binding_v1(
+                unique, visible, enabled, gradable,
+            ) as u8,
+            native_observation::daemon::faber_observe_activity_hit_v1(
+                visible, enabled, gradable, rules,
+            ) as u8,
+            native_observation::daemon::faber_observe_activity_inside_v1(enabled, gradable) as u8,
+            native_observation::daemon::faber_observe_matrix_row_v1(gradable, rules, route, frame)
+                as u8,
+            native_observation::daemon::faber_observe_matrix_version_v1(rules, route) as u8,
+            native_observation::daemon::faber_observe_matrix_capture_v1(route, frame, failed) as u8,
+            native_observation::daemon::faber_observe_matrix_product_v1(frame, failed, complete)
+                as u8,
+            native_observation::daemon::faber_observe_matrix_target_v1(failed, complete) as u8,
+            native_observation::daemon::faber_observe_matrix_baseline_v1(complete, closed) as u8,
+            native_observation::daemon::faber_observe_matrix_attributed_v1(closed, expired) as u8,
+            native_observation::daemon::faber_observe_matrix_web_origin_v1(expired, frozen) as u8,
+            native_observation::daemon::faber_observe_matrix_route_v1(frozen, allow) as u8,
+            native_observation::daemon::faber_observe_matrix_ready_v1(allow, writer) as u8,
+            native_observation::daemon::faber_observe_input_mac_v1(
+                writer, identity, unique, visible,
+            ) as u8,
+            native_observation::daemon::faber_observe_sample_finish_v1(identity, unique, visible)
+                as u8,
+            native_observation::daemon::faber_observe_matrix_gap_v1(unique, visible, enabled) as u8,
+            native_observation::daemon::faber_observe_matrix_result_v1(visible, enabled),
+            native_observation::daemon::faber_observe_matrix_exit_v1(
+                enabled, gradable, rules, route,
+            ),
+            native_observation::daemon::faber_observe_matrix_session_v1(
+                gradable, rules, route, frame,
+            ),
+            native_observation::daemon::faber_observe_matrix_settings_v1(
+                rules, route, frame, failed,
+            ),
+            native_observation::daemon::faber_observe_matrix_candidate_v1(route, frame) as u8,
         ];
         println!(
             "[{write},{replay},{},{verdict},{cell},{summary},{badge},{count},{enabled_op},{verified},{action},{dry},{status},{range},{src},{admit_evidence},{scope},{job},{result},{submit},{describe},{dry_error},{provenance},{provision:?}]",

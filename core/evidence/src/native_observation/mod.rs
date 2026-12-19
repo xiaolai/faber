@@ -1,5 +1,6 @@
 //! Observation decisions consume a consistent snapshot. Native drivers own
 //! the OS process, image decoder, accessibility API and transport handles.
+pub mod daemon;
 pub mod media;
 
 #[no_mangle]

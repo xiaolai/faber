@@ -1,3 +1,4 @@
+import FaberRust
 #if !FABER_APP_STORE
 import FaberProtocol
 import FaberRuntime
@@ -13,10 +14,7 @@ struct LinuxPreview {
     let manifest: FaberManifest
 
     init?(path: String?, targetId: String, device: String?, bundle: String? = nil) throws {
-        let reserved = LinuxDesktop.allCases.contains {
-            let base = "faber-linux-" + $0.rawValue
-            return device == base || device == FaberRuntimeProfile.dev.vmNamePrefix + base
-        }
+        let reserved = device.map { !$0.utf8.contains(0) && faber_provision_desktop_v1($0, FaberRuntimeProfile.dev.vmNamePrefix) != 0 } ?? false
         let url = path.map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath() }
         let parsed = try url.map { try FaberManifest.load(from: $0) }
         guard let url, let parsed, let target = parsed.targets[targetId], let profile = target.desktop else {
@@ -24,12 +22,13 @@ struct LinuxPreview {
             return nil
         }
         let directory = "linux/\(profile.rawValue)"
-        guard target.platform == .linux, device == nil || profile.defaultDevice == device,
-              bundle == nil, target.app == "\(directory)/build/mochie-\(profile.rawValue)",
-              target.build?.on == .target, let argv = target.build?.argv,
-              argv == ["make", "-C", directory, "build"] || argv == ["make", "-C", directory, "build-dev"],
-              target.build?.cwd == nil, target.install == nil, (target.launchArgs ?? []).isEmpty,
-              Set(target.sourcePaths ?? []) == [directory, "core"] else {
+        guard faber_observe_linux_recipe_v1(target.platform == .linux, device == nil || profile.defaultDevice == device,
+                  bundle == nil && target.app == "\(directory)/build/mochie-\(profile.rawValue)", target.build?.on == .target),
+              let argv = target.build?.argv,
+              faber_observe_linux_inputs_v1(
+                argv == ["make", "-C", directory, "build"] || argv == ["make", "-C", directory, "build-dev"],
+                target.build?.cwd == nil && target.install == nil && (target.launchArgs ?? []).isEmpty,
+                Set(target.sourcePaths ?? []) == [directory, "core"]) else {
             throw JSONRPCError.invalid("Expected the matching on-target Mochie client recipe, shared core and \(profile.defaultDevice).")
         }
         buildDev = argv.last == "build-dev"
@@ -41,7 +40,7 @@ struct LinuxPreview {
 
     func scene(_ route: String) throws -> String {
         guard let open = manifest.routes[route]?.targets[targetId]?.open,
-              open.hasPrefix("demo:"), Self.scenes.contains(String(open.dropFirst(5))) else {
+              faber_observe_linux_demo_v1(open.hasPrefix("demo:"), Self.scenes.contains(String(open.dropFirst(5)))) else {
             throw JSONRPCError.invalid("This demo route is not declared for the Linux client.")
         }
         return String(open.dropFirst(5))
@@ -59,16 +58,17 @@ struct LinuxPreview {
 
     func launch(live: LiveSession, scene: String = "populated", theme: String = "system",
                 size: [Int], rebuild: Bool = true) throws -> [String: String] {
-        guard live.platform == .linux, live.host == "local", live.device == desktop.defaultDevice,
-              live.metadata["instance"] == desktop.defaultDevice,
-              live.metadata["targetId"] == targetId else {
+        guard faber_observe_linux_bound_v1(live.platform == .linux && live.host == "local", live.device == desktop.defaultDevice,
+                  live.metadata["instance"] == desktop.defaultDevice, live.metadata["targetId"] == targetId) else {
             throw JSONRPCError.offline("The Linux preview guest changed.")
         }
         let proof = try LinuxLiveAdapter().launchDesktop(
             desktop: desktop, instance: desktop.defaultDevice, projectRoot: root, scene: scene, theme: theme,
             width: size[0], height: size[1], rebuild: rebuild, buildDev: buildDev)
-        guard proof.projectKey == LinuxDesktopEvidence.key(for: root), proof.desktop == desktop,
-              proof.scene == scene, proof.theme == theme else {
+        guard faber_observe_linux_evidence_v1(proof.projectKey == LinuxDesktopEvidence.key(for: root), proof.desktop == desktop,
+                  proof.scene == scene, proof.theme == theme),
+              faber_observe_linux_running_v1(proof.pid > 1, proof.observedDesktop == (desktop == .gnome ? "gnome-shell" : "plasma"),
+                                              proof.nativeDesktop) else {
             throw JSONRPCError.offline("The running Linux preview did not match the project and scene.")
         }
         return ["linuxDesktop": desktop.rawValue, "linuxProject": proof.projectKey,
@@ -78,18 +78,17 @@ struct LinuxPreview {
     }
 
     func evidence(_ live: LiveSession) throws -> LinuxDesktopEvidence {
-        guard live.device == desktop.defaultDevice, live.host == "local",
-              live.metadata["instance"] == desktop.defaultDevice, live.metadata["targetId"] == targetId,
+        guard faber_observe_linux_bound_v1(live.platform == .linux && live.host == "local", live.device == desktop.defaultDevice,
+                  live.metadata["instance"] == desktop.defaultDevice, live.metadata["targetId"] == targetId),
               live.metadata["linuxDesktop"] == desktop.rawValue,
               live.metadata["linuxProject"] == LinuxDesktopEvidence.key(for: root) else {
             throw JSONRPCError.offline("The Linux client registration changed. Reopen the target.")
         }
         let proof = try LinuxLiveAdapter().inspectDesktop(desktop: desktop, instance: desktop.defaultDevice)
-        guard proof.desktop == desktop, proof.projectKey == live.metadata["linuxProject"],
-              String(proof.pid) == live.metadata["linuxPID"], proof.scene == live.metadata["linuxScene"],
-              proof.theme == live.metadata["theme"],
-              proof.observedDesktop == (live.metadata["linuxShell"] ?? "sway"),
-              String(proof.nativeDesktop) == (live.metadata["linuxNativeDesktop"] ?? "false") else {
+        guard faber_observe_linux_evidence_v1(proof.projectKey == live.metadata["linuxProject"], proof.desktop == desktop,
+                  proof.scene == live.metadata["linuxScene"], proof.theme == live.metadata["theme"]),
+              faber_observe_linux_running_v1(String(proof.pid) == live.metadata["linuxPID"],
+                proof.observedDesktop == live.metadata["linuxShell"], proof.nativeDesktop && live.metadata["linuxNativeDesktop"] == "true") else {
             throw JSONRPCError.offline("The Linux client process changed. Reopen the target.")
         }
         return proof
