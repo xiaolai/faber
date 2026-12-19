@@ -81,8 +81,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             missing == 1,
             control == 1,
         ) as u8;
+        let a = row[17] as u8;
+        let [x, y, z, w, v] = [18, 19, 20, 21, 22].map(|i| row[i] != 0);
+        let capacity = faber_parity_capacity_v1(a.into(), x, y, z, w);
+        let route = faber_parity_route_v1(a, x, y, z);
+        let publish = faber_parity_publish_v1(x, y, z, w);
+        let intent = faber_parity_intent_v1(a, x, y, z, w, v);
+        let fence = faber_parity_fence_v1(x, y, z, w) as u8;
         println!(
-            "[{decision},{},{web},{cell},{column},{refresh},{frame}]",
+            "[{decision},{},{web},{cell},{column},{refresh},{frame},{capacity},{route},{publish},{intent},{fence}]",
             result as u8
         );
     }

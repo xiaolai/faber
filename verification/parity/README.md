@@ -35,3 +35,19 @@ each group. The contracts cover session admission and publication, compensation
 after failed matrix inspection, viewport choice, reuse and retry of individual
 browser columns and suppression of captures for pinned boards. The host owns
 session identity, transport effects, persistence and delivery of observations.
+
+The extended result also includes frame acceptance (first five flags), then
+capacity, routing, publication, intent and the completion fence. Those five
+decisions reuse the column test vector in C argument order, starting with
+the action for capacity, routing and intent, and with the existence flag
+for publication and the fence. These are independent test inputs. Each row
+compares all twelve decisions with both the executable specification and an
+independent Python reference. Run `bash verification/parity/negative.sh "$RATTLE_SOURCE"`
+to verify that widening the preview capacity fails the proof.
+
+The 50 contracts apply to the twelve decision functions. Rust unit tests
+separately exercise session generation changes, polling exclusion, ownership
+and recovery of partially closed boards. Swift adapters retain native tasks,
+driver handles, frame data, transport requests, receipt projections and
+operation identities. The proof does not establish correctness of those
+adapters, browser processes, or the Rust implementation itself.

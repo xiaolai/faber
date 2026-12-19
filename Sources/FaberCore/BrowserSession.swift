@@ -1,0 +1,579 @@
+import CoreGraphics
+import FaberProtocol
+import Foundation
+import FaberRust
+import Observation
+
+package enum BrowserViewportPreset: String, CaseIterable {
+    case desktop = "Desktop"
+    case tablet = "Tablet"
+    case phone = "Phone"
+
+    package var width: Int {
+        switch self {
+        case .desktop: 1440
+        case .tablet: 768
+        case .phone: 390
+        }
+    }
+
+    package var height: Int {
+        switch self {
+        case .desktop: 900
+        case .tablet: 1024
+        case .phone: 844
+        }
+    }
+
+    package var title: String { "\(rawValue) · \(width) × \(height)" }
+}
+
+@Observable
+@MainActor
+package final class BrowserSession {
+    package struct Evidence {
+        package let receipt: ParityReceipt
+        package let frames: [ParityBrowser: CGImage]
+    }
+
+    package struct PinDraft {
+        package let boardID: String
+        package let browser: ParityBrowser
+        package let revision: String
+        package let x: Double
+        package let y: Double
+        package let operationID = UUID().uuidString
+
+        package init(boardID: String, browser: ParityBrowser, revision: String, x: Double, y: Double) {
+            self.boardID = boardID
+            self.browser = browser
+            self.revision = revision
+            self.x = x
+            self.y = y
+        }
+    }
+
+    package struct ScrollTarget: Equatable {
+        package let boardID: String
+        package let browser: ParityBrowser?
+        package let urls: [ParityBrowser: String]
+    }
+
+    private let send: @Sendable (ParityRequest) async throws -> ParityReceipt
+    private var lifecycle = FaberParitySession()
+    private var generation: UInt64 { lifecycle.generation }
+    private var ownsBoard: Bool { lifecycle.owned }
+    private enum Event: UInt8 { case clear, begin, finish, poll, capture, refreshed, own, join }
+    private func transition(_ event: Event, _ current: UInt64? = nil) {
+        lifecycle = faber_parity_session_v1(lifecycle, event.rawValue, current ?? generation)
+    }
+
+    private enum Intent: UInt8 { case submit, mode, preferences, scroll, join, mutate }
+    private enum Plan: UInt8 { case ignore, local, dispatch, attach, queue }
+    private func plan(_ intent: Intent, same: Bool = false, permitted: Bool = true) -> Plan {
+        Plan(rawValue: faber_parity_intent_v1(intent.rawValue, boardID != nil, isArchived,
+                                            isWorking, same, permitted)) ?? .ignore
+    }
+
+    private var didSeedAddress = false
+    private var displayedAddress = ""
+    private var pendingOpen: ParityRequest?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    private var pendingScroll: (target: ScrollTarget, request: ParityRequest)?
+
+    package private(set) var evidence: Evidence?
+    package private(set) var historicalEvidence: Evidence?
+    package var isWorking: Bool { lifecycle.working }
+    package var isRefreshing: Bool { lifecycle.capturing }
+    package private(set) var issue: String?
+    package private(set) var refreshIssue: String?
+    package private(set) var closeFailures: [String: String] = [:]
+    package private(set) var closingBoards: Set<String> = []
+    package private(set) var boards: [ParityBoardInfo] = []
+    package private(set) var pinDraft: PinDraft?
+    package private(set) var reviewedNoteID: String?
+    package var address = ""
+    package var mode: ParityMode = .preview
+    package var width = BrowserViewportPreset.desktop.width
+    package var height = BrowserViewportPreset.desktop.height
+    package var theme = "system"
+    package var locale = "system"
+    package var isLive = true
+    package var isSynced = true
+    package var isPinning = false
+    package var noteText = ""
+    package var focusedBrowser: ParityBrowser = .webkit
+    package var isEnlarged = false
+
+    package var boardID: String? { evidence?.receipt.id }
+    package var isArchived: Bool { evidence?.receipt.archived == true }
+    private var boardAccess: WorkbenchWorkflow.Access {
+        WorkbenchWorkflow.access(archived: isArchived, board: boardID, revision: evidence?.receipt.revision != nil,
+            frames: evidence?.frames.isEmpty == false, working: isWorking, pin: hasActivePin,
+            history: reviewedNoteID != nil, draft: pinDraft?.boardID)
+    }
+    package var canPin: Bool { boardAccess.contains(.pin) }
+    package var shownEvidence: Evidence? { reviewedNoteID == nil ? evidence : historicalEvidence }
+    package var focusedScroll: Double {
+        if let pendingScroll, pendingScroll.target == scrollTarget, let fraction = pendingScroll.request.scroll {
+            return fraction
+        }
+        return evidence?.receipt.columns.first { $0.browser == focusedBrowser }?.scroll ?? 0
+    }
+    package var scrollTarget: ScrollTarget? {
+        guard let receipt = evidence?.receipt, let boardID = receipt.id,
+              boardAccess.contains(.scroll) else { return nil }
+        let browser = isSynced ? nil : focusedBrowser
+        var urls: [ParityBrowser: String] = [:]
+        for column in receipt.columns where browser == nil || browser == column.browser {
+            urls[column.browser] = column.url
+        }
+        return ScrollTarget(boardID: boardID, browser: browser, urls: urls)
+    }
+    package var draftUnavailable: Bool { boardAccess.contains(.invalidDraft) }
+    private var hasActivePin: Bool { isPinning || pinDraft != nil }
+
+    package init(send: @escaping @Sendable (ParityRequest) async throws -> ParityReceipt) {
+        self.send = send
+    }
+
+    package func seedAddress(_ suggestion: String?) {
+        guard !didSeedAddress else { return }
+        didSeedAddress = true
+        if address.isEmpty, let suggestion, Self.webURL(suggestion) != nil {
+            address = suggestion
+        }
+    }
+
+    package func focus(_ browser: ParityBrowser) {
+        focusedBrowser = browser
+        updateAddress()
+    }
+
+    package func submitAddress() async {
+        guard let url = Self.webURL(address) else {
+            issue = "Enter an HTTP or HTTPS URL, such as http://localhost:3000."
+            return
+        }
+        let effect = plan(.submit)
+        guard effect != .ignore else { return }
+        if effect == .attach {
+            await open(url, in: mode)
+        } else {
+            displayedAddress = address
+            await navigate(to: url, from: focusedBrowser)
+        }
+    }
+
+    package func selectMode(_ selected: ParityMode) async {
+        let effect = plan(.mode, same: selected == mode)
+        guard effect != .ignore else { return }
+        if effect == .local {
+            mode = selected
+            return
+        }
+        guard let url = boardURL ?? Self.webURL(address) else {
+            issue = "Enter an HTTP or HTTPS URL to switch modes."
+            return
+        }
+        await open(url, in: selected)
+    }
+
+    package func selectViewport(_ preset: BrowserViewportPreset) async {
+        let effect = plan(.preferences)
+        guard effect != .ignore else { return }
+        if effect == .local {
+            width = preset.width
+            height = preset.height
+            return
+        }
+        await update(ParityRequest(op: .navigate, id: boardID, width: preset.width, height: preset.height))
+    }
+
+    package func selectTheme(_ selection: String) async {
+        let effect = plan(.preferences)
+        guard effect != .ignore else { return }
+        if effect == .local { theme = selection; return }
+        await update(ParityRequest(op: .navigate, id: boardID, theme: selection))
+    }
+
+    package func selectLocale(_ selection: String) async {
+        let effect = plan(.preferences)
+        guard effect != .ignore else { return }
+        if effect == .local { locale = selection; return }
+        await update(ParityRequest(op: .navigate, id: boardID, locale: selection))
+    }
+
+    package func linkURL(_ href: String, in column: ParityColumn) -> String? {
+        let base = URL(string: column.url)
+        guard let target = URL(string: href, relativeTo: base)?.absoluteURL else { return nil }
+        return Self.webURL(target.absoluteString)
+    }
+
+    package func navigate(to url: String, from browser: ParityBrowser) async {
+        guard plan(.mutate) == .dispatch, let boardID else { return }
+        focus(browser)
+        await update(ParityRequest(op: .navigate, id: boardID, url: url, browser: isSynced ? nil : browser))
+    }
+
+    package func reload() async {
+        guard plan(.mutate) == .dispatch, let boardID else { return }
+        await update(ParityRequest(op: .reload, id: boardID, browser: isSynced ? nil : focusedBrowser))
+    }
+
+    package func scroll(to fraction: Double, target requestedTarget: ScrollTarget? = nil) async {
+        guard let target = scrollTarget else { return }
+        let effect = plan(.scroll, permitted: requestedTarget == nil || requestedTarget == target)
+        guard effect != .ignore else { return }
+        let request = ParityRequest(op: .scroll, id: target.boardID, browser: target.browser, scroll: fraction)
+        if effect == .queue {
+            pendingScroll = (target, request)
+        } else {
+            await withBoardAction { current in
+                guard target == scrollTarget else { return }
+                _ = await read(request, generation: current)
+            }
+        }
+    }
+
+    package func listBoards() async {
+        guard !isWorking else { return }
+        do {
+            let receipt = try await send(ParityRequest(op: .list))
+            if receipt.ok { boards = receipt.boards }
+            else { issue = receipt.message }
+        } catch {
+            issue = error.localizedDescription
+        }
+    }
+
+    package func join(_ id: String) async {
+        guard plan(.join, same: id == boardID) == .attach else { return }
+        await changeBoard(ParityRequest(op: .status, id: id), ownNewBoard: false)
+    }
+
+    package func monitor() async {
+        while !Task.isCancelled {
+            await refresh()
+            do {
+                try await Task.sleep(for: .milliseconds(1200))
+            } catch {
+                return
+            }
+        }
+    }
+
+    package func deactivate() {
+        let oldBoard = ownsBoard ? boardID : nil
+        let pendingRefresh = refreshTask
+        clearBoard()
+        if let oldBoard {
+            Task {
+                await pendingRefresh?.value
+                await close(oldBoard)
+            }
+        }
+    }
+
+    private func clearBoard(preservingDraft: Bool = false) {
+        transition(.clear)
+        refreshTask = nil
+        pendingScroll = nil
+        isEnlarged = false
+        evidence = nil
+        stopReviewing()
+        isPinning = false
+        if !preservingDraft { cancelDraft() }
+        issue = nil
+        refreshIssue = nil
+        pendingOpen = nil
+    }
+
+    package func startPin(browser: ParityBrowser, x: Double, y: Double) {
+        guard let boardID, let revision = evidence?.receipt.revision,
+              faber_parity_fence_v1(canPin, !isRefreshing, historicalEvidence == nil,
+                                    evidence?.frames[browser] != nil) else { return }
+        focus(browser)
+        pinDraft = PinDraft(boardID: boardID, browser: browser, revision: revision, x: x, y: y)
+        isPinning = false
+        noteText = ""
+        issue = nil
+    }
+
+    package func sendNote() async {
+        guard let draft = pinDraft, !draftUnavailable,
+              !noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let request = ParityRequest(
+            op: .mark, id: draft.boardID, browser: draft.browser, revision: draft.revision,
+            x: draft.x, y: draft.y, note: noteText, operationId: draft.operationID
+        )
+        if await update(request), pinDraft?.operationID == draft.operationID {
+            cancelDraft()
+        }
+    }
+
+    package func cancelDraft() {
+        pinDraft = nil
+        isPinning = false
+        noteText = ""
+    }
+
+    package func review(_ note: ParityNote) async {
+        guard let evidence, let id = evidence.receipt.id else { return }
+        let current = generation
+        reviewedNoteID = note.id
+        historicalEvidence = nil
+        focus(note.browser)
+        var receipt = evidence.receipt
+        receipt.columns = note.columns
+        receipt.revision = note.revision
+        receipt.mode = note.mode
+        receipt.width = note.width
+        receipt.height = note.height
+        receipt.theme = note.theme
+        receipt.locale = note.locale
+        receipt.findings = []
+        let frames = await loadFrames(receipt)
+        guard faber_parity_fence_v1(current == generation, reviewedNoteID == note.id, boardID == id, !Task.isCancelled) else { return }
+        historicalEvidence = Evidence(receipt: receipt, frames: frames)
+    }
+
+    package func stopReviewing() {
+        reviewedNoteID = nil
+        historicalEvidence = nil
+    }
+
+    private func open(_ url: String, in mode: ParityMode) async {
+        guard !isWorking else { return }
+        let request = ParityRequest(
+            op: .open, mode: mode, url: url, width: width, height: height, theme: theme,
+            locale: locale, operationId: pendingOpen?.operationId
+        )
+        var attempt = request
+        if request != pendingOpen || attempt.operationId == nil {
+            attempt.operationId = UUID().uuidString
+        }
+        pendingOpen = attempt
+        await changeBoard(attempt, ownNewBoard: true)
+    }
+
+    private func changeBoard(_ request: ParityRequest, ownNewBoard: Bool) async {
+        await withBoardAction { current in
+            do {
+                let receipt = try await send(request)
+                if current == generation && ownNewBoard { pendingOpen = nil }
+                guard let newBoard = receipt.id, receipt.ok || !receipt.columns.isEmpty else {
+                    if current == generation { issue = receipt.message }
+                    return
+                }
+                let frames = await loadFrames(receipt)
+                let oldBoard = ownsBoard ? boardID : nil
+                let change = WorkbenchWorkflow.change(current: current == generation, ownsNew: ownNewBoard,
+                                                      prior: oldBoard, next: newBoard)
+                switch change {
+                case .ignore: return
+                case .dispose:
+                    await close(newBoard)
+                    return
+                case .install, .replace: break
+                }
+                transition(ownNewBoard ? .own : .join, current)
+                cancelDraft()
+                stopReviewing()
+                focusedBrowser = (receipt.archived ? receipt.notes.last?.browser : nil)
+                    ?? receipt.columns.first?.browser ?? .webkit
+                apply(Evidence(receipt: receipt, frames: frames))
+                refreshIssue = receipt.ok ? nil : receipt.message
+                address = boardURL ?? request.url ?? address
+                displayedAddress = address
+                if change == .replace, let oldBoard { await close(oldBoard) }
+            } catch {
+                if current == generation { issue = error.localizedDescription }
+            }
+        }
+    }
+
+    @discardableResult
+    private func update(_ request: ParityRequest) async -> Bool {
+        guard !isArchived else { return false }
+        return await withBoardAction { current in
+            guard !isArchived else {
+                issue = "This board is now saved. Open a new board to continue."
+                return false
+            }
+            return await read(request, generation: current)
+        } ?? false
+    }
+
+    @discardableResult
+    private func withBoardAction<Result>(_ action: @MainActor (UInt64) async -> Result) async -> Result? {
+        guard !isWorking else { return nil }
+        let current = generation
+        transition(.begin, current)
+        issue = nil
+        await refreshTask?.value
+        guard current == generation else { return nil }
+        defer { transition(.finish, current) }
+        let result = await action(current)
+        while current == generation, let scroll = pendingScroll {
+            if scroll.target == scrollTarget {
+                _ = await read(scroll.request, generation: current)
+            }
+            if faber_parity_fence_v1(current == generation, pendingScroll?.target == scroll.target,
+                                     pendingScroll?.request == scroll.request, lifecycle.working) {
+                pendingScroll = nil
+            }
+        }
+        return result
+    }
+
+    package func refresh() async {
+        guard let operation = BrowserWorkflow.refresh(
+            archived: isArchived, working: isWorking, pending: lifecycle.polling,
+            attached: boardID != nil, live: isLive, pinned: hasActivePin
+        ), let boardID else { return }
+        let current = generation
+        transition(operation == .capture ? .capture : .poll, current)
+        let task = Task {
+            _ = await read(ParityRequest(op: operation, id: boardID), generation: current, isRefresh: true)
+            guard current == generation else { return }
+            transition(.refreshed, current)
+            refreshTask = nil
+        }
+        refreshTask = task
+        await task.value
+    }
+
+    private func read(_ request: ParityRequest, generation current: UInt64, isRefresh: Bool = false) async -> Bool {
+        do {
+            var receipt = try await send(request)
+            func disposition() -> WorkbenchWorkflow.Read {
+                WorkbenchWorkflow.read(request, receipt, current: current == generation, board: boardID,
+                    closed: request.id.map { Self.isClosed(receipt, id: $0) } ?? false,
+                    refreshing: isRefresh, pinned: hasActivePin)
+            }
+            if disposition() == .reconcile, let id = request.id,
+               let status = try? await send(ParityRequest(op: .status, id: id)),
+               status.archived || Self.isClosed(status, id: id) {
+                receipt = status
+            }
+            switch disposition() {
+            case .stale: return false
+            case .close:
+                if let id = request.id { closeFailures[id] = nil }
+                clearBoard(preservingDraft: true)
+                recordIssue(receipt.message, isRefresh: isRefresh)
+                return false
+            case .reject, .reconcile:
+                recordIssue(receipt.message, isRefresh: isRefresh)
+                return false
+            case .mismatch:
+                recordIssue("The daemon returned a different board. Rejoin the current board and try again.", isRefresh: isRefresh)
+                return false
+            case .preserve: return receipt.ok
+            case .install: break
+            }
+            let frames = await loadFrames(receipt, reusing: evidence)
+            switch disposition() {
+            case .install: break
+            case .preserve: return receipt.ok
+            default: return false
+            }
+            apply(Evidence(receipt: receipt, frames: frames))
+            recordIssue(receipt.ok ? nil : receipt.message, isRefresh: isRefresh)
+            return receipt.ok && !receipt.archived
+        } catch {
+            if current == generation { recordIssue(error.localizedDescription, isRefresh: isRefresh) }
+            return false
+        }
+    }
+
+    private static func isClosed(_ status: ParityReceipt, id: String) -> Bool {
+        !status.ok && status.code == "conflict" && status.id == id && status.columns.isEmpty && !status.archived
+    }
+
+    private func apply(_ result: Evidence) {
+        let wasArchived = isArchived
+        evidence = result
+        let receipt = result.receipt
+        if receipt.archived {
+            transition(.join)
+            if let id = receipt.id { closeFailures[id] = nil }
+            if !wasArchived {
+                issue = nil
+                refreshIssue = nil
+                focusedBrowser = receipt.notes.last?.browser ?? focusedBrowser
+                isPinning = false
+            }
+        }
+        mode = receipt.mode
+        width = receipt.width
+        height = receipt.height
+        theme = receipt.theme
+        locale = receipt.locale
+        updateAddress()
+    }
+
+    private func recordIssue(_ message: String?, isRefresh: Bool) {
+        if isRefresh { refreshIssue = message }
+        else { issue = message }
+    }
+
+    private var boardURL: String? {
+        guard let columns = evidence?.receipt.columns else { return nil }
+        let focusedURL = columns.first { $0.browser == focusedBrowser }.flatMap { Self.webURL($0.url) }
+        return focusedURL ?? columns.lazy.compactMap { Self.webURL($0.url) }.first
+    }
+
+    private func updateAddress() {
+        guard let newAddress = boardURL else { return }
+        if address == displayedAddress || address.isEmpty {
+            address = newAddress
+        }
+        displayedAddress = newAddress
+    }
+
+    private func loadFrames(_ receipt: ParityReceipt, reusing previous: Evidence? = nil) async -> [ParityBrowser: CGImage] {
+        await ParityFrames.load(receipt, reusing: previous.map { ($0.receipt, $0.frames) }, send: send)
+    }
+
+    package func closeCurrentBoard() async {
+        guard plan(.mutate) == .dispatch, let id = boardID else { return }
+        await withBoardAction { current in
+            guard !isArchived, await close(id), generation == current else { return }
+            clearBoard()
+        }
+    }
+
+    package func retryClose(_ id: String) async {
+        guard closeFailures[id] != nil else { return }
+        if id == boardID && !isArchived {
+            await closeCurrentBoard()
+        } else {
+            await close(id)
+        }
+    }
+
+    @discardableResult
+    private func close(_ id: String) async -> Bool {
+        guard closingBoards.insert(id).inserted else { return false }
+        defer { closingBoards.remove(id) }
+        do {
+            let response = try await send(.init(op: .close, id: id))
+            if response.ok {
+                closeFailures[id] = nil
+                return true
+            }
+            closeFailures[id] = response.message.isEmpty ? "The daemon could not close this board." : response.message
+        } catch {
+            closeFailures[id] = error.localizedDescription
+        }
+        return false
+    }
+
+    package static func webURL(_ input: String) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ParityRequest.validURL(trimmed) else { return nil }
+        return URLComponents(string: trimmed)?.url?.absoluteString
+    }
+}

@@ -1,5 +1,6 @@
 #if !FABER_APP_STORE
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import Foundation
 
@@ -17,8 +18,19 @@ actor ParityEngine {
         var open: ParityRequest
         var result: ParityReceipt
         var frames: [ParityBrowser: Data] = [:]
-        var started = Set<ParityBrowser>()
-        var closing = false
+        var state = FaberParityBoard()
+        enum Event: UInt8 { case begin, finish, started, stopped, retryClose }
+        mutating func transition(_ event: Event, _ mask: UInt8 = 0) {
+            state = faber_parity_board_v1(state, event.rawValue, mask)
+        }
+
+        static func bit(_ browser: ParityBrowser) -> UInt8 {
+            switch browser {
+            case .webkit: 1
+            case .chromium: 2
+            case .firefox: 4
+            }
+        }
     }
     private struct Sample: Sendable {
         var column: ParityColumn
@@ -30,7 +42,7 @@ actor ParityEngine {
     private var boards: [String: Board] = [:]
     // A duplicate open enters through a different router lane than a close
     // or refresh. Never return the previous revision during that await.
-    private var busy = Set<String>()
+    private var opening = FaberParityBoard()
     var openIDs: [String] { Array(boards.keys) }
 
     init(ledger: SQLiteLedger, artifacts: ArtifactStore, preview: any ParityDriving = ParityPreviewDriver(),
@@ -55,21 +67,43 @@ actor ParityEngine {
             }
             return .init(boards: active + saved)
         }
-        guard busy.insert(key).inserted else { return .conflict("A request is in progress. Retry after it finishes.") }
-        defer { busy.remove(key) }
+        let lane: UInt8 = switch request.op {
+        case .open, .notes, .frame: 0
+        case .close: 1
+        case .status: 2
+        case .mark: 3
+        default: 4
+        }
+        let state = request.op == .open ? opening : boards[key]?.state ?? FaberParityBoard()
+        let route = faber_parity_route_v1(lane, boards[key] != nil, state.closing, state.busy)
         do {
+            switch route {
+            case 0: return .conflict("A request is in progress. Retry after it finishes.")
+            case 1, 6: break
+            case 2: return .init(id: key)
+            case 3: return try evidence.archivedBoard(key)
+            case 4: return .conflict("Retry close to release this board.")
+            default: return .conflict("Board is closed. Open a new one or read saved notes.")
+            }
+            if request.op == .open { opening = faber_parity_board_v1(opening, 0, 0) }
+            else { boards[key]?.transition(.begin) }
+            defer {
+                if request.op == .open { opening = faber_parity_board_v1(opening, 1, 0) }
+                else { boards[key]?.transition(.finish) }
+            }
             switch request.op {
             case .open:
-                if let (id, existing) = boards.first(where: { $0.value.open.operationId == request.operationId }) {
-                    guard !busy.contains(id), !existing.closing else {
-                        return .conflict("Board is busy or closing. Check its status before retrying.")
-                    }
-                    guard existing.open == request else { return .conflict("Reuse the original request or change operationId.") }
-                    return existing.result
-                }
+                let existing = boards.values.first { $0.open.operationId == request.operationId }
                 let mode = request.mode ?? .preview
-                guard boards.values.filter({ $0.result.mode == mode }).count < (mode == .verify ? 1 : 3) else {
-                    return .conflict("Close another \(mode.rawValue) board first. Use list to find open boards.")
+                let count = boards.values.filter { $0.result.mode == mode }.count
+                switch faber_parity_capacity_v1(UInt64(count), mode == .verify, existing != nil,
+                                                existing?.state.busy == true || existing?.state.closing == true,
+                                                existing?.open == request) {
+                case 0: break
+                case 1: return existing?.result ?? .conflict("Board not found.")
+                case 2: return .conflict("Board is busy or closing. Check its status before retrying.")
+                case 3: return .conflict("Reuse the original request or change operationId.")
+                default: return .conflict("Close another \(mode.rawValue) board first. Use list to find open boards.")
                 }
                 let id = UUID().uuidString
                 let result = ParityReceipt(id: id, mode: mode, width: request.width ?? 1280, height: request.height ?? 800,
@@ -85,14 +119,9 @@ actor ParityEngine {
                     return .init(id: key, mode: current.result.mode, revision: request.revision, data: bytes)
                 }
                 return try evidence.frame(request)
-            case .close where boards[key] == nil:
-                return .init(id: key)
-            case .status where boards[key] == nil:
-                return try evidence.archivedBoard(key)
             default:
                 guard var board = boards[key] else { return .conflict("Board is closed. Open a new one or read saved notes.") }
                 if request.op == .status { return board.result }
-                guard !board.closing || request.op == .close else { return .conflict("Retry close to release this board.") }
                 if request.op == .mark {
                     let response = try evidence.mark(request, current: board.result, frames: board.frames)
                     if response.ok {
@@ -123,9 +152,9 @@ actor ParityEngine {
             for browser in ParityBrowser.allCases {
                 let previous = original.result.columns.first { $0.browser == browser }
                 let plan = BrowserWorkflow.dispatch(
-                    action, exists: previous != nil, closing: original.closing,
+                    action, exists: previous != nil, closing: original.state.closing,
                     other: request.browser.map { $0 != browser } ?? false, problem: previous?.problem != nil,
-                    started: original.started.contains(browser),
+                    started: original.state.started & Board.bit(browser) != 0,
                     resize: request.url == nil && (mode == .verify || result.locale == original.result.locale)
                 )
                 if plan == .reuse {
@@ -142,26 +171,26 @@ actor ParityEngine {
             for await sample in group {
                 columns[sample.column.browser] = sample.column
                 board.frames[sample.column.browser] = sample.image
-                if sample.image != nil { board.started.insert(sample.column.browser) }
-                else if action != .capture { board.started.remove(sample.column.browser) }
+                if sample.image != nil { board.transition(.started, Board.bit(sample.column.browser)) }
+                else if action != .capture { board.transition(.stopped, Board.bit(sample.column.browser)) }
             }
         }
         result.columns = ParityBrowser.allCases.compactMap { columns[$0] }
-        if action == .close {
-            if result.columns.allSatisfy({ $0.problem == nil }) {
-                boards[id] = nil
-                return .init(id: id, mode: mode)
-            }
-            board.closing = true
-        }
         let changedSettings = result.width != original.result.width || result.height != original.result.height
             || result.theme != original.result.theme || result.locale != original.result.locale
-        if changedSettings || result.columns != original.result.columns || action == .close {
+        let publication = faber_parity_publish_v1(action == .close, result.columns.contains { $0.problem != nil },
+                                                   changedSettings, result.columns != original.result.columns)
+        if publication == 0 {
+            boards[id] = nil
+            return .init(id: id, mode: mode)
+        }
+        if publication == 1 { board.transition(.retryClose) }
+        if publication != 4 {
             result.revision = UUID().uuidString
-            result.findings = ParityComparison.findings(result.columns, previous: changedSettings ? [] : original.result.columns)
+            result.findings = ParityComparison.findings(result.columns, previous: publication == 2 ? [] : original.result.columns)
         }
         result.updateAvailability()
-        if board.closing { result.message = "Some sessions could not close. Retry close." }
+        if board.state.closing { result.message = "Some sessions could not close. Retry close." }
         board.result = result
         boards[id] = board
         return result

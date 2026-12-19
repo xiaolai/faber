@@ -52,7 +52,25 @@ def reference(history, prior, clipped, missing, control, same, kind, bits, op, k
     if exists and reuse:
         dispatch = 1
     refresh = 0 if archived or working or pending or not attached else 1 + int(live and not pinned)
-    return [hint, int(metric), web, cell, dispatch, refresh, int(all([history, prior, clipped, missing, control]))]
+    capacity = (2 if other else 1 if problem else 3) if closing else 4 if action >= (1 if exists else 3) else 0
+    route = 0 if other else 1 if action == 0 else (2 if action == 1 else 3 if action == 2 else 5) if not exists else 4 if closing and action > 2 else 6
+    publish = closing if exists else 2 if other else 3 if problem else 4
+    intent = 0
+    if action == 3 and started and other:
+        intent = 4
+    elif not other:
+        if action == 4:
+            intent = 0 if problem else 3
+        elif action == 0:
+            intent = 3 if not exists or closing else 2
+        elif not closing:
+            if action == 1 and not problem:
+                intent = 3 if exists else 1
+            elif action == 2:
+                intent = 2 if exists else 1
+            elif exists and (action == 5 or (action == 3 and started)):
+                intent = 2
+    return [hint, int(metric), web, cell, dispatch, refresh, int(all([history, prior, clipped, missing, control])), capacity, route, publish, intent, int(all([exists, closing, other, problem]))]
 
 
 def compare(rows, model, rust):

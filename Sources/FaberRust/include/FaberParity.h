@@ -23,3 +23,19 @@ uint8_t faber_parity_column_v1(uint8_t action, bool exists, bool closing, bool o
 // 0 skip, 1 status, 2 capture.
 uint8_t faber_parity_refresh_v1(bool archived, bool working, bool pending, bool attached, bool live, bool pinned);
 bool faber_parity_frame_v1(bool ok, bool board, bool revision, bool bytes, bool digest);
+
+// 0 create, 1 replay, 2 busy, 3 conflicting identity, 4 capacity.
+uint8_t faber_parity_capacity_v1(uint64_t count, bool verify, bool duplicate, bool unavailable, bool equal);
+// Request 0 read/open, 1 close, 2 status, 3 mark, 4 mutate.
+// Result 0 busy, 1 independent, 2 closed, 3 archive, 4 closing, 5 missing, 6 dispatch.
+uint8_t faber_parity_route_v1(uint8_t action, bool exists, bool closing, bool busy);
+// 0 remove, 1 retry close, 2 reset comparison, 3 new revision, 4 unchanged.
+uint8_t faber_parity_publish_v1(bool close, bool failed, bool settings, bool columns);
+// Input 0 submit, 1 mode, 2 preferences, 3 scroll, 4 join, 5 mutate.
+// Result 0 ignore, 1 local, 2 dispatch, 3 attach, 4 queue.
+uint8_t faber_parity_intent_v1(uint8_t action, bool attached, bool saved, bool working, bool same, bool permitted);
+bool faber_parity_fence_v1(bool current, bool same, bool good, bool ready);
+typedef struct { uint64_t generation; bool working, polling, capturing, owned; } FaberParitySession;
+FaberParitySession faber_parity_session_v1(FaberParitySession, uint8_t event, uint64_t generation);
+typedef struct { uint8_t started; bool closing, busy; } FaberParityBoard;
+FaberParityBoard faber_parity_board_v1(FaberParityBoard, uint8_t event, uint8_t mask);
