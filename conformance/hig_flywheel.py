@@ -16,6 +16,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from urllib.parse import quote
 from typing import Any, Dict, Optional, Sequence
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -27,10 +28,7 @@ from conformance import asset_gate
 from conformance.stale_citation import classify
 from conformance.yaml_compat import loads_yaml
 
-REQUIRED = (
-    "id", "rule_id", "platform", "tier", "official_citation", "threshold",
-    "since", "native_fix", "golden_snippet",
-)
+REQUIRED = tuple(evaluate("scar-fields"))
 
 
 def _quote(value: Any) -> str:
@@ -90,7 +88,7 @@ def learn(
     detect: str = "",
     confidence: str = "measured",
 ) -> Dict[str, Any]:
-    if not scar_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}", scar_id):
+    if not evaluate("scar-id", quote(scar_id or "") or "-"):
         raise ValueError("Scar id must be a short token.")
     inbox.mkdir(parents=True, exist_ok=True)
     bundle = inbox / scar_id
@@ -189,7 +187,7 @@ def promote(
         good_ids = _asset_ids(good, platform)
         bad_hit, good_hit = rule_id in bad_ids, bool(good_ids)
         has_clean = clean is not None and clean.exists()
-        clean_ids = _asset_ids(clean, platform) if has_clean and bad_hit and not good_hit else []
+        clean_ids = _asset_ids(clean, platform) if evaluate("clean-probe", has_clean, bad_hit, good_hit) else []
         clean_hit = bool(clean_ids)
         problems = (f"bad fixture did not fail {rule_id} (got {bad_ids})",
                     f"good fixture failed: {good_ids}", f"clean corpus false positives: {clean_ids}")
@@ -200,7 +198,7 @@ def promote(
         bad_hit = _static_hits(bad, pattern)
         good_hit = bad_hit and _static_hits(good, pattern)
         has_clean = clean is not None and any(clean.rglob("*"))
-        clean_hit = has_clean and bad_hit and not good_hit and _static_hits(clean, pattern)
+        clean_hit = evaluate("clean-probe", has_clean, bad_hit, good_hit) and _static_hits(clean, pattern)
         problems = ("bad fixture did not match the detect pattern.", "good fixture still matches the detect pattern.",
                     "clean corpus false positive: detect pattern matched.")
     else:

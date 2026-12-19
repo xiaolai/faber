@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":2}}"#);
+        println!(r#"{{"protocol":3}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -143,6 +143,15 @@ fn main() -> ExitCode {
                 guidelines::identity(native, sdk, a, b, c, d),
             ];
             println!("{guidelines:?}");
+            let evidence = [
+                u8::from(evidence::rubric_rule(native, sdk, a)),
+                u8::from(evidence::usable(native, sdk, a)),
+                evidence::review_source(native, sdk, a, b),
+                u8::from(evidence::visible(native, sdk, a, b)),
+                evidence::radar_policy(native, sdk),
+                u8::from(evidence::clean_probe(native, sdk, a)),
+            ];
+            println!("{evidence:?}");
         }
         return ExitCode::SUCCESS;
     }

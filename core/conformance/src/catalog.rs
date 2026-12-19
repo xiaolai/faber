@@ -57,7 +57,7 @@ pub fn promote(
         6
     }
 }
-const INTERVAL_SECONDS: u32 = 21_600;
+pub(crate) const INTERVAL_SECONDS: u32 = 21_600;
 
 pub fn refresh(due: bool, force: bool, recent: bool, available: bool) -> u8 {
     if due && !force && recent {

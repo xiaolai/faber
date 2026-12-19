@@ -60,13 +60,7 @@ def cleanup_legacy_radar_agents(launch_agents_dir: Optional[Path] = None) -> lis
     return cleaned
 
 INTERVAL_SECONDS = decide("interval")
-CADENCE = {
-    "runAtLoad": True,
-    "startIntervalSeconds": INTERVAL_SECONDS,
-    "daily": "03:15",
-    "weekly": "Sunday 04:00",
-    "monthly": "day 1 02:30",
-}
+CADENCE = decide("radar-cadence")
 
 
 def _now() -> dt.datetime:
@@ -139,16 +133,17 @@ def refresh(
         if action == 0:
             return _receipt("NOT_DUE", stamp, alerts=[], detail="The 6h radar interval has not elapsed.")
         if action == 1:
-            return _receipt("INFRA", stamp, alerts=[], detail=f"Guidelines directory is missing: {guidelines}", exit_code=3)
+            return _receipt("INFRA", stamp, alerts=[], detail=f"Guidelines directory is missing: {guidelines}")
 
         ledger_path = guidelines / "citations.lock.json"
         ledger = load_ledger(ledger_path) if ledger_path.is_file() else {}
         judged = evaluate(ledger, observed or {}, scan_rule_citations(guidelines))
+        flags, policy = decide("radar-policy", bool(judged["staleRules"]), auto_promote_safe)
         alerts = []
-        if judged["staleRules"]:
+        if flags & 1:
             alerts.append({"kind": "STALE_CITATION", "message": judged["atlasNote"]})
         quarantine = []
-        if auto_promote_safe:
+        if flags & 2:
             quarantine.append({
                 "reason": "auto-promote-safe is report-only in Wave 3. rules.yaml and pins.lock.json were not modified.",
             })
@@ -158,7 +153,7 @@ def refresh(
         receipt["atlasNote"] = judged["atlasNote"]
         receipt["citations"] = judged["citations"]
         receipt["autoPromoted"] = []
-        receipt["promotionPolicy"] = "report-only"
+        receipt["promotionPolicy"] = policy
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(json.dumps({"lastRun": stamp, "status": receipt["status"]}, indent=2), encoding="utf-8")
         return receipt
@@ -173,10 +168,9 @@ def _receipt(
     *,
     alerts: list,
     detail: str,
-    exit_code: Optional[int] = None,
     quarantine: Optional[list] = None,
 ) -> Dict[str, Any]:
-    code = exit_code if exit_code is not None else {"INFRA": 3, "USAGE": 2}.get(status, 0)
+    code = decide("radar-exit", status)
     return {
         "schemaVersion": "1.0",
         "status": status,
@@ -218,7 +212,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             observed=observed,
         )
     except ValueError as error:
-        report = _receipt("USAGE", _now().strftime("%Y-%m-%dT%H:%M:%SZ"), alerts=[], detail=str(error), exit_code=2)
+        report = _receipt("USAGE", _now().strftime("%Y-%m-%dT%H:%M:%SZ"), alerts=[], detail=str(error))
     use_compact = (not args.full) and (args.compact or args.json)
     if use_compact and report.get("status") == "OK":
         cap = max(0, min(500, args.limit))

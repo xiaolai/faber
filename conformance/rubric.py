@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
@@ -13,7 +12,7 @@ from .core_adapter import evaluate
 from .grader import Image, Rect, extract_geometry_from_inspect, observation_infra_reason
 from .guidelines import load_platform_patterns, platform_key
 
-MAX_SCREENS = 12
+MAX_SCREENS = evaluate("rubric-config", False)[0]
 
 
 def local_artifact(root: Path, value: Any) -> Optional[Path]:
@@ -41,7 +40,8 @@ def _read(file: Optional[Path]) -> dict:
 
 def _usable(data: dict, platform: str) -> bool:
     declared = data.get("platform") or data.get("os")
-    return (not declared or platform_key(declared) == platform) and not observation_infra_reason(data, platform)
+    return evaluate("rubric-usable", bool(declared), platform_key(declared) == platform,
+                    bool(observation_infra_reason(data, platform)))
 
 
 def _bundle_screens(root: Path, platform: str) -> Iterator[Tuple[str, dict, Optional[Path]]]:
@@ -84,9 +84,8 @@ def _bundle_screens(root: Path, platform: str) -> Iterator[Tuple[str, dict, Opti
         yield str(cell.get("id") or cell.get("cellId") or index), data, frame
 
 
-def _valid(rect: Optional[Rect]) -> bool:
-    return bool(rect and rect.width > 0 and rect.height > 0
-                and all(math.isfinite(v) for v in (rect.x, rect.y, rect.right, rect.bottom)))
+def _coordinates(rect: Optional[Rect]) -> tuple:
+    return (rect.x, rect.y, rect.width, rect.height) if rect else (0, 0, 0, 0)
 
 
 def _region(data: dict, file: Optional[Path]) -> Optional[dict]:
@@ -101,29 +100,19 @@ def _region(data: dict, file: Optional[Path]) -> Optional[dict]:
             width, height = frame.size
             frame.verify()
         region.update(image=str(file), sha256=hashlib.sha256(file.read_bytes()).hexdigest())
-    # A lone control can be cited precisely. Broader reviews need the whole
-    # viewport or the union of visible controls, never an arbitrary first node.
-    visible = []
+    facts = [file is not None, *_coordinates(viewport)]
     for node in nodes:
-        if not node.visible or not _valid(node.rect):
-            continue
-        rect = node.rect
-        if _valid(viewport) and (rect.x < viewport.x or rect.y < viewport.y
-                                 or rect.right > viewport.right or rect.bottom > viewport.bottom):
-            continue
-        visible.append(node)
-    selection = evaluate("region", len(visible) == 1, _valid(viewport), file is not None, bool(visible))
+        facts.extend((bool(node.visible), *_coordinates(node.rect)))
+    selection, *details = evaluate("rubric-layout", *facts)
     if selection == 1:
-        node = visible[0]
+        node = nodes[details[0]]
         region.update(elementId=node.element_id, bounds=asdict(node.rect), quote=node.role)
     elif selection == 2:
         region.update(bounds=asdict(viewport), quote="viewport")
     elif selection == 3:
         region.update(bounds=asdict(Rect(0, 0, width, height)), units="px", quote="frame")
     elif selection == 4:
-        x, y = min(n.rect.x for n in visible), min(n.rect.y for n in visible)
-        union = Rect(x, y, max(n.rect.right for n in visible) - x, max(n.rect.bottom for n in visible) - y)
-        region.update(bounds=asdict(union), quote="visible controls")
+        region.update(bounds=asdict(Rect(*details)), quote="visible controls")
     else:
         return None
     return region
@@ -132,32 +121,34 @@ def _region(data: dict, file: Optional[Path]) -> Optional[dict]:
 def build_rubric(platform: str, metadata: dict, excluded: set, *, inspect: Optional[dict],
                  image: Optional[Path], bundle: Optional[Path], pinned: bool) -> Tuple[dict, list]:
     rules = [rule for key, rule in metadata.items()
-             if key == rule["id"] and key not in excluded and rule.get("tier") == "rubric"]
+             if evaluate("rubric-rule", key == rule["id"], key in excluded, rule.get("tier") == "rubric")]
     # A historical project's lock pins its rules, not the latest pattern prose.
-    patterns = [] if pinned else load_platform_patterns(platform)
+    limit, latest = evaluate("rubric-config", pinned)
+    patterns = load_platform_patterns(platform) if latest else []
     checklist = [{"id": p["id"], "prompt": p["summary"], "native": p["recommended_elements"],
                   "avoid": p["anti_patterns"]} for p in patterns]
     shelf: Dict[str, Any] = {
-        "platform": platform, "limit": MAX_SCREENS, "screens": [], "checklist": checklist,
+        "platform": platform, "limit": limit, "screens": [], "checklist": checklist,
         "criteria": [{"ruleId": r["id"], "prompt": r["description"], "nativeFix": r["native_fix"],
                       "appliesWhen": r["applies_when"], "skipWhen": r["skip_when"],
                       "officialCitation": r["official_citation"]} for r in rules],
         "truncated": False,
     }
     findings = []
-    if not rules:
+    source = evaluate("rubric-source", bool(rules), inspect is not None, bool(image), bool(bundle))
+    if source == 0:
         shelf["reason"] = "NO_RUBRIC_IN_RELEASE"
         return shelf, findings
-    if inspect is not None or image:
+    if source == 1:
         data = inspect or {}
         candidates = [(str(data.get("snapshot") or data.get("id") or "inspect"), data, image)]
-    elif bundle:
+    elif source == 2:
         candidates = _bundle_screens(bundle, platform)
     else:
         candidates = []
     seen = set()
     for screen, data, file in candidates:
-        disposition = evaluate("screen", screen in seen, _usable(data, platform), len(seen), MAX_SCREENS)
+        disposition = evaluate("screen", screen in seen, _usable(data, platform), len(seen), limit)
         if disposition == 0:
             continue
         if disposition == 2:
