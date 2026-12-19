@@ -99,16 +99,16 @@ fn main() -> io::Result<()> {
                 valid == 1,
                 writer == 1
             ) as u8,
-            faber_journal_replay_v1(
-                queued == 1,
-                cancel == 1,
-                deadline == 1,
-                lease == 1,
-                frozen == 1,
-                valid == 1,
-                writer == 1,
-                current == 1
-            ),
+            replay(JournalFacts {
+                saved: queued == 1,
+                request: cancel == 1,
+                unsent: deadline == 1,
+                unverified: lease == 1,
+                payload: frozen == 1,
+                valid: valid == 1,
+                snapshot: writer == 1,
+                epoch: current == 1
+            }),
             faber_journal_ack_v1(queued == 1, cancel == 1, deadline == 1),
             start(queued == 1, cancel == 1, deadline == 1, lease == 1),
             cached(frozen == 1, valid == 1, writer == 1, current == 1),

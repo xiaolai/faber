@@ -143,9 +143,16 @@ pub extern "C" fn faber_journal_replay_v1(
     snapshot: bool,
     epoch: bool,
 ) -> u8 {
-    faber_review_core::actions::faber_journal_replay_v1(
-        saved, request, unsent, unverified, payload, valid, snapshot, epoch,
-    )
+    faber_review_core::actions::replay(faber_review_core::actions::JournalFacts {
+        saved,
+        request,
+        unsent,
+        unverified,
+        payload,
+        valid,
+        snapshot,
+        epoch,
+    })
 }
 
 #[no_mangle]

@@ -12,17 +12,27 @@ pub fn faber_journal_matches_v1(
     session && identifier && snapshot && epoch && sent && effect && settle
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn faber_journal_replay_v1(
-    saved: bool,
-    request: bool,
-    unsent: bool,
-    unverified: bool,
-    payload: bool,
-    valid: bool,
-    snapshot: bool,
-    epoch: bool,
-) -> u8 {
+pub struct JournalFacts {
+    pub saved: bool,
+    pub request: bool,
+    pub unsent: bool,
+    pub unverified: bool,
+    pub payload: bool,
+    pub valid: bool,
+    pub snapshot: bool,
+    pub epoch: bool,
+}
+pub fn replay(facts: JournalFacts) -> u8 {
+    let JournalFacts {
+        saved,
+        request,
+        unsent,
+        unverified,
+        payload,
+        valid,
+        snapshot,
+        epoch,
+    } = facts;
     if !saved {
         return if snapshot && epoch { 0 } else { 2 };
     }
@@ -53,9 +63,16 @@ fn committed_intent_never_retries() {
     for bits in 0..128 {
         let [same, unsent, unverified, payload, valid, snapshot, epoch] =
             [0, 1, 2, 3, 4, 5, 6].map(|k| bits & (1 << k) != 0);
-        let choice = faber_journal_replay_v1(
-            true, same, unsent, unverified, payload, valid, snapshot, epoch,
-        );
+        let choice = replay(JournalFacts {
+            saved: true,
+            request: same,
+            unsent,
+            unverified,
+            payload,
+            valid,
+            snapshot,
+            epoch,
+        });
         assert_ne!(choice, 0);
         assert_eq!(choice == 1, same && valid && payload);
         assert_eq!(choice == 2, same && !payload && unsent && unverified);
