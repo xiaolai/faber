@@ -128,3 +128,30 @@ extension WorkbenchWorkflowTests {
         #expect(area.nx == 0 && area.ny == 1 && area.nodes.isEmpty)
     }
 }
+
+extension WorkbenchWorkflowTests {
+    @Test func assemblyUsesOneReproductionCommandAndOnlyHumansResolve() throws {
+        func make(_ evidence: PinRecord.Evidence? = nil, note: String = "draft") throws -> PinRecord {
+            try PinRecord.assemble(id: "pin-a", project: "p", session: nil, target: "it's", platform: .linux,
+                device: .desktop, screen: "route $x",
+                scenario: .init(name: "scene", appearance: "Light", type: "base", locale: "en", viewport: [800, 600]),
+                desktopTitle: "Linux", appliedAppearance: "Dark", nx: 0.2, ny: 0.3, node: nil, rules: [],
+                note: note, evidence: evidence)
+        }
+        let draft = try make(note: "  first\nsecond")
+        let stored = try make(.init(node: "a", context: "b", digest: "hash"))
+        #expect(draft.note == "first")
+        #expect(draft.session == "offline-it's")
+        #expect(stored.nodeCrop == "a" && stored.contextCrop == "b")
+        #expect(stored.beforeSha256 == "hash")
+        #expect(draft.reproduce == stored.reproduce)
+        #expect(draft.reproduce.contains(#"--id 'it'\''s' --route 'route $x' --theme dark --width 800 --height 600"#))
+        #expect(throws: (any Error).self) { try make(note: "not\0valid") }
+        let verified = try #require(try stored.applying(.verified(.cleared, "after")))
+        #expect(verified.status == .open)
+        let resolved = try #require(try verified.applying(.resolved("now")))
+        #expect(resolved.status == .resolved && resolved.resolvedSha == "after")
+        #expect(try resolved.applying(.verified(.stillFailing, nil)) == nil)
+        #expect(try resolved.applying(.resolved("later")) == nil)
+    }
+}

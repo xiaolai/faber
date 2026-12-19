@@ -91,6 +91,9 @@ fn main() -> ExitCode {
                     faber_era_match_v1(a, b, nums[0]) as u8,
                     faber_workspace_mode_v1(a, b),
                     faber_focus_rank_v1(a, b, c),
+                    pin_command(a, b, c),
+                    faber_pin_transition_v1(a, b),
+                    pin_scenario(a, b),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

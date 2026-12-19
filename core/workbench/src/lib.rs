@@ -92,3 +92,6 @@ mod tests {
         assert_eq!(faber_posture_broadcast_v1(2, 7, 4), 0);
     }
 }
+
+mod record;
+pub use record::*;

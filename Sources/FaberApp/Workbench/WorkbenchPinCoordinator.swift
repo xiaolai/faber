@@ -65,57 +65,21 @@ extension WorkbenchViewModel {
             return nil
         }
         let chosenNode = draft.selectedNode
-        let cleanedNote = draft.note
-            .components(separatedBy: .newlines)
-            .first?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalNote = (cleanedNote?.isEmpty == false) ? cleanedNote : nil
-
         let measuredRules = WorkbenchWorkflow.pinRuleIDs(node: chosenNode, audit: target.auditReceipt)
-
         let scenario = PinRecord.Scenario(
-            name: target.desktop == nil ? selectedScenarioName : screenDisplayTitle(for: draft.screenID),
-            appearance: target.appliedAppearance ?? selectedAppearance.displayName,
-            type: target.desktop == nil ? selectedTypeScale.displayName : "Unverified",
-            locale: target.desktop == nil ? selectedLocale : "Unverified",
-            viewport: target.viewport,
+            name: selectedScenarioName, appearance: selectedAppearance.displayName,
+            type: selectedTypeScale.displayName, locale: selectedLocale, viewport: target.viewport,
             posture: disclosesPosture(for: target) ? selectedPosture : target.posture
         )
-
-        let pinID = "pin-\(UUID().uuidString.prefix(8).lowercased())"
-        let screen = draft.screenID
-        func quoted(_ argument: String) -> String {
-            "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        }
-        let client = quoted(target.id)
-        let cli = FaberRuntimeProfile.current.cliName
-        var reproduce = "\(cli) target set --id \(client) --route \(quoted(screen))"
-        if target.desktop != nil, scenario.viewport.count == 2 {
-            let theme = scenario.appearance.lowercased()
-            if ["system", "dark", "light"].contains(theme) { reproduce += " --theme \(theme)" }
-            reproduce += " --width \(scenario.viewport[0]) --height \(scenario.viewport[1])"
-        }
-        reproduce += " --json && \(cli) inspect --target \(client) --json && \(cli) audit --live --target \(client) --json"
-
         do {
-            let record = try PinRecord(
-                pinId: pinID,
-                projectId: manifest.project.id,
-                session: target.sessionId ?? "offline-\(target.id)",
-                targetId: target.id,
-                platform: target.platform,
-                deviceClass: target.deviceClass.pinDeviceClass,
-                screenId: screen,
-                scenario: scenario,
-                nx: draft.nx,
-                ny: draft.ny,
-                node: chosenNode,
-                measuredRuleIds: measuredRules,
-                note: finalNote,
-                nodeCrop: "~/\(FaberRuntimeProfile.current.dataDirName)/pins/\(pinID)/node.png",
-                contextCrop: "~/\(FaberRuntimeProfile.current.dataDirName)/pins/\(pinID)/context-256.png",
-                reproduce: reproduce,
-                status: .open,
+            let record = try PinRecord.assemble(
+                id: "pin-\(String(UUID().uuidString.prefix(8)).lowercased())",
+                project: manifest.project.id, session: target.sessionId, target: target.id,
+                platform: target.platform, device: target.deviceClass.pinDeviceClass,
+                screen: draft.screenID, scenario: scenario,
+                desktopTitle: target.desktop.map { _ in screenDisplayTitle(for: draft.screenID) },
+                appliedAppearance: target.appliedAppearance,
+                nx: draft.nx, ny: draft.ny, node: chosenNode, rules: measuredRules, note: draft.note,
                 createdAt: ISO8601DateFormatter().string(from: Date())
             )
             pins.insert(record, at: 0)
@@ -177,32 +141,7 @@ extension WorkbenchViewModel {
 
     func setPinVerification(id: String, verifyState: PinRecord.Verification, afterSha: String?) {
         guard let idx = pins.firstIndex(where: { $0.pinId == id }) else { return }
-        let old = pins[idx]
-        guard let updated = try? PinRecord(
-            pinId: old.pinId,
-            projectId: old.projectId,
-            session: old.session,
-            targetId: old.targetId,
-            platform: old.platform,
-            deviceClass: old.deviceClass,
-            screenId: old.screenId,
-            scenario: old.scenario,
-            nx: old.nx,
-            ny: old.ny,
-            node: old.node,
-            measuredRuleIds: old.measuredRuleIds,
-            note: old.note,
-            nodeCrop: old.nodeCrop,
-            contextCrop: old.contextCrop,
-            reproduce: old.reproduce,
-            beforeSha256: old.beforeSha256,
-            afterSha256: afterSha,
-            verifyState: verifyState,
-            status: old.status,
-            createdAt: old.createdAt,
-            resolvedAt: old.resolvedAt,
-            resolvedSha: old.resolvedSha
-        ) else { return }
+        guard let updated = try? pins[idx].applying(.verified(verifyState, afterSha)) else { return }
         pins[idx] = updated
     }
 
@@ -236,32 +175,7 @@ extension WorkbenchViewModel {
     /// Only human confirmation resolves a pin (`status = .resolved`).
     func resolvePin(id: String) {
         guard let idx = pins.firstIndex(where: { $0.pinId == id }) else { return }
-        let old = pins[idx]
-        guard let updated = try? PinRecord(
-            pinId: old.pinId,
-            projectId: old.projectId,
-            session: old.session,
-            targetId: old.targetId,
-            platform: old.platform,
-            deviceClass: old.deviceClass,
-            screenId: old.screenId,
-            scenario: old.scenario,
-            nx: old.nx,
-            ny: old.ny,
-            node: old.node,
-            measuredRuleIds: old.measuredRuleIds,
-            note: old.note,
-            nodeCrop: old.nodeCrop,
-            contextCrop: old.contextCrop,
-            reproduce: old.reproduce,
-            beforeSha256: old.beforeSha256,
-            afterSha256: old.afterSha256,
-            verifyState: old.verifyState,
-            status: .resolved,
-            createdAt: old.createdAt,
-            resolvedAt: ISO8601DateFormatter().string(from: Date()),
-            resolvedSha: old.afterSha256
-        ) else { return }
+        guard let updated = try? pins[idx].applying(.resolved(ISO8601DateFormatter().string(from: Date()))) else { return }
         pins[idx] = updated
         unsyncedPinIDs.insert(id)
         if daemonConnected {

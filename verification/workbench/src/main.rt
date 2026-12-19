@@ -319,6 +319,36 @@ pub fn focus_rank(selected:u64,frame:u64,session:u64) -> u64
     if selected == 1 { 0 } else if (frame == 1) | (session == 1) { 1 } else { 2 }
 }
 
+#[total]
+pub fn pin_command(desktop:u64,valid:u64,theme:u64) -> u64
+    ensures { desktop ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 0 → result ≡ 0 }
+    ensures { desktop ≡ 1 → valid ≡ 1 → theme ≡ 0 → result ≡ 1 }
+    ensures { desktop ≡ 1 → valid ≡ 1 → theme ≡ 1 → result ≡ 2 }
+{
+    if desktop == 1 && valid == 1 { if theme == 1 { 2 } else { 1 } } else { 0 }
+}
+
+#[total]
+pub fn pin_transition(resolved:u64,human:u64) -> u64
+    ensures { resolved ≡ 1 → result ≡ 0 }
+    ensures { resolved ≡ 0 → human ≡ 1 → result ≡ 2 }
+    ensures { resolved ≡ 0 → human ≡ 0 → result ≡ 1 }
+{
+    if resolved == 1 { 0 } else if human == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn pin_scenario(desktop:u64,applied:u64) -> u64
+    ensures { desktop ≡ 0 → applied ≡ 0 → result ≡ 0 }
+    ensures { desktop ≡ 0 → applied ≡ 1 → result ≡ 1 }
+    ensures { desktop ≡ 1 → applied ≡ 0 → result ≡ 2 }
+    ensures { desktop ≡ 1 → applied ≡ 1 → result ≡ 3 }
+{
+    if desktop == 1 { if applied == 1 { 3 } else { 2 } }
+    else if applied == 1 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -338,7 +368,7 @@ fn main() {
         let c:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let level = scope(platform, declared);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
            frame(duplicate,platform,declared,selected,current,count), queue(same,cross,count),
            commit(duplicate,same,cross,a,b), change(a,b,c,cross), scenario(duplicate,same,cross,a,b,c),
            inspect(current,duplicate,same,cross),result_step(a,b,c,duplicate,declared,count),
@@ -347,6 +377,7 @@ fn main() {
            runtime_failure(a,b,c,duplicate),pin_hit(a,b,c),pin_before(duplicate,same,cross,c),
            pin_sibling(duplicate,a,b),pin_finding(same,cross,c,a),pin_limit(count),
            pin_reply(a,b,c,same),preview_effect(a,b,c,same),rebind(a,b),phone_rank(count),
-           remove_column(count,a),era_match(a,b,count),mode(a,b),focus_rank(a,b,c));
+           remove_column(count,a),era_match(a,b,count),mode(a,b),focus_rank(a,b,c),
+           pin_command(a,b,c),pin_transition(a,b),pin_scenario(a,b));
     }
 }

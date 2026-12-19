@@ -68,3 +68,5 @@ bool faber_remove_column_v1(uint64_t count, bool member);
 bool faber_era_match_v1(bool direct, bool apple, uint64_t platform);
 uint8_t faber_workspace_mode_v1(bool icon, bool atlas);
 uint8_t faber_focus_rank_v1(bool selected, bool frame, bool session);
+uint8_t faber_pin_transition_v1(bool resolved, bool human);
+size_t faber_pin_plan_v1(const uint8_t *input, size_t len, bool desktop, uint64_t width, uint64_t height, uint8_t *output, size_t capacity);

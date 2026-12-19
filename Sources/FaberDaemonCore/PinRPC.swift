@@ -77,9 +77,7 @@ extension DaemonRouter {
             }
             let crop = try evidence.crop(node: node, x: selection.nx, y: selection.ny, store: artifacts)
             let context = try evidence.crop(node: nil, x: selection.nx, y: selection.ny, size: 256, store: artifacts)
-            let target = Self.quoted(evidence.session.targetId)
-            let cli = FaberRuntimeProfile.current.cliName
-            var command = "\(cli) target set --target \(target) --route \(Self.quoted(metadata.screenId))"
+            var desktopTitle: String?
             var scenario = metadata.scenario
             if evidence.session.platform == .linux, let sessions = runtime as? RuntimeSessions,
                let preview = try LinuxPreview(path: evidence.session.manifestPath, targetId: evidence.session.targetId,
@@ -91,15 +89,14 @@ extension DaemonRouter {
                 }
                 scenario = .init(name: scenario.name, appearance: proof.theme, type: "Unverified", locale: "Unverified",
                                  viewport: [proof.width, proof.height], posture: .desktop)
-                command += " --theme \(proof.theme) --width \(proof.width) --height \(proof.height)"
+                desktopTitle = scenario.name
             }
-            command += " --json && \(cli) inspect --target \(target) --json && \(cli) audit --live --target \(target) --json"
             id = "pin-" + UUID().uuidString.lowercased()
-            let pin = try PinRecord(pinId: id, projectId: metadata.projectId, session: selection.session,
-                targetId: evidence.session.targetId, platform: observation.platform, deviceClass: metadata.deviceClass,
-                screenId: metadata.screenId, scenario: scenario, nx: selection.nx, ny: selection.ny,
-                node: node, measuredRuleIds: rules.sorted(), note: selection.note, nodeCrop: artifacts.url(for: crop).path,
-                contextCrop: artifacts.url(for: context).path, reproduce: command, beforeSha256: crop)
+            let pin = try PinRecord.assemble(id: id, project: metadata.projectId, session: selection.session,
+                target: evidence.session.targetId, platform: observation.platform, device: metadata.deviceClass,
+                screen: metadata.screenId, scenario: scenario, desktopTitle: desktopTitle,
+                nx: selection.nx, ny: selection.ny, node: node, rules: rules.sorted(), note: selection.note,
+                evidence: .init(node: artifacts.url(for: crop).path, context: artifacts.url(for: context).path, digest: crop))
             try ledger.insertPin(pin, source: observation, contextDigest: context)
         case "verify":
             let stored = try load(request.pinId)
@@ -219,10 +216,6 @@ extension DaemonRouter {
         let state = PinRecord.verdict(eligible: eligible, failed: failed, complete: complete)
         let crop = try evidence.crop(node: node, x: pin.nx, y: pin.ny, store: artifacts)
         try ledger.verifyPin(pin, against: after, crop: crop, state: state)
-    }
-
-    private static func quoted(_ arg: String) -> String {
-        "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private static func markdown(_ pin: PinRecord) -> String {

@@ -25,3 +25,10 @@ if bash "$scratch/workbench/prove.sh" "$1" "$scratch/mutant" >"$scratch/log" 2>&
     exit 1
 fi
 grep -F 'error: `pin_reply` has goals' "$scratch/log"
+cp "$here/src/main.rt" "$scratch/workbench/src/main.rt"
+sed -i 's/else if human == 1 { 2 }/else if human == 0 { 2 }/' "$scratch/workbench/src/main.rt"
+if bash "$scratch/workbench/prove.sh" "$1" "$scratch/mutant" >"$scratch/log" 2>&1; then
+    echo "Verification resolved a pin without a human" >&2
+    exit 1
+fi
+grep -F 'error: `pin_transition` has goals' "$scratch/log"
