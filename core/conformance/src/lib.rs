@@ -6,12 +6,13 @@ pub mod evidence;
 pub mod grading;
 pub mod guidelines;
 pub mod measure;
+pub mod provenance;
 pub mod receipts;
 pub mod registry;
 pub mod rules;
 pub mod stack;
 pub mod static_audit;
-pub mod visual;
+pub mod visual_conformance;
 pub use receipts::*;
 
 #[no_mangle]

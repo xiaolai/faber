@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":7}}"#);
+        println!(r#"{{"protocol":8}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -203,17 +203,26 @@ fn main() -> ExitCode {
             ];
             println!("{geometry:?}");
             let visual_results = [
-                visual::platform_check(native, sdk, a, b),
-                visual::measured_source(native, sdk, a, b, c, d),
-                visual::state_check(native, sdk, a, b),
-                u8::from(visual::visual_rejection(native, sdk)),
-                u8::from(visual::summary_allowed(native, sdk, a, b)),
-                u8::from(visual::outside_band(native, sdk, a)),
-                visual::allow_priority(native, sdk, a, b),
-                visual::observed_frame(native, sdk, a, b, c, d),
-                visual::grade_status(native, sdk, a, b),
+                visual_conformance::platform_check(native, sdk, a, b),
+                visual_conformance::measured_source(native, sdk, a, b, c, d),
+                visual_conformance::state_check(native, sdk, a, b),
+                u8::from(visual_conformance::visual_rejection(native, sdk)),
+                u8::from(visual_conformance::summary_allowed(native, sdk, a, b)),
+                u8::from(visual_conformance::outside_band(native, sdk, a)),
+                visual_conformance::allow_priority(native, sdk, a, b),
+                visual_conformance::observed_frame(native, sdk, a, b, c, d),
+                visual_conformance::grade_status(native, sdk, a, b),
             ];
             println!("{visual_results:?}");
+            let provenance_results = [
+                provenance::lock_requirement(native, sdk, a, b),
+                provenance::lock_entry(native, sdk, a, b),
+                provenance::schema_target(native, sdk, a),
+                u8::from(provenance::raw_numeric(native, sdk, a)),
+                u8::from(provenance::generated_token(native, sdk, a, b)),
+                u8::from(provenance::excluded_path(native, sdk, a, b)),
+            ];
+            println!("{provenance_results:?}");
         }
         return ExitCode::SUCCESS;
     }

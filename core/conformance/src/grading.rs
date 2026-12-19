@@ -213,7 +213,8 @@ pub fn request(line: &str) -> Option<String> {
                 .or_else(|| crate::controls::decide(op, &f))
                 .or_else(|| crate::capture::decide(op, &f))
                 .or_else(|| crate::measure::decide(op, &f))
-                .or_else(|| crate::visual::decide(op, &f))
+                .or_else(|| crate::visual_conformance::decide(op, &f))
+                .or_else(|| crate::provenance::decide(op, &f))
         }
     })
 }

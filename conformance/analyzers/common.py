@@ -21,44 +21,7 @@ from urllib.parse import quote
 
 from ..core_adapter import evaluate
 
-IGNORED_DIRS = frozenset({
-    ".git",
-    ".build",
-    ".wt",
-    ".factory",
-    ".swiftpm",
-    "node_modules",
-    "target",
-    "__pycache__",
-    ".pytest_cache",
-    "dist",
-    "build",
-    "out",
-    ".next",
-    ".nuxt",
-    ".svelte-kit",
-    ".turbo",
-    ".vercel",
-    ".output",
-    ".cache",
-    ".parcel-cache",
-    ".angular",
-    ".expo",
-    ".storybook-static",
-    ".dart_tool",
-    "DerivedData",
-    ".gradle",
-    "hvigor",
-    ".hvigor",
-    "oh_modules",
-    "bin",
-    "obj",
-    "coverage",
-    ".venv",
-    "venv",
-    "Pods",
-    "Carthage",
-})
+IGNORED_DIRS = frozenset(evaluate("schema-table", "IGNORED_DIRS"))
 
 PLACEHOLDER_PATTERNS = (
     re.compile(r"\bUnassigned\b"),
@@ -74,15 +37,7 @@ HEX_COLOR_RE = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-
 
 GENERATED_HEADER_RE = re.compile(r"(?:AUTO-GENERATED|GENERATED\s+BY)", re.IGNORECASE)
 
-TEST_DIR_NAMES = frozenset({
-    "tests",
-    "test",
-    "__tests__",
-    "androidtest",
-    "uitests",
-    "unittest",
-    "unittests",
-})
+TEST_DIR_NAMES = frozenset(evaluate("schema-table", "TEST_DIR_NAMES"))
 
 # Case-insensitive for dotted/underscored test markers (*.test.*, *.spec.*, *_test.*);
 # case-sensitive PascalCase for *Test(s).{swift,kt,cs,ets} so words like Latest.swift are never skipped.
@@ -118,13 +73,9 @@ SANITIZER_AFTER_RE = re.compile(
 
 def is_generated_token_file(path: Path, source: str) -> bool:
     """Return True for generated design-token files (*.generated.xaml/.css or AUTO-GENERATED headers)."""
-    name_lower = path.name.lower()
-    if name_lower.endswith((".generated.xaml", ".generated.css")):
-        return True
-    if path.name in {"DSResources.xaml", "tokens.css", "gtk-tokens.css"} and "Generated" in path.parts:
-        return True
     header = "\n".join(source.splitlines()[:10])
-    return bool(GENERATED_HEADER_RE.search(header))
+    return evaluate("schema-generated", quote(path.name) or "-", "Generated" in path.parts,
+                    bool(GENERATED_HEADER_RE.search(header)))
 
 
 TOKEN_DEF_STEM_RE = re.compile(
@@ -247,19 +198,13 @@ def is_path_excluded(
     extra_excludes: Sequence[str] = (),
 ) -> bool:
     """Return True if a relative path matches built-in IGNORED_DIRS or user-configured faber.yaml excludes."""
-    if any(part in IGNORED_DIRS for part in rel_parts):
-        return True
-    for raw_pat in extra_excludes:
-        pat = raw_pat.strip().strip("/")
-        if not pat:
-            continue
-        if pat in rel_parts:
-            return True
-        if rel_posix == pat or rel_posix.startswith(f"{pat}/"):
-            return True
-        if fnmatch.fnmatch(rel_posix, pat) or any(fnmatch.fnmatch(part, pat) for part in rel_parts):
-            return True
-    return False
+    patterns = [p for raw in extra_excludes if (p := raw.strip().strip("/"))]
+    return evaluate(
+        "schema-excluded", any(part in IGNORED_DIRS for part in rel_parts),
+        any(p in rel_parts for p in patterns),
+        any(rel_posix == p or rel_posix.startswith(f"{p}/") for p in patterns),
+        any(fnmatch.fnmatch(rel_posix, p) or any(fnmatch.fnmatch(part, p) for part in rel_parts) for p in patterns),
+    )
 
 
 def is_full_path_excluded(
