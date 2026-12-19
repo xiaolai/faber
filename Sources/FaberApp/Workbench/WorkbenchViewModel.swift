@@ -202,18 +202,12 @@ final class WorkbenchViewModel {
     }
 
     var primaryBundleIdentifier: String? {
-        let preferredPlatforms: [FaberPlatform] = [.macos, .ios, .android, .harmony]
-        for platform in preferredPlatforms {
-            if let spec = manifest.targets.values.first(where: { $0.platform == platform }),
-               let app = spec.app?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !app.isEmpty,
-               app.contains("."),
-               !app.contains("://"),
-               !app.lowercased().hasSuffix(".exe") {
-                return app
-            }
+        let ranked: [(rank: UInt8, app: String)] = manifest.targets.keys.sorted().compactMap { id in
+            guard let spec = manifest.targets[id], let app = spec.app?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let rank = WorkbenchWorkflow.appRank(spec.platform, value: app) else { return nil }
+            return (rank, app)
         }
-        return nil
+        return ranked.min(by: { $0.rank < $1.rank })?.app
     }
 
     var desktopTargets: [WorkbenchTargetState] {
@@ -249,9 +243,11 @@ final class WorkbenchViewModel {
     }
 
     var linuxCompareIDs: [String] {
-        guard let gnome = desktopTargets.first(where: { $0.desktop == .gnome }),
-              let kde = desktopTargets.first(where: { $0.desktop == .kde }) else { return [] }
-        return [gnome.id, kde.id]
+        let gnome = desktopTargets.first { $0.desktop == .gnome }
+        let kde = desktopTargets.first { $0.desktop == .kde }
+        guard WorkbenchWorkflow.linuxPair(gnome: gnome != nil, kde: kde != nil, validRoute: true) != .unavailable
+        else { return [] }
+        return [gnome?.id, kde?.id].compactMap { $0 }
     }
 
     func compareLinuxDesktops() {
@@ -262,7 +258,7 @@ final class WorkbenchViewModel {
         focusTarget(first)
         compareTargetIds = pair
         applyScope = .visiblePeers
-        if !orderedRouteIDs.contains(selectedScreenId) {
+        if WorkbenchWorkflow.linuxPair(gnome: true, kde: true, validRoute: orderedRouteIDs.contains(selectedScreenId)) == .reset {
             selectedScreenId = defaultScreenID
         }
     }
@@ -276,14 +272,13 @@ final class WorkbenchViewModel {
         let declared = linuxPreviewScope.compactMap { manifest.targets[$0.id]?.viewport }
         let current = linuxPreviewScope.map(\.viewport) + [selectedLinuxViewport].compactMap { $0 }
         return (declared + current + WorkbenchMetrics.linuxViewports).reduce(into: []) { options, size in
-            if WorkbenchMetrics.supportsLinuxViewport(size), !options.contains(size) { options.append(size) }
+            if WorkbenchWorkflow.option(valid: WorkbenchMetrics.supportsLinuxViewport(size), duplicate: options.contains(size)) { options.append(size) }
         }
     }
 
     var linuxViewport: [Int] {
-        if let selectedLinuxViewport { return selectedLinuxViewport }
-        if let current = linuxPreviewScope.first?.viewport, WorkbenchMetrics.supportsLinuxViewport(current) { return current }
-        return WorkbenchMetrics.linuxDefaultViewport
+        WorkbenchWorkflow.viewport(chosen: selectedLinuxViewport, current: linuxPreviewScope.first?.viewport,
+                                   fallback: WorkbenchMetrics.linuxDefaultViewport)
     }
 
     private var scopedRoutes: (ids: [String], preferred: String) {
@@ -297,11 +292,11 @@ final class WorkbenchViewModel {
         var list = Self.standardScenarios
         for key in manifest.fixtures.keys.sorted() {
             let cap = key.prefix(1).uppercased() + key.dropFirst()
-            if !list.contains(where: { $0.caseInsensitiveCompare(cap) == .orderedSame }) {
+            if WorkbenchWorkflow.option(valid: !cap.isEmpty, duplicate: list.contains(where: { $0.caseInsensitiveCompare(cap) == .orderedSame })) {
                 list.append(cap)
             }
         }
-        if !selectedScenarioName.isEmpty && !list.contains(selectedScenarioName) {
+        if WorkbenchWorkflow.option(valid: !selectedScenarioName.isEmpty, duplicate: list.contains(selectedScenarioName)) {
             list.append(selectedScenarioName)
         }
         return list
@@ -316,7 +311,7 @@ final class WorkbenchViewModel {
     var availableLocales: [WorkbenchLocaleOption] {
         var options = WorkbenchLocaleOption.defaultLocales
         for cell in manifest.matrix.values {
-            if let loc = cell.locale, !loc.isEmpty, !options.contains(where: { $0.code == loc }) {
+            if let loc = cell.locale, WorkbenchWorkflow.option(valid: !loc.isEmpty, duplicate: options.contains(where: { $0.code == loc })) {
                 options.append(WorkbenchLocaleOption(code: loc, displayName: loc, isPinned: false))
             }
         }

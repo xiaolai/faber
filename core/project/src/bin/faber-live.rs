@@ -54,6 +54,9 @@ fn main() -> Result<(), &'static str> {
             faber_wall_sync_v1(a == 1, c == 1, d == 1) as u64,
             faber_wall_banner_v1(a == 1, c == 1, d == 1) as u64,
             faber_wall_metadata_v1(g as u8, a == 1, c == 1) as u64,
+            faber_wall_launch_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_base_v1(g as u8, a == 1, c == 1) as u64,
+            faber_wall_clamp_v1(b, f),
         ];
         println!("{result:?}");
     }

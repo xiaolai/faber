@@ -234,3 +234,28 @@ extension WorkbenchWorkflow {
         return (String(cString: values.fixture), String(cString: values.route), String(cString: values.status))
     }
 }
+
+extension WorkbenchWorkflow {
+    package static func appRank(_ platform: FaberPlatform, value: String) -> UInt8? {
+        var copy = value
+        let rank = copy.withUTF8 { faber_app_rank_v1(ProjectTargetPolicy.platformID(platform), $0.baseAddress, $0.count) }
+        return rank == 0 ? nil : rank
+    }
+
+    package enum LinuxPair: UInt8 { case unavailable, keep, reset }
+    package static func linuxPair(gnome: Bool, kde: Bool, validRoute: Bool) -> LinuxPair {
+        LinuxPair(rawValue: faber_workbench_linux_pair_v1(gnome, kde, validRoute)) ?? .unavailable
+    }
+
+    package static func viewport(chosen: [Int]?, current: [Int]?, fallback: [Int]) -> [Int] {
+        switch faber_workbench_viewport_v1(chosen.map(validViewport) == true, current.map(validViewport) == true) {
+        case 1: return chosen ?? fallback
+        case 2: return current ?? fallback
+        default: return fallback
+        }
+    }
+
+    package static func option(valid: Bool, duplicate: Bool) -> Bool {
+        faber_workbench_option_v1(valid, duplicate)
+    }
+}

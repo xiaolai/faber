@@ -344,6 +344,60 @@ pub extern "C" fn faber_workbench_review_defaults_v1() -> ReviewDefaults {
     }
 }
 
+pub fn app_rank(p: u64, valid: bool) -> u8 {
+    if !valid {
+        return 0;
+    }
+    match p {
+        1..=3 => p as u8,
+        6 => 4,
+        _ => 0,
+    }
+}
+/// # Safety
+/// The text must be readable during the call for count bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_app_rank_v1(platform: u8, data: *const u8, count: usize) -> u8 {
+    if data.is_null() || count > isize::MAX as usize {
+        return 0;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, count) };
+    let Ok(value) = std::str::from_utf8(bytes) else {
+        return 0;
+    };
+    let value = value.trim();
+    app_rank(
+        u64::from(platform),
+        value.contains('.')
+            && !value.contains("://")
+            && !value.to_ascii_lowercase().ends_with(".exe"),
+    )
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_linux_pair_v1(gnome: bool, kde: bool, valid: bool) -> u8 {
+    if !gnome || !kde {
+        0
+    } else if valid {
+        1
+    } else {
+        2
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_viewport_v1(chosen: bool, current: bool) -> u8 {
+    if chosen {
+        1
+    } else if current {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_option_v1(nonempty: bool, duplicate: bool) -> bool {
+    nonempty && !duplicate
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

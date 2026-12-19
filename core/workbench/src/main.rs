@@ -114,6 +114,10 @@ fn main() -> ExitCode {
                     faber_workbench_cells_v1(a, b, nums[0]),
                     faber_workbench_restore_v1(a, b) as u8,
                     faber_workbench_project_v1(a, b),
+                    app_rank(nums[0], a),
+                    faber_workbench_linux_pair_v1(a, b, c),
+                    faber_workbench_viewport_v1(a, b),
+                    faber_workbench_option_v1(a, b) as u8,
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

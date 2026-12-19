@@ -235,3 +235,15 @@ extension WorkbenchWorkflowTests {
         #expect(!WorkbenchWorkflow.restore(saved: true, available: false))
     }
 }
+
+extension WorkbenchWorkflowTests {
+    @Test func applicationAndDesktopOptions() {
+        #expect(WorkbenchWorkflow.appRank(.ios, value: "app.example") == 2)
+        #expect(WorkbenchWorkflow.appRank(.macos, value: "https://example.test") == nil)
+        #expect(WorkbenchWorkflow.appRank(.macos, value: "app.Exe") == nil)
+        #expect(WorkbenchWorkflow.appRank(.linux, value: "app.example") == nil)
+        #expect(WorkbenchWorkflow.linuxPair(gnome: true, kde: false, validRoute: true) == .unavailable)
+        #expect(WorkbenchWorkflow.linuxPair(gnome: true, kde: true, validRoute: false) == .reset)
+        #expect(WorkbenchWorkflow.viewport(chosen: [], current: nil, fallback: [1280, 800]) == [1280, 800])
+    }
+}

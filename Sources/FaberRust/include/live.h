@@ -47,3 +47,6 @@ uint8_t faber_wall_snapshot_v1(bool changed, bool attempted, bool loaded);
 bool faber_wall_sync_v1(bool force, bool present, bool changed);
 uint8_t faber_wall_banner_v1(bool structured, bool legacy, bool action);
 uint8_t faber_wall_metadata_v1(uint8_t platform, bool web, bool mac);
+uint8_t faber_wall_launch_v1(bool explicit_manifest, bool synced, bool restored);
+uint8_t faber_wall_base_v1(uint8_t platform, bool custom, bool session);
+uint64_t faber_wall_clamp_v1(uint64_t index, uint64_t count);

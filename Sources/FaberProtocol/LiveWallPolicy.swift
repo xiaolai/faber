@@ -200,3 +200,23 @@ extension LiveWallPolicy {
         bytes(message) { faber_wall_string_v1(3, $0) }
     }
 }
+
+extension LiveWallPolicy {
+    package enum Launch: UInt8 { case explicit, fallback, ready }
+    package static func launch(explicit: Bool = false, synced: Bool = false, restored: Bool = false) -> Launch {
+        Launch(rawValue: faber_wall_launch_v1(explicit, synced, restored)) ?? .explicit
+    }
+
+    package static func base(_ platform: FaberPlatform, custom: String?, session: String?, fallback: String?) -> String? {
+        switch faber_wall_base_v1(ProjectTargetPolicy.platformID(platform), custom != nil, session != nil) {
+        case 1: return custom
+        case 2: return session
+        case 3: return fallback
+        default: return nil
+        }
+    }
+
+    package static func clamp(_ index: Int, count: Int) -> Int {
+        Int(faber_wall_clamp_v1(UInt64(clamping: index), UInt64(clamping: count)))
+    }
+}

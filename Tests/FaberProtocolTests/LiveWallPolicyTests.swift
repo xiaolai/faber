@@ -85,3 +85,14 @@ extension LiveWallPolicyTests {
         #expect(LiveWallPolicy.flow(ok: false, shot: false, error: true).isEmpty)
     }
 }
+
+extension LiveWallPolicyTests {
+    @Test func webBaseAndRestoration() {
+        #expect(LiveWallPolicy.launch(explicit: true, synced: false) == .explicit)
+        #expect(LiveWallPolicy.launch(synced: true) == .ready)
+        #expect(LiveWallPolicy.base(.macos, custom: "custom", session: "session", fallback: "fallback") == nil)
+        #expect(LiveWallPolicy.base(.web, custom: nil, session: "session", fallback: "fallback") == "session")
+        #expect(LiveWallPolicy.clamp(-2, count: 4) == 0)
+        #expect(LiveWallPolicy.clamp(99, count: 4) == 3)
+    }
+}

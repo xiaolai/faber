@@ -413,6 +413,30 @@ pub extern "C" fn faber_wall_metadata_v1(p: u8, web: bool, mac: bool) -> u8 {
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_wall_launch_v1(explicit: bool, synced: bool, restored: bool) -> u8 {
+    if explicit {
+        0
+    } else if synced || restored {
+        2
+    } else {
+        1
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_base_v1(p: u8, custom: bool, session: bool) -> u8 {
+    match (p, custom, session) {
+        (7, true, _) => 1,
+        (7, _, true) => 2,
+        (7, _, _) => 3,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_clamp_v1(index: u64, count: u64) -> u64 {
+    index.min(count.saturating_sub(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

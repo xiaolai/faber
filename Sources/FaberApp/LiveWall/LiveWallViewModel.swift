@@ -114,12 +114,12 @@ final class LiveWallViewModel {
             self.targetBundleId = defaultBundle
         }
 
-        if manifest == nil {
+        if LiveWallPolicy.launch(explicit: manifest != nil) == .fallback {
             self.syncFromSharedStateIfAvailable(force: true)
-            if self.repoURL == nil {
+            if LiveWallPolicy.launch(synced: self.repoURL != nil) == .fallback {
                 self.restoreLastOpenedRepositoryIfAvailable()
             }
-            if self.repoURL == nil {
+            if LiveWallPolicy.launch(restored: self.repoURL != nil) == .fallback {
                 // Startup fallback stays clean without surfacing a stale missing-repo load error.
                 self.repoLoadError = nil
             }
@@ -166,7 +166,7 @@ final class LiveWallViewModel {
 
     var currentFlowStep: RouteFlowStep? {
         guard let flow = selectedFlow, !flow.steps.isEmpty else { return nil }
-        let clamped = min(max(activeFlowStepIndex, 0), flow.steps.count - 1)
+        let clamped = LiveWallPolicy.clamp(activeFlowStepIndex, count: flow.steps.count)
         return flow.steps[clamped]
     }
 
@@ -290,12 +290,9 @@ final class LiveWallViewModel {
     }
 
     func resolvedDeepLink(for platform: LivePlatform) -> String {
-        let base: String? = {
-            guard platform == .web else { return nil }
-            return effectiveWebBaseURL
-                ?? RouteManifest.normalizedWebBaseURL(activeSessions[.web]?.metadata["baseURL"])
-                ?? manifest.effectiveDefaultWebBaseURL
-        }()
+        let base = LiveWallPolicy.base(platform.faberPlatform, custom: effectiveWebBaseURL,
+            session: RouteManifest.normalizedWebBaseURL(activeSessions[.web]?.metadata["baseURL"]),
+            fallback: manifest.effectiveDefaultWebBaseURL)
         guard let route = selectedRoute else {
             return base ?? ""
         }

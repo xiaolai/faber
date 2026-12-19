@@ -98,3 +98,7 @@ bool faber_workbench_restore_v1(bool saved,bool available);
 uint8_t faber_workbench_project_v1(bool targets,bool posture);
 typedef struct { const char *fixture, *route, *status; } FaberReviewDefaults;
 FaberReviewDefaults faber_workbench_review_defaults_v1(void);
+uint8_t faber_app_rank_v1(uint8_t platform, const uint8_t *data, size_t count);
+uint8_t faber_workbench_linux_pair_v1(bool gnome, bool kde, bool valid);
+uint8_t faber_workbench_viewport_v1(bool chosen, bool current);
+bool faber_workbench_option_v1(bool nonempty, bool duplicate);

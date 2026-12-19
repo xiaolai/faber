@@ -28,7 +28,8 @@ def reference(a, b, c, d, e, f, g):
             c if a else d, a*int(g in (1,2,3)),
             c if a else 2*d, 3-a-2*c, a+2*c+4*(1-a)*(1-d),
             2 if not a else 1 if not c else d*2, max(a,c*d),
-            1 if a else 2 if c else 3*d, (1-a) if g==7 else 2*(1-c) if g==1 else 0]
+            1 if a else 2 if c else 3*d, (1-a) if g==7 else 2*(1-c) if g==1 else 0,
+            0 if a else 1+max(c,d), (1 if a else 3-c) if g==7 else 0, min(b,max(f-1,0))]
 
 
 def compare(rows, model, rust):
