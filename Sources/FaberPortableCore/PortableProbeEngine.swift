@@ -45,7 +45,7 @@ public struct PortableCLIErrorReceipt: Codable, Equatable, Sendable {
 
 public enum PortableProbeCLI {
     public static let toolName = "faber"
-    public static let version = "0.4.0"
+    public static let version = "0.4.1"
 
     public static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()

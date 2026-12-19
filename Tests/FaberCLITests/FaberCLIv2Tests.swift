@@ -276,7 +276,7 @@ struct FaberCLIv2Tests {
         // 1. Unified --version
         let verRes = try runCLI(["--version"])
         #expect(verRes.exitCode == 0)
-        #expect(verRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "faber 0.4.0")
+        #expect(verRes.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "faber 0.4.1")
 
         // 2. build --targets apple --appearance light,dark emits MenuBarIcon.imageset + AppIcon-{default-light,dark}.png
         let iconProjectDir = tmp.appendingPathComponent("MenuBarApp", isDirectory: true)
