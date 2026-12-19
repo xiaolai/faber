@@ -606,6 +606,10 @@ public final class SQLiteLedger: @unchecked Sendable {
             before_sha256 TEXT, after_sha256 TEXT, verify_state TEXT, resolved_sha TEXT, status TEXT,
             created_at INTEGER, resolved_at INTEGER
         );
+        CREATE TABLE IF NOT EXISTS parity_notes (
+            profile TEXT NOT NULL, board TEXT NOT NULL, operation TEXT NOT NULL, request_sha TEXT NOT NULL,
+            note_json TEXT NOT NULL, PRIMARY KEY(profile, board, operation)
+        );
         CREATE TABLE IF NOT EXISTS pin_sources (
             pin_id TEXT PRIMARY KEY REFERENCES pins(pin_id),
             snapshot_id INTEGER NOT NULL REFERENCES snapshots(snapshot_id), reproduce TEXT NOT NULL

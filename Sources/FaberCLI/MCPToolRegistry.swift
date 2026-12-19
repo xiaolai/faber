@@ -416,13 +416,14 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_matrix",
-                "Run declared faber.yaml matrix cells on isolated web contexts.",
+                "Run declared faber.yaml matrix cells or work with browser parity boards.",
                 [
                     "manifest": stringProp("Path to faber.yaml."),
                     "scenarios": arrayProp("Scenario ids."),
                     "targets": arrayProp("Target ids."),
                     "webObserve": stringProp("Exclusive. JSON plan path. Starts isolated sessions, dispatches input and freezes results."),
                     "webRun": stringProp("Exclusive. Recheck a frozen browser run by ID."),
+                    "parity": parityInputSchema(),
                 ],
                 annotations: annotations(readOnly: false, idempotent: false, destructive: false)
             ),
@@ -594,6 +595,35 @@ enum MCPToolRegistry {
     }
 
     // MARK: - Schema Builders
+
+    private static func parityInputSchema() -> [String: Any] {
+        let widths = ParityRequest.viewportWidths
+        let heights = ParityRequest.viewportHeights
+        let properties: [String: Any] = [
+            "op": enumProp(ParityOp.allCases.map(\.rawValue), "Call describe to discover each operation's fields."),
+            "id": stringProp("Parity board ID."),
+            "mode": enumProp(ParityMode.allCases.map(\.rawValue), "Browser parity mode."),
+            "url": stringProp("HTTP or HTTPS URL without credentials."),
+            "width": intProp("CSS viewport width. Supply height as well.", min: widths.lowerBound, max: widths.upperBound),
+            "height": intProp("CSS viewport height. Supply width as well.", min: heights.lowerBound, max: heights.upperBound),
+            "theme": enumProp(ParityRequest.themes, "Color scheme."),
+            "locale": stringProp("Use system or a locale such as en-US."),
+            "browser": enumProp(ParityBrowser.allCases.map(\.rawValue), "Browser column key."),
+            "scroll": numberProp("Normalized scroll position.", min: 0, max: 1),
+            "revision": stringProp("Capture revision."),
+            "x": numberProp("Normalized horizontal position.", min: 0, max: 1),
+            "y": numberProp("Normalized vertical position.", min: 0, max: 1),
+            "note": stringProp("Annotation text."),
+            "operationId": stringProp("Idempotency key for open or mark."),
+        ]
+        return [
+            "type": "object",
+            "description": "Exclusive parity board request. Supply parity as the only argument.",
+            "properties": properties,
+            "additionalProperties": false,
+            "required": ["op"],
+        ]
+    }
 
     private static func tool(
         _ name: String,

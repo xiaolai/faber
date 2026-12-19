@@ -287,6 +287,7 @@ extension CLIParser {
               faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--json]
               faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
               faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
+              faber matrix --parity <json|-|http(s)://URL> --json
               faber hig list|rule <id>|crosswalk <pattern>|search <q>|brief|learn|promote [--limit <n>] [--compact|--full] [--json]
               faber pins list|add|verify|resolve|export [--format agent-brief|json|markdown] [--json]
               faber daemon status [--json]

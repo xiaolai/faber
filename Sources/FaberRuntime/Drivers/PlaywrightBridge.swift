@@ -16,40 +16,60 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     private var waiters: [Int: CheckedContinuation<Data, any Error>] = [:]
     private var dispatchCount = 0
     private var stderrText = ""
-    private let scriptURL: URL
+    private let scriptURL: URL?
     private let stdoutContinuation: AsyncStream<Data>.Continuation
     private let stderrContinuation: AsyncStream<String>.Continuation
 
+    /// The Chromium driver and the isolated parity driver share only framing
+    /// and process lifetime. Each runs its own helper with a separate environment.
+    struct Launch: Sendable {
+        let executable: String
+        let arguments: [String]
+        let environment: [String: String]
+    }
+
     public init() throws {
+        guard let node = Self.resolveNodeExecutable() else {
+            throw WebTransportFault.unavailable("Unable to locate `node` runtime for PlaywrightBridge.")
+        }
+        var env = ProcessInfo.processInfo.environment
+        if env["NODE_PATH"] == nil, let modules = Self.resolvePlaywrightNodeModules(nearNode: node) {
+            env["NODE_PATH"] = modules
+        }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-webdriver-\(UUID().uuidString).cjs")
         try Data(Self.script.utf8).write(to: url)
-        scriptURL = url
-        guard let nodePath = Self.resolveNodeExecutable() else {
-            try? FileManager.default.removeItem(at: url)
-            throw WebTransportFault.unavailable("Unable to locate `node` runtime for PlaywrightBridge.")
-        }
+        try self.init(launch: Launch(executable: node, arguments: [url.path], environment: env), scriptURL: url)
+    }
+
+    init(launch: Launch, scriptURL: URL? = nil) throws {
+        self.scriptURL = scriptURL
         let (stdoutStream, stdoutCont) = AsyncStream.makeStream(of: Data.self)
         let (stderrStream, stderrCont) = AsyncStream.makeStream(of: String.self)
         stdoutContinuation = stdoutCont
         stderrContinuation = stderrCont
 
-        process.executableURL = URL(fileURLWithPath: nodePath)
-        process.arguments = [url.path]
-        var env = ProcessInfo.processInfo.environment
-        if env["NODE_PATH"] == nil, let resolvedNodeModules = Self.resolvePlaywrightNodeModules(nearNode: nodePath) {
-            env["NODE_PATH"] = resolvedNodeModules
-        }
-        process.environment = env
+        process.executableURL = URL(fileURLWithPath: launch.executable)
+        process.arguments = launch.arguments
+        process.environment = launch.environment
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            if !data.isEmpty { stdoutCont.yield(data) }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                stdoutCont.finish()
+            } else {
+                stdoutCont.yield(data)
+            }
         }
         errors.fileHandleForReading.readabilityHandler = { handle in
-            if let text = String(data: handle.availableData, encoding: .utf8), !text.isEmpty {
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                stderrCont.finish()
+            } else if let text = String(data: data, encoding: .utf8) {
                 stderrCont.yield(text)
             }
         }
@@ -58,6 +78,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
             for await chunk in stdoutStream {
                 await self?.consume(chunk)
             }
+            await self?.helperExited()
         }
         Task { [weak self] in
             for await text in stderrStream {
@@ -72,7 +93,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         stdoutContinuation.finish()
         stderrContinuation.finish()
         if process.isRunning { process.terminate() }
-        try? FileManager.default.removeItem(at: scriptURL)
+        if let scriptURL { try? FileManager.default.removeItem(at: scriptURL) }
     }
 
     public func open(session: String, url: String, width: Int, height: Int) async throws {
@@ -205,7 +226,34 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         waiter.resume(throwing: WebTransportFault.unavailable(failureDetail("playwright helper timed out")))
     }
 
+    nonisolated var isRunning: Bool { process.isRunning }
+
+    private(set) var outputEnded = false
+
+    private func helperExited() {
+        outputEnded = true
+        let fault = WebTransportFault.unavailable(failureDetail("Playwright helper exited"))
+        for waiter in waiters.values { waiter.resume(throwing: fault) }
+        waiters.removeAll()
+    }
+
     private func rpc(_ fields: [String: Any]) async throws -> [String: Any] {
+        let responseData = try await rawRPC(fields)
+        guard let object = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
+            throw WebTransportFault.unavailable("Invalid JSON response from playwright helper")
+        }
+        return object
+    }
+
+    /// Send a Codable command without round-tripping captured PNGs through
+    /// JSONSerialization between the reply dispatcher and JSONDecoder.
+    func request<Command: Encodable & Sendable>(_ command: Command) async throws -> Data {
+        let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(command))
+        return try await rawRPC(["command": payload])
+    }
+
+    private func rawRPC(_ fields: [String: Any]) async throws -> Data {
+        guard isRunning, !outputEnded else { throw WebTransportFault.unavailable(failureDetail("Playwright helper exited")) }
         nextID += 1
         let id = nextID
         var body = fields
@@ -227,18 +275,19 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
                 await self?.timeoutRequest(id: id)
             }
         }
-        guard let object = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
-            throw WebTransportFault.unavailable("Invalid JSON response from playwright helper")
-        }
-        return object
+        return responseData
     }
 
     private func consume(_ chunk: Data) {
         guard !chunk.isEmpty else { return }
+        // A PNG may arrive in thousands of chunks. Only scan new bytes.
+        let previous = buffer.count
         buffer.append(chunk)
-        while let newline = buffer.firstIndex(of: 0x0A) {
+        var start = buffer.startIndex + previous
+        while let newline = buffer[start...].firstIndex(of: 0x0A) {
             let lineData = Data(buffer.prefix(upTo: newline))
             buffer.removeSubrange(buffer.startIndex...newline)
+            start = buffer.startIndex
             guard let object = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = object["id"] as? Int,
                   let waiter = waiters.removeValue(forKey: id)

@@ -215,6 +215,8 @@ enum MCPServer {
                 CLIRunner.execute(command, wantsJSON: true),
                 includeStructuredContent: includeStructuredContent
             )
+        } catch let error as ParityCommands.InvalidRequest {
+            return MCPTransport.toolResult(ParityCommands.output(error.receipt), includeStructuredContent: includeStructuredContent)
         } catch let error as ReviewCommands.Failure {
             return MCPTransport.toolResult(ReviewCommands.output(error.receipt), includeStructuredContent: includeStructuredContent)
         } catch let error as DesignContractError {
@@ -387,6 +389,13 @@ enum MCPServer {
             ))
 
         case "faber_matrix":
+            if let parity = arguments["parity"] {
+                guard Set(arguments.keys) == ["parity"] else {
+                    throw ParityCommands.InvalidRequest("Use parity without other matrix arguments.")
+                }
+                return .matrix(MatrixCommand(manifest: nil, scenarios: [], targets: [], json: true,
+                                             parity: try ParityCommands.decodeObject(parity)))
+            }
             return .matrix(MatrixCommand(
                 manifest: MCPTransport.nonEmptyString(arguments["manifest"]),
                 scenarios: arguments["scenarios"] as? [String] ?? [],

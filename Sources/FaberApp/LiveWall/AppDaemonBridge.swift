@@ -184,6 +184,7 @@ protocol PNGReviewClient: Sendable {
 }
 
 protocol AppDaemonBridgeProtocol: PNGReviewClient {
+    func parity(_ request: ParityRequest) async throws -> ParityReceipt
     var mediaFrames: AsyncStream<MediaFrame> { get }
     func health() async throws -> DaemonHealthStatus
     func listSessions(targetId: String?, platform: FaberPlatform?) async throws -> [DaemonSessionSummary]
@@ -241,6 +242,14 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient {
 }
 
 extension AppDaemonBridgeProtocol {
+    func parity(_ request: ParityRequest) async throws -> ParityReceipt {
+        ParityReceipt(
+            ok: false,
+            code: "unavailable",
+            message: "Browser comparison requires Faber’s companion CLI and daemon."
+        )
+    }
+
     func review(_ request: ReviewRequest) async throws -> ReviewReceipt {
         .failure("unsupported", "This build supports PNG preview only.")
     }
@@ -291,6 +300,12 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     private let coreClient: FaberDaemonCore.FaberDaemonClient
     private let asyncClient: FaberDaemonCore.FaberDaemonAsyncClient
     private let mediaHub: MediaStreamHub
+
+    func parity(_ request: ParityRequest) async throws -> ParityReceipt {
+        try request.validate()
+        let result = try await call(method: "parity.run", params: JSONValue(encoding: request), timeout: 100)
+        return try decodeValue(ParityReceipt.self, from: result)
+    }
 
     static var defaultDaemonDirectory: URL {
         if let envDir = ProcessInfo.processInfo.environment["FABER_DAEMON_DIR"]?

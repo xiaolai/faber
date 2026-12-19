@@ -1,3 +1,4 @@
+import CoreFoundation
 import FaberProtocol
 import Foundation
 import Testing
@@ -132,8 +133,6 @@ struct CLIMCPParityGateTests {
         let definitions = MCPServer.toolDefinitions()
         #expect(definitions.count == MCPToolRegistry.orthogonalToolNames.count)
 
-        let validTypes: Set<String> = ["string", "integer", "number", "boolean", "array"]
-
         for def in definitions {
             let name = try #require(def["name"] as? String)
             #expect(name.hasPrefix("faber_"), "Tool '\(name)' must use 'faber_' prefix")
@@ -148,67 +147,79 @@ struct CLIMCPParityGateTests {
                 #expect(annotations[hint] is Bool, "Tool '\(name)' missing Bool annotation '\(hint)'")
             }
 
-            // Input schema
             let schema = try #require(def["inputSchema"] as? [String: Any], "Tool '\(name)' missing inputSchema")
-            #expect(schema["type"] as? String == "object", "Tool '\(name)' inputSchema.type must be 'object'")
-            #expect(schema["additionalProperties"] as? Bool == false,
-                    "Tool '\(name)' must set additionalProperties: false")
+            try checkClosedObject(schema, path: name)
+        }
+    }
 
-            let properties = try #require(schema["properties"] as? [String: [String: Any]],
-                                          "Tool '\(name)' missing properties dictionary")
+    private func checkClosedObject(_ schema: [String: Any], path: String) throws {
+        #expect(schema["type"] as? String == "object", "\(path) must have type 'object'")
+        #expect(schema["additionalProperties"] as? Bool == false, "\(path) must set additionalProperties: false")
 
-            if let required = schema["required"] as? [String] {
-                for reqKey in required {
-                    #expect(properties[reqKey] != nil,
-                            "Tool '\(name)' lists required key '\(reqKey)' not in properties")
-                }
-            }
-
-            for (propName, prop) in properties {
-                let propType = try #require(prop["type"] as? String, "Tool '\(name)'.'\(propName)' missing type")
-                #expect(validTypes.contains(propType), "Tool '\(name)'.'\(propName)' has invalid type '\(propType)'")
-
-                let propDesc = try #require(prop["description"] as? String, "Tool '\(name)'.'\(propName)' missing description")
-                #expect(!propDesc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                        "Tool '\(name)'.'\(propName)' has empty description")
-
-                if let enumValues = prop["enum"] as? [String] {
-                    #expect(!enumValues.isEmpty, "Tool '\(name)'.'\(propName)' enum must not be empty")
-                    #expect(Set(enumValues).count == enumValues.count,
-                            "Tool '\(name)'.'\(propName)' enum contains duplicates")
-                    if let defaultStr = prop["default"] as? String {
-                        #expect(enumValues.contains(defaultStr),
-                                "Tool '\(name)'.'\(propName)' default '\(defaultStr)' not in enum \(enumValues)")
-                    }
-                }
-
-                if propType == "integer" || propType == "number" {
-                    let minVal = (prop["minimum"] as? NSNumber)?.doubleValue
-                    let maxVal = (prop["maximum"] as? NSNumber)?.doubleValue
-                    if let minVal, let maxVal {
-                        #expect(minVal <= maxVal,
-                                "Tool '\(name)'.'\(propName)' has minimum \(minVal) > maximum \(maxVal)")
-                    }
-                    if let defVal = (prop["default"] as? NSNumber)?.doubleValue {
-                        if let minVal {
-                            #expect(defVal >= minVal,
-                                    "Tool '\(name)'.'\(propName)' default \(defVal) < minimum \(minVal)")
-                        }
-                        if let maxVal {
-                            #expect(defVal <= maxVal,
-                                    "Tool '\(name)'.'\(propName)' default \(defVal) > maximum \(maxVal)")
-                        }
-                    }
-                }
-
-                if propType == "array" {
-                    let items = try #require(prop["items"] as? [String: Any],
-                                             "Tool '\(name)'.'\(propName)' array missing items schema")
-                    #expect(items["type"] as? String == "string",
-                            "Tool '\(name)'.'\(propName)' array items.type must be 'string'")
-                }
+        let properties = try #require(schema["properties"] as? [String: [String: Any]],
+                                      "\(path) missing properties dictionary")
+        if let rawRequired = schema["required"] {
+            let required = try #require(rawRequired as? [String], "\(path).required must be an array of strings")
+            #expect(Set(required).count == required.count, "\(path).required contains duplicates")
+            for key in required {
+                #expect(properties[key] != nil, "\(path) lists required key '\(key)' outside properties")
             }
         }
+        for (name, property) in properties {
+            try checkProperty(property, path: "\(path).\(name)")
+        }
+    }
+
+    private func checkProperty(_ property: [String: Any], path: String) throws {
+        let type = try #require(property["type"] as? String, "\(path) missing type")
+        let description = try #require(property["description"] as? String, "\(path) missing description")
+        #expect(!description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                "\(path) must have a non-empty description")
+
+        if let rawEnum = property["enum"] {
+            #expect(type == "string", "\(path) enum must have string type")
+            let values = try #require(rawEnum as? [String], "\(path) enum must contain strings")
+            #expect(!values.isEmpty, "\(path) enum must not be empty")
+            #expect(Set(values).count == values.count, "\(path) enum contains duplicates")
+            if let rawDefault = property["default"] {
+                let value = try #require(rawDefault as? String, "\(path) enum default must be a string")
+                #expect(values.contains(value), "\(path) default '\(value)' not in enum \(values)")
+            }
+        }
+
+        switch type {
+        case "string", "boolean":
+            break
+        case "integer", "number":
+            let minimum = try numericValue(property["minimum"], path: "\(path).minimum")
+            let maximum = try numericValue(property["maximum"], path: "\(path).maximum")
+            if let minimum, let maximum {
+                #expect(minimum <= maximum, "\(path) has minimum \(minimum) > maximum \(maximum)")
+            }
+            if let value = try numericValue(property["default"], path: "\(path).default") {
+                if let minimum {
+                    #expect(value >= minimum, "\(path) default \(value) < minimum \(minimum)")
+                }
+                if let maximum {
+                    #expect(value <= maximum, "\(path) default \(value) > maximum \(maximum)")
+                }
+            }
+        case "array":
+            let items = try #require(property["items"] as? [String: Any], "\(path) array missing items schema")
+            #expect(items["type"] as? String == "string", "\(path) array items.type must be 'string'")
+        case "object":
+            try checkClosedObject(property, path: path)
+        default:
+            Issue.record("\(path) has invalid type '\(type)'")
+        }
+    }
+
+    private func numericValue(_ value: Any?, path: String) throws -> Double? {
+        guard let value else { return nil }
+        let number = try #require(value as? NSNumber, "\(path) must be a number")
+        #expect(CFGetTypeID(number) != CFBooleanGetTypeID(), "\(path) must be a number")
+        #expect(number.doubleValue.isFinite, "\(path) must be finite")
+        return number.doubleValue
     }
 
     @Test("Typed MCP dispatch executes directly without CLI argv stringification")

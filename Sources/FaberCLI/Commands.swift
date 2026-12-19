@@ -120,6 +120,8 @@ enum CLIRunner {
         let command: CLICommand
         do {
             command = try CLIParser.parse(arguments)
+        } catch let error as ParityCommands.InvalidRequest {
+            return ParityCommands.output(error.receipt)
         } catch let error as ReviewCommands.Failure {
             return ReviewCommands.output(error.receipt)
         } catch let error as DesignCommands.ParseDomainError {

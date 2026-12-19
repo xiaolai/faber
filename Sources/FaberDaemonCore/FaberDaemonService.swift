@@ -81,6 +81,19 @@ public final class FaberDaemonService: Sendable {
         reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
         server.stop()
+        // Wait for any in-flight open, then release the owned browser sessions
+        // under their normal per-board locks, including real guest WebDrivers.
+        router.serialized("parity-boards") {
+            guard let engine = router.parity.withLock({ $0 }) else { return }
+            let ids = try? RuntimeSync.wait { await engine.openIDs }
+            for id in ids ?? [] {
+                router.serialized("parity-" + id) {
+                    _ = try? RuntimeSync.wait {
+                        await engine.run(.init(op: .close, id: id))
+                    }
+                }
+            }
+        }
         FaberErrorLog.log(
             level: .info,
             source: .daemon,
@@ -146,6 +159,8 @@ extension JSONRPCError {
 final class DaemonRouter: Sendable {
     let ledger: SQLiteLedger
     let artifacts: ArtifactStore
+    // Device-only clients never need a browser engine or an async shutdown barrier.
+    let parity = Mutex<ParityEngine?>(nil)
     let paths: DaemonPaths
     let media: MediaHub
     let runtime: any SessionRuntime
@@ -255,6 +270,22 @@ final class DaemonRouter: Sendable {
             case "matrix.web.evaluate": return try webMatrixEvaluate(value)
             case "pins.op": return try pins(value)
             case "review.run": return try review(value)
+            case "parity.run":
+                guard let request = try? value.decode(ParityRequest.self) else {
+                    return try JSONValue(encoding: ParityReceipt(ok: false, code: "invalidRequest",
+                        message: "Check the parity request fields with describe."))
+                }
+                if request.op == .describe { return try JSONValue(encoding: ParityReceipt.discovery) }
+                return try serialized("parity-" + (request.id ?? "boards")) {
+                    let engine = parity.withLock { cached in
+                        if let cached { return cached }
+                        let engine = ParityEngine(ledger: ledger, artifacts: artifacts)
+                        cached = engine
+                        return engine
+                    }
+                    let response = try RuntimeSync.wait { await engine.run(request) }
+                    return try JSONValue(encoding: response)
+                }
             case "target.set":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
                 let (observation, sha, unverified) = try applyTarget(fields, session: id)
