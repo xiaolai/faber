@@ -291,6 +291,9 @@ struct LinuxDesktopPreviewTests {
         assert strokes("text", " \t\n") == [(57,False),(15,False),(28,False)]
         assert strokes("key", "ArrowUp") == [(103,False)]
         assert strokes("key", "Escape") == [(1,False)]
+        for name,code in [("escape",1), ("ENTER",28), ("return",28), ("tab",15), ("BackSpace",14), ("left",105)]:
+            assert strokes("key", name) == [(code,False)]
+        assert strokes("key", "A") == [(30,True)]
         for mode,value in [("key","Unknown"),("text","ok🙂")]:
             try: strokes(mode,value)
             except SystemExit: pass
@@ -310,24 +313,30 @@ struct LinuxDesktopPreviewTests {
                 chunk,self.data = self.data[:n],self.data[n:]
                 return chunk
             def sendall(self,data):
+                if hasattr(self,"remainder"):
+                    assert data == self.remainder
+                    del self.remainder
+                    return
                 obj,word = struct.unpack_from("II",data)
                 self.events.append((obj,word&65535,data[8:]))
             def sendmsg(self,data,control):
                 assert control[0][:2] == (socket.SOL_SOCKET,socket.SCM_RIGHTS)
-                return len(data[0])
+                self.remainder = data[0][1:]
+                return 1
         seat = Seat()
         socket.socket = lambda _: seat
         os.memfd_create = lambda _: os.open(os.devnull,os.O_RDWR)
         os.environ["XDG_RUNTIME_DIR"] = "/mock"
         sys.argv = ["guest","text","aB"]
         exec(script)
+        assert not hasattr(seat, "remainder")
         assert [struct.unpack_from("I",p)[0] for i,op,p in seat.events if i==2] == [21,20]
         assert [struct.unpack_from("II",p,4) for i,op,p in seat.events if i==6 and op==1] == [
             (30,1),(30,0),(42,1),(48,1),(48,0),(42,0)]
         """#
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-c", test, LinuxPreviewGuest.keyboard]
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-c", test, LinuxPreviewGuest.keyboard]
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)

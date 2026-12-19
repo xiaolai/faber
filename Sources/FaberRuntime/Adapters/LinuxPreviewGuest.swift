@@ -55,14 +55,15 @@ enum LinuxPreviewGuest {
     # Nested shells consume physical evdev codes. A text-specific wtype
     # keymap on the outer seat maps the first three characters to Esc, 1, 2.
     def strokes(mode, value):
-        named = {"Escape":1, "Backspace":14, "Tab":15, "Return":28, "Enter":28,
-                 "Space":57, "Home":102, "ArrowUp":103, "PageUp":104, "ArrowLeft":105,
-                 "ArrowRight":106, "End":107, "ArrowDown":108, "PageDown":109, "Delete":111}
-        if mode == "key":
-            value = {"Up":"ArrowUp", "Down":"ArrowDown", "Left":"ArrowLeft", "Right":"ArrowRight",
-                     "BackSpace":"Backspace", "space":"Space"}.get(value, value)
-        if mode == "key" and value in named:
-            return [(named[value], False)]
+        named = {"escape":1, "esc":1, "backspace":14, "tab":15, "return":28, "enter":28,
+                 "space":57, "home":102, "up":103, "pageup":104, "left":105,
+                 "right":106, "end":107, "down":108, "pagedown":109, "delete":111}
+        if mode == "key" and len(value) > 1:
+            name = value.lower()
+            if name in ("arrowup", "arrowdown", "arrowleft", "arrowright"):
+                name = name[5:]
+            if name in named:
+                return [(named[name], False)]
         layout = {"\n":(28, False), "\t":(15, False)}
         for first, plain, shifted in [
             (2, "1234567890-=", "!@#$%^&*()_+"),
@@ -84,8 +85,12 @@ enum LinuxPreviewGuest {
         data = struct.pack("II", obj, ((8+len(payload)) << 16) | opcode) + payload
         if fd is None:
             display.sendall(data)
-        elif display.sendmsg([data], [(socket.SOL_SOCKET,socket.SCM_RIGHTS,struct.pack("i",fd))]) != len(data):
-            raise SystemExit("Failed to send desktop keymap")
+        else:
+            sent = display.sendmsg([data], [(socket.SOL_SOCKET,socket.SCM_RIGHTS,struct.pack("i",fd))])
+            if sent <= 0:
+                raise SystemExit("Failed to send desktop keymap")
+            if sent < len(data):
+                display.sendall(data[sent:])  # The first byte already carried the descriptor.
 
     def read(n):
         data = b""
@@ -131,10 +136,13 @@ enum LinuxPreviewGuest {
       xkb_symbols { include "pc+us+inet(evdev)" };
     };\x00'''
     fd = os.memfd_create("faber-keymap")
-    os.write(fd, keymap)
-    os.lseek(fd,0,0)
-    send(6, 0, struct.pack("II", 1, len(keymap)), fd)
-    os.close(fd)
+    try:
+        if os.write(fd, keymap) != len(keymap):
+            raise SystemExit("Incomplete desktop keymap")
+        os.lseek(fd,0,0)
+        send(6, 0, struct.pack("II", 1, len(keymap)), fd)
+    finally:
+        os.close(fd)
     sync(7)
     def key(code, down):
         send(6, 1, struct.pack("III", int(time.monotonic()*1000)&0xffffffff, code, down))
