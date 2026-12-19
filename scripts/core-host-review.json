@@ -1255,9 +1255,9 @@
     "sha256": "5741a4a1aad7a4891d180efcbfc0e0064c9c345069a458fddc836add6327f843"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
-    "reason": "CoreSimulator inventory and commands. Rust ranks boot candidates, selects startup and evaluates acknowledgement.",
+    "reason": "Allows a cold XCTest attachment and retries one stale viewport GET without replaying session creation or input.",
     "role": "adapter",
-    "sha256": "e990828655b787765348bdc2d8eaf4fc7ed50f051ccb5768bfcda79a0b9cb715"
+    "sha256": "ac898617f14eeb66dddf5f090a3fe9dd98cbe24899101663a80b9819268cf98a"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Invokes the native shell readiness probe inside an isolated desktop guest.",
