@@ -20,7 +20,8 @@ def cases():
 
 
 def main(model, rust):
-    rows = list(cases())
+    states = list(itertools.product(range(2), range(2), range(2), range(4)))
+    rows = [(*row, *states[i % len(states)]) for i, row in enumerate(cases())]
     data = "".join(" ".join(map(str, row)) + "\n" for row in rows)
     def run(*args):
         return subprocess.check_output(args, text=True, input=data, timeout=60).splitlines()
@@ -28,10 +29,10 @@ def main(model, rust):
     if len(actual) != len(rows) or len(expected) != len(rows):
         raise ValueError("incomplete comparison")
     for row, got, want in zip(rows, actual, expected):
-        schema, name, targets, canvas, plate, position, deletion, publish = map(int, want.split())
+        schema, name, targets, canvas, plate, position, deletion, publish, refine, scan = map(int, want.split())
         issues = schema + 2 * name + 4 * targets + 8 * canvas
         if json.loads(got) != dict(issues=issues, plate=plate, position=position,
-                                  deletion=deletion, publish=publish):
+                                  deletion=deletion, publish=publish, refine=refine, scan=scan):
             raise ValueError((row, want, got))
     print(json.dumps({"ok": True, "iconCases": len(rows)}))
 

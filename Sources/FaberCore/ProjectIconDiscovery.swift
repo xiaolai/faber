@@ -1,10 +1,10 @@
 import CoreGraphics
-import FaberCore
+import FaberRust
 import Foundation
 import ImageIO
 
 /// Platform bucket for a discovered icon asset inside an opened project repository.
-enum ProjectIconPlatform: String, CaseIterable, Identifiable, Sendable, Hashable {
+package enum ProjectIconPlatform: String, CaseIterable, Identifiable, Sendable, Hashable {
     case apple
     case android
     case windows
@@ -14,9 +14,9 @@ enum ProjectIconPlatform: String, CaseIterable, Identifiable, Sendable, Hashable
     case tray
     case generic
 
-    var id: String { rawValue }
+    package var id: String { rawValue }
 
-    var displayName: String {
+    package var displayName: String {
         switch self {
         case .apple: return "Apple"
         case .android: return "Android"
@@ -29,7 +29,7 @@ enum ProjectIconPlatform: String, CaseIterable, Identifiable, Sendable, Hashable
         }
     }
 
-    var systemImage: String {
+    package var systemImage: String {
         switch self {
         case .apple: return "apple.logo"
         case .android: return "iphone.gen3"
@@ -42,7 +42,7 @@ enum ProjectIconPlatform: String, CaseIterable, Identifiable, Sendable, Hashable
         }
     }
 
-    var sortOrder: Int {
+    package var sortOrder: Int {
         switch self {
         case .apple: return 0
         case .android: return 1
@@ -57,14 +57,14 @@ enum ProjectIconPlatform: String, CaseIterable, Identifiable, Sendable, Hashable
 }
 
 /// Canonical source format of a discovered project icon asset.
-enum ProjectIconKind: String, Sendable, Equatable, Hashable {
+package enum ProjectIconKind: String, Sendable, Equatable, Hashable {
     case appleIconBundle
     case appIconSet
     case vectorSVG
     case rasterImage
     case macICNS
 
-    var badgeTitle: String {
+    package var badgeTitle: String {
         switch self {
         case .appleIconBundle: return ".icon"
         case .appIconSet: return ".appiconset"
@@ -76,18 +76,18 @@ enum ProjectIconKind: String, Sendable, Equatable, Hashable {
 }
 
 /// Single discovered app or tray icon candidate inside a project repository.
-struct DiscoveredProjectIcon: Identifiable, Equatable, Hashable, Sendable {
-    let id: String
-    let url: URL
-    let relativePath: String
-    let displayName: String
-    let platform: ProjectIconPlatform
-    let kind: ProjectIconKind
-    let isTray: Bool
-    let pixelSize: Int?
-    let priorityScore: Int
+package struct DiscoveredProjectIcon: Identifiable, Equatable, Hashable, Sendable {
+    package let id: String
+    package let url: URL
+    package let relativePath: String
+    package let displayName: String
+    package let platform: ProjectIconPlatform
+    package let kind: ProjectIconKind
+    package let isTray: Bool
+    package let pixelSize: Int?
+    package let priorityScore: Int
 
-    var detailSubtitle: String {
+    package var detailSubtitle: String {
         if let pixelSize, pixelSize > 0, kind != .appleIconBundle, kind != .vectorSVG {
             return "\(kind.badgeTitle) · \(pixelSize)×\(pixelSize)"
         }
@@ -96,11 +96,11 @@ struct DiscoveredProjectIcon: Identifiable, Equatable, Hashable, Sendable {
 }
 
 /// Complete app-agnostic icon discovery result for an opened project repository.
-struct ProjectIconDiscoveryResult: Equatable, Sendable {
-    let repoURL: URL
-    let primaryAppIcon: DiscoveredProjectIcon?
-    let primaryTrayIcon: DiscoveredProjectIcon?
-    let discoveredIcons: [DiscoveredProjectIcon]
+package struct ProjectIconDiscoveryResult: Equatable, Sendable {
+    package let repoURL: URL
+    package let primaryAppIcon: DiscoveredProjectIcon?
+    package let primaryTrayIcon: DiscoveredProjectIcon?
+    package let discoveredIcons: [DiscoveredProjectIcon]
 }
 
 /// App-agnostic scanner that discovers real app & tray icons in any opened project repository.
@@ -112,7 +112,7 @@ struct ProjectIconDiscoveryResult: Equatable, Sendable {
 ///    `logo.svg`, `web/public/*icon*.{svg,png}`, `android/**/ic_launcher*.png`,
 ///    `windows/**/Square*Logo*.png`, `harmony/**/app_icon*.png`, etc.)
 /// 4. macOS `.icns`
-enum ProjectIconDiscovery {
+package enum ProjectIconDiscovery {
     private static let ignoredDirectoryNames: Set<String> = [
         ".git",
         "node_modules",
@@ -148,7 +148,7 @@ enum ProjectIconDiscovery {
 
     /// Scans `repoURL` (read-only, ignoring build/dependency folders and symlinks) and returns
     /// the highest-priority primary app icon, primary tray icon, and curated per-platform icon list.
-    static func discover(in repoURL: URL) -> ProjectIconDiscoveryResult {
+    package static func discover(in repoURL: URL) -> ProjectIconDiscoveryResult {
         let rootURL = repoURL.standardizedFileURL
         let fm = FileManager.default
         var isDir: ObjCBool = false
@@ -217,7 +217,7 @@ enum ProjectIconDiscovery {
                 }
                 // Check `MenuBarIcon.imageset` / `*Tray*.imageset`
                 if nameLower.hasSuffix(".imageset"),
-                   isTrayPath(nameLower) {
+                   candidate(nameLower, size: 0).platform == 8 {
                     enumerator.skipDescendants()
                     if let discovered = evaluateTrayImageSet(at: itemURL, rootPathWithSlash: rootPathWithSlash) {
                         trayCandidates.append(discovered)
@@ -235,37 +235,33 @@ enum ProjectIconDiscovery {
             let relativePath = relativePathString(for: itemURL, rootPathWithSlash: rootPathWithSlash)
             let ext = itemURL.pathExtension.lowercased()
 
-            if ext == "icns" {
-                let platform = inferPlatform(relativePath: relativePath, isTray: false)
-                let size = highestICNSDimension(at: itemURL)
-                appCandidates.append(
-                    DiscoveredProjectIcon(
-                        id: relativePath,
-                        url: itemURL,
-                        relativePath: relativePath,
-                        displayName: itemURL.deletingPathExtension().lastPathComponent,
-                        platform: platform == .generic ? .apple : platform,
-                        kind: .macICNS,
-                        isTray: false,
-                        pixelSize: size,
-                        priorityScore: 400 - min(size ?? 0, 1024) / 32
-                    )
-                )
-                continue
+            // Exclude unrelated files before opening them. The second call
+            // uses the decoded dimensions for minimum size and final ranking.
+            guard candidate(relativePath, size: 1024).platform != 0 else { continue }
+            let size: Int?
+            let kind: ProjectIconKind
+            switch ext {
+            case "icns":
+                size = highestICNSDimension(at: itemURL)
+                kind = .macICNS
+            case "svg":
+                guard isValidSVGFile(at: itemURL) else { continue }
+                size = 1024
+                kind = .vectorSVG
+            default:
+                guard rasterExtensions.contains(ext), let dimension = rasterMaxDimension(at: itemURL) else { continue }
+                size = dimension
+                kind = .rasterImage
             }
-
-            guard ext == "svg" || rasterExtensions.contains(ext) else { continue }
-
-            if isTrayCandidate(fileNameLower: nameLower, relativePathLower: relativePath.lowercased()) {
-                if let tray = evaluateTrayFile(at: itemURL, relativePath: relativePath, ext: ext) {
-                    trayCandidates.append(tray)
-                }
-                continue
-            }
-
-            if let appIcon = evaluateMasterIconFile(at: itemURL, relativePath: relativePath, ext: ext) {
-                appCandidates.append(appIcon)
-            }
+            let choice = candidate(relativePath, size: size ?? 0)
+            guard let platform = platforms[choice.platform] else { continue }
+            let icon = DiscoveredProjectIcon(
+                id: relativePath, url: itemURL, relativePath: relativePath,
+                displayName: itemURL.deletingPathExtension().lastPathComponent,
+                platform: platform, kind: kind, isTray: platform == .tray, pixelSize: size,
+                priorityScore: Int(choice.score)
+            )
+            if icon.isTray { trayCandidates.append(icon) } else { appCandidates.append(icon) }
         }
 
         let sortedApps = appCandidates.sorted(by: compareCandidates)
@@ -299,9 +295,7 @@ enum ProjectIconDiscovery {
             return nil
         }
         let rel = relativePathString(for: bundleURL, rootPathWithSlash: rootPathWithSlash)
-        let stem = bundleURL.deletingPathExtension().lastPathComponent
-        let isAppIconNamed = stem.lowercased().contains("appicon")
-        let score = isAppIconNamed ? 95 : 100
+        let score = Int(candidate(rel, size: 1024).score)
         return DiscoveredProjectIcon(
             id: rel,
             url: bundleURL,
@@ -318,7 +312,6 @@ enum ProjectIconDiscovery {
     private static func evaluateAppIconSet(at iconSetURL: URL, rootPathWithSlash: String) -> DiscoveredProjectIcon? {
         guard let bestPNG = bestRasterImage(in: iconSetURL) else { return nil }
         let rel = relativePathString(for: iconSetURL, rootPathWithSlash: rootPathWithSlash)
-        let bonus = min(bestPNG.pixelSize, 1024) / 32
         return DiscoveredProjectIcon(
             id: rel,
             url: bestPNG.url,
@@ -328,7 +321,7 @@ enum ProjectIconDiscovery {
             kind: .appIconSet,
             isTray: false,
             pixelSize: bestPNG.pixelSize,
-            priorityScore: 220 - bonus
+            priorityScore: Int(candidate(rel, size: bestPNG.pixelSize).score)
         )
     }
 
@@ -344,198 +337,17 @@ enum ProjectIconDiscovery {
             kind: .rasterImage,
             isTray: true,
             pixelSize: best.pixelSize,
-            priorityScore: 150 - min(best.pixelSize, 512) / 16
+            priorityScore: Int(candidate(rel, size: best.pixelSize).score)
         )
     }
 
-    private static func evaluateTrayFile(
-        at fileURL: URL,
-        relativePath: String,
-        ext: String
-    ) -> DiscoveredProjectIcon? {
-        let nameLower = fileURL.lastPathComponent.lowercased()
-        let kind: ProjectIconKind = (ext == "svg") ? .vectorSVG : .rasterImage
-        let size: Int?
-        if ext == "svg" {
-            guard isValidSVGFile(at: fileURL) else { return nil }
-            size = 1024
-        } else {
-            guard let dims = rasterMaxDimension(at: fileURL), dims >= 16 else { return nil }
-            size = dims
-        }
+    private static let platforms: [UInt8: ProjectIconPlatform] = [
+        1: .apple, 2: .android, 3: .windows, 4: .harmony,
+        5: .linux, 6: .web, 7: .generic, 8: .tray
+    ]
 
-        var score = 200
-        if nameLower.contains("template") { score -= 30 }
-        if nameLower.contains("@3x") { score -= 20 }
-        else if nameLower.contains("@2x") { score -= 10 }
-        if ext == "svg" { score -= 25 }
-        score -= min(size ?? 0, 512) / 32
-
-        return DiscoveredProjectIcon(
-            id: relativePath,
-            url: fileURL,
-            relativePath: relativePath,
-            displayName: fileURL.deletingPathExtension().lastPathComponent,
-            platform: .tray,
-            kind: kind,
-            isTray: true,
-            pixelSize: size,
-            priorityScore: score
-        )
-    }
-
-    private static func evaluateMasterIconFile(
-        at fileURL: URL,
-        relativePath: String,
-        ext: String
-    ) -> DiscoveredProjectIcon? {
-        let relLower = relativePath.lowercased()
-        let nameLower = fileURL.lastPathComponent.lowercased()
-        let stemLower = fileURL.deletingPathExtension().lastPathComponent.lowercased()
-
-        // Exclude background-only or noise assets (splash screens, badges, screenshots, dark-only variants if primary exists).
-        if stemLower.contains("background") || stemLower.contains("splash") || stemLower.contains("banner")
-            || stemLower.contains("screenshot") || stemLower.contains("wallpaper") || stemLower.contains("badge") {
-            return nil
-        }
-
-        let isMasterIconMatch = matchesMasterIconPattern(stemLower: stemLower, nameLower: nameLower, relLower: relLower, ext: ext)
-        guard isMasterIconMatch else { return nil }
-
-        let kind: ProjectIconKind = (ext == "svg") ? .vectorSVG : .rasterImage
-        let pixelSize: Int?
-        if ext == "svg" {
-            guard isValidSVGFile(at: fileURL) else { return nil }
-            pixelSize = 1024
-        } else {
-            guard let dims = rasterMaxDimension(at: fileURL), dims >= 32 else { return nil }
-            pixelSize = dims
-        }
-
-        let platform = inferPlatform(relativePath: relativePath, isTray: false)
-        var score = 340
-
-        // Prefer dedicated high-res master icon files and SVGs
-        if stemLower.contains("appicon") || stemLower == "app_icon_512" || stemLower == "app_icon" || stemLower == "icon-1024" || stemLower == "icon_1024" {
-            score -= 40
-        } else if stemLower == "icon-512" || stemLower == "icon_512" || stemLower == "icon" || stemLower == "logo" {
-            score -= 30
-        } else if stemLower.contains("ic_launcher") {
-            score -= 22
-            if relLower.contains("xxxhdpi") { score -= 12 }
-            else if relLower.contains("xxhdpi") { score -= 8 }
-            else if relLower.contains("xhdpi") { score -= 4 }
-            if stemLower == "ic_launcher" { score -= 4 }
-        } else if stemLower.contains("square") && stemLower.contains("logo") {
-            score -= 18
-        } else if stemLower.contains("apple-touch-icon") {
-            score -= 14
-        } else if stemLower.contains("favicon") {
-            score += 15
-        }
-
-        if stemLower.contains("maskable") {
-            score += 6
-        }
-        if stemLower.contains("foreground") {
-            score += 4
-        }
-        if ext == "svg" {
-            score -= 12
-        } else if let size = pixelSize {
-            if size >= 1024 { score -= 24 }
-            else if size >= 512 { score -= 18 }
-            else if size >= 192 { score -= 10 }
-            else if size >= 128 { score -= 4 }
-            else { score += 12 }
-        }
-
-        return DiscoveredProjectIcon(
-            id: relativePath,
-            url: fileURL,
-            relativePath: relativePath,
-            displayName: fileURL.deletingPathExtension().lastPathComponent,
-            platform: platform,
-            kind: kind,
-            isTray: false,
-            pixelSize: pixelSize,
-            priorityScore: score
-        )
-    }
-
-    private static func matchesMasterIconPattern(
-        stemLower: String,
-        nameLower: String,
-        relLower: String,
-        ext: String
-    ) -> Bool {
-        // Explicit cross-platform canonical paths & names
-        if stemLower.contains("appicon") || stemLower.contains("app_icon") || stemLower.contains("app-icon") {
-            return true
-        }
-        if stemLower == "ic_launcher" || stemLower == "ic_launcher_round" || stemLower == "ic_launcher_foreground" {
-            return true
-        }
-        if (relLower.contains("windows/") || relLower.contains("msix/"))
-            && (stemLower.contains("square") && stemLower.contains("logo") || stemLower == "storelogo" || stemLower.contains("icon")) {
-            return true
-        }
-        if (relLower.contains("harmony/") || relLower.contains("harmonyos/"))
-            && (stemLower.contains("icon") || stemLower.contains("logo")) {
-            return true
-        }
-        if (relLower.contains("web/public/") || relLower.contains("public/"))
-            && (stemLower.contains("icon") || stemLower.contains("favicon") || stemLower == "logo") {
-            return true
-        }
-        if (relLower.contains("assets/") || relLower.contains("brand/") || relLower.contains("icons/") || relLower.contains("resources/"))
-            && (stemLower.contains("icon") || stemLower == "logo") {
-            return true
-        }
-        if (stemLower == "icon" || stemLower == "logo" || stemLower.hasPrefix("icon-") || stemLower.hasPrefix("icon_"))
-            && (ext == "svg" || ext == "png") {
-            return true
-        }
-        return false
-    }
-
-    private static func isTrayCandidate(fileNameLower: String, relativePathLower: String) -> Bool {
-        isTrayPath(fileNameLower) || relativePathLower.contains("/tray/") || relativePathLower.contains("/menubar/")
-    }
-
-    private static func isTrayPath(_ valueLower: String) -> Bool {
-        valueLower.contains("tray")
-            || valueLower.contains("menubar")
-            || valueLower.contains("menu_bar")
-            || valueLower.contains("menu-bar")
-            || valueLower.contains("statusbar")
-            || valueLower.contains("status_icon")
-    }
-
-    private static func inferPlatform(relativePath: String, isTray: Bool) -> ProjectIconPlatform {
-        if isTray { return .tray }
-        let lower = relativePath.lowercased()
-        if lower.hasSuffix(".icon") || lower.hasSuffix(".appiconset") || lower.hasSuffix(".icns")
-            || lower.contains("apple/") || lower.contains("macos/") || lower.contains("ios/")
-            || lower.contains("xcassets/") {
-            return .apple
-        }
-        if lower.contains("android/") || lower.contains("mipmap-") || lower.contains("ic_launcher") {
-            return .android
-        }
-        if lower.contains("windows/") || lower.contains("msix/") || lower.contains("square150x150") || lower.contains("square44x44") || lower.contains("storelogo") {
-            return .windows
-        }
-        if lower.contains("harmony/") || lower.contains("harmonyos/") || lower.contains("appscope/") {
-            return .harmony
-        }
-        if lower.contains("linux/") || lower.contains("hicolor/") || lower.contains("freedesktop/") {
-            return .linux
-        }
-        if lower.contains("web/") || lower.contains("public/") || lower.contains("favicon") || lower.contains("apple-touch-icon") || lower.contains("pwa/") {
-            return .web
-        }
-        return .generic
+    private static func candidate(_ path: String, size: Int) -> FaberIconCandidate {
+        path.withCString { faber_icon_candidate_v1($0, UInt32(clamping: size)) }
     }
 
     // MARK: - Resolution & Curation Helpers
@@ -668,7 +480,7 @@ enum ProjectIconDiscovery {
     }
 
     /// Decodes the highest-resolution `CGImage` from an `.icns` container.
-    static func decodeHighestResolutionICNS(from data: Data) -> CGImage? {
+    package static func decodeHighestResolutionICNS(from data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { return nil }

@@ -21,3 +21,11 @@ FaberIconDraw faber_icon_draw_v1(FaberIconTransform transform, uint32_t canvas, 
 uint8_t faber_icon_save_v1(uint8_t recovery, uint8_t exporting, uint8_t exists);
 uint8_t faber_icon_restore_v1(uint8_t same_process, uint8_t allow_same);
 uint8_t faber_icon_undo_v1(uint8_t background_changed, uint8_t mode_changed);
+#include <stdbool.h>
+typedef struct { bool reset, name, bundle, scan; } FaberIconLink;
+FaberIconLink faber_icon_link_v1(bool available,bool changed,bool force,bool active,bool name,bool bundle,bool identifier);
+// Results 0 pending, 1 fallback, 2 native, 3 failed. Effects 0 discard, 1 stop, 2 compile, 3 fallback, 4 native.
+uint8_t faber_icon_refine_v1(bool current,bool enabled,bool overridden,uint8_t result);
+bool faber_icon_subject_v1(uint64_t alpha);
+typedef struct { uint8_t platform; int32_t score; } FaberIconCandidate;
+FaberIconCandidate faber_icon_candidate_v1(const char *path, uint32_t size);

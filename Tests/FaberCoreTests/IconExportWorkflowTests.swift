@@ -99,3 +99,27 @@ extension IconExportWorkflowTests {
         #expect(FileManager.default.fileExists(atPath: backup.appendingPathComponent("faber.json").path))
     }
 }
+
+@Suite("Headless icon workspace")
+struct IconWorkspaceTests {
+    @Test @MainActor func switchRepositoryAndDiscardStaleRender() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = IconWorkspace(project: IconProject(name: "Manual"), assets: [:],
+                                      neutral: SRGBColor(red: 0, green: 0, blue: 0))
+        workspace.hasManualProjectNameOverride = true
+        workspace.syncFromWorkbenchProject(name: "Ignored", bundleIdentifier: nil)
+        #expect(workspace.project.name == "Manual")
+        workspace.syncFromWorkbenchProject(name: "Linked", bundleIdentifier: "org.example", projectURL: directory)
+        #expect(workspace.project.name == "Linked")
+        #expect(workspace.project.bundleIdentifier == "org.example")
+        let generation = workspace.generation
+        workspace.enterStandaloneIconMode()
+        #expect(workspace.linkedProjectURL == nil)
+        #expect(workspace.generation != generation)
+        #expect(IconWorkspace.refinement(current: false, enabled: true, overridden: false, result: 2) == .discard)
+        #expect(IconWorkspace.refinement(current: true, enabled: true, overridden: true, result: 2) == .stop)
+        #expect(IconWorkspace.refinement(current: true, enabled: true, overridden: false, result: 2) == .showNative)
+    }
+}

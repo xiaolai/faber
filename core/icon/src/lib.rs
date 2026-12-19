@@ -1,5 +1,6 @@
 //! Decisions for an icon document. The caller supplies normalized metadata and layer ranks.
 pub mod document;
+pub mod studio;
 pub const MAX_CANVAS: u64 = 4096;
 
 #[no_mangle]

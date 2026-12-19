@@ -78,3 +78,46 @@ pub extern "C" fn faber_icon_restore_v1(same: u8, allow: u8) -> u8 {
 pub extern "C" fn faber_icon_undo_v1(background: u8, mode: u8) -> u8 {
     u8::from(faber_icon::document::undo(background != 0, mode != 0))
 }
+
+use faber_icon::studio;
+#[no_mangle]
+pub extern "C" fn faber_icon_link_v1(
+    available: bool,
+    changed: bool,
+    force: bool,
+    active: bool,
+    name: bool,
+    bundle: bool,
+    identifier: bool,
+) -> studio::Link {
+    studio::link(available, changed, force, active, name, bundle, identifier)
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_refine_v1(
+    current: bool,
+    enabled: bool,
+    overridden: bool,
+    result: u8,
+) -> u8 {
+    studio::refinement(current, enabled, overridden, result) as u8
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_subject_v1(alpha: u64) -> bool {
+    studio::perimeter(alpha.to_le_bytes())
+}
+/// # Safety
+/// The caller lends a NUL-terminated UTF-8 relative path only during this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_candidate_v1(
+    path: *const std::ffi::c_char,
+    size: u32,
+) -> studio::Candidate {
+    if path.is_null() {
+        return studio::Candidate::default();
+    }
+    unsafe { std::ffi::CStr::from_ptr(path) }
+        .to_str()
+        .ok()
+        .and_then(|s| studio::candidate(s, size))
+        .unwrap_or_default()
+}
