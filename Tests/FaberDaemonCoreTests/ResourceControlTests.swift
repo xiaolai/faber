@@ -1,7 +1,7 @@
 #if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
-import FaberRuntime
+@testable import FaberRuntime
 import Foundation
 import Synchronization
 import Testing
@@ -238,6 +238,27 @@ struct ResourceControlTests {
         _ = try second.handle("session.stop", params)
         #expect(second.governor.usage.reservedBytes == 2 * gib)
         #expect(throws: SQLiteLedger.Failure.self) { try second.ledger.suspendedRAM("vm") }
+    }
+
+    @Test(arguments: [true, false])
+    func failedMobileBootOnlyReleasesConfirmedExit(_ verified: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let router = try router(Guest())
+        let scheduler = try router.guestScheduler()
+        let job = GuestJobRequest(host: "local", guest: "mobile:android:phone",
+                                  platform: .android, jobId: "phone", requiresExclusiveForeground: true)
+        guard case .admitted(let lease) = try scheduler.submit(job, enqueueOnTemporaryShortage: false) else {
+            Issue.record("Expected first boot to be admitted")
+            return
+        }
+        let startup = MobileGuestStartup()
+        startup.simulatorBooted { verified }
+        let error = startup.rollback(LiveRuntimeError.ioFailed("interrupted"), reportStop: true)
+        let reported = scheduler.recordStartFailure(leaseId: lease.leaseId, error: error)
+        #expect(reported is LiveRuntimeError)
+        #expect(try scheduler.store.activeRecords().isEmpty == verified)
+        let retry = try scheduler.submit(job, enqueueOnTemporaryShortage: false)
+        if case .admitted = retry { #expect(verified) } else { #expect(!verified) }
     }
 
     @Test func failedCompensationCannotRefundAnUnconfirmedGuest() throws {

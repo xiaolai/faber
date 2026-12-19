@@ -40,6 +40,14 @@ protocol MobileStartupAdapter {
     func start(options: LiveStartOptions, startup: MobileGuestStartup) throws -> LiveSession
 }
 
+/// Only the owner of the launch handle can attest to a completed rollback.
+/// The scheduler consumes this proof before exposing the original error.
+package struct VerifiedGuestRollback: LocalizedError {
+    package let failure: any Error
+    fileprivate init(_ failure: any Error) { self.failure = failure }
+    package var errorDescription: String? { failure.localizedDescription }
+}
+
 /// One transaction per start call. Attach-only paths leave rollback empty.
 final class MobileGuestStartup {
     private var stopOwnedChild: (() -> Bool)?
@@ -62,10 +70,13 @@ final class MobileGuestStartup {
         }
     }
 
-    func rollback(_ failure: any Error) -> any Error {
+    func rollback(_ failure: any Error, reportStop: Bool = false) -> any Error {
         let stop = stopOwnedChild
         stopOwnedChild = nil
-        guard faber_observe_guest_rollback_v1(stop != nil, stop?() ?? false) else { return failure }
+        guard let stop else { return failure }
+        guard faber_observe_guest_rollback_v1(true, stop()) else {
+            return reportStop ? VerifiedGuestRollback(failure) : failure
+        }
         return LiveRuntimeError.ioFailed("Mobile startup failed. Shutdown of the newly launched guest could not be verified. \(failure.localizedDescription)")
     }
 }

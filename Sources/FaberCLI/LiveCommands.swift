@@ -418,13 +418,7 @@ enum LiveCommands {
                     )
                 )
             } catch {
-                let preLaunchRefusal = GuestScheduler.isPreLaunchRefusal(error)
-                _ = try? scheduler.failLaunch(
-                    leaseId: lease.leaseId,
-                    confirmedNotRunning: preLaunchRefusal,
-                    releaseHostIfIdle: preLaunchRefusal
-                )
-                throw error
+                throw scheduler.recordStartFailure(leaseId: lease.leaseId, error: error)
             }
             _ = try scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: session.sessionId)
             if json {

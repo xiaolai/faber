@@ -595,11 +595,23 @@ extension MobileObservationTests {
         let probe = StartupProbe()
         probe.poisonRegistry = file
         let manager = LiveSessionManager(executor: probe, sessionsFileURL: file)
-        #expect(throws: LiveRuntimeError.self) {
+        #expect(throws: VerifiedGuestRollback.self) {
             try manager.start(platform: .android, options: .init(device: "avd:Fold"), source: "studio")
         }
         #expect(probe.stopped == 1 && !probe.unsafeStop)
         #expect(try Data(contentsOf: file) == Data("unreadable".utf8))
+    }
+
+    @Test("Only a verified owned shutdown produces a one-use rollback receipt")
+    func rollbackReceipt() {
+        let failure = LiveRuntimeError.ioFailed("boot interrupted")
+        for verified in [true, false] {
+            let attempt = MobileGuestStartup()
+            attempt.simulatorBooted { verified }
+            let result = attempt.rollback(failure, reportStop: true)
+            #expect((result is VerifiedGuestRollback) == verified)
+            #expect(!(attempt.rollback(failure, reportStop: true) is VerifiedGuestRollback))
+        }
     }
 
     @Test("A failed attach never acquires permission to stop an existing guest")

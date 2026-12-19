@@ -232,15 +232,7 @@ extension DaemonRouter {
         do {
             live = try runtime.start(request)
         } catch {
-            // Conservative failure policy: keep `.unverified` reservation by default unless
-            // the error provably refused pre-launch before spawning any guest/driver.
-            let preLaunchRefusal = GuestScheduler.isPreLaunchRefusal(error)
-            _ = try? scheduler.failLaunch(
-                leaseId: lease.leaseId,
-                confirmedNotRunning: preLaunchRefusal,
-                releaseHostIfIdle: preLaunchRefusal
-            )
-            throw error
+            throw scheduler.recordStartFailure(leaseId: lease.leaseId, error: error)
         }
 
         let record: Session
@@ -827,6 +819,19 @@ public final class GuestScheduler: Sendable {
                 standaloneHostPlatform: false
             )
         }
+    }
+
+    /// A failed launch may have spawned a guest. Never infer a successful
+    /// teardown from an empty session list or a disconnected transport.
+    package func recordStartFailure(leaseId: String, error: any Error) -> any Error {
+        let rollback = error as? VerifiedGuestRollback
+        let confirmed = rollback != nil || Self.isPreLaunchRefusal(error)
+        do {
+            _ = try failLaunch(leaseId: leaseId, confirmedNotRunning: confirmed, releaseHostIfIdle: confirmed)
+        } catch let persistenceError {
+            return LiveRuntimeError.ioFailed("Could not settle failed launch: \(persistenceError.localizedDescription). \(error.localizedDescription)")
+        }
+        return rollback?.failure ?? error
     }
 
     /// Returns `true` ONLY when `error` provably represents a pre-launch refusal before any

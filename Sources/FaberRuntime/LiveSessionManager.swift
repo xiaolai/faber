@@ -317,7 +317,7 @@ public final class LiveSessionManager: Sendable {
                 return current + [session]
             }
         } catch {
-            let error = startup.rollback(error)
+            let error = startup.rollback(error, reportStop: true)
             if source != "studio" {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(platform: platform, source: source, action: "start", message: error.localizedDescription)
