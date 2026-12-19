@@ -88,8 +88,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let publish = faber_parity_publish_v1(x, y, z, w);
         let intent = faber_parity_intent_v1(a, x, y, z, w, v);
         let fence = faber_parity_fence_v1(x, y, z, w) as u8;
+        let effect = faber_parity_effect_v1(a + 6 * row[23] as u8, x, y, z, w, v);
         println!(
-            "[{decision},{},{web},{cell},{column},{refresh},{frame},{capacity},{route},{publish},{intent},{fence}]",
+            "[{decision},{},{web},{cell},{column},{refresh},{frame},{capacity},{route},{publish},{intent},{fence},{effect}]",
             result as u8
         );
     }

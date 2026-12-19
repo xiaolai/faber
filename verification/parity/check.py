@@ -23,6 +23,12 @@ def cases():
         yield (0,) * 24 + values
 
 
+    # Cross the two event banks with all five independent facts.
+    for event in range(12):
+        for facts in itertools.product(range(2), repeat=5):
+            yield (1,) + (0,) * 16 + (event % 6,) + facts + (event // 6,) + (1,) * 6
+
+
 def reference(history, prior, clipped, missing, control, same, kind, bits, op, known, busy, bound, stage, failed, selected, admitted, viewport, action, exists, closing, other, problem, started, resize, archived, working, pending, attached, live, pinned):
     delta = struct.unpack(">d", struct.pack(">Q", bits))[0]
     metric = (delta > 2.0, delta > 0.01, delta <= 0.01 + 2**-52)[kind]
@@ -70,7 +76,16 @@ def reference(history, prior, clipped, missing, control, same, kind, bits, op, k
                 intent = 2 if exists else 1
             elif exists and (action == 5 or (action == 3 and started)):
                 intent = 2
-    return [hint, int(metric), web, cell, dispatch, refresh, int(all([history, prior, clipped, missing, control])), capacity, route, publish, intent, int(all([exists, closing, other, problem]))]
+    a,b,c,d,e = exists,closing,other,problem,started
+    effect = (
+        a and b, a and b and not (c or d), a and b,
+        0 if d or not a else 1 if b and not c else 2,
+        not a and b and c and d and not e,
+        1 if a and c and (d or not b) else (2 if e else 3) if d else 0,
+        a and (b or c), a or b, a and b and c, a and (not b or c),
+        (1 if b else 2) if a else 0, a and b and not c,
+    )[action + 6*resize]
+    return [hint, int(metric), web, cell, dispatch, refresh, int(all([history, prior, clipped, missing, control])), capacity, route, publish, intent, int(all([exists, closing, other, problem])), int(effect)]
 
 
 def compare(rows, model, rust):

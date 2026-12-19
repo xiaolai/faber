@@ -156,6 +156,49 @@ pub extern "C" fn faber_parity_board_v1(mut board: Board, event: u8, mask: u8) -
     board
 }
 
+// Wire tags and the input facts are documented in FaberParity.h.
+#[no_mangle]
+pub extern "C" fn faber_parity_effect_v1(
+    event: u8,
+    a: bool,
+    b: bool,
+    c: bool,
+    d: bool,
+    e: bool,
+) -> u8 {
+    match event {
+        0 | 2 => u8::from(a && b),
+        1 => u8::from(a && b && !c && !d),
+        3 => match (a, b, c, d) {
+            (false, ..) | (_, _, _, true) => 0,
+            (_, true, false, _) => 1,
+            _ => 2,
+        },
+        4 => u8::from(!a && b && c && d && !e),
+        5 if a && c && (!b || d) => 1,
+        5 if d => {
+            if e {
+                2
+            } else {
+                3
+            }
+        }
+        6 => u8::from(a && (b || c)),
+        7 => u8::from(a || b),
+        8 => u8::from(a && b && c),
+        9 => u8::from(a && (!b || c)),
+        10 if a => {
+            if b {
+                1
+            } else {
+                2
+            }
+        }
+        11 => u8::from(a && b && !c),
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -495,12 +495,7 @@ struct BrowserParityStageView: View {
     static func markers(
         for browser: ParityBrowser, in receipt: ParityReceipt, draft: BrowserParityViewModel.PinDraft?
     ) -> [CGPoint] {
-        let notes = receipt.notes.filter { $0.browser == browser && $0.revision == receipt.revision }
-        var points = notes.map { CGPoint(x: $0.x, y: $0.y) }
-        if let draft, draft.browser == browser, draft.boardID == receipt.id, draft.revision == receipt.revision {
-            points.append(CGPoint(x: draft.x, y: draft.y))
-        }
-        return points
+        BrowserParityViewModel.markers(for: browser, in: receipt, draft: draft)
     }
 
     private var comparisonControls: some View {

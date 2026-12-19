@@ -41,13 +41,19 @@ capacity, routing, publication, intent and the completion fence. Those five
 decisions reuse the column test vector in C argument order, starting with
 the action for capacity, routing and intent, and with the existence flag
 for publication and the fence. These are independent test inputs. Each row
-compares all twelve decisions with both the executable specification and an
+compares all thirteen decisions with both the executable specification and an
 independent Python reference. Run `bash verification/parity/negative.sh "$RATTLE_SOURCE"`
-to verify that widening the preview capacity fails the proof.
+to verify that increasing preview capacity or retrying a pending close breaks a guarantee.
 
-The 50 contracts apply to the twelve decision functions. Rust unit tests
+The last output projects one session effect. Its event is the column action
+plus six when the resize bit is set. The five flags between action and resize
+are interpreted by event as documented in FaberParity.h. A separate 384-row
+sweep covers all twelve effects and every combination of input flags on top
+of the original 2,088 rows.
+
+The 66 contracts apply to the thirteen decision functions. Rust unit tests
 separately exercise session generation changes, polling exclusion, ownership
 and recovery of partially closed boards. Swift adapters retain native tasks,
-driver handles, frame data, transport requests, receipt projections and
+driver handles, frame data, transport requests, receipt data and
 operation identities. The proof does not establish correctness of those
 adapters, browser processes, or the Rust implementation itself.

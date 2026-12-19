@@ -39,3 +39,15 @@ typedef struct { uint64_t generation; bool working, polling, capturing, owned; }
 FaberParitySession faber_parity_session_v1(FaberParitySession, uint8_t event, uint64_t generation);
 typedef struct { uint8_t started; bool closing, busy; } FaberParityBoard;
 FaberParityBoard faber_parity_board_v1(FaberParityBoard, uint8_t event, uint8_t mask);
+
+// Facts in order, unused facts false. Boolean results unless specified.
+// 0 reuse open ID (same request, has ID), 1 submit draft (available,
+// text, working, archived), 2 acknowledge draft (accepted, same operation),
+// 3 retry (failed, selected, archived, pending) -> ignore/current/detached,
+// 4 closed (ok, conflict, matches, empty, archived),
+// 5 focus (archived, was archived, note, attaching, column) -> keep/note/first/default,
+// 6 usable receipt (identified, ok, columns), 7 replace address (unchanged, empty),
+// 8 marker (browser, board, revision match), 9 close receipt (ok, identified, matches),
+// 10 archive (archived, was archived) -> live/saved/newly saved,
+// 11 accept list reply (current generation, current request, working).
+uint8_t faber_parity_effect_v1(uint8_t event, bool a, bool b, bool c, bool d, bool e);

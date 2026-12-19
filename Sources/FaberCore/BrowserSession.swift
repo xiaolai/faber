@@ -75,6 +75,15 @@ package final class BrowserSession {
                                             isWorking, same, permitted)) ?? .ignore
     }
 
+    private enum Decision: UInt8 {
+        case reuseID, sendDraft, confirmDraft, retryClose, closed, focus, usable, address, marker, closeReply, archive, listReply
+
+        func evaluate(_ a: Bool, _ b: Bool, _ c: Bool = false, _ d: Bool = false, _ e: Bool = false) -> UInt8 {
+            faber_parity_effect_v1(rawValue, a, b, c, d, e)
+        }
+    }
+
+    private var pendingList: UUID?
     private var didSeedAddress = false
     private var displayedAddress = ""
     private var pendingOpen: ParityRequest?
@@ -238,12 +247,20 @@ package final class BrowserSession {
 
     package func listBoards() async {
         guard !isWorking else { return }
+        let current = generation
+        let token = UUID()
+        pendingList = token
+        defer { if pendingList == token { pendingList = nil } }
+        func acceptsReply() -> Bool {
+            Decision.listReply.evaluate(generation == current, pendingList == token, isWorking) == 1
+        }
         do {
             let receipt = try await send(ParityRequest(op: .list))
+            guard acceptsReply() else { return }
             if receipt.ok { boards = receipt.boards }
             else { issue = receipt.message }
         } catch {
-            issue = error.localizedDescription
+            if acceptsReply() { issue = error.localizedDescription }
         }
     }
 
@@ -301,15 +318,28 @@ package final class BrowserSession {
     }
 
     package func sendNote() async {
-        guard let draft = pinDraft, !draftUnavailable,
-              !noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let draft = pinDraft, Decision.sendDraft.evaluate(!draftUnavailable,
+            !noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, isWorking, isArchived) == 1 else { return }
         let request = ParityRequest(
             op: .mark, id: draft.boardID, browser: draft.browser, revision: draft.revision,
             x: draft.x, y: draft.y, note: noteText, operationId: draft.operationID
         )
-        if await update(request), pinDraft?.operationID == draft.operationID {
+        let accepted = await update(request)
+        if Decision.confirmDraft.evaluate(accepted, pinDraft?.operationID == draft.operationID) == 1 {
             cancelDraft()
         }
+    }
+
+    package static func markers(for browser: ParityBrowser, in receipt: ParityReceipt, draft: PinDraft?) -> [CGPoint] {
+        var points = receipt.notes.compactMap { note in
+            Decision.marker.evaluate(note.browser == browser, true, note.revision == receipt.revision) == 1
+                ? CGPoint(x: note.x, y: note.y) : nil
+        }
+        if let draft, Decision.marker.evaluate(draft.browser == browser, draft.boardID == receipt.id,
+                                               draft.revision == receipt.revision) == 1 {
+            points.append(CGPoint(x: draft.x, y: draft.y))
+        }
+        return points
     }
 
     package func cancelDraft() {
@@ -350,7 +380,7 @@ package final class BrowserSession {
             locale: locale, operationId: pendingOpen?.operationId
         )
         var attempt = request
-        if request != pendingOpen || attempt.operationId == nil {
+        if Decision.reuseID.evaluate(request == pendingOpen, attempt.operationId != nil) == 0 {
             attempt.operationId = UUID().uuidString
         }
         pendingOpen = attempt
@@ -362,7 +392,9 @@ package final class BrowserSession {
             do {
                 let receipt = try await send(request)
                 if current == generation && ownNewBoard { pendingOpen = nil }
-                guard let newBoard = receipt.id, receipt.ok || !receipt.columns.isEmpty else {
+                guard let newBoard = receipt.id,
+                      Decision.usable.evaluate(request.id.map { $0 == newBoard } ?? true,
+                                               receipt.ok, !receipt.columns.isEmpty) == 1 else {
                     if current == generation { issue = receipt.message }
                     return
                 }
@@ -380,9 +412,7 @@ package final class BrowserSession {
                 transition(ownNewBoard ? .own : .join, current)
                 cancelDraft()
                 stopReviewing()
-                focusedBrowser = (receipt.archived ? receipt.notes.last?.browser : nil)
-                    ?? receipt.columns.first?.browser ?? .webkit
-                apply(Evidence(receipt: receipt, frames: frames))
+                apply(Evidence(receipt: receipt, frames: frames), attaching: true)
                 refreshIssue = receipt.ok ? nil : receipt.message
                 address = boardURL ?? request.url ?? address
                 displayedAddress = address
@@ -489,22 +519,30 @@ package final class BrowserSession {
     }
 
     private static func isClosed(_ status: ParityReceipt, id: String) -> Bool {
-        !status.ok && status.code == "conflict" && status.id == id && status.columns.isEmpty && !status.archived
+        Decision.closed.evaluate(status.ok, status.code == "conflict", status.id == id,
+                                 status.columns.isEmpty, status.archived) == 1
     }
 
-    private func apply(_ result: Evidence) {
+    private func apply(_ result: Evidence, attaching: Bool = false) {
         let wasArchived = isArchived
         evidence = result
         let receipt = result.receipt
-        if receipt.archived {
+        let archive = Decision.archive.evaluate(receipt.archived, wasArchived)
+        if archive != 0 {
             transition(.join)
             if let id = receipt.id { closeFailures[id] = nil }
-            if !wasArchived {
-                issue = nil
-                refreshIssue = nil
-                focusedBrowser = receipt.notes.last?.browser ?? focusedBrowser
-                isPinning = false
-            }
+        }
+        if archive == 2 {
+            issue = nil
+            refreshIssue = nil
+            isPinning = false
+        }
+        switch Decision.focus.evaluate(receipt.archived, wasArchived, !receipt.notes.isEmpty,
+                                       attaching, !receipt.columns.isEmpty) {
+        case 1: focusedBrowser = receipt.notes.last?.browser ?? focusedBrowser
+        case 2: focusedBrowser = receipt.columns.first?.browser ?? focusedBrowser
+        case 3: focusedBrowser = .webkit
+        default: break
         }
         mode = receipt.mode
         width = receipt.width
@@ -527,7 +565,7 @@ package final class BrowserSession {
 
     private func updateAddress() {
         guard let newAddress = boardURL else { return }
-        if address == displayedAddress || address.isEmpty {
+        if Decision.address.evaluate(address == displayedAddress, address.isEmpty) == 1 {
             address = newAddress
         }
         displayedAddress = newAddress
@@ -546,11 +584,10 @@ package final class BrowserSession {
     }
 
     package func retryClose(_ id: String) async {
-        guard closeFailures[id] != nil else { return }
-        if id == boardID && !isArchived {
-            await closeCurrentBoard()
-        } else {
-            await close(id)
+        switch Decision.retryClose.evaluate(closeFailures[id] != nil, id == boardID, isArchived, closingBoards.contains(id)) {
+        case 1: await closeCurrentBoard()
+        case 2: await close(id)
+        default: break
         }
     }
 
@@ -560,7 +597,7 @@ package final class BrowserSession {
         defer { closingBoards.remove(id) }
         do {
             let response = try await send(.init(op: .close, id: id))
-            if response.ok {
+            if Decision.closeReply.evaluate(response.ok, response.id != nil, response.id == id) == 1 {
                 closeFailures[id] = nil
                 return true
             }

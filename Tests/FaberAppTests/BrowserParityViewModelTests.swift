@@ -111,6 +111,38 @@ private actor TestBrowserParityBridge {
 
 @MainActor
 struct BrowserParityViewModelTests {
+    @Test func successfulCloseForDifferentBoardDoesNotClearCurrentBoard() async {
+        let bridge = TestBrowserParityBridge()
+        let model = BrowserParityViewModel { request in
+            if request.op == .close { return ParityReceipt(id: "unrelated") }
+            return await bridge.send(request)
+        }
+        await model.join("from-cli")
+        await model.closeCurrentBoard()
+        #expect(model.boardID == "from-cli")
+        #expect(model.closeFailures["from-cli"] != nil)
+    }
+
+    @Test func oldListFailureCannotOverwriteNewBoardState() async {
+        let bridge = TestBrowserParityBridge()
+        let gate = ParityOperationGate()
+        let model = BrowserParityViewModel { request in
+            if request.op == .list {
+                await gate.pause()
+                return ParityReceipt(ok: false, code: "gap", message: "Stale list.")
+            }
+            return await bridge.send(request)
+        }
+        let listing = Task { await model.listBoards() }
+        await gate.waitUntilPaused()
+        model.deactivate()
+        await model.join("from-cli")
+        gate.resume()
+        await listing.value
+        #expect(model.issue == nil)
+        #expect(model.boardID == "from-cli")
+    }
+
     @Test func wrongBoardRevisionDigestOrTruncatedFrameCannotBePinned() async {
         for fault in ["board", "revision", "digest", "data", "error"] {
             let bridge = TestBrowserParityBridge()
