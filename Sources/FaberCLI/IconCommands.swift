@@ -49,18 +49,12 @@ extension CLIParser {
             }
         }
 
-        if hasIconFlag && hasRepoOnlyFlag {
+        switch faber_icon_init_route_v1(hasIconFlag, hasRepoOnlyFlag, hasPositionalArg) {
+        case 1: return try parseIconProjectInit(args)
+        case 2: return try parseRepoInit(args)
+        default:
             throw CLIError.usage("Cannot combine icon-project options (--name/--material/--app-id) with repo-init options (--dir/--write).")
         }
-
-        if hasIconFlag {
-            return try parseIconProjectInit(args)
-        }
-        if hasRepoOnlyFlag || !hasPositionalArg {
-            return try parseRepoInit(args)
-        }
-        // Preserve legacy positional `faber init <dir>` (including `--json` / `--force`) for Icon Smith callers.
-        return try parseIconProjectInit(args)
     }
 
     private static func parseRepoInit(_ args: [String]) throws -> CLICommand {
@@ -240,7 +234,7 @@ extension CLIParser {
                     canvasSize = parsed
                 case "--grain":
                     let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
-                    guard let parsed = Double(raw), parsed.isFinite, parsed >= 0.0 else {
+                    guard let parsed = Double(raw), faber_icon_strength_v1(parsed) else {
                         throw CLIError.usage("Invalid --grain value '\(raw)': expected a non-negative number.")
                     }
                     grainStrength = parsed

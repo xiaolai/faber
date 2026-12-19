@@ -321,6 +321,11 @@ final class StudioViewModel {
         set { workspace.customTrayAssetName = newValue }
     }
 
+    func editMetadata(_ text: String, bundle: Bool) {
+        workspace.editMetadata(text, bundle: bundle)
+        scheduleSessionAutosave()
+    }
+
     func syncFromWorkbenchProject(name: String, bundleIdentifier: String?, projectURL: URL? = nil,
                                    forceReloadIcons: Bool = false) {
         if workspace.syncFromWorkbenchProject(name: name, bundleIdentifier: bundleIdentifier,
@@ -546,18 +551,9 @@ final class StudioViewModel {
 
     /// Returns safe-zone overflow percentage for circular-safe-zone platforms when audited.
     var activeMaskOverflow: (percent: Double, warning: Bool)? {
-        let measurement: Double
-        let check: OpticalCraftCheckID
-        switch selectedMaskPlatform {
-        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop:
-            measurement = craftAuditReport.androidSafeZoneOverflowRatio
-            check = .androidSafeZoneClipping
-        case .webMaskable:
-            measurement = craftAuditReport.pwaSafeZoneOverflowRatio
-            check = .pwaMaskableSafeZoneClipping
-        case .appleSquircle, .harmonyOS, .windowsUnplated:
-            return nil
-        }
+        guard let check = selectedMaskPlatform.overflowCheck else { return nil }
+        let measurement = check == .androidSafeZoneClipping
+            ? craftAuditReport.androidSafeZoneOverflowRatio : craftAuditReport.pwaSafeZoneOverflowRatio
         return (measurement * 100, craftAuditReport.warnings.contains { $0.checkID == check })
     }
 

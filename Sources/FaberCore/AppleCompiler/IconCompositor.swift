@@ -97,6 +97,14 @@ public enum FullBleedMaskPlatform: String, CaseIterable, Identifiable, Sendable,
     }
 
     fileprivate var plan: FaberMaskPlan { faber_icon_platform_v1(maskID, 1, 1) }
+    package var overflowCheck: OpticalCraftCheckID? {
+        switch faber_icon_overflow_kind_v1(maskID) {
+        case 1: .androidSafeZoneClipping
+        case 2: .pwaMaskableSafeZoneClipping
+        default: nil
+        }
+    }
+
     public var cornerRadiusRatio: CGFloat { plan.corner }
     public var safeZoneRatio: CGFloat { plan.safe }
     public var opticalCircleRatio: CGFloat? { plan.optical > 0 ? plan.optical : nil }

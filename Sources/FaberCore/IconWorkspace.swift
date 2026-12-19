@@ -729,3 +729,26 @@ extension IconWorkspace {
         if let layer = starter.layers.first { insert(layer, payload: payload) }
     }
 }
+
+extension IconWorkspace {
+    package func editMetadata(_ text: String, bundle: Bool) {
+        switch faber_icon_manual_v1(bundle, text.isEmpty) {
+        case 1:
+            project.name = text
+            hasManualProjectNameOverride = true
+        case 2:
+            project.bundleIdentifier = text
+            hasManualBundleIDOverride = true
+        case 3:
+            project.bundleIdentifier = nil
+            hasManualBundleIDOverride = true
+        default: break
+        }
+    }
+}
+
+extension GradientSpec {
+    package var studioDirection: UInt8 {
+        faber_icon_direction_v1(kind == .radial, angleDegrees)
+    }
+}

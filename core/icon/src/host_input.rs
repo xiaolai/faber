@@ -153,6 +153,62 @@ pub unsafe extern "C" fn faber_icon_command_v1(
     )
 }
 
+#[no_mangle]
+pub extern "C" fn faber_icon_init_route_v1(icon: bool, repo: bool, positional: bool) -> u8 {
+    match (icon, repo, positional) {
+        (true, true, _) => 0,
+        (true, false, _) | (false, false, true) => 1,
+        _ => 2,
+    }
+}
+pub fn strength_valid(finite: bool, negative: bool) -> bool {
+    finite && !negative
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_strength_v1(value: f64) -> bool {
+    strength_valid(value.is_finite(), value < 0.)
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_manual_v1(bundle: bool, empty: bool) -> u8 {
+    match (bundle, empty) {
+        (false, _) => 1,
+        (true, false) => 2,
+        (true, true) => 3,
+    }
+}
+pub fn direction(radial: bool, diagonal: bool) -> u8 {
+    match (radial, diagonal) {
+        (true, _) => 2,
+        (_, true) => 1,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_direction_v1(radial: bool, angle: f64) -> u8 {
+    direction(radial, (angle.rem_euclid(90.) - 45.).abs() <= 22.5)
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_overflow_kind_v1(id: u8) -> u8 {
+    match id {
+        2..=5 => 1,
+        8 => 2,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_coverage16_v1(w: f64, h: f64) -> f64 {
+    ((w * h) / 256.).clamp(0., 1.)
+}
+#[test]
+fn directions_and_strength() {
+    assert_eq!(faber_icon_direction_v1(false, -45.), 1);
+    assert_eq!(faber_icon_direction_v1(false, 22.5), 1);
+    assert_eq!(faber_icon_direction_v1(false, 22.4), 0);
+    assert_eq!(faber_icon_direction_v1(true, 315.), 2);
+    assert!(!faber_icon_strength_v1(f64::INFINITY));
+    assert_eq!(faber_icon_coverage16_v1(8., 8.), 0.25);
+}
+
 #[test]
 fn edit_examples() {
     let a = EditRow::default();

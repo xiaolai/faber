@@ -283,8 +283,7 @@ public enum OpticalCraftAuditor {
         }
         let m16 = OpticalInkMetrics.measure(down16.image, trimAlphaThreshold: OpticalInkMetrics.defaultTrimAlphaThreshold)
         guard !m16.isEmpty else { return 0.0 }
-        let area = Double(m16.inkBounds.width) * Double(m16.inkBounds.height)
-        return min(max(area / 256.0, 0.0), 1.0)
+        return faber_icon_coverage16_v1(m16.inkBounds.width, m16.inkBounds.height)
     }
 
     private static func measure18pxStrokeSurvival(

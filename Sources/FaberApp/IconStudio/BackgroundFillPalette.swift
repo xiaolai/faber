@@ -63,15 +63,11 @@ enum GradientDirectionPreset: String, CaseIterable, Identifiable, Sendable {
     }
 
     static func matching(_ spec: GradientSpec) -> GradientDirectionPreset {
-        if spec.kind == .radial {
-            return .radial
+        switch spec.studioDirection {
+        case 1: .diagonal
+        case 2: .radial
+        default: .topToBottom
         }
-        let normalized = spec.angleDegrees.truncatingRemainder(dividingBy: 360.0)
-        let positive = normalized < 0 ? normalized + 360.0 : normalized
-        if abs(positive - 45.0) <= 22.5 || abs(positive - 135.0) <= 22.5 || abs(positive - 225.0) <= 22.5 || abs(positive - 315.0) <= 22.5 {
-            return .diagonal
-        }
-        return .topToBottom
     }
 }
 

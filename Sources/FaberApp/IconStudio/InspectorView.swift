@@ -52,11 +52,7 @@ struct InspectorView: View {
                     "App Name",
                     text: Binding(
                         get: { viewModel.project.name },
-                        set: {
-                            viewModel.project.name = $0
-                            viewModel.hasManualProjectNameOverride = true
-                            viewModel.scheduleSessionAutosave()
-                        }
+                        set: { viewModel.editMetadata($0, bundle: false) }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
@@ -70,11 +66,7 @@ struct InspectorView: View {
                     "Bundle ID",
                     text: Binding(
                         get: { viewModel.project.bundleIdentifier ?? "" },
-                        set: {
-                            viewModel.project.bundleIdentifier = $0.isEmpty ? nil : $0
-                            viewModel.hasManualBundleIDOverride = true
-                            viewModel.scheduleSessionAutosave()
-                        }
+                        set: { viewModel.editMetadata($0, bundle: true) }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
