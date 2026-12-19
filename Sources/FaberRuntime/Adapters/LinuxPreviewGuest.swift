@@ -49,6 +49,25 @@ enum LinuxPreviewGuest {
             raise SystemExit("Sway does not provide a virtual pointer")
     """#
 
+    static let pointerSetup = """
+    pid=$(systemctl --user show faber-sway.service -p MainPID --value)
+    export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$pid.sock"
+    test -S "$SWAYSOCK"
+    if ! systemctl --user is-active --quiet faber-pointer.service; then
+        systemd-run --user --quiet --collect --unit=faber-pointer --property=BindsTo=faber-sway.service /usr/bin/python3 -c \(SSHCommandBuilder.shellQuote(LinuxPreviewGuest.virtualPointer))
+    fi
+    has_pointer() {
+        swaymsg -r -t get_seats | python3 -c 'import json,sys; sys.exit(not any(s["name"]=="seat0" and s["capabilities"] & 1 for s in json.load(sys.stdin)))'
+    }
+    tries=0
+    until has_pointer; do
+        tries=$((tries+1))
+        if [ "$tries" -ge 20 ]; then echo "No virtual pointer on the preview seat" >&2; exit 1; fi
+        sleep 0.05
+    done
+    cursor() { swaymsg -q seat seat0 cursor "$@"; }
+    """
+
     static let identity = #"""
     from pathlib import Path
     marker = Path("/etc/faber-desktop")
@@ -158,6 +177,10 @@ enum LinuxPreviewGuest {
                    QT_STYLE_OVERRIDE="Breeze", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
         if theme != "system":
             env["KDE_COLOR_SCHEME_PATH"] = str(scheme)
+    # A new virtual pointer may enter GNOME's hot corner at (0, 0).
+    # Attach it before the first window so the user's first tap is never lost.
+    if native and desktop == "gnome" and not main_pid("faber-pointer.service"):
+        run("/bin/sh", "-ec", \#(String(reflecting: pointerSetup + "\ncursor set 720 450")))
     run("systemd-run", "--user", "--quiet", "--unit=" + unit, "--collect",
         "--property=Type=exec", "--working-directory=" + str(binary.parent),
         *["--setenv=" + k + "=" + v for k, v in env.items()], "--", str(binary),
@@ -165,12 +188,15 @@ enum LinuxPreviewGuest {
     # The startup overview can reopen after Shell announces its D-Bus name.
     # Recover only during this launch. All observation probes remain read-only.
     def dismiss_startup_overview():
-        if not native or desktop != "gnome" or not overview_active():
+        if not native or desktop != "gnome" or overview_active() is not True:
             return False
         pid = main_pid(unit)
-        if pid <= 1 or (Path("/proc") / str(pid) / "exe").readlink() != binary:
+        try:
+            if pid <= 1 or (Path("/proc") / str(pid) / "exe").readlink() != binary:
+                return False
+            verify_shell()
+        except (OSError, subprocess.SubprocessError):
             return False
-        verify_shell()
         run("busctl", "--user", "set-property", "org.gnome.Shell", "/org/gnome/Shell",
             "org.gnome.Shell", "OverviewActive", "b", "false")
         return True
@@ -276,15 +302,16 @@ enum LinuxPreviewGuest {
             raise SystemExit("Faber: Native desktop unavailable. Inspect faber-shell.service in the guest.")
 
     def overview_active():
-        state = run("busctl", "--user", "get-property", "org.gnome.Shell",
-                    "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive")
-        if state not in ("b true", "b false"):
-            raise SystemExit("Faber: Cannot confirm GNOME overview state.")
-        return state == "b true"
+        try:
+            state = run("busctl", "--user", "get-property", "org.gnome.Shell",
+                        "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive")
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return {"b true": True, "b false": False}.get(state)
 
     def native_window(pid):
         # Bind the client to this shell, then require a live accessible top-level window.
-        if desktop == "gnome" and overview_active():
+        if desktop == "gnome" and overview_active() is not False:
             return False
         env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
         session = b"GNOME" if desktop == "gnome" else b"KDE"
@@ -309,6 +336,13 @@ enum LinuxPreviewGuest {
         return False
 
     def evidence():
+        try:
+            return client_evidence()
+        except OSError:
+            # A process may exit between MainPID and any /proc read.
+            return None
+
+    def client_evidence():
         pid = main_pid(unit)
         if pid <= 1 or not (native_window(pid) if native else visible(sway("-t", "get_tree"), pid)):
             return None

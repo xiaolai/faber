@@ -423,6 +423,7 @@ struct LinuxDesktopPreviewTests {
         let end = try #require(launch.range(of: "    if evidence():", range: start.upperBound..<launch.endIndex))
         let recovery = String(launch[start.lowerBound..<end.lowerBound])
         let code = """
+        import subprocess
         class Path:
             def __init__(self, value): pass
             def __truediv__(self, value): return self
@@ -443,9 +444,13 @@ struct LinuxDesktopPreviewTests {
             return calls
         assert exercise(True, "gnome", True, "expected") == ["verified", "dismissed"] * 2
         assert exercise(True, "gnome", False, "expected") == []
+        assert exercise(True, "gnome", None, "expected") == []
         assert exercise(True, "gnome", True, "different") == []
         assert exercise(False, "gnome", True, "expected") == []
         assert exercise(True, "kde", True, "expected") == []
+        def missing(self): raise FileNotFoundError()
+        Path.readlink = missing
+        assert exercise(True, "gnome", True, "expected") == []
         """
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -453,6 +458,39 @@ struct LinuxDesktopPreviewTests {
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
+    }
+
+    @Test("An unavailable GNOME overview cannot certify a visible client")
+    func overviewEvidence() throws {
+        let probe = LinuxPreviewGuest.probe
+        let start = try #require(probe.range(of: "def overview_active():"))
+        let end = try #require(probe.range(of: "def evidence():"))
+        let code = """
+        import subprocess
+        desktop = "gnome"
+        class CheckedEnvironment(Exception): pass
+        def Path(_): raise CheckedEnvironment()
+        def run(*args):
+            if isinstance(reply, Exception): raise reply
+            return reply
+        \(probe[start.lowerBound..<end.lowerBound])
+        for reply in ["b true", "b false", "unknown", OSError(), subprocess.SubprocessError()]:
+            expected = {"b true": True, "b false": False}.get(reply)
+            assert overview_active() is expected
+            try:
+                assert native_window(42) is False
+                assert expected is not False
+            except CheckedEnvironment:
+                assert expected is False
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", code]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(LinuxPreviewGuest.launch.contains("cursor set 720 450"))
+        #expect(!LinuxPreviewGuest.probe.contains("cursor set"))
     }
 
     @Test("Inspection never changes GNOME overview state or starts the compositor")
