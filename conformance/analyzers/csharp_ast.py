@@ -11,8 +11,10 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
+from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    generated_source,
     HEX_COLOR_RE,
     find_placeholders,
     has_allow_comment,
@@ -58,7 +60,7 @@ def analyze_csharp_with_meta(path: Path, source: str) -> Tuple[List[Finding], Di
     findings: List[Finding] = []
     file_str = str(path)
 
-    if "Generated" in path.parts:
+    if generated_source("csharp", path):
         return findings, {"parser_backend": get_parser_backend()}
 
     root, source_bytes, backend = parse_source("c_sharp", source)
@@ -69,132 +71,55 @@ def analyze_csharp_with_meta(path: Path, source: str) -> Tuple[List[Finding], Di
     else:
         code = strip_c_comments(source, nested_block=False)
 
-    # SDK-004: Reject legacy WPF / WinForms / Electron / Tauri in pure WinUI 3 targets
+    tokens = is_token_definition_file(path, source)
+    tests = is_test_file(path)
+    guarded = bool(IME_GUARD_RE.search(code))
+
+    def report(kind, line, snippet, message, tag=None, *, hit=True, ast=False):
+        allowed = has_allow_comment(raw_lines, line, tag) if tag else False
+        rule = evaluate("cs-rule", kind, hit, allowed, tokens, guarded, tests, ast)
+        if rule:
+            findings.append(make_finding(rule, message, path=file_str, line=line, snippet=snippet))
+        return bool(rule)
+
     for m in FORBIDDEN_LEGACY_WINDOWS_RE.finditer(code):
-        line_no = line_at_offset(code, m.start())
-        if not has_allow_comment(raw_lines, line_no, "legacy-windows-interop"):
-            findings.append(
-                make_finding(
-                    "SDK-004",
-                    f"Forbidden non-WinUI3 desktop framework reference '{m.group(0)}'; use pure WinUI 3 / Windows App SDK 1.8.",
-                    path=file_str,
-                    line=line_no,
-                    snippet=m.group(0),
-                )
-            )
+        report("framework", line_at_offset(code, m.start()), m.group(),
+               f"Forbidden non-WinUI3 desktop framework reference '{m.group()}'; use pure WinUI 3 / Windows App SDK 1.8.",
+               "legacy-windows-interop")
 
-    # TOK-002: Hardcoded Color.FromArgb(...) in C# UI (AST invocation traversal when tree-sitter active)
-    if not is_token_definition_file(path, source):
-        seen_color_lines: Set[int] = set()
-        if root is not None:
-            color_calls = extract_calls_from_tree(root, source_bytes, CSHARP_COLOR_CALLEES, {"invocation_expression"})
-            for call in color_calls:
-                if "Color" not in call.raw:
-                    continue
-                if not has_allow_comment(raw_lines, call.start_line, "raw-color"):
-                    seen_color_lines.add(call.start_line)
-                    findings.append(
-                        make_finding(
-                            "TOK-002",
-                            f"Hardcoded color construction '{call.raw}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
-                            path=file_str,
-                            line=call.start_line,
-                            snippet=call.raw[:100],
-                        )
-                    )
+    def color(kind, line, text, **facts):
+        return report(kind, line, text[:100],
+                      f"Hardcoded color construction '{text}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
+                      "raw-color", **facts)
 
-        if not seen_color_lines:
-            for m in HARDCODED_COLOR_RE.finditer(code):
-                line_no = line_at_offset(code, m.start())
-                if not has_allow_comment(raw_lines, line_no, "raw-color"):
-                    findings.append(
-                        make_finding(
-                            "TOK-002",
-                            f"Hardcoded color construction '{m.group(0)}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
-                            path=file_str,
-                            line=line_no,
-                            snippet=m.group(0),
-                        )
-                    )
+    ast_found = False
+    literals = []
+    if root is not None:
+        for call in extract_calls_from_tree(root, source_bytes, CSHARP_COLOR_CALLEES, {"invocation_expression"}):
+            ast_found |= color("color", call.start_line, call.raw, hit="Color" in call.raw)
+        literals = [(line, lit) for line, lit, _, _ in extract_string_literals_from_tree(
+            root, source_bytes, {"string_literal", "verbatim_string_literal", "interpolated_string_expression"})]
+    for m in HARDCODED_COLOR_RE.finditer(code):
+        color("fallback", line_at_offset(code, m.start()), m.group(), ast=ast_found)
 
-        # TOK-002: Hardcoded hex color strings in C# UI
-        if root is not None:
-            str_lits = extract_string_literals_from_tree(
-                root, source_bytes, {"string_literal", "verbatim_string_literal", "interpolated_string_expression"}
-            )
-            if str_lits:
-                for line_no, lit, _, _ in str_lits:
-                    if has_allow_comment(raw_lines, line_no, "raw-color"):
-                        continue
-                    hex_match = HEX_COLOR_RE.search(lit)
-                    if hex_match:
-                        findings.append(
-                            make_finding(
-                                "TOK-002",
-                                f"Raw hex color '{hex_match.group(0)}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
-                                path=file_str,
-                                line=line_no,
-                                snippet=lit[:100],
-                            )
-                        )
-            else:
-                for m in re.finditer(r'"([^"]*#[0-9a-fA-F]{6,8}[^"]*)"', code):
-                    line_no = line_at_offset(code, m.start())
-                    if not has_allow_comment(raw_lines, line_no, "raw-color"):
-                        hex_match = HEX_COLOR_RE.search(m.group(1))
-                        if hex_match:
-                            findings.append(
-                                make_finding(
-                                    "TOK-002",
-                                    f"Raw hex color '{hex_match.group(0)}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
-                                    path=file_str,
-                                    line=line_no,
-                                    snippet=m.group(0)[:100],
-                                )
-                            )
-        else:
-            for m in re.finditer(r'"([^"]*#[0-9a-fA-F]{6,8}[^"]*)"', code):
-                line_no = line_at_offset(code, m.start())
-                if not has_allow_comment(raw_lines, line_no, "raw-color"):
-                    hex_match = HEX_COLOR_RE.search(m.group(1))
-                    if hex_match:
-                        findings.append(
-                            make_finding(
-                                "TOK-002",
-                                f"Raw hex color '{hex_match.group(0)}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
-                                path=file_str,
-                                line=line_no,
-                                snippet=m.group(0)[:100],
-                            )
-                        )
+    if not literals:
+        literals = [(line_at_offset(code, m.start()), m.group())
+                    for m in re.finditer(r'"([^"]*#[0-9a-fA-F]{6,8}[^"]*)"', code)]
+    for line, lit in literals:
+        match = HEX_COLOR_RE.search(lit)
+        if match:
+            report("hex", line, lit[:100],
+                   f"Raw hex color '{match.group()}' forbidden in WinUI 3 C# UI; use ThemeResource / DSResources.xaml.",
+                   "raw-color")
 
-    # STA-001: CJK IME composition guard on composer KeyDown handlers
-    if IME_KEY_HANDLER_RE.search(code) and not IME_GUARD_RE.search(code):
-        m = IME_KEY_HANDLER_RE.search(code)
-        line_no = line_at_offset(code, m.start()) if m else 1
-        if not has_allow_comment(raw_lines, line_no, "ime-handled"):
-            findings.append(
-                make_finding(
-                    "STA-001",
-                    "WinUI 3 KeyDown handler lacks CJK IME composition guard (check VirtualKey.Process / 229 / IsComposing).",
-                    path=file_str,
-                    line=line_no,
-                    snippet=m.group(0) if m else "",
-                )
-            )
+    m = IME_KEY_HANDLER_RE.search(code)
+    if m:
+        report("ime", line_at_offset(code, m.start()), m.group(),
+               "WinUI 3 KeyDown handler lacks CJK IME composition guard (check VirtualKey.Process / 229 / IsComposing).",
+               "ime-handled")
 
-    # OPT-003: Placeholders (skip unit test projects/files; sanitizer comparisons skipped in find_placeholders)
-    if not is_test_file(path):
-        for line_no, lit in find_placeholders(code):
-            findings.append(
-                make_finding(
-                    "OPT-003",
-                    f"Forbidden placeholder string {lit} found in WinUI 3 C# UI.",
-                    path=file_str,
-                    line=line_no,
-                    snippet=lit,
-                )
-            )
+    for line, lit in find_placeholders(code):
+        report("placeholder", line, lit, f"Forbidden placeholder string {lit} found in WinUI 3 C# UI.")
 
     return findings, {"parser_backend": backend}
 

@@ -434,6 +434,53 @@ pub fn file_test(parent:u64,dir:u64,dotted:u64,pascal:u64) -> u64
     if (parent == 1) | ((dir == 0) & ((dotted == 1) | (pascal == 1))) { 1 } else { 0 }
 }
 
+#[total]
+pub fn generated(dir:u64,all:u64,token:u64) -> u64
+    ensures { dir ≡ 0 → result ≡ 0 }
+    ensures { dir ≡ 1 → all ≡ 1 → result ≡ 1 }
+    ensures { dir ≡ 1 → token ≡ 1 → result ≡ 1 }
+    ensures { all ≡ 0 → token ≡ 0 → result ≡ 0 }
+{
+    if (dir == 1) & ((all == 1) | (token == 1)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn hotkey(local:u64,continuation:u64,previous:u64,binding:u64,owner:u64,header:u64) -> u64
+    ensures { local ≡ 1 → result ≡ 1 }
+    ensures { local ≡ 0 → continuation ≡ 1 → previous ≡ 0 → result ≡ 0 }
+    ensures { continuation ≡ 1 → previous ≡ 1 → result ≡ 1 }
+    ensures { local ≡ 0 → continuation ≡ 0 → owner ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → continuation ≡ 0 → binding ≡ 1 → result ≡ 0 }
+    ensures { continuation ≡ 0 → owner ≡ 0 → binding ≡ 0 → header ≡ 1 → result ≡ 1 }
+{
+    if local == 1 { 1 } else if continuation == 1 { if previous == 1 { 1 } else { 0 } }
+    else if (owner == 0) & (binding == 0) & (header == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn placeholder(hit:u64,before:u64,after:u64,key:u64) -> u64
+    ensures { hit ≡ 0 → result ≡ 0 }
+    ensures { before ≡ 1 → result ≡ 0 }
+    ensures { after ≡ 1 → result ≡ 0 }
+    ensures { key ≡ 1 → result ≡ 0 }
+    ensures { hit ≡ 1 → before ≡ 0 → after ≡ 0 → key ≡ 0 → result ≡ 1 }
+{
+    if (hit == 1) & (before == 0) & (after == 0) & (key == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn diagnostic(hit:u64,allow:u64,token:u64,guard:u64,test:u64,fallback:u64) -> u64
+    ensures { hit ≡ 0 → result ≡ 0 }
+    ensures { allow ≡ 1 → result ≡ 0 }
+    ensures { token ≡ 1 → result ≡ 0 }
+    ensures { guard ≡ 1 → result ≡ 0 }
+    ensures { test ≡ 1 → result ≡ 0 }
+    ensures { fallback ≡ 1 → result ≡ 0 }
+    ensures { hit ≡ 1 → allow ≡ 0 → token ≡ 0 → guard ≡ 0 → test ≡ 0 → fallback ≡ 0 → result ≡ 1 }
+{
+    if (hit == 1) & (allow == 0) & (token == 0) & (guard == 0) & (test == 0) & (fallback == 0) { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -468,6 +515,11 @@ fn main() {
                 mapping(v0,v1,v2),
                 reference(v0,v1),
                 file_test(v0,v1,v2,v3));
+            println!("{} {} {} {}",
+                generated(v0,v1,v2),
+                hotkey(v0,v1,v2,v3,v4,v5),
+                placeholder(v0,v1,v2,v3),
+                diagnostic(v0,v1,v2,v3,v4,v5));
             continue;
         }
         let mut fields = line.split_whitespace();

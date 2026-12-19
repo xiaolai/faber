@@ -10,7 +10,7 @@ from typing import Dict, List, Tuple
 
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
-from .common import HEX_COLOR_RE, PLACEHOLDER_PATTERNS, is_token_definition_file
+from .common import generated_source, HEX_COLOR_RE, PLACEHOLDER_PATTERNS, is_token_definition_file
 
 XAML_NUMERIC_ATTRS = frozenset({
     "Margin",
@@ -136,7 +136,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
     findings: List[Finding] = []
     file_str = str(path)
 
-    if path.name == "DSResources.xaml" and "Generated" in path.parts:
+    if generated_source("xaml", path):
         return findings
 
     exempt_tok002 = is_token_definition_file(path, source)

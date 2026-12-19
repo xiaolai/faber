@@ -10,8 +10,6 @@ Replaces brittle single-line regexes with:
 
 from __future__ import annotations
 
-from ..core_adapter import evaluate
-
 import ast
 import fnmatch
 import os
@@ -19,6 +17,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+from urllib.parse import quote
+
+from ..core_adapter import evaluate
 
 IGNORED_DIRS = frozenset({
     ".git",
@@ -168,6 +170,11 @@ _COLOR_PROP_CONTEXT_RE = re.compile(
 
 _BITWISE_BEFORE_RE = re.compile(r"(?:[&|^~]|<<|>>)\s*$")
 _BITWISE_AFTER_RE = re.compile(r"^\s*(?:[&|^]|<<|>>)")
+
+
+def generated_source(language: str, path: Path) -> bool:
+    return evaluate("generated", language, "Generated" in path.parts,
+                    quote(path.name, errors="surrogatepass") or "-")
 
 
 def is_token_definition_file(
@@ -769,9 +776,8 @@ def is_hotkey_unassigned_context(
     col_start: Optional[int] = None,
 ) -> bool:
     """Return True when an 'Unassigned' literal is clearly a keyboard-shortcut / hotkey empty-state label."""
-    if not re.search(r"\bUnassigned\b", lit):
-        return False
-    if re.search(r"\b(?:Lorem\s+ipsum|Placeholder)\b", lit, re.IGNORECASE):
+    if not evaluate("detector", bool(re.search(r"\bUnassigned\b", lit)), False, False,
+                    bool(re.search(r"\b(?:Lorem\s+ipsum|Placeholder)\b", lit, re.IGNORECASE))):
         return False
     idx = line_no - 1
     if not (0 <= idx < len(lines)):
@@ -784,23 +790,10 @@ def is_hotkey_unassigned_context(
     else:
         local_clause = raw_line
     same_line = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", local_clause)
-    if HOTKEY_CONTEXT_RE.search(same_line):
-        return True
-    # 2. Immediately preceding continuation line (only the trailing clause for the first statement on this line)
-    if stmt_start == 0 and idx > 0 and _CONTINUATION_TAIL_RE.search(lines[idx - 1].rstrip()):
-        prev_clean = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", _trailing_continuation_clause(lines[idx - 1]))
-        if HOTKEY_CONTEXT_RE.search(prev_clean):
-            return True
-    # 3. Enclosing block header up to 4 lines above:
-    #    - Skip if the literal is a continuation of a non-hotkey expression on the previous line (e.g. `owner={owner ??\n"Unassigned"}`).
-    #    - Skip if the local clause is a JSX prop/element binding with an unrelated field (e.g. `owner={owner ?? "Unassigned"}`).
-    #    - Allow `return "Unassigned"` and `return key ?? "Unassigned"` inside hotkey-named functions/properties.
-    if stmt_start == 0 and idx > 0 and _CONTINUATION_TAIL_RE.search(lines[idx - 1].rstrip()):
-        return False
-    if "=" in local_clause or "<" in local_clause:
-        return False
-    if re.search(r"\b(?:owner|user|assignee|author|member|agent|person)\b", local_clause, re.IGNORECASE):
-        return False
+    continuation = bool(stmt_start == 0 and idx > 0 and _CONTINUATION_TAIL_RE.search(lines[idx - 1].rstrip()))
+    prev_clean = _SWIFTUI_KEYBOARD_SHORTCUT_MODIFIER_RE.sub("", _trailing_continuation_clause(lines[idx - 1])) if idx else ""
+    owner = re.search(r"\b(?:owner|user|assignee|author|member|agent|person)\b", local_clause, re.IGNORECASE)
+    header = False
     brace_balance = 0
     for i in range(idx - 1, max(-1, idx - 5), -1):
         ln = lines[i]
@@ -817,8 +810,11 @@ def is_hotkey_unassigned_context(
             if m_jsx_prop:
                 header_part = m_jsx_prop.group(1)
             if HOTKEY_CONTEXT_RE.search(header_part):
-                return True
-    return False
+                header = True
+                break
+    return evaluate("hotkey", bool(HOTKEY_CONTEXT_RE.search(same_line)), continuation,
+                    bool(HOTKEY_CONTEXT_RE.search(prev_clean)), "=" in local_clause or "<" in local_clause,
+                    bool(owner), header)
 
 
 def find_placeholders(code: str) -> List[Tuple[int, str]]:
@@ -836,13 +832,12 @@ def find_placeholders(code: str) -> List[Tuple[int, str]]:
             line_end = len(code)
         before = code[line_start : m.start()]
         after = code[m.end() : line_end]
-        if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
-            continue
         line_no = line_at_offset(code, m.start())
         col_start = m.start() - line_start
-        if is_hotkey_unassigned_context(lines, line_no, lit, col_start=col_start):
-            continue
-        hits.append((line_no, lit))
+        if evaluate("placeholder", True, bool(SANITIZER_CALL_BEFORE_RE.search(before)),
+                    bool(SANITIZER_AFTER_RE.search(after)),
+                    is_hotkey_unassigned_context(lines, line_no, lit, col_start=col_start)):
+            hits.append((line_no, lit))
     return hits
 
 

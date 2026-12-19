@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Sequence, Set
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    generated_source,
     HEX_COLOR_RE,
     LAUNDERING_CONTAINER_RE,
     extract_brace_block,
@@ -1317,7 +1318,7 @@ def analyze_css(
     findings: List[Finding] = []
     file_str = str(path)
 
-    if path.name in {"tokens.css", "gtk-tokens.css"} and "Generated" in path.parts:
+    if generated_source("web", path):
         return findings
 
     exempt_tok001 = is_generated_token_file(path, source)

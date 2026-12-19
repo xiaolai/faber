@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    generated_source,
     CallExpr,
     HEX_COLOR_RE,
     extract_balanced_calls,
@@ -550,7 +551,7 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
     findings: List[Finding] = []
     file_str = str(path)
 
-    if path.name == "ds_tokens.rs" and "Generated" in path.parts:
+    if generated_source("rust", path):
         return findings, {"parser_backend": get_parser_backend()}
 
     root, source_bytes, backend = parse_source("rust", source)

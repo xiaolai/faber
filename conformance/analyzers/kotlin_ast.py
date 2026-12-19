@@ -9,6 +9,7 @@ from typing import Dict, List, Set
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    generated_source,
     LAUNDERING_CONTAINER_RE,
     extract_balanced_calls,
     extract_brace_block,
@@ -72,7 +73,7 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
     findings: List[Finding] = []
     file_str = str(path)
 
-    if path.name == "DSTokens.kt" and "Generated" in path.parts:
+    if generated_source("kotlin", path):
         return findings
 
     raw_lines = source.splitlines()

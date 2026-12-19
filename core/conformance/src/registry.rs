@@ -119,9 +119,87 @@ fn brief_plan(f: &[&str]) -> Option<String> {
         }
     }
 }
+pub fn generated(dir: bool, all: bool, token: bool) -> bool {
+    dir && (all || token)
+}
+pub fn hotkey(
+    local: bool,
+    continuation: bool,
+    previous: bool,
+    binding: bool,
+    owner: bool,
+    header: bool,
+) -> bool {
+    local
+        || if continuation {
+            previous
+        } else {
+            !binding && !owner && header
+        }
+}
+pub fn placeholder(hit: bool, before: bool, after: bool, key: bool) -> bool {
+    hit && !(before || after || key)
+}
+pub fn diagnostic(
+    hit: bool,
+    allow: bool,
+    token: bool,
+    guard: bool,
+    test: bool,
+    fallback: bool,
+) -> bool {
+    hit && !(allow || token || guard || test || fallback)
+}
+fn generated_source(f: &[&str]) -> Option<bool> {
+    let [lang, dir, file] = f else { return None };
+    let [dir] = crate::grading::bits(&[dir])?;
+    let token = match *lang {
+        "swift" => *file == "DS.swift",
+        "web" => matches!(*file, "tokens.css" | "gtk-tokens.css"),
+        "rust" => *file == "ds_tokens.rs",
+        "xaml" => *file == "DSResources.xaml",
+        "kotlin" => *file == "DSTokens.kt",
+        "arkts" => *file == "DSTokens.ets",
+        "csharp" => false,
+        _ => return None,
+    };
+    Some(generated(dir, *lang == "csharp", token))
+}
+fn cs_rule(f: &[&str]) -> Option<String> {
+    let (&kind, flags) = f.split_first()?;
+    let [hit, allowed, tokens, guarded, tests, ast] = crate::grading::bits(flags)?;
+    let (rule, color, ime, placeholder, fallback) = match kind {
+        "framework" => ("SDK-004", false, false, false, false),
+        "color" | "hex" => ("TOK-002", true, false, false, false),
+        "fallback" => ("TOK-002", true, false, false, true),
+        "ime" => ("STA-001", false, true, false, false),
+        "placeholder" => ("OPT-003", false, false, true, false),
+        _ => return None,
+    };
+    let report = diagnostic(
+        hit,
+        allowed,
+        tokens && color,
+        guarded && ime,
+        tests && placeholder,
+        ast && fallback,
+    );
+    Some(format!("{:?}", if report { rule } else { "" }))
+}
+
 pub fn decide(op: &str, f: &[&str]) -> Option<String> {
     use crate::grading::bits;
     Some(match op {
+        "generated" => generated_source(f)?.to_string(),
+        "cs-rule" => return cs_rule(f),
+        "hotkey" => {
+            let [a, b, c, d, e, g] = bits(f)?;
+            hotkey(a, b, c, d, e, g).to_string()
+        }
+        "placeholder" => {
+            let [a, b, c, d] = bits(f)?;
+            placeholder(a, b, c, d).to_string()
+        }
         "token" => {
             let [a, b, c, d, e] = bits(f)?;
             token(a, b, c, d, e).to_string()
@@ -175,4 +253,42 @@ fn plans() {
     assert_eq!(brief_plan(&cards).as_deref(), Some("[3,7,2,1,true]"));
     assert_eq!(target("apple"), Some("macos"));
     assert_eq!(validation(false, true, false, false, true, false), 7);
+}
+
+#[test]
+fn diagnostics() {
+    assert_eq!(
+        generated_source(&["web", "1", "gtk-tokens.css"]),
+        Some(true)
+    );
+    assert_eq!(generated_source(&["web", "1", "app.css"]), Some(false));
+    assert_eq!(generated_source(&["swift", "0", "DS.swift"]), Some(false));
+    assert_eq!(generated_source(&["csharp", "1", "View.cs"]), Some(true));
+    for kind in [
+        "framework",
+        "ime",
+        "placeholder",
+        "color",
+        "fallback",
+        "hex",
+    ] {
+        let run = |flags: [&str; 5]| {
+            cs_rule(&[kind, "1", flags[0], flags[1], flags[2], flags[3], flags[4]]).unwrap()
+        };
+        assert_ne!(run(["0"; 5]), r#""""#);
+        for (i, suppressed) in [
+            true,
+            matches!(kind, "color" | "fallback" | "hex"),
+            kind == "ime",
+            kind == "placeholder",
+            kind == "fallback",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut flags = ["0"; 5];
+            flags[i] = "1";
+            assert_eq!(run(flags) == r#""""#, suppressed, "{kind} {i}");
+        }
+    }
 }

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
+    generated_source,
     LAUNDERING_CONTAINER_RE,
     CallExpr,
     extract_balanced_calls,
@@ -1055,7 +1056,7 @@ def analyze_swift_with_meta(
     file_str = str(path)
 
     # Generated/DS.swift is verified by Tier 0 SHA-256 lock, not scanned as UI consumer code
-    if path.name == "DS.swift" and "Generated" in path.parts:
+    if generated_source("swift", path):
         return findings, {"parser_backend": get_parser_backend()}
 
     if mask_platform_branches:

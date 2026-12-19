@@ -123,6 +123,13 @@ fn main() -> ExitCode {
                 u8::from(registry::file_test(native, sdk, a, b)),
             ];
             println!("{registry:?}");
+            let analyzer = [
+                u8::from(registry::generated(native, sdk, a)),
+                u8::from(registry::hotkey(native, sdk, a, b, c, d)),
+                u8::from(registry::placeholder(native, sdk, a, b)),
+                u8::from(registry::diagnostic(native, sdk, a, b, c, d)),
+            ];
+            println!("{analyzer:?}");
         }
         return ExitCode::SUCCESS;
     }
