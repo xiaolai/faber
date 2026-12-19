@@ -778,6 +778,20 @@ struct RuntimeSessions: SessionRuntime {
         return live
     }
 
+    func consoleWebFrame(_ session: Session) throws -> NativeFrame {
+        guard let live = manager(for: session).activeSession(for: .web, sessionId: session.session) else {
+            throw JSONRPCError.offline("Missing live browser.")
+        }
+        let pool = webPool
+        let bytes = try RuntimeSync.wait {
+            if live.metadata["w3cSessionId"] != nil {
+                try await pool.rehydrateW3CSessionIfNeeded(from: live)
+            }
+            return try await pool.consoleFrame(live, epoch: session.epoch)
+        }
+        return NativeFrame(png: bytes, scale: 1, captureKind: .sampledPreview)
+    }
+
     func sendPreviewInput(_ request: PreviewInputRequest, session: Session) throws -> (Data, CaptureKind) {
         if session.platform == .web {
             let pool = webPool
@@ -1165,7 +1179,33 @@ private final class WebDriverPool: @unchecked Sendable {
         }
     }
 
+    func consoleFrame(_ live: LiveSession, epoch: UInt64) async throws -> Data {
+        let id = live.sessionId
+        if let binding = lock.withLock({ w3cBindings[id] }) {
+            guard binding.proof.verified, binding.w3cSessionId == live.metadata["w3cSessionId"] else {
+                throw JSONRPCError.invalid("Browser identity changed.")
+            }
+            return try await w3cClient.consoleFrame(sessionId: binding.w3cSessionId)
+        }
+        let driver = try ensureDriver()
+        if await driver.epoch(of: id) == nil {
+            let state = savedState(for: id)
+            guard let url = state?.url ?? live.metadata["currentURL"] ?? live.metadata["baseURL"] else {
+                throw JSONRPCError.offline("Browser session has no URL.")
+            }
+            try await navigate(session: id, url: url,
+                width: state?.width ?? Int(live.metadata["viewportWidth"] ?? "") ?? DevicePosture.desktop.defaultViewport.width,
+                height: state?.height ?? Int(live.metadata["viewportHeight"] ?? "") ?? DevicePosture.desktop.defaultViewport.height,
+                theme: state?.theme ?? live.metadata["theme"], epoch: epoch)
+        }
+        return try await driver.consoleFrame(session: id, epoch: epoch)
+    }
+
     func previewInput(_ request: PreviewInputRequest) async throws -> Data {
+        if let binding = lock.withLock({ w3cBindings[request.session] }) {
+            guard binding.proof.verified else { throw JSONRPCError.invalid("Browser identity is unverified.") }
+            return try await w3cClient.consoleInput(sessionId: binding.w3cSessionId, request: request)
+        }
         guard let driver = lock.withLock({ w3cBindings[request.session] == nil ? driverInstance : nil }) else {
             throw JSONRPCError.invalid("Direct control requires an active isolated browser context")
         }

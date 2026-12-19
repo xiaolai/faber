@@ -186,6 +186,32 @@ public actor WebDriver: SurfaceDriver {
         )
     }
 
+    static func consoleAction(_ request: PreviewInputRequest, scale: Double) throws -> ActRequest.Action {
+        let action = request.action
+        let pixels = action.norm.map {
+            [min($0[0] * Double(request.width), Double(request.width - 1)),
+             min($0[1] * Double(request.height), Double(request.height - 1))]
+        } ?? action.xy
+        return try ActRequest.Action(op: action.op, xy: pixels?.map { $0 / scale },
+            endXY: action.endXY?.map { $0 / scale }, delta: action.delta?.map { $0 / scale },
+            text: action.text, key: action.key, durationMs: action.durationMs)
+    }
+
+    /// Keep the document's log cursor intact without producing a graded observation.
+    package func consoleFrame(session id: String, epoch: UInt64) async throws -> Data {
+        guard let current = sessions[id], current.epoch == epoch else {
+            throw AgentContractError.invalid("Stale web session")
+        }
+        let page = try await transport.snapshot(session: id)
+        guard var live = sessions[id], live.epoch == epoch,
+              live.inputGeneration == current.inputGeneration, canDispatch(id) else {
+            throw AgentContractError.invalid("Web session changed during capture")
+        }
+        append(page, to: &live)
+        sessions[id] = live
+        return page.png
+    }
+
     /// The interactive viewer targets the currently displayed viewport, without
     /// requiring a usable AX tree or a previously issued element reference.
     public func previewInput(_ request: PreviewInputRequest) async throws -> Data {
@@ -200,14 +226,7 @@ public actor WebDriver: SurfaceDriver {
             frameMatches: pixelSize(of: page.png) == [request.width, request.height] && scale.isFinite && scale > 0,
             inputMatches: live.inputGeneration == current.inputGeneration && canDispatch(id)
         ) else { throw AgentContractError.invalid("Preview resized or input superseded") }
-        let action = request.action
-        let pixels = action.norm.map {
-            [min($0[0] * Double(request.width), Double(request.width - 1)),
-             min($0[1] * Double(request.height), Double(request.height - 1))]
-        } ?? action.xy
-        let resolved = try ActRequest.Action(op: action.op, xy: pixels?.map { $0 / scale },
-            endXY: action.endXY?.map { $0 / scale }, delta: action.delta?.map { $0 / scale },
-            text: action.text, key: action.key, durationMs: action.durationMs)
+        let resolved = try Self.consoleAction(request, scale: scale)
         let token = reserveInput(id)
         defer { releaseInput(id, token) }
         sessions[id]?.latest = nil

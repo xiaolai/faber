@@ -919,10 +919,9 @@ final class DaemonRouter: Sendable {
                 let preference = try value.decode(Preference.self)
                 guard faber_preview_rate_v1(Int64(preference.maxFps ?? 30)) else { throw JSONRPCError.invalid() }
                 if !media.hasFrame(session: id, generation: current.epoch) {
-                    // A quiet mobile guest needs the first video frame, not
-                    // an accessibility snapshot of a still-booting launcher.
-                    if current.platform != .web, let sessions = runtime as? RuntimeSessions {
-                        _ = try publishNativePreview(current, sessions: sessions)
+                    // A console may be available before an accessibility service.
+                    if let sessions = runtime as? RuntimeSessions {
+                        _ = try publishConsoleFrame(current, sessions: sessions)
                     } else {
                         let request = try InspectRequest(session: id, epoch: current.epoch, timeoutMs: 10_000)
                         let preview = try runtime.inspect(request, session: current)
@@ -952,6 +951,7 @@ final class DaemonRouter: Sendable {
     // notifications and shell animations). Keep the sampled stream running.
     static func needsPreviewProducer(_ platform: FaberPlatform, device: String?) -> Bool {
         if platform == .linux { return LocalVMManager.isManagedLinuxDesktop(.linux, name: device) }
+        if platform == .web { return WebBrowserProduct.allCases.contains { $0.productName == device } }
         return platform == .windows || platform == .macos || isMobilePreview(platform)
     }
 
@@ -974,8 +974,9 @@ final class DaemonRouter: Sendable {
         return MediaFrame(header: header, payload: frame.png)
     }
 
-    private func publishNativePreview(_ current: Session, sessions: RuntimeSessions) throws -> Bool {
-        let frame = try sessions.native.preview(sessions.nativeGuest(current))
+    private func publishConsoleFrame(_ current: Session, sessions: RuntimeSessions) throws -> Bool {
+        let frame = try current.platform == .web ? sessions.consoleWebFrame(current)
+            : sessions.native.preview(sessions.nativeGuest(current))
         let packet = try Self.previewFrame(frame, session: current.session, epoch: current.epoch)
         try ledger.recordCaptureKind(frame.captureKind, session: current)
         try media.publish(packet)
@@ -998,7 +999,7 @@ final class DaemonRouter: Sendable {
                             return nil
                         }
                         try self.requireCapability(.capture, for: current)
-                        return try self.publishNativePreview(current, sessions: sessions)
+                        return try self.publishConsoleFrame(current, sessions: sessions)
                     }
                     guard let sampled else { return }
                     failures = 0

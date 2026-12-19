@@ -354,8 +354,20 @@ struct BrowserIdentityTests {
         try await client.performKeyboardActions(sessionId: session.sessionId, keys: ["Escape"])
         try await client.performPointerClick(sessionId: session.sessionId, x: 120, y: 64)
 
+        let pointer = try PreviewInputRequest(session: "console", epoch: 1, width: 2048, height: 1440,
+            action: .init(op: .tap, norm: [0.5, 0.25]))
+        let frame = try await client.consoleInput(sessionId: session.sessionId, request: pointer)
+        #expect(frame == shot.pngData)
+        let resized = try PreviewInputRequest(session: "console", epoch: 1, width: 2000, height: 1440,
+            action: .init(op: .tap, norm: [0.5, 0.25]))
+        await #expect(throws: (any Error).self) {
+            try await client.consoleInput(sessionId: session.sessionId, request: resized)
+        }
         try await client.deleteSession(sessionId: session.sessionId)
         #expect(await client.activeSessionIds().isEmpty)
+        await #expect(throws: (any Error).self) {
+            try await client.consoleFrame(sessionId: session.sessionId)
+        }
     }
 
     @Test("W3CWebDriverClient marks unreachable CSS viewport as INCOMPARABLE")

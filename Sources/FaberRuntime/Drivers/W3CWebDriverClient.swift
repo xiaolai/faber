@@ -1024,6 +1024,71 @@ public actor W3CWebDriverClient {
         )
     }
 
+    /// Pixel-only path. Never call the DOM or accessibility samplers here.
+    package func consoleFrame(sessionId: String) async throws -> Data {
+        let session = try requireOwnedSession(sessionId)
+        let data = try await screenshotPNG(session)
+        guard try requireOwnedSession(sessionId) == session else {
+            throw WebBrowserIdentityError.protocolError("Browser session changed during capture.")
+        }
+        return data
+    }
+
+    package func consoleInput(sessionId: String, request: PreviewInputRequest) async throws -> Data {
+        let session = try requireOwnedSession(sessionId)
+        let viewport = try await measureViewport(session: session)
+        let scale = viewport.devicePixelRatio
+        guard scale.isFinite, scale > 0, try requireOwnedSession(sessionId) == session,
+              ReviewEvidenceAvailability.matchesViewport(width: request.width, height: request.height,
+                viewport: viewport.cssViewport, dpr: scale) else {
+            throw AgentContractError.invalid("Browser viewport changed before input.")
+        }
+        let action = try WebDriver.consoleAction(request, scale: scale)
+        switch action.op {
+        case .type, .key:
+            guard let text = action.text ?? action.key else { throw AgentContractError.invalid("Missing key") }
+            try await performKeyboardActions(sessionId: sessionId,
+                keys: action.op == .key ? [text] : text.unicodeScalars.map(String.init))
+        case .tap, .scroll, .swipe:
+            guard let point = action.xy, point.count == 2,
+                  let x = Int32(exactly: point[0].rounded(.down)), let y = Int32(exactly: point[1].rounded(.down)) else {
+                throw AgentContractError.invalid("Invalid browser input position.")
+            }
+            if action.op == .tap {
+                try await performPointerClick(sessionId: sessionId, x: Int(x), y: Int(y))
+            } else {
+                guard let end = action.endXY ?? action.delta, end.count == 2,
+                      let ex = Int32(exactly: end[0].rounded()), let ey = Int32(exactly: end[1].rounded()) else {
+                    throw AgentContractError.invalid("Invalid browser motion.")
+                }
+                let duration = action.durationMs ?? 200
+                let input: [String: Any]
+                if action.op == .scroll {
+                    input = ["type": "wheel", "id": "wheel", "actions": [
+                        ["type": "scroll", "x": x, "y": y, "deltaX": ex, "deltaY": ey, "duration": duration]
+                    ]]
+                } else {
+                    input = ["type": "pointer", "id": "mouse", "parameters": ["pointerType": "mouse"],
+                        "actions": [
+                            ["type": "pointerMove", "duration": 0, "x": x, "y": y],
+                            ["type": "pointerDown", "button": 0],
+                            ["type": "pointerMove", "duration": duration, "x": ex, "y": ey],
+                            ["type": "pointerUp", "button": 0]
+                        ]]
+                }
+                let url = sessionURL(session, suffix: "actions")
+                do { _ = try await sendRaw(method: "POST", url: url, bodyObject: ["actions": [input]]) }
+                catch {
+                    _ = try? await sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                    throw error
+                }
+                _ = try? await sendRaw(method: "DELETE", url: url, bodyObject: nil)
+            }
+        default: throw AgentContractError.invalid("Unsupported browser input.")
+        }
+        return try await consoleFrame(sessionId: sessionId)
+    }
+
     private func screenshotPNG(_ session: W3CWebDriverSession) async throws -> Data {
         let response = try await sendRaw(
             method: "GET",
