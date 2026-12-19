@@ -57,7 +57,8 @@ extension RuntimeSessions {
             let runner = !local && remote ? try matchesRunner(live) : false
             guard faber_observe_input_mac_v1(local, info["mode"] == "vz-vm", remote, runner) else { throw invalid }
         case .windows:
-            guard faber_observe_input_windows_v1(live.host != "local", info["transport"] == "ssh-win-agent") else { throw invalid }
+            let managed = info["transport"] == "qemu-rfb" && info["vmPID"] != nil
+            guard faber_observe_input_windows_v1(live.host != "local", managed || info["transport"] == "ssh-win-agent") else { throw invalid }
             if let pid = info["vmPID"] {
                 let owner = try windows.windowsGuest(forwardedHost: live.host)
                 guard faber_observe_input_owner_v1(info["vmName"] == owner.name, pid == String(owner.pid)) else { throw invalid }

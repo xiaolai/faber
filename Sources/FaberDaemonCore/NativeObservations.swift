@@ -10,6 +10,7 @@ import Synchronization
 /// concurrently. The only shared lock here protects short log-ring updates.
 final class NativeObservations: Sendable {
     private let mobile, desktop: any NativeObservationDriver
+    private let windows: LocalVMManager?
     private let store: ArtifactStore
     private struct Tail {
         var ring = LogRingBuffer()
@@ -19,7 +20,9 @@ final class NativeObservations: Sendable {
     private let tails = Mutex<[String: Tail]>([:])
     private let sceneReports = Mutex<[String: NativeSceneReport]>([:])
 
-    init(store: ArtifactStore, mobile: any NativeObservationDriver, desktop: any NativeObservationDriver) {
+    init(store: ArtifactStore, mobile: any NativeObservationDriver, desktop: any NativeObservationDriver,
+         windows: LocalVMManager? = nil) {
+        self.windows = windows
         self.store = store
         self.mobile = mobile
         self.desktop = desktop
@@ -380,6 +383,11 @@ final class NativeObservations: Sendable {
     func sendPreviewInput(_ live: LiveSession, width: Int, height: Int,
                           command: (Double) throws -> LiveInputAction) throws {
         let source = driver(live)
+        if live.metadata["transport"] == "qemu-rfb" {
+            guard let windows else { throw JSONRPCError.offline("Missing Windows console manager.") }
+            _ = try windows.consoleFrame(live, width: width, height: height, action: command(1))
+            return
+        }
         let frame = try (source as? DesktopObservationDriver)?.frame(live, allowWindowFallback: false)
             ?? source.frame(live)
         guard try dimensions(frame) == [width, height] else {
@@ -389,6 +397,10 @@ final class NativeObservations: Sendable {
     }
 
     func preview(_ live: LiveSession) throws -> NativeFrame {
+        if live.metadata["transport"] == "qemu-rfb" {
+            guard let windows else { throw JSONRPCError.offline("Missing Windows console manager.") }
+            return try windows.consoleFrame(live)
+        }
         let frame = try driver(live).frame(live)
         _ = try dimensions(frame)
         return frame

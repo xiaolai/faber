@@ -1,0 +1,357 @@
+//! RFC 6143. One bounded, non-incremental transaction on a host-verified
+//! private QEMU Unix socket. Never replay an input if the response is lost.
+#![cfg(unix)]
+use std::ffi::c_void;
+use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::os::fd::FromRawFd;
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+pub struct Action {
+    op: u32,
+    width: u32,
+    height: u32,
+    duration: u32,
+    x: f64,
+    y: f64,
+    end_x: f64,
+    end_y: f64,
+    text: *const u8,
+    length: usize,
+}
+
+fn invalid() -> Error {
+    ErrorKind::InvalidData.into()
+}
+fn check(ok: bool) -> Result<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+fn read<const N: usize>(io: &mut impl Read) -> Result<[u8; N]> {
+    let mut b = [0; N];
+    io.read_exact(&mut b)?;
+    Ok(b)
+}
+fn word(io: &mut impl Read) -> Result<usize> {
+    Ok(u16::from_be_bytes(read(io)?) as usize)
+}
+fn long(io: &mut impl Read) -> Result<usize> {
+    Ok(u32::from_be_bytes(read(io)?) as usize)
+}
+
+fn handshake(io: &mut (impl Read + Write)) -> Result<(usize, usize)> {
+    let version = read::<12>(io)?;
+    check(&version == b"RFB 003.008\n")?;
+    io.write_all(&version)?;
+    let n = read::<1>(io)?[0] as usize;
+    let mut auth = vec![0; n];
+    io.read_exact(&mut auth)?;
+    check(auth.contains(&1))?;
+    io.write_all(&[1])?;
+    check(long(io)? == 0)?;
+    io.write_all(&[1])?; // share the display
+    let w = word(io)?;
+    let h = word(io)?;
+    check(w > 0 && h > 0 && w * h <= 16_777_216)?;
+    read::<16>(io)?;
+    let n = long(io)?;
+    check(n <= 4096)?;
+    io.read_exact(&mut vec![0; n])?;
+    // 32-bpp little-endian, RGBX byte order.
+    io.write_all(&[
+        0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0,
+    ])?;
+    io.write_all(&[2, 0, 0, 1, 0, 0, 0, 0])?;
+    Ok((w, h))
+}
+
+fn capture(io: &mut (impl Read + Write), w: usize, h: usize) -> Result<Vec<u8>> {
+    let mut request = vec![3, 0, 0, 0, 0, 0];
+    request.extend((w as u16).to_be_bytes());
+    request.extend((h as u16).to_be_bytes());
+    io.write_all(&request)?;
+    check(read::<2>(io)?[0] == 0)?;
+    let count = word(io)?;
+    check((1..=4096).contains(&count))?;
+    let mut pixels = vec![0; w * h * 4];
+    let mut covered = vec![false; w * h];
+    let mut remaining = w * h;
+    for _ in 0..count {
+        let (x, y, rw, rh) = (word(io)?, word(io)?, word(io)?, word(io)?);
+        check(
+            long(io)? == 0
+                && rw > 0
+                && rh > 0
+                && x + rw <= w
+                && y + rh <= h
+                && rw * rh <= remaining,
+        )?;
+        remaining -= rw * rh;
+        for row in y..y + rh {
+            let start = row * w + x;
+            check(!covered[start..start + rw].contains(&true))?;
+            covered[start..start + rw].fill(true);
+            io.read_exact(&mut pixels[start * 4..(start + rw) * 4])?;
+        }
+    }
+    check(remaining == 0)?;
+    Ok(pixels)
+}
+
+fn point(x: f64, y: f64, w: u32, h: u32) -> Result<[u8; 4]> {
+    check(x >= 0. && y >= 0. && x < w as f64 && y < h as f64)?;
+    let [a, b] = (x as u16).to_be_bytes();
+    let [c, d] = (y as u16).to_be_bytes();
+    Ok([a, b, c, d])
+}
+fn pointer(io: &mut impl Write, p: [u8; 4], mask: u8) -> Result<()> {
+    io.write_all(&[5, mask, p[0], p[1], p[2], p[3]])
+}
+fn symbol(c: char) -> u32 {
+    match c {
+        '\n' | '\r' => 0xff0d,
+        '\t' => 0xff09,
+        c if c as u32 <= 255 => c as u32,
+        c => 0x1000000 | c as u32,
+    }
+}
+fn key(name: &str) -> Result<u32> {
+    Ok(match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => 0xff0d,
+        "esc" | "escape" => 0xff1b,
+        "tab" => 0xff09,
+        "space" => 32,
+        "backspace" => 0xff08,
+        "delete" => 0xffff,
+        "home" => 0xff50,
+        "end" => 0xff57,
+        "left" | "arrowleft" => 0xff51,
+        "up" | "arrowup" => 0xff52,
+        "right" | "arrowright" => 0xff53,
+        "down" | "arrowdown" => 0xff54,
+        _ if name.chars().count() == 1 => symbol(name.chars().next().ok_or_else(invalid)?),
+        _ => return Err(invalid()),
+    })
+}
+
+fn input(io: &mut impl Write, a: &Action, text: &str) -> Result<()> {
+    match a.op {
+        1 | 2 => {
+            let p = point(a.x, a.y, a.width, a.height)?;
+            let end = if a.op == 2 {
+                point(a.end_x, a.end_y, a.width, a.height)?
+            } else {
+                p
+            };
+            check(a.duration <= 2000)?;
+            pointer(io, p, 0)?;
+            pointer(io, p, 1)?;
+            if a.op == 2 {
+                for i in 1..=16 {
+                    std::thread::sleep(Duration::from_millis(a.duration as u64 / 16));
+                    let t = i as f64 / 16.;
+                    pointer(
+                        io,
+                        point(
+                            a.x + (a.end_x - a.x) * t,
+                            a.y + (a.end_y - a.y) * t,
+                            a.width,
+                            a.height,
+                        )?,
+                        1,
+                    )?;
+                }
+            }
+            pointer(io, end, 0)
+        }
+        3 | 4 => {
+            check(!text.is_empty())?;
+            let mut data = Vec::new();
+            let mut append = |code: u32| {
+                for down in [1, 0] {
+                    data.extend([4, down, 0, 0]);
+                    data.extend(code.to_be_bytes());
+                }
+            };
+            if a.op == 4 {
+                append(key(text)?)
+            } else {
+                text.chars().map(symbol).for_each(append)
+            }
+            io.write_all(&data)
+        }
+        _ => Err(invalid()),
+    }
+}
+
+struct Timed {
+    stream: UnixStream,
+    deadline: Instant,
+}
+impl Timed {
+    fn remaining(&self) -> Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(ErrorKind::TimedOut.into())
+    }
+}
+impl Read for Timed {
+    fn read(&mut self, bytes: &mut [u8]) -> Result<usize> {
+        self.remaining()?;
+        self.stream.read(bytes)
+    }
+}
+impl Write for Timed {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize> {
+        self.remaining()?;
+        self.stream.write(bytes)
+    }
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+type Pixels = extern "C" fn(*mut c_void, u32, u32, *const u8) -> bool;
+
+/// # Safety
+/// fd is an exclusively transferred, connected and peer-verified Unix socket.
+/// text spans length readable bytes. pixels copies RGBX synchronously.
+#[no_mangle]
+pub unsafe extern "C" fn faber_rfb_exchange_v1(
+    fd: i32,
+    a: Action,
+    context: *mut c_void,
+    pixels: Option<Pixels>,
+) -> bool {
+    if fd < 0 {
+        return false;
+    }
+    let mut io = Timed {
+        stream: unsafe { UnixStream::from_raw_fd(fd) },
+        deadline: Instant::now() + Duration::from_secs(6),
+    };
+    let timeout = Some(Duration::from_secs(3));
+    if io.stream.set_read_timeout(timeout).is_err() || io.stream.set_write_timeout(timeout).is_err()
+    {
+        return false;
+    }
+    let Ok((w, h)) = handshake(&mut io) else {
+        return false;
+    };
+    if a.op != 0 {
+        if (w, h) != (a.width as usize, a.height as usize)
+            || a.length > 4096
+            || (a.length > 0 && a.text.is_null())
+        {
+            return false;
+        }
+        let bytes = if a.length == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(a.text, a.length) }
+        };
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        if input(&mut io, &a, text).is_err() {
+            return false;
+        }
+    }
+    // Waiting for the server response keeps the socket open until it has
+    // consumed the event. A failure here must never trigger a second send.
+    let Ok(data) = capture(&mut io, w, h) else {
+        return false;
+    };
+    pixels.is_none_or(|copy| copy(context, w as u32, h as u32, data.as_ptr()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::IntoRawFd;
+
+    fn action(op: u32) -> Action {
+        Action {
+            op,
+            width: 2,
+            height: 1,
+            duration: 0,
+            x: 1.,
+            y: 0.,
+            end_x: 0.,
+            end_y: 0.,
+            text: std::ptr::null(),
+            length: 0,
+        }
+    }
+    #[test]
+    fn local_socket_round_trip() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let worker = std::thread::spawn(move || {
+            server.write_all(b"RFB 003.008\n").unwrap();
+            assert_eq!(&read::<12>(&mut server).unwrap(), b"RFB 003.008\n");
+            server.write_all(&[1, 1]).unwrap();
+            assert_eq!(read::<1>(&mut server).unwrap(), [1]);
+            server.write_all(&[0; 4]).unwrap();
+            assert_eq!(read::<1>(&mut server).unwrap(), [1]);
+            server.write_all(&[0, 2, 0, 1]).unwrap();
+            server.write_all(&[0; 20]).unwrap();
+            let fmt = read::<20>(&mut server).unwrap();
+            assert_eq!(&fmt[4..8], &[32, 24, 0, 1]);
+            assert_eq!(read::<8>(&mut server).unwrap(), [2, 0, 0, 1, 0, 0, 0, 0]);
+            for mask in [0, 1, 0] {
+                assert_eq!(read::<6>(&mut server).unwrap(), [5, mask, 0, 1, 0, 0]);
+            }
+            assert_eq!(
+                read::<10>(&mut server).unwrap(),
+                [3, 0, 0, 0, 0, 0, 0, 2, 0, 1]
+            );
+            server.write_all(&[0, 0, 0, 2]).unwrap();
+            for x in [1, 0] {
+                server
+                    .write_all(&[0, x, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, x, 1, 2, 0])
+                    .unwrap();
+            }
+        });
+        extern "C" fn copy(_: *mut c_void, w: u32, h: u32, p: *const u8) -> bool {
+            (w, h) == (2, 1)
+                && unsafe { std::slice::from_raw_parts(p, 8) } == [0, 1, 2, 0, 1, 1, 2, 0]
+        }
+        assert!(unsafe {
+            faber_rfb_exchange_v1(
+                client.into_raw_fd(),
+                action(1),
+                std::ptr::null_mut(),
+                Some(copy),
+            )
+        });
+        worker.join().unwrap();
+    }
+    #[test]
+    fn refuses_overlap_partial_and_unknown_encodings() {
+        for (count, x, encoding) in [(2, 0, 0), (1, 0, 0), (1, 1, 7), (1, 2, 0)] {
+            let (mut a, mut b) = UnixStream::pair().unwrap();
+            b.write_all(&[0, 0, 0, count]).unwrap();
+            for _ in 0..count {
+                b.write_all(&[0, x, 0, 0, 0, 1, 0, 1, 0, 0, 0, encoding, 1, 2, 3, 0])
+                    .unwrap()
+            }
+            b.shutdown(std::net::Shutdown::Write).unwrap();
+            assert!(capture(&mut a, 2, 1).is_err());
+        }
+    }
+    #[test]
+    fn rejects_invalid_input_before_writing() {
+        let mut buf = Vec::new();
+        let mut a = action(2);
+        a.end_y = 1.;
+        assert!(input(&mut buf, &a, "").is_err());
+        assert!(input(&mut buf, &action(4), "no such key").is_err());
+        assert!(buf.is_empty());
+        input(&mut buf, &action(4), "Enter").unwrap();
+        assert_eq!(buf, [4, 1, 0, 0, 0, 0, 255, 13, 4, 0, 0, 0, 0, 0, 255, 13]);
+    }
+}

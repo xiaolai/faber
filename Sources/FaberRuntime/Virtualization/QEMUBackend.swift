@@ -303,6 +303,8 @@ public struct QEMUBackend: Sendable {
         let pidURL = winDir.appendingPathComponent("\(vmName).pid", isDirectory: false)
         if let checkpoint { args += ["-loadvm", checkpoint] }
         let monitor = try qmpSocket(for: pidURL)
+        let console = monitor.deletingPathExtension().appendingPathExtension("rfb")
+        args += ["-vnc", "unix:\(console.path)"]
         args.append(contentsOf: ["-pidfile", pidURL.path, "-qmp", "unix:\(monitor.path),server=on,wait=off"])
 
         let spec = RuntimeCommandSpec(executable: "qemu-system-aarch64", arguments: args)
@@ -362,9 +364,12 @@ public struct QEMUBackend: Sendable {
               pid > 1, pid != getpid(), qemu.signal(pid, 0) == 0 else { throw unknown }
         let dir = FaberPaths.vmPlatformDirectory(.windows, vmRoot: vmRootDirectory)
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        // Directory enumeration may resolve an alias differently than start().
+        // Reconstruct the exact pidfile argument used by this backend.
         let matches = files.filter { file in
-            guard file.pathExtension == "pid", case .guest(pid, _, _) = QEMUPIDFile.read(file) else { return false }
-            return qemu.owns(pid, pidFile: file)
+            let original = dir.appendingPathComponent(file.lastPathComponent, isDirectory: false)
+            guard original.pathExtension == "pid", case .guest(pid, _, _) = QEMUPIDFile.read(original) else { return false }
+            return qemu.owns(pid, pidFile: original)
         }
         guard matches.count == 1, let file = matches.first else { throw unknown }
         return (try RuntimeInputSanitizer.validateDeviceIdentifier(file.deletingPathExtension().lastPathComponent), pid)

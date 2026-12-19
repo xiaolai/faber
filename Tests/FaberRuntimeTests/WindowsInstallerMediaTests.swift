@@ -38,6 +38,11 @@ struct WindowsInstallerMediaTests {
         #expect((prepared.usbInstaller == true) == !legacy)
         _ = try backend.start(vmName: "demo")
         let args = try #require(executor.executedSpecs.last?.arguments)
+        let monitor = try backend.qmpSocket(for: dir.appendingPathComponent("demo.pid"))
+        let console = monitor.deletingPathExtension().appendingPathExtension("rfb")
+        let index = try #require(args.firstIndex(of: "-vnc"))
+        #expect(args[index + 1] == "unix:\(console.path)")
+        #expect(args.filter { $0 == "-vnc" }.count == 1)
         if legacy {
             #expect(args.contains("-cdrom"))
             #expect(!args.contains(where: { $0.contains("virtio-win.iso") }))

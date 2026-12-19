@@ -272,7 +272,9 @@ public final class LiveSessionManager: Sendable {
                 }
             }
             let started: LiveSession
-            if let mobile = adapter as? any MobileStartupAdapter {
+            if let owner, adapter is WindowsLiveAdapter {
+                started = try owner.startWindowsConsole(options: effectiveOptions, startup: startup)
+            } else if let mobile = adapter as? any MobileStartupAdapter {
                 started = try mobile.start(options: effectiveOptions, startup: startup)
             } else {
                 started = try adapter.start(options: effectiveOptions)
@@ -285,7 +287,8 @@ public final class LiveSessionManager: Sendable {
             if let effectiveBundleId { metadata["bundleId"] = effectiveBundleId }
             if let owner {
                 let guest = try owner.windowsGuest(forwardedHost: started.host)
-                guard guest.name == (resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)) else {
+                guard guest.name == (resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)),
+                      metadata["vmPID"].map({ $0 == String(guest.pid) }) ?? true else {
                     throw LiveRuntimeError.ioFailed("The Windows adapter connected to a different guest.")
                 }
                 metadata["vmName"] = guest.name
