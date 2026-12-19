@@ -1,0 +1,8 @@
+[package]
+name = "faber-review-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Deterministic Faber issue lease transitions and observation decisions"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"
