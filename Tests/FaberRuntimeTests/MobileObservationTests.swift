@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import FaberRuntime
 
@@ -365,6 +366,31 @@ extension MobileObservationTests {
         let source = Data(#"{"value":{"rawIdentifier":"go","name":"Go","type":"Button","isVisible":"0","rect":{"x":1,"y":2,"width":24,"height":44}}}"#.utf8)
         let node = try IOSLiveAdapter.parseWDASourceJSON(source)
         #expect(node.automationId == "go" && node.isOffscreen == true)
+    }
+
+    @Test("Only stale WDA viewport reads retry, exactly once")
+    func staleViewport() throws {
+        let base = try #require(URL(string: "http://127.0.0.1:8100/session/sim"))
+        let stale = Data(#"{"value":{"error":"stale element reference"}}"#.utf8)
+        let calls = Mutex(0)
+        let adapter = IOSLiveAdapter { method, url, _ in
+            #expect(method == "GET" && url.path == "/session/sim/window/size")
+            let n = calls.withLock { $0 += 1; return $0 }
+            if n == 2 { return (200, Data(#"{"value":{"width":400,"height":820}}"#.utf8)) }
+            if n == 5 { return (404, Data(#"{"value":{"error":"invalid session id"}}"#.utf8)) }
+            return (404, stale)
+        }
+        #expect(try adapter.wdaViewport(base).width == 400)
+        #expect(throws: LiveRuntimeError.self) { try adapter.wdaViewport(base) }
+        #expect(throws: LiveRuntimeError.self) { try adapter.wdaViewport(base) }
+        #expect(calls.withLock { $0 } == 5)
+        let attempts = Mutex(0)
+        let failing = IOSLiveAdapter { _, _, _ in
+            attempts.withLock { $0 += 1 }
+            return (404, stale)
+        }
+        #expect(throws: LiveRuntimeError.self) { try failing.startWDASession(base) }
+        #expect(attempts.withLock { $0 } == 1)
     }
 
     @Test("WDA navigates back using the active viewport and uses text keys for return")

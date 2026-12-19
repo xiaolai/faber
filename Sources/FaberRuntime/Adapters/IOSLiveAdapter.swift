@@ -895,7 +895,10 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         }
         let box = ResponseBox()
         let sem = DispatchSemaphore(value: 0)
-        var req = URLRequest(url: finalURL, timeoutInterval: 8.0)
+        // XCTest may still be attaching to a freshly booted simulator after
+        // /status becomes ready. Allow the initial request to finish once.
+        let timeout: TimeInterval = method == "POST" && finalURL.lastPathComponent == "session" ? 20 : 8
+        var req = URLRequest(url: finalURL, timeoutInterval: timeout)
         req.httpMethod = method
         if let body {
             req.httpBody = body
@@ -908,7 +911,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             sem.signal()
         }
         task.resume()
-        guard sem.wait(timeout: .now() + 9.0) == .success else {
+        guard sem.wait(timeout: .now() + timeout + 1) == .success else {
             task.cancel()
             throw LiveRuntimeError.ioFailed("WebDriverAgent request timed out.")
         }
@@ -938,7 +941,24 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             struct Size: Decodable { let width, height: Double }
             let value: Size
         }
-        let data = try performWDARequest(method: "GET", url: sessionBase.appending(path: "window/size"))
+        let url = sessionBase.appending(path: "window/size")
+        let data: Data
+        do {
+            data = try performWDARequest(method: "GET", url: url)
+        } catch LiveRuntimeError.commandFailed(_, 404, let payload) {
+            // A route change can invalidate the old application window. Retry
+            // only the read and only for the W3C stale-element response.
+            struct Response: Decodable {
+                struct Value: Decodable { let error: String }
+                let value: Value
+            }
+            guard (try? JSONDecoder().decode(Response.self, from: Data(payload.utf8)))?.value.error
+                    == "stale element reference" else {
+                throw LiveRuntimeError.commandFailed(command: "GET " + url.absoluteString, exitCode: 404, stderr: payload)
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+            data = try performWDARequest(method: "GET", url: url)
+        }
         let size = try JSONDecoder().decode(Viewport.self, from: data).value
         guard (1...65535).contains(size.width), (1...65535).contains(size.height) else {
             throw LiveRuntimeError.ioFailed("Invalid WDA window size.")
