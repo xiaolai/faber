@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 public enum ParityMode: String, CaseIterable, Codable, Sendable {
@@ -20,18 +21,35 @@ public enum ParityBrowser: String, CaseIterable, Codable, Sendable {
 public enum ParityOp: String, CaseIterable, Codable, Sendable {
     case describe, list, open, status, navigate, reload, scroll, capture, frame, mark, notes, close
 
-    public var shape: ParityShape {
-        let settings = ["width", "height", "theme", "locale"]
+    private var tag: UInt8 {
         switch self {
-        case .describe, .list: return .init(op: self, required: [])
-        case .open: return .init(op: self, required: ["url", "operationId"], optional: ["mode"] + settings)
-        case .status, .capture, .notes, .close: return .init(op: self, required: ["id"])
-        case .navigate: return .init(op: self, required: ["id"], optional: ["url", "browser"] + settings)
-        case .scroll: return .init(op: self, required: ["id", "scroll"], optional: ["browser"])
-        case .reload: return .init(op: self, required: ["id"], optional: ["browser"])
-        case .frame: return .init(op: self, required: ["id", "browser", "revision"])
-        case .mark: return .init(op: self, required: ["id", "browser", "revision", "x", "y", "note", "operationId"])
+        case .describe: 0
+        case .list: 1
+        case .open: 2
+        case .status: 3
+        case .navigate: 4
+        case .reload: 5
+        case .scroll: 6
+        case .capture: 7
+        case .frame: 8
+        case .mark: 9
+        case .notes: 10
+        case .close: 11
         }
+    }
+
+    public var shape: ParityShape {
+        let names = ["id", "url", "browser", "revision", "x", "y", "note", "operationId",
+                     "mode", "width", "height", "theme", "locale", "scroll"]
+        var shape = ParityShape(op: self, required: [])
+        for (index, name) in names.enumerated() {
+            switch faber_parity_field_v1(tag, UInt8(index)) {
+            case 1: shape.optional.append(name)
+            case 2: shape.required.append(name)
+            default: break
+            }
+        }
+        return shape
     }
 }
 
@@ -50,9 +68,14 @@ public struct ParityShape: Codable, Equatable, Sendable {
 }
 
 public struct ParityRequest: Codable, Equatable, Sendable {
-    public static let viewportWidths = 320...2560
-    public static let viewportHeights = 240...2160
-    public static let themes = ["system", "light", "dark"]
+    private static let bounds = faber_parity_bounds_v1()
+    public static let viewportWidths = Int(bounds.min_width)...Int(bounds.max_width)
+    public static let viewportHeights = Int(bounds.min_height)...Int(bounds.max_height)
+    public static let themes: [String] = {
+        var names = [String]()
+        while let name = faber_parity_theme_v1(names.count) { names.append(String(cString: name)) }
+        return names
+    }()
 
     public var op: ParityOp
     public var id: String?
@@ -118,11 +141,11 @@ public struct ParityRequest: Codable, Equatable, Sendable {
     }
 
     public static func validURL(_ value: String) -> Bool {
-        guard value.utf8.count <= 4096, value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-              let url = URLComponents(string: value), let scheme = url.scheme?.lowercased(),
-              ["http", "https"].contains(scheme), let host = url.host, !host.isEmpty,
-              url.user == nil, url.password == nil, url.url != nil else { return false }
-        return true
+        let url = URLComponents(string: value)
+        let scheme = url?.scheme?.lowercased()
+        return faber_parity_address_v1(value.utf8.count, value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+                                       scheme == "http" || scheme == "https", url?.host?.isEmpty == false,
+                                       url?.user == nil && url?.password == nil, url?.url != nil)
     }
 
     public func validate() throws {
@@ -139,15 +162,14 @@ public struct ParityRequest: Codable, Equatable, Sendable {
             throw ReviewValidationError("Unexpected \(extra) for \(op.rawValue).")
         }
         for key in [id, operationId, revision].compactMap({ $0 }) {
-            guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, key.utf8.count <= 128,
-                  key.rangeOfCharacter(from: .controlCharacters) == nil else {
+            guard faber_review_text_v1(0, key.utf8.count, key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                       key.rangeOfCharacter(from: .controlCharacters) != nil,
+                                       key.utf8.contains(0), key.hasPrefix("/")) else {
                 throw ReviewValidationError("Use an identifier of 1–128 bytes.")
             }
         }
         if let url, !Self.validURL(url) { throw ReviewValidationError("Enter an HTTP or HTTPS URL without credentials.") }
-        guard (width == nil) == (height == nil),
-              Self.viewportWidths.contains(width ?? Self.viewportWidths.lowerBound),
-              Self.viewportHeights.contains(height ?? Self.viewportHeights.lowerBound) else {
+        guard faber_parity_viewport_v1(width != nil, height != nil, Int64(width ?? 0), Int64(height ?? 0)) else {
             let widths = Self.viewportWidths
             let heights = Self.viewportHeights
             throw ReviewValidationError("Supply both CSS dimensions, width \(widths.lowerBound)–\(widths.upperBound) and height \(heights.lowerBound)–\(heights.upperBound).")
@@ -155,20 +177,23 @@ public struct ParityRequest: Codable, Equatable, Sendable {
         if let theme, !Self.themes.contains(theme) {
             throw ReviewValidationError("Use system, light or dark for theme.")
         }
-        if let locale, locale != "system", locale.wholeMatch(of: /[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}/) == nil {
-            throw ReviewValidationError("Use system or a locale such as en-US.")
+        if let locale {
+            let bytes = Array(locale.utf8)
+            guard faber_parity_locale_v1(bytes, bytes.count) else {
+                throw ReviewValidationError("Use system or a locale such as en-US.")
+            }
         }
-        let changesViewingConditions = width != nil || theme != nil || locale != nil
-        if op == .navigate, url == nil && !changesViewingConditions {
-            throw ReviewValidationError("Supply a URL or a change of viewing conditions.")
+        switch faber_parity_navigation_v1(op == .navigate, url != nil, browser != nil,
+                                          width != nil || theme != nil || locale != nil) {
+        case 1: throw ReviewValidationError("Supply a URL or a change of viewing conditions.")
+        case 2: throw ReviewValidationError("Viewport, theme and locale apply to all three columns.")
+        default: break
         }
-        if op == .navigate, browser != nil && changesViewingConditions {
-            throw ReviewValidationError("Viewport, theme and locale apply to all three columns.")
-        }
-        if let note, note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || note.utf8.count > 4096 || note.contains("\0") {
+        if let note, !faber_parity_note_v1(note.utf8.count, note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                           note.utf8.contains(0)) {
             throw ReviewValidationError("Provide a note of 1–4096 bytes.")
         }
-        if [x, y, scroll].compactMap({ $0 }).contains(where: { !(0...1).contains($0) }) {
+        if !faber_parity_position_v1(x ?? 0, y ?? 0, scroll ?? 0) {
             throw ReviewValidationError("Use normalized coordinates and scroll in the range 0–1.")
         }
     }

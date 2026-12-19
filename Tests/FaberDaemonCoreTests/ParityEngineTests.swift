@@ -11,6 +11,27 @@ struct ParityEngineTests {
     private let open = ParityRequest(op: .open, mode: .preview, url: "https://example.test/start",
                                      width: 320, height: 320, theme: "light", locale: "en-US", operationId: "open-1")
 
+    @Test func missingDuplicateOrUnusableColumnsAreGaps() {
+        var receipt = ParityReceipt(id: "board")
+        let complete = ParityBrowser.allCases.map {
+            ParityColumn(browser: $0, title: $0.rawValue, url: "https://example.test/",
+                         digest: String(repeating: "a", count: 64))
+        }
+        for incomplete in [[], Array(complete.prefix(2)), [complete[0], complete[0], complete[2]]] {
+            receipt.columns = incomplete
+            receipt.updateAvailability()
+            #expect(!receipt.ok && receipt.code == "gap")
+        }
+        receipt.columns = complete
+        receipt.updateAvailability()
+        #expect(receipt.ok)
+        for digest in [nil, "", String(repeating: "z", count: 64)] as [String?] {
+            receipt.columns[2].digest = digest
+            receipt.updateAvailability()
+            #expect(!receipt.ok && receipt.code == "gap")
+        }
+    }
+
     private func engine(_ preview: RecordingDriver, _ verify: RecordingDriver) throws -> ParityEngine {
         ParityEngine(ledger: try SQLiteLedger(url: root.appendingPathComponent("faber.db")),
                      artifacts: ArtifactStore(root: root.appendingPathComponent("artifacts/sha256")),

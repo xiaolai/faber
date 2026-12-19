@@ -218,3 +218,5 @@ mod tests {
 
 mod session;
 pub use session::*;
+pub mod observations;
+pub mod request;

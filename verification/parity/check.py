@@ -92,7 +92,20 @@ def compare(rows, model, rust):
     if len(model) != len(rows) or len(rust) != len(rows):
         raise ValueError(f"Expected {len(rows)} rows, got model={len(model)} Rust={len(rust)}")
     for row, m, r in zip(rows, model, rust):
-        expected = reference(*row)
+        expected = reference(*row[:30])
+        cmd, key = row[30:]
+        required = {2: {1,7}, 3: {0}, 4: {0}, 5: {0}, 6: {0,13}, 7: {0},
+                    8: {0,2,3}, 9: {0,2,3,4,5,6,7}, 10: {0}, 11: {0}}
+        optional = {2: {8,9,10,11,12}, 4: {1,2,9,10,11,12}, 5: {2}, 6: {2}}
+        field = 2 if key in required.get(cmd, ()) else int(key in optional.get(cmd, ()))
+        nav, url, column, changes = row[:4]
+        navigation = 1 if nav and not (url or changes) else 2 if nav and column and changes else 0
+        expected.extend([field, navigation, int(all(row[:6]))])
+        a,b,c,d,e,f = row[:6]
+        available = a and b and c and not (d or e)
+        mark = (1 if b else 2) if a else 3 if not (c and d and e) else 0 if f else 4
+        peer = 1 if a else 2 if b and c and d else 0
+        expected.extend([int(available), mark, peer, int(all(row[:6]))])
         a = list(map(int, m.split()))
         b = json.loads(r)
         if a != expected or b != expected or any(type(n) is not int for n in b):
@@ -106,7 +119,8 @@ def main():
     opts = parser.parse_args()
     if opts.model.samefile(opts.rust):
         parser.error("Expected distinct executables")
-    rows = list(cases())
+    rows = [(*row, 0, 0) for row in cases()]
+    rows.extend((0,) * 30 + (op, key) for op in range(13) for key in range(15))
     data = "".join(" ".join(map(str, row)) + "\n" for row in rows).encode()
     model = subprocess.check_output([opts.model.resolve()], input=data, timeout=120)
     rust = subprocess.check_output([opts.rust.resolve(), "--json"], input=data, timeout=120)

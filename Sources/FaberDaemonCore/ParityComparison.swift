@@ -26,7 +26,7 @@ enum ParityComparison {
             guard let old = previous.first(where: { $0.browser == current.browser }),
                   old.digest != nil, old.warnings.isEmpty, comparable(old, current) else { continue }
             let before = elementsByKey(old), after = elementsByKey(current)
-            for key in before.keys.sorted() where hints.count < 8 {
+            for key in before.keys.sorted() where hints.count < faber_parity_limit_v1(1) {
                 guard let oldItems = before[key], oldItems.count == 1, let item = oldItems.first else { continue }
                 let nextItems = after[key] ?? []
                 guard nextItems.count <= 1 else { continue }
@@ -39,7 +39,7 @@ enum ParityComparison {
                 case .restored: hints.append("\(name) no longer clipped")
                 case .absent: hints.append("\(name) left the visible sample")
                 case .compare:
-                    guard let next, updates.count < 8 else { continue }
+                    guard let next, updates.count < faber_parity_limit_v1(1) else { continue }
                     let changes = differences([item, next]).map { change in
                         "\(change.property) \(change.values.joined(separator: " → "))"
                     }
@@ -58,7 +58,7 @@ enum ParityComparison {
         }
         let maps = available.map(elementsByKey)
         let keys = Set(maps.flatMap(\.keys))
-        for key in keys.sorted() where hints.count < 24 {
+        for key in keys.sorted() where hints.count < faber_parity_limit_v1(2) {
             let groups = maps.map { $0[key] ?? [] }
             guard groups.allSatisfy({ $0.count <= 1 }) else { continue }
             let items = groups.compactMap(\.first)

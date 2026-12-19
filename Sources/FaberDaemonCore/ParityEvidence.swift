@@ -1,5 +1,6 @@
 #if !FABER_APP_STORE
 import FaberProtocol
+import FaberRust
 import Foundation
 
 struct ParityEvidence {
@@ -68,18 +69,22 @@ struct ParityEvidence {
         reply.ok = true
         reply.code = "ok"
         reply.message = "Note saved."
-        if let row = prior.first {
-            return row[0] == hash ? reply : .conflict("Use a new operationId for a different note.")
+        let candidate = current.columns.first { $0.browser == browser }
+        let plan = faber_parity_mark_v1(!prior.isEmpty, prior.first?[0] == hash,
+                                        revision == current.revision, frames[browser] != nil,
+                                        candidate != nil, current.notes.count)
+        switch plan {
+        case 1: return reply
+        case 2: return .conflict("Use a new operationId for a different note.")
+        case 4: return .conflict("This board has 128 notes. Open a new board.")
+        default: break
         }
-        guard revision == current.revision, frames[browser] != nil,
-              let source = current.columns.first(where: { $0.browser == browser }) else {
+        guard plan == 0, let source = candidate else {
             return .conflict("The view changed or is unavailable. Refresh and mark the new revision.")
         }
-        guard current.notes.count < 128 else { return .conflict("This board has 128 notes. Open a new board.") }
-        let px = x * Double(current.width), py = y * Double(current.height)
-        let hit = source.elements.filter {
-            $0.x <= px && $0.y <= py && $0.x + $0.width >= px && $0.y + $0.height >= py
-        }.min { $0.width * $0.height < $1.width * $1.height }
+        let boxes = source.elements.map { FaberParityBox(x: $0.x, y: $0.y, w: $0.width, h: $0.height) }
+        let index = faber_parity_hit_v1(boxes, boxes.count, x, y, Int64(current.width), Int64(current.height))
+        let hit = source.elements.indices.contains(index) ? source.elements[index] : nil
         func matchesHit(_ element: ParityElement) -> Bool {
             element.key == hit?.key && element.tag == hit?.tag
         }
@@ -93,11 +98,12 @@ struct ParityEvidence {
                 }
             }
             // Geometry identifies the source. A peer needs a unique key and tag on both sides.
-            if column.browser == browser {
-                columns[index].elements = hit.map { [$0] } ?? []
-            } else {
-                let matches = uniqueSource && column.url == source.url ? column.elements.filter(matchesHit) : []
-                columns[index].elements = matches.count == 1 ? matches : []
+            let matches = column.elements.filter(matchesHit)
+            switch faber_parity_peer_v1(column.browser == browser, uniqueSource,
+                                        column.url == source.url, matches.count) {
+            case 1: columns[index].elements = hit.map { [$0] } ?? []
+            case 2: columns[index].elements = matches
+            default: columns[index].elements = []
             }
         }
         var note = ParityNote(id: UUID().uuidString, browser: browser, revision: revision,

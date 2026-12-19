@@ -207,19 +207,23 @@ actor ParityEngine {
             }
             let response = try await driver.perform(command)
             if command.action == .close { return Sample(column: column) }
-            guard let surface = response, surface.width == command.width, surface.height == command.height,
-                  !surface.version.isEmpty, ParityRequest.validURL(surface.url), (0...1).contains(surface.scroll),
-                  surface.png.count <= 8 * 1024 * 1024,
-                  try surface.png.count < 5 * 1024 * 1024 || JSONEncoder().encode(surface.png).count < JSONRPCCodec.maxPayloadSize - 8192,
+            guard let surface = response,
+                  faber_parity_budget_v1(surface.png.count, JSONRPCCodec.maxPayloadSize),
                   let size = ReviewEvidenceAvailability.validateDecodablePNG(surface.png),
-                  mode == .verify || (size.width == command.width && size.height == command.height) else {
+                  faber_parity_sample_v1(FaberParitySurface(
+                    width: Int64(surface.width), height: Int64(surface.height),
+                    expected_width: Int64(command.width), expected_height: Int64(command.height),
+                    png_width: Int64(size.width), png_height: Int64(size.height), scroll: surface.scroll,
+                    version: !surface.version.isEmpty, address: ParityRequest.validURL(surface.url),
+                    budget: try surface.png.count < 5 * 1024 * 1024 || JSONEncoder().encode(surface.png).count < JSONRPCCodec.maxPayloadSize - 8192,
+                    verify: mode == .verify)) else {
                 column.problem = "No usable PNG for this viewport. Retry with a smaller viewport."
                 return Sample(column: column)
             }
             column.url = surface.url
             column.version = surface.version
             column.scroll = surface.scroll
-            column.elements = Array(surface.elements.prefix(150))
+            column.elements = Array(surface.elements.prefix(faber_parity_limit_v1(0)))
             column.warnings = surface.warnings
             column.digest = ArtifactStore.sha256(surface.png)
             return Sample(column: column, image: surface.png)
@@ -232,7 +236,14 @@ actor ParityEngine {
 
 extension ParityReceipt {
     mutating func updateAvailability() {
-        ok = columns.allSatisfy { $0.problem == nil && $0.warnings.isEmpty }
+        let frames = columns.filter { column in
+            guard let digest = column.digest else { return false }
+            let bytes = Array(digest.utf8)
+            return faber_registry_digest_v1(bytes, bytes.count)
+        }
+        ok = faber_parity_available_v1(columns.count, Set(columns.map(\.browser)).count, frames.count,
+                                       columns.contains { $0.problem != nil },
+                                       columns.contains { !$0.warnings.isEmpty })
         code = ok ? "ok" : "gap"
         message = ok ? "" : "Some views are unavailable or have warnings. Check each column."
     }

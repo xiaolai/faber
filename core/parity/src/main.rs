@@ -36,13 +36,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("[{decision},{}]", result as u8);
             continue;
         }
-        if row.len() != 30
+        if !matches!(row.len(), 30 | 32)
             || row[8] > 5
             || row[12] > 2
             || row[17] > 5
             || row
                 .iter()
                 .enumerate()
+                .take(30)
                 .skip(8)
                 .any(|(i, &v)| !matches!(i, 8 | 12 | 17) && v > 1)
         {
@@ -89,8 +90,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let intent = faber_parity_intent_v1(a, x, y, z, w, v);
         let fence = faber_parity_fence_v1(x, y, z, w) as u8;
         let effect = faber_parity_effect_v1(a + 6 * row[23] as u8, x, y, z, w, v);
+        let suffix = if let [cmd, key] = &row[30..] {
+            let field = request::faber_parity_field_v1((*cmd).try_into()?, (*key).try_into()?);
+            let navigation = request::faber_parity_navigation_v1(
+                history != 0,
+                prior != 0,
+                clipped != 0,
+                missing != 0,
+            );
+            let address = request::faber_parity_address_v1(
+                if history == 1 { 4096 } else { 4097 },
+                prior != 0,
+                clipped != 0,
+                missing != 0,
+                control != 0,
+                same != 0,
+            ) as u8;
+            use observations::*;
+            let [a, b, c, d, e, f] =
+                [history, prior, clipped, missing, control, same].map(|v| v != 0);
+            let available = availability(a, b, c, d, e) as u8;
+            let mark = faber_parity_mark_v1(a, b, c, d, e, if f { 127 } else { 128 });
+            let peer = faber_parity_peer_v1(a, b, c, d as usize);
+            let surface = sample(a, b, c, d, e, f) as u8;
+            format!(",{field},{navigation},{address},{available},{mark},{peer},{surface}")
+        } else {
+            String::new()
+        };
         println!(
-            "[{decision},{},{web},{cell},{column},{refresh},{frame},{capacity},{route},{publish},{intent},{fence},{effect}]",
+            "[{decision},{},{web},{cell},{column},{refresh},{frame},{capacity},{route},{publish},{intent},{fence},{effect}{suffix}]",
             result as u8
         );
     }

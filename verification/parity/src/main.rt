@@ -192,6 +192,81 @@ pub fn effect(event:u64, a:u64, b:u64, c:u64, d:u64, e:u64) -> u64
     else { 0 }
 }
 
+#[total]
+pub fn fieldspec(cmd:u64,key:u64) -> u64
+    ensures { cmd < 2 → result ≡ 0 }
+    ensures { cmd > 11 → result ≡ 0 }
+    ensures { key > 13 → result ≡ 0 }
+    ensures { cmd ≡ 2 → key ≡ 1 → result ≡ 2 }
+    ensures { cmd ≡ 9 → key ≡ 7 → result ≡ 2 }
+    ensures { cmd ≡ 8 → key ≡ 3 → result ≡ 2 }
+    ensures { result > 0 → key ≡ 8 → cmd ≡ 2 }
+{
+    if (cmd < 2) | (cmd > 11) { 0 }
+    else if (cmd != 2) & (key == 0) { 2 }
+    else if (cmd == 2) & ((key == 1) | (key == 7)) { 2 }
+    else if (cmd == 4) & (key == 1) { 1 }
+    else if ((cmd == 4) | (cmd == 5) | (cmd == 6)) & (key == 2) { 1 }
+    else if ((cmd == 8) | (cmd == 9)) & ((key == 2) | (key == 3)) { 2 }
+    else if (cmd == 9) & (key > 3) & (key < 8) { 2 }
+    else if (cmd == 2) & (key == 8) { 1 }
+    else if ((cmd == 2) | (cmd == 4)) & (key > 8) & (key < 13) { 1 }
+    else if (cmd == 6) & (key == 13) { 2 } else { 0 }
+}
+#[total]
+pub fn navigation(navigate:u64,address:u64,column:u64,changes:u64) -> u64
+    ensures { navigate ≡ 0 → result ≡ 0 }
+    ensures { navigate ≡ 1 → address ≡ 0 → changes ≡ 0 → result ≡ 1 }
+    ensures { navigate ≡ 1 → column ≡ 1 → changes ≡ 1 → result ≡ 2 }
+{
+    if navigate != 1 { 0 } else if (address == 0) & (changes == 0) { 1 }
+    else if (column == 1) & (changes == 1) { 2 } else { 0 }
+}
+#[total]
+pub fn address(bounded:u64,clean:u64,scheme:u64,host:u64,anonymous:u64,valid:u64) -> u64
+    ensures { result ≡ 1 → (bounded ≡ 1) × (clean ≡ 1) × (scheme ≡ 1) }
+    ensures { result ≡ 1 → (host ≡ 1) × (anonymous ≡ 1) × (valid ≡ 1) }
+    ensures { anonymous ≡ 0 → result ≡ 0 }
+{
+    if (bounded == 1) & (clean == 1) & (scheme == 1) & (host == 1) & (anonymous == 1) & (valid == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn availability(full:u64,unique:u64,frames:u64,issues:u64,warnings:u64) -> u64
+    ensures { result ≡ 1 → (full ≡ 1) × (unique ≡ 1) × (frames ≡ 1) }
+    ensures { result ≡ 1 → (issues ≡ 0) × (warnings ≡ 0) }
+    ensures { full ≡ 0 → result ≡ 0 }
+{
+    if (full == 1) & (unique == 1) & (frames == 1) & (issues == 0) & (warnings == 0) { 1 } else { 0 }
+}
+#[total]
+pub fn mark(replay:u64,same:u64,current:u64,frame:u64,source:u64,room:u64) -> u64
+    ensures { result ≡ 0 → (replay ≡ 0) × (current ≡ 1) × (frame ≡ 1) }
+    ensures { result ≡ 0 → (source ≡ 1) × (room ≡ 1) }
+    ensures { replay ≡ 1 → same ≡ 1 → result ≡ 1 }
+    ensures { replay ≡ 1 → same ≡ 0 → result ≡ 2 }
+{
+    if replay != 0 { if same == 1 { 1 } else { 2 } }
+    else if (current != 1) | (frame != 1) | (source != 1) { 3 }
+    else if room != 1 { 4 } else { 0 }
+}
+#[total]
+pub fn peer(origin:u64,unique:u64,same:u64,matched:u64) -> u64
+    ensures { origin ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 2 → (unique ≡ 1) × (same ≡ 1) × (matched ≡ 1) }
+    ensures { origin ≡ 0 → unique ≡ 0 → result ≡ 0 }
+{
+    if origin == 1 { 1 } else if (unique == 1) & (same == 1) & (matched == 1) { 2 } else { 0 }
+}
+#[total]
+pub fn sample(viewport:u64,version:u64,address:u64,scroll:u64,budget:u64,pixels:u64) -> u64
+    ensures { result ≡ 1 → (viewport ≡ 1) × (version ≡ 1) × (address ≡ 1) }
+    ensures { result ≡ 1 → (scroll ≡ 1) × (budget ≡ 1) × (pixels ≡ 1) }
+    ensures { budget ≡ 0 → result ≡ 0 }
+{
+    if (viewport == 1) & (version == 1) & (address == 1) & (scroll == 1) & (budget == 1) & (pixels == 1) { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -228,7 +303,11 @@ fn main() {
         let attached: u64 = fields.next().unwrap().parse().unwrap();
         let live: u64 = fields.next().unwrap().parse().unwrap();
         let pinned: u64 = fields.next().unwrap().parse().unwrap();
+        let cmd:u64 = fields.next().unwrap().parse().unwrap();
+        let key:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {}", hint(history, prior, clipped, missing, control, same), metric(kind, bits), web(op,known,busy,bound,stage,failed), cell(selected,permitted,viewport), column(action,exists,closing,other,problem,started,resize), refresh(archived,working,pending,attached,live,pinned), frame(history,prior,clipped,missing,control), capacity(action,exists,closing,other,problem), route(action,exists,closing,other), publish(exists,closing,other,problem), intent(action,exists,closing,other,problem,started), fence(exists,closing,other,problem), effect(if resize == 1 && action < 6 { action + 6 } else { action },exists,closing,other,problem,started));
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", hint(history, prior, clipped, missing, control, same), metric(kind, bits), web(op,known,busy,bound,stage,failed), cell(selected,permitted,viewport), column(action,exists,closing,other,problem,started,resize), refresh(archived,working,pending,attached,live,pinned), frame(history,prior,clipped,missing,control), capacity(action,exists,closing,other,problem), route(action,exists,closing,other), publish(exists,closing,other,problem), intent(action,exists,closing,other,problem,started), fence(exists,closing,other,problem), effect(if resize == 1 && action < 6 { action + 6 } else { action },exists,closing,other,problem,started),fieldspec(cmd,key),navigation(history,prior,clipped,missing),address(history,prior,clipped,missing,control,same),
+            availability(history,prior,clipped,missing,control),mark(history,prior,clipped,missing,control,same),
+            peer(history,prior,clipped,missing),sample(history,prior,clipped,missing,control,same));
     }
 }

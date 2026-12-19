@@ -51,3 +51,23 @@ FaberParityBoard faber_parity_board_v1(FaberParityBoard, uint8_t event, uint8_t 
 // 10 archive (archived, was archived) -> live/saved/newly saved,
 // 11 accept list reply (current generation, current request, working).
 uint8_t faber_parity_effect_v1(uint8_t event, bool a, bool b, bool c, bool d, bool e);
+#include <stddef.h>
+uint8_t faber_parity_field_v1(uint8_t op,uint8_t key);
+uint8_t faber_parity_navigation_v1(bool navigate,bool address,bool column,bool changes);
+bool faber_parity_address_v1(size_t bytes,bool clean,bool scheme,bool host,bool anonymous,bool valid);
+typedef struct { int64_t min_width,max_width,min_height,max_height; } FaberParityViewport;
+FaberParityViewport faber_parity_bounds_v1(void);
+bool faber_parity_viewport_v1(bool has_width,bool has_height,int64_t width,int64_t height);
+const char *faber_parity_theme_v1(size_t index);
+bool faber_parity_locale_v1(const uint8_t *,size_t);
+bool faber_parity_note_v1(size_t,bool blank,bool nul);
+bool faber_parity_position_v1(double x,double y,double scroll);
+bool faber_parity_available_v1(size_t columns,size_t browsers,size_t frames,bool issues,bool warnings);
+uint8_t faber_parity_mark_v1(bool prior,bool same,bool current,bool frame,bool source,size_t notes);
+uint8_t faber_parity_peer_v1(bool origin,bool unique,bool same,size_t matches);
+bool faber_parity_budget_v1(size_t bytes,size_t maximum);
+typedef struct { int64_t width,height,expected_width,expected_height,png_width,png_height; double scroll; bool version,address,budget,verify; } FaberParitySurface;
+bool faber_parity_sample_v1(FaberParitySurface);
+typedef struct { double x,y,w,h; } FaberParityBox;
+size_t faber_parity_hit_v1(const FaberParityBox *,size_t count,double x,double y,int64_t width,int64_t height);
+size_t faber_parity_limit_v1(uint8_t kind);

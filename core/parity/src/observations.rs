@@ -1,0 +1,179 @@
+//! Evidence must identify all three columns before a board may report success.
+pub fn availability(full: bool, unique: bool, frames: bool, issues: bool, warnings: bool) -> bool {
+    full && unique && frames && !issues && !warnings
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_available_v1(
+    columns: usize,
+    browsers: usize,
+    frames: usize,
+    issues: bool,
+    warnings: bool,
+) -> bool {
+    availability(
+        columns == 3,
+        browsers == columns,
+        frames == columns,
+        issues,
+        warnings,
+    )
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_mark_v1(
+    prior: bool,
+    same: bool,
+    current: bool,
+    frame: bool,
+    source: bool,
+    notes: usize,
+) -> u8 {
+    match (prior, same, current && frame && source, notes) {
+        (true, true, _, _) => 1,
+        (true, false, _, _) => 2,
+        (_, _, false, _) => 3,
+        (_, _, _, 128..) => 4,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_peer_v1(
+    origin: bool,
+    unique: bool,
+    same: bool,
+    matches: usize,
+) -> u8 {
+    if origin {
+        1
+    } else if unique && same && matches == 1 {
+        2
+    } else {
+        0
+    }
+}
+pub fn sample(
+    viewport: bool,
+    version: bool,
+    address: bool,
+    scroll: bool,
+    budget: bool,
+    pixels: bool,
+) -> bool {
+    viewport && version && address && scroll && budget && pixels
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_budget_v1(bytes: usize, maximum: usize) -> bool {
+    let encoded = bytes.div_ceil(3).saturating_mul(4).saturating_add(2);
+    bytes > 0 && bytes <= 8 * 1024 * 1024 && encoded < maximum.saturating_sub(8192)
+}
+#[repr(C)]
+pub struct Surface {
+    width: i64,
+    height: i64,
+    expected_width: i64,
+    expected_height: i64,
+    png_width: i64,
+    png_height: i64,
+    scroll: f64,
+    version: bool,
+    address: bool,
+    budget: bool,
+    verify: bool,
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_sample_v1(s: Surface) -> bool {
+    let expected = (s.expected_width, s.expected_height);
+    sample(
+        expected == (s.width, s.height),
+        s.version,
+        s.address,
+        (0.0..=1.0).contains(&s.scroll),
+        s.budget,
+        s.png_width > 0
+            && s.png_height > 0
+            && (s.verify || expected == (s.png_width, s.png_height)),
+    )
+}
+#[repr(C)]
+pub struct Box2D {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+/// # Safety
+/// Pointer addresses count initialized rectangles for this call only.
+#[no_mangle]
+pub unsafe extern "C" fn faber_parity_hit_v1(
+    rects: *const Box2D,
+    count: usize,
+    x: f64,
+    y: f64,
+    width: i64,
+    height: i64,
+) -> usize {
+    if rects.is_null() || count > isize::MAX as usize / std::mem::size_of::<Box2D>() {
+        return count;
+    }
+    let (px, py) = (x * width as f64, y * height as f64);
+    let mut best = (count, f64::INFINITY);
+    for (i, b) in unsafe { std::slice::from_raw_parts(rects, count) }
+        .iter()
+        .enumerate()
+    {
+        let area = b.w * b.h;
+        if b.w > 0.
+            && b.h > 0.
+            && b.x <= px
+            && px <= b.x + b.w
+            && b.y <= py
+            && py <= b.y + b.h
+            && area < best.1
+        {
+            best = (i, area)
+        }
+    }
+    best.0
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_limit_v1(kind: u8) -> usize {
+    match kind {
+        0 => 150,
+        1 => 8,
+        2 => 24,
+        _ => 0,
+    }
+}
+#[test]
+fn sparse_and_duplicate_boards_never_pass() {
+    for args in [(0, 0, 0), (2, 2, 2), (3, 2, 3), (3, 3, 2)] {
+        assert!(!faber_parity_available_v1(
+            args.0, args.1, args.2, false, false
+        ));
+    }
+    assert!(faber_parity_available_v1(3, 3, 3, false, false));
+    assert!(!faber_parity_budget_v1(usize::MAX, usize::MAX));
+    assert!(!faber_parity_budget_v1(1024, 1024));
+    assert_eq!(
+        faber_parity_mark_v1(true, true, false, false, false, 128),
+        1
+    );
+    assert_eq!(faber_parity_mark_v1(false, false, true, true, true, 128), 4);
+    let boxes = [
+        Box2D {
+            x: 0.,
+            y: 0.,
+            w: 100.,
+            h: 100.,
+        },
+        Box2D {
+            x: 40.,
+            y: 40.,
+            w: 12.,
+            h: 12.,
+        },
+    ];
+    assert_eq!(
+        unsafe { faber_parity_hit_v1(boxes.as_ptr(), 2, 0.5, 0.5, 100, 100) },
+        1
+    );
+}
