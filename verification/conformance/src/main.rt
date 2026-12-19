@@ -2304,6 +2304,164 @@ pub fn cli_token_order(lhs:u64,rhs:u64,more:u64,equal:u64,alphabetical:u64) -> u
     if lhs == rhs { if equal == 1 { alphabetical } else { more } } else { lhs }
 }
 
+#[total]
+pub fn swift_path(apple:u64,opposite:u64,branch:u64) -> u64
+    ensures { apple ≡ 0 → opposite ≡ 0 → branch ≡ 0 → result ≡ 1 }
+    ensures { apple ≡ 0 → opposite ≡ 0 → branch ≡ 1 → result ≡ 1 }
+    ensures { apple ≡ 0 → opposite ≡ 1 → branch ≡ 0 → result ≡ 1 }
+    ensures { apple ≡ 0 → opposite ≡ 1 → branch ≡ 1 → result ≡ 1 }
+    ensures { apple ≡ 1 → opposite ≡ 0 → branch ≡ 0 → result ≡ 1 }
+    ensures { apple ≡ 1 → opposite ≡ 0 → branch ≡ 1 → result ≡ 1 }
+    ensures { apple ≡ 1 → opposite ≡ 1 → branch ≡ 0 → result ≡ 0 }
+    ensures { apple ≡ 1 → opposite ≡ 1 → branch ≡ 1 → result ≡ 1 }
+{
+    if (apple == 1) & (opposite == 1) & (branch == 0) { 0 } else { 1 }
+}
+
+#[total]
+pub fn swift_top_guard(known:u64,applicable:u64,fallback:u64) -> u64
+    ensures { known ≡ 0 → applicable ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 0 → applicable ≡ 0 → fallback ≡ 1 → result ≡ 1 }
+    ensures { known ≡ 0 → applicable ≡ 1 → fallback ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 0 → applicable ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+    ensures { known ≡ 1 → applicable ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 1 → applicable ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { known ≡ 1 → applicable ≡ 1 → fallback ≡ 0 → result ≡ 1 }
+    ensures { known ≡ 1 → applicable ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+{
+    if known == 1 { applicable } else { fallback }
+}
+
+#[total]
+pub fn swift_panel(window:u64,direct:u64,subclass:u64,named:u64) -> u64
+    ensures { window ≡ 0 → direct ≡ 0 → subclass ≡ 0 → named ≡ 0 → result ≡ 0 }
+    ensures { window ≡ 0 → direct ≡ 0 → subclass ≡ 0 → named ≡ 1 → result ≡ 1 }
+    ensures { window ≡ 0 → direct ≡ 0 → subclass ≡ 1 → named ≡ 0 → result ≡ 1 }
+    ensures { window ≡ 0 → direct ≡ 0 → subclass ≡ 1 → named ≡ 1 → result ≡ 1 }
+    ensures { window ≡ 0 → direct ≡ 1 → subclass ≡ 0 → named ≡ 0 → result ≡ 1 }
+    ensures { window ≡ 0 → direct ≡ 1 → subclass ≡ 0 → named ≡ 1 → result ≡ 1 }
+    ensures { window ≡ 0 → direct ≡ 1 → subclass ≡ 1 → named ≡ 0 → result ≡ 1 }
+    ensures { window ≡ 0 → direct ≡ 1 → subclass ≡ 1 → named ≡ 1 → result ≡ 1 }
+    ensures { window ≡ 1 → direct ≡ 0 → subclass ≡ 0 → named ≡ 0 → result ≡ 0 }
+    ensures { window ≡ 1 → direct ≡ 0 → subclass ≡ 0 → named ≡ 1 → result ≡ 0 }
+    ensures { window ≡ 1 → direct ≡ 0 → subclass ≡ 1 → named ≡ 0 → result ≡ 0 }
+    ensures { window ≡ 1 → direct ≡ 0 → subclass ≡ 1 → named ≡ 1 → result ≡ 0 }
+    ensures { window ≡ 1 → direct ≡ 1 → subclass ≡ 0 → named ≡ 0 → result ≡ 0 }
+    ensures { window ≡ 1 → direct ≡ 1 → subclass ≡ 0 → named ≡ 1 → result ≡ 0 }
+    ensures { window ≡ 1 → direct ≡ 1 → subclass ≡ 1 → named ≡ 0 → result ≡ 0 }
+    ensures { window ≡ 1 → direct ≡ 1 → subclass ≡ 1 → named ≡ 1 → result ≡ 0 }
+{
+    if window == 1 { 0 } else if (direct == 1) | (subclass == 1) | (named == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn source_container(reserved:u64,metrics:u64,numeric:u64) -> u64
+    ensures { reserved ≡ 0 → metrics ≡ 0 → numeric ≡ 0 → result ≡ 0 }
+    ensures { reserved ≡ 0 → metrics ≡ 0 → numeric ≡ 1 → result ≡ 0 }
+    ensures { reserved ≡ 0 → metrics ≡ 1 → numeric ≡ 0 → result ≡ 0 }
+    ensures { reserved ≡ 0 → metrics ≡ 1 → numeric ≡ 1 → result ≡ 1 }
+    ensures { reserved ≡ 1 → metrics ≡ 0 → numeric ≡ 0 → result ≡ 0 }
+    ensures { reserved ≡ 1 → metrics ≡ 0 → numeric ≡ 1 → result ≡ 0 }
+    ensures { reserved ≡ 1 → metrics ≡ 1 → numeric ≡ 0 → result ≡ 0 }
+    ensures { reserved ≡ 1 → metrics ≡ 1 → numeric ≡ 1 → result ≡ 0 }
+{
+    if (reserved == 0) & (metrics == 1) & (numeric == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn gtk_severity(allowed:u64,warning:u64) -> u64
+    ensures { allowed ≡ 0 → warning ≡ 0 → result ≡ 2 }
+    ensures { allowed ≡ 0 → warning ≡ 1 → result ≡ 1 }
+    ensures { allowed ≡ 1 → warning ≡ 0 → result ≡ 0 }
+    ensures { allowed ≡ 1 → warning ≡ 1 → result ≡ 0 }
+{
+    if allowed == 1 { 0 } else if warning == 1 { 1 } else { 2 }
+}
+
+#[total]
+pub fn gtk_font(font:u64,branded:u64,fallback:u64) -> u64
+    ensures { font ≡ 0 → branded ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { font ≡ 0 → branded ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { font ≡ 0 → branded ≡ 1 → fallback ≡ 0 → result ≡ 0 }
+    ensures { font ≡ 0 → branded ≡ 1 → fallback ≡ 1 → result ≡ 0 }
+    ensures { font ≡ 1 → branded ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { font ≡ 1 → branded ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { font ≡ 1 → branded ≡ 1 → fallback ≡ 0 → result ≡ 1 }
+    ensures { font ≡ 1 → branded ≡ 1 → fallback ≡ 1 → result ≡ 0 }
+{
+    if (font == 1) & (branded == 1) & (fallback == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn web_theme(meta:u64,name:u64,theme:u64) -> u64
+    ensures { meta ≡ 0 → name ≡ 0 → theme ≡ 0 → result ≡ 0 }
+    ensures { meta ≡ 0 → name ≡ 0 → theme ≡ 1 → result ≡ 0 }
+    ensures { meta ≡ 0 → name ≡ 1 → theme ≡ 0 → result ≡ 0 }
+    ensures { meta ≡ 0 → name ≡ 1 → theme ≡ 1 → result ≡ 0 }
+    ensures { meta ≡ 1 → name ≡ 0 → theme ≡ 0 → result ≡ 0 }
+    ensures { meta ≡ 1 → name ≡ 0 → theme ≡ 1 → result ≡ 0 }
+    ensures { meta ≡ 1 → name ≡ 1 → theme ≡ 0 → result ≡ 0 }
+    ensures { meta ≡ 1 → name ≡ 1 → theme ≡ 1 → result ≡ 1 }
+{
+    if (meta == 1) & (name == 1) & (theme == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn web_image(spread:u64,alt:u64) -> u64
+    ensures { spread ≡ 0 → alt ≡ 0 → result ≡ 1 }
+    ensures { spread ≡ 0 → alt ≡ 1 → result ≡ 0 }
+    ensures { spread ≡ 1 → alt ≡ 0 → result ≡ 0 }
+    ensures { spread ≡ 1 → alt ≡ 1 → result ≡ 0 }
+{
+    if (spread == 1) | (alt == 1) { 0 } else { 1 }
+}
+
+#[total]
+pub fn web_paste(blocked:u64,clipboard:u64) -> u64
+    ensures { blocked ≡ 0 → clipboard ≡ 0 → result ≡ 0 }
+    ensures { blocked ≡ 0 → clipboard ≡ 1 → result ≡ 0 }
+    ensures { blocked ≡ 1 → clipboard ≡ 0 → result ≡ 1 }
+    ensures { blocked ≡ 1 → clipboard ≡ 1 → result ≡ 0 }
+{
+    if (blocked == 1) & (clipboard == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn web_label(icon:u64,text:u64,label:u64,linked:u64) -> u64
+    ensures { icon ≡ 0 → text ≡ 0 → label ≡ 0 → linked ≡ 0 → result ≡ 0 }
+    ensures { icon ≡ 0 → text ≡ 0 → label ≡ 0 → linked ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 0 → text ≡ 0 → label ≡ 1 → linked ≡ 0 → result ≡ 0 }
+    ensures { icon ≡ 0 → text ≡ 0 → label ≡ 1 → linked ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 0 → text ≡ 1 → label ≡ 0 → linked ≡ 0 → result ≡ 0 }
+    ensures { icon ≡ 0 → text ≡ 1 → label ≡ 0 → linked ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 0 → text ≡ 1 → label ≡ 1 → linked ≡ 0 → result ≡ 0 }
+    ensures { icon ≡ 0 → text ≡ 1 → label ≡ 1 → linked ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 0 → label ≡ 0 → linked ≡ 0 → result ≡ 1 }
+    ensures { icon ≡ 1 → text ≡ 0 → label ≡ 0 → linked ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 0 → label ≡ 1 → linked ≡ 0 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 0 → label ≡ 1 → linked ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 1 → label ≡ 0 → linked ≡ 0 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 1 → label ≡ 0 → linked ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 1 → label ≡ 1 → linked ≡ 0 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 1 → label ≡ 1 → linked ≡ 1 → result ≡ 0 }
+{
+    if (icon == 1) & (text == 0) & (label == 0) & (linked == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn source_waiver(same:u64,above:u64,alias:u64) -> u64
+    ensures { same ≡ 0 → above ≡ 0 → alias ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → above ≡ 0 → alias ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → above ≡ 1 → alias ≡ 0 → result ≡ 1 }
+    ensures { same ≡ 0 → above ≡ 1 → alias ≡ 1 → result ≡ 2 }
+    ensures { same ≡ 1 → above ≡ 0 → alias ≡ 0 → result ≡ 1 }
+    ensures { same ≡ 1 → above ≡ 0 → alias ≡ 1 → result ≡ 2 }
+    ensures { same ≡ 1 → above ≡ 1 → alias ≡ 0 → result ≡ 1 }
+    ensures { same ≡ 1 → above ≡ 1 → alias ≡ 1 → result ≡ 2 }
+{
+    if (same == 1) | (above == 1) { if alias == 1 { 2 } else { 1 } } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -2508,6 +2666,18 @@ fn main() {
                 cli_apple_rule(v0,v1),
                 cli_apple_merge(v0,v1),
                 cli_token_order(v0,v1,v2,v3,v4));
+            println!("{} {} {} {} {} {} {} {} {} {} {}",
+                swift_path(v0,v1,v2),
+                swift_top_guard(v0,v1,v2),
+                swift_panel(v0,v1,v2,v3),
+                source_container(v0,v1,v2),
+                gtk_severity(v0,v1),
+                gtk_font(v0,v1,v2),
+                web_theme(v0,v1,v2),
+                web_image(v0,v1),
+                web_paste(v0,v1),
+                web_label(v0,v1,v2,v3),
+                source_waiver(v0,v1,v2));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

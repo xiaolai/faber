@@ -184,10 +184,10 @@ def _is_meta_theme_color_tag(tag_html: str) -> bool:
     class _MetaAttrParser(HTMLParser):
         def handle_starttag(self, tag: str, attrs: List[tuple[str, Optional[str]]]) -> None:
             nonlocal matched
-            if tag.lower() == "meta":
-                for k, v in attrs:
-                    if k.lower() == "name" and (v or "").strip().lower() == "theme-color":
-                        matched = True
+            for k, v in attrs:
+                if evaluate("web-theme", tag.lower() == "meta", k.lower() == "name",
+                            (v or "").strip().lower() == "theme-color"):
+                    matched = True
 
     parser = _MetaAttrParser()
     try:
@@ -1902,7 +1902,7 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
     # web.a11y.img-no-alt: <img> without alt attribute
     for m in IMG_TAG_RE.finditer(code_markup):
         attrs = m.group(1)
-        if "{..." in attrs or re.search(r"\balt\s*=", attrs, re.IGNORECASE):
+        if not evaluate("web-image", "{..." in attrs, bool(re.search(r"\balt\s*=", attrs, re.IGNORECASE))):
             continue
         line_no = line_at_offset(code_markup, m.start())
         if not has_allow_comment(raw_lines, line_no, "web.a11y.img-no-alt", aliases=("WEB-IMG-NO-ALT",)):
@@ -1919,9 +1919,8 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
     # web.a11y.block-paste: flag preventDefault() only when handler does NOT read clipboardData (e.g. OTP paste distribution)
     for m in ONPASTE_START_RE.finditer(code_markup):
         body, _ = extract_brace_block(code_markup, m.end() - 1)
-        if not re.search(r"\bpreventDefault\s*\(\s*\)", body):
-            continue
-        if CLIPBOARD_READ_RE.search(body):
+        if not evaluate("web-paste", bool(re.search(r"\bpreventDefault\s*\(\s*\)", body)),
+                        bool(CLIPBOARD_READ_RE.search(body))):
             continue
         line_no = line_at_offset(code_markup, m.start())
         if not has_allow_comment(raw_lines, line_no, "web.a11y.block-paste", aliases=("WEB-BLOCK-PASTE",)):
@@ -1979,7 +1978,7 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
         attrs, inner = m.group(1), m.group(2)
         inner_clean = re.sub(r"<[^>]+>", "", inner).strip()
         has_icon = bool(re.search(r"<svg\b|<Icon\b|className=[\"'][^\"']*icon", inner, re.IGNORECASE))
-        if has_icon and not inner_clean and "aria-label" not in attrs and "aria-labelledby" not in attrs:
+        if evaluate("web-label", bool(has_icon), bool(inner_clean), "aria-label" in attrs, "aria-labelledby" in attrs):
             line_no = line_at_offset(code_markup, m.start())
             if not has_allow_comment(raw_lines, line_no, "TOK-004"):
                 findings.append(

@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":16}}"#);
+        println!(r#"{{"protocol":17}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -332,16 +332,30 @@ fn main() -> ExitCode {
             ];
             println!("{render_results:?}");
             let discovery_results = [
-                u8::from(discovery::faber_cli_worktree_v1(native, sdk, a)),
-                discovery::faber_cli_proof_v1(native, sdk, a),
-                u8::from(discovery::faber_cli_folder_v1(native, sdk, a)),
-                u8::from(discovery::faber_cli_path_v1(native, sdk)),
-                u8::from(discovery::route(native, sdk, a, b)),
-                discovery::apple_rule(native, sdk),
-                u8::from(discovery::merge(native, sdk)),
-                u8::from(discovery::faber_cli_token_order_v1(native, sdk, a, b, c)),
+                u8::from(audit_discovery::faber_cli_worktree_v1(native, sdk, a)),
+                audit_discovery::faber_cli_proof_v1(native, sdk, a),
+                u8::from(audit_discovery::faber_cli_folder_v1(native, sdk, a)),
+                u8::from(audit_discovery::faber_cli_path_v1(native, sdk)),
+                u8::from(audit_discovery::route(native, sdk, a, b)),
+                audit_discovery::apple_rule(native, sdk),
+                u8::from(audit_discovery::merge(native, sdk)),
+                u8::from(audit_discovery::faber_cli_token_order_v1(native, sdk, a, b, c)),
             ];
             println!("{discovery_results:?}");
+            let source_results = [
+                u8::from(source_checks::swift_path(native, sdk, a)),
+                u8::from(source_checks::swift_guard(native, sdk, a)),
+                u8::from(source_checks::panel(native, sdk, a, b)),
+                u8::from(source_checks::metrics(native, sdk, a)),
+                source_checks::severity(native, sdk),
+                u8::from(source_checks::font(native, sdk, a)),
+                u8::from(source_checks::theme(native, sdk, a)),
+                u8::from(source_checks::image(native, sdk)),
+                u8::from(source_checks::paste(native, sdk)),
+                u8::from(source_checks::label(native, sdk, a, b)),
+                source_checks::waiver(native, sdk, a),
+            ];
+            println!("{source_results:?}");
         }
         return ExitCode::SUCCESS;
     }

@@ -124,6 +124,12 @@ def _extract_rust_constants(
     return consts
 
 
+def _metrics_module(name: str, body: str) -> bool:
+    metrics = re.search(r"(?:metrics|spacing|layout|sizes|paddings|radii)", name, re.IGNORECASE)
+    numeric = re.search(r"\bconst\s+[A-Z0-9_]+\s*:\s*(?:i32|u32|f32|f64|usize)\s*=\s*\d", body)
+    return evaluate("source-metrics", name == "ds_tokens", bool(metrics), bool(numeric))
+
+
 def _check_laundering_modules(
     code: str,
     file_str: str,
@@ -141,49 +147,40 @@ def _check_laundering_modules(
                 if not m:
                     continue
                 name = m.group(1)
-                if name == "ds_tokens":
-                    continue
-                if re.search(r"(?:metrics|spacing|layout|sizes|paddings|radii)", name, re.IGNORECASE):
-                    if re.search(r"\bconst\s+[A-Z0-9_]+\s*:\s*(?:i32|u32|f32|f64|usize)\s*=\s*\d", text):
-                        ln, _ = node_lines(node)
-                        found_any = True
-                        findings.append(
-                            make_finding(
-                                "TOK-001",
-                                f"Local metrics laundering module 'mod {name}' defines raw numeric layout constants outside Generated/ds_tokens.rs.",
-                                path=file_str,
-                                line=ln,
-                                snippet=text.splitlines()[0],
-                            )
+                if _metrics_module(name, text):
+                    ln, _ = node_lines(node)
+                    found_any = True
+                    findings.append(
+                        make_finding(
+                            "TOK-001",
+                            f"Local metrics laundering module 'mod {name}' defines raw numeric layout constants outside Generated/ds_tokens.rs.",
+                            path=file_str,
+                            line=ln,
+                            snippet=text.splitlines()[0],
                         )
+                    )
         if found_any:
             return
 
     for m in re.finditer(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", code):
         name = m.group(1)
-        if name == "ds_tokens":
-            continue
-        if re.search(r"(?:metrics|spacing|layout|sizes|paddings|radii)", name, re.IGNORECASE):
-            body, _ = extract_brace_block(code, m.end() - 1)
-            if re.search(r"\bconst\s+[A-Z0-9_]+\s*:\s*(?:i32|u32|f32|f64|usize)\s*=\s*\d", body):
-                findings.append(
-                    make_finding(
-                        "TOK-001",
-                        f"Local metrics laundering module 'mod {name}' defines raw numeric layout constants outside Generated/ds_tokens.rs.",
-                        path=file_str,
-                        line=line_at_offset(code, m.start()),
-                        snippet=m.group(0),
-                    )
+        body, _ = extract_brace_block(code, m.end() - 1)
+        if _metrics_module(name, body):
+            findings.append(
+                make_finding(
+                    "TOK-001",
+                    f"Local metrics laundering module 'mod {name}' defines raw numeric layout constants outside Generated/ds_tokens.rs.",
+                    path=file_str,
+                    line=line_at_offset(code, m.start()),
+                    snippet=m.group(0),
                 )
+            )
 
 
-_CHROME_COLORS = {"#FF5F56", "#FFBD2E", "#27C93F"}
-_WARNINGS = {"TOK-003", "linux.list.no-tree-view", "linux.style.no-prefer-dark", "linux.css.button-min-height"}
-_EXCEPTION_TAGS = {
-    "TOK-003": ("semantic-separator", "linux.layout.semantic-separator"),
-    "linux.adw.window": ("raw-gtk-window",),
-    "linux.shell.no-root-webview": ("sidecar-webview",),
-}
+_GTK_RULES = evaluate("gtk-rules")
+_CHROME_COLORS = frozenset(_GTK_RULES["chrome"])
+_WARNINGS = frozenset(_GTK_RULES["warnings"])
+_EXCEPTION_TAGS = _GTK_RULES["aliases"]
 # Match raw strings before ordinary quoted literals. CSS and user-facing
 # examples can contain semicolons, braces and convincing Rust expressions.
 _STRING = re.compile(r'\b(?:b|c)?r(?P<hashes>#{0,255})"(?P<raw>.*?)"(?P=hashes)|"(?P<text>(?:\\.|[^"\\])*)"', re.S)
@@ -221,7 +218,9 @@ def _strip_comments(source: str) -> str:
 def _emit(
     path: Path, raw: List[str], findings: List[Finding], line: int, rule: str, message: str, snippet: str
 ) -> None:
-    if has_allow_comment(raw, line, rule, aliases=_EXCEPTION_TAGS.get(rule, ())):
+    allowed = has_allow_comment(raw, line, rule, aliases=_EXCEPTION_TAGS.get(rule, ()))
+    severity = evaluate("gtk-severity", allowed, rule in _WARNINGS)
+    if not severity:
         return
     findings.append(
         make_finding(
@@ -230,7 +229,7 @@ def _emit(
             path=str(path),
             line=line,
             snippet=snippet,
-            severity="warning" if rule in _WARNINGS else "error",
+            severity=severity,
         )
     )
 
@@ -297,10 +296,10 @@ def _check_css(path: Path, css: str, raw: List[str], findings: List[Finding], fi
                         "Restore the Adwaita 1.6 button minimum height of 24px.",
                         declaration.group(),
                     )
-            if prop in ("font", "font-family") and re.search(
-                r"\b(?:Inter|SF Pro(?: Display| Text)?|Segoe(?: UI)?)\b", value, re.I
-            ):
-                if not re.search(r"\b(?:sans-serif|system-ui|CJK|Noto Sans SC|WenQuanYi)\b", value, re.I):
+            if prop in ("font", "font-family"):
+                branded = re.search(r"\b(?:Inter|SF Pro(?: Display| Text)?|Segoe(?: UI)?)\b", value, re.I)
+                fallback = re.search(r"\b(?:sans-serif|system-ui|CJK|Noto Sans SC|WenQuanYi)\b", value, re.I)
+                if evaluate("gtk-font", True, bool(branded), bool(fallback)):
                     _emit(
                         path,
                         raw,

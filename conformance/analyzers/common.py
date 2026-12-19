@@ -439,7 +439,7 @@ def extract_allow_reason(
             line = raw_lines[idx]
             for cand in candidates:
                 m = re.search(rf"faber-allow:\s*{re.escape(cand)}(?=$|[\s*/>\-])(.*)$", line)
-                if m:
+                if m and evaluate("source-waiver", idx == line_no - 1, idx == line_no - 2, cand != tag):
                     tail = m.group(1).strip()
                     tail = re.sub(r"(?:\*/|-->)\s*$", "", tail).strip()
                     return tail or "explicit faber-allow comment"

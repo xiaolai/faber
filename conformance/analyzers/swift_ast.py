@@ -157,16 +157,7 @@ def is_swift_file_for_platform(
 ) -> bool:
     """Return False when a Swift file clearly targets the opposite Apple platform (macOS vs iOS)."""
     plat = platform.lower()
-    if plat not in ("macos", "ios"):
-        return True
-
-    # Explicit compiler platform guard takes precedence over filename heuristics.
     guard = _top_level_os_guard(source)
-    if guard == "both":
-        return True
-    if guard is not None:
-        return plat == guard
-
     if root is not None:
         try:
             rel_parts = path.resolve().relative_to(root.resolve()).parts
@@ -187,16 +178,14 @@ def is_swift_file_for_platform(
         for part in dir_parts
     ) or bool(_IOS_TOKEN_RE.search(stem))
 
-    if has_macos_path and not has_ios_path:
-        if plat == "ios" and re.search(r"^\s*#\s*(?:if|elseif)\b[^\n]*\bos\(\s*iOS\s*\)", strip_c_comments(source, nested_block=True), re.MULTILINE):
-            return True
-        return plat == "macos"
-    if has_ios_path and not has_macos_path:
-        if plat == "macos" and re.search(r"^\s*#\s*(?:if|elseif)\b[^\n]*\bos\(\s*macOS\s*\)", strip_c_comments(source, nested_block=True), re.MULTILINE):
-            return True
-        return plat == "ios"
+    branch = False
+    if has_macos_path != has_ios_path and plat in ("ios", "macos"):
+        target = "iOS" if plat == "ios" else "macOS"
+        branch = bool(re.search(rf"^\s*#\s*(?:if|elseif)\b[^\n]*\bos\(\s*{target}\s*\)",
+                                strip_c_comments(source, nested_block=True), re.MULTILINE))
+    return evaluate("swift-source", plat == "macos", plat == "ios", guard is not None,
+                    guard in ("both", plat), has_macos_path, has_ios_path, branch)
 
-    return True
 
 SWIFT_LAYOUT_CALLEES: Set[str] = {
     ".padding",
@@ -368,9 +357,10 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
         line_end = len(code)
     curr_line = code[line_start:line_end]
     if _WINDOW_CONTENT_ASSIGN_RE.search(curr_line):
-        return False
+        return evaluate("swift-panel", True, False, False, False)
     if not scopes:
-        return bool(_has_direct_non_activating_nspanel_call(code) and not MAIN_WINDOW_TARGET_RE.search(code))
+        return evaluate("swift-panel", bool(MAIN_WINDOW_TARGET_RE.search(code)),
+                        _has_direct_non_activating_nspanel_call(code), False, False)
 
     # Collect enclosing function/control-flow scopes up to (but not crossing) the enclosing type declaration,
     # and retain the enclosing type scope (if any) so stored `NSWindow` properties (`self.parent.contentView = ...`) are tracked.
@@ -476,25 +466,25 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
     if subview_m:
         recv = subview_m.group(1).strip()
         if re.search(r"\b(?:mainWindow|keyWindow)\s*[?!]?\.\s*contentView[?!]?$|\.\s*window\s*[?!]?\.\s*contentView[?!]?$", recv):
-            return False
+            return evaluate("swift-panel", True, False, False, False)
         for sp in stored_win_props:
             if re.search(rf"\bself\s*[?!]?\.\s*{re.escape(sp)}\s*[?!]?\.\s*contentView[?!]?$", recv):
-                return False
+                return evaluate("swift-panel", True, False, False, False)
         for wv in win_vars:
             if re.search(rf"\b{re.escape(wv)}\s*[?!]?\.\s*contentView[?!]?$", recv):
-                return False
+                return evaluate("swift-panel", True, False, False, False)
 
     assign_m = re.search(r"([^\n;{}]+?)\s*=\s*$", prefix_slice)
     if assign_m:
         lhs = assign_m.group(1).strip()
         if re.search(r"\b(?:mainWindow|keyWindow)\s*\??\.\s*contentView$|\.\s*window\s*\??\.\s*contentView$", lhs):
-            return False
+            return evaluate("swift-panel", True, False, False, False)
         for sp in stored_win_props:
             if re.search(rf"\bself\s*\??\.\s*{re.escape(sp)}\s*\??\.\s*contentView$", lhs):
-                return False
+                return evaluate("swift-panel", True, False, False, False)
         for wv in win_vars:
             if re.search(rf"\b{re.escape(wv)}\s*\??\.\s*contentView$", lhs):
-                return False
+                return evaluate("swift-panel", True, False, False, False)
         var_m = re.search(r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?$", lhs)
         if var_m:
             bound_var = var_m.group(1)
@@ -503,37 +493,26 @@ def _is_in_nspanel_overlay_scope(code: str, pos: int, panel_names: set[str]) -> 
             rf"(?:\b(?:mainWindow|keyWindow)\s*[?!]?\.\s*contentView|\.\s*window\s*[?!]?\.\s*contentView)(?:\s*=\s*|\s*[?!]?\.\s*addSubview\s*\(\s*){re.escape(bound_var)}\b",
             innermost,
         ):
-            return False
+            return evaluate("swift-panel", True, False, False, False)
         for sp in stored_win_props:
             if re.search(
                 rf"\bself\s*[?!]?\.\s*{re.escape(sp)}\s*[?!]?\.\s*contentView(?:\s*=\s*|\s*[?!]?\.\s*addSubview\s*\(\s*){re.escape(bound_var)}\b",
                 innermost,
             ):
-                return False
+                return evaluate("swift-panel", True, False, False, False)
         for wv in win_vars:
             if re.search(
                 rf"\b{re.escape(wv)}\s*[?!]?\.\s*contentView(?:\s*=\s*|\s*[?!]?\.\s*addSubview\s*\(\s*){re.escape(bound_var)}\b",
                 innermost,
             ):
-                return False
+                return evaluate("swift-panel", True, False, False, False)
 
-    if enclosing_is_panel_subclass:
-        return True
-    panel_re = (
-        re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(panel_names)) + r")\b")
-        if panel_names
-        else None
-    )
-    for scope in func_scopes:
-        if _has_direct_non_activating_nspanel_call(scope):
-            return True
-        if panel_re is not None and panel_re.search(scope):
-            return True
-        if stored_nonactivating_panels:
-            sp_re = re.compile(r"\b(?:" + "|".join(re.escape(p) for p in sorted(stored_nonactivating_panels)) + r")\b")
-            if sp_re.search(scope):
-                return True
-    return False
+    names = panel_names | stored_nonactivating_panels
+    panel_re = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\b") if names else None
+    direct = any(_has_direct_non_activating_nspanel_call(scope) for scope in func_scopes)
+    named = bool(panel_re and any(panel_re.search(scope) for scope in func_scopes))
+    return evaluate("swift-panel", False, direct, enclosing_is_panel_subclass, named)
+
 
 HIDDEN_TITLEBAR_RE = re.compile(
     r"\.windowStyle\s*\(\s*(?:\.hiddenTitleBar|HiddenTitleBarWindowStyle\s*\(\s*\))\s*\)"
@@ -606,6 +585,12 @@ def _extract_local_constants(code: str, root: Optional[Any] = None, source_bytes
     return consts
 
 
+def _metrics_container(name: str, body: str) -> bool:
+    numeric = re.search(r"\b(?:let|var)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*(?:CGFloat|Double|Float|Int))?\s*=\s*[-+]?\d", body)
+    return evaluate("source-metrics", name in {"DS", "DSTokens", "Tokens"},
+                    bool(LAUNDERING_CONTAINER_RE.search(name)), bool(numeric))
+
+
 def _check_laundering_containers(
     code: str,
     file_str: str,
@@ -624,12 +609,7 @@ def _check_laundering_containers(
                 if not m:
                     continue
                 name = m.group(1)
-                if name in {"DS", "DSTokens", "Tokens"} or not LAUNDERING_CONTAINER_RE.search(name):
-                    continue
-                if re.search(
-                    r"\b(?:let|var)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*(?:CGFloat|Double|Float|Int))?\s*=\s*[-+]?\d",
-                    text,
-                ):
+                if _metrics_container(name, text):
                     ln, _ = node_lines(node)
                     seen_lines.add(ln)
                     findings.append(
@@ -647,12 +627,8 @@ def _check_laundering_containers(
     decl_re = re.compile(r"\b(?:enum|struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^{]+)?\{")
     for m in decl_re.finditer(code):
         name = m.group(1)
-        if name in {"DS", "DSTokens", "Tokens"}:
-            continue
-        if not LAUNDERING_CONTAINER_RE.search(name):
-            continue
         body, _ = extract_brace_block(code, m.end() - 1)
-        if re.search(r"\b(?:let|var)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*(?:CGFloat|Double|Float|Int))?\s*=\s*[-+]?\d", body):
+        if _metrics_container(name, body):
             findings.append(
                 make_finding(
                     "TOK-001",
