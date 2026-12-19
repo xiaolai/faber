@@ -13,8 +13,7 @@ enum MCPToolRegistry {
     static let reviewToolNames = ["faber_review_read", "faber_review_run"]
 
     static func reviewTool(for op: ReviewOp) -> String? {
-        guard !ReviewReceipt.descriptionReceipt.humanOnly.contains(op) else { return nil }
-        return op.isReadOnly ? "faber_review_read" : "faber_review_run"
+        op.toolName
     }
 
     static let allDesignToolNames = DesignToolGroup.allCases.map(\.rawValue)

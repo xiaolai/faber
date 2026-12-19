@@ -1,3 +1,4 @@
+import FaberRust
 import FaberDaemonCore
 import FaberProtocol
 import Foundation
@@ -5,7 +6,7 @@ import Foundation
 enum ReviewCommands {
     @TaskLocal static var stdinOverride: Data?
     @TaskLocal static var daemonClientOverride: FaberDaemonClient?
-    private static let requestLimit = 64 * 1024
+    private static let requestLimit = faber_review_limit_v1()
 
     struct Failure: Error {
         let receipt: ReviewReceipt

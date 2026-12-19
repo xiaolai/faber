@@ -8,7 +8,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--model", required=True)
 parser.add_argument("--rust", required=True)
 args = parser.parse_args()
-rows = list(itertools.product(range(2), repeat=6))
+rows = list(itertools.product(*([range(2)] * 6), range(21), range(18)))
 data = "".join(" ".join(map(str, row)) + "\n" for row in rows)
 def run(*cmd):
     result = subprocess.check_output(cmd, text=True, input=data, timeout=30).splitlines()

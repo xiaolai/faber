@@ -1,43 +1,52 @@
+import FaberRust
 import Foundation
 
 public enum ReviewOp: String, Codable, CaseIterable, Sendable {
     case describe, status, list, get, events, evidence, context, export
     case open, follow, unfollow, stop, revokeAccess, mark, reply, claim, renew, release, deliver, observe
 
-    public var isReadOnly: Bool {
+    // Stable ABI tags are independent of the declaration order.
+    fileprivate var tag: UInt8 {
         switch self {
-        case .describe, .status, .list, .get, .events, .evidence, .context, .export: true
-        default: false
+        case .describe: 0
+        case .status: 1
+        case .list: 2
+        case .get: 3
+        case .events: 4
+        case .evidence: 5
+        case .context: 6
+        case .export: 7
+        case .open: 8
+        case .follow: 9
+        case .unfollow: 10
+        case .stop: 11
+        case .revokeAccess: 12
+        case .mark: 13
+        case .reply: 14
+        case .claim: 15
+        case .renew: 16
+        case .release: 17
+        case .deliver: 18
+        case .observe: 19
+        }
+    }
+
+    public var isReadOnly: Bool { faber_review_access_v1(tag) == 1 }
+    public var isLocalOnly: Bool { faber_review_access_v1(tag) == 0 }
+    public var toolName: String? {
+        switch faber_review_access_v1(tag) {
+        case 1: "faber_review_read"
+        case 2: "faber_review_run"
+        default: nil
         }
     }
 
     fileprivate var allowed: Set<ReviewRequest.CodingKeys> {
-        var keys: Set<ReviewRequest.CodingKeys> = [.op]
-        if !isReadOnly { keys.insert(.operationId) }
-        if ![.describe, .list, .open].contains(self) { keys.insert(.outputId) }
-        switch self {
-        case .open: keys.formUnion([.path, .following, .foreground])
-        case .follow: keys.insert(.foreground)
-        case .get, .context, .export: keys.insert(.offset)
-        case .events: keys.insert(.after)
-        case .evidence: keys.insert(.revisionId)
-        case .mark: keys.formUnion([.revisionId, .note, .x, .y, .zoom])
-        case .claim, .renew, .release, .reply, .deliver:
-            keys.formUnion([.agent, .issueId])
-            if self != .claim { keys.insert(.generation) }
-            if self == .reply || self == .deliver { keys.insert(.note) }
-            if self == .deliver { keys.insert(.digest) }
-        case .observe: keys.insert(.digest)
-        default: break
-        }
-        return keys
+        Set(ReviewRequest.CodingKeys.allCases.filter { faber_review_field_v1(tag, $0.tag) != 0 })
     }
 
     fileprivate var required: Set<ReviewRequest.CodingKeys> {
-        var keys = allowed.subtracting([.x, .y, .zoom, .following, .after, .foreground, .offset])
-        if self == .deliver { keys.remove(.note) }
-        if self == .observe { keys.remove(.digest) }
-        return keys
+        Set(ReviewRequest.CodingKeys.allCases.filter { faber_review_field_v1(tag, $0.tag) == 2 })
     }
 }
 
@@ -49,9 +58,9 @@ public struct ReviewOperationDescriptor: Codable, Equatable, Sendable {
     public let required: [String]
     public let optional: [String]
 
-    init(_ op: ReviewOp, localOnly: [ReviewOp]) {
+    init(_ op: ReviewOp) {
         self.op = op
-        tool = localOnly.contains(op) ? nil : (op.isReadOnly ? "faber_review_read" : "faber_review_run")
+        tool = op.toolName
         required = op.required.map(\.rawValue).sorted()
         optional = op.allowed.subtracting(op.required).map(\.rawValue).sorted()
     }
@@ -120,9 +129,31 @@ public struct ReviewRequest: Codable, Equatable, Sendable {
         self.offset = offset
     }
 
-    fileprivate enum CodingKeys: String, CodingKey {
+    fileprivate enum CodingKeys: String, CodingKey, CaseIterable {
         case op, operationId, outputId, path, revisionId, issueId, note, x, y
         case agent, generation, after, digest, following, zoom, foreground, offset
+
+        var tag: UInt8 {
+            switch self {
+            case .op: 0
+            case .operationId: 1
+            case .outputId: 2
+            case .path: 3
+            case .revisionId: 4
+            case .issueId: 5
+            case .note: 6
+            case .x: 7
+            case .y: 8
+            case .agent: 9
+            case .generation: 10
+            case .after: 11
+            case .digest: 12
+            case .following: 13
+            case .zoom: 14
+            case .foreground: 15
+            case .offset: 16
+            }
+        }
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,7 +197,7 @@ public struct ReviewRequest: Codable, Equatable, Sendable {
         if zoom != nil { present.insert(.zoom) }
         if foreground != nil { present.insert(.foreground) }
         if offset != nil { present.insert(.offset) }
-        if let offset, !(0...Int.max - 100).contains(offset) {
+        if let offset, !faber_review_offset_v1(Int64(offset)) {
             throw ReviewValidationError("Use a nonnegative history offset.")
         }
         if let extra = present.subtracting(allowed).min(by: { $0.rawValue < $1.rawValue }) {
@@ -175,24 +206,32 @@ public struct ReviewRequest: Codable, Equatable, Sendable {
         if let missing = op.required.subtracting(present).min(by: { $0.rawValue < $1.rawValue }) {
             throw ReviewValidationError("Missing \(missing.rawValue) for \(op.rawValue).")
         }
+        func valid(_ value: String, _ kind: UInt8) -> Bool {
+            faber_review_text_v1(kind, value.utf8.count,
+                                 value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                 value.rangeOfCharacter(from: .controlCharacters) != nil,
+                                 value.utf8.contains(0), value.hasPrefix("/"))
+        }
         for id in [operationId, outputId, revisionId, issueId, agent].compactMap({ $0 }) {
-            guard id.utf8.count <= 128, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  id.rangeOfCharacter(from: .controlCharacters) == nil else {
+            guard valid(id, 0) else {
                 throw ReviewValidationError("Use a nonempty identifier of up to 128 bytes.")
             }
         }
-        if let path, !path.hasPrefix("/") || path.contains("\0") || path.utf8.count > 4096 {
+        if let path, !valid(path, 1) {
             throw ReviewValidationError("Choose an absolute local PNG path.")
         }
-        if let note, note.utf8.count > 8192 || note.contains("\0") || note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let note, !valid(note, 2) {
             throw ReviewValidationError("Provide feedback of 1–8192 bytes.")
         }
-        guard (x == nil) == (y == nil), (0...1).contains(x ?? 0), (0...1).contains(y ?? 0),
-              (1...8).contains(zoom ?? 1), (after ?? 0) >= 0, (generation ?? 1) > 0 else {
+        guard faber_review_values_v1(x != nil, y != nil, x ?? 0, y ?? 0, zoom ?? 1,
+                                     Int64(after ?? 0), Int64(generation ?? 1)) else {
             throw ReviewValidationError("Use x and y in 0–1, zoom in 1–8, a nonnegative cursor and a positive generation.")
         }
-        if let digest, digest.utf8.count != 64 || !digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) {
-            throw ReviewValidationError("Provide the observed file's lowercase SHA-256 hex digest.")
+        if let digest {
+            let bytes = Array(digest.utf8)
+            guard faber_registry_digest_v1(bytes, bytes.count) else {
+                throw ReviewValidationError("Provide the observed file's lowercase SHA-256 hex digest.")
+            }
         }
     }
 }
@@ -335,7 +374,7 @@ public struct ReviewReceipt: Codable, Equatable, Sendable {
     public var data: Data?
     public var operations: [ReviewOp]?
     public var descriptors: [ReviewOperationDescriptor]?
-    public var humanOnly: [ReviewOp] = [.open, .revokeAccess]
+    public var humanOnly: [ReviewOp] = ReviewOp.allCases.filter(\.isLocalOnly)
 
     public init(ok: Bool = true, code: String = "ok", message: String = "", retry: Bool = false, recovery: String = "") {
         self.ok = ok
@@ -352,17 +391,12 @@ public struct ReviewReceipt: Codable, Equatable, Sendable {
     public static var descriptionReceipt: Self {
         var result = Self(message: "Review a selected PNG. Only local open grants access. Agents edit externally. A delivery is a declaration until observed.")
         result.operations = ReviewOp.allCases
-        result.descriptors = ReviewOp.allCases.map { ReviewOperationDescriptor($0, localOnly: result.humanOnly) }
+        result.descriptors = ReviewOp.allCases.map { ReviewOperationDescriptor($0) }
         return result
     }
 
     public var exitCode: Int32 {
-        if ok { return 0 }
-        switch code {
-        case "invalidRequest", "invalid": return 2
-        case "gap": return 3
-        case "conflict": return 4
-        default: return 5
-        }
+        faber_review_exit_v1(ok, code == "invalidRequest" || code == "invalid",
+                             code == "gap", code == "conflict")
     }
 }

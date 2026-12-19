@@ -295,3 +295,54 @@ pub extern "C" fn faber_history_fetch_v1(
 ) -> u8 {
     records::fetch(board, version, digest, matching, cached)
 }
+
+use faber_review_core::contract;
+#[no_mangle]
+pub extern "C" fn faber_review_limit_v1() -> usize {
+    contract::LIMIT
+}
+#[no_mangle]
+pub extern "C" fn faber_review_access_v1(op: u8) -> u8 {
+    contract::access(op)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_field_v1(op: u8, key: u8) -> u8 {
+    contract::field(op, key)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_exit_v1(ok: bool, invalid: bool, gap: bool, conflict: bool) -> i32 {
+    contract::response(ok, invalid, gap, conflict).into()
+}
+#[no_mangle]
+pub extern "C" fn faber_review_text_v1(
+    kind: u8,
+    bytes: usize,
+    blank: bool,
+    control: bool,
+    nul: bool,
+    absolute: bool,
+) -> bool {
+    contract::text(kind, bytes, blank, control, nul, absolute)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_offset_v1(offset: i64) -> bool {
+    (0..=i64::MAX - 100).contains(&offset)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_values_v1(
+    has_x: bool,
+    has_y: bool,
+    x: f64,
+    y: f64,
+    zoom: f64,
+    after: i64,
+    generation: i64,
+) -> bool {
+    contract::coordinates(
+        has_x == has_y,
+        (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y),
+        (1.0..=8.0).contains(&zoom),
+        after >= 0,
+        generation > 0,
+    )
+}

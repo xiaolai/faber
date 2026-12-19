@@ -19,3 +19,9 @@ frame (revocation, cancellation, pending draft and current selection) and
 reloading history (revocation, cursor movement and expired leases). This proves
 the decisions at the instant of evaluation. Host integration tests cover
 resuming an asynchronous read and preserving the selected revision.
+
+The request catalog crosses those 64 combinations with 21 operation tags and
+18 field tags, including one unknown tag of each kind. The 24,192 rows check
+transport access, field presence, coordinate eligibility and exit codes.
+Only local producers may open files and revoke access. Swift bridge tests
+cover field names, byte limits and decoding of malformed requests.

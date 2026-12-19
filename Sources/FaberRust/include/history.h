@@ -46,3 +46,10 @@ int64_t faber_history_next_v1(int64_t offset,size_t revisions,size_t issues,size
 size_t faber_history_png_limit_v1(void);
 uint8_t faber_history_png_v1(const uint8_t *data,size_t len,size_t frames,int64_t w,int64_t h);
 uint8_t faber_history_fetch_v1(bool board,bool version,bool digest,bool matching,bool cached);
+size_t faber_review_limit_v1(void);
+uint8_t faber_review_access_v1(uint8_t op);
+uint8_t faber_review_field_v1(uint8_t op,uint8_t key);
+int32_t faber_review_exit_v1(bool ok,bool invalid,bool gap,bool conflict);
+bool faber_review_text_v1(uint8_t kind,size_t bytes,bool blank,bool control,bool nul,bool absolute);
+bool faber_review_offset_v1(int64_t offset);
+bool faber_review_values_v1(bool has_x,bool has_y,double x,double y,double zoom,int64_t after,int64_t generation);

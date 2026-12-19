@@ -6,6 +6,12 @@ fn main() -> io::Result<()> {
     }
     for row in io::stdin().lock().lines() {
         let row = row?;
+        use faber_review_core::contract;
+        let (row, key) = row.rsplit_once(' ').unwrap();
+        let (row, op) = row.rsplit_once(' ').unwrap();
+        let op = op.parse().unwrap();
+        let access = contract::access(op);
+        let field = contract::field(op, key.parse().unwrap());
         let bits: Vec<_> = row
             .split_whitespace()
             .map(|v| match v {
@@ -38,6 +44,9 @@ fn main() -> io::Result<()> {
         let bound = bind(same_head, automatic, following, success) as u8;
         let charge = object(same_head, automatic, same_digest, problem_changed);
         let png = image(success, same_digest, same_head, following) as u8;
+        let coordinates =
+            contract::coordinates(same_head, automatic, following, success, same_digest) as u8;
+        let response = contract::response(same_head, automatic, following, success);
         let frame_plan = fetch(same_head, automatic, following, success, same_digest);
         match (Change {
             op: Mutation::Observe,
@@ -59,12 +68,12 @@ fn main() -> io::Result<()> {
         .plan()
         {
             Ok(p) => println!(
-                "[0,{},{},{frame},{reload},{bound},{charge},{png},{frame_plan}]",
+                "[0,{},{},{frame},{reload},{bound},{charge},{png},{frame_plan},{access},{field},{coordinates},{response}]",
                 u8::from(p.insert_revision),
                 u8::from(p.append_event)
             ),
             Err(Failure::Conflict) => {
-                println!("[1,0,0,{frame},{reload},{bound},{charge},{png},{frame_plan}]")
+                println!("[1,0,0,{frame},{reload},{bound},{charge},{png},{frame_plan},{access},{field},{coordinates},{response}]")
             }
             _ => std::process::exit(1),
         }
