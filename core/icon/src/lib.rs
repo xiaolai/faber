@@ -5,6 +5,7 @@ pub mod document_host;
 pub mod edit;
 pub mod fixture;
 pub mod icon_manifest;
+pub mod optics;
 pub mod publication;
 pub mod rendition;
 pub mod session;

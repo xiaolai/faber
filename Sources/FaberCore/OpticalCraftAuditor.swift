@@ -148,10 +148,12 @@ public enum OpticalCraftAuditor {
         // 5. Windows 11 Fluent 2 & Linux GNOME/Freedesktop freeform transparency check:
         //    Warn if an opaque background plate is explicitly forced on Windows or Linux when the
         //    foreground subject already carries transparent corners.
-        let platedFreeformTargets: [PlatformTarget] = [.windows, .linux].filter {
-            project.targets.contains($0) && project.usesBackgroundPlate(for: $0)
+        let corners = cornerAlpha(foreground)
+        let platedFreeformTargets = PlatformTarget.allCases.filter {
+            faber_icon_desktop_warning_v1(project.targets.contains($0), project.usesBackgroundPlate(for: $0),
+                                          IconPolicy.platformID($0), corners)
         }
-        if !platedFreeformTargets.isEmpty && hasTransparentCorners(foreground) {
+        if !platedFreeformTargets.isEmpty {
             let names = platedFreeformTargets.map { $0 == .windows ? "Windows" : "Linux" }.joined(separator: " & ")
             report.warnings.append(
                 OpticalCraftWarning(
@@ -312,26 +314,7 @@ public enum OpticalCraftAuditor {
             return 1.0
         }
 
-        var totalHighResInk = 0
-        var survivingInk = 0
-
-        for y in 0..<128 {
-            let lowY = min(17, (y * 18) / 128)
-            for x in 0..<128 {
-                let hiAlpha = hiRes.pixels[(y * 128 + x) * 4 + 3]
-                if hiAlpha >= 128 {
-                    totalHighResInk += 1
-                    let lowX = min(17, (x * 18) / 128)
-                    let lowAlpha = lowRes.pixels[(lowY * 18 + lowX) * 4 + 3]
-                    if lowAlpha >= 64 {
-                        survivingInk += 1
-                    }
-                }
-            }
-        }
-
-        guard totalHighResInk > 0 else { return 1.0 }
-        return Double(survivingInk) / Double(totalHighResInk)
+        return faber_icon_metric_v1(0, hiRes.pixels, hiRes.pixels.count, lowRes.pixels, lowRes.pixels.count)
     }
 
     private static func measureSafeZoneOverflow(foreground: CGImage) -> (android: Double, pwa: Double) {
@@ -339,36 +322,8 @@ public enum OpticalCraftAuditor {
         guard let sampled = rasterizeRGBA(foreground, width: size, height: size) else {
             return (0.0, 0.0)
         }
-        let center = Double(size) * 0.5
-        let androidRadius = (66.0 / 108.0) * 0.5 * Double(size)
-        let pwaRadius = 0.80 * 0.5 * Double(size)
-        let androidRadiusSq = androidRadius * androidRadius
-        let pwaRadiusSq = pwaRadius * pwaRadius
-
-        var totalInk = 0
-        var outsideAndroid = 0
-        var outsidePWA = 0
-
-        for y in 0..<size {
-            let dy = (Double(y) + 0.5) - center
-            for x in 0..<size {
-                let alpha = sampled.pixels[(y * size + x) * 4 + 3]
-                if alpha > OpticalInkMetrics.defaultTrimAlphaThreshold {
-                    totalInk += 1
-                    let dx = (Double(x) + 0.5) - center
-                    let distSq = dx * dx + dy * dy
-                    if distSq > androidRadiusSq {
-                        outsideAndroid += 1
-                    }
-                    if distSq > pwaRadiusSq {
-                        outsidePWA += 1
-                    }
-                }
-            }
-        }
-
-        guard totalInk > 0 else { return (0.0, 0.0) }
-        return (Double(outsideAndroid) / Double(totalInk), Double(outsidePWA) / Double(totalInk))
+        let result = faber_icon_zones_v1(sampled.pixels, sampled.pixels.count, OpticalInkMetrics.defaultTrimAlphaThreshold)
+        return (result.android, result.pwa)
     }
 
     private static func measureContrastRatio(
@@ -382,62 +337,16 @@ public enum OpticalCraftAuditor {
             return nil
         }
 
-        var fgLumSum = 0.0
-        var bgLumSum = 0.0
-        var weightSum = 0.0
-
-        for idx in stride(from: 0, to: size * size * 4, by: 4) {
-            let fgA = fg.pixels[idx + 3]
-            guard fgA > 32 else { continue }
-            let alpha = Double(fgA) / 255.0
-            // Un-premultiply foreground sRGB channels.
-            let fgR = min(1.0, (Double(fg.pixels[idx]) / 255.0) / alpha)
-            let fgG = min(1.0, (Double(fg.pixels[idx + 1]) / 255.0) / alpha)
-            let fgB = min(1.0, (Double(fg.pixels[idx + 2]) / 255.0) / alpha)
-
-            let bgR = Double(bg.pixels[idx]) / 255.0
-            let bgG = Double(bg.pixels[idx + 1]) / 255.0
-            let bgB = Double(bg.pixels[idx + 2]) / 255.0
-
-            fgLumSum += relativeLuminance(r: fgR, g: fgG, b: fgB) * alpha
-            bgLumSum += relativeLuminance(r: bgR, g: bgG, b: bgB) * alpha
-            weightSum += alpha
-        }
-
-        guard weightSum > 0 else { return nil }
-        let meanFgLum = fgLumSum / weightSum
-        let meanBgLum = bgLumSum / weightSum
-        let lighter = max(meanFgLum, meanBgLum)
-        let darker = min(meanFgLum, meanBgLum)
-        return (lighter + 0.05) / (darker + 0.05)
+        let ratio = faber_icon_metric_v1(1, fg.pixels, fg.pixels.count, bg.pixels, bg.pixels.count)
+        return ratio.isFinite ? ratio : nil
     }
 
-    private static func relativeLuminance(r: Double, g: Double, b: Double) -> Double {
-        func linearize(_ c: Double) -> Double {
-            c <= 0.03928 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
-    }
-
-    private static func hasTransparentCorners(_ image: CGImage) -> Bool {
+    private static func cornerAlpha(_ image: CGImage) -> UInt32 {
         let size = 64
-        guard let sampled = rasterizeRGBA(image, width: size, height: size) else {
-            return false
+        guard let sampled = rasterizeRGBA(image, width: size, height: size) else { return .max }
+        return [0, size - 1, size * (size - 1), size * size - 1].reduce(UInt32(0)) {
+            ($0 << 8) | UInt32(sampled.pixels[$1 * 4 + 3])
         }
-        let corners = [
-            (0, 0),
-            (size - 1, 0),
-            (0, size - 1),
-            (size - 1, size - 1),
-        ]
-        var transparentCount = 0
-        for (x, y) in corners {
-            let alpha = sampled.pixels[(y * size + x) * 4 + 3]
-            if alpha < 32 {
-                transparentCount += 1
-            }
-        }
-        return transparentCount >= 3
     }
 
     private static func rasterizeRGBA(

@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 
@@ -97,10 +98,7 @@ public enum OpticalInkMetrics {
     /// - Circles / squircles (`ρ ≈ 0.78`) receive `~1.027` (+3–4% overshoot).
     /// - Pointed / thin / organic marks (`ρ ≤ 0.50`) receive `1.08` (+8% overshoot).
     public static func opticalOvershoot(forFillRatio fillRatio: Double) -> Double {
-        guard fillRatio.isFinite else { return 1.0 }
-        let clampedFill = min(max(fillRatio, 0.0), 1.0)
-        let t = min(max((0.92 - clampedFill) / 0.42, 0.0), 1.0)
-        return 1.0 + 0.08 * t
+        faber_icon_overshoot_v1(fillRatio)
     }
 
     /// Measures tight ink bounds, ink fill ratio, optical overshoot, and alpha-weighted centroid
@@ -143,64 +141,15 @@ public enum OpticalInkMetrics {
             return .empty(width: width, height: height)
         }
 
-        var minX = width
-        var minY = height
-        var maxX = -1
-        var maxY = -1
-        var totalAlphaSum: Double = 0.0
-        var weightedXSum: Double = 0.0
-        var weightedYSum: Double = 0.0
-        var inkAlphaSum: Double = 0.0
-
-        for y in 0..<height {
-            let rowStart = y * bytesPerRow
-            for x in 0..<width {
-                let alphaByte = pixels[rowStart + x * 4 + 3]
-                if alphaByte == 0 { continue }
-                let a = Double(alphaByte) / 255.0
-                totalAlphaSum += a
-                if alphaByte > trimAlphaThreshold {
-                    if x < minX { minX = x }
-                    if x > maxX { maxX = x }
-                    if y < minY { minY = y }
-                    if y > maxY { maxY = y }
-                    inkAlphaSum += a
-                    weightedXSum += (Double(x) + 0.5) * a
-                    weightedYSum += (Double(y) + 0.5) * a
-                }
-            }
-        }
-
-        guard maxX >= minX, maxY >= minY, inkAlphaSum > 0 else {
-            return .empty(width: width, height: height)
-        }
-
-        let inkWidth = maxX - minX + 1
-        let inkHeight = maxY - minY + 1
-        let inkBounds = CGRect(x: minX, y: minY, width: inkWidth, height: inkHeight)
-        let inkArea = Double(inkWidth * inkHeight)
-        let fillRatio = min(max(inkAlphaSum / inkArea, 0.0), 1.0)
-        let overshoot = opticalOvershoot(forFillRatio: fillRatio)
-
-        let centroidX = weightedXSum / inkAlphaSum
-        let centroidY = weightedYSum / inkAlphaSum
-        let inkCenterX = Double(minX) + Double(inkWidth) * 0.5
-        let inkCenterY = Double(minY) + Double(inkHeight) * 0.5
-        let normDX = (centroidX - inkCenterX) / Double(inkWidth)
-        let normDY = (centroidY - inkCenterY) / Double(inkHeight)
-        let fullArea = Double(width * height)
-        let coverageRatio = min(max(totalAlphaSum / fullArea, 0.0), 1.0)
-
+        let m = faber_icon_ink_v1(pixels, pixels.count, width, height, trimAlphaThreshold)
+        guard m.w != 0 else { return .empty(width: width, height: height) }
         return OpticalInkMeasurement(
-            canvasWidth: width,
-            canvasHeight: height,
-            inkBounds: inkBounds,
-            isEmpty: false,
-            inkFillRatio: fillRatio,
-            opticalOvershoot: overshoot,
-            opticalCentroid: CGPoint(x: centroidX, y: centroidY),
-            normalizedCentroidOffset: CGVector(dx: normDX, dy: normDY),
-            inkCoverageRatio: coverageRatio
+            canvasWidth: width, canvasHeight: height,
+            inkBounds: CGRect(x: m.x, y: m.y, width: m.w, height: m.h),
+            isEmpty: false, inkFillRatio: m.fill, opticalOvershoot: m.overshoot,
+            opticalCentroid: CGPoint(x: m.cx, y: m.cy),
+            normalizedCentroidOffset: CGVector(dx: m.dx, dy: m.dy),
+            inkCoverageRatio: m.coverage
         )
     }
 
@@ -249,100 +198,18 @@ public enum OpticalInkMetrics {
         spec: TrayIconSpec,
         targetSize: Int
     ) -> OpticalTrayPlacement {
-        let size = max(1, targetSize)
-        let sizeD = Double(size)
-        let clampedScale = min(max(spec.scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
-
-        guard !measurement.isEmpty else {
-            return OpticalTrayPlacement(
-                measurement: measurement,
-                targetSize: size,
-                effectiveScale: clampedScale,
-                drawRect: .zero,
-                measuredInkDimension: 0.0,
-                appliedOvershoot: 1.0,
-                appliedCentroidShift: .zero
-            )
-        }
-
-        let useTrimmed = (spec.opticalFit == .trimmedInk)
-        let overshoot = (useTrimmed && spec.opticalWeightCompensation) ? measurement.opticalOvershoot : 1.0
-        let effectiveScale = min(maxTargetFillFraction, clampedScale * overshoot)
-        let targetMax = sizeD * effectiveScale
-
-        let srcW: Double
-        let srcH: Double
-        if useTrimmed {
-            srcW = max(1.0, Double(measurement.inkBounds.width))
-            srcH = max(1.0, Double(measurement.inkBounds.height))
-        } else {
-            srcW = max(1.0, Double(measurement.canvasWidth))
-            srcH = max(1.0, Double(measurement.canvasHeight))
-        }
-
-        var drawW: Double
-        var drawH: Double
-        if srcW >= srcH {
-            drawW = targetMax
-            drawH = targetMax * (srcH / srcW)
-        } else {
-            drawH = targetMax
-            drawW = targetMax * (srcW / srcH)
-        }
-
-        if size <= pixelSnapSizeThreshold {
-            if srcW >= srcH {
-                drawW = min(sizeD, max(1.0, drawW.rounded()))
-                drawH = min(sizeD, max(1.0, (drawW * (srcH / srcW)).rounded()))
-            } else {
-                drawH = min(sizeD, max(1.0, drawH.rounded()))
-                drawW = min(sizeD, max(1.0, (drawH * (srcW / srcH)).rounded()))
-            }
-        }
-
-        var appliedShiftX = 0.0
-        var appliedShiftY = 0.0
-        if useTrimmed && spec.opticalCentering {
-            let maxShift = sizeD * maxCentroidShiftFraction
-            // Top-left centroid dx > 0 (mass right) => shift left (-dx).
-            // Top-left centroid dy > 0 (mass below center) => shift UP (+dy in CG bottom-left coords).
-            let rawShiftX = -measurement.normalizedCentroidOffset.dx * drawW * centroidDampingFactor
-            let rawShiftY = measurement.normalizedCentroidOffset.dy * drawH * centroidDampingFactor
-            appliedShiftX = min(max(rawShiftX, -maxShift), maxShift)
-            appliedShiftY = min(max(rawShiftY, -maxShift), maxShift)
-        }
-
-        var originX = (sizeD - drawW) * 0.5 + appliedShiftX
-        var originY = (sizeD - drawH) * 0.5 + appliedShiftY
-
-        if size <= pixelSnapSizeThreshold {
-            originX = floor(originX)
-            originY = floor(originY)
-        }
-
-        // Clamp strictly within canvas bounds so shifted glyphs never clip an edge.
-        originX = min(max(originX, 0.0), max(0.0, sizeD - drawW))
-        originY = min(max(originY, 0.0), max(0.0, sizeD - drawH))
-
-        let drawRect = CGRect(x: originX, y: originY, width: drawW, height: drawH)
-        let measuredInkDimension: Double
-        if useTrimmed {
-            measuredInkDimension = max(drawW, drawH)
-        } else {
-            // In legacy canvas-bounds mode, report the actual rendered ink span inside the scaled canvas.
-            let scaleX = drawW / max(1.0, Double(measurement.canvasWidth))
-            let scaleY = drawH / max(1.0, Double(measurement.canvasHeight))
-            measuredInkDimension = max(Double(measurement.inkBounds.width) * scaleX, Double(measurement.inkBounds.height) * scaleY)
-        }
-
+        let frame = faber_icon_place_v1(FaberInkLayout(
+            canvas_w: Double(measurement.canvasWidth), canvas_h: Double(measurement.canvasHeight),
+            ink_w: measurement.inkBounds.width, ink_h: measurement.inkBounds.height,
+            dx: measurement.normalizedCentroidOffset.dx, dy: measurement.normalizedCentroidOffset.dy,
+            scale: spec.scale, overshoot: measurement.opticalOvershoot, size: max(0, targetSize),
+            empty: measurement.isEmpty, trim: spec.opticalFit == .trimmedInk,
+            weight: spec.opticalWeightCompensation, center: spec.opticalCentering))
         return OpticalTrayPlacement(
-            measurement: measurement,
-            targetSize: size,
-            effectiveScale: effectiveScale,
-            drawRect: drawRect,
-            measuredInkDimension: measuredInkDimension,
-            appliedOvershoot: overshoot,
-            appliedCentroidShift: CGVector(dx: appliedShiftX, dy: appliedShiftY)
+            measurement: measurement, targetSize: frame.size, effectiveScale: frame.scale,
+            drawRect: CGRect(x: frame.x, y: frame.y, width: frame.w, height: frame.h),
+            measuredInkDimension: frame.span, appliedOvershoot: frame.overshoot,
+            appliedCentroidShift: CGVector(dx: frame.dx, dy: frame.dy)
         )
     }
 
@@ -355,22 +222,6 @@ public enum OpticalInkMetrics {
         thresholdByte: UInt8,
         rampWidth: UInt8 = defaultAlphaRampWidth
     ) -> UInt8 {
-        if alphaByte == 0 {
-            return 0
-        }
-        if thresholdByte == 0 {
-            return alphaByte
-        }
-        if alphaByte < thresholdByte {
-            return 0
-        }
-        let upper = min(255, Int(thresholdByte) + Int(rampWidth))
-        if Int(alphaByte) >= upper {
-            return 255
-        }
-        let span = max(1, upper - Int(thresholdByte))
-        let t = Double(Int(alphaByte) - Int(thresholdByte)) / Double(span)
-        let s = t * t * (3.0 - 2.0 * t)
-        return UInt8(min(255.0, max(0.0, (s * 255.0).rounded())))
+        faber_icon_alpha_v1(alphaByte, thresholdByte, rampWidth)
     }
 }

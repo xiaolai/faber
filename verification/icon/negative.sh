@@ -59,3 +59,12 @@ if [[ $rc != 1 ]] || ! grep -Fq 'error: `android_pixels` has goals' "$scratch/ch
     exit 1
 fi
 grep -F 'error: `android_pixels` has goals' "$scratch/check"
+cp "$here/src/main.rt" "$scratch/icon/src/main.rt"
+sed -i 's/if high < 128 { 0 }/if high < 129 { 0 }/' "$scratch/icon/src/main.rt"
+rc=0
+bash "$scratch/icon/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1 || rc=$?
+if [[ $rc != 1 ]] || ! grep -Fq 'error: `stroke` has goals' "$scratch/check"; then
+    tail -20 "$scratch/check" >&2
+    exit 1
+fi
+grep -F 'error: `stroke` has goals' "$scratch/check"

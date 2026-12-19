@@ -2,7 +2,7 @@ use faber_icon::*;
 use std::io::{self, BufRead};
 use std::process::ExitCode;
 
-fn decide(row: &str) -> Option<([u64; 45], [u16; 17])> {
+fn decide(row: &str) -> Option<([u64; 52], [u16; 17])> {
     let mut fields = row.split_ascii_whitespace();
     let mut input = [0u64; 16];
     for value in &mut input[..if fields.clone().count() == 12 { 12 } else { 16 }] {
@@ -89,6 +89,13 @@ fn decide(row: &str) -> Option<([u64; 45], [u16; 17])> {
             artwork::studio_target(code as u8, current == 1) as u64,
             artwork::render_plan(current == 1, enabled == 1, overridden == 1) as u64,
             artwork::faber_icon_scan_v1(current == 1, enabled == 1) as u64,
+            optics::stroke(code, count) as u64,
+            optics::alpha_zone(code, count, selected) as u64,
+            optics::outside(code, count, current == 1, enabled == 1) as u64,
+            optics::placement(current == 1, enabled == 1, overridden == 1) as u64,
+            optics::snap(code) as u64,
+            optics::desktop(current == 1, enabled == 1, platform as u8, code) as u64,
+            optics::contrast(code) as u64,
         ],
         std::array::from_fn(|i| rendition::faber_icon_rendition_v1(i as u8, code as usize).pixels),
     ))
@@ -101,14 +108,14 @@ fn main() -> ExitCode {
     }
     for line in io::stdin().lock().lines() {
         let Some((
-            [issues, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan],
+            [issues, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan, stroke, zone, outside, placement, snap, desktop, contrast],
             pixels,
         )) = line.ok().and_then(|s| decide(&s))
         else {
             eprintln!("Invalid icon facts");
             return ExitCode::from(2);
         };
-        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background},\"install\":{install},\"undo\":{undo},\"slug\":{slug},\"authorize\":{authorize},\"launch\":{launch},\"timing\":{timing},\"safety\":{safety},\"fresh\":{fresh},\"spacing\":{spacing},\"header\":{header},\"binding\":{binding},\"target\":{target},\"startup\":{startup},\"preference\":{preference},\"starter\":{starter},\"recovery\":{recovery},\"source\":{source},\"preview\":{preview},\"job\":{job},\"autosave\":{autosave},\"advance\":{advance},\"receipt\":{receipt},\"channel\":{channel},\"metadata\":{metadata},\"group\":{group},\"asset\":{asset},\"geometry\":{geometry},\"restore\":{restore},\"render\":{render},\"color\":{color},\"compiler\":{compiler},\"master\":{master},\"mask_name\":{mask_name},\"snapshot\":{snapshot},\"studio_target\":{studio_target},\"render_plan\":{render_plan},\"project_scan\":{project_scan},\"pixels\":{pixels:?}}}");
+        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background},\"install\":{install},\"undo\":{undo},\"slug\":{slug},\"authorize\":{authorize},\"launch\":{launch},\"timing\":{timing},\"safety\":{safety},\"fresh\":{fresh},\"spacing\":{spacing},\"header\":{header},\"binding\":{binding},\"target\":{target},\"startup\":{startup},\"preference\":{preference},\"starter\":{starter},\"recovery\":{recovery},\"source\":{source},\"preview\":{preview},\"job\":{job},\"autosave\":{autosave},\"advance\":{advance},\"receipt\":{receipt},\"channel\":{channel},\"metadata\":{metadata},\"group\":{group},\"asset\":{asset},\"geometry\":{geometry},\"restore\":{restore},\"render\":{render},\"color\":{color},\"compiler\":{compiler},\"master\":{master},\"mask_name\":{mask_name},\"snapshot\":{snapshot},\"studio_target\":{studio_target},\"render_plan\":{render_plan},\"project_scan\":{project_scan},\"stroke\":{stroke},\"zone\":{zone},\"outside\":{outside},\"placement\":{placement},\"snap\":{snap},\"desktop\":{desktop},\"contrast\":{contrast},\"pixels\":{pixels:?}}}");
     }
     ExitCode::SUCCESS
 }
@@ -119,7 +126,7 @@ fn validates_ids() {
         decide("1 1 1 4096 3 2 4 1 4 1 1 0").map(|x| x.0),
         Some([
             0, 1, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 3, 0, 0, 2, 1, 1, 1, 4, 1, 0, 0, 0, 1, 0, 0,
-            0, 0, 3, 0, 0, 1, 1, 0, 4, 0, 0, 1, 1, 0, 0, 0
+            0, 0, 3, 0, 0, 1, 1, 0, 4, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0
         ])
     );
     assert_eq!(decide("1 1 1 4096 7 2 4 1 4 1 1 0"), None);

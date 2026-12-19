@@ -62,3 +62,24 @@ bool faber_icon_prepare_v1(bool, void*, bool(*)(void*,uint8_t));
 uint32_t faber_icon_studio_order_v1(uint8_t mask);
 uint8_t faber_icon_render_plan_v1(bool,bool,bool,bool,bool);
 uint8_t faber_icon_scan_v1(bool,bool);
+typedef struct {
+    size_t x,y,w,h;
+    double fill, overshoot, cx, cy, dx, dy, coverage;
+} FaberInkMeasurement;
+typedef struct {
+    double canvas_w,canvas_h,ink_w,ink_h,dx,dy,scale,overshoot;
+    size_t size;
+    bool empty,trim,weight,center;
+} FaberInkLayout;
+typedef struct {
+    double x,y,w,h,dx,dy,scale,overshoot,span;
+    size_t size;
+} FaberInkFrame;
+typedef struct { double android,pwa; } FaberInkZones;
+FaberInkMeasurement faber_icon_ink_v1(const uint8_t*,size_t,size_t,size_t,uint8_t);
+FaberInkFrame faber_icon_place_v1(FaberInkLayout);
+FaberInkZones faber_icon_zones_v1(const uint8_t*,size_t,uint8_t);
+double faber_icon_metric_v1(uint8_t,const uint8_t*,size_t,const uint8_t*,size_t);
+bool faber_icon_desktop_warning_v1(bool,bool,uint8_t,uint32_t);
+double faber_icon_overshoot_v1(double);
+uint8_t faber_icon_alpha_v1(uint8_t,uint8_t,uint8_t);
