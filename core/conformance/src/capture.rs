@@ -54,8 +54,39 @@ pub fn capture_state(previous: bool, matched: bool, frame: bool, tree: bool) -> 
     previous || (matched && frame && tree)
 }
 
+fn cells(platform: &[&str]) -> Option<String> {
+    Some(match platform{
+        ["macos"] => concat!(
+            "[",
+            r#"{"id":"cell_01_light_default","appearance":"light","state":"multi_view","fixture":"default"},"#,
+            r#"{"id":"cell_02_dark_default","appearance":"dark","state":"multi_view","fixture":"default"},"#,
+            r#"{"id":"cell_03_light_populated","appearance":"light","state":"populated_scrolled","fixture":"populated"},"#,
+            r#"{"id":"cell_04_dark_populated","appearance":"dark","state":"populated_scrolled","fixture":"populated"},"#,
+            r#"{"id":"cell_05_light_interactive","appearance":"light","state":"interactive","fixture":"interactive"},"#,
+            r#"{"id":"cell_06_dark_interactive","appearance":"dark","state":"interactive","fixture":"interactive"},"#,
+            r#"{"id":"cell_07_light_cjk_dense","appearance":"light","state":"cjk_dense","fixture":"cjk_dense"},"#,
+            r#"{"id":"cell_08_dark_toggle_on","appearance":"dark","state":"toggle_on","fixture":"toggle_on"}"#,
+            "]",
+        ),
+        ["web"] => concat!(
+            "[",
+            r#"{"id":"cell_01_light_desktop","colorScheme":"light","viewport":{"width":1280,"height":800},"state":"multi_view"},"#,
+            r#"{"id":"cell_02_dark_desktop","colorScheme":"dark","viewport":{"width":1280,"height":800},"state":"multi_view"},"#,
+            r#"{"id":"cell_03_light_scrolled","colorScheme":"light","viewport":{"width":1280,"height":800},"state":"populated_scrolled"},"#,
+            r#"{"id":"cell_04_dark_scrolled","colorScheme":"dark","viewport":{"width":1280,"height":800},"state":"populated_scrolled"},"#,
+            r#"{"id":"cell_05_light_interactive","colorScheme":"light","viewport":{"width":1280,"height":800},"state":"interactive"},"#,
+            r#"{"id":"cell_06_dark_interactive","colorScheme":"dark","viewport":{"width":1280,"height":800},"state":"interactive"},"#,
+            r#"{"id":"cell_07_light_compact","colorScheme":"light","viewport":{"width":412,"height":915},"state":"cjk_dense"},"#,
+            r#"{"id":"cell_08_dark_toggle_on","colorScheme":"dark","viewport":{"width":1280,"height":800},"state":"toggle_on"}"#,
+            "]",
+        ),
+        _=>return None,
+ }.into())
+}
+
 pub fn decide(op: &str, f: &[&str]) -> Option<String> {
     Some(match op {
+        "capture-cells" => return cells(f),
         "fixture" => {
             let [a, b, c] = bits(f)?;
             fixture(a, b, c).to_string()

@@ -23,16 +23,31 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from stacks import capture_adapter as capture
 
-WEB_CAPTURE_CELLS: List[Dict[str, Any]] = [
-    {"id": "cell_01_light_desktop", "colorScheme": "light", "viewport": {"width": 1280, "height": 800}, "state": "multi_view"},
-    {"id": "cell_02_dark_desktop", "colorScheme": "dark", "viewport": {"width": 1280, "height": 800}, "state": "multi_view"},
-    {"id": "cell_03_light_scrolled", "colorScheme": "light", "viewport": {"width": 1280, "height": 800}, "state": "populated_scrolled"},
-    {"id": "cell_04_dark_scrolled", "colorScheme": "dark", "viewport": {"width": 1280, "height": 800}, "state": "populated_scrolled"},
-    {"id": "cell_05_light_interactive", "colorScheme": "light", "viewport": {"width": 1280, "height": 800}, "state": "interactive"},
-    {"id": "cell_06_dark_interactive", "colorScheme": "dark", "viewport": {"width": 1280, "height": 800}, "state": "interactive"},
-    {"id": "cell_07_light_compact", "colorScheme": "light", "viewport": {"width": 412, "height": 915}, "state": "cjk_dense"},
-    {"id": "cell_08_dark_toggle_on", "colorScheme": "dark", "viewport": {"width": 1280, "height": 800}, "state": "toggle_on"},
-]
+WEB_CAPTURE_CELLS: List[Dict[str, Any]] = capture.evaluate("capture-cells", "web")
+
+# Select only explicit fixture controls or native disclosure controls.
+WEB_ACTIONS = {
+    "populated_scrolled": """() => {
+        const pane = document.querySelector('[data-faber-scroll]') || document.scrollingElement;
+        if (!pane) return false;
+        pane.scrollTop = 240;
+        return pane.scrollTop > 0;
+    }""",
+    "interactive": """async () => {
+        const control = document.querySelector('[data-faber-action="interactive"], details > summary');
+        if (control) control.click();
+        await new Promise(requestAnimationFrame);
+        return !!document.querySelector('details[open], dialog[open], [aria-expanded="true"], [data-faber-state="interactive"]');
+    }""",
+    "toggle_on": """async () => {
+        const toggle = document.querySelector('[data-faber-action="toggle_on"], input[type="checkbox"], [role="switch"]');
+        if (!toggle) return false;
+        const enabled = () => toggle.checked === true || toggle.getAttribute('aria-checked') === 'true';
+        if (!enabled()) toggle.click();
+        await new Promise(requestAnimationFrame);
+        return enabled();
+    }""",
+}
 
 DOM_BOUNDS_JS = r"""
 () => {
@@ -160,10 +175,11 @@ def capture_web(
         server, port = _start_static_server(serve_root)
         url = f"http://127.0.0.1:{port}/index.html"
 
-    target_cells = cells or list(WEB_CAPTURE_CELLS)
+    target_cells = list(WEB_CAPTURE_CELLS) if cells is None else cells
     captured_cells: List[Dict[str, Any]] = []
     total_axe_violations = 0
     states_captured = capture.states()
+    frames = set()
 
     try:
         with factory() as pw:
@@ -207,8 +223,10 @@ def capture_web(
                     page = context.new_page()
                     page.goto(url, wait_until="networkidle")
 
-                    if state_key == "populated_scrolled":
-                        page.evaluate("() => window.scrollTo(0, 240)")
+                    if state_key in WEB_ACTIONS and not page.evaluate(WEB_ACTIONS[state_key]):
+                        context.close()
+                        return {"platform": "web", **capture.result("INFRA_ERROR"),
+                                "reason": f"UNOBSERVED_STATE:{cell_id}", "cells": captured_cells}
 
                     png_path = cells_dir / f"{cell_id}.png"
                     dom_path = cells_dir / f"{cell_id}.dom.json"
@@ -229,10 +247,11 @@ def capture_web(
                     violations = axe_result.get("violations", []) if isinstance(axe_result, dict) else []
                     total_axe_violations += len(violations)
 
-                    if not capture.record(states_captured, scheme, state_key, png_path, dom_path):
+                    issue = capture.record_frame(states_captured, frames, scheme, state_key, png_path, dom_path)
+                    if issue:
                         context.close()
                         return {"platform": "web", **capture.result("INFRA_ERROR"),
-                                "reason": f"INVALID_EVIDENCE:{cell_id}", "cells": captured_cells}
+                                "reason": f"{issue}:{cell_id}", "cells": captured_cells}
 
                     captured_cells.append(
                         {

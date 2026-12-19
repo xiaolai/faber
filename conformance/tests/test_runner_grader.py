@@ -277,7 +277,7 @@ def test_runner_macos_10_phase_lifecycle_and_immutable_bundle(tmp_path: Path) ->
         if cmd_list[0] == "scp":
             dest = Path(cmd_list[-1])
             if dest.suffix == ".png":
-                _make_rich_png(dest, seed=2)
+                _make_rich_png(dest, seed=int(dest.name[5:7]))
             elif dest.name.endswith(".ax.json"):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(
@@ -326,6 +326,10 @@ def test_runner_macos_10_phase_lifecycle_and_immutable_bundle(tmp_path: Path) ->
     # SSH BatchMode=yes & launchctl asuser 501 verified
     ssh_cmds = [c for c in recorded_cmds if c[0] == "ssh"]
     assert len(ssh_cmds) >= 10
+    captures = [c[-1] for c in ssh_cmds if "screencapture -x" in c[-1]]
+    assert len(captures) == 8
+    assert all("osascript -l JavaScript" in cmd and "entireContents" in cmd and "--fixture" in cmd for cmd in captures)
+    assert all("pkill" not in c[-1] for c in ssh_cmds)
     assert all("-o" in c and "BatchMode=yes" in c for c in ssh_cmds)
     assert any("launchctl asuser 501" in c[-1] for c in ssh_cmds)
 
@@ -398,9 +402,12 @@ def test_macos_capture_driver_8_sparse_cells_and_local_guard(tmp_path: Path, mon
         if cmd[0] == "scp":
             dest = Path(cmd[-1])
             if dest.suffix == ".png":
-                _make_rich_png(dest)
+                _make_rich_png(dest, seed=int(dest.name[5:7]))
             else:
-                dest.write_text(json.dumps({"viewport": {"x": 0, "y": 0, "width": 1280, "height": 800}, "elements": []}))
+                dest.write_text(json.dumps({
+                    "viewport": {"x": 0, "y": 0, "width": 1280, "height": 800},
+                    "elements": [{"id": "button", "rect": {"x": 0, "y": 0, "width": 90, "height": 44}}],
+                }))
         return CommandResult(returncode=0)
 
     manifest = capture_macos(tmp_path, tmp_path / "out-remote", remote_host="remote-mac.test", executor=mock_exec)
@@ -430,7 +437,7 @@ def test_web_capture_and_runner_with_mocked_playwright(tmp_path: Path) -> None:
             pass
 
         def screenshot(self, path: str, full_page: bool = False) -> None:
-            _make_rich_png(Path(path), seed=3)
+            _make_rich_png(Path(path), seed=int(Path(path).name[5:7]))
 
         def evaluate(self, script: str) -> Any:
             if "getBoundingClientRect" in script:
@@ -452,6 +459,8 @@ def test_web_capture_and_runner_with_mocked_playwright(tmp_path: Path) -> None:
                         }
                     ],
                 }
+            if "data-faber-" in script:
+                return True
             if "violations" in script:
                 return {"engine": "faber-axe-fallback", "violations": []}
             return None
@@ -606,3 +615,31 @@ def test_harvester_parses_all_4_sdk_formats_and_never_mutates_lockfiles(tmp_path
     # CRITICAL: Verify ZERO byte mutations across faber.lock.json and all pins.lock.json
     after_hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in lock_files}
     assert after_hashes == before_hashes
+
+@pytest.mark.parametrize("failure", ["SCP_PULL_FAILED", "INVALID_EVIDENCE", "REPEATED_FRAME"])
+def test_runner_refuses_unverified_macos_states(tmp_path, failure):
+    def executor(cmd):
+        if cmd[0] == "scp":
+            if failure == "SCP_PULL_FAILED":
+                return CommandResult(1)
+            dest = Path(cmd[-1])
+            if dest.suffix == ".png":
+                _make_rich_png(dest)
+            else:
+                dest.write_text(json.dumps({
+                    "viewport": {"x": 0, "y": 0, "width": 1280, "height": 800},
+                    "elements": [] if failure == "INVALID_EVIDENCE" else [
+                        {"id": "label", "rect": {"x": 0, "y": 0, "width": 120, "height": 44}}
+                    ],
+                }))
+        return CommandResult(0, stdout="501")
+
+    receipt = AuditRunner(remote_host="remote.test", executor=executor, settle_seconds=0).run(
+        tmp_path, target="macos", out_dir=tmp_path / "out"
+    )
+    assert receipt["verdict"] == "INFRA_ERROR"
+    assert receipt["reason"].startswith(failure + ":")
+    assert receipt["lifecycle"][6]["status"] == "INFRA_ERROR"
+    assert receipt["lifecycle"][7]["status"] == "SKIPPED"
+    assert receipt["lifecycle"][-1]["phase"] == "RESET"
+    assert not (Path(receipt["bundleDir"]) / "state-matrix.json").exists()

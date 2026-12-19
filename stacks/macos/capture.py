@@ -26,29 +26,21 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from stacks import capture_adapter as capture
 
-SPARSE_8_CELLS: List[Dict[str, Any]] = [
-    {"id": "cell_01_light_default", "appearance": "light", "state": "multi_view", "fixture": "default"},
-    {"id": "cell_02_dark_default", "appearance": "dark", "state": "multi_view", "fixture": "default"},
-    {"id": "cell_03_light_populated", "appearance": "light", "state": "populated_scrolled", "fixture": "populated"},
-    {"id": "cell_04_dark_populated", "appearance": "dark", "state": "populated_scrolled", "fixture": "populated"},
-    {"id": "cell_05_light_interactive", "appearance": "light", "state": "interactive", "fixture": "interactive"},
-    {"id": "cell_06_dark_interactive", "appearance": "dark", "state": "interactive", "fixture": "interactive"},
-    {"id": "cell_07_light_cjk_dense", "appearance": "light", "state": "cjk_dense", "fixture": "cjk_dense"},
-    {"id": "cell_08_dark_toggle_on", "appearance": "dark", "state": "toggle_on", "fixture": "toggle_on"},
-]
+SPARSE_8_CELLS: List[Dict[str, Any]] = capture.evaluate("capture-cells", "macos")
 
 AX_DUMP_JXA = r"""
 ObjC.import('stdlib');
 function run(argv) {
-  var appName = argv[0];
+  var pid = Number(argv[0]);
   var se = Application('System Events');
-  var proc = se.processes.byName(appName);
+  var proc = se.applicationProcesses.whose({unixId: pid})()[0];
   var out = {viewport: null, elements: []};
-  if (proc.exists() && proc.windows.length > 0) {
+  if (proc && proc.exists() && proc.windows.length > 0) {
     var win = proc.windows[0];
     var pos = win.position();
     var sz = win.size();
-    out.viewport = {x: pos[0], y: pos[1], width: sz[0], height: sz[1]};
+    out.viewport = {x: 0, y: 0, width: sz[0], height: sz[1]};
+    out.crop = [pos[0], pos[1], sz[0], sz[1]].map(Math.round).join(",");
     var uiElems = win.entireContents();
     for (var i = 0; i < uiElems.length && i < 200; i++) {
       try {
@@ -59,7 +51,7 @@ function run(argv) {
           id: String(el.name() || el.role() || ('ax_' + i)),
           role: String(el.role() || 'AXUnknown'),
           text: String(el.title() || el.value() || ''),
-          rect: {x: ep[0], y: ep[1], width: es[0], height: es[1]},
+          rect: {x: ep[0] - pos[0], y: ep[1] - pos[1], width: es[0], height: es[1]},
           visible: true
         });
       } catch (e) {}
@@ -139,6 +131,24 @@ def build_harness_app_command(spike_dir: str, app_bundle_path: str, product_name
     )
 
 
+def build_cell_command(app_bundle: str, product_name: str, cell: Dict[str, Any], png: str, tree: str) -> str:
+    """Launch one fixture and capture only its process window, terminating the child on exit."""
+    binary = str(Path(app_bundle) / "Contents" / "MacOS" / product_name)
+    appearance = shlex.quote(cell.get("appearance", "light"))
+    interface = shlex.quote(cell.get("appearance", "light").title())
+    fixture = shlex.quote(cell.get("fixture", "default"))
+    return (
+        f"set -e; FABER_APPEARANCE={appearance} FABER_FIXTURE={fixture} "
+        f"{shlex.quote(binary)} --faber-audit-mode --fixture {fixture} -AppleInterfaceStyle {interface} "
+        f">/dev/null 2>&1 & pid=$!; "
+        "trap 'kill $pid 2>/dev/null || true' EXIT; "
+        "sleep 1.2; "
+        f'osascript -l JavaScript -e {shlex.quote(AX_DUMP_JXA)} "$pid" > {shlex.quote(tree)}; '
+        f'crop=$(plutil -extract crop raw -o - {shlex.quote(tree)}); '
+        f'screencapture -x -R"$crop" {shlex.quote(png)}'
+    )
+
+
 def capture_macos(
     spike_dir: Path,
     out_dir: Path,
@@ -170,7 +180,7 @@ def capture_macos(
     cells_dir = out_dir / "cells"
     cells_dir.mkdir(parents=True, exist_ok=True)
 
-    target_cells = cells or list(SPARSE_8_CELLS)
+    target_cells = list(SPARSE_8_CELLS) if cells is None else cells
 
     def _run(shell_cmd: str) -> CommandResult:
         if effective_remote:
@@ -194,6 +204,7 @@ def capture_macos(
 
     captured_cells: List[Dict[str, Any]] = []
     states_captured = capture.states()
+    frames = set()
 
     try:
         for cell in target_cells:
@@ -205,14 +216,7 @@ def capture_macos(
             png_remote = f"{remote_work}/{cell_id}.png"
             ax_remote = f"{remote_work}/{cell_id}.ax.json"
 
-            drive_and_cap = (
-                f"FABER_APPEARANCE={shlex.quote(appearance)} "
-                f"FABER_FIXTURE={shlex.quote(fixture)} "
-                f"open -W -n {shlex.quote(app_bundle)} --args --fixture {shlex.quote(fixture)} & "
-                f"sleep 1.2 && "
-                f"screencapture -x {shlex.quote(png_remote)} && "
-                f"osascript -l JavaScript -e {shlex.quote(AX_DUMP_JXA)} {shlex.quote(product_name)} > {shlex.quote(ax_remote)}"
-            )
+            drive_and_cap = build_cell_command(app_bundle, product_name, cell, png_remote, ax_remote)
             cap_res = _run(build_launchctl_asuser_cmd(console_uid, drive_and_cap))
             if cap_res.returncode != 0:
                 return {
@@ -241,9 +245,10 @@ def capture_macos(
                 if Path(ax_remote).is_file():
                     local_ax.write_bytes(Path(ax_remote).read_bytes())
 
-            if not capture.record(states_captured, appearance, state_key, local_png, local_ax):
+            issue = capture.record_frame(states_captured, frames, appearance, state_key, local_png, local_ax)
+            if issue:
                 return {"platform": "macos", **capture.result("INFRA_ERROR"),
-                        "reason": f"INVALID_EVIDENCE:{cell_id}", "cells": captured_cells}
+                        "reason": f"{issue}:{cell_id}", "cells": captured_cells}
 
             captured_cells.append(
                 {
@@ -258,7 +263,7 @@ def capture_macos(
             )
     finally:
         # Always reset remote harness process & temp workspace
-        _run(f"pkill -x {shlex.quote(product_name)} 2>/dev/null || true; rm -rf {shlex.quote(remote_work)}")
+        _run(f"rm -rf {shlex.quote(remote_work)}")
 
     manifest = {
         "schemaVersion": "1.0",

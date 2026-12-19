@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":12}}"#);
+        println!(r#"{{"protocol":13}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -264,6 +264,15 @@ fn main() -> ExitCode {
                 icon_audit::apple(native, sdk, a, b, c),
             ];
             println!("{probe_results:?}");
+            let runner_results = [
+                audit_runner::lease(native, sdk, a, b, c),
+                audit_runner::preflight(native, sdk, a, b, c, d),
+                audit_runner::step(native, sdk, a, b, c, d),
+                audit_runner::evidence(native, sdk, a, b, c),
+                u8::from(audit_runner::commit(native, sdk, a)),
+                audit_runner::device(native, sdk, a, b, c),
+            ];
+            println!("{runner_results:?}");
         }
         return ExitCode::SUCCESS;
     }
