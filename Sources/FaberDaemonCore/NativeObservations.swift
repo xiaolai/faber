@@ -146,14 +146,14 @@ final class NativeObservations: Sendable {
         let source = driver(live)
         let clock = ContinuousClock()
         var began = DispatchTime.now().uptimeNanoseconds
-        var first = try source.frame(live)
+        var first = try source.inspectionFrame(live)
         var firstSize = try dimensions(first)
         var tree = try source.tree(live)
         while true {
             let next = try source.tree(live)
             guard !next.isEmpty else { throw JSONRPCError.offline("Native accessibility tree is empty.") }
             let beforeFrame = DispatchTime.now().uptimeNanoseconds
-            let last = try source.frame(live)
+            let last = try source.inspectionFrame(live)
             let px = try dimensions(last)
             let skew = DispatchTime.now().uptimeNanoseconds - began
             let sameGeometry = faber_observe_sample_geometry_v1(px == firstSize, first.scale == last.scale, first.captureKind == last.captureKind)

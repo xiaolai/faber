@@ -46,6 +46,28 @@ extension MobileObservationTests {
               startedAt: "", metadata: ["target": device, "emulatorName": "TestHVD", "canary": "sampled"])
     }
 
+    #if !FABER_APP_STORE
+    @Test("Android inspection uses the bound guest's lossless PNG and preserves exact bytes")
+    func androidInspectionFrame() throws {
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let mock = MockCommandExecutor { spec in
+            switch Array(spec.arguments.dropFirst(2)) {
+            case ["emu", "avd", "name"]: return .init(exitCode: 0, stdoutString: "TestFold\nOK\n")
+            case ["shell", "getprop", "sys.boot_completed"]: return .init(exitCode: 0, stdoutString: "1")
+            case ["shell", "wm", "density"]: return .init(exitCode: 0, stdoutString: "Physical density: 320")
+            case ["exec-out", "screencap", "-p"]: return .init(exitCode: 0, stdout: png)
+            default: return .init(exitCode: 1)
+            }
+        }
+        let driver = MobileObservationDriver(executor: mock)
+        let frame = try driver.inspectionFrame(android())
+        #expect(frame.png == png && frame.scale == 2 && frame.captureKind == .settledStill)
+        #expect(throws: LiveRuntimeError.self) { try driver.inspectionFrame(android(avd: "Other")) }
+        #expect(mock.executedSpecs.allSatisfy { $0.arguments.prefix(2) == ["-s", "emulator-5554"] })
+        #expect(mock.executedSpecs.filter { $0.arguments.contains("screencap") }.count == 1)
+    }
+    #endif
+
     @Test("No physical or ambiguous device may receive daemon operations")
     func rejectsUnknownDevices() throws {
         let mock = MockCommandExecutor { _ in .init(exitCode: 0, stdoutString: "ok") }

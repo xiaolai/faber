@@ -193,6 +193,24 @@ public final class MobileObservationDriver: NativeObservationDriver {
         return String(fields[1])
     }
 
+    public func inspectionFrame(_ session: LiveSession) throws -> NativeFrame {
+        #if !FABER_APP_STORE
+        // H.264 can change decoded pixels on an idle gradient. Keep scrcpy
+        // for preview and bracket the two AX reads with lossless guest PNGs.
+        if session.platform == .android {
+            let device = try bound(session)
+            let factor = try scale(session, device: device)
+            let png = try run(android(session).buildScreencapCommand(device: device, host: nil))
+            guard png.starts(with: [137,80,78,71,13,10,26,10]) else {
+                throw LiveRuntimeError.ioFailed("Android did not return a PNG screenshot.")
+            }
+            _ = try MobileImageStream.decoded(png)
+            return NativeFrame(png: png, scale: factor, captureKind: .settledStill)
+        }
+        #endif
+        return try frame(session)
+    }
+
     public func frame(_ session: LiveSession) throws -> NativeFrame {
         let device = try bound(session)
         let factor = try scale(session, device: device)

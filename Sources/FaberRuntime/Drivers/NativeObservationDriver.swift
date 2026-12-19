@@ -20,6 +20,8 @@ public struct NativeFrame: Sendable {
 /// input. Drivers must never retry a gesture after handing it to the guest.
 public protocol NativeObservationDriver: Sendable {
     func frame(_ session: LiveSession) throws -> NativeFrame
+    /// Evidence may require a lossless source distinct from live video.
+    func inspectionFrame(_ session: LiveSession) throws -> NativeFrame
     func tree(_ session: LiveSession) throws -> [RawAccessibilityNode]
     func logs(_ session: LiveSession) throws -> [WebConsoleLine]
     func send(_ action: LiveInputAction, session: LiveSession) throws
@@ -28,6 +30,7 @@ public protocol NativeObservationDriver: Sendable {
 }
 
 public extension NativeObservationDriver {
+    func inspectionFrame(_ session: LiveSession) throws -> NativeFrame { try frame(session) }
     func observedEvidence(_ session: LiveSession) throws -> NativeObservationMetadata? { nil }
     func close(_ session: LiveSession) {}
 }
