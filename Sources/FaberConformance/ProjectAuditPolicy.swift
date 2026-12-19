@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import FaberSpecRegistry
 import Foundation
@@ -75,19 +76,21 @@ struct ProjectAuditPolicy: Encodable {
                   case .array(let aliases) = fields["legacy_aliases"] ?? .array([]) else { throw invalid }
             // Existing Wave 1 rules are unbounded. New bounds must be explicit
             // and strictly typed. An invalid range cannot silently enable a rule.
-            let included: Bool
-            switch (fields["since"], fields["until"]) {
-            case (nil, nil): included = true
-            case (.string(let since), nil): included = try eras.applies(to: platform, since: since)
-            case (.string(let since), .string(let until)):
-                included = try eras.applies(to: platform, since: since, until: until)
-            default: throw invalid
+            func version(_ field: JSONValue?) throws -> String? {
+                guard let field else { return nil }
+                guard case .string(let value) = field else { throw invalid }
+                return value
             }
+            let since = try version(fields["since"])
+            let until = try version(fields["until"])
+            let applies = try since.map { try eras.applies(to: platform, since: $0, until: until) } ?? true
+            let scope = faber_rule_scope_v1(since != nil, until != nil, true, applies)
+            guard scope != 0 else { throw invalid }
             let engines = fields["engine_id"].map { [$0] } ?? []
             for key in [.string(id)] + aliases + engines {
                 guard case .string(let key) = key, !key.isEmpty, metadata[key] == nil else { throw invalid }
                 metadata[key] = rule
-                if !included { excluded.insert(key) }
+                if scope == 2 { excluded.insert(key) }
             }
         }
         self.metadata = metadata

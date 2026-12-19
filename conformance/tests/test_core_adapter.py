@@ -1,0 +1,58 @@
+"""Installed and portable Python transports resolve the matching Rust binary."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from conformance import core_adapter
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="module")
+def helper():
+    output = subprocess.check_output([
+        "cargo", "build", "--manifest-path", str(ROOT / "core/conformance/Cargo.toml"),
+        "--frozen", "--message-format=json", "--bin", "faber-conformance",
+    ], text=True)
+    return next(Path(item["executable"]) for item in map(json.loads, output.splitlines())
+                if item.get("executable") and item["target"]["name"] == "faber-conformance")
+
+
+@pytest.mark.parametrize(("folder", "binary"), [
+    ("Contents/Resources", "Contents/Helpers/faber-conformance-dev"),
+    ("share/faber", "bin/faber-conformance"),
+    ("share/faber-dev", "bin/faber-conformance-dev"),
+    ("portable", "portable/faber-conformance"),
+])
+def test_packaged_no_build_toolchain(tmp_path, helper, folder, binary):
+    root, tool = tmp_path / folder, tmp_path / binary
+    (root / "conformance").mkdir(parents=True)
+    tool.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(helper, tool)
+    shutil.copy2(ROOT / "conformance/core_adapter.py", root / "conformance")
+    shutil.copytree(ROOT / "stacks/web", root / "stacks/web")
+    shutil.copy2(ROOT / "stacks/stack_adapter.py", root / "stacks")
+    env = dict(os.environ, PATH="", PYTHONPATH="")
+    result = subprocess.check_output([sys.executable, "stacks/web/detect.py"], cwd=root, env=env, text=True)
+    assert json.loads(result)["status"] == "UNSUPPORTED_ENV"
+    script = "from core_adapter import evaluate; print(evaluate('combine',0,0,0,1,1))"
+    assert subprocess.check_output([sys.executable, "-c", script], cwd=root / "conformance",
+                                   env=env, text=True).strip() == "4"
+
+
+def test_missing_core_does_not_report_ready(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        core_adapter.command(tmp_path)
+
+
+def test_grader_persistent_transport():
+    assert core_adapter.evaluate("luminance", 255, 255, 255) == 1
+    with pytest.raises(ValueError):
+        core_adapter.evaluate("unknown")
+    assert core_adapter.evaluate("distance", 13, 6, 12) == 4

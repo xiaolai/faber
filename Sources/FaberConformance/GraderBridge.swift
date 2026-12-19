@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -118,14 +119,13 @@ public struct GraderReceipt: Codable, Equatable, Hashable, Sendable {
     public let reason: String?
     public let exitCodeHint: Int?
 
-    public var passed: Bool {
-        verdict.uppercased() == "PASS"
+    private var classification: UInt8 {
+        let upper = verdict.uppercased()
+        return faber_grade_v1(upper == "PASS", upper == "FAIL", upper == "INFRA_ERROR")
     }
 
-    public var failed: Bool {
-        let upper = verdict.uppercased()
-        return upper == "FAIL" || upper == "INFRA_ERROR"
-    }
+    public var passed: Bool { classification == 1 }
+    public var failed: Bool { classification == 2 }
 
     public init(
         verdict: String,

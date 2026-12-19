@@ -31,6 +31,70 @@ fn decide(row: &str) -> Option<[u8; 5]> {
 }
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["grade", "--json"] {
+        for line in io::stdin().lock().lines() {
+            let Ok(line) = line else {
+                return ExitCode::from(2);
+            };
+            println!("{}", grading::request(&line).as_deref().unwrap_or("null"));
+        }
+        return ExitCode::SUCCESS;
+    }
+    if args.first().is_some_and(|s| s == "stack") {
+        if args.len() < 5 || args[1] != "--json" || !matches!(args[4].as_str(), "0" | "1") {
+            return ExitCode::from(2);
+        }
+        let tools: Vec<_> = args[5..].iter().map(String::as_str).collect();
+        let Some(result) = stack::report(&args[2], &args[3], args[4] == "1", &tools) else {
+            return ExitCode::from(2);
+        };
+        println!("{result}");
+        return ExitCode::SUCCESS;
+    }
+    if args == ["stack-matrix", "--json"] {
+        for line in io::stdin().lock().lines() {
+            let Ok(line) = line else {
+                return ExitCode::from(2);
+            };
+            let Ok(v) = line
+                .split_ascii_whitespace()
+                .map(|x| match x {
+                    "0" => Ok(false),
+                    "1" => Ok(true),
+                    _ => Err(()),
+                })
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                return ExitCode::from(2);
+            };
+            let &[native, sdk, a, b, c, d] = v.as_slice() else {
+                return ExitCode::from(2);
+            };
+            let row = stack::PLATFORMS.map(|platform| {
+                stack::classify(platform, native, sdk, [a, b, c, d]).unwrap() as u8
+            });
+            println!("{row:?}");
+            let audit = [
+                faber_harvest_exit_v1(native, sdk, a),
+                i32::from(faber_harvest_consistent_v1(native, sdk, a, b, c)),
+                faber_missing_pack_exit_v1(native, sdk, a),
+                i32::from(faber_grade_v1(native, sdk, a)),
+                i32::from(faber_rule_rank_v1(native, sdk, a, b)),
+                i32::from(faber_rule_scope_v1(native, sdk, a, b)),
+            ];
+            println!("{audit:?}");
+            let grades = [
+                grading::combine(native, sdk, a, b, c),
+                grading::baseline(native, sdk, a, b),
+                u8::from(grading::clip(native, sdk, a, b)),
+                grading::contrast(native, sdk),
+                grading::obstacle(native, sdk, a, b, c, d),
+            ];
+            println!("{grades:?}");
+        }
+        return ExitCode::SUCCESS;
+    }
     if !std::env::args().skip(1).eq(["--json"]) {
         eprintln!("faber-conformance --json expects measured rubric error muted skip available actool sdk_known below_floor toolkit strict count");
         return ExitCode::from(2);

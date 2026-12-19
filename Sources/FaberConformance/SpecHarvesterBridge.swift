@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -106,11 +107,7 @@ public struct HarvestReport: Codable, Hashable, Sendable {
     public let remediation: String
     public let harvested: [String: [JSONValue]]
     public var exitCode: Int32 {
-        switch status {
-        case .unknown: 3
-        case .drift where mode == "CHECK_DRY_RUN": 2
-        default: 0
-        }
+        faber_harvest_exit_v1(status == .unknown, status == .drift, mode == "CHECK_DRY_RUN")
     }
 
     public let schemaVersion: String
@@ -272,7 +269,7 @@ public struct SpecHarvesterBridge: Sendable {
         }
 
         let output = try runner.run(scriptName: "harvest.py", arguments: args)
-        guard [0, 2, 3].contains(output.exitCode), !output.stdout.isEmpty else {
+        guard faber_harvest_decodable_v1(output.exitCode, !output.stdout.isEmpty) else {
             throw ConformanceBridgeError.executionFailed(
                 script: "harvest.py",
                 exitCode: output.exitCode,
@@ -283,9 +280,9 @@ public struct SpecHarvesterBridge: Sendable {
 
         do {
             let report = try JSONDecoder().decode(HarvestReport.self, from: output.stdout)
-            guard report.exitCode == output.exitCode,
-                  (report.mode == "CHECK_DRY_RUN") == options.check,
-                  report.status == .unknown || (!report.coverage.isEmpty && !report.sourceDigests.isEmpty)
+            guard faber_harvest_consistent_v1(
+                report.exitCode == output.exitCode, (report.mode == "CHECK_DRY_RUN") == options.check,
+                report.status == .unknown, !report.coverage.isEmpty, !report.sourceDigests.isEmpty)
             else {
                 throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Inconsistent harvest receipt"))
             }

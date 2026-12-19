@@ -14,6 +14,11 @@ Canonical verdict enum: `PASS | FAIL | SKIPPED | INFRA_ERROR | REVIEW_REQUIRED`.
 
 from __future__ import annotations
 
+if __package__ in (None, ""):
+    from core_adapter import evaluate
+else:
+    from .core_adapter import evaluate
+
 import argparse
 import json
 import math
@@ -63,40 +68,44 @@ __all__ = [
 def observation_infra_reason(data: Dict[str, Any], platform: str) -> Optional[str]:
     """Return only evidence-backed blockers. An omitted font probe does not prove a missing font."""
     status = str(data.get("status") or "").upper()
-    if (
+    unstable = (
         data.get("settled") is False
         or str(data.get("consistency", "")).lower() == "unstable"
         or str(data.get("settle", "")).lower() in ("timeout", "unsettled", "unstable")
         or status == "UNSETTLED"
-    ):
-        return "UNSETTLED_FRAME"
+    )
+    missing_font = invalid = False
     if platform == "linux":
         available = data.get("availableFonts")
         missing = data.get("missingFonts") or data.get("missing") or []
         if (isinstance(available, list) and "Noto Sans CJK SC" not in available) or (
             isinstance(missing, list) and "Noto Sans CJK SC" in missing
         ):
-            return "linux.font.cjk-missing"
+            missing_font = True
         # Live desktop observations propagate the frame probe through each
         # retained AX node so interactive-only filtering cannot hide a failure.
         pending = [data]
-        while pending:
+        while pending and not missing_font and not invalid:
             item = pending.pop()
             for key in ("font_cjk_verified", "fontCJKVerified", "notoSansCJKSC"):
                 if key in item and not isinstance(item[key], bool):
-                    return "INVALID_FONT_PROBE"
+                    invalid = True
+                    break
                 if item.get(key) is False:
-                    return "linux.font.cjk-missing"
+                    missing_font = True
+                    break
             for key in ("nodes", "elements", "children"):
                 if isinstance(item.get(key), list):
                     pending.extend(child for child in item[key] if isinstance(child, dict))
-    if data.get("offline") is True or data.get("online") is False:
-        return "OFFLINE"
-    if (
+    offline = data.get("offline") is True or data.get("online") is False
+    blocked = (
         status in ("OFFLINE", "UNSUPPORTED_ENV", "INFRA_ERROR", "SKIPPED")
         or data.get("verdict") in ("INFRA_ERROR", "SKIPPED")
-    ):
-        return str(data.get("reason") or status or "MISSING_EVIDENCE")
+    )
+    decision = evaluate("obstacle", unstable, platform == "linux", missing_font, invalid, offline, blocked)
+    if decision:
+        return ("", "UNSETTLED_FRAME", "linux.font.cjk-missing", "INVALID_FONT_PROBE", "OFFLINE",
+                str(data.get("reason") or status or "MISSING_EVIDENCE"))[decision]
     if isinstance(data.get("frame"), dict):
         return observation_infra_reason(data["frame"], platform)
     return None
@@ -226,12 +235,10 @@ def grade_inspect_payload(
             return _infra_report("INVALID_BASELINE", platform)
 
     findings = l1_findings + l2_findings + l3_findings
-    if any(f.severity == "FAIL" for f in findings):
-        verdict = Verdict.FAIL
-    elif l3_verdict == Verdict.REVIEW_REQUIRED or any(f.severity == "REVIEW_REQUIRED" for f in findings):
-        verdict = Verdict.REVIEW_REQUIRED
-    else:
-        verdict = Verdict.PASS
+    verdict = combine_verdicts([
+        Verdict.PASS, l3_verdict,
+        *(Verdict(f.severity) for f in findings if f.severity in ("FAIL", "REVIEW_REQUIRED")),
+    ])
 
     return {
         "verdict": verdict.value, "reason": None,
@@ -258,20 +265,11 @@ def grade_inspect_payload(
     }
 
 
-def combine_verdicts(verdicts: Iterable[Verdict]) -> Verdict:
-    """Aggregate verdicts with fail-closed priority: INFRA_ERROR > FAIL > REVIEW_REQUIRED > PASS > SKIPPED."""
-    vset = set(verdicts)
-    if not vset:
-        return Verdict.SKIPPED
-    if Verdict.INFRA_ERROR in vset:
-        return Verdict.INFRA_ERROR
-    if Verdict.FAIL in vset:
-        return Verdict.FAIL
-    if Verdict.REVIEW_REQUIRED in vset:
-        return Verdict.REVIEW_REQUIRED
-    if Verdict.PASS in vset:
-        return Verdict.PASS
-    return Verdict.SKIPPED
+def combine_verdicts(verdicts: Iterable[Verdict], *, gap: bool = False) -> Verdict:
+    observed = set(verdicts)
+    result = evaluate("combine", Verdict.INFRA_ERROR in observed, Verdict.FAIL in observed,
+                      Verdict.REVIEW_REQUIRED in observed, Verdict.PASS in observed, gap)
+    return (Verdict.SKIPPED, Verdict.PASS, Verdict.REVIEW_REQUIRED, Verdict.FAIL, Verdict.INFRA_ERROR)[result]
 
 
 def evidence_path(root: Path, name: str) -> Path:
@@ -389,9 +387,7 @@ def grade_bundle(
 
     # An ungradable tile cannot disappear behind a PASS from another tile.
     reason = next((r["reason"] for r in reports if r["exitCodeHint"] == EXIT_INFRA), None)
-    overall = combine_verdicts(Verdict(r["verdict"]) for r in reports)
-    if reason:
-        overall = Verdict.SKIPPED if all(r["verdict"] == "SKIPPED" for r in reports) else Verdict.INFRA_ERROR
+    overall = combine_verdicts((Verdict(r["verdict"]) for r in reports), gap=bool(reason))
     findings = [finding for report in reports for finding in report["findings"]]
     contrast = [report["contrast"] for report in reports]
     checked = sum(m["checkedColorPairs"] for m in contrast)

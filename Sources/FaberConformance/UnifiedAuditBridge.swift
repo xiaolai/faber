@@ -1,3 +1,4 @@
+import FaberRust
 import FaberSpecRegistry
 import FaberProtocol
 import Foundation
@@ -284,9 +285,10 @@ public struct UnifiedAuditBridge: Sendable {
             }
         } catch {
             // Advisory-only review must not fall back to an unpinned checklist.
-            let advisoryOnly = options.rubricAudit && !options.staticAudit && !options.liveAudit
+            let code = faber_missing_pack_exit_v1(options.rubricAudit, options.staticAudit, options.liveAudit)
+            let advisoryOnly = code == 0
             return UnifiedAuditReceipt(
-                verdict: advisoryOnly ? .skipped : .infraError, exitCode: advisoryOnly ? 0 : 3,
+                verdict: advisoryOnly ? .skipped : .infraError, exitCode: Int(code),
                 platform: options.platform.guidelinesKey, strict: options.strict,
                 modes: .init(staticEnabled: options.staticAudit, liveEnabled: options.liveAudit, rubricEnabled: options.rubricAudit),
                 summary: .init(totalFindings: 0, measuredCount: 0, inferredCount: 0, advisoryCount: 0,

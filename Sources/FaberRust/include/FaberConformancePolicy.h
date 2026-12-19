@@ -6,3 +6,14 @@ uint8_t faber_audit_result_v1(uint8_t skipped, uint8_t blocking);
 uint8_t faber_spec_freshness_v1(uint8_t available, uint8_t actool, uint8_t sdk_known, uint8_t below_floor);
 uint8_t faber_desktop_verdict_v1(uint64_t findings, uint8_t toolkit);
 uint8_t faber_desktop_exit_v1(uint8_t verdict, uint8_t strict);
+
+#include <stdbool.h>
+#include <stddef.h>
+int32_t faber_harvest_exit_v1(bool unknown, bool drift, bool dry);
+bool faber_harvest_consistent_v1(bool exit_matches, bool mode_matches, bool unknown, bool coverage, bool sources);
+bool faber_harvest_decodable_v1(int32_t exit_code, bool output);
+int32_t faber_missing_pack_exit_v1(bool rubric, bool source, bool live);
+uint8_t faber_grade_v1(bool pass, bool fail, bool infra);
+uint8_t faber_rule_rank_v1(bool id, bool alias, bool scoped, bool engine);
+uint8_t faber_rule_scope_v1(bool start, bool end, bool valid, bool applies);
+bool faber_rule_search_v1(const uint8_t *value, size_t n, const uint8_t *term, size_t m);

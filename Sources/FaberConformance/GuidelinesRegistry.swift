@@ -1,3 +1,4 @@
+import FaberRust
 @_exported import FaberPortableCore
 import FaberProtocol
 import FaberSpecRegistry
@@ -289,20 +290,24 @@ public struct GuidelinesRegistry: Sendable {
 
     public func rule(idOrAlias: String, platform: PlatformID? = nil) throws -> GuidelineRule? {
         let all = try loadRules(platform: platform)
-        return all.first { $0.id == idOrAlias || $0.legacyAliases.contains(idOrAlias) }
-            ?? (platform == nil ? nil : all.first { $0.engineID == idOrAlias })
+        var candidate: GuidelineRule?
+        var best: UInt8 = 0
+        for rule in all {
+            let rank = faber_rule_rank_v1(rule.id == idOrAlias, rule.legacyAliases.contains(idOrAlias),
+                                          platform != nil, rule.engineID == idOrAlias)
+            if rank > best { candidate = rule; best = rank }
+        }
+        return candidate
     }
 
     public func searchRules(query: String, platform: PlatformID? = nil) throws -> [GuidelineRule] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let all = try loadRules(platform: platform)
-        guard !needle.isEmpty else { return all }
-        return all.filter { rule in
-            rule.id.lowercased().contains(needle)
-                || rule.title.lowercased().contains(needle)
-                || rule.description.lowercased().contains(needle)
-                || rule.nativeFix.lowercased().contains(needle)
-                || rule.legacyAliases.contains { $0.lowercased().contains(needle) }
+        let needle = Array(query.precomposedStringWithCanonicalMapping.utf8)
+        return try loadRules(platform: platform).filter { rule in
+            let fields = [rule.id, rule.title, rule.description, rule.nativeFix] + rule.legacyAliases
+            return fields.contains { field in
+                let value = Array(field.precomposedStringWithCanonicalMapping.utf8)
+                return faber_rule_search_v1(value, value.count, needle, needle.count)
+            }
         }
     }
 

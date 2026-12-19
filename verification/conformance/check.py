@@ -19,7 +19,19 @@ def main(model, rust):
         blocking, audit, freshness, desktop, code = map(int, want.split())
         if json.loads(got) != dict(blocking=blocking, audit=audit, freshness=freshness, desktop=desktop, exit=code):
             raise ValueError((row, want, got))
-    print(json.dumps({"ok": True, "conformanceCases": len(rows)}))
+    matrix = list(itertools.product(flag, repeat=6))
+    data = "".join(" ".join(map(str, row)) + "\n" for row in matrix)
+    actual = run(rust, "stack-matrix", "--json")
+    data = "".join("stack " + line for line in data.splitlines(keepends=True))
+    expected = run(model)
+    if len(actual) != len(matrix)*3 or len(expected) != len(matrix)*3:
+        raise ValueError("incomplete stack comparison")
+    for i, (got, want) in enumerate(zip(actual, expected)):
+        row = matrix[i//3]
+        values = list(map(int, want.split()))
+        if len(values) != (7, 6, 5)[i%3] or json.loads(got) != values:
+            raise ValueError((row, want, got))
+    print(json.dumps({"ok": True, "conformanceCases": len(rows), "stackCases": len(matrix)*7, "receiptCases": len(matrix)*6, "gradingCases": len(matrix)*5}))
 
 
 if __name__ == "__main__":

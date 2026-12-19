@@ -171,6 +171,8 @@ if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
     build_faber_release --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
     APP_BIN_DIR="$(build_faber_release --disable-default-traits -Xswiftc -DFABER_APP_STORE --show-bin-path)"
 else
+    cargo build --release --frozen --manifest-path core/Cargo.toml --target-dir core/target -p faber-conformance
+    HELPERS+=(faber-conformance)
     # Track 1B supplies both source directories. Never package a stale binary
     # from a different checkout when building the protocol track by itself.
     if [[ -d Sources/FaberDaemonCore && -d Sources/FaberDaemon ]]; then
@@ -274,7 +276,11 @@ if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
     fi
     mkdir -p "${STAGED_BUNDLE}/Contents/Helpers"
     for helper in "${HELPERS[@]}"; do
-        install -m 755 "${CLI_BIN_DIR}/${helper}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
+        helper_source="${CLI_BIN_DIR}/${helper}"
+        if [[ "${helper}" == "faber-conformance" ]]; then
+            helper_source="${REPO_ROOT}/core/target/release/faber-conformance"
+        fi
+        install -m 755 "${helper_source}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
     done
     for asset_dir in "${ASSET_DIRS[@]}"; do
         if [[ -d "${REPO_ROOT}/${asset_dir}" ]]; then

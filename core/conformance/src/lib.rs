@@ -1,4 +1,8 @@
 //! Shared conformance decisions. Callers decode findings and probe local capabilities.
+pub mod grading;
+pub mod receipts;
+pub mod stack;
+pub use receipts::*;
 
 #[no_mangle]
 pub extern "C" fn faber_audit_blocks_v1(measured: u8, rubric: u8, error: u8, muted: u8) -> u8 {

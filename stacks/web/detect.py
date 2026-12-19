@@ -4,23 +4,12 @@
 from __future__ import annotations
 
 import json
-import platform
-import shutil
-import subprocess
+from pathlib import Path
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict
 
-
-def _probe_cmd(cmd: List[str]) -> Dict[str, Any]:
-    exe = shutil.which(cmd[0])
-    if not exe:
-        return {"found": False, "path": None, "version": None}
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
-        out = (proc.stdout or proc.stderr or "").strip().splitlines()
-        return {"found": proc.returncode == 0, "path": exe, "version": out[0] if out else None}
-    except Exception as exc:
-        return {"found": False, "path": exe, "version": str(exc)}
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from stack_adapter import assess, probe_cmd as _probe_cmd
 
 
 def detect() -> Dict[str, Any]:
@@ -29,25 +18,9 @@ def detect() -> Dict[str, Any]:
         "npm": _probe_cmd(["npm", "--version"]),
         "playwright": _probe_cmd(["playwright", "--version"]),
     }
-    required = ("node", "npm")
-    missing = [k for k in required if not tools[k]["found"]]
-    if missing:
-        status = "UNSUPPORTED_ENV"
-    elif not tools["playwright"]["found"]:
-        status = "PARTIAL"
-    else:
-        status = "READY"
-    return {
-        "platform": "web",
-        "available": not missing,
-        "status": status,
-        "host_os": platform.system(),
-        "host_arch": platform.machine(),
-        "tools": tools,
-        "missing": [k for k, v in tools.items() if not v["found"]],
-    }
+    result = assess("web", tools)
+    return result
 
 
 if __name__ == "__main__":
     print(json.dumps(detect(), indent=2))
-    sys.exit(0)

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+if __package__ in (None, ""):
+    from core_adapter import evaluate
+else:
+    from .core_adapter import evaluate
+
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -24,19 +29,12 @@ def compute_dhash(image_path: Path, hash_size: int = 8) -> int:
         resized = img.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
         get_data = getattr(resized, "get_flattened_data", None) or resized.getdata
         pixels = list(get_data())
-    bits = 0
-    stride = hash_size + 1
-    for row in range(hash_size):
-        row_start = row * stride
-        for col in range(hash_size):
-            bits <<= 1
-            if pixels[row_start + col] > pixels[row_start + col + 1]:
-                bits |= 1
-    return bits
+    return int(evaluate("dhash", hash_size, *pixels), 2)
 
 
 def hamming_distance(hash_a: int, hash_b: int) -> int:
-    return (hash_a ^ hash_b).bit_count()
+    width = (max(hash_a.bit_length(), hash_b.bit_length(), 1) + 3) // 4
+    return evaluate("hamming", format(hash_a, f"0{width}x"), format(hash_b, f"0{width}x"))
 
 
 def grade_layer3_dhash(
@@ -50,10 +48,12 @@ def grade_layer3_dhash(
     max_review_distance: int = 12,
 ) -> Tuple[Verdict, List[GraderFinding], Dict[str, Any]]:
     """Compare candidate screenshot against a same-OS baseline using 64-bit dHash."""
-    if baseline_image is None or not baseline_image.is_file():
+    decision = evaluate("baseline", baseline_image is not None and baseline_image.is_file(),
+                        not baseline_os or baseline_os.lower() == candidate_os.lower())
+    if decision == 0:
         return Verdict.SKIPPED, [], {"reason": "NO_BASELINE", "candidate_os": candidate_os}
 
-    if baseline_os and baseline_os.lower() != candidate_os.lower():
+    if decision == 1:
         finding = GraderFinding(
             layer=3,
             code="VIS-DHASH-OS-MISMATCH",
@@ -83,9 +83,10 @@ def grade_layer3_dhash(
         "baseline_os": baseline_os or candidate_os,
     }
 
-    if dist <= max_pass_distance:
+    decision = evaluate("distance", dist, max_pass_distance, max_review_distance)
+    if decision == 2:
         return Verdict.PASS, [], meta
-    if dist <= max_review_distance:
+    if decision == 3:
         finding = GraderFinding(
             layer=3,
             code="VIS-DHASH-DRIFT",

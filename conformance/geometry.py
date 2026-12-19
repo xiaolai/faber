@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+if __package__ in (None, ""):
+    from core_adapter import evaluate
+else:
+    from .core_adapter import evaluate
+
 import math
 import re
 from dataclasses import asdict, dataclass, field
@@ -296,17 +301,13 @@ def extract_geometry_from_inspect(
 
 
 def _outside(rect: Rect, box: Rect, epsilon: float, scroll_x: bool = False, scroll_y: bool = False) -> bool:
-    return (
-        not scroll_x and (rect.x < box.x - epsilon or rect.right > box.right + epsilon)
-        or not scroll_y and (rect.y < box.y - epsilon or rect.bottom > box.bottom + epsilon)
-    )
+    return evaluate("clip", rect.x, rect.y, rect.right, rect.bottom,
+                    box.x, box.y, box.right, box.bottom, epsilon, scroll_x, scroll_y)
 
 
 def _overlaps(a: Rect, b: Rect, epsilon: float) -> bool:
-    return (
-        min(a.right, b.right) - max(a.x, b.x) > epsilon
-        and min(a.bottom, b.bottom) - max(a.y, b.y) > epsilon
-    )
+    return evaluate("overlap", a.x, a.y, a.right, a.bottom,
+                    b.x, b.y, b.right, b.bottom, epsilon, False, False)
 
 
 def _clip_findings(

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+if __package__ in (None, ""):
+    from core_adapter import evaluate
+else:
+    from .core_adapter import evaluate
+
 import math
 import re
 import statistics
@@ -58,55 +63,21 @@ def parse_color_rgb(color: str) -> Tuple[int, int, int]:
 
 def relative_luminance_wcag(rgb: Tuple[int, int, int]) -> float:
     """WCAG 2.2 relative luminance."""
-    def _lin(c: int) -> float:
-        v = max(0.0, min(1.0, c / 255.0))
-        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return evaluate("luminance", *rgb)
 
-    r, g, b = rgb
-    return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+def _contrast(fg, bg):
+    foreground = parse_color_rgb(fg) if isinstance(fg, str) else fg
+    background = parse_color_rgb(bg) if isinstance(bg, str) else bg
+    return evaluate("colors", *foreground, *background)
 
 
 def wcag_contrast_ratio(fg: str | Tuple[int, int, int], bg: str | Tuple[int, int, int]) -> float:
-    """Compute WCAG 2.2 contrast ratio in `[1.0, 21.0]`."""
-    fg_rgb = parse_color_rgb(fg) if isinstance(fg, str) else fg
-    bg_rgb = parse_color_rgb(bg) if isinstance(bg, str) else bg
-    l1 = relative_luminance_wcag(fg_rgb)
-    l2 = relative_luminance_wcag(bg_rgb)
-    lighter, darker = (l1, l2) if l1 >= l2 else (l2, l1)
-    return (lighter + 0.05) / (darker + 0.05)
+    return _contrast(fg, bg)[0]
 
 
 def apca_lc(fg: str | Tuple[int, int, int], bg: str | Tuple[int, int, int]) -> float:
-    """Compute APCA W3 0.0.98G-4g signed lightness contrast `Lc` (`-108..+106`).
-
-    Positive `Lc` = dark text on light background (BoW).
-    Negative `Lc` = light text on dark background (WoB).
-    """
-    fg_rgb = parse_color_rgb(fg) if isinstance(fg, str) else fg
-    bg_rgb = parse_color_rgb(bg) if isinstance(bg, str) else bg
-
-    def _y_apca(rgb: Tuple[int, int, int]) -> float:
-        r, g, b = (max(0.0, min(1.0, c / 255.0)) for c in rgb)
-        y = 0.2126729 * (r ** 2.4) + 0.7151522 * (g ** 2.4) + 0.0721750 * (b ** 2.4)
-        if y < 0.022:
-            y += (0.022 - y) ** 1.414
-        return y
-
-    y_txt = _y_apca(fg_rgb)
-    y_bg = _y_apca(bg_rgb)
-
-    if abs(y_bg - y_txt) < 0.0005:
-        return 0.0
-
-    if y_bg > y_txt:
-        sapc = ((y_bg ** 0.56) - (y_txt ** 0.57)) * 1.14
-        if sapc < 0.1:
-            return 0.0
-        return (sapc - 0.027) * 100.0
-    sapc = ((y_bg ** 0.65) - (y_txt ** 0.62)) * 1.14
-    if sapc > -0.1:
-        return 0.0
-    return (sapc + 0.027) * 100.0
+    return _contrast(fg, bg)[1]
 
 
 def _sample_flattened_bg_rgb(
@@ -228,8 +199,7 @@ def grade_layer2_contrast_and_entropy(
 
                 if alpha < 1:
                     fg = tuple(round(c * alpha + bg * (1 - alpha)) for c, bg in zip(fg, resolved_bg))
-                ratio = wcag_contrast_ratio(fg, resolved_bg)
-                lc = apca_lc(fg, resolved_bg)
+                ratio, lc = _contrast(fg, resolved_bg)
             except ValueError:
                 skipped_samples.append({
                     "code": "contrast.unverifiable",
@@ -302,7 +272,7 @@ def grade_layer2_contrast_and_entropy(
             cell_id, metrics={"entropy": round(entropy_val, 4)},
         ))
 
-    contrast_status = "UNMEASURED" if checked_pairs == 0 else ("FAIL" if any_contrast_fail else "PASS")
+    contrast_status = ("UNMEASURED", "PASS", "FAIL")[evaluate("contrast", checked_pairs > 0, any_contrast_fail)]
     metrics = {
         "checkedColorPairs": checked_pairs,
         "checkedTextPairs": checked_text_pairs,

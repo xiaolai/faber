@@ -9,9 +9,14 @@ cargo build --manifest-path core/Cargo.toml --frozen --release -p faber-conforma
 python3 verification/conformance/check.py --model "$out/model" --rust core/target/release/faber-conformance
 ```
 
-Five total functions and nineteen postconditions cover the blocking predicate,
-skipped receipt precedence, tool availability, desktop evidence and strict
-exit codes. The comparison tests all eleven Boolean input combinations with
-four representative finding counts including zero and the largest unsigned
-64-bit count. The proof covers the model functions alone. It assumes the host
-provides the correct evidence and does not establish Rust equivalence.
+Twenty-one total functions and 71 postconditions cover blocking, evidence
+precedence, desktop exits, seven toolchain readiness rules, harvest and
+rule selection, baseline drift and grading. The Android negative control
+reverses the emulator condition. A generic compiler failure is rejected.
+
+The comparison exercises 8,192 original rows and 64 combinations across
+seven stack outcomes, six receipt decisions and five grading decisions.
+Proofs cover the model. Rust comparisons check bounded inputs. Host fact
+collection, color arithmetic and ABI translation need independent tests.
+The installed stack and evidence adapters use the signed Rust helper
+without invoking Cargo or Rattle.
