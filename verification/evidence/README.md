@@ -12,7 +12,7 @@ unique_match visible enabled gradable has_rules same_route same_frame
 any_measured_rule_failed all_rules_positively_satisfied
 ```
 
-Send all fifteen flags on a single line. Each JSON array contains twenty-three integers followed by a nested provisioning array.
+Send all fifteen flags on a single line. Each JSON array contains twenty-three integers followed by a nested provisioning and observation array.
 
 | Index | Decision | Values |
 | --- | --- | --- |
@@ -44,12 +44,12 @@ session before expiration. Skipped measurements cannot clear a pin. A known
 failure wins over conflicting positive evidence.
 
 The verification host builds the independent model with `prove.sh`. The
-65 total functions have 622 postconditions. Run `check.py --model
+105 total functions have 958 postconditions. Run `check.py --model
 MODEL --rust CLI` to compare all 32,768 Boolean inputs with both executables
 and a Python reference. These checks assume valid snapshot facts and do not
 establish end-to-end correctness of the host's measurements or transactions.
 
-The last array contains 42 provisioning decisions. The harness reuses
+The last array contains 42 provisioning decisions followed by 40 observation decisions. The harness reuses
 the input columns as independent Boolean facts for each function. The
 argument mapping and output order appear in the model entry point and
 the Python reference. They cover VM admission, desktop isolation, mobile
@@ -59,3 +59,9 @@ These proofs assume accurate host facts. Rust tests cover the string
 parsers, arithmetic boundaries and package checks. Swift tests exercise
 the host adapters against fixtures and recording executors. Running a
 guest and checking its desktop still requires separate integration tests.
+
+Observation decisions cover eligibility, guest ownership, mobile frame
+framing and recovery, scene identity, and capture persistence. The Rust
+tests separately exercise a split JPEG terminator, stale and oversized
+RGBA records, fold rotation, identity cycles and capture planning order.
+No live desktop or simulator is contacted by the differential checker.

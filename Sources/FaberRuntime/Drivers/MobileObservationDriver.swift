@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 import Synchronization
@@ -53,20 +54,22 @@ public final class MobileObservationDriver: NativeObservationDriver {
 
     private func bound(_ session: LiveSession) throws -> String {
         let unavailable = LiveRuntimeError.invalidInput("A matching isolated simulator or emulator is required.")
-        guard session.host == "local", let device = session.device else { throw unavailable }
+        let local = session.host == "local"
+        guard let device = session.device else { throw unavailable }
         switch session.platform {
         case .ios:
-            guard UUID(uuidString: device) != nil, session.metadata["simulator"] == device else { throw unavailable }
+            guard faber_observe_device_bound_v1(local, UUID(uuidString: device) != nil, session.metadata["simulator"] == device, true) else { throw unavailable }
         case .android:
-            guard AndroidLiveAdapter.isEmulatorSerial(device), session.metadata["serial"] == device,
-                  let avd = session.metadata["avdName"], !avd.isEmpty else { throw unavailable }
+            guard let avd = session.metadata["avdName"],
+                  faber_observe_device_bound_v1(local, AndroidLiveAdapter.isEmulatorSerial(device),
+                                               session.metadata["serial"] == device, !avd.isEmpty) else { throw unavailable }
             let name = try text(android(session).buildADBCommand(device: device, args: ["emu", "avd", "name"], host: nil))
-            guard AndroidLiveAdapter.runningAVDName(name) == avd,
-                  try text(android(session).buildADBCommand(device: device, args: ["shell", "getprop", "sys.boot_completed"], host: nil)) == "1"
-            else { throw unavailable }
+            let matched = AndroidLiveAdapter.runningAVDName(name) == avd
+            let booted = matched ? try text(android(session).buildADBCommand(device: device, args: ["shell", "getprop", "sys.boot_completed"], host: nil)) == "1" : false
+            guard faber_observe_avd_verified_v1(matched, booted) else { throw unavailable }
         case .harmony:
-            guard HarmonyOSLiveAdapter.isLocalEmulatorTarget(device), session.metadata["target"] == device,
-                  let name = session.metadata["emulatorName"], !name.isEmpty else { throw unavailable }
+            guard faber_observe_device_bound_v1(local, HarmonyOSLiveAdapter.isLocalEmulatorTarget(device),
+                session.metadata["target"] == device, session.metadata["emulatorName"]?.isEmpty == false) else { throw unavailable }
         default: throw unavailable
         }
         return device
@@ -87,10 +90,11 @@ public final class MobileObservationDriver: NativeObservationDriver {
         } else {
             density = harmonyDensity(session)
         }
-        guard let density, (60...1600).contains(density) else {
+        let factor = faber_observe_density_v1(density ?? 0)
+        guard factor > 0 else {
             throw LiveRuntimeError.ioFailed("Cannot verify the guest display density.")
         }
-        return density / 160
+        return factor
     }
 
     private func harmonyDensity(_ session: LiveSession) -> Double? {
@@ -193,9 +197,9 @@ public final class MobileObservationDriver: NativeObservationDriver {
         let device = try bound(session)
         let factor = try scale(session, device: device)
         #if !FABER_APP_STORE
-        if session.platform != .harmony || (session.metadata["canary"] != "sampled" &&
-            ProcessInfo.processInfo.environment["FABER_HARMONY_AV_CAPTURE"] == "1" &&
-            !sampled.withLock({ $0.contains(session.sessionId) })) {
+        if faber_observe_video_live_v1(session.platform == .harmony, session.metadata["canary"] == "sampled",
+            ProcessInfo.processInfo.environment["FABER_HARMONY_AV_CAPTURE"] == "1",
+            sampled.withLock({ $0.contains(session.sessionId) })) {
             do {
                 let existing = streams.withLock { $0[session.sessionId] != nil }
                 let feed: MobileVideo
@@ -204,7 +208,7 @@ public final class MobileObservationDriver: NativeObservationDriver {
                     let current = try video(session, device)
                     image = try current.next()
                     feed = current
-                } catch where session.platform == .android && existing {
+                } catch where faber_observe_video_recovery_v1(session.platform == .android, existing, session.platform == .harmony) == 1 {
                     // A display transition may terminate the hardware encoder.
                     // Re-open just the read-only video path once, after checking
                     // AVD identity again. This block never dispatches input.
@@ -216,15 +220,15 @@ public final class MobileObservationDriver: NativeObservationDriver {
                 var imageScale = factor
                 if let base = feed.sessionBase {
                     let size = try ios.wdaViewport(base)
-                    imageScale = Double(image.width) / size.width
-                    guard (0.1...8).contains(imageScale), abs(size.height * imageScale - Double(image.height)) <= 3 else {
+                    imageScale = faber_observe_viewport_v1(size.width, size.height, image.width, image.height)
+                    guard imageScale > 0 else {
                         throw LiveRuntimeError.ioFailed("WDA image and viewport orientations disagree.")
                     }
                 }
                 return NativeFrame(png: image.png, scale: imageScale, captureKind: .continuousVideo)
             } catch {
                 close(session)
-                guard session.platform == .harmony else { throw error }
+                guard faber_observe_video_recovery_v1(session.platform == .android, false, session.platform == .harmony) == 2 else { throw error }
                 _ = sampled.withLock { $0.insert(session.sessionId) }
             }
         }
@@ -299,7 +303,7 @@ public final class MobileObservationDriver: NativeObservationDriver {
         let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
         let roots = meta.syntheticRootAutomationId.map { root.automationId == $0 } == true ? root.children : [root]
         let nodes = roots.map(convert)
-        guard !nodes.isEmpty, nodes.contains(where: { $0.visible == true || !$0.children.isEmpty }) else {
+        guard faber_observe_tree_available_v1(!nodes.isEmpty, nodes.contains { $0.visible == true }, nodes.contains { !$0.children.isEmpty }) else {
             throw LiveRuntimeError.ioFailed("The mobile accessibility tree is empty.")
         }
         return nodes + (feature.map { [$0] } ?? [])
@@ -311,19 +315,11 @@ public final class MobileObservationDriver: NativeObservationDriver {
         guard let feature = value.wholeMatch(of: /(hinge|fold)-\[([0-9]+),([0-9]+),([0-9]+),([0-9]+)\]/),
               let viewport = size.matches(of: /(?:Physical|Override) size:\s*([0-9]+)x([0-9]+)/).last,
               let width = Double(viewport.1), let height = Double(viewport.2),
-              let left = Double(feature.2), let top = Double(feature.3), let right = Double(feature.4), let bottom = Double(feature.5),
-              left <= right, top <= bottom, right <= width, bottom <= height,
-              right > left || bottom > top, scale > 0, width <= 65535, height <= 65535 else { return nil }
-        let (x, y, w, h): (Double, Double, Double, Double)
-        switch rotation {
-        case 0: (x, y, w, h) = (left, top, right - left, bottom - top)
-        case 1: (x, y, w, h) = (top, width - right, bottom - top, right - left)
-        case 2: (x, y, w, h) = (width - right, height - bottom, right - left, bottom - top)
-        case 3: (x, y, w, h) = (height - bottom, left, bottom - top, right - left)
-        default: return nil
-        }
-        return RawAccessibilityNode(role: "FoldingFeature", name: String(feature.1), x: x / scale, y: y / scale,
-            width: w / scale, height: h / scale, interactive: false, enabled: false, visible: true)
+              let left = Double(feature.2), let top = Double(feature.3), let right = Double(feature.4), let bottom = Double(feature.5) else { return nil }
+        let fold = faber_observe_fold_v1(left, top, right, bottom, width, height, rotation, scale)
+        guard fold.valid else { return nil }
+        return RawAccessibilityNode(role: "FoldingFeature", name: String(feature.1), x: fold.x, y: fold.y,
+            width: fold.w, height: fold.h, interactive: false, enabled: false, visible: true)
     }
 
     public func logs(_ session: LiveSession) throws -> [WebConsoleLine] {
@@ -388,8 +384,9 @@ public final class MobileObservationDriver: NativeObservationDriver {
         }
         let scale = try scale(session, device: device)
         func px(_ x: Double) throws -> Double {
-            guard (0...65535).contains(x * scale) else { throw LiveRuntimeError.invalidInput("Invalid mobile input coordinate.") }
-            return x * scale
+            let result = faber_observe_coord_v1(x, scale)
+            guard result >= 0 else { throw LiveRuntimeError.invalidInput("Invalid mobile input coordinate.") }
+            return result
         }
         let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
         let mapped: LiveInputAction

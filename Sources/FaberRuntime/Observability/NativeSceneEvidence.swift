@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -41,15 +42,22 @@ public struct SelectionSnapshot: Codable, Equatable, Hashable, Sendable {
     /// is recorded as `.unknown`.
     public static func extract(from nodes: [InspectNode], expectedItemIDs: [String]) -> SelectionSnapshot {
         var result: [String: ToggleState] = [:]
-        for itemID in expectedItemIDs {
-            let matches = nodes.filter { node in
-                node.nativeId == itemID || node.name == itemID
+        let requested = Set(expectedItemIDs)
+        var states: [String: [ToggleState]] = [:]
+        for node in nodes {
+            if requested.contains(node.name) { states[node.name, default: []].append(node.toggleState ?? .unknown) }
+            if let id = node.nativeId, id != node.name, requested.contains(id) {
+                states[id, default: []].append(node.toggleState ?? .unknown)
             }
-            guard matches.count == 1, let match = matches.first else {
-                result[itemID] = .unknown
-                continue
+        }
+        for id in requested {
+            let candidates = states[id] ?? []
+            let known = faber_observe_scene_snapshot_v1(candidates.count == 1, candidates.first != nil)
+            switch faber_observe_selection_item_v1(known, candidates.count > 1, candidates.first == .on, candidates.first == .off) {
+            case 1: result[id] = .on
+            case 2: result[id] = .off
+            default: result[id] = .unknown
             }
-            result[itemID] = match.toggleState ?? .unknown
         }
         return SelectionSnapshot(items: result)
     }
@@ -197,7 +205,7 @@ public enum NativeSceneEvidenceEvaluator {
         }
 
         // 1. Frame stability check
-        let frameStable = observation.settle == .stable && observation.consistency != .unstable
+        let frameStable = faber_observe_scene_frame_v1(observation.settle == .stable, observation.consistency == .unstable)
         if !frameStable {
             addIncomparable(.unstableFrame)
         }
@@ -225,7 +233,10 @@ public enum NativeSceneEvidenceEvaluator {
 
         // 3. Process, binary, PID, launch generation, SHA-256, window, and sheet identity verification
         if let identity = evidence?.processIdentity {
-            if identity.matchingPIDs.count > 1 {
+            let pidStatus = faber_observe_identity_pid_v1(identity.matchingPIDs.count > 1,
+                identity.pid > 0 && !identity.matchingPIDs.isEmpty, identity.matchingPIDs == [identity.pid],
+                expectation.previousPID == identity.pid)
+            if pidStatus == 1 && identity.matchingPIDs.count > 1 {
                 addIncomparable(.ambiguousPID)
                 fields.append(ObservedFieldEvidence(
                     field: "processPID",
@@ -234,7 +245,7 @@ public enum NativeSceneEvidenceEvaluator {
                     verified: false,
                     reason: .ambiguousPID
                 ))
-            } else if identity.pid <= 0 || identity.matchingPIDs.isEmpty {
+            } else if pidStatus == 2 {
                 addIncomparable(.unverifiedCleanLaunch)
                 fields.append(ObservedFieldEvidence(
                     field: "processPID",
@@ -243,7 +254,7 @@ public enum NativeSceneEvidenceEvaluator {
                     verified: false,
                     reason: .unverifiedCleanLaunch
                 ))
-            } else if identity.matchingPIDs != [identity.pid] {
+            } else if pidStatus == 1 {
                 addIncomparable(.ambiguousPID)
                 fields.append(ObservedFieldEvidence(
                     field: "processPID",
@@ -252,7 +263,7 @@ public enum NativeSceneEvidenceEvaluator {
                     verified: false,
                     reason: .ambiguousPID
                 ))
-            } else if let prev = expectation.previousPID, identity.pid == prev {
+            } else if pidStatus == 3, let prev = expectation.previousPID {
                 addIncomparable(.staleProcess)
                 fields.append(ObservedFieldEvidence(
                     field: "processPID",
@@ -308,7 +319,7 @@ public enum NativeSceneEvidenceEvaluator {
             }
 
             let shaTrimmed = identity.binarySHA256.trimmingCharacters(in: .whitespacesAndNewlines)
-            let shaFormatValid = shaTrimmed.count == 64 && shaTrimmed.allSatisfy(\.isHexDigit)
+            let shaFormatValid = !shaTrimmed.utf8.contains(0) && faber_observe_text_v1(shaTrimmed, 4) == 1
             if !shaFormatValid {
                 addIncomparable(.unverifiedCleanLaunch)
                 fields.append(ObservedFieldEvidence(
@@ -338,21 +349,22 @@ public enum NativeSceneEvidenceEvaluator {
                 ))
             }
 
-            let windowOwnerOK = identity.isFrontmost && identity.foregroundWindowOwnerPID == identity.pid
+            let windowOwnerOK = faber_observe_foreground_v1(identity.isFrontmost, identity.foregroundWindowOwnerPID == identity.pid, true)
             let windowTitleOK = expectation.expectedWindowTitle.map { identity.foregroundWindowTitle == $0 } ?? true
-            if !windowOwnerOK || !windowTitleOK {
+            let windowOK = faber_observe_scene_window_v1(windowOwnerOK, windowTitleOK)
+            if !windowOK {
                 addIncomparable(.windowMismatch)
             }
             fields.append(ObservedFieldEvidence(
                 field: "foregroundWindow",
                 requested: expectation.expectedWindowTitle ?? "pid:\(identity.pid)",
                 observed: identity.foregroundWindowTitle.map { "\($0) (pid:\(identity.foregroundWindowOwnerPID ?? -1))" },
-                verified: windowOwnerOK && windowTitleOK,
-                reason: (windowOwnerOK && windowTitleOK) ? nil : .windowMismatch
+                verified: windowOK,
+                reason: (windowOK) ? nil : .windowMismatch
             ))
 
             if expectation.requireSheet {
-                let sheetOK = identity.hasActiveSheet && identity.sheetOwnerPID == identity.pid
+                let sheetOK = faber_observe_scene_sheet_v1(expectation.requireSheet, identity.hasActiveSheet, identity.sheetOwnerPID == identity.pid)
                 if !sheetOK { addIncomparable(.windowMismatch) }
                 fields.append(ObservedFieldEvidence(
                     field: "activeSheet",
@@ -377,15 +389,17 @@ public enum NativeSceneEvidenceEvaluator {
         let explicitOcclusionEvidence = evidence?.fieldEvidence.first(where: { $0.field == "occlusion" })
         let occlusionStatus: (verified: Bool, observed: String?)
         if let evidence {
-            if evidence.occluded {
+            let status = faber_observe_scene_occlusion_v1(evidence.occluded, explicitOcclusionEvidence != nil,
+                explicitOcclusionEvidence?.verified == true, explicitOcclusionEvidence?.observed == "clear")
+            if status == 1 {
                 occlusionStatus = (false, "occluded")
             } else if let explicit = explicitOcclusionEvidence {
-                let clear = explicit.verified && explicit.observed == "clear"
+                let clear = status == 3
                 occlusionStatus = (clear, explicit.observed ?? "unknown")
             } else if let identity = evidence.processIdentity,
                       identity.foregroundWindowOwnerPID != nil,
                       identity.foregroundWindowID != nil {
-                let clear = identity.isFrontmost && identity.foregroundWindowOwnerPID == identity.pid
+                let clear = faber_observe_foreground_v1(identity.isFrontmost, identity.foregroundWindowOwnerPID == identity.pid, true)
                 occlusionStatus = (clear, clear ? "clear" : "occluded")
             } else {
                 occlusionStatus = (false, "unknown")
@@ -450,7 +464,9 @@ public enum NativeSceneEvidenceEvaluator {
         let expectedSorted = expectation.expectedSelectedIDs.sorted()
         let expectedFingerprint = expectedSorted.joined(separator: ",")
         let expectedItemsCoverSelection = expectation.expectedSelectedIDs.isSubset(of: Set(expectation.expectedItemIDs))
-        if selection.hasUnknownState || !expectedItemsCoverSelection {
+        let selectionStatus = faber_observe_scene_selection_v1(selection.hasUnknownState, expectedItemsCoverSelection,
+            Set(selection.selectedMembers) == expectation.expectedSelectedIDs)
+        if selectionStatus == 0 {
             addIncomparable(.selectionStateUnknown)
             fields.append(ObservedFieldEvidence(
                 field: "selection",
@@ -460,7 +476,7 @@ public enum NativeSceneEvidenceEvaluator {
                 reason: .selectionStateUnknown
             ))
         } else {
-            let exactMatch = Set(selection.selectedMembers) == expectation.expectedSelectedIDs
+            let exactMatch = selectionStatus == 1
             fields.append(ObservedFieldEvidence(
                 field: "selection",
                 requested: expectedFingerprint,
@@ -476,12 +492,10 @@ public enum NativeSceneEvidenceEvaluator {
         }
 
         let verdict: NativeSceneVerdict
-        if !incomparable.isEmpty {
-            verdict = .incomparable
-        } else if !failures.isEmpty {
-            verdict = .fail
-        } else {
-            verdict = .pass
+        switch faber_observe_scene_verdict_v1(!incomparable.isEmpty, !failures.isEmpty) {
+        case 1: verdict = .pass
+        case 2: verdict = .fail
+        default: verdict = .incomparable
         }
 
         return NativeSceneReport(
@@ -502,7 +516,7 @@ public extension AXNormalizer {
     /// (e.g. an explicit `faber.route` accessibility marker). Returns `nil` if unobserved.
     static func extractObservedRoute(from nodes: [InspectNode]) -> String? {
         for node in nodes {
-            if node.nativeId == "faber.route" || node.nativeId == "route.observed" {
+            if let marker = node.nativeId, !marker.utf8.contains(0), faber_observe_text_v1(marker, 1) == 1 {
                 let value = (node.text ?? node.name).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !value.isEmpty { return value }
             }
@@ -514,7 +528,7 @@ public extension AXNormalizer {
     /// (e.g. `faber.fixture` or `export.subtitle` marker). Returns `nil` if unobserved.
     static func extractObservedFixture(from nodes: [InspectNode]) -> String? {
         for node in nodes {
-            if node.nativeId == "faber.fixture" || node.nativeId == "export.subtitle" {
+            if let marker = node.nativeId, !marker.utf8.contains(0), faber_observe_text_v1(marker, 1) == 2 {
                 let value = (node.text ?? node.name).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !value.isEmpty { return value }
             }

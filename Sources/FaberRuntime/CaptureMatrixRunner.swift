@@ -165,13 +165,14 @@ public struct CaptureMatrixRunner: Sendable {
         let resolvedSettleMs = try LiveSessionStore.validatedSettleMs(settleMs)
 
         let targetRoutes: [RouteDefinition]
-        if routeSelector.lowercased() == "all" {
-            targetRoutes = manifest.routes
-        } else {
-            guard let matched = manifest.route(id: routeSelector) else {
-                throw LiveRuntimeError.routeNotFound(routeSelector)
-            }
+        let all = routeSelector.lowercased() == "all"
+        let matched = all ? nil : manifest.route(id: routeSelector)
+        switch faber_observe_capture_target_v1(all, matched != nil) {
+        case 1: targetRoutes = manifest.routes
+        case 2:
+            guard let matched else { throw LiveRuntimeError.routeNotFound(routeSelector) }
             targetRoutes = [matched]
+        default: throw LiveRuntimeError.routeNotFound(routeSelector)
         }
 
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
@@ -184,14 +185,18 @@ public struct CaptureMatrixRunner: Sendable {
 
         var planned: UInt64 = 0
         for platform in platforms {
-            let platformRoutes = targetRoutes.filter { $0.platforms.contains(platform) }
-            guard !platformRoutes.isEmpty else {
+            let allowed: [UInt8] = targetRoutes.map { $0.platforms.contains(platform) ? 1 : 0 }
+            let capacity = allowed.count.multipliedReportingOverflow(by: resolvedThemes.count)
+            guard !capacity.overflow else { throw LiveRuntimeError.invalidInput("Capture matrix is too large.") }
+            var plan = [FaberCaptureCell](repeating: .init(), count: capacity.partialValue)
+            let count = faber_observe_plan_v1(allowed, allowed.count, resolvedThemes.count, &plan, capacity.partialValue)
+            guard faber_observe_capture_count_v1(!platforms.isEmpty, count > 0, !resolvedThemes.isEmpty) else {
                 let detail = "No selected route is declared for \(platform.rawValue)."
                 errors.append(detail)
                 platformFailureDetails.append((platform, detail))
                 continue
             }
-            planned += UInt64(platformRoutes.count) * UInt64(resolvedThemes.count)
+            planned += UInt64(count)
             let adapter: any LiveSurfaceAdapter
             do {
                 adapter = try registry.adapter(for: platform)
@@ -202,91 +207,91 @@ public struct CaptureMatrixRunner: Sendable {
                 continue
             }
 
-            for route in platformRoutes {
-                for theme in resolvedThemes {
-                    let safeRoute = RuntimeInputSanitizer.sanitizeFilenameComponent(route.id)
-                    let fixtureSuffix = fixture.map { "-\(RuntimeInputSanitizer.sanitizeFilenameComponent($0.lowercased()))" } ?? ""
-                    let candidateName = "\(safeRoute)-\(platform.rawValue)-\(theme.rawValue)\(fixtureSuffix).png"
-                    let fileName = RuntimeInputSanitizer.boundedFilename(
-                        candidate: candidateName,
-                        canonicalRawComponents: [route.id, platform.rawValue, theme.rawValue, fixture?.lowercased() ?? ""],
-                        fileExtension: "png"
+            for cell in plan.prefix(count) {
+                let route = targetRoutes[cell.route]
+                let theme = resolvedThemes[cell.theme]
+                let safeRoute = RuntimeInputSanitizer.sanitizeFilenameComponent(route.id)
+                let fixtureSuffix = fixture.map { "-\(RuntimeInputSanitizer.sanitizeFilenameComponent($0.lowercased()))" } ?? ""
+                let candidateName = "\(safeRoute)-\(platform.rawValue)-\(theme.rawValue)\(fixtureSuffix).png"
+                let fileName = RuntimeInputSanitizer.boundedFilename(
+                    candidate: candidateName,
+                    canonicalRawComponents: [route.id, platform.rawValue, theme.rawValue, fixture?.lowercased() ?? ""],
+                    fileExtension: "png"
+                )
+                let outFile = outputDirectory.appendingPathComponent(fileName, isDirectory: false)
+
+                do {
+                    let navigation = try navigate(
+                        manifest, route.id, platform, theme, fixture, host, device,
+                        port, proxyJump, nil, repoPath, allowHostWindow, sessionIds[platform], source
                     )
-                    let outFile = outputDirectory.appendingPathComponent(fileName, isDirectory: false)
-
-                    do {
-                        let navigation = try navigate(
-                            manifest, route.id, platform, theme, fixture, host, device,
-                            port, proxyJump, nil, repoPath, allowHostWindow, sessionIds[platform], source
-                        )
-                        guard navigation.ok else { throw LiveRuntimeError.ioFailed(navigation.detail) }
-                        if resolvedSettleMs > 0 {
-                            Thread.sleep(forTimeInterval: Double(resolvedSettleMs) / 1000.0)
-                        }
-                        let (baseSession, _) = try sessionStore.effectiveSession(
-                            for: platform,
-                            sessionId: navigation.sessionId ?? sessionIds[platform],
-                            host: host,
-                            device: device,
-                            port: port,
-                            proxyJump: proxyJump,
-                            allowHostWindow: allowHostWindow
-                        )
-                        let session = LiveSessionStore.sessionWithBundleId(baseSession, bundleId: cleanBundleId)
-                        let receipt = try adapter.capture(outputPath: outFile.path, session: session)
-                        guard LiveWorkflow.accepted(receipt, on: platform, at: outFile) else {
-                            throw LiveRuntimeError.ioFailed("Missing, invalid or mismatched matrix frame.")
-                        }
-                        let cellId = "\(route.id)-\(platform.rawValue)-\(theme.rawValue)\(fixture.map { "-\($0.lowercased())" } ?? "")"
-                        var visualGrade: GraderReceipt?
-                        if verifyVisual {
-                            let grade = try grader.gradeCapture(
-                                imageURL: URL(fileURLWithPath: receipt.outputPath),
-                                platform: platform.rawValue,
-                                cellId: cellId
-                            )
-                            visualGrade = grade
-                            if grade.failed {
-                                let detail = grade.findings.first?.message ?? "Visual grader verdict: \(grade.verdict)"
-                                errors.append("[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(detail)")
-                                platformFailureDetails.append((platform, detail))
-                            }
-                        }
-                        let normalizedReceipt = LiveCaptureReceipt(
-                            ok: receipt.ok && !(visualGrade?.failed ?? false),
-                            platform: platform,
-                            routeId: route.id,
-                            theme: theme,
-                            fixture: fixture,
-                            outputPath: receipt.outputPath,
-                            bytes: receipt.bytes,
-                            commands: receipt.commands,
-                            note: receipt.note,
-                            visualGrade: visualGrade
-                        )
-                        captures.append(normalizedReceipt)
-
-                        let fileSHA = Self.sha256Hex(ofFileAtPath: normalizedReceipt.outputPath)
-                        let effectiveBundleId = cleanBundleId ?? session.metadata["bundleId"]
-                        matrixCells.append(StateMatrixCellReceipt(
-                            cellId: cellId,
-                            routeId: route.id,
-                            platform: platform,
-                            theme: theme,
-                            fixture: fixture,
-                            bundleId: effectiveBundleId,
-                            screenshotPath: normalizedReceipt.outputPath,
-                            relativePath: fileName,
-                            bytes: normalizedReceipt.bytes,
-                            sha256: fileSHA,
-                            ok: normalizedReceipt.ok,
-                            note: normalizedReceipt.note
-                        ))
-                    } catch {
-                        let msg = "[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(error.localizedDescription)"
-                        errors.append(msg)
-                        platformFailureDetails.append((platform, error.localizedDescription))
+                    guard navigation.ok else { throw LiveRuntimeError.ioFailed(navigation.detail) }
+                    if resolvedSettleMs > 0 {
+                        Thread.sleep(forTimeInterval: Double(resolvedSettleMs) / 1000.0)
                     }
+                    let (baseSession, _) = try sessionStore.effectiveSession(
+                        for: platform,
+                        sessionId: navigation.sessionId ?? sessionIds[platform],
+                        host: host,
+                        device: device,
+                        port: port,
+                        proxyJump: proxyJump,
+                        allowHostWindow: allowHostWindow
+                    )
+                    let session = LiveSessionStore.sessionWithBundleId(baseSession, bundleId: cleanBundleId)
+                    let receipt = try adapter.capture(outputPath: outFile.path, session: session)
+                    guard LiveWorkflow.accepted(receipt, on: platform, at: outFile) else {
+                        throw LiveRuntimeError.ioFailed("Missing, invalid or mismatched matrix frame.")
+                    }
+                    let cellId = "\(route.id)-\(platform.rawValue)-\(theme.rawValue)\(fixture.map { "-\($0.lowercased())" } ?? "")"
+                    var visualGrade: GraderReceipt?
+                    if verifyVisual {
+                        let grade = try grader.gradeCapture(
+                            imageURL: URL(fileURLWithPath: receipt.outputPath),
+                            platform: platform.rawValue,
+                            cellId: cellId
+                        )
+                        visualGrade = grade
+                        if grade.failed {
+                            let detail = grade.findings.first?.message ?? "Visual grader verdict: \(grade.verdict)"
+                            errors.append("[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(detail)")
+                            platformFailureDetails.append((platform, detail))
+                        }
+                    }
+                    let normalizedReceipt = LiveCaptureReceipt(
+                        ok: faber_observe_capture_status_v1(receipt.ok, verifyVisual, visualGrade?.failed == true),
+                        platform: platform,
+                        routeId: route.id,
+                        theme: theme,
+                        fixture: fixture,
+                        outputPath: receipt.outputPath,
+                        bytes: receipt.bytes,
+                        commands: receipt.commands,
+                        note: receipt.note,
+                        visualGrade: visualGrade
+                    )
+                    captures.append(normalizedReceipt)
+
+                    let fileSHA = Self.sha256Hex(ofFileAtPath: normalizedReceipt.outputPath)
+                    let effectiveBundleId = cleanBundleId ?? session.metadata["bundleId"]
+                    matrixCells.append(StateMatrixCellReceipt(
+                        cellId: cellId,
+                        routeId: route.id,
+                        platform: platform,
+                        theme: theme,
+                        fixture: fixture,
+                        bundleId: effectiveBundleId,
+                        screenshotPath: normalizedReceipt.outputPath,
+                        relativePath: fileName,
+                        bytes: normalizedReceipt.bytes,
+                        sha256: fileSHA,
+                        ok: normalizedReceipt.ok,
+                        note: normalizedReceipt.note
+                    ))
+                } catch {
+                    let msg = "[\(platform.rawValue)/\(route.id)/\(theme.rawValue)] \(error.localizedDescription)"
+                    errors.append(msg)
+                    platformFailureDetails.append((platform, error.localizedDescription))
                 }
             }
         }
@@ -310,7 +315,7 @@ public struct CaptureMatrixRunner: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(matrixManifest).write(to: manifestURL, options: .atomic)
 
-        if source != "studio" {
+        if faber_observe_capture_save_v1(source == "studio", false, false) != 0 {
             _ = try? liveWallStateStore.update { state in
                 if let repo = LiveSessionStore.normalizedOptional(repoPath) { state.repoPath = repo }
                 if let lastTheme = resolvedThemes.last { state.appearance = lastTheme }
@@ -377,7 +382,7 @@ public struct CaptureMatrixRunner: Sendable {
         if let cleanURL {
             meta["currentURL"] = cleanURL
             let lowerURL = cleanURL.lowercased()
-            if platform == .web && (lowerURL.hasPrefix("http://") || lowerURL.hasPrefix("https://")) {
+            if faber_observe_capture_origin_v1(platform == .web, lowerURL.hasPrefix("http://"), lowerURL.hasPrefix("https://")) {
                 if let origin = Self.webOrigin(from: cleanURL) {
                     meta["baseURL"] = meta["baseURL"] ?? origin
                 }
@@ -402,7 +407,7 @@ public struct CaptureMatrixRunner: Sendable {
 
         do {
             let rawReceipt = try adapter.capture(outputPath: outputPath, session: captureSession)
-            guard rawReceipt.ok && rawReceipt.bytes > 0 else {
+            guard faber_observe_capture_valid_v1(rawReceipt.ok, rawReceipt.bytes > 0) else {
                 throw LiveRuntimeError.ioFailed("Snapshot on '\(platform.rawValue)' produced an empty frame at '\(outputPath)'.")
             }
             var visualGrade: GraderReceipt?
@@ -424,11 +429,13 @@ public struct CaptureMatrixRunner: Sendable {
                 bytes: rawReceipt.bytes, commands: rawReceipt.commands, note: rawReceipt.note,
                 visualGrade: visualGrade
             )
-            if source != "studio" {
-                if !isNewlySynthesized || cleanURL != nil {
+            let save = faber_observe_capture_save_v1(source == "studio", isNewlySynthesized, cleanURL != nil)
+            if save != 0 {
+                let sessionAction = faber_observe_capture_session_v1(save == 2, isNewlySynthesized, cleanURL != nil)
+                if sessionAction != 0 {
                     try sessionStore.updateExistingSession(
                         sessionId: baseSession.sessionId, platform: platform,
-                        synthesizedFallback: captureSession, allowInsert: isNewlySynthesized && cleanURL != nil
+                        synthesizedFallback: captureSession, allowInsert: sessionAction == 2
                     ) { current in
                         var nextMeta = current.metadata
                         if let cleanURL { nextMeta["currentURL"] = cleanURL }
@@ -448,7 +455,7 @@ public struct CaptureMatrixRunner: Sendable {
                     if platform == .web {
                         if let cleanURL {
                             let lower = cleanURL.lowercased()
-                            if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+                            if faber_observe_capture_origin_v1(true, lower.hasPrefix("http://"), lower.hasPrefix("https://")) {
                                 state.webBaseURL = Self.webOrigin(from: cleanURL) ?? cleanURL
                             }
                         } else if let baseURL = meta["baseURL"] {
@@ -468,7 +475,7 @@ public struct CaptureMatrixRunner: Sendable {
             }
             return receipt
         } catch {
-            if source != "studio" {
+            if faber_observe_capture_save_v1(source == "studio", false, false) != 0 {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(
                         platform: platform, source: source, action: "snapshot",
@@ -484,7 +491,7 @@ public struct CaptureMatrixRunner: Sendable {
     package static func webOrigin(from urlString: String) -> String? {
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
+              faber_observe_capture_origin_v1(true, scheme == "http", scheme == "https"),
               let host = url.host else { return nil }
         if let port = url.port { return "\(scheme)://\(host):\(port)" }
         return "\(scheme)://\(host)"

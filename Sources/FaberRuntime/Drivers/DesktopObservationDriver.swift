@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -202,10 +203,8 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         _ session: LiveSession,
         normalizedNodes: [InspectNode]?
     ) throws -> NativeObservationMetadata? {
-        guard session.platform == .macos, session.metadata["observeIdentity"] != "0" else { return nil }
-        if session.metadata["mode"] == "remote-host", session.metadata["enforceSceneEvidence"] != "1" {
-            return nil
-        }
+        guard faber_observe_identity_required_v1(session.platform == .macos, session.metadata["observeIdentity"] != "0",
+            session.metadata["mode"] == "remote-host", session.metadata["enforceSceneEvidence"] == "1") else { return nil }
         let identity = try verifyIdentity(session)
         if let pid = session.metadata["expectedPID"], Int32(pid) != identity.pid {
             throw LiveRuntimeError.ioFailed("MISSING_EVIDENCE: guest PID changed during inspection.")
@@ -217,22 +216,17 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         let fixtureObserved = normalizedNodes.flatMap { AXNormalizer.extractObservedFixture(from: $0) }
 
         let foregroundKnown = identity.foregroundWindowOwnerPID != nil && identity.foregroundWindowID != nil
-        let isClear = identity.isFrontmost && foregroundKnown && identity.foregroundWindowOwnerPID == identity.pid
+        let isClear = faber_observe_foreground_v1(identity.isFrontmost, identity.foregroundWindowOwnerPID == identity.pid, foregroundKnown)
         let occluded = !isClear
 
-        let pidExact = identity.pid > 0 && identity.matchingPIDs == [identity.pid]
-        let pidReason: IncomparableReason?
-        if identity.matchingPIDs.count > 1 || (identity.matchingPIDs.count == 1 && identity.matchingPIDs[0] != identity.pid) {
-            pidReason = .ambiguousPID
-        } else if !pidExact {
-            pidReason = .unverifiedCleanLaunch
-        } else {
-            pidReason = nil
-        }
+        let pid = faber_observe_identity_pid_v1(identity.matchingPIDs.count > 1,
+            identity.pid > 0 && !identity.matchingPIDs.isEmpty, identity.matchingPIDs == [identity.pid], false)
+        let pidExact = pid == 0
+        let pidReason: IncomparableReason? = pid == 1 ? .ambiguousPID : (pidExact ? nil : .unverifiedCleanLaunch)
 
         let launchGen = identity.launchGeneration.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasLaunchGen = !launchGen.isEmpty
-        let hasValidSHA = identity.binarySHA256.count == 64 && identity.binarySHA256.allSatisfy(\.isHexDigit)
+        let hasValidSHA = !identity.binarySHA256.utf8.contains(0) && faber_observe_text_v1(identity.binarySHA256, 4) == 1
 
         return NativeObservationMetadata(
             routeObserved: routeObserved,
@@ -326,19 +320,10 @@ public struct DesktopObservationDriver: NativeObservationDriver {
 
     /// Returns `true` when `metadata` enables mandatory native scene evidence enforcement.
     public static func isSceneEvidenceEnforced(metadata: [String: String]) -> Bool {
-        if let raw = metadata["enforceSceneEvidence"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased(),
-           ["1", "true", "yes", "required"].contains(raw) {
-            return true
-        }
-        if let mode = metadata["sceneEnforcement"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased(),
-           ["mandatory", "required", "strict"].contains(mode) {
-            return true
-        }
-        return false
+        let raw = metadata["enforceSceneEvidence"] ?? ""
+        let mode = metadata["sceneEnforcement"] ?? ""
+        return faber_observe_scene_enforce_v1(!raw.utf8.contains(0) && faber_observe_text_v1(raw, 2) == 1,
+                                              !mode.utf8.contains(0) && faber_observe_text_v1(mode, 3) == 1)
     }
 
     /// Resolves a `NativeSceneExpectation` from `LiveSession.metadata`, distinguishing
@@ -491,7 +476,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
     }
 
     private func mac(_ session: LiveSession, _ args: [String]) throws -> RuntimeCommandSpec {
-        guard session.metadata["allowHostWindow"] != "1", session.metadata["mode"] != "local-window" else {
+        guard faber_observe_desktop_mac_v1(session.metadata["allowHostWindow"] == "1", session.metadata["mode"] == "local-window") else {
             throw LiveRuntimeError.invalidInput("Desktop inspection requires an isolated macOS guest.")
         }
         if let host = remoteHost(session) {
@@ -541,8 +526,8 @@ public struct DesktopObservationDriver: NativeObservationDriver {
 
     private func scaled(_ action: LiveInputAction, by scale: Double) throws -> LiveInputAction {
         func coord(_ value: Double) throws -> Double {
-            let result = value * scale
-            guard (0...65535).contains(result) else {
+            let result = faber_observe_coord_v1(value, scale)
+            guard result >= 0 else {
                 throw LiveRuntimeError.invalidInput("Invalid desktop coordinate.")
             }
             return result

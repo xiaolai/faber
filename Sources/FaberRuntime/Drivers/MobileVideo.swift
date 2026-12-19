@@ -1,3 +1,4 @@
+import FaberRust
 import Darwin
 import Foundation
 import ImageIO
@@ -15,23 +16,24 @@ struct MobileImageStream {
 
     mutating func append(_ chunk: Data, emit: (Data) throws -> Void) throws {
         pending.append(chunk)
-        guard pending.count <= 40 * 1024 * 1024 else { throw LiveRuntimeError.ioFailed("Unbounded mobile frame.") }
+        let encoding: UInt8 = format == .jpeg ? 0 : (format == .png ? 1 : 2)
         while !pending.isEmpty {
+            let packet = pending.withUnsafeBytes { buffer in
+                faber_observe_packet_v1(buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, encoding, sequence, searched)
+            }
+            searched = packet.searched
+            switch packet.status {
+            case 0: return
+            case 1: throw LiveRuntimeError.ioFailed("Capture consent was not confirmed.")
+            case 2: throw LiveRuntimeError.ioFailed("Invalid or repeated screen capture packet.")
+            case 3: break
+            case 4: throw LiveRuntimeError.ioFailed("Invalid mobile stream header.")
+            default: throw LiveRuntimeError.ioFailed("Unbounded mobile frame.")
+            }
+            let pixels = Data(pending.dropFirst(packet.begin).prefix(packet.end - packet.begin))
+            pending.removeFirst(packet.end)
             if format == .consentedRGBA {
-                guard pending.count >= 16 else { return }
-                // The guest emits this record only in OH_SCREEN_CAPTURE_STATE_STARTED.
-                guard pending.starts(with: "FSC1".utf8) else { throw LiveRuntimeError.ioFailed("Capture consent was not confirmed.") }
-                func word(_ index: Int) -> UInt32 {
-                    pending.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: index, as: UInt32.self).bigEndian }
-                }
-                let width = Int(word(4)), height = Int(word(8)), serial = word(12)
-                guard (1...8192).contains(width), (1...8192).contains(height),
-                      width * height <= 8_388_608, serial > sequence else {
-                    throw LiveRuntimeError.ioFailed("Invalid or repeated screen capture packet.")
-                }
-                let bytes = width * height * 4
-                guard pending.count >= 16 + bytes else { return }
-                let pixels = Data(pending.dropFirst(16).prefix(bytes))
+                let width = packet.width, height = packet.height
                 guard let provider = CGDataProvider(data: pixels as CFData),
                       let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
                         bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -39,26 +41,11 @@ struct MobileImageStream {
                         decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
                     throw LiveRuntimeError.ioFailed("Invalid HarmonyOS screen pixels.")
                 }
-                sequence = serial
-                pending.removeFirst(16 + bytes)
+                sequence = packet.serial
                 try emit(Self.png(image))
                 continue
             }
-            let start = format == .jpeg ? Data([0xff, 0xd8]) : Data([137,80,78,71,13,10,26,10])
-            let end = format == .jpeg ? Data([0xff, 0xd9]) : Data([73,69,78,68,174,66,96,130])
-            guard let begin = pending.range(of: start) else {
-                if pending.count > 8192 { throw LiveRuntimeError.ioFailed("Invalid mobile stream header.") }
-                return
-            }
-            let scan = max(begin.upperBound, pending.startIndex + searched)
-            guard let finish = pending.range(of: end, in: scan..<pending.endIndex) else {
-                searched = max(0, pending.count - end.count + 1)
-                return
-            }
-            let data = Data(pending[begin.lowerBound..<finish.upperBound])
-            pending.removeSubrange(pending.startIndex..<finish.upperBound)
-            searched = 0
-            try emit(data)
+            try emit(pixels)
         }
     }
 
@@ -79,7 +66,7 @@ struct MobileImageStream {
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              (1...65535).contains(width), (1...65535).contains(height), width * height <= 33_554_432,
+              faber_observe_decoded_v1(width, height, data.count),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw LiveRuntimeError.ioFailed("Invalid or incomplete mobile frame.")
         }
@@ -130,8 +117,8 @@ final class MobileVideo: @unchecked Sendable {
         let timeout = Date().addingTimeInterval(format == .consentedRGBA ? 30 : 8)
         condition.lock()
         latest = nil
-        while latest == nil && !finished && condition.wait(until: timeout) {}
-        let data = finished ? nil : latest
+        while faber_observe_video_wait_v1(latest != nil, finished) == 2 && condition.wait(until: timeout) {}
+        let data = faber_observe_video_wait_v1(latest != nil, finished) == 1 ? latest : nil
         condition.unlock()
         guard let data else {
             throw LiveRuntimeError.ioFailed("No fresh mobile video frame. Check the capture agent.")
@@ -317,13 +304,14 @@ final class MobileVideo: @unchecked Sendable {
             let value: Value
         }
         guard let status = try? JSONDecoder().decode(Status.self, from: data).value else { return false }
-        return status.ready && status.ios.simulatorVersion.wholeMatch(of: /[0-9]+(?:\.[0-9]+)+/) != nil
+        return faber_observe_wda_ready_v1(status.ready, status.ios.simulatorVersion.wholeMatch(of: /[0-9]+(?:\.[0-9]+)+/) != nil)
     }
 
     static func loopback(_ string: String) throws -> URL {
-        guard let url = URL(string: string), url.scheme == "http", let host = url.host,
-              ["localhost", "127.0.0.1", "::1"].contains(host), url.user == nil, url.password == nil,
-              let port = url.port, (1...65535).contains(port), url.query == nil, url.fragment == nil else {
+        guard let url = URL(string: string), let host = url.host, let port = url.port,
+              faber_observe_wda_url_v1(url.scheme == "http", ["localhost", "127.0.0.1", "::1"].contains(host),
+                url.user == nil && url.password == nil && url.query == nil && url.fragment == nil,
+                (1...65535).contains(port)) else {
             throw LiveRuntimeError.invalidInput("WDA must use a local simulator endpoint.")
         }
         return url

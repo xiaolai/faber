@@ -1027,6 +1027,582 @@ pub fn disk_admit(equal: u64, greater: u64) -> u64
     if equal == 1 || greater == 1 { 1 } else { 0 }
 }
 
+#[total]
+pub fn ax_keep(within: u64, filter: u64, interact: u64) -> u64
+    ensures { within ≡ 0 → filter ≡ 0 → interact ≡ 0 → result ≡ 0 }
+    ensures { within ≡ 0 → filter ≡ 0 → interact ≡ 1 → result ≡ 0 }
+    ensures { within ≡ 0 → filter ≡ 1 → interact ≡ 0 → result ≡ 0 }
+    ensures { within ≡ 0 → filter ≡ 1 → interact ≡ 1 → result ≡ 0 }
+    ensures { within ≡ 1 → filter ≡ 0 → interact ≡ 0 → result ≡ 1 }
+    ensures { within ≡ 1 → filter ≡ 0 → interact ≡ 1 → result ≡ 1 }
+    ensures { within ≡ 1 → filter ≡ 1 → interact ≡ 0 → result ≡ 0 }
+    ensures { within ≡ 1 → filter ≡ 1 → interact ≡ 1 → result ≡ 1 }
+{
+    if within == 1 && (filter == 0 || interact == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn ax_continue(budget: u64, old: u64, equal: u64) -> u64
+    ensures { budget ≡ 0 → old ≡ 0 → equal ≡ 0 → result ≡ 0 }
+    ensures { budget ≡ 0 → old ≡ 0 → equal ≡ 1 → result ≡ 0 }
+    ensures { budget ≡ 0 → old ≡ 1 → equal ≡ 0 → result ≡ 0 }
+    ensures { budget ≡ 0 → old ≡ 1 → equal ≡ 1 → result ≡ 0 }
+    ensures { budget ≡ 1 → old ≡ 0 → equal ≡ 0 → result ≡ 0 }
+    ensures { budget ≡ 1 → old ≡ 0 → equal ≡ 1 → result ≡ 0 }
+    ensures { budget ≡ 1 → old ≡ 1 → equal ≡ 0 → result ≡ 0 }
+    ensures { budget ≡ 1 → old ≡ 1 → equal ≡ 1 → result ≡ 1 }
+{
+    if budget == 1 && old == 1 && equal == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn guest_launch(local: u64, handle: u64) -> u64
+    ensures { local ≡ 0 → handle ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → handle ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → handle ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → handle ≡ 1 → result ≡ 1 }
+{
+    if local == 1 && handle == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn guest_rollback(registered: u64, stopped: u64) -> u64
+    ensures { registered ≡ 0 → stopped ≡ 0 → result ≡ 0 }
+    ensures { registered ≡ 0 → stopped ≡ 1 → result ≡ 0 }
+    ensures { registered ≡ 1 → stopped ≡ 0 → result ≡ 1 }
+    ensures { registered ≡ 1 → stopped ≡ 1 → result ≡ 0 }
+{
+    if registered == 1 && stopped == 0 { 1 } else { 0 }
+}
+
+#[total]
+pub fn rgba_frame(valid: u64, dimensions: u64, fresh: u64, complete: u64) -> u64
+    ensures { valid ≡ 0 → dimensions ≡ 0 → fresh ≡ 0 → complete ≡ 0 → result ≡ 1 }
+    ensures { valid ≡ 0 → dimensions ≡ 0 → fresh ≡ 0 → complete ≡ 1 → result ≡ 1 }
+    ensures { valid ≡ 0 → dimensions ≡ 0 → fresh ≡ 1 → complete ≡ 0 → result ≡ 1 }
+    ensures { valid ≡ 0 → dimensions ≡ 0 → fresh ≡ 1 → complete ≡ 1 → result ≡ 1 }
+    ensures { valid ≡ 0 → dimensions ≡ 1 → fresh ≡ 0 → complete ≡ 0 → result ≡ 1 }
+    ensures { valid ≡ 0 → dimensions ≡ 1 → fresh ≡ 0 → complete ≡ 1 → result ≡ 1 }
+    ensures { valid ≡ 0 → dimensions ≡ 1 → fresh ≡ 1 → complete ≡ 0 → result ≡ 1 }
+    ensures { valid ≡ 0 → dimensions ≡ 1 → fresh ≡ 1 → complete ≡ 1 → result ≡ 1 }
+    ensures { valid ≡ 1 → dimensions ≡ 0 → fresh ≡ 0 → complete ≡ 0 → result ≡ 2 }
+    ensures { valid ≡ 1 → dimensions ≡ 0 → fresh ≡ 0 → complete ≡ 1 → result ≡ 2 }
+    ensures { valid ≡ 1 → dimensions ≡ 0 → fresh ≡ 1 → complete ≡ 0 → result ≡ 2 }
+    ensures { valid ≡ 1 → dimensions ≡ 0 → fresh ≡ 1 → complete ≡ 1 → result ≡ 2 }
+    ensures { valid ≡ 1 → dimensions ≡ 1 → fresh ≡ 0 → complete ≡ 0 → result ≡ 2 }
+    ensures { valid ≡ 1 → dimensions ≡ 1 → fresh ≡ 0 → complete ≡ 1 → result ≡ 2 }
+    ensures { valid ≡ 1 → dimensions ≡ 1 → fresh ≡ 1 → complete ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 1 → dimensions ≡ 1 → fresh ≡ 1 → complete ≡ 1 → result ≡ 3 }
+{
+    if valid == 0 { 1 } else if dimensions == 0 || fresh == 0 { 2 } else if complete == 0 { 0 } else { 3 }
+}
+
+#[total]
+pub fn compressed_frame(header: u64, oversize: u64, complete: u64) -> u64
+    ensures { header ≡ 0 → oversize ≡ 0 → complete ≡ 0 → result ≡ 0 }
+    ensures { header ≡ 0 → oversize ≡ 0 → complete ≡ 1 → result ≡ 0 }
+    ensures { header ≡ 0 → oversize ≡ 1 → complete ≡ 0 → result ≡ 1 }
+    ensures { header ≡ 0 → oversize ≡ 1 → complete ≡ 1 → result ≡ 1 }
+    ensures { header ≡ 1 → oversize ≡ 0 → complete ≡ 0 → result ≡ 0 }
+    ensures { header ≡ 1 → oversize ≡ 0 → complete ≡ 1 → result ≡ 2 }
+    ensures { header ≡ 1 → oversize ≡ 1 → complete ≡ 0 → result ≡ 0 }
+    ensures { header ≡ 1 → oversize ≡ 1 → complete ≡ 1 → result ≡ 2 }
+{
+    if header == 0 && oversize == 1 { 1 } else if header == 1 && complete == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn wda_url(http: u64, local: u64, clean: u64, port: u64) -> u64
+    ensures { http ≡ 0 → local ≡ 0 → clean ≡ 0 → port ≡ 0 → result ≡ 0 }
+    ensures { http ≡ 0 → local ≡ 0 → clean ≡ 0 → port ≡ 1 → result ≡ 0 }
+    ensures { http ≡ 0 → local ≡ 0 → clean ≡ 1 → port ≡ 0 → result ≡ 0 }
+    ensures { http ≡ 0 → local ≡ 0 → clean ≡ 1 → port ≡ 1 → result ≡ 0 }
+    ensures { http ≡ 0 → local ≡ 1 → clean ≡ 0 → port ≡ 0 → result ≡ 0 }
+    ensures { http ≡ 0 → local ≡ 1 → clean ≡ 0 → port ≡ 1 → result ≡ 0 }
+    ensures { http ≡ 0 → local ≡ 1 → clean ≡ 1 → port ≡ 0 → result ≡ 0 }
+    ensures { http ≡ 0 → local ≡ 1 → clean ≡ 1 → port ≡ 1 → result ≡ 0 }
+    ensures { http ≡ 1 → local ≡ 0 → clean ≡ 0 → port ≡ 0 → result ≡ 0 }
+    ensures { http ≡ 1 → local ≡ 0 → clean ≡ 0 → port ≡ 1 → result ≡ 0 }
+    ensures { http ≡ 1 → local ≡ 0 → clean ≡ 1 → port ≡ 0 → result ≡ 0 }
+    ensures { http ≡ 1 → local ≡ 0 → clean ≡ 1 → port ≡ 1 → result ≡ 0 }
+    ensures { http ≡ 1 → local ≡ 1 → clean ≡ 0 → port ≡ 0 → result ≡ 0 }
+    ensures { http ≡ 1 → local ≡ 1 → clean ≡ 0 → port ≡ 1 → result ≡ 0 }
+    ensures { http ≡ 1 → local ≡ 1 → clean ≡ 1 → port ≡ 0 → result ≡ 0 }
+    ensures { http ≡ 1 → local ≡ 1 → clean ≡ 1 → port ≡ 1 → result ≡ 1 }
+{
+    if http == 1 && local == 1 && clean == 1 && port == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn wda_ready(ready: u64, version: u64) -> u64
+    ensures { ready ≡ 0 → version ≡ 0 → result ≡ 0 }
+    ensures { ready ≡ 0 → version ≡ 1 → result ≡ 0 }
+    ensures { ready ≡ 1 → version ≡ 0 → result ≡ 0 }
+    ensures { ready ≡ 1 → version ≡ 1 → result ≡ 1 }
+{
+    if ready == 1 && version == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn fold_valid(viewport: u64, ordered: u64, size: u64, scale: u64) -> u64
+    ensures { viewport ≡ 0 → ordered ≡ 0 → size ≡ 0 → scale ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 0 → ordered ≡ 0 → size ≡ 0 → scale ≡ 1 → result ≡ 0 }
+    ensures { viewport ≡ 0 → ordered ≡ 0 → size ≡ 1 → scale ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 0 → ordered ≡ 0 → size ≡ 1 → scale ≡ 1 → result ≡ 0 }
+    ensures { viewport ≡ 0 → ordered ≡ 1 → size ≡ 0 → scale ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 0 → ordered ≡ 1 → size ≡ 0 → scale ≡ 1 → result ≡ 0 }
+    ensures { viewport ≡ 0 → ordered ≡ 1 → size ≡ 1 → scale ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 0 → ordered ≡ 1 → size ≡ 1 → scale ≡ 1 → result ≡ 0 }
+    ensures { viewport ≡ 1 → ordered ≡ 0 → size ≡ 0 → scale ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 1 → ordered ≡ 0 → size ≡ 0 → scale ≡ 1 → result ≡ 0 }
+    ensures { viewport ≡ 1 → ordered ≡ 0 → size ≡ 1 → scale ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 1 → ordered ≡ 0 → size ≡ 1 → scale ≡ 1 → result ≡ 0 }
+    ensures { viewport ≡ 1 → ordered ≡ 1 → size ≡ 0 → scale ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 1 → ordered ≡ 1 → size ≡ 0 → scale ≡ 1 → result ≡ 0 }
+    ensures { viewport ≡ 1 → ordered ≡ 1 → size ≡ 1 → scale ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 1 → ordered ≡ 1 → size ≡ 1 → scale ≡ 1 → result ≡ 1 }
+{
+    if viewport == 1 && ordered == 1 && size == 1 && scale == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn tree_available(populated: u64, visible: u64, children: u64) -> u64
+    ensures { populated ≡ 0 → visible ≡ 0 → children ≡ 0 → result ≡ 0 }
+    ensures { populated ≡ 0 → visible ≡ 0 → children ≡ 1 → result ≡ 0 }
+    ensures { populated ≡ 0 → visible ≡ 1 → children ≡ 0 → result ≡ 0 }
+    ensures { populated ≡ 0 → visible ≡ 1 → children ≡ 1 → result ≡ 0 }
+    ensures { populated ≡ 1 → visible ≡ 0 → children ≡ 0 → result ≡ 0 }
+    ensures { populated ≡ 1 → visible ≡ 0 → children ≡ 1 → result ≡ 1 }
+    ensures { populated ≡ 1 → visible ≡ 1 → children ≡ 0 → result ≡ 1 }
+    ensures { populated ≡ 1 → visible ≡ 1 → children ≡ 1 → result ≡ 1 }
+{
+    if populated == 1 && (visible == 1 || children == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn identity_required(mac: u64, observe: u64, remote: u64, enforce: u64) -> u64
+    ensures { mac ≡ 0 → observe ≡ 0 → remote ≡ 0 → enforce ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 0 → observe ≡ 0 → remote ≡ 0 → enforce ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 0 → observe ≡ 0 → remote ≡ 1 → enforce ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 0 → observe ≡ 0 → remote ≡ 1 → enforce ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 0 → observe ≡ 1 → remote ≡ 0 → enforce ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 0 → observe ≡ 1 → remote ≡ 0 → enforce ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 0 → observe ≡ 1 → remote ≡ 1 → enforce ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 0 → observe ≡ 1 → remote ≡ 1 → enforce ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 1 → observe ≡ 0 → remote ≡ 0 → enforce ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 1 → observe ≡ 0 → remote ≡ 0 → enforce ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 1 → observe ≡ 0 → remote ≡ 1 → enforce ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 1 → observe ≡ 0 → remote ≡ 1 → enforce ≡ 1 → result ≡ 0 }
+    ensures { mac ≡ 1 → observe ≡ 1 → remote ≡ 0 → enforce ≡ 0 → result ≡ 1 }
+    ensures { mac ≡ 1 → observe ≡ 1 → remote ≡ 0 → enforce ≡ 1 → result ≡ 1 }
+    ensures { mac ≡ 1 → observe ≡ 1 → remote ≡ 1 → enforce ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 1 → observe ≡ 1 → remote ≡ 1 → enforce ≡ 1 → result ≡ 1 }
+{
+    if mac == 1 && observe == 1 && (remote == 0 || enforce == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn identity_pid(multiple: u64, valid: u64, exact: u64, reused: u64) -> u64
+    ensures { multiple ≡ 0 → valid ≡ 0 → exact ≡ 0 → reused ≡ 0 → result ≡ 2 }
+    ensures { multiple ≡ 0 → valid ≡ 0 → exact ≡ 0 → reused ≡ 1 → result ≡ 2 }
+    ensures { multiple ≡ 0 → valid ≡ 0 → exact ≡ 1 → reused ≡ 0 → result ≡ 2 }
+    ensures { multiple ≡ 0 → valid ≡ 0 → exact ≡ 1 → reused ≡ 1 → result ≡ 2 }
+    ensures { multiple ≡ 0 → valid ≡ 1 → exact ≡ 0 → reused ≡ 0 → result ≡ 1 }
+    ensures { multiple ≡ 0 → valid ≡ 1 → exact ≡ 0 → reused ≡ 1 → result ≡ 1 }
+    ensures { multiple ≡ 0 → valid ≡ 1 → exact ≡ 1 → reused ≡ 0 → result ≡ 0 }
+    ensures { multiple ≡ 0 → valid ≡ 1 → exact ≡ 1 → reused ≡ 1 → result ≡ 3 }
+    ensures { multiple ≡ 1 → valid ≡ 0 → exact ≡ 0 → reused ≡ 0 → result ≡ 1 }
+    ensures { multiple ≡ 1 → valid ≡ 0 → exact ≡ 0 → reused ≡ 1 → result ≡ 1 }
+    ensures { multiple ≡ 1 → valid ≡ 0 → exact ≡ 1 → reused ≡ 0 → result ≡ 1 }
+    ensures { multiple ≡ 1 → valid ≡ 0 → exact ≡ 1 → reused ≡ 1 → result ≡ 1 }
+    ensures { multiple ≡ 1 → valid ≡ 1 → exact ≡ 0 → reused ≡ 0 → result ≡ 1 }
+    ensures { multiple ≡ 1 → valid ≡ 1 → exact ≡ 0 → reused ≡ 1 → result ≡ 1 }
+    ensures { multiple ≡ 1 → valid ≡ 1 → exact ≡ 1 → reused ≡ 0 → result ≡ 1 }
+    ensures { multiple ≡ 1 → valid ≡ 1 → exact ≡ 1 → reused ≡ 1 → result ≡ 1 }
+{
+    if multiple != 0 { 1 } else if valid == 0 { 2 } else if exact == 0 { 1 } else if reused != 0 { 3 } else { 0 }
+}
+
+#[total]
+pub fn foreground(front: u64, owner: u64, known: u64) -> u64
+    ensures { front ≡ 0 → owner ≡ 0 → known ≡ 0 → result ≡ 0 }
+    ensures { front ≡ 0 → owner ≡ 0 → known ≡ 1 → result ≡ 0 }
+    ensures { front ≡ 0 → owner ≡ 1 → known ≡ 0 → result ≡ 0 }
+    ensures { front ≡ 0 → owner ≡ 1 → known ≡ 1 → result ≡ 0 }
+    ensures { front ≡ 1 → owner ≡ 0 → known ≡ 0 → result ≡ 0 }
+    ensures { front ≡ 1 → owner ≡ 0 → known ≡ 1 → result ≡ 0 }
+    ensures { front ≡ 1 → owner ≡ 1 → known ≡ 0 → result ≡ 0 }
+    ensures { front ≡ 1 → owner ≡ 1 → known ≡ 1 → result ≡ 1 }
+{
+    if front == 1 && owner == 1 && known == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn scene_sheet(required: u64, active: u64, owner: u64) -> u64
+    ensures { required ≡ 0 → active ≡ 0 → owner ≡ 0 → result ≡ 1 }
+    ensures { required ≡ 0 → active ≡ 0 → owner ≡ 1 → result ≡ 1 }
+    ensures { required ≡ 0 → active ≡ 1 → owner ≡ 0 → result ≡ 1 }
+    ensures { required ≡ 0 → active ≡ 1 → owner ≡ 1 → result ≡ 1 }
+    ensures { required ≡ 1 → active ≡ 0 → owner ≡ 0 → result ≡ 0 }
+    ensures { required ≡ 1 → active ≡ 0 → owner ≡ 1 → result ≡ 0 }
+    ensures { required ≡ 1 → active ≡ 1 → owner ≡ 0 → result ≡ 0 }
+    ensures { required ≡ 1 → active ≡ 1 → owner ≡ 1 → result ≡ 1 }
+{
+    if required == 0 || (active == 1 && owner == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn scene_selection(unknown: u64, covered: u64, exact: u64) -> u64
+    ensures { unknown ≡ 0 → covered ≡ 0 → exact ≡ 0 → result ≡ 0 }
+    ensures { unknown ≡ 0 → covered ≡ 0 → exact ≡ 1 → result ≡ 0 }
+    ensures { unknown ≡ 0 → covered ≡ 1 → exact ≡ 0 → result ≡ 2 }
+    ensures { unknown ≡ 0 → covered ≡ 1 → exact ≡ 1 → result ≡ 1 }
+    ensures { unknown ≡ 1 → covered ≡ 0 → exact ≡ 0 → result ≡ 0 }
+    ensures { unknown ≡ 1 → covered ≡ 0 → exact ≡ 1 → result ≡ 0 }
+    ensures { unknown ≡ 1 → covered ≡ 1 → exact ≡ 0 → result ≡ 0 }
+    ensures { unknown ≡ 1 → covered ≡ 1 → exact ≡ 1 → result ≡ 0 }
+{
+    if unknown == 1 || covered == 0 { 0 } else if exact == 1 { 1 } else { 2 }
+}
+
+#[total]
+pub fn scene_verdict(missing: u64, failure: u64) -> u64
+    ensures { missing ≡ 0 → failure ≡ 0 → result ≡ 1 }
+    ensures { missing ≡ 0 → failure ≡ 1 → result ≡ 2 }
+    ensures { missing ≡ 1 → failure ≡ 0 → result ≡ 0 }
+    ensures { missing ≡ 1 → failure ≡ 1 → result ≡ 0 }
+{
+    if missing == 1 { 0 } else if failure == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn scene_frame(stable: u64, unstable: u64) -> u64
+    ensures { stable ≡ 0 → unstable ≡ 0 → result ≡ 0 }
+    ensures { stable ≡ 0 → unstable ≡ 1 → result ≡ 0 }
+    ensures { stable ≡ 1 → unstable ≡ 0 → result ≡ 1 }
+    ensures { stable ≡ 1 → unstable ≡ 1 → result ≡ 0 }
+{
+    if stable == 1 && unstable == 0 { 1 } else { 0 }
+}
+
+#[total]
+pub fn scene_marker(route: u64, fixture: u64, value: u64) -> u64
+    ensures { route ≡ 0 → fixture ≡ 0 → value ≡ 0 → result ≡ 0 }
+    ensures { route ≡ 0 → fixture ≡ 0 → value ≡ 1 → result ≡ 0 }
+    ensures { route ≡ 0 → fixture ≡ 1 → value ≡ 0 → result ≡ 0 }
+    ensures { route ≡ 0 → fixture ≡ 1 → value ≡ 1 → result ≡ 2 }
+    ensures { route ≡ 1 → fixture ≡ 0 → value ≡ 0 → result ≡ 0 }
+    ensures { route ≡ 1 → fixture ≡ 0 → value ≡ 1 → result ≡ 1 }
+    ensures { route ≡ 1 → fixture ≡ 1 → value ≡ 0 → result ≡ 0 }
+    ensures { route ≡ 1 → fixture ≡ 1 → value ≡ 1 → result ≡ 1 }
+{
+    if value == 0 { 0 } else if route == 1 { 1 } else if fixture == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn capture_save(studio: u64, created: u64, url: u64) -> u64
+    ensures { studio ≡ 0 → created ≡ 0 → url ≡ 0 → result ≡ 2 }
+    ensures { studio ≡ 0 → created ≡ 0 → url ≡ 1 → result ≡ 2 }
+    ensures { studio ≡ 0 → created ≡ 1 → url ≡ 0 → result ≡ 1 }
+    ensures { studio ≡ 0 → created ≡ 1 → url ≡ 1 → result ≡ 2 }
+    ensures { studio ≡ 1 → created ≡ 0 → url ≡ 0 → result ≡ 0 }
+    ensures { studio ≡ 1 → created ≡ 0 → url ≡ 1 → result ≡ 0 }
+    ensures { studio ≡ 1 → created ≡ 1 → url ≡ 0 → result ≡ 0 }
+    ensures { studio ≡ 1 → created ≡ 1 → url ≡ 1 → result ≡ 0 }
+{
+    if studio != 0 { 0 } else if created == 1 && url == 0 { 1 } else { 2 }
+}
+
+#[total]
+pub fn capture_valid(success: u64, bytes: u64) -> u64
+    ensures { success ≡ 0 → bytes ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 0 → bytes ≡ 1 → result ≡ 0 }
+    ensures { success ≡ 1 → bytes ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 1 → bytes ≡ 1 → result ≡ 1 }
+{
+    if success == 1 && bytes == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn capture_origin(web: u64, http: u64, https: u64) -> u64
+    ensures { web ≡ 0 → http ≡ 0 → https ≡ 0 → result ≡ 0 }
+    ensures { web ≡ 0 → http ≡ 0 → https ≡ 1 → result ≡ 0 }
+    ensures { web ≡ 0 → http ≡ 1 → https ≡ 0 → result ≡ 0 }
+    ensures { web ≡ 0 → http ≡ 1 → https ≡ 1 → result ≡ 0 }
+    ensures { web ≡ 1 → http ≡ 0 → https ≡ 0 → result ≡ 0 }
+    ensures { web ≡ 1 → http ≡ 0 → https ≡ 1 → result ≡ 1 }
+    ensures { web ≡ 1 → http ≡ 1 → https ≡ 0 → result ≡ 1 }
+    ensures { web ≡ 1 → http ≡ 1 → https ≡ 1 → result ≡ 1 }
+{
+    if web == 1 && (http == 1 || https == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn scene_occlusion(occluded: u64, explicit: u64, verified: u64, clear: u64) -> u64
+    ensures { occluded ≡ 0 → explicit ≡ 0 → verified ≡ 0 → clear ≡ 0 → result ≡ 2 }
+    ensures { occluded ≡ 0 → explicit ≡ 0 → verified ≡ 0 → clear ≡ 1 → result ≡ 2 }
+    ensures { occluded ≡ 0 → explicit ≡ 0 → verified ≡ 1 → clear ≡ 0 → result ≡ 2 }
+    ensures { occluded ≡ 0 → explicit ≡ 0 → verified ≡ 1 → clear ≡ 1 → result ≡ 2 }
+    ensures { occluded ≡ 0 → explicit ≡ 1 → verified ≡ 0 → clear ≡ 0 → result ≡ 4 }
+    ensures { occluded ≡ 0 → explicit ≡ 1 → verified ≡ 0 → clear ≡ 1 → result ≡ 4 }
+    ensures { occluded ≡ 0 → explicit ≡ 1 → verified ≡ 1 → clear ≡ 0 → result ≡ 4 }
+    ensures { occluded ≡ 0 → explicit ≡ 1 → verified ≡ 1 → clear ≡ 1 → result ≡ 3 }
+    ensures { occluded ≡ 1 → explicit ≡ 0 → verified ≡ 0 → clear ≡ 0 → result ≡ 1 }
+    ensures { occluded ≡ 1 → explicit ≡ 0 → verified ≡ 0 → clear ≡ 1 → result ≡ 1 }
+    ensures { occluded ≡ 1 → explicit ≡ 0 → verified ≡ 1 → clear ≡ 0 → result ≡ 1 }
+    ensures { occluded ≡ 1 → explicit ≡ 0 → verified ≡ 1 → clear ≡ 1 → result ≡ 1 }
+    ensures { occluded ≡ 1 → explicit ≡ 1 → verified ≡ 0 → clear ≡ 0 → result ≡ 1 }
+    ensures { occluded ≡ 1 → explicit ≡ 1 → verified ≡ 0 → clear ≡ 1 → result ≡ 1 }
+    ensures { occluded ≡ 1 → explicit ≡ 1 → verified ≡ 1 → clear ≡ 0 → result ≡ 1 }
+    ensures { occluded ≡ 1 → explicit ≡ 1 → verified ≡ 1 → clear ≡ 1 → result ≡ 1 }
+{
+    if occluded != 0 { 1 } else if explicit == 0 { 2 } else if verified == 1 && clear == 1 { 3 } else { 4 }
+}
+
+#[total]
+pub fn scene_snapshot(unique: u64, present: u64) -> u64
+    ensures { unique ≡ 0 → present ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → present ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → present ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → present ≡ 1 → result ≡ 1 }
+{
+    if unique == 1 && present == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn scene_window(owner: u64, title: u64) -> u64
+    ensures { owner ≡ 0 → title ≡ 0 → result ≡ 0 }
+    ensures { owner ≡ 0 → title ≡ 1 → result ≡ 0 }
+    ensures { owner ≡ 1 → title ≡ 0 → result ≡ 0 }
+    ensures { owner ≡ 1 → title ≡ 1 → result ≡ 1 }
+{
+    if owner == 1 && title == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn desktop_mac(host: u64, local: u64) -> u64
+    ensures { host ≡ 0 → local ≡ 0 → result ≡ 1 }
+    ensures { host ≡ 0 → local ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → local ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → local ≡ 1 → result ≡ 0 }
+{
+    if host == 0 && local == 0 { 1 } else { 0 }
+}
+
+#[total]
+pub fn video_live(harmony: u64, sampled: u64, enabled: u64, fallback: u64) -> u64
+    ensures { harmony ≡ 0 → sampled ≡ 0 → enabled ≡ 0 → fallback ≡ 0 → result ≡ 1 }
+    ensures { harmony ≡ 0 → sampled ≡ 0 → enabled ≡ 0 → fallback ≡ 1 → result ≡ 1 }
+    ensures { harmony ≡ 0 → sampled ≡ 0 → enabled ≡ 1 → fallback ≡ 0 → result ≡ 1 }
+    ensures { harmony ≡ 0 → sampled ≡ 0 → enabled ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+    ensures { harmony ≡ 0 → sampled ≡ 1 → enabled ≡ 0 → fallback ≡ 0 → result ≡ 1 }
+    ensures { harmony ≡ 0 → sampled ≡ 1 → enabled ≡ 0 → fallback ≡ 1 → result ≡ 1 }
+    ensures { harmony ≡ 0 → sampled ≡ 1 → enabled ≡ 1 → fallback ≡ 0 → result ≡ 1 }
+    ensures { harmony ≡ 0 → sampled ≡ 1 → enabled ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+    ensures { harmony ≡ 1 → sampled ≡ 0 → enabled ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { harmony ≡ 1 → sampled ≡ 0 → enabled ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { harmony ≡ 1 → sampled ≡ 0 → enabled ≡ 1 → fallback ≡ 0 → result ≡ 1 }
+    ensures { harmony ≡ 1 → sampled ≡ 0 → enabled ≡ 1 → fallback ≡ 1 → result ≡ 0 }
+    ensures { harmony ≡ 1 → sampled ≡ 1 → enabled ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { harmony ≡ 1 → sampled ≡ 1 → enabled ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { harmony ≡ 1 → sampled ≡ 1 → enabled ≡ 1 → fallback ≡ 0 → result ≡ 0 }
+    ensures { harmony ≡ 1 → sampled ≡ 1 → enabled ≡ 1 → fallback ≡ 1 → result ≡ 0 }
+{
+    if harmony == 0 || (sampled == 0 && enabled == 1 && fallback == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn video_recovery(android: u64, existing: u64, harmony: u64) -> u64
+    ensures { android ≡ 0 → existing ≡ 0 → harmony ≡ 0 → result ≡ 0 }
+    ensures { android ≡ 0 → existing ≡ 0 → harmony ≡ 1 → result ≡ 2 }
+    ensures { android ≡ 0 → existing ≡ 1 → harmony ≡ 0 → result ≡ 0 }
+    ensures { android ≡ 0 → existing ≡ 1 → harmony ≡ 1 → result ≡ 2 }
+    ensures { android ≡ 1 → existing ≡ 0 → harmony ≡ 0 → result ≡ 0 }
+    ensures { android ≡ 1 → existing ≡ 0 → harmony ≡ 1 → result ≡ 2 }
+    ensures { android ≡ 1 → existing ≡ 1 → harmony ≡ 0 → result ≡ 1 }
+    ensures { android ≡ 1 → existing ≡ 1 → harmony ≡ 1 → result ≡ 1 }
+{
+    if android == 1 && existing == 1 { 1 } else if harmony == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn video_wait(frame: u64, finished: u64) -> u64
+    ensures { frame ≡ 0 → finished ≡ 0 → result ≡ 2 }
+    ensures { frame ≡ 0 → finished ≡ 1 → result ≡ 0 }
+    ensures { frame ≡ 1 → finished ≡ 0 → result ≡ 1 }
+    ensures { frame ≡ 1 → finished ≡ 1 → result ≡ 0 }
+{
+    if finished != 0 { 0 } else if frame != 0 { 1 } else { 2 }
+}
+
+#[total]
+pub fn device_bound(local: u64, valid: u64, matching: u64, named: u64) -> u64
+    ensures { local ≡ 0 → valid ≡ 0 → matching ≡ 0 → named ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → valid ≡ 0 → matching ≡ 0 → named ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → valid ≡ 0 → matching ≡ 1 → named ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → valid ≡ 0 → matching ≡ 1 → named ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → valid ≡ 1 → matching ≡ 0 → named ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → valid ≡ 1 → matching ≡ 0 → named ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 0 → valid ≡ 1 → matching ≡ 1 → named ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 0 → valid ≡ 1 → matching ≡ 1 → named ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → valid ≡ 0 → matching ≡ 0 → named ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → valid ≡ 0 → matching ≡ 0 → named ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → valid ≡ 0 → matching ≡ 1 → named ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → valid ≡ 0 → matching ≡ 1 → named ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → valid ≡ 1 → matching ≡ 0 → named ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → valid ≡ 1 → matching ≡ 0 → named ≡ 1 → result ≡ 0 }
+    ensures { local ≡ 1 → valid ≡ 1 → matching ≡ 1 → named ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → valid ≡ 1 → matching ≡ 1 → named ≡ 1 → result ≡ 1 }
+{
+    if local == 1 && valid == 1 && matching == 1 && named == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn avd_verified(matches: u64, booted: u64) -> u64
+    ensures { matches ≡ 0 → booted ≡ 0 → result ≡ 0 }
+    ensures { matches ≡ 0 → booted ≡ 1 → result ≡ 0 }
+    ensures { matches ≡ 1 → booted ≡ 0 → result ≡ 0 }
+    ensures { matches ≡ 1 → booted ≡ 1 → result ≡ 1 }
+{
+    if matches == 1 && booted == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn scene_enforce(primary: u64, mode: u64) -> u64
+    ensures { primary ≡ 0 → mode ≡ 0 → result ≡ 0 }
+    ensures { primary ≡ 0 → mode ≡ 1 → result ≡ 1 }
+    ensures { primary ≡ 1 → mode ≡ 0 → result ≡ 1 }
+    ensures { primary ≡ 1 → mode ≡ 1 → result ≡ 1 }
+{
+    if primary == 1 || mode == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn capture_count(platform: u64, route: u64, theme: u64) -> u64
+    ensures { platform ≡ 0 → route ≡ 0 → theme ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → route ≡ 0 → theme ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 0 → route ≡ 1 → theme ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → route ≡ 1 → theme ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → route ≡ 0 → theme ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → route ≡ 0 → theme ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → route ≡ 1 → theme ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → route ≡ 1 → theme ≡ 1 → result ≡ 1 }
+{
+    if platform == 1 && route == 1 && theme == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn ax_path(reachable: u64, matching: u64, parent: u64) -> u64
+    ensures { reachable ≡ 0 → matching ≡ 0 → parent ≡ 0 → result ≡ 0 }
+    ensures { reachable ≡ 0 → matching ≡ 0 → parent ≡ 1 → result ≡ 0 }
+    ensures { reachable ≡ 0 → matching ≡ 1 → parent ≡ 0 → result ≡ 0 }
+    ensures { reachable ≡ 0 → matching ≡ 1 → parent ≡ 1 → result ≡ 0 }
+    ensures { reachable ≡ 1 → matching ≡ 0 → parent ≡ 0 → result ≡ 0 }
+    ensures { reachable ≡ 1 → matching ≡ 0 → parent ≡ 1 → result ≡ 0 }
+    ensures { reachable ≡ 1 → matching ≡ 1 → parent ≡ 0 → result ≡ 1 }
+    ensures { reachable ≡ 1 → matching ≡ 1 → parent ≡ 1 → result ≡ 2 }
+{
+    if reachable == 0 || matching == 0 { 0 } else if parent == 0 { 1 } else { 2 }
+}
+
+#[total]
+pub fn ax_step(root: u64, parent: u64, included: u64) -> u64
+    ensures { root ≡ 0 → parent ≡ 0 → included ≡ 0 → result ≡ 0 }
+    ensures { root ≡ 0 → parent ≡ 0 → included ≡ 1 → result ≡ 0 }
+    ensures { root ≡ 0 → parent ≡ 1 → included ≡ 0 → result ≡ 0 }
+    ensures { root ≡ 0 → parent ≡ 1 → included ≡ 1 → result ≡ 2 }
+    ensures { root ≡ 1 → parent ≡ 0 → included ≡ 0 → result ≡ 0 }
+    ensures { root ≡ 1 → parent ≡ 0 → included ≡ 1 → result ≡ 1 }
+    ensures { root ≡ 1 → parent ≡ 1 → included ≡ 0 → result ≡ 0 }
+    ensures { root ≡ 1 → parent ≡ 1 → included ≡ 1 → result ≡ 1 }
+{
+    if included == 0 { 0 } else if root == 1 { 1 } else if parent == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn ax_toggle(known: u64, toggle: u64) -> u64
+    ensures { known ≡ 0 → toggle ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 0 → toggle ≡ 1 → result ≡ 2 }
+    ensures { known ≡ 1 → toggle ≡ 0 → result ≡ 1 }
+    ensures { known ≡ 1 → toggle ≡ 1 → result ≡ 1 }
+{
+    if known == 1 { 1 } else if toggle == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn selection_item(found: u64, duplicate: u64, checked: u64, off_state: u64) -> u64
+    ensures { found ≡ 0 → duplicate ≡ 0 → checked ≡ 0 → off_state ≡ 0 → result ≡ 0 }
+    ensures { found ≡ 0 → duplicate ≡ 0 → checked ≡ 0 → off_state ≡ 1 → result ≡ 0 }
+    ensures { found ≡ 0 → duplicate ≡ 0 → checked ≡ 1 → off_state ≡ 0 → result ≡ 0 }
+    ensures { found ≡ 0 → duplicate ≡ 0 → checked ≡ 1 → off_state ≡ 1 → result ≡ 0 }
+    ensures { found ≡ 0 → duplicate ≡ 1 → checked ≡ 0 → off_state ≡ 0 → result ≡ 0 }
+    ensures { found ≡ 0 → duplicate ≡ 1 → checked ≡ 0 → off_state ≡ 1 → result ≡ 0 }
+    ensures { found ≡ 0 → duplicate ≡ 1 → checked ≡ 1 → off_state ≡ 0 → result ≡ 0 }
+    ensures { found ≡ 0 → duplicate ≡ 1 → checked ≡ 1 → off_state ≡ 1 → result ≡ 0 }
+    ensures { found ≡ 1 → duplicate ≡ 0 → checked ≡ 0 → off_state ≡ 0 → result ≡ 0 }
+    ensures { found ≡ 1 → duplicate ≡ 0 → checked ≡ 0 → off_state ≡ 1 → result ≡ 2 }
+    ensures { found ≡ 1 → duplicate ≡ 0 → checked ≡ 1 → off_state ≡ 0 → result ≡ 1 }
+    ensures { found ≡ 1 → duplicate ≡ 0 → checked ≡ 1 → off_state ≡ 1 → result ≡ 1 }
+    ensures { found ≡ 1 → duplicate ≡ 1 → checked ≡ 0 → off_state ≡ 0 → result ≡ 0 }
+    ensures { found ≡ 1 → duplicate ≡ 1 → checked ≡ 0 → off_state ≡ 1 → result ≡ 0 }
+    ensures { found ≡ 1 → duplicate ≡ 1 → checked ≡ 1 → off_state ≡ 0 → result ≡ 0 }
+    ensures { found ≡ 1 → duplicate ≡ 1 → checked ≡ 1 → off_state ≡ 1 → result ≡ 0 }
+{
+    if found == 0 || duplicate == 1 { 0 } else if checked == 1 { 1 } else if off_state == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn capture_cell(allowed: u64, themes: u64, capacity: u64) -> u64
+    ensures { allowed ≡ 0 → themes ≡ 0 → capacity ≡ 0 → result ≡ 0 }
+    ensures { allowed ≡ 0 → themes ≡ 0 → capacity ≡ 1 → result ≡ 0 }
+    ensures { allowed ≡ 0 → themes ≡ 1 → capacity ≡ 0 → result ≡ 0 }
+    ensures { allowed ≡ 0 → themes ≡ 1 → capacity ≡ 1 → result ≡ 0 }
+    ensures { allowed ≡ 1 → themes ≡ 0 → capacity ≡ 0 → result ≡ 2 }
+    ensures { allowed ≡ 1 → themes ≡ 0 → capacity ≡ 1 → result ≡ 2 }
+    ensures { allowed ≡ 1 → themes ≡ 1 → capacity ≡ 0 → result ≡ 2 }
+    ensures { allowed ≡ 1 → themes ≡ 1 → capacity ≡ 1 → result ≡ 1 }
+{
+    if allowed == 0 { 0 } else if themes == 1 && capacity == 1 { 1 } else { 2 }
+}
+
+#[total]
+pub fn capture_status(valid: u64, visual: u64, failed: u64) -> u64
+    ensures { valid ≡ 0 → visual ≡ 0 → failed ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 0 → visual ≡ 0 → failed ≡ 1 → result ≡ 0 }
+    ensures { valid ≡ 0 → visual ≡ 1 → failed ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 0 → visual ≡ 1 → failed ≡ 1 → result ≡ 0 }
+    ensures { valid ≡ 1 → visual ≡ 0 → failed ≡ 0 → result ≡ 1 }
+    ensures { valid ≡ 1 → visual ≡ 0 → failed ≡ 1 → result ≡ 1 }
+    ensures { valid ≡ 1 → visual ≡ 1 → failed ≡ 0 → result ≡ 1 }
+    ensures { valid ≡ 1 → visual ≡ 1 → failed ≡ 1 → result ≡ 0 }
+{
+    if valid == 1 && (visual == 0 || failed == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn capture_target(all: u64, matched: u64) -> u64
+    ensures { all ≡ 0 → matched ≡ 0 → result ≡ 0 }
+    ensures { all ≡ 0 → matched ≡ 1 → result ≡ 2 }
+    ensures { all ≡ 1 → matched ≡ 0 → result ≡ 1 }
+    ensures { all ≡ 1 → matched ≡ 1 → result ≡ 1 }
+{
+    if all == 1 { 1 } else if matched == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn capture_session(save: u64, created: u64, url: u64) -> u64
+    ensures { save ≡ 0 → created ≡ 0 → url ≡ 0 → result ≡ 0 }
+    ensures { save ≡ 0 → created ≡ 0 → url ≡ 1 → result ≡ 0 }
+    ensures { save ≡ 0 → created ≡ 1 → url ≡ 0 → result ≡ 0 }
+    ensures { save ≡ 0 → created ≡ 1 → url ≡ 1 → result ≡ 0 }
+    ensures { save ≡ 1 → created ≡ 0 → url ≡ 0 → result ≡ 1 }
+    ensures { save ≡ 1 → created ≡ 0 → url ≡ 1 → result ≡ 1 }
+    ensures { save ≡ 1 → created ≡ 1 → url ≡ 0 → result ≡ 0 }
+    ensures { save ≡ 1 → created ≡ 1 → url ≡ 1 → result ≡ 2 }
+{
+    if save == 0 { 0 } else if created == 0 { 1 } else if url == 1 { 2 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -1050,7 +1626,7 @@ fn main() {
         let complete: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let eligible = gate(unique, visible, enabled, gradable, rules, route, frame);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
             replay_status(closed, expired, frozen, identity), eligible, verdict(eligible, failed, complete),
             cell(closed,expired,frozen,allow,writer,identity,failed,complete),
             summary(unique,frozen,visible,failed,complete),
@@ -1071,6 +1647,9 @@ fn main() {
             describe_gate(closed,expired,frozen), dry_error(identity,unique,enabled), provenance_route(visible,frame,rules),
             vm_signal(closed,expired,frozen,allow), pid_cleanup(expired,frozen), guest_setup(frozen,allow,writer,identity), vm_template(allow,writer,identity), backend(writer,identity,unique,visible,enabled), linux_isolation(identity,unique,visible,enabled), origin(unique,visible,enabled), portable_file(visible,enabled,gradable), digest_check(enabled,gradable,rules,route,frame), mobile_input(gradable,rules,route), android_image(rules,route,frame,failed), android_device(route,frame,failed,complete), ios_pin(frame,failed,complete), wda_cache(failed,complete), harmony_candidate(complete,closed,expired), harmony_portal(closed,expired), installation(expired,frozen,allow,writer,identity), lan_golden(frozen,allow,writer,identity), windows_import(allow,writer,identity,unique), vm_source(writer,identity,unique), vm_inventory(identity,unique,visible),
             sim_action(closed,expired), mobile_device(expired,frozen,allow,writer), runtime_format(frozen,allow,writer,identity,unique), harmony_source(allow,writer,identity), harmony_cli(writer,identity,unique,visible), harmony_verify(identity), vm_iso(unique,visible,enabled), vm_qualification(visible,enabled,gradable,rules), vm_proof(enabled,gradable), vm_catalog(gradable,rules,route,frame), vm_watcher(rules,route,frame), vm_required(route,frame,failed,complete), vm_checkpoint(frame,failed,complete,closed), vm_can_start(failed,complete,closed),
-            image_kind(closed,expired,frozen,allow), image_stage(expired,frozen,allow,writer,identity), image_unattend(frozen,allow,writer), image_produced(allow,writer), image_golden(writer,identity,unique), image_copy(identity,unique), disk_admit(unique,visible));
+            image_kind(closed,expired,frozen,allow), image_stage(expired,frozen,allow,writer,identity), image_unattend(frozen,allow,writer), image_produced(allow,writer), image_golden(writer,identity,unique), image_copy(identity,unique), disk_admit(unique,visible),
+            ax_keep(closed,expired,frozen), ax_continue(expired,frozen,allow), guest_launch(frozen,allow), guest_rollback(allow,writer), rgba_frame(writer,identity,unique,visible), compressed_frame(identity,unique,visible), wda_url(unique,visible,enabled,gradable), wda_ready(visible,enabled), fold_valid(enabled,gradable,rules,route), tree_available(gradable,rules,route), identity_required(rules,route,frame,failed), identity_pid(route,frame,failed,complete), foreground(frame,failed,complete), scene_sheet(failed,complete,closed), scene_selection(complete,closed,expired), scene_verdict(closed,expired), scene_frame(expired,frozen), scene_marker(frozen,allow,writer), capture_save(allow,writer,identity), capture_valid(writer,identity), capture_origin(identity,unique,visible), scene_occlusion(unique,visible,enabled,gradable), scene_snapshot(visible,enabled), scene_window(enabled,gradable), desktop_mac(gradable,rules),
+            video_live(closed,expired,frozen,allow), video_recovery(expired,frozen,allow), video_wait(frozen,allow), device_bound(allow,writer,identity,unique), avd_verified(writer,identity), scene_enforce(identity,unique), capture_count(unique,visible,enabled),
+            ax_path(closed,expired,frozen), ax_step(expired,frozen,allow), ax_toggle(frozen,allow), selection_item(allow,writer,identity,unique), capture_cell(writer,identity,unique), capture_status(identity,unique,visible), capture_target(unique,visible), capture_session(visible,enabled,gradable));
     }
 }

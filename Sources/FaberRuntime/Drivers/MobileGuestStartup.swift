@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// A launcher can roll back only the child it created. Neither a matching AVD
@@ -51,7 +52,8 @@ final class MobileGuestStartup {
 
     func launch(_ command: RuntimeCommandSpec, detached: RuntimeCommandSpec,
                 host: String?, executor: any RuntimeCommandExecutor) throws {
-        if host == nil, let launcher = executor as? any MobileGuestLaunching {
+        let launcher = executor as? any MobileGuestLaunching
+        if faber_observe_guest_launch_v1(host == nil, launcher != nil), let launcher {
             stopOwnedChild = try launcher.launchMobileGuest(command)
         } else {
             // A detached remote shell has no transferable Process handle.
@@ -63,7 +65,7 @@ final class MobileGuestStartup {
     func rollback(_ failure: any Error) -> any Error {
         let stop = stopOwnedChild
         stopOwnedChild = nil
-        guard let stop, !stop() else { return failure }
+        guard faber_observe_guest_rollback_v1(stop != nil, stop?() ?? false) else { return failure }
         return LiveRuntimeError.ioFailed("Mobile startup failed. Shutdown of the newly launched guest could not be verified. \(failure.localizedDescription)")
     }
 }

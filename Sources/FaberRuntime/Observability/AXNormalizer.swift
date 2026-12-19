@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -107,7 +108,8 @@ public enum AXNormalizer {
         var nodes: [InspectNode] = []
         var next = 1
         func visit(_ node: RawAccessibilityNode, parent: String?, level: UInt) throws {
-            if let depth, level > depth { return }
+            let included = faber_observe_ax_keep_v1(level <= (depth ?? .max), false, node.interactive)
+            guard faber_observe_ax_step_v1(level == 1, parent != nil, included) != 0 else { return }
             let ref = "@e\(next)"
             next += 1
             let bounds = try AgentRect(x: node.x, y: node.y, width: node.width, height: node.height)
@@ -149,7 +151,11 @@ public enum AXNormalizer {
             inspect.isLargeText = node.isLargeText
             inspect.isUIComponent = node.isUIComponent
             inspect.fontCJKVerified = node.fontCJKVerified
-            inspect.toggleState = node.toggleState ?? (Self.isToggleRole(node.role) ? .unknown : nil)
+            switch faber_observe_ax_toggle_v1(node.toggleState != nil, Self.isToggleRole(node.role)) {
+            case 1: inspect.toggleState = node.toggleState
+            case 2: inspect.toggleState = .unknown
+            default: inspect.toggleState = nil
+            }
             nodes.append(inspect)
             for child in node.children {
                 try visit(child, parent: ref, level: level + 1)
@@ -164,9 +170,7 @@ public enum AXNormalizer {
     /// Returns true when the accessibility role represents a toggle/checkbox/switch control
     /// whose missing state must explicitly normalize to `.unknown` (never `.off` or `.on`).
     public static func isToggleRole(_ rawRole: String) -> Bool {
-        let letters = rawRole.lowercased().filter(\.isLetter)
-        let role = letters.hasPrefix("ax") ? String(letters.dropFirst(2)) : letters
-        return ["checkbox", "switch", "togglebutton", "toggle", "radiobutton"].contains(role)
+        !rawRole.utf8.contains(0) && faber_observe_text_v1(rawRole, 0) == 1
     }
 }
 
@@ -179,6 +183,7 @@ package struct AXIdentityIndex: Sendable {
     }
 
     private let elements: [String: Element]
+    private let references: [String: Int]
 
     package init(_ tree: [InspectNode]) {
         var index = [String: Element]()
@@ -187,17 +192,19 @@ package struct AXIdentityIndex: Sendable {
             index[ref] = Element(role: node.role, name: node.name, nativeId: node.nativeId, parentRef: node.parentRef)
         }
         elements = index
+        references = Dictionary(uniqueKeysWithValues: index.keys.enumerated().map { ($0.element, $0.offset + 1) })
     }
 
     package func matchesPath(to node: InspectNode, in current: AXIdentityIndex) -> Bool {
-        var cursor = node.ref
-        var remaining = elements.count
-        while let ref = cursor {
-            guard remaining > 0, let old = elements[ref], current.elements[ref] == old else { return false }
-            remaining -= 1
-            cursor = old.parentRef
+        guard let ref = node.ref, let start = references[ref] else { return false }
+        var links = [FaberAXLink](repeating: .init(), count: elements.count)
+        for (ref, old) in elements {
+            guard let index = references[ref] else { return false }
+            // Zero denotes a root. An unresolved parent must fail traversal.
+            let parent = old.parentRef.map { references[$0] ?? (elements.count + 1) } ?? 0
+            links[index - 1] = FaberAXLink(parent: parent, matching: current.elements[ref] == old)
         }
-        return node.ref != nil
+        return faber_observe_path_v1(links, links.count, start)
     }
 }
 
@@ -208,7 +215,7 @@ extension AXNormalizer {
         return tree.filter { node in
             let depth = (node.parentRef.flatMap { levels[$0] } ?? 0) + 1
             if let ref = node.ref { levels[ref] = depth }
-            return depth <= (request.depth ?? .max) && (request.interactive != true || node.interactive)
+            return faber_observe_ax_keep_v1(depth <= (request.depth ?? .max), request.interactive == true, node.interactive)
         }
     }
 }
