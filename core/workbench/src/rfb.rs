@@ -69,13 +69,37 @@ fn handshake(io: &mut (impl Read + Write)) -> Result<(usize, usize)> {
     Ok((w, h))
 }
 
+/// Ignore bounded asynchronous traffic. The console never imports the peer
+/// clipboard. Refuse excessive messages and unknown types before decoding.
+fn update_header(io: &mut impl Read) -> Result<usize> {
+    let mut budget = 1024 * 1024;
+    for _ in 0..=16 {
+        match read::<1>(io)?[0] {
+            0 => {
+                read::<1>(io)?;
+                return word(io);
+            }
+            2 => {}
+            3 => {
+                read::<3>(io)?;
+                let len = long(io)?;
+                check(len <= budget)?;
+                budget -= len;
+                let mut discard = io.take(len as u64);
+                check(std::io::copy(&mut discard, &mut std::io::sink())? == len as u64)?;
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Err(invalid())
+}
+
 fn capture(io: &mut (impl Read + Write), w: usize, h: usize) -> Result<Vec<u8>> {
     let mut request = vec![3, 0, 0, 0, 0, 0];
     request.extend((w as u16).to_be_bytes());
     request.extend((h as u16).to_be_bytes());
     io.write_all(&request)?;
-    check(read::<2>(io)?[0] == 0)?;
-    let count = word(io)?;
+    let count = update_header(io)?;
     check((1..=4096).contains(&count))?;
     let mut pixels = vec![0; w * h * 4];
     let mut covered = vec![false; w * h];
@@ -200,9 +224,23 @@ fn input(io: &mut impl Write, a: &Action, text: &str) -> Result<()> {
             check(!text.is_empty())?;
             let mut data = Vec::new();
             let mut append = |code: u32| {
-                for down in [1, 0] {
+                // Send explicit Shift_L transitions for the US ASCII layer.
+                // A keysym alone need not synthesize a modifier in QEMU.
+                const SHIFT: u32 = 0xffe1;
+                let shifted = char::from_u32(code).is_some_and(|c| {
+                    c.is_ascii_uppercase() || r##"~!@#$%^&*()_+{}|:"<>?"##.contains(c)
+                });
+                let mut event = |keysym: u32, down: u8| {
                     data.extend([4, down, 0, 0]);
-                    data.extend(code.to_be_bytes());
+                    data.extend(keysym.to_be_bytes());
+                };
+                if shifted {
+                    event(SHIFT, 1)
+                }
+                event(code, 1);
+                event(code, 0);
+                if shifted {
+                    event(SHIFT, 0)
                 }
             };
             if a.op == 4 {
@@ -371,6 +409,49 @@ mod tests {
             assert!(capture(&mut a, 2, 1).is_err());
         }
     }
+    #[test]
+    fn asynchronous_events_are_bounded_and_skipped_before_pixels() {
+        let data = [2, 3, 0, 0, 0, 0, 0, 0, 3, 97, 98, 99, 2, 0, 0, 0, 7, 42];
+        let mut io = &data[..];
+        assert_eq!(update_header(&mut io).unwrap(), 7);
+        assert_eq!(io, &[42]);
+        for bytes in [
+            &[2; 17][..],
+            &[3, 0, 0, 0, 0, 16, 0, 1],
+            &[3, 0, 0, 0, 0, 0, 0, 2, 42],
+            &[99],
+        ] {
+            assert!(update_header(&mut &bytes[..]).is_err());
+        }
+    }
+
+    #[test]
+    fn shifts_are_bracketed_even_next_to_unshifted_text() {
+        let mut buf = Vec::new();
+        input(&mut buf, &action(3), "A!b").unwrap();
+        let (events, tail) = buf.as_chunks::<8>();
+        assert!(tail.is_empty());
+        let codes = events
+            .iter()
+            .map(|e| (e[1], u16::from_be_bytes([e[6], e[7]])))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            codes,
+            [
+                (1, 0xffe1),
+                (1, 65),
+                (0, 65),
+                (0, 0xffe1),
+                (1, 0xffe1),
+                (1, 33),
+                (0, 33),
+                (0, 0xffe1),
+                (1, 98),
+                (0, 98)
+            ]
+        );
+    }
+
     #[test]
     fn wheel_maps_bottom_edge_and_releases_buttons() {
         let mut a = action(5);
