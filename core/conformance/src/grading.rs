@@ -204,7 +204,14 @@ pub fn request(line: &str) -> Option<String> {
             }
             .to_string()
         }
-        _ => return crate::rules::decide(op, &f),
+        _ => {
+            return crate::rules::decide(op, &f)
+                .or_else(|| crate::catalog::decide(op, &f))
+                .or_else(|| crate::registry::decide(op, &f))
+                .or_else(|| crate::guidelines::decide(op, &f))
+                .or_else(|| crate::evidence::decide(op, &f))
+                .or_else(|| crate::controls::decide(op, &f))
+        }
     })
 }
 fn hex(ch: u8) -> Option<u32> {

@@ -81,7 +81,7 @@ pub fn decide(op: &str, f: &[&str]) -> Option<String> {
             let [a, b, c, d, e, g] = bits(f)?;
             identity(a, b, c, d, e, g).to_string()
         }
-        _ => return crate::evidence::decide(op, f),
+        _ => return None,
     })
 }
 

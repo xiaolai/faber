@@ -15,7 +15,7 @@ from .common import (
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
-    has_token_arithmetic,
+    mobile_dimension,
     is_token_definition_file,
     line_at_offset,
     split_top_level_args,
@@ -36,23 +36,6 @@ KT_LAYOUT_CALLEES: Set[str] = {
     "Spacer",
     ".offset",
 }
-
-KT_NUMERIC_LABELS = {
-    "all",
-    "horizontal",
-    "vertical",
-    "start",
-    "top",
-    "end",
-    "bottom",
-    "width",
-    "height",
-    "size",
-    "space",
-    "x",
-    "y",
-}
-
 
 def _extract_kt_constants(code: str) -> Dict[str, float]:
     consts: Dict[str, float] = {}
@@ -83,20 +66,18 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
     # TOK-001: Laundering object/class
     for m in re.finditer(r"\b(?:object|class)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", code):
         name = m.group(1)
-        if name in {"DSTokens", "DS"}:
-            continue
-        if LAUNDERING_CONTAINER_RE.search(name):
-            body, _ = extract_brace_block(code, m.end() - 1)
-            if re.search(r"\bval\s+\w+\s*=\s*\d+(?:\.\d+)?(?:\.(?:dp|sp))?", body):
-                findings.append(
-                    make_finding(
-                        "TOK-001",
-                        f"Local metrics laundering object '{name}' defines raw numeric layout constants.",
-                        path=file_str,
-                        line=line_at_offset(code, m.start()),
-                        snippet=m.group(0),
-                    )
+        body, _ = extract_brace_block(code, m.end() - 1)
+        raw = re.search(r"\bval\s+\w+\s*=\s*\d+(?:\.\d+)?(?:\.(?:dp|sp))?", body)
+        if evaluate("mobile-container", name, bool(LAUNDERING_CONTAINER_RE.search(name)), bool(raw)):
+            findings.append(
+                make_finding(
+                    "TOK-001",
+                    f"Local metrics laundering object '{name}' defines raw numeric layout constants.",
+                    path=file_str,
+                    line=line_at_offset(code, m.start()),
+                    snippet=m.group(0),
                 )
+            )
 
     # TOK-001: Layout modifiers & token arithmetic
     for call in extract_balanced_calls(code, KT_LAYOUT_CALLEES):
@@ -105,12 +86,12 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
                 label, val_expr = arg.split("=", 1)
                 label = label.strip()
                 val_expr = val_expr.strip()
-                if label not in KT_NUMERIC_LABELS:
-                    continue
             else:
+                label = None
                 val_expr = arg.strip()
 
-            if has_token_arithmetic(val_expr, KT_TOKEN_PREFIXES):
+            action, folded = mobile_dimension("kotlin", label, val_expr, KT_TOKEN_PREFIXES, local_consts)
+            if action == 1:
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -122,7 +103,7 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
                 )
                 continue
 
-            if LAUNDERING_CONTAINER_RE.search(val_expr) and not any(p in val_expr for p in KT_TOKEN_PREFIXES):
+            if action == 2:
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -134,8 +115,7 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
                 )
                 continue
 
-            folded = try_fold_numeric_expr(val_expr, local_consts)
-            if evaluate("numeric", "layout", folded if folded is not None else "none"):
+            if action == 3:
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -162,7 +142,7 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
     # TOK-003: Stray HorizontalDivider / Divider
     for m in re.finditer(r"\b(?:HorizontalDivider|VerticalDivider|Divider)\s*\(", code):
         line_no = line_at_offset(code, m.start())
-        if not has_allow_comment(raw_lines, line_no, "semantic-separator"):
+        if evaluate("detector", True, has_allow_comment(raw_lines, line_no, "semantic-separator"), False, False):
             findings.append(
                 make_finding(
                     "TOK-003",
@@ -190,7 +170,7 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
     # XPL-002: Android bottom dock / IME composable missing imePadding() / navigationBarsPadding()
     for m in re.finditer(r"@Composable\s+fun\s+([A-Za-z_][A-Za-z0-9_]*(?:Dock|Composer|InputBar|ImeRoot|BottomBar)[A-Za-z0-9_]*)\s*\([^)]*\)\s*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
-        if "imePadding(" not in body and "navigationBarsPadding(" not in body and "windowInsetsPadding(" not in body:
+        if evaluate("mobile-insets", "imePadding(" in body, "navigationBarsPadding(" in body, "windowInsetsPadding(" in body):
             findings.append(
                 make_finding(
                     "XPL-002",
@@ -204,7 +184,7 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
     # STA-001: onKeyEvent / onPreviewKeyEvent missing composing guard
     for m in re.finditer(r"\.(?:onKeyEvent|onPreviewKeyEvent)\s*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
-        if "Key.Enter" in body and "isComposing" not in body and "Composing" not in body:
+        if evaluate("mobile-guard", "Key.Enter" in body, "isComposing" in body, "Composing" in body):
             findings.append(
                 make_finding(
                     "STA-001",

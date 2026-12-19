@@ -17,7 +17,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
-
 from urllib.parse import quote
 
 from ..core_adapter import evaluate
@@ -666,6 +665,16 @@ def try_fold_numeric_expr(expr: str, local_constants: Optional[Dict[str, float]]
     except SyntaxError:
         return None
     return _eval_numeric_ast(tree.body)
+
+
+def mobile_dimension(language: str, key: Optional[str], expr: str, prefixes: Sequence[str],
+                     constants: Dict[str, float]) -> Tuple[int, Optional[float]]:
+    folded = try_fold_numeric_expr(expr, constants)
+    label = "@" if key is None else quote(key) or "-"
+    action = evaluate("mobile-dimension", language, label, folded if folded is not None else "none",
+                      bool(re.fullmatch(r"['\"]\d+%['\"]", expr)), has_token_arithmetic(expr, prefixes),
+                      bool(LAUNDERING_CONTAINER_RE.search(expr)), any(p in expr for p in prefixes))
+    return action, folded
 
 
 def has_token_arithmetic(expr: str, token_prefixes: Sequence[str]) -> bool:

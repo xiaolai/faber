@@ -10,12 +10,11 @@ from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
     generated_source,
-    LAUNDERING_CONTAINER_RE,
     extract_balanced_calls,
     extract_brace_block,
     find_placeholders,
     has_allow_comment,
-    has_token_arithmetic,
+    mobile_dimension,
     is_non_color_hex_literal,
     is_token_definition_file,
     line_at_offset,
@@ -78,9 +77,8 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
                 k, val_expr = entry.split(":", 1)
                 k = k.strip()
                 val_expr = val_expr.strip()
-                if k not in {"space", "top", "bottom", "left", "right", "width", "height"}:
-                    continue
-                if has_token_arithmetic(val_expr, ARKTS_TOKEN_PREFIXES):
+                action, folded = mobile_dimension("arkts", k, val_expr, ARKTS_TOKEN_PREFIXES, local_consts)
+                if action == 1:
                     findings.append(
                         make_finding(
                             "TOK-001",
@@ -91,8 +89,7 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
                         )
                     )
                     continue
-                folded = try_fold_numeric_expr(val_expr, local_consts)
-                if evaluate("numeric", "layout", folded if folded is not None else "none"):
+                if action == 3:
                     findings.append(
                         make_finding(
                             "TOK-001",
@@ -106,10 +103,8 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
 
         # Direct argument
         val_expr = args_text
-        # Allow percentage strings like '100%'
-        if re.fullmatch(r"['\"]\d+%['\"]", val_expr):
-            continue
-        if has_token_arithmetic(val_expr, ARKTS_TOKEN_PREFIXES):
+        action, folded = mobile_dimension("arkts", None, val_expr, ARKTS_TOKEN_PREFIXES, local_consts)
+        if action == 1:
             findings.append(
                 make_finding(
                     "TOK-001",
@@ -120,7 +115,7 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
                 )
             )
             continue
-        if LAUNDERING_CONTAINER_RE.search(val_expr) and not any(p in val_expr for p in ARKTS_TOKEN_PREFIXES):
+        if action == 2:
             findings.append(
                 make_finding(
                     "TOK-001",
@@ -131,8 +126,7 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
                 )
             )
             continue
-        folded = try_fold_numeric_expr(val_expr, local_consts)
-        if evaluate("numeric", "layout", folded if folded is not None else "none"):
+        if action == 3:
             findings.append(
                 make_finding(
                     "TOK-001",
@@ -161,7 +155,7 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
     # TOK-003: Stray Divider()
     for m in re.finditer(r"\bDivider\s*\(\s*\)", code):
         line_no = line_at_offset(code, m.start())
-        if not has_allow_comment(raw_lines, line_no, "semantic-separator"):
+        if evaluate("detector", True, has_allow_comment(raw_lines, line_no, "semantic-separator"), False, False):
             findings.append(
                 make_finding(
                     "TOK-003",
@@ -175,7 +169,7 @@ def analyze_arkts(path: Path, source: str) -> List[Finding]:
     # STA-001: onKeyEvent missing composing guard
     for m in re.finditer(r"\.onKeyEvent\s*\([^)]*=>\s*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
-        if "KEYCODE_ENTER" in body and "isComposing" not in body:
+        if evaluate("mobile-guard", "KEYCODE_ENTER" in body, "isComposing" in body, False):
             findings.append(
                 make_finding(
                     "STA-001",

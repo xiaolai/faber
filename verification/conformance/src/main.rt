@@ -601,6 +601,64 @@ pub fn clean_probe(exists:u64,bad:u64,good:u64) -> u64
     if (exists == 1) & (bad == 1) & (good == 0) { 1 } else { 0 }
 }
 
+#[total]
+pub fn window(backdrop:u64,custom:u64,web:u64,sidecar:u64) -> u64
+    ensures { backdrop ≡ 0 → custom ≡ 0 → web ≡ 0 → result ≡ 1 }
+    ensures { backdrop ≡ 1 → web ≡ 1 → sidecar ≡ 0 → result ≡ 2 }
+    ensures { backdrop ≡ 0 → custom ≡ 0 → web ≡ 1 → sidecar ≡ 0 → result ≡ 3 }
+    ensures { custom ≡ 1 → sidecar ≡ 1 → result ≡ 0 }
+    ensures { backdrop ≡ 1 → web ≡ 0 → result ≡ 0 }
+{
+    let x:u64 = if (backdrop == 0) & (custom == 0) { 1 } else { 0 };
+    let y:u64 = if (web == 1) & (sidecar == 0) { 2 } else { 0 };
+    x | y
+}
+
+#[total]
+pub fn icon_name(button:u64,icon:u64,text:u64,name:u64) -> u64
+    ensures { button ≡ 0 → result ≡ 0 }
+    ensures { icon ≡ 0 → result ≡ 0 }
+    ensures { text ≡ 1 → result ≡ 0 }
+    ensures { name ≡ 1 → result ≡ 0 }
+    ensures { button ≡ 1 → icon ≡ 1 → text ≡ 0 → name ≡ 0 → result ≡ 1 }
+{
+    if (button == 1) & (icon == 1) & (text == 0) & (name == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn xaml_color(property:u64,hex:u64,traffic:u64,token:u64) -> u64
+    ensures { property ≡ 0 → result ≡ 0 }
+    ensures { hex ≡ 0 → result ≡ 0 }
+    ensures { property ≡ 1 → hex ≡ 1 → traffic ≡ 1 → result ≡ 1 }
+    ensures { property ≡ 1 → hex ≡ 1 → traffic ≡ 0 → token ≡ 0 → result ≡ 2 }
+    ensures { traffic ≡ 0 → token ≡ 1 → result ≡ 0 }
+{
+    if (property == 0) | (hex == 0) { 0 } else if traffic == 1 { 1 } else if token == 0 { 2 } else { 0 }
+}
+
+#[total]
+pub fn dimension(eligible:u64,percent:u64,arithmetic:u64,container:u64,token:u64,raw:u64) -> u64
+    ensures { eligible ≡ 0 → result ≡ 0 }
+    ensures { percent ≡ 1 → result ≡ 0 }
+    ensures { eligible ≡ 1 → percent ≡ 0 → arithmetic ≡ 1 → result ≡ 1 }
+    ensures { eligible ≡ 1 → percent ≡ 0 → arithmetic ≡ 0 → container ≡ 1 → token ≡ 0 → result ≡ 2 }
+    ensures { eligible ≡ 1 → percent ≡ 0 → arithmetic ≡ 0 → container ≡ 0 → raw ≡ 1 → result ≡ 3 }
+    ensures { arithmetic ≡ 0 → token ≡ 1 → raw ≡ 0 → result ≡ 0 }
+{
+    if (eligible == 0) | (percent == 1) { 0 } else if arithmetic == 1 { 1 }
+    else if (container == 1) & (token == 0) { 2 } else if raw == 1 { 3 } else { 0 }
+}
+
+#[total]
+pub fn insets(ime:u64,nav:u64,window:u64) -> u64
+    ensures { ime ≡ 1 → result ≡ 0 }
+    ensures { nav ≡ 1 → result ≡ 0 }
+    ensures { window ≡ 1 → result ≡ 0 }
+    ensures { ime ≡ 0 → nav ≡ 0 → window ≡ 0 → result ≡ 1 }
+{
+    if (ime == 0) & (nav == 0) & (window == 0) { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -653,6 +711,12 @@ fn main() {
                 visible(v0,v1,v2,v3),
                 radar_policy(v0,v1),
                 clean_probe(v0,v1,v2));
+            println!("{} {} {} {} {}",
+                window(v0,v1,v2,v3),
+                icon_name(v0,v1,v2,v3),
+                xaml_color(v0,v1,v2,v3),
+                dimension(v0,v1,v2,v3,v4,v5),
+                insets(v0,v1,v2));
             continue;
         }
         let mut fields = line.split_whitespace();

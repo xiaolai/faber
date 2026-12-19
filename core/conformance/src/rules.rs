@@ -97,7 +97,7 @@ pub fn decide(op: &str, f: &[&str]) -> Option<String> {
             )
             .to_string()
         }
-        _ => return crate::catalog::decide(op, f),
+        _ => return None,
     })
 }
 

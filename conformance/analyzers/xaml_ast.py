@@ -6,45 +6,12 @@ import re
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 from pathlib import Path
+from urllib.parse import quote
 from typing import Dict, List, Tuple
 
 from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import generated_source, HEX_COLOR_RE, PLACEHOLDER_PATTERNS, is_token_definition_file
-
-XAML_NUMERIC_ATTRS = frozenset({
-    "Margin",
-    "Padding",
-    "CornerRadius",
-    "Spacing",
-    "Width",
-    "Height",
-    "MinWidth",
-    "MaxWidth",
-    "MinHeight",
-    "MaxHeight",
-    "FontSize",
-})
-
-XAML_COLOR_ATTRS = frozenset({
-    "Background",
-    "Foreground",
-    "BorderBrush",
-    "Fill",
-    "Stroke",
-    "Color",
-})
-
-MACOS_TRAFFIC_LIGHT_HEXES = frozenset({
-    "#FF5F56",
-    "#FFBD2E",
-    "#27C93F",
-    "#FFFF5F56",
-    "#FFFFBD2E",
-    "#FF27C93F",
-})
-
-ICON_BUTTON_TAGS = frozenset({"AppBarButton", "Button"})
 
 
 def _local_tag(tag: str) -> str:
@@ -162,7 +129,10 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
             _local_tag(e.tag) in {"MicaBackdrop", "DesktopAcrylicBackdrop"}
             for e in root.iter()
         )
-        if not has_native_backdrop and "faber-allow: custom-backdrop" not in source:
+        webview_child = next((c for c in root if _local_tag(c.tag) == "WebView2"), None)
+        window = evaluate("xaml-window", has_native_backdrop, "faber-allow: custom-backdrop" in source,
+                          webview_child is not None, "faber-allow: sidecar-webview" in source)
+        if window & 1:
             findings.append(
                 make_finding(
                     "SDK-001",
@@ -173,13 +143,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                 )
             )
         # Reject WebView2 as root/primary window shell (sidecars only, Decision #197)
-        direct_non_backdrop = [
-            child
-            for child in list(root)
-            if _local_tag(child.tag) not in {"Window.SystemBackdrop", "SystemBackdrop"}
-        ]
-        webview_child = next((c for c in direct_non_backdrop if _local_tag(c.tag) == "WebView2"), None)
-        if webview_child is not None and "faber-allow: sidecar-webview" not in source:
+        if window & 2:
             wv_line, _ = elem_loc.get(id(webview_child), (root_line, 0))
             findings.append(
                 make_finding(
@@ -196,7 +160,9 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
         elem_line, elem_byte_offset = elem_loc.get(id(elem), (1, 0))
 
         # TOK-002: Raw <Color>#RRGGBB</Color> outside generated token dictionaries
-        if not exempt_tok002 and tag == "Color" and elem.text and HEX_COLOR_RE.search(elem.text.strip()):
+        color, separator = evaluate("xaml-tag", quote(tag), bool(HEX_COLOR_RE.search((elem.text or "").strip())),
+                                    exempt_tok002, "faber-allow: semantic-separator" in source)
+        if color:
             findings.append(
                 make_finding(
                     "TOK-002",
@@ -208,17 +174,16 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
             )
 
         # TOK-003: Stray hairline separators
-        if tag in {"MenuFlyoutSeparator", "AppBarSeparator"}:
-            if "faber-allow: semantic-separator" not in source:
-                findings.append(
-                    make_finding(
-                        "TOK-003",
-                        f"Stray XAML separator <{tag}/> forbidden without 'faber-allow: semantic-separator'.",
-                        path=file_str,
-                        line=elem_line,
-                        snippet=f"<{tag}/>",
-                    )
+        if separator:
+            findings.append(
+                make_finding(
+                    "TOK-003",
+                    f"Stray XAML separator <{tag}/> forbidden without 'faber-allow: semantic-separator'.",
+                    path=file_str,
+                    line=elem_line,
+                    snippet=f"<{tag}/>",
                 )
+            )
 
         # Inspect attributes
         has_icon = False
@@ -229,15 +194,18 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
             attr_name = _local_tag(attr_key)
             attr_line = _find_attr_line(raw_bytes, elem_byte_offset, elem_line, attr_name)
 
-            if attr_name in {"Icon", "Glyph"}:
-                has_icon = True
-            if attr_name in {"Content", "Label"} and attr_val.strip():
-                has_text = True
-            if attr_name.endswith("AutomationProperties.Name") or attr_name == "Name" and "AutomationProperties" in attr_key:
-                has_a11y_name = True
-
-            # TOK-001: Raw numeric layout attributes
-            if attr_name in XAML_NUMERIC_ATTRS and _is_raw_numeric_thickness(attr_val):
+            hex_match = HEX_COLOR_RE.search(attr_val)
+            facts, color = evaluate(
+                "xaml-attr", quote(attr_name), hex_match.group().upper() if hex_match else "-",
+                bool(attr_val.strip()), "AutomationProperties" in attr_key, _is_raw_numeric_thickness(attr_val),
+                attr_val.strip() in {"None", "True"}, "trafficlight" in attr_val.lower().replace("_", "").replace("-", ""),
+                exempt_tok002, any(pat.search(attr_val) for pat in PLACEHOLDER_PATTERNS),
+            )
+            icon, text, accessible, numeric, frameless, traffic_name, placeholder = facts
+            has_icon |= icon
+            has_text |= text
+            has_a11y_name |= accessible
+            if numeric:
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -249,7 +217,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                 )
 
             # SDK-001: Legacy WPF frameless window chrome & fake macOS traffic lights
-            if attr_name in {"WindowStyle", "AllowsTransparency"} and attr_val.strip() in {"None", "True"}:
+            if frameless:
                 findings.append(
                     make_finding(
                         "SDK-001",
@@ -259,7 +227,7 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                         snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                     )
                 )
-            if attr_name == "Name" and "trafficlight" in attr_val.lower().replace("_", "").replace("-", ""):
+            if traffic_name:
                 findings.append(
                     make_finding(
                         "SDK-001",
@@ -271,46 +239,41 @@ def analyze_xaml(path: Path, source: str) -> List[Finding]:
                 )
 
             # TOK-002: Raw hex color attributes
-            if attr_name in XAML_COLOR_ATTRS and HEX_COLOR_RE.search(attr_val):
-                hex_val = HEX_COLOR_RE.search(attr_val).group(0).upper()
-                if hex_val in MACOS_TRAFFIC_LIGHT_HEXES:
-                    findings.append(
-                        make_finding(
-                            "SDK-001",
-                            f"Fake macOS traffic light color {attr_name}=\"{attr_val}\" forbidden on Windows 11.",
-                            path=file_str,
-                            line=attr_line,
-                            snippet=f'<{tag} {attr_name}="{attr_val}"/>',
-                        )
+            if color == 1:
+                findings.append(
+                    make_finding(
+                        "SDK-001",
+                        f"Fake macOS traffic light color {attr_name}=\"{attr_val}\" forbidden on Windows 11.",
+                        path=file_str,
+                        line=attr_line,
+                        snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                     )
-                elif not exempt_tok002:
-                    findings.append(
-                        make_finding(
-                            "TOK-002",
-                            f"Raw hex color {attr_name}=\"{attr_val}\" on <{tag}>; use {{ThemeResource ...}} or DSResources.",
-                            path=file_str,
-                            line=attr_line,
-                            snippet=f'<{tag} {attr_name}="{attr_val}"/>',
-                        )
+                )
+            elif color == 2:
+                findings.append(
+                    make_finding(
+                        "TOK-002",
+                        f"Raw hex color {attr_name}=\"{attr_val}\" on <{tag}>; use {{ThemeResource ...}} or DSResources.",
+                        path=file_str,
+                        line=attr_line,
+                        snippet=f'<{tag} {attr_name}="{attr_val}"/>',
                     )
+                )
 
             # OPT-003: Placeholder strings in Text/Content/Header attributes
-            if attr_name in {"Text", "Content", "Header", "Title"}:
-                for pat in PLACEHOLDER_PATTERNS:
-                    if pat.search(attr_val):
-                        findings.append(
-                            make_finding(
-                                "OPT-003",
-                                f"Forbidden placeholder string {attr_name}=\"{attr_val}\" on <{tag}>.",
-                                path=file_str,
-                                line=attr_line,
-                                snippet=f'<{tag} {attr_name}="{attr_val}"/>',
-                            )
-                        )
-                        break
+            if placeholder:
+                findings.append(
+                    make_finding(
+                        "OPT-003",
+                        f"Forbidden placeholder string {attr_name}=\"{attr_val}\" on <{tag}>.",
+                        path=file_str,
+                        line=attr_line,
+                        snippet=f'<{tag} {attr_name}="{attr_val}"/>',
+                    )
+                )
 
         # TOK-004: Icon-only AppBarButton / Button missing AutomationProperties.Name
-        if tag in ICON_BUTTON_TAGS and has_icon and not has_text and not has_a11y_name:
+        if evaluate("xaml-icon", quote(tag), has_icon, has_text, has_a11y_name):
             findings.append(
                 make_finding(
                     "TOK-004",
