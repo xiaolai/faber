@@ -16,6 +16,7 @@ pub use visual::*;
 #[path = "document.rs"]
 mod document_abi;
 mod history;
+mod manifest_abi;
 #[path = "scheduling.rs"]
 mod scheduling_abi;
 mod storage;

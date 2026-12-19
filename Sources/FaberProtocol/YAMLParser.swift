@@ -13,10 +13,69 @@ public struct YAMLParseError: Error, LocalizedError, Equatable, Sendable {
 /// string keys, finite numbers, no tags, anchors, aliases or merge keys.
 public enum YAMLParser {
     public static func parse(_ source: String) throws -> JSONValue {
-        try Reader(source).document()
+        #if FABER_RUST_CORE
+        return try ParsedDocument().read(source)
+        #else
+        return try Reader(source).document()
+        #endif
     }
 }
 
+#if FABER_RUST_CORE
+import FaberRust
+
+/// Materialize the Rust tree without re-parsing JSON or losing numeric types.
+private final class ParsedDocument {
+    var stack = [JSONValue]()
+    var failure: YAMLParseError?
+
+    func read(_ source: String) throws -> JSONValue {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        let ok = source.utf8CString.withUnsafeBufferPointer { buffer in
+            faber_project_parse_v1(UnsafeRawPointer(buffer.baseAddress!).assumingMemoryBound(to: UInt8.self),
+                                   buffer.count - 1, context) { ctx, kind, integer, number, ptr, count, line, column in
+                let doc = Unmanaged<ParsedDocument>.fromOpaque(ctx!).takeUnretainedValue()
+                guard doc.failure == nil else { return }
+                func text() -> String { String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self) }
+                switch kind {
+                case 0: doc.stack.append(.null)
+                case 1: doc.stack.append(.bool(integer != 0))
+                case 2: doc.stack.append(.integer(integer))
+                case 3: doc.stack.append(.number(number))
+                case 4: doc.stack.append(.string(text()))
+                case 5:
+                    let items = Array(doc.stack.suffix(Int(integer)))
+                    doc.stack.removeLast(items.count)
+                    doc.stack.append(.array(items))
+                case 6:
+                    var object = [String: JSONValue]()
+                    for _ in 0..<integer {
+                        let value = doc.stack.removeLast()
+                        guard case .string(let key) = doc.stack.removeLast() else { return }
+                        // Swift dictionary equality also folds canonically equivalent Unicode.
+                        guard object.updateValue(value, forKey: key) == nil else {
+                            doc.failure = YAMLParseError(line: 1, column: 1, message: "Duplicate key '\(key)'")
+                            return
+                        }
+                    }
+                    doc.stack.append(.object(object))
+                default: doc.failure = YAMLParseError(line: line, column: column, message: text())
+                }
+            }
+        }
+        if let failure {
+            let lines = source.drop(while: { $0 == "\u{feff}" }).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            guard lines.indices.contains(failure.line - 1) else { throw failure }
+            let prefix = lines[failure.line - 1].unicodeScalars.prefix(failure.column - 1)
+            throw YAMLParseError(line: failure.line, column: String(prefix).count + 1, message: failure.message)
+        }
+        guard ok == 1, stack.count == 1 else {
+            throw YAMLParseError(line: 1, column: 1, message: "Invalid YAML parser response")
+        }
+        return stack[0]
+    }
+}
+#else
 private final class Reader {
     private let lines: [[Character]]
     private var row = 0
@@ -311,3 +370,4 @@ private final class Reader {
         }
     }
 }
+#endif

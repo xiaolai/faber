@@ -8,10 +8,10 @@ import subprocess
 
 
 def cases():
-    return itertools.product(range(1, 8), range(7), range(2), range(2))
+    return itertools.product(range(1, 8), range(7), range(2), range(2), range(5), range(2), range(2))
 
 
-def reference(p, s, flow, profile):
+def reference(p, s, flow, profile, op, pt, payload):
     legal = ("01", "023", "023456", "01", "01", "023456", "0123")
     valid = int(str(s) in legal[p-1])
     folded = int(p in (3, 6) and (s in (4, 5, 6) or flow))
@@ -20,7 +20,8 @@ def reference(p, s, flow, profile):
     if p == 5 and profile:
         kind = 2
     sizes = [(1440, 900), (390, 844), (1120, 740)]
-    return [valid, folded, rank, kind, *sizes[kind]]
+    allowed = (flow or pt, pt and profile, payload, 1, 0)[op]
+    return [valid, folded, rank, kind, *sizes[kind], allowed]
 
 
 def compare(rows, model, rust):

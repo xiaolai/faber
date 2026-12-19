@@ -1,4 +1,7 @@
 import Foundation
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 
 /// An optional desktop profile within the Linux platform.
 public enum LinuxDesktop: String, Codable, CaseIterable, Sendable {
@@ -200,6 +203,23 @@ extension FaberManifest {
 
     /// Referential and geometric constraints that JSON Schema cannot express.
     func validate() throws {
+        #if FABER_RUST_CORE
+        // Codable supplies defaults and wire types. Normalize identifiers using
+        // the same canonical equivalence as Swift dictionary lookup.
+        let data = try JSONEncoder().encode(self)
+        let canonical = String(decoding: data, as: UTF8.self).precomposedStringWithCanonicalMapping
+        var message = "Invalid manifest"
+        let valid = canonical.utf8CString.withUnsafeBufferPointer { bytes in
+            withUnsafeMutablePointer(to: &message) { output in
+                faber_project_validate_v1(UnsafeRawPointer(bytes.baseAddress!).assumingMemoryBound(to: UInt8.self),
+                                          bytes.count - 1, output) { ctx, _, _, _, ptr, count, _, _ in
+                    ctx!.assumingMemoryBound(to: String.self).pointee =
+                        String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
+                }
+            }
+        }
+        guard valid == 1 else { throw ManifestError(message) }
+        #else
         guard version == Self.currentVersion else { throw ManifestError("Unsupported faber.yaml version \(version)") }
         guard !project.id.isBlank, !project.name.isBlank else { throw ManifestError("A project needs an id and name") }
         guard tokenPrefixes?.contains(where: \.isBlank) != true else {
@@ -258,7 +278,7 @@ extension FaberManifest {
             }
         }
         for (id, cell) in matrix {
-            guard !id.isBlank, routes[cell.route]?.targets[cell.target] != nil,
+            guard !id.isBlank, targets[cell.target] != nil, routes[cell.route]?.targets[cell.target] != nil,
                   (cell.textScale ?? 1) > 0, cell.locale?.isBlank != true,
                   cell.fixture.map({ fixtures[$0]?[cell.target] != nil }) != false else {
                 throw ManifestError("Invalid target, route, fixture, scale or locale in matrix.\(id)")
@@ -266,11 +286,12 @@ extension FaberManifest {
         }
         for region in diff?.ignoreRegions ?? [] {
             let r = region.rect
-            guard routes[region.route]?.targets[region.target] != nil, !region.reason.isBlank,
+            guard targets[region.target] != nil, routes[region.route]?.targets[region.target] != nil, !region.reason.isBlank,
                   r.count == 4, r[0] >= 0, r[1] >= 0, r[2] > 0, r[3] > 0, r[0] + r[2] <= 1, r[1] + r[3] <= 1 else {
                 throw ManifestError("Invalid binding or normalized rectangle in diff.ignoreRegions for \(region.route)")
             }
         }
+        #endif
     }
 }
 

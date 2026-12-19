@@ -8,16 +8,24 @@ fn main() -> Result<(), &'static str> {
     for row in io::stdin().lock().lines() {
         let line = row.map_err(|_| "read error")?;
         let mut fields = line.split_whitespace();
-        let mut values = [0u8; 4];
-        for n in &mut values {
+        let legacy = fields.clone().count() == 4;
+        let mut values = [0u8; 7];
+        for n in &mut values[..if legacy { 4 } else { 7 }] {
             *n = fields
                 .next()
                 .ok_or("short row")?
                 .parse()
                 .map_err(|_| "invalid integer")?;
         }
-        let [p, s, flow, profile] = values;
-        if fields.next().is_some() || !(1..=7).contains(&p) || s > 6 || profile > 1 || flow > 1 {
+        let [p, s, flow, profile, op, pt, payload] = values;
+        if fields.next().is_some()
+            || !(1..=7).contains(&p)
+            || s > 6
+            || profile > 1
+            || flow > 1
+            || pt > 1
+            || payload > 1
+        {
             return Err("invalid row");
         }
         let kind = faber_project_kind_v1(p, s, profile);
@@ -28,8 +36,9 @@ fn main() -> Result<(), &'static str> {
             kind as u16,
             faber_project_dimension_v1(kind, 0),
             faber_project_dimension_v1(kind, 1),
+            manifest::eligible(op, flow == 1, pt == 1, profile == 1, payload == 1) as u16,
         ];
-        println!("{result:?}");
+        println!("{:?}", &result[..if legacy { 6 } else { 7 }]);
     }
     Ok(())
 }

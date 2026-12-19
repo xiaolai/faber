@@ -76,3 +76,6 @@ mod tests {
         assert_eq!(faber_project_kind_v1(7, 3, 0), 1);
     }
 }
+
+pub mod manifest;
+pub mod yaml;

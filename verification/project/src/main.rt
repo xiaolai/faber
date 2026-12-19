@@ -60,6 +60,21 @@ pub fn dimension(k:u64, height:bool) -> u64
     else if k == 0 { 1440 } else if k == 1 { 390 } else { 1120 }
 }
 
+#[total]
+pub fn eligible(op:u64, selector:u64, point:u64, endpoint:u64, payload:u64) -> u64
+    ensures { op ≡ 0 → selector ≡ 1 → result ≡ 1 }
+    ensures { op ≡ 0 → point ≡ 1 → result ≡ 1 }
+    ensures { op ≡ 0 → selector ≡ 0 → point ≡ 0 → result ≡ 0 }
+    ensures { op ≡ 1 → result ≡ 1 → (point ≡ 1) × (endpoint ≡ 1) }
+    ensures { op ≡ 2 → payload ≡ 0 → result ≡ 0 }
+    ensures { 3 < op → result ≡ 0 }
+{
+    if op == 0 && (selector == 1 || point == 1) { 1 }
+    else if op == 1 && point == 1 && endpoint == 1 { 1 }
+    else if op == 2 && payload == 1 { 1 }
+    else if op == 3 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -70,8 +85,11 @@ fn main() {
         let s: u64 = fields.next().unwrap().parse().unwrap();
         let flow: u64 = fields.next().unwrap().parse().unwrap();
         let profile: u64 = fields.next().unwrap().parse().unwrap();
+        let op:u64 = fields.next().unwrap().parse().unwrap();
+        let pt:u64 = fields.next().unwrap().parse().unwrap();
+        let payload:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let k = kind(p,s,profile);
-        println!("{} {} {} {} {} {}", posture(p,s),fold(p,s,flow),rank(p),k,dimension(k,false),dimension(k,true));
+        println!("{} {} {} {} {} {} {}", posture(p,s),fold(p,s,flow),rank(p),k,dimension(k,false),dimension(k,true),eligible(op,flow,pt,profile,payload));
     }
 }
