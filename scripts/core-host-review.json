@@ -1245,9 +1245,9 @@
     "sha256": "86b96c094aba56c5b6b31a899f55ba39cd14e5f2bb0919d2a766a37dce38d3c9"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
-    "reason": "Resolves a package-scoped launcher, validates the selected emulator again before launch, and checks the activity manager receipt.",
+    "reason": "Resolves a package-scoped launcher, revalidates the selected emulator before accepting either a missing app or a launch, and checks the activity manager receipt.",
     "role": "adapter",
-    "sha256": "0d6858ddee6f0374e65524516576a35149c217df6c8f3a0c62b0376f757f8d59"
+    "sha256": "8a30434ad2104990901c06f31e0b4d7478ea0aacb88b08c321b4174c9b3bdfe8"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "Translates HDC tool output and invokes platform commands. Rust selects the target and command capability.",
