@@ -66,6 +66,25 @@ struct WebObservationTests {
         func clean() { try? FileManager.default.removeItem(at: directory) }
     }
 
+    @Test("Exact observed URL is digest-only and opt-in")
+    func observedURLDigest() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.clean() }
+        let href = "https://fixture.test/settings?state=sample-private-value"
+        await fixture.page.change { $0.href = href }
+        let legacy = try await fixture.inspect()
+        #expect(legacy.observedURLSHA256 == nil)
+        #expect(!String(decoding: try JSONEncoder().encode(legacy), as: UTF8.self).contains("observedURLSHA256"))
+        let request = try InspectRequest(session: "web", epoch: 1, timeoutMs: 1000, includeURLDigest: true)
+        let obs = try await fixture.driver.inspect(request)
+        #expect(obs.routeObserved == "/settings")
+        #expect(obs.observedURLSHA256 == WebDriver.urlDigest(href))
+        #expect(obs.observedURLSHA256 != WebDriver.urlDigest("https://fixture.test/settings"))
+        let data = try JSONEncoder().encode(obs)
+        #expect(!String(decoding: data, as: UTF8.self).contains("sample-private-value"))
+        #expect(try JSONDecoder().decode(InspectObservation.self, from: data) == obs)
+    }
+
     @Test("Filters and Set-of-Mark use full-tree refs and act uses the logical hit center")
     func filteredRefs() async throws {
         let f = try await Fixture()

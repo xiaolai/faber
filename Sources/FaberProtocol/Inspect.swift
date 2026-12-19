@@ -31,9 +31,11 @@ public struct InspectRequest: Codable, Hashable, Sendable {
     public let som: Bool?
     public let logs: LogCursor?
     public let timeoutMs: UInt
+    /// Opt in so strict legacy clients continue receiving the original wire shape.
+    public let includeURLDigest: Bool?
 
     public init(session: String, epoch: UInt64, interactive: Bool? = nil, depth: UInt? = nil,
-                som: Bool? = nil, logs: LogCursor? = nil, timeoutMs: UInt) throws {
+                som: Bool? = nil, logs: LogCursor? = nil, timeoutMs: UInt, includeURLDigest: Bool? = nil) throws {
         guard !session.isEmpty, timeoutMs > 0, (1...200).contains(logs?.limit ?? 1) else {
             throw AgentContractError.invalid("inspect requires a session, positive timeout and a log limit of 1...200")
         }
@@ -44,6 +46,7 @@ public struct InspectRequest: Codable, Hashable, Sendable {
         self.som = som
         self.logs = logs
         self.timeoutMs = timeoutMs
+        self.includeURLDigest = includeURLDigest
     }
 
     public init(from decoder: Decoder) throws {
@@ -51,7 +54,8 @@ public struct InspectRequest: Codable, Hashable, Sendable {
         try self.init(session: c.decode(String.self, forKey: .session), epoch: c.decode(UInt64.self, forKey: .epoch),
                       interactive: c.decodeIfPresent(Bool.self, forKey: .interactive), depth: c.decodeIfPresent(UInt.self, forKey: .depth),
                       som: c.decodeIfPresent(Bool.self, forKey: .som), logs: c.decodeIfPresent(LogCursor.self, forKey: .logs),
-                      timeoutMs: c.decode(UInt.self, forKey: .timeoutMs))
+                      timeoutMs: c.decode(UInt.self, forKey: .timeoutMs),
+                      includeURLDigest: c.decodeIfPresent(Bool.self, forKey: .includeURLDigest))
     }
 }
 
@@ -250,6 +254,8 @@ public struct InspectObservation: Codable, Hashable, Sendable {
     public let expiresInMs: UInt
     public let platform: FaberPlatform
     public let routeObserved: String?
+    /// SHA-256 of the exact observed page href, including query and fragment.
+    public let observedURLSHA256: String?
     public let frame: InspectFrame
     public let nodes: [InspectNode]
     public let consistency: Consistency
@@ -261,7 +267,8 @@ public struct InspectObservation: Codable, Hashable, Sendable {
     public var isGradable: Bool { settle == .stable && consistency != .unstable }
 
     public init(session: String, epoch: UInt64, snapshot: String, revision: UInt64, expiresInMs: UInt = 30_000,
-                platform: FaberPlatform, routeObserved: String? = nil, frame: InspectFrame, nodes: [InspectNode],
+                platform: FaberPlatform, routeObserved: String? = nil, observedURLSHA256: String? = nil,
+                frame: InspectFrame, nodes: [InspectNode],
                 consistency: Consistency, settle: ActReceipt.Settle, viewport: AgentRect? = nil,
                 skewBoundMs: UInt? = nil, logs: InspectLogs? = nil) throws {
         guard !session.isEmpty, !snapshot.isEmpty, expiresInMs > 0, consistency != .bracketed || skewBoundMs != nil else {
@@ -281,6 +288,12 @@ public struct InspectObservation: Codable, Hashable, Sendable {
         self.expiresInMs = expiresInMs
         self.platform = platform
         self.routeObserved = routeObserved
+        if let observedURLSHA256 {
+            guard platform == .web, observedURLSHA256.wholeMatch(of: /[0-9a-f]{64}/) != nil else {
+                throw AgentContractError.invalid("invalid observed web URL digest")
+            }
+        }
+        self.observedURLSHA256 = observedURLSHA256
         self.frame = frame
         self.nodes = nodes
         self.consistency = consistency
@@ -296,7 +309,9 @@ public struct InspectObservation: Codable, Hashable, Sendable {
             session: c.decode(String.self, forKey: .session), epoch: c.decode(UInt64.self, forKey: .epoch),
             snapshot: c.decode(String.self, forKey: .snapshot), revision: c.decode(UInt64.self, forKey: .revision),
             expiresInMs: c.decode(UInt.self, forKey: .expiresInMs), platform: c.decode(FaberPlatform.self, forKey: .platform),
-            routeObserved: c.decodeIfPresent(String.self, forKey: .routeObserved), frame: c.decode(InspectFrame.self, forKey: .frame),
+            routeObserved: c.decodeIfPresent(String.self, forKey: .routeObserved),
+            observedURLSHA256: c.decodeIfPresent(String.self, forKey: .observedURLSHA256),
+            frame: c.decode(InspectFrame.self, forKey: .frame),
             nodes: c.decode([InspectNode].self, forKey: .nodes), consistency: c.decode(Consistency.self, forKey: .consistency),
             settle: c.decode(ActReceipt.Settle.self, forKey: .settle), viewport: c.decodeIfPresent(AgentRect.self, forKey: .viewport),
             skewBoundMs: c.decodeIfPresent(UInt.self, forKey: .skewBoundMs), logs: c.decodeIfPresent(InspectLogs.self, forKey: .logs)

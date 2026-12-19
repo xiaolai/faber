@@ -1,4 +1,5 @@
 import FaberProtocol
+import FaberRuntime
 import Foundation
 import Testing
 @testable import FaberCLI
@@ -26,7 +27,7 @@ struct WorkbenchSmokeTests {
         }
     }
 
-    @Test(arguments: ["pass", "duplicate", "wrongPath", "busy", "reuse", "subscribe", "stale", "invalid", "reset", "route", "sampled", "inspect", "audit", "stop"])
+    @Test(arguments: ["pass", "digest", "wrongDigest", "pathOnly", "duplicate", "wrongPath", "busy", "reuse", "subscribe", "stale", "invalid", "reset", "route", "sampled", "inspect", "audit", "stop"])
     func fullLoop(_ fault: String) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".yaml")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -64,11 +65,20 @@ struct WorkbenchSmokeTests {
             case "inspect":
                 let request = try params.decode(InspectRequest.self)
                 #expect(request.epoch == epoch)
+                #expect(request.includeURLDigest == true)
+                let path = fault == "wrongPath" || epoch < 3 ? "/" : "/settings?tab=profile"
+                let fullURL = "http://fixture.test" + path
+                let digest: String? = switch fault {
+                case "digest": WebDriver.urlDigest(fullURL)
+                case "wrongDigest": WebDriver.urlDigest(fullURL + "&extra=1")
+                default: nil
+                }
                 let frame = try InspectFrame(clean: InspectImage(image: "test.png", px: [1, 1]), unit: .csspx,
                                              toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill)
                 return try JSONValue(encoding: InspectObservation(session: "owned", epoch: fault == "inspect" ? 0 : epoch,
                     snapshot: "snapshot-\(epoch)", revision: 1, platform: .web,
-                    routeObserved: fault == "wrongPath" || epoch < 3 ? "http://fixture.test/" : "http://fixture.test/settings",
+                    routeObserved: fault == "digest" || fault == "pathOnly" ? String(path.prefix { $0 != "?" }) : fullURL,
+                    observedURLSHA256: digest,
                     frame: frame, nodes: [],
                     consistency: .instrumented, settle: .stable))
             case "audit.run":
@@ -87,7 +97,7 @@ struct WorkbenchSmokeTests {
         })
         let output = try smoke.output(id: "web", path: url.path)
         let report = try JSONDecoder().decode(WorkbenchSmoke.Report.self, from: Data(output.stdout.utf8))
-        #expect(report.ok == (fault == "pass"), "\(output.stdout)")
+        #expect(report.ok == (fault == "pass" || fault == "digest"), "\(output.stdout)")
         #expect((output.exitCode == 0) == report.ok)
         #expect(MCPTransport.toolResult(output)["isError"] as? Bool == !report.ok)
         if fault == "busy" || fault == "reuse" {
@@ -103,7 +113,7 @@ struct WorkbenchSmokeTests {
             }
             if fault == "inspect" { #expect(!report.steps.contains { $0.method == "audit.run" }) }
             if fault == "duplicate" { #expect(report.steps.contains { $0.method == "route.frame" && !$0.ok }) }
-            if fault == "wrongPath" { #expect(report.steps.contains { $0.method == "route.observed" && !$0.ok }) }
+            if ["wrongPath", "wrongDigest", "pathOnly"].contains(fault) { #expect(report.steps.contains { $0.method == "route.observed" && !$0.ok }) }
             if fault == "route" { #expect(output.stdout.contains("-32602 undeclared route")) }
         }
     }
@@ -126,7 +136,7 @@ struct WorkbenchSmokeTests {
       settings:
         title: Settings
         web:
-          open: /settings
+          open: "/settings?tab=profile"
     matrix:
       deskLight:
         target: web

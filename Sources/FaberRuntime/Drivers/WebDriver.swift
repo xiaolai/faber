@@ -123,6 +123,7 @@ public actor WebDriver: SurfaceDriver {
             expiresInMs: 30_000,
             platform: .web,
             routeObserved: route(from: page.href),
+            observedURLSHA256: request.includeURLDigest == true ? Self.urlDigest(page.href) : nil,
             frame: try InspectFrame(
                 clean: try InspectImage(image: cleanURL.path, px: px),
                 som: somImage,
@@ -292,6 +293,10 @@ public actor WebDriver: SurfaceDriver {
     private func drifted(_ stored: AgentRect, _ live: AgentRect) -> Bool {
         abs(stored.x - live.x) > 2 || abs(stored.y - live.y) > 2
             || abs(stored.width - live.width) > 2 || abs(stored.height - live.height) > 2
+    }
+
+    package static func urlDigest(_ href: String) -> String {
+        SHA256.hash(data: Data(href.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private func route(from href: String) -> String? {

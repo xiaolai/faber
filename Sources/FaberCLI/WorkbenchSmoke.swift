@@ -195,7 +195,8 @@ struct WorkbenchSmoke {
                 }
             }
             let observation = try? perform("inspect") {
-                let request = try InspectRequest(session: session, epoch: epoch, interactive: false, som: false, timeoutMs: 5000)
+                let request = try InspectRequest(session: session, epoch: epoch, interactive: false, som: false,
+                                                 timeoutMs: 5000, includeURLDigest: target.platform == .web ? true : nil)
                 let obs = try rpc("inspect", JSONValue(encoding: request), 30).decode(InspectObservation.self)
                 guard obs.session == session, obs.platform == target.platform, obs.epoch == epoch else {
                     throw SmokeFailure("Inspection does not match session, platform or epoch \(epoch)")
@@ -206,7 +207,7 @@ struct WorkbenchSmoke {
             }
             guard let observation else { return }
             if target.platform == .web, let route, let binding = routes[route] {
-                let matches = Self.matchesWebRoute(observation.routeObserved, app: target.app, binding: binding)
+                let matches = Self.matchesWebRoute(observation, app: target.app, binding: binding)
                 record("route.observed", matches, matches ? "Declared URL observed" : "Missing or mismatched browser URL")
             }
             try? perform("audit.run") {
@@ -254,17 +255,23 @@ struct WorkbenchSmoke {
     }
 
     // Keep URLs, query parameters and fragments out of logs.
-    private static func matchesWebRoute(_ observed: String?, app: String?, binding: FaberManifest.Binding) -> Bool {
-        guard let observed, let app,
-              let actual = URLComponents(string: observed),
-              let expected = URLComponents(string: WebControlPlane.join(app: app, open: binding.open)),
-              let host = expected.host, actual.host?.lowercased() == host.lowercased(),
-              actual.scheme == expected.scheme, actual.port == expected.port,
-              (actual.path.isEmpty ? "/" : actual.path) == (expected.path.isEmpty ? "/" : expected.path),
-              actual.fragment == expected.fragment else { return false }
-        let required = (expected.queryItems ?? []) + (binding.fixtures?["typical"]?.queryParams ?? [:]).map {
-            URLQueryItem(name: $0.key, value: $0.value)
+    private static func matchesWebRoute(_ observation: InspectObservation, app: String?, binding: FaberManifest.Binding) -> Bool {
+        guard let app, var expected = URLComponents(string: WebControlPlane.join(app: app, open: binding.open)),
+              expected.host != nil else { return false }
+        if expected.path.isEmpty { expected.path = "/" }
+        if let params = binding.fixtures?["typical"]?.queryParams, !params.isEmpty {
+            expected.queryItems = (expected.queryItems ?? []) + params.sorted(by: { $0.key < $1.key }).map {
+                URLQueryItem(name: $0.key, value: $0.value)
+            }
         }
-        return required.allSatisfy { actual.queryItems?.contains($0) == true }
+        guard let url = expected.string else { return false }
+        if let digest = observation.observedURLSHA256 {
+            return digest == WebDriver.urlDigest(url)
+        }
+        // W3C reports the full URL. A legacy path alone cannot verify origin or query.
+        guard let observed = observation.routeObserved, var actual = URLComponents(string: observed),
+              actual.host != nil else { return false }
+        if actual.path.isEmpty { actual.path = "/" }
+        return actual.string == url
     }
 }
