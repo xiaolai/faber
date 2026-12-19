@@ -11,6 +11,7 @@ import math
 import re
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+from urllib.parse import quote
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
@@ -25,10 +26,7 @@ INTERACTIVE_ROLES = frozenset({
 
 # WorkbenchMetrics uses guest logical units. Image scale is applied only
 # when sampling pixels. Linux buttons have a separate allocation rule.
-TARGET_FLOORS: Dict[str, Tuple[int, str]] = {
-    "macos": (28, "pt"), "windows": (28, "DIP"), "ios": (44, "pt"),
-    "android": (48, "dp"), "harmony": (48, "vp"), "web": (24, "CSS px"),
-}
+TARGET_FLOORS: Dict[str, Tuple[int, str]] = {k: tuple(v) for k, v in evaluate("floors").items()}
 
 
 class Verdict(str, Enum):
@@ -310,6 +308,10 @@ def _overlaps(a: Rect, b: Rect, epsilon: float) -> bool:
                     b.x, b.y, b.right, b.bottom, epsilon, False, False)
 
 
+def _overflow(scrolls, extent, client, epsilon):
+    return not scrolls and extent is not None and client is not None and extent > client + epsilon
+
+
 def _clip_findings(
     nodes: Sequence[GeometryNode], viewport: Optional[Rect], platform: str,
     cell_id: str, epsilon: float, work_area: Optional[Rect],
@@ -344,24 +346,24 @@ def _clip_findings(
         bounds = work_area if popover and work_area else viewport
         reason = None
         metrics: Dict[str, Any] = {"rect": asdict(rect)}
-        if node.has_bounds and bounds and _outside(rect, bounds, epsilon, scroll_x and not popover, scroll_y and not popover):
+        clip = evaluate(
+            "clip-reason",
+            bool(node.has_bounds and bounds and _outside(rect, bounds, epsilon, scroll_x and not popover, scroll_y and not popover)),
+            bool(node.has_bounds and node.container and _outside(
+                rect, node.container, epsilon, bool(parents and parents[0].scrolls_x), bool(parents and parents[0].scrolls_y))),
+            popover, _overflow(node.scrolls_x, node.scroll_width, node.client_width, epsilon),
+            node.clips_y, _overflow(node.scrolls_y, node.scroll_height, node.client_height, epsilon),
+        )
+        if clip == 1:
             reason = "overflows the viewport"
             metrics["viewport"] = asdict(bounds)
-        elif node.has_bounds and node.container and not popover and _outside(
-            rect, node.container, epsilon, bool(parents and parents[0].scrolls_x), bool(parents and parents[0].scrolls_y),
-        ):
+        elif clip == 2:
             reason = "clips outside its parent container"
             metrics["container"] = asdict(node.container)
-        elif (
-            not node.scrolls_x and node.scroll_width is not None and node.client_width is not None
-            and node.scroll_width > node.client_width + epsilon
-        ):
+        elif clip == 3:
             reason = "has unintended horizontal overflow"
             metrics.update(scrollWidth=node.scroll_width, clientWidth=node.client_width)
-        elif (
-            node.clips_y and not node.scrolls_y and node.scroll_height is not None and node.client_height is not None
-            and node.scroll_height > node.client_height + epsilon
-        ):
+        elif clip == 4:
             reason = "has clipped vertical content"
             metrics.update(scrollHeight=node.scroll_height, clientHeight=node.client_height)
         if reason:
@@ -396,76 +398,65 @@ def grade_layer1_geometry(
         if node.row_group and node.has_bounds and not (os_id == "linux" and widget == "adwwindowtitle"):
             rows.setdefault(node.row_group, []).append(node)
 
-        if node.enabled and node.actionable and not node.is_inline:
-            # DOM controls expose their border box as the action surface.
-            # Native AX labels may only supply glyph bounds. GTK supplies
-            # allocated button height separately from the clickable region.
-            hit = node.hit_rect
-            if os_id == "web" and hit is None and node.has_bounds:
-                hit = node.rect
-            if os_id == "linux" and (role == "button" or widget in ("gtkbutton", "gtktogglebutton", "push button")):
-                height = node.allocated_height
-                if height is None and node.has_bounds:
-                    height = node.rect.height
-                floor = max(24.0, node.adwaita_default_height or 0.0) if node.custom_min_height else 24.0
-                if height is not None and height < floor:
-                    findings.append(GraderFinding(
-                        1, "linux.target.hit-area", "FAIL",
-                        f"Allocated button height {height:g}px is below {floor:g}px.",
-                        cell_id, node.element_id, {"height": height, "minHeightPx": floor},
-                    ))
-            elif hit and os_id in TARGET_FLOORS:
-                floor, unit = TARGET_FLOORS[os_id]
-                if os_id == "web":
-                    floor = min_web_target_px
-                elif os_id == "windows" and input_mode == "touch":
-                    floor = 40
-                if min(hit.width, hit.height) < floor - 1e-6:
-                    findings.append(GraderFinding(
-                        1, f"{os_id}.target.hit-area", "FAIL",
-                        f"Target {node.element_id!r} is {hit.width:g}×{hit.height:g} {unit}, below {floor:g}×{floor:g}.",
-                        cell_id, node.element_id,
-                        {"width": hit.width, "height": hit.height, "minTargetPx": floor, "unit": unit},
-                    ))
-            if hit and not node.ignores_safe_area and (
-                (safe_area and _outside(hit, safe_area, clip_epsilon_pt))
-                or any(_overlaps(hit, blocked, clip_epsilon_pt) for blocked in occlusions)
-            ):
+        target = evaluate("geometry-target", node.enabled, node.actionable, node.is_inline,
+                          os_id == "web", node.hit_rect is not None, node.has_bounds)
+        if target:
+            hit = node.rect if target == 2 else node.hit_rect
+            height = node.allocated_height
+            if height is None and node.has_bounds:
+                height = node.rect.height
+            mode, floor, unit = evaluate(
+                "target-size", quote(os_id), role == "button" or widget in ("gtkbutton", "gtktogglebutton", "push button"),
+                input_mode == "touch", node.custom_min_height, node.adwaita_default_height or 0,
+                height if height is not None else "none", hit is not None,
+                hit.width if hit else 0, hit.height if hit else 0, min_web_target_px,
+            )
+            if mode == 1:
+                findings.append(GraderFinding(
+                    1, "linux.target.hit-area", "FAIL",
+                    f"Allocated button height {height:g}px is below {floor:g}px.",
+                    cell_id, node.element_id, {"height": height, "minHeightPx": floor},
+                ))
+            elif mode == 2:
+                findings.append(GraderFinding(
+                    1, f"{os_id}.target.hit-area", "FAIL",
+                    f"Target {node.element_id!r} is {hit.width:g}×{hit.height:g} {unit}, below {floor:g}×{floor:g}.",
+                    cell_id, node.element_id,
+                    {"width": hit.width, "height": hit.height, "minTargetPx": floor, "unit": unit},
+                ))
+            if evaluate("safe-area", hit is not None, node.ignores_safe_area,
+                        bool(hit and safe_area and _outside(hit, safe_area, clip_epsilon_pt)),
+                        bool(hit and any(_overlaps(hit, blocked, clip_epsilon_pt) for blocked in occlusions))):
                 findings.append(GraderFinding(
                     1, "layout.safe-area", "FAIL",
                     f"Target {node.element_id!r} intersects system chrome or a hinge.",
                     cell_id, node.element_id, {"hit": asdict(hit)},
                 ))
 
-        if (node.a11y_checked or node.name is not None or platform is not None) and node.enabled:
-            if (node.actionable or role in ("img", "image")) and not node.decorative:
-                if not (node.name if node.name is not None else node.text).strip():
-                    findings.append(GraderFinding(
-                        1, "a11y.name.missing", "FAIL",
-                        f"Interactive/media element {node.element_id!r} ({node.role}) is missing an accessible name.",
-                        cell_id, node.element_id, {"role": node.role},
-                    ))
+        if evaluate("accessible", node.a11y_checked or node.name is not None or platform is not None,
+                    node.enabled, node.actionable, role in ("img", "image"), node.decorative,
+                    bool((node.name if node.name is not None else node.text).strip())):
+            findings.append(GraderFinding(
+                1, "a11y.name.missing", "FAIL",
+                f"Interactive/media element {node.element_id!r} ({node.role}) is missing an accessible name.",
+                cell_id, node.element_id, {"role": node.role},
+            ))
 
         text = node.text or node.name or ""
-        if not (CJK_RE.search(text) or (node.full_text and CJK_RE.search(node.full_text))):
+        cjk = bool(CJK_RE.search(text) or (node.full_text and CJK_RE.search(node.full_text)))
+        if not cjk:
             continue
-        nav_title = role in ("navigationtitle", "navigation-title", "heading", "adwwindowtitle", "navtitle")
-        truncated = (
-            node.truncated
-            or (node.full_text is not None and node.full_text != text)
-            or (not node.scrolls_x and node.scroll_width is not None and node.client_width is not None
-                and node.scroll_width > node.client_width + clip_epsilon_pt)
-            or (not node.scrolls_y and node.scroll_height is not None and node.client_height is not None
-                and node.scroll_height > node.client_height + clip_epsilon_pt)
-        )
-        if truncated and not (nav_title and node.name):
+        overflow = _overflow(node.scrolls_x, node.scroll_width, node.client_width, clip_epsilon_pt) or _overflow(
+            node.scrolls_y, node.scroll_height, node.client_height, clip_epsilon_pt)
+        if evaluate("cjk", cjk, node.truncated, node.full_text is not None and node.full_text != text, overflow,
+                    role in ("navigationtitle", "navigation-title", "heading", "adwwindowtitle", "navtitle"), bool(node.name)):
             findings.append(GraderFinding(
                 1, "layout.cjk-truncation", "FAIL", f"CJK text truncated in {node.element_id!r}: {text!r}.",
                 cell_id, node.element_id, {"text": text, "truncated": node.truncated}, legacy_alias="CJK-001",
             ))
         if node.font_size_pt and node.font_size_pt > 0 and node.line_height_pt is not None:
             ratio = node.line_height_pt / node.font_size_pt
-            if ratio < min_cjk_line_height_ratio:
+            if evaluate("below", ratio, min_cjk_line_height_ratio):
                 findings.append(GraderFinding(
                     1, "layout.cjk-leading", "FAIL",
                     f"CJK line-height ratio {ratio:.2f}x in {node.element_id!r} is below {min_cjk_line_height_ratio:.2f}x.",
@@ -477,7 +468,7 @@ def grade_layer1_geometry(
             continue
         centers = [member.rect.mid_y for member in members]
         spread = max(centers) - min(centers)
-        if spread > midy_tolerance_pt + 1e-6:
+        if evaluate("row-spread", spread, midy_tolerance_pt):
             findings.append(GraderFinding(
                 1, "layout.row-alignment" if platform else "GEO-001", "FAIL",
                 f"Row group {group_name!r} midY spread {spread:.2f} exceeds {midy_tolerance_pt:.1f}.",

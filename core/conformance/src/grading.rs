@@ -58,7 +58,7 @@ pub fn obstacle(
     }
 }
 
-fn luminance([r, g, b]: [f64; 3]) -> f64 {
+pub(crate) fn luminance([r, g, b]: [f64; 3]) -> f64 {
     let linear = |v: f64| {
         if v <= 0.04045 {
             v / 12.92
@@ -68,7 +68,7 @@ fn luminance([r, g, b]: [f64; 3]) -> f64 {
     };
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
-fn apca(fg: [f64; 3], bg: [f64; 3]) -> f64 {
+pub(crate) fn apca(fg: [f64; 3], bg: [f64; 3]) -> f64 {
     let luma = |[r, g, b]: [f64; 3]| {
         let y = 0.2126729 * r.powf(2.4) + 0.7151522 * g.powf(2.4) + 0.0721750 * b.powf(2.4);
         if y < 0.022 {
@@ -98,14 +98,14 @@ fn apca(fg: [f64; 3], bg: [f64; 3]) -> f64 {
     }
 }
 
-fn rgb(fields: &[&str]) -> Option<[f64; 3]> {
+pub(crate) fn rgb(fields: &[&str]) -> Option<[f64; 3]> {
     let mut c = [0.; 3];
     for (i, v) in c.iter_mut().enumerate() {
         *v = (number(fields.get(i)?)? / 255.).clamp(0., 1.);
     }
     Some(c)
 }
-fn number(text: &str) -> Option<f64> {
+pub(crate) fn number(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|x| x.is_finite())
 }
 
@@ -212,10 +212,11 @@ pub fn request(line: &str) -> Option<String> {
                 .or_else(|| crate::evidence::decide(op, &f))
                 .or_else(|| crate::controls::decide(op, &f))
                 .or_else(|| crate::capture::decide(op, &f))
+                .or_else(|| crate::measure::decide(op, &f))
         }
     })
 }
-fn hex(ch: u8) -> Option<u32> {
+pub(crate) fn hex(ch: u8) -> Option<u32> {
     char::from(ch).to_digit(16)
 }
 

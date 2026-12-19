@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":5}}"#);
+        println!(r#"{{"protocol":6}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -187,6 +187,21 @@ fn main() -> ExitCode {
                 u8::from(static_audit::faber_desktop_path_v1(native, sdk, a, b, c)),
             ];
             println!("{audit:?}");
+            let measurements = [
+                measure::sample(native, sdk, a, b, c, d),
+                u8::from(measure::noisy(native, sdk, a)),
+                measure::contrast_fail(native, sdk, a, b, c, d),
+                u8::from(measure::accessible_name(native, sdk, a, b, c, d)),
+                measure::geometry_target(native, sdk, a, b, c, d),
+                u8::from(measure::safe_area(native, sdk, a, b)),
+                u8::from(measure::cjk_truncated(native, sdk, a, b, c, d)),
+            ];
+            println!("{measurements:?}");
+            let geometry = [
+                measure::clip_reason(native, sdk, a, b, c, d),
+                measure::target_failure(native, sdk, a, b, c, d),
+            ];
+            println!("{geometry:?}");
         }
         return ExitCode::SUCCESS;
     }

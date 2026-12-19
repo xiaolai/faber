@@ -5,6 +5,7 @@ pub mod controls;
 pub mod evidence;
 pub mod grading;
 pub mod guidelines;
+pub mod measure;
 pub mod receipts;
 pub mod registry;
 pub mod rules;

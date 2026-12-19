@@ -9,7 +9,6 @@ else:
 
 import math
 import re
-import statistics
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -117,19 +116,9 @@ def _sample_flattened_bg_rgb(
     # Bound CPU and memory per node. Nearest-neighbor avoids averaging a
     # patterned surface into a deceptively flat synthetic color.
     crop = image.resize((min(97, x1 - x0), min(97, y1 - y0)), Image.Resampling.NEAREST, box=(x0, y0, x1, y1))
-    if "A" in crop.getbands() and crop.getchannel("A").getextrema()[0] < 255:
-        return None, True
-    crop = crop.convert("RGB")
-    get_data = getattr(crop, "get_flattened_data", None) or crop.getdata
-    pixels = list(get_data())
-    channels = list(zip(*pixels))
-    medians = tuple(int(statistics.median(column)) for column in channels)
-    # Ignore isolated glyph strokes on an otherwise flat background. A
-    # busy photograph or checkerboard has no dominant background cluster.
-    stable = sum(max(abs(ch - m) for ch, m in zip(pixel, medians)) <= 10 for pixel in pixels)
-    if stable < 0.7 * len(pixels) and any(statistics.pstdev(col) > variance_threshold for col in channels):
-        return None, True
-    return medians, False
+    alpha = "A" in crop.getbands() and crop.getchannel("A").getextrema()[0] < 255
+    medians = evaluate("pixels", alpha, variance_threshold, crop.convert("RGB").tobytes().hex())
+    return (tuple(medians), False) if medians else (None, True)
 
 
 def compute_image_entropy(image_path: Path) -> float:
@@ -173,16 +162,18 @@ def grade_layer2_contrast_and_entropy(
     try:
         entropy_val = opened_image.convert("L").entropy() if opened_image is not None else None
         for node in nodes:
-            if not node.visible or not node.enabled or not isinstance(node.fg_color, str):
-                continue
             try:
-                alpha = _opacity(node.fg_color)
-                if alpha <= 0:
+                foreground = isinstance(node.fg_color, str)
+                alpha = _opacity(node.fg_color) if foreground else 0
+                opaque = isinstance(node.bg_color, str) and _opacity(node.bg_color) == 1
+                sampling = evaluate("sample", node.visible, node.enabled, foreground, alpha > 0,
+                                    opaque, opened_image is not None)
+                if not sampling:
                     continue
                 fg = parse_color_rgb(node.fg_color)
-                if isinstance(node.bg_color, str) and _opacity(node.bg_color) == 1:
+                if sampling == 1:
                     resolved_bg = parse_color_rgb(node.bg_color)
-                elif opened_image is not None:
+                else:
                     # A partially transparent style has already been composited
                     # in the captured frame. Do not flatten it a second time.
                     resolved_bg, noisy = _sample_flattened_bg_rgb(opened_image, node.rect, to_px=to_px)
@@ -194,12 +185,10 @@ def grade_layer2_contrast_and_entropy(
                         })
                         continue
                     sampled_count += 1
-                else:
-                    continue
-
-                if alpha < 1:
-                    fg = tuple(round(c * alpha + bg * (1 - alpha)) for c, bg in zip(fg, resolved_bg))
-                ratio, lc = _contrast(fg, resolved_bg)
+                flags, ratio, lc, wcag_req, apca_req = evaluate(
+                    "pair", node.is_large_text, node.is_ui_component, alpha, *fg, *resolved_bg,
+                    wcag_text_min, wcag_large_or_ui_min, apca_text_min, apca_large_or_ui_min,
+                )
             except ValueError:
                 skipped_samples.append({
                     "code": "contrast.unverifiable",
@@ -212,10 +201,7 @@ def grade_layer2_contrast_and_entropy(
             abs_lc = abs(lc)
             min_apca = abs_lc if min_apca is None else min(min_apca, abs_lc)
 
-            is_large_or_ui = node.is_large_text or node.is_ui_component
-            wcag_req = wcag_large_or_ui_min if is_large_or_ui else wcag_text_min
-            apca_req = apca_large_or_ui_min if is_large_or_ui else apca_text_min
-
+            is_large_or_ui = bool(flags & 4)
             if is_large_or_ui:
                 checked_ui_pairs += 1
                 min_wcag_ui = ratio if min_wcag_ui is None else min(min_wcag_ui, ratio)
@@ -225,7 +211,7 @@ def grade_layer2_contrast_and_entropy(
 
             bg_label = f"rgb({resolved_bg[0]}, {resolved_bg[1]}, {resolved_bg[2]})"
 
-            if ratio < wcag_req:
+            if flags & 1:
                 any_contrast_fail = True
                 wcag_code = "contrast.wcag-aa.ui" if is_large_or_ui else "contrast.wcag-aa.text"
                 findings.append(
@@ -243,7 +229,7 @@ def grade_layer2_contrast_and_entropy(
                         confidence="measured",
                     )
                 )
-            if abs_lc < apca_req:
+            if flags & 2:
                 any_contrast_fail = True
                 apca_code = "contrast.apca.ui" if is_large_or_ui else "contrast.apca.text"
                 findings.append(
@@ -265,7 +251,7 @@ def grade_layer2_contrast_and_entropy(
         if opened_image is not None:
             opened_image.close()
 
-    if entropy_val is not None and entropy_val < min_entropy:
+    if evaluate("below", entropy_val if entropy_val is not None else "none", min_entropy):
         findings.append(GraderFinding(
             2, "VIS-002", "FAIL",
             f"Captured frame appears blank/solid: entropy={entropy_val:.3f} < {min_entropy:.2f} bits.",
