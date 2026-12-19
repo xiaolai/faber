@@ -1,6 +1,10 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
+uint8_t faber_parity_group_v1(bool digest,bool warned,bool url,bool aligned,size_t max_count,bool present);
+bool faber_parity_control_v1(const uint8_t *tag,size_t len);
+bool faber_parity_css_v1(const uint8_t *data,size_t len,const size_t *sizes,size_t count);
 enum {
     FABER_PARITY_CLIPPED = 1, FABER_PARITY_RESTORED = 2,
     FABER_PARITY_ABSENT = 3, FABER_PARITY_COMPARE = 4

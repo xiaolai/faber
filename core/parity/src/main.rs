@@ -113,7 +113,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mark = faber_parity_mark_v1(a, b, c, d, e, if f { 127 } else { 128 });
             let peer = faber_parity_peer_v1(a, b, c, d as usize);
             let surface = sample(a, b, c, d, e, f) as u8;
-            format!(",{field},{navigation},{address},{available},{mark},{peer},{surface}")
+            let group = faber_parity_group_v1(a, b, c, d, 1 + e as usize, f);
+            let changed = style_change(a, b, c) as u8;
+            format!(",{field},{navigation},{address},{available},{mark},{peer},{surface},{group},{changed}")
         } else {
             String::new()
         };

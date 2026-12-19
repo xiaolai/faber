@@ -106,6 +106,8 @@ def compare(rows, model, rust):
         mark = (1 if b else 2) if a else 3 if not (c and d and e) else 0 if f else 4
         peer = 1 if a else 2 if b and c and d else 0
         expected.extend([int(available), mark, peer, int(all(row[:6]))])
+        group = 0 if not a or b else 1 if not c or not d else 2 if e or not f else 3
+        expected.extend([group, int(a and (not b or c))])
         a = list(map(int, m.split()))
         b = json.loads(r)
         if a != expected or b != expected or any(type(n) is not int for n in b):

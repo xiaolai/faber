@@ -177,3 +177,77 @@ fn sparse_and_duplicate_boards_never_pass() {
         1
     );
 }
+
+/// 0 discard, 1 align, 2 skip ambiguous key, 3 compare.
+#[no_mangle]
+pub extern "C" fn faber_parity_group_v1(
+    digest: bool,
+    warned: bool,
+    url: bool,
+    aligned: bool,
+    max_count: usize,
+    present: bool,
+) -> u8 {
+    if !digest || warned {
+        0
+    } else if !url || !aligned {
+        1
+    } else if max_count > 1 || !present {
+        2
+    } else {
+        3
+    }
+}
+/// # Safety
+/// The tag points to len readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_parity_control_v1(tag: *const u8, len: usize) -> bool {
+    if tag.is_null() || !(1..=8).contains(&len) {
+        return false;
+    }
+    matches!(
+        unsafe { std::slice::from_raw_parts(tag, len) },
+        b"a" | b"button" | b"input" | b"select" | b"textarea"
+    )
+}
+pub fn style_change(distinct: bool, pixels: bool, spread: bool) -> bool {
+    distinct && (!pixels || spread)
+}
+/// # Safety
+/// The byte buffer must contain len readable bytes. Each present UTF-8
+/// value starts with 1, each missing value with 0. Lengths include that byte.
+#[no_mangle]
+pub unsafe extern "C" fn faber_parity_css_v1(
+    data: *const u8,
+    len: usize,
+    sizes: *const usize,
+    count: usize,
+) -> bool {
+    if data.is_null() || sizes.is_null() || count < 2 || count > len {
+        return false;
+    }
+    let mut rest = unsafe { std::slice::from_raw_parts(data, len) };
+    let mut first = None;
+    let (mut different, mut pixels) = (false, true);
+    let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &size in unsafe { std::slice::from_raw_parts(sizes, count) } {
+        let Some((value, tail)) = rest.split_at_checked(size) else {
+            return false;
+        };
+        rest = tail;
+        different |= *first.get_or_insert(value) != value;
+        let number = value
+            .strip_prefix(&[1])
+            .and_then(|s| std::str::from_utf8(s).ok())
+            .and_then(|s| s.strip_suffix("px"))
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|n| n.is_finite());
+        if let Some(n) = number {
+            min = min.min(n);
+            max = max.max(n)
+        } else {
+            pixels = false
+        }
+    }
+    rest.is_empty() && style_change(different, pixels, crate::faber_parity_style_v1(max - min))
+}

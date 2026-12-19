@@ -267,6 +267,27 @@ pub fn sample(viewport:u64,version:u64,address:u64,scroll:u64,budget:u64,pixels:
     if (viewport == 1) & (version == 1) & (address == 1) & (scroll == 1) & (budget == 1) & (pixels == 1) { 1 } else { 0 }
 }
 
+#[total]
+pub fn compare_group(digest:u64,warned:u64,url:u64,aligned:u64,duplicate:u64,present:u64) -> u64
+    ensures { result ≡ 3 → (digest ≡ 1) × (warned ≡ 0) × (url ≡ 1) × (aligned ≡ 1) × (duplicate ≡ 0) × (present ≡ 1) }
+    ensures { warned ≡ 1 → result ≡ 0 }
+    ensures { digest ≡ 1 → warned ≡ 0 → aligned ≡ 0 → result ≡ 1 }
+    ensures { duplicate ≡ 1 → result < 3 }
+{
+    if digest != 1 || warned != 0 { 0 }
+    else if url != 1 || aligned != 1 { 1 }
+    else if duplicate != 0 || present != 1 { 2 }
+    else { 3 }
+}
+#[total]
+pub fn style_change(distinct:u64,pixels:u64,spread:u64) -> u64
+    ensures { distinct ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 1 → pixels ≡ 0 → result ≡ 1 }
+    ensures { pixels ≡ 1 → spread ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 1 → spread ≡ 1 → result ≡ 1 }
+{
+    if distinct != 1 { 0 } else if pixels != 1 || spread == 1 { 1 } else { 0 }
+}
 #[unconfined]
 fn main() {
     loop {
@@ -306,8 +327,8 @@ fn main() {
         let cmd:u64 = fields.next().unwrap().parse().unwrap();
         let key:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", hint(history, prior, clipped, missing, control, same), metric(kind, bits), web(op,known,busy,bound,stage,failed), cell(selected,permitted,viewport), column(action,exists,closing,other,problem,started,resize), refresh(archived,working,pending,attached,live,pinned), frame(history,prior,clipped,missing,control), capacity(action,exists,closing,other,problem), route(action,exists,closing,other), publish(exists,closing,other,problem), intent(action,exists,closing,other,problem,started), fence(exists,closing,other,problem), effect(if resize == 1 && action < 6 { action + 6 } else { action },exists,closing,other,problem,started),fieldspec(cmd,key),navigation(history,prior,clipped,missing),address(history,prior,clipped,missing,control,same),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", hint(history, prior, clipped, missing, control, same), metric(kind, bits), web(op,known,busy,bound,stage,failed), cell(selected,permitted,viewport), column(action,exists,closing,other,problem,started,resize), refresh(archived,working,pending,attached,live,pinned), frame(history,prior,clipped,missing,control), capacity(action,exists,closing,other,problem), route(action,exists,closing,other), publish(exists,closing,other,problem), intent(action,exists,closing,other,problem,started), fence(exists,closing,other,problem), effect(if resize == 1 && action < 6 { action + 6 } else { action },exists,closing,other,problem,started),fieldspec(cmd,key),navigation(history,prior,clipped,missing),address(history,prior,clipped,missing,control,same),
             availability(history,prior,clipped,missing,control),mark(history,prior,clipped,missing,control,same),
-            peer(history,prior,clipped,missing),sample(history,prior,clipped,missing,control,same));
+            peer(history,prior,clipped,missing),sample(history,prior,clipped,missing,control,same),compare_group(history,prior,clipped,missing,control,same),style_change(history,prior,clipped));
     }
 }

@@ -21,15 +21,16 @@ enum ParityComparison {
     static func findings(_ columns: [ParityColumn], previous: [ParityColumn]) -> [String] {
         var hints: [String] = []
         var updates: [String] = []
-        let available = columns.filter { $0.digest != nil && $0.warnings.isEmpty }
+        let available = columns.filter { faber_parity_group_v1($0.digest != nil, !$0.warnings.isEmpty, true, true, 1, true) == 3 }
         for current in available {
             guard let old = previous.first(where: { $0.browser == current.browser }),
-                  old.digest != nil, old.warnings.isEmpty, comparable(old, current) else { continue }
+                  comparable(old, current) else { continue }
             let before = elementsByKey(old), after = elementsByKey(current)
             for key in before.keys.sorted() where hints.count < faber_parity_limit_v1(1) {
-                guard let oldItems = before[key], oldItems.count == 1, let item = oldItems.first else { continue }
+                let oldItems = before[key] ?? []
                 let nextItems = after[key] ?? []
-                guard nextItems.count <= 1 else { continue }
+                guard faber_parity_group_v1(true, false, true, true, max(oldItems.count, nextItems.count),
+                                             !oldItems.isEmpty) == 3, let item = oldItems.first else { continue }
                 let name = "\(current.title) · \(short(key, limit: 64))"
                 let next = nextItems.first
                 let decision = hint(history: true, prior: item.clipped, clipped: next?.clipped ?? false,
@@ -50,7 +51,7 @@ enum ParityComparison {
                 }
             }
         }
-        hints.append(contentsOf: updates.prefix(8 - hints.count))
+        hints.append(contentsOf: updates.prefix(max(0, faber_parity_limit_v1(1) - hints.count)))
         guard let base = available.first else { return hints }
         if available.contains(where: { !comparable(base, $0) }) {
             hints.append("Align the URL and scroll position to compare layout.")
@@ -60,9 +61,9 @@ enum ParityComparison {
         let keys = Set(maps.flatMap(\.keys))
         for key in keys.sorted() where hints.count < faber_parity_limit_v1(2) {
             let groups = maps.map { $0[key] ?? [] }
-            guard groups.allSatisfy({ $0.count <= 1 }) else { continue }
             let items = groups.compactMap(\.first)
-            guard let first = items.first else { continue }
+            guard faber_parity_group_v1(true, false, true, true, groups.map(\.count).max() ?? 0,
+                                         !items.isEmpty) == 3, let first = items.first else { continue }
             let name = short(key, limit: 64)
             let clipped = available.indices.compactMap { groups[$0].first?.clipped == true ? available[$0].title : nil }
             let decision = hint(history: false, prior: false, clipped: !clipped.isEmpty,
@@ -115,15 +116,14 @@ enum ParityComparison {
     }
 
     private static func styleDiffers(_ values: [String?]) -> Bool {
-        guard Set(values).count > 1 else { return false }
-        // Computed styles can serialize the same CSS length at different precision.
-        let pixels = values.compactMap { (value: String?) -> Double? in
-            guard let value, value.hasSuffix("px"),
-                  let number = Double(value.dropLast(2)), number.isFinite else { return nil }
-            return number
+        var bytes: [UInt8] = []
+        let sizes = values.map { value in
+            let start = bytes.count
+            bytes.append(value == nil ? 0 : 1)
+            if let value { bytes.append(contentsOf: value.precomposedStringWithCanonicalMapping.utf8) }
+            return bytes.count - start
         }
-        guard pixels.count == values.count, let low = pixels.min(), let high = pixels.max() else { return true }
-        return faber_parity_style_v1(high - low)
+        return faber_parity_css_v1(bytes, bytes.count, sizes, sizes.count)
     }
 
     private static func cssPixels(_ value: Double) -> String {
@@ -148,11 +148,13 @@ enum ParityComparison {
     }
 
     private static func comparable(_ lhs: ParityColumn, _ rhs: ParityColumn) -> Bool {
-        lhs.url == rhs.url && scrollAligned(lhs.scroll, rhs.scroll)
+        faber_parity_group_v1(lhs.digest != nil, !lhs.warnings.isEmpty, lhs.url == rhs.url,
+                               scrollAligned(lhs.scroll, rhs.scroll), 1, true) == 3
     }
 
     private static func isControl(_ item: ParityElement) -> Bool {
-        ["button", "input", "a", "select", "textarea"].contains(item.tag)
+        let tag = Array(item.tag.utf8)
+        return faber_parity_control_v1(tag, tag.count)
     }
 }
 #endif

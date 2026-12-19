@@ -33,9 +33,13 @@ public struct InProcessAuditResult: Equatable, Sendable {
 /// In-process, App-Sandbox-safe Static Design-System & Asset-Binary auditor.
 /// Evaluates source code and binary image/icon assets directly in-process without spawning Python or CLI helpers.
 public struct InProcessStaticAuditor: Sendable {
-    private static func catalog(_ key: String) -> Set<String> {
+    private static func orderedCatalog(_ key: String) -> [String] {
         let values = String(cString: faber_static_catalog_v1(key))
-        return Set(values.split(separator: " ").map(String.init))
+        return values.split(separator: " ").map(String.init)
+    }
+
+    private static func catalog(_ key: String) -> Set<String> {
+        Set(orderedCatalog(key))
     }
 
     private static let ignoredDirectories = catalog("ignore")
@@ -346,7 +350,7 @@ extension InProcessStaticAuditor {
                 throw DesktopSourceError("Narrow sourcePaths for \(targetId) to at most \(Self.maxSourceFiles) source files.")
             }
         }
-        let symbols = Self.catalog(desktop.rawValue + "-symbols")
+        let symbols = Self.orderedCatalog(desktop.rawValue + "-symbols")
         let toolkit = Self.catalog(desktop.rawValue + "-toolkit")
         var evidence = [String: DesktopSourceEvidence]()
         var findings = [UnifiedAuditFinding]()
