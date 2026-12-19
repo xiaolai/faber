@@ -272,7 +272,7 @@
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
     "reason": "Binds Annotate, Resume and keyboard shortcuts to the focused console.",
     "role": "presentation",
-    "sha256": "7405c8c59a8e8845a2be4347446475cd315f61a245eb8b4deb29fd4b7fa674df"
+    "sha256": "dad0f2eda1429bbdd21acebf11fd23a58aef871a0fe870704320bc9909acdbeb"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer.",
@@ -325,9 +325,9 @@
     "sha256": "acaecd8bfe72e896bfbebbdd1462d4d4826561a7be48a0b9af76d97a6aead350"
   },
   "Sources/FaberApp/Workbench/WorkbenchModels.swift": {
-    "reason": "Tracks temporary inspection identity and displays first-frame progress for an attached session.",
-    "role": "contract",
-    "sha256": "b7fd30613d52f0f71b39c5f7ffc5da24525b923d29bcd6237e97cebece3ea3f1"
+    "reason": "Identifies multiple Web tiles by manifest target.",
+    "role": "presentation",
+    "sha256": "a3455a6151b85e0d83069c785bcf852d9ddb5b56d6a7c93cc24730646afd2302"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
@@ -992,7 +992,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Obtains native or browser frame data from the bound driver, including on reopen.",
     "role": "adapter",
-    "sha256": "6d92517b5cf03a3171760fe8884df5e1b5d95b7d57bff01653aff74802ec0a20"
+    "sha256": "f75b5ce117d7e10c68d72d35c8a4b305ec19004208ae77c2aea89cec0f276d47"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",

@@ -394,6 +394,15 @@ struct RuntimeSessions: SessionRuntime {
                 allowHostWindow: false
             )
             do {
+                // A verified driver can still be showing its blank startup tab.
+                // Bind the manifest URL and viewport before exposing the session.
+                let fallback = (posture ?? .desktop).defaultViewport
+                let width = viewport?.first ?? fallback.width
+                let height = viewport?.last ?? fallback.height
+                try RuntimeSync.wait {
+                    try await pool.navigate(session: daemonSessionId, url: baseURL,
+                        width: width, height: height, theme: nil, epoch: 1)
+                }
                 let registrationManager = LiveSessionManager(
                     sessionsFileURL: sessionsURL,
                     customAdapters: [.web: W3CSessionRegistrationAdapter(session: live)], runnerRegistry: selectedRunners

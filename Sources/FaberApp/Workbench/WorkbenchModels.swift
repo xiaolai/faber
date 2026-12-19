@@ -280,7 +280,8 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var mediaError: String?
 
     var displayTitle: String {
-        desktop.map { "\($0.title) client" } ?? platform.displayTitle
+        if platform == .web, id != "web" { return "\(platform.displayTitle) · \(id)" }
+        return desktop.map { "\($0.title) client" } ?? platform.displayTitle
     }
 
     mutating func bindSession(_ id: String?) {

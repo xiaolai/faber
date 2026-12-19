@@ -568,6 +568,8 @@ struct TargetLifecycleWorkbenchTests {
         let key = try #require(PreviewInputSource.keyboard(.return, characters: "", modifiers: []))
         let letter = try #require(PreviewInputSource.keyboard("p", characters: "p", modifiers: []))
         #expect(key.key == "Enter" && letter.text == "p")
+        #expect(PreviewInputSource.keyboard("p", characters: "P", modifiers: [.shift])?.text == "P")
+        #expect(PreviewInputSource.keyboard("1", characters: "!", modifiers: [.shift])?.text == "!")
         #expect(PreviewInputSource.keyboard("p", characters: "p", modifiers: [.command]) == nil)
         let scroll = try ActRequest.Action(op: .scroll, norm: [0.2, 0.3], delta: [0, 20])
         let inputs = [tap, letter, key, scroll]

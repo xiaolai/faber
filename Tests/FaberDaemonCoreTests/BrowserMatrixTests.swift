@@ -641,6 +641,7 @@ struct BrowserMatrixTests {
         let live = try first.handle("session.start", .object(["targetId": .string("web-chrome"), "platform": .string("web"),
             "baseURL": .string("http://127.0.0.1:4173"), "viewport": .array([.integer(1024), .integer(720)])])).decode(Session.self)
         let id = JSONValue.string(live.session)
+        #expect(await transport.openedURLs == ["http://127.0.0.1:4173"])
         _ = try first.handle("target.set", .object(["session": id, "routeId": .string("/list?build=A#ready")]))
         let inspect = try JSONValue(encoding: InspectRequest(session: live.session, epoch: live.epoch + 1, timeoutMs: 5000))
         let observed = try first.handle("inspect", inspect).decode(InspectObservation.self)
@@ -749,6 +750,7 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
     private let fault: String
     var clicks: Int { clickCountBySession.values.reduce(0, +) }
     private static let image = makeValidTestPNG(width: 2048, height: 1440).base64EncodedString()
+    var openedURLs: [String] { Array(currentURLBySession.values) }
     private var currentURLBySession: [String: String] = [:]
     private var keyCountBySession: [String: Int] = [:]
     private var clickCountBySession: [String: Int] = [:]
