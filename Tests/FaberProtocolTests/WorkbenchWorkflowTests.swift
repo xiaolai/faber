@@ -2,6 +2,17 @@ import FaberProtocol
 import Testing
 
 struct WorkbenchWorkflowTests {
+    @Test func pinSyncDistinguishesMissingReceiptsFromLocalVerification() {
+        typealias Flow = WorkbenchWorkflow
+        #expect(Flow.verifyRemote(connected: true, pending: false))
+        #expect(!Flow.verifyRemote(connected: true, pending: true))
+        #expect(!Flow.verifyRemote(connected: false, pending: false))
+        #expect(Flow.acknowledge(current: true, present: true, expected: true, valid: false) == .report)
+        #expect(Flow.acknowledge(current: false, present: true, expected: true, valid: false) == .ignore)
+        #expect(Flow.acknowledge(current: true, present: false, expected: true, valid: true) == .ignore)
+        #expect(Flow.acknowledge(current: true, present: true, expected: true, valid: true) == .apply)
+    }
+
     @Test func hostEventBoundaries() {
         typealias Flow = WorkbenchWorkflow
         #expect(!Flow.acceptPinReply(current: false, identity: true, pending: true, present: true))

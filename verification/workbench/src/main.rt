@@ -622,6 +622,37 @@ pub fn outcome(remote:u64,transport:u64,ambiguous:u64)->u64
     if remote == 1 {0} else if transport == 1 || ambiguous == 1 {2} else {1}
 }
 
+#[total]
+pub fn verify_remote(connected:u64,pending:u64)->u64
+    ensures { connected ≡ 0 → result ≡ 0 }
+    ensures { pending ≡ 1 → result ≡ 0 }
+    ensures { connected ≡ 1 → pending ≡ 0 → result ≡ 1 }
+{
+    if connected == 1 && pending == 0 {1} else {0}
+}
+
+#[total]
+pub fn pin_identity(project:u64,target:u64,id:u64,screen:u64,state:u64)->u64
+    ensures { project ≡ 0 → result ≡ 0 }
+    ensures { target ≡ 0 → result ≡ 0 }
+    ensures { id ≡ 0 → result ≡ 0 }
+    ensures { screen ≡ 0 → result ≡ 0 }
+    ensures { state ≡ 0 → result ≡ 0 }
+{
+    if project == 1 && target == 1 && id == 1 && screen == 1 && state == 1 {1} else {0}
+}
+
+#[total]
+pub fn pin_ack(context:u64,present:u64,expected:u64,valid:u64)->u64
+    ensures { context ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → result ≡ 0 }
+    ensures { expected ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → valid ≡ 1 }
+    ensures { context ≡ 1 → present ≡ 1 → expected ≡ 1 → valid ≡ 0 → result ≡ 1 }
+{
+    if context != 1 || present != 1 || expected != 1 {0} else if valid == 1 {2} else {1}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -641,7 +672,7 @@ fn main() {
         let c:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let level = scope(platform, declared);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
            frame(duplicate,platform,declared,selected,current,count), queue(same,cross,count),
            commit(duplicate,same,cross,a,b), change(a,b,c,cross), scenario(duplicate,same,cross,a,b,c),
            inspect(current,duplicate,same,cross),result_step(a,b,c,duplicate,declared,count),
@@ -651,6 +682,7 @@ fn main() {
            pin_sibling(duplicate,a,b),pin_finding(same,cross,c,a),pin_limit(count),
            pin_reply(a,b,c,same),preview_effect(a,b,c,same),rebind(a,b),phone_rank(count),
            remove_column(count,a),era_match(a,b,count),mode(a,b),focus_rank(a,b,c),
-           pin_command(a,b,c),pin_transition(a,b),pin_scenario(a,b),keyboard(a,b,c,same),dispatch(a,b,c,same,cross,count),reopen(a,b,c,same),running(a,b),resubscribe(a,b,c,same),ordering(a,b,c,same,cross),drain(a,b,c,same),pin_effect(a,b,c,same),target_flags(a,b),projection(current,a),invalidate(a,b,c),reset_plan(a,b),summary(count),browser(a,b,c),pin_screen(a,b,c),pin_save(a,b,c),pin_response(a,b,c,same,cross),cells(a,b,count),restore(a,b),project_reset(a,b),app_rank(count,a),linux_pair(a,b,c),viewport(a,b),display_option(a,b),frame_status(a,b,c,same,cross),external(a,b,c,same,cross),observed(a,b,c),outcome(a,b,c));
+           pin_command(a,b,c),pin_transition(a,b),pin_scenario(a,b),keyboard(a,b,c,same),dispatch(a,b,c,same,cross,count),reopen(a,b,c,same),running(a,b),resubscribe(a,b,c,same),ordering(a,b,c,same,cross),drain(a,b,c,same),pin_effect(a,b,c,same),target_flags(a,b),projection(current,a),invalidate(a,b,c),reset_plan(a,b),summary(count),browser(a,b,c),pin_screen(a,b,c),pin_save(a,b,c),pin_response(a,b,c,same,cross),cells(a,b,count),restore(a,b),project_reset(a,b),app_rank(count,a),linux_pair(a,b,c),viewport(a,b),display_option(a,b),frame_status(a,b,c,same,cross),external(a,b,c,same,cross),observed(a,b,c),outcome(a,b,c),
+           verify_remote(a,b),pin_identity(a,b,c,same,cross),pin_ack(a,b,c,same));
     }
 }

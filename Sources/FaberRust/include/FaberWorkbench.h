@@ -106,3 +106,6 @@ uint8_t faber_workbench_frame_status_v1(bool applying, bool error, bool failed, 
 uint8_t faber_workbench_external_v1(bool context, bool epoch, bool applying, bool matched, bool error);
 uint8_t faber_workbench_observed_v1(bool route, bool desktop, bool focused);
 uint8_t faber_workbench_outcome_v1(bool remote, bool transport, bool ambiguous);
+bool faber_pin_verify_remote_v1(bool connected, bool pending);
+bool faber_pin_identity_v1(bool project, bool target, bool id, bool screen, bool state);
+uint8_t faber_pin_ack_v1(bool context, bool present, bool expected, bool valid);

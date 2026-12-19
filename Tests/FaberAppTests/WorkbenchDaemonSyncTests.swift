@@ -571,7 +571,10 @@ struct WorkbenchDaemonSyncTests {
         let webState = try #require(vm.targetState(id: "webDesktop"))
         #expect(webState.lastGoodFrame != nil)
         #expect(webState.frameSeq == 1)
-        #expect(webState.statusWord == .live)
+        // The stream is live, but its frames cannot clear the measured hit-area failure.
+        #expect(webState.captureKind == .continuousVideo)
+        #expect(webState.auditReceipt?.status == .fail)
+        #expect(webState.statusWord == .issues)
 
         let harmState = try #require(vm.targetState(id: "harmonyPhone"))
         #expect(harmState.lastGoodFrame != nil)

@@ -122,6 +122,9 @@ fn main() -> ExitCode {
                     faber_workbench_external_v1(a, b, c, s, x),
                     faber_workbench_observed_v1(a, b, c),
                     faber_workbench_outcome_v1(a, b, c),
+                    faber_pin_verify_remote_v1(a, b) as u8,
+                    faber_pin_identity_v1(a, b, c, s, x) as u8,
+                    faber_pin_ack_v1(a, b, c, s),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

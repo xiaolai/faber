@@ -457,6 +457,38 @@ pub extern "C" fn faber_workbench_outcome_v1(remote: bool, transport: bool, ambi
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_pin_verify_remote_v1(connected: bool, pending: bool) -> bool {
+    connected && !pending
+}
+
+#[no_mangle]
+pub extern "C" fn faber_pin_identity_v1(
+    project: bool,
+    target: bool,
+    id: bool,
+    screen: bool,
+    state: bool,
+) -> bool {
+    project && target && id && screen && state
+}
+
+#[no_mangle]
+pub extern "C" fn faber_pin_ack_v1(
+    context: bool,
+    present: bool,
+    expected: bool,
+    valid: bool,
+) -> u8 {
+    if !context || !present || !expected {
+        0
+    } else if valid {
+        2
+    } else {
+        1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

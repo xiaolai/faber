@@ -78,12 +78,29 @@ extension WorkbenchWorkflow {
 }
 
 extension WorkbenchWorkflow {
-    package enum VerificationEffect: UInt8 { case ignore, local, remote }
+    package static func verifyRemote(connected: Bool, pending: Bool) -> Bool {
+        faber_pin_verify_remote_v1(connected, pending)
+    }
+
+    package enum PinAck: UInt8 { case ignore, report, apply }
+    package static func acknowledge(current: Bool, present: Bool, expected: Bool, valid: Bool) -> PinAck {
+        PinAck(rawValue: faber_pin_ack_v1(current, present, expected, valid)) ?? .ignore
+    }
+
+    package static func identity(original: PinRecord, reply: PinRecord?, resolved: Bool) -> Bool {
+        faber_pin_identity_v1(original.projectId == reply?.projectId, original.targetId == reply?.targetId,
+            original.pinId == reply?.pinId, original.screenId == reply?.screenId,
+            resolved ? reply?.status == .resolved : original.status == reply?.status)
+    }
+
+    package enum VerificationEffect: UInt8 { case ignore, local, remote, report }
     package static func verification(context: Bool, unchanged: Bool, reply: PinRecord?,
-                                     original: PinRecord) -> VerificationEffect {
-        let identity = reply?.pinId == original.pinId && reply?.projectId == original.projectId
-            && reply?.targetId == original.targetId
-        return VerificationEffect(rawValue: faber_workbench_verify_pin_v1(context, unchanged, reply != nil, identity)) ?? .ignore
+                                     original: PinRecord, requested: Bool) -> VerificationEffect {
+        let valid = identity(original: original, reply: reply, resolved: false)
+        if acknowledge(current: context, present: unchanged, expected: requested, valid: valid) == .report {
+            return .report
+        }
+        return VerificationEffect(rawValue: faber_workbench_verify_pin_v1(context, unchanged, reply != nil, valid)) ?? .ignore
     }
 
     package static func provision(_ status: String?) -> Bool {
