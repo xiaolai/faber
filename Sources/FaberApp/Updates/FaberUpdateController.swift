@@ -5,7 +5,6 @@ import FaberDaemonCore
 import FaberProtocol
 import Foundation
 import Observation
-import SQLite3
 
 /// Direct-build update controller wiring `FaberUpdateChecker`, Dock tile red-dot badge,
 /// Menu Bar tray icon red-dot composite, and 1-click Update & Restart with `faberd` LaunchAgent sync (Decision #272).
@@ -230,7 +229,7 @@ final class FaberUpdateController {
                 }
                 var didSaveRecoverySnapshot = false
                 do {
-                    if let activeReason = await Self.activeStandardDaemonBlockerReason() {
+                    if let activeReason = await DaemonUpdateSafety.blocker() {
                         throw FaberUpdateError.daemonBusy(activeReason)
                     }
                     try onBeforeTermination?()
@@ -271,99 +270,6 @@ final class FaberUpdateController {
         } else {
             checker.markState(.failed(FaberUpdateError.missingDownloadURL.localizedDescription))
         }
-    }
-
-    private nonisolated static func activeStandardDaemonBlockerReason() async -> String? {
-        return await Task.detached(priority: .utility) {
-            // 1. Check active queued/running/cancelling/reconciling design jobs in SQLite ledger (fail closed on DB errors).
-            let dbPath = DaemonPaths.standard.databaseURL.path
-            if FileManager.default.fileExists(atPath: dbPath) {
-                var db: OpaquePointer?
-                guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
-                    return "Unable to verify faberd design ledger state before restarting. Retry shortly."
-                }
-                defer { sqlite3_close(db) }
-                // Confirm whether design_jobs table exists before querying.
-                var tableStmt: OpaquePointer?
-                let tableSQL = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='design_jobs' LIMIT 1"
-                guard sqlite3_prepare_v2(db, tableSQL, -1, &tableStmt, nil) == SQLITE_OK, let tableStmt else {
-                    return "Unable to inspect faberd design ledger schema before restarting."
-                }
-                let tableStep = sqlite3_step(tableStmt)
-                sqlite3_finalize(tableStmt)
-                if tableStep == SQLITE_ROW {
-                    var stmt: OpaquePointer?
-                    let sql = "SELECT COUNT(*) FROM design_jobs WHERE state IN ('queued', 'running', 'cancelling', 'reconciling')"
-                    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                        return "Unable to query active faberd design jobs before restarting."
-                    }
-                    defer { sqlite3_finalize(stmt) }
-                    let step = sqlite3_step(stmt)
-                    guard step == SQLITE_ROW else {
-                        return "Failed to read active faberd design jobs before restarting."
-                    }
-                    if sqlite3_column_int(stmt, 0) > 0 {
-                        return "Active faberd design jobs are in flight. Wait for them to finish before restarting."
-                    }
-                } else if tableStep != SQLITE_DONE {
-                    return "Unable to inspect faberd design ledger before restarting."
-                }
-            }
-
-            // 1b. Check active guest reservations in state/guest-reservations.sqlite (fail closed on DB errors).
-            let resDBPath = DaemonPaths.standard.rootURL
-                .appendingPathComponent("state/guest-reservations.sqlite").path
-            if FileManager.default.fileExists(atPath: resDBPath) {
-                var resDB: OpaquePointer?
-                guard sqlite3_open_v2(resDBPath, &resDB, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let resDB else {
-                    return "Unable to verify guest VM reservations before restarting."
-                }
-                defer { sqlite3_close(resDB) }
-                var tableStmt: OpaquePointer?
-                let tableSQL = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='guest_reservations' LIMIT 1"
-                guard sqlite3_prepare_v2(resDB, tableSQL, -1, &tableStmt, nil) == SQLITE_OK, let tableStmt else {
-                    return "Unable to inspect guest reservation schema before restarting."
-                }
-                let tableStep = sqlite3_step(tableStmt)
-                sqlite3_finalize(tableStmt)
-                if tableStep == SQLITE_ROW {
-                    var stmt: OpaquePointer?
-                    let sql = "SELECT COUNT(*) FROM guest_reservations WHERE state NOT IN ('stopped', 'released', 'failed', 'expired')"
-                    guard sqlite3_prepare_v2(resDB, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                        return "Unable to query active guest reservations before restarting."
-                    }
-                    defer { sqlite3_finalize(stmt) }
-                    guard sqlite3_step(stmt) == SQLITE_ROW else {
-                        return "Failed to read active guest reservations before restarting."
-                    }
-                    if sqlite3_column_int(stmt, 0) > 0 {
-                        return "A guest VM or runtime launch is active. Wait for it to finish before restarting."
-                    }
-                } else if tableStep != SQLITE_DONE {
-                    return "Unable to inspect guest reservations before restarting."
-                }
-            }
-
-            // 2. Check active runtime sessions via daemon RPC when control socket is present.
-            let socketPath = DaemonPaths.standard.controlURL.path
-            guard FileManager.default.fileExists(atPath: socketPath) else { return nil }
-            let client = FaberDaemonClient(paths: .standard, timeout: 2)
-            do {
-                let response = try client.call("session.list", params: nil, autoLaunch: false)
-                if case .object(let dict) = response,
-                   case .array(let sessions) = dict["sessions"],
-                   !sessions.isEmpty {
-                    return "Active faberd sessions are running. Stop active sessions before installing the update and restarting."
-                }
-                return nil
-            } catch let posix as POSIXError where posix.code == .ECONNREFUSED || posix.code == .ENOENT {
-                // Stale socket file with no listening daemon -> confirmed absent.
-                return nil
-            } catch {
-                // Unresponsive/busy daemon -> fail closed instead of treating timeout as idle.
-                return "Unable to confirm faberd is idle before restarting. Retry after current daemon work completes."
-            }
-        }.value
     }
 
     private func applyCheckerTransition(newState: FaberUpdateState, available: FaberAvailableUpdate?) {

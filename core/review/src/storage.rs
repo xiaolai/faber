@@ -77,6 +77,24 @@ impl Window {
     }
 }
 
+/// Result codes are shared by the interactive and headless update ports.
+/// A missing daemon is idle only when the on-disk checks are conclusive.
+pub fn update_gate(known: bool, jobs: bool, sessions: bool, guests: bool, probe: u32) -> u32 {
+    if !known {
+        4
+    } else if jobs {
+        1
+    } else if sessions || probe == 1 {
+        2
+    } else if guests {
+        3
+    } else if probe != 0 {
+        5
+    } else {
+        0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{transact, Step::*, Window};

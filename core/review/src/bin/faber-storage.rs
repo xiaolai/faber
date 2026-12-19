@@ -31,13 +31,20 @@ fn main() -> io::Result<()> {
             _ => Failed,
         };
         println!(
-            "[{},{},{},{},{},{}]",
+            "[{},{},{},{},{},{},{}]",
             step.next(ok == 1) as u32,
             fits(used, bytes) as u8,
             more(count) as u8,
             available(used, bytes),
             active as u8,
-            dispatch as u8
+            dispatch as u8,
+            faber_review_core::storage::update_gate(
+                queued == 1,
+                cancel == 1,
+                deadline == 1,
+                lease == 1,
+                u32::from(frozen == 1) + u32::from(valid == 1)
+            )
         );
     }
     Ok(())

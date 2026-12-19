@@ -1,5 +1,7 @@
 #if !FABER_APP_STORE
 import Foundation
+import FaberProtocol
+import SQLite3
 import Synchronization
 @testable import FaberCore
 import Testing
@@ -699,6 +701,85 @@ struct FaberUpdateServiceTests {
         }
     }
 
+    private func execute(_ sql: String, at url: URL) throws {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open(url.path, &db) == SQLITE_OK)
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    }
+
+    @Test func updateSafetyRequiresConclusiveIdleState() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let ledger = root.appendingPathComponent("ledger")
+        let guest = root.appendingPathComponent("guests")
+        func blocked(_ list: () throws -> JSONValue = { throw POSIXError(.ENOENT) }) -> Bool {
+            UpdateSafety.blocker(ledger: ledger, reservations: guest, list: list) != nil
+        }
+        #expect(!blocked())
+        #expect(!fm.fileExists(atPath: ledger.path))
+        #expect(!fm.fileExists(atPath: guest.path))
+        #expect(!blocked { .object(["sessions": .array([])]) })
+        #expect(blocked { .object([:]) })
+        #expect(blocked { .object(["sessions": .null]) })
+        #expect(blocked { .object(["sessions": .array([.object([:])])]) })
+        #expect(blocked { throw POSIXError(.ETIMEDOUT) })
+        try execute("CREATE TABLE guest_reservations(state TEXT); INSERT INTO guest_reservations VALUES('reserving')", at: guest)
+        #expect(blocked())
+        try execute("UPDATE guest_reservations SET state='cancelled'", at: guest)
+        #expect(!blocked())
+        try execute("CREATE TABLE sessions(status TEXT); INSERT INTO sessions VALUES('suspended')", at: ledger)
+        #expect(blocked { throw POSIXError(.ECONNREFUSED) })
+        try execute("UPDATE sessions SET status='stopped'", at: ledger)
+        #expect(!blocked())
+        try execute("CREATE TABLE design_jobs(state TEXT); INSERT INTO design_jobs VALUES('reconciling')", at: ledger)
+        #expect(blocked())
+        try execute("UPDATE design_jobs SET state='succeeded'", at: ledger)
+        #expect(!blocked())
+        try execute("ALTER TABLE design_jobs RENAME COLUMN state TO invalid", at: ledger)
+        #expect(blocked())
+        try fm.removeItem(at: ledger)
+        try fm.createSymbolicLink(at: ledger, withDestinationURL: guest)
+        #expect(blocked())
+        try fm.removeItem(at: ledger)
+        try Data("corrupt".utf8).write(to: ledger)
+        #expect(blocked())
+    }
+
+    @Test(arguments: ["guest", "sessions", "unavailable"])
+    func updateSafetyRechecksBeforeDaemonBootout(_ reason: String) throws {
+        let env = try SwapScriptTestFixture.create()
+        defer { env.cleanup() }
+        let state = env.rootURL.appendingPathComponent("state")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        switch reason {
+        case "guest":
+            try execute("CREATE TABLE guest_reservations(state TEXT); INSERT INTO guest_reservations VALUES('running')",
+                        at: state.appendingPathComponent("guest-reservations.sqlite"))
+        case "sessions":
+            try execute("CREATE TABLE sessions(status TEXT); INSERT INTO sessions VALUES('unverified')",
+                        at: state.appendingPathComponent("faber.db"))
+        default:
+            let helper = env.targetAppURL.appendingPathComponent("Contents/Helpers/faber")
+            let code = try String(contentsOf: helper, encoding: .utf8)
+            try code.replacingOccurrences(of: "true", with: "false").write(to: helper, atomically: false, encoding: .utf8)
+        }
+        let script = FaberUpdateVerifier.buildAtomicSwapScript(
+            parentPID: 999_999, stagedAppPath: env.stagedAppURL.path, targetAppPath: env.targetAppURL.path,
+            daemonPlistPath: env.daemonPlistURL.path, cliInstallDir: env.cliBinDir.path,
+            stagingRootPath: env.stagingRootURL.path, failureLogPath: env.failureLogURL.path,
+            launchctlPath: env.fakeLaunchctlURL.path, openPath: env.fakeOpenURL.path
+        )
+        let result = try env.runScript(script)
+        #expect(result.exitCode != 0)
+        let failure = try String(contentsOf: env.failureLogURL, encoding: .utf8)
+        #expect(failure.contains(reason == "guest" ? "guest reservations" : "sessions"))
+        let calls = try? String(contentsOf: env.launchctlLogURL, encoding: .utf8)
+        #expect(calls?.contains("bootout") != true)
+    }
+
     @Test("Executable swap script updates bundle-matched CLI copies, preserves custom user wrappers, verifies daemon.health, and cleans staging")
     func executableSwapScriptHappyPathAndCLIOwnership() throws {
         let env = try SwapScriptTestFixture.create(customUserFaberWrapper: true)
@@ -929,7 +1010,7 @@ private struct SwapScriptTestFixture {
         )
         try "0.3.5".write(to: stagedApp.appendingPathComponent("VERSION_MARKER"), atomically: true, encoding: .utf8)
 
-        let oldFaberScript = "#!/bin/sh\nif [ \"$1\" = \"status\" ] && [ \"$2\" = \"--json\" ]; then\n  echo '{\"mode\":\"daemon\",\"sessions\":[],\"daemon\":{\"sessionsCount\":0}}'\n  exit 0\nfi\necho OLD_FABER\nexit 0\n"
+        let oldFaberScript = "#!/bin/sh\nif [ \"$1\" = \"status\" ] && [ \"$2\" = \"--json\" ]; then\n  echo '{\"mode\":\"daemon\",\"sessionListAvailable\":true,\"sessions\":[],\"daemon\":{\"sessionsCount\":0}}'\n  exit 0\nfi\necho OLD_FABER\nexit 0\n"
         let oldFaberdScript = "#!/bin/sh\necho OLD_FABERD\nexit 0\n"
         let oldTargetFaber = targetApp.appendingPathComponent("Contents/Helpers/faber")
         let oldTargetFaberd = targetApp.appendingPathComponent("Contents/Helpers/faberd")

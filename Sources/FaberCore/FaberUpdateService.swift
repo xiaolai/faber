@@ -1007,49 +1007,30 @@ public enum FaberUpdateVerifier {
 
         # 2. Re-verify no active design jobs or runtime sessions started before bootout, failing closed on inconclusive checks.
         STATE_DB="$(dirname "$DAEMON_DIR")/state/faber.db"
-        if [ -f "$STATE_DB" ] && command -v /usr/bin/sqlite3 >/dev/null 2>&1; then
-          HAS_JOBS_TABLE="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='design_jobs' LIMIT 1;" 2>/dev/null)" || {
-            record_failure "Aborted update: unable to verify faberd design ledger state before daemon restart."
-            "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-            exit 1
-          }
-          if [ "$HAS_JOBS_TABLE" = "1" ]; then
-            ACTIVE_JOBS="$(/usr/bin/sqlite3 -readonly "$STATE_DB" "SELECT COUNT(*) FROM design_jobs WHERE state IN ('queued','running','cancelling','reconciling');" 2>/dev/null)" || {
-              record_failure "Aborted update: unable to query active design jobs before daemon restart."
-              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-              exit 1
-            }
-            if [ "$ACTIVE_JOBS" != "0" ]; then
-              record_failure "Aborted update before daemon restart because active design jobs were submitted."
-              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-              exit 1
-            fi
-          fi
-          RES_DB="$(dirname "$DAEMON_DIR")/state/guest-reservations.sqlite"
-          if [ -f "$RES_DB" ]; then
-            HAS_RES_TABLE="$(/usr/bin/sqlite3 -readonly "$RES_DB" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='guest_reservations' LIMIT 1;" 2>/dev/null)" || {
-              record_failure "Aborted update: unable to verify guest reservations before daemon restart."
-              "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-              exit 1
-            }
-            if [ "$HAS_RES_TABLE" = "1" ]; then
-              ACTIVE_RES="$(/usr/bin/sqlite3 -readonly "$RES_DB" "SELECT COUNT(*) FROM guest_reservations WHERE state NOT IN ('stopped','released','failed','expired');" 2>/dev/null)" || {
-                record_failure "Aborted update: unable to query active guest reservations before daemon restart."
-                "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-                exit 1
-              }
-              if [ "$ACTIVE_RES" != "0" ]; then
-                record_failure "Aborted update before daemon restart because a guest VM/runtime launch or reservation is active."
-                "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
-                exit 1
-              fi
-            fi
-          fi
-        fi
+        RES_DB="$(dirname "$DAEMON_DIR")/state/guest-reservations.sqlite"
+        verify_idle() {
+          [ ! -L "$1" ] || return 1
+          [ -e "$1" ] || return 0
+          [ -f "$1" ] || return 1
+          PRESENT="$(/usr/bin/sqlite3 -batch -init /dev/null -readonly "$1" "$2" 2>/dev/null)" || return 1
+          [ "$PRESENT" = "0" ] && return 0
+          [ "$PRESENT" = "1" ] || return 1
+          ACTIVE="$(/usr/bin/sqlite3 -batch -init /dev/null -readonly "$1" "$3" 2>/dev/null)" || return 1
+          [ "$ACTIVE" = "0" ]
+        }
+        abort_busy() {
+          record_failure "Aborted update before daemon restart. Active or unverifiable $1."
+          "$OPEN_BIN" -n "$TARGET" 2>/dev/null || true
+          exit 1
+        }
+        verify_idle "$STATE_DB" \(shellQuote(UpdateSafety.Check.jobs.schema)) \(shellQuote(UpdateSafety.Check.jobs.active)) || abort_busy "design jobs"
+        verify_idle "$STATE_DB" \(shellQuote(UpdateSafety.Check.sessions.schema)) \(shellQuote(UpdateSafety.Check.sessions.active)) || abort_busy "sessions"
+        verify_idle "$RES_DB" \(shellQuote(UpdateSafety.Check.guests.schema)) \(shellQuote(UpdateSafety.Check.guests.active)) || abort_busy "guest reservations"
         if "$LAUNCHCTL" print "$SERVICE" >/dev/null 2>&1; then
           PRE_LA_PID="$("$LAUNCHCTL" print "$SERVICE" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \\([0-9][0-9]*\\).*/\\1/p' | head -n 1)"
           OLD_FABER="${TARGET}/Contents/Helpers/faber"
-          if [ -n "$PRE_LA_PID" ] && [ -x "$OLD_FABER" ]; then
+          if [ -n "$PRE_LA_PID" ]; then
+            [ -x "$OLD_FABER" ] || abort_busy "daemon client"
             PRE_HEALTH_TMP="${DAEMON_DIR}/.pre-bootout-probe.$$"
             rm -f "$PRE_HEALTH_TMP" 2>/dev/null || true
             /usr/bin/env -u FABER_HOME -u FABER_DAEMON_DIR -u FABER_CONTROL_SOCK FABER_CONTROL_MODE=daemon "$OLD_FABER" status --json > "$PRE_HEALTH_TMP" 2>/dev/null &
@@ -1067,16 +1048,11 @@ public enum FaberUpdateVerifier {
             done
             PRE_STATUS_OK=0
             if wait "$PRE_PID" 2>/dev/null && [ "$PRE_TIMEOUT" -eq 0 ]; then
-              PRE_OUT="$(cat "$PRE_HEALTH_TMP" 2>/dev/null || true)"
-              case "$PRE_OUT" in
-                *'"sessions":[]'*|*'"sessions": []'*)
-                  case "$PRE_OUT" in
-                    *'"sessionsCount":0'*|*'"sessionsCount": 0'*)
-                      PRE_STATUS_OK=1
-                      ;;
-                  esac
-                  ;;
-              esac
+              if [ "$(/usr/bin/plutil -extract sessions raw -expect array "$PRE_HEALTH_TMP" 2>/dev/null)" = "0" ] &&
+                 [ "$(/usr/bin/plutil -extract daemon.sessionsCount raw -expect integer "$PRE_HEALTH_TMP" 2>/dev/null)" = "0" ] &&
+                 [ "$(/usr/bin/plutil -extract sessionListAvailable raw -expect bool "$PRE_HEALTH_TMP" 2>/dev/null)" = "true" ]; then
+                PRE_STATUS_OK=1
+              fi
             fi
             rm -f "$PRE_HEALTH_TMP" 2>/dev/null || true
             if [ "$PRE_STATUS_OK" -ne 1 ]; then

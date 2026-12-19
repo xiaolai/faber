@@ -66,6 +66,17 @@ pub fn dispatch(queued:u64,cancel:u64,deadline:u64,lease:u64,frozen:u64,valid:u6
     else if writer != 1 { 6 } else if current != 1 { 7 } else { 8 }
 }
 
+#[total]
+pub fn update_gate(known:u64,jobs:u64,sessions:u64,guests:u64,probe:u64) -> u64
+    ensures { result ≡ 0 → (known ≡ 1) × (jobs ≡ 0) }
+    ensures { result ≡ 0 → (sessions ≡ 0) × (guests ≡ 0) × (probe ≡ 0) }
+    ensures { known ≡ 0 → result ≡ 4 }
+    ensures { known ≡ 1 → jobs ≡ 1 → result ≡ 1 }
+{
+    if known != 1 { 4 } else if jobs != 0 { 1 } else if (sessions != 0) | (probe == 1) { 2 }
+    else if guests != 0 { 3 } else if probe != 0 { 5 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -86,6 +97,7 @@ fn main() {
         let writer: u64 = fields.next().unwrap().parse().unwrap();
         let current: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64, available(used, bytes), watch(step, ok, used) as u64, dispatch(queued,cancel,deadline,lease,frozen,valid,writer,current));
+        let probe: u64 = if (frozen == 1) & (valid == 1) { 2 } else if (frozen == 1) | (valid == 1) { 1 } else { 0 };
+        println!("{} {} {} {} {} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64, available(used, bytes), watch(step, ok, used) as u64, dispatch(queued,cancel,deadline,lease,frozen,valid,writer,current), update_gate(queued,cancel,deadline,lease,probe));
     }
 }
