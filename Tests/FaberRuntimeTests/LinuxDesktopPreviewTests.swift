@@ -279,6 +279,60 @@ struct LinuxDesktopPreviewTests {
         }
     }
 
+    @Test("Nested Wayland desktops receive physical US keyboard events in registry-independent order")
+    func nestedKeyboard() throws {
+        let test = #"""
+        import os, sys, socket, struct
+        script = sys.argv[1]
+        compile(script, "<keyboard>", "exec")
+        exec(script.split("keys = strokes(")[0])
+        assert strokes("text", "xyz") == [(45,False),(21,False),(44,False)]
+        assert strokes("text", "AbC!") == [(30,True),(48,False),(46,True),(2,True)]
+        assert strokes("text", " \t\n") == [(57,False),(15,False),(28,False)]
+        assert strokes("key", "ArrowUp") == [(103,False)]
+        assert strokes("key", "Escape") == [(1,False)]
+        for mode,value in [("key","Unknown"),("text","ok🙂")]:
+            try: strokes(mode,value)
+            except SystemExit: pass
+            else: raise AssertionError("reject before dispatch")
+        def event(obj, data):
+            return struct.pack("II",obj,(8+len(data))<<16)+data
+        def global_event(index,name):
+            return event(2, struct.pack("II",index,len(name))+name+b"\0"*((-len(name))%4)+struct.pack("I",1))
+        class Seat:
+            data = global_event(20,b"zwp_virtual_keyboard_manager_v1\0")+global_event(21,b"wl_seat\0")+b"".join(
+                event(i,struct.pack("I",0)) for i in [3,7,8])
+            events = []
+            def settimeout(self, value): pass
+            def connect(self,path): assert path == "/mock/wayland-1"
+            def recv(self,n):
+                n = min(3,n)
+                chunk,self.data = self.data[:n],self.data[n:]
+                return chunk
+            def sendall(self,data):
+                obj,word = struct.unpack_from("II",data)
+                self.events.append((obj,word&65535,data[8:]))
+            def sendmsg(self,data,control):
+                assert control[0][:2] == (socket.SOL_SOCKET,socket.SCM_RIGHTS)
+                return len(data[0])
+        seat = Seat()
+        socket.socket = lambda _: seat
+        os.memfd_create = lambda _: os.open(os.devnull,os.O_RDWR)
+        os.environ["XDG_RUNTIME_DIR"] = "/mock"
+        sys.argv = ["guest","text","aB"]
+        exec(script)
+        assert [struct.unpack_from("I",p)[0] for i,op,p in seat.events if i==2] == [21,20]
+        assert [struct.unpack_from("II",p,4) for i,op,p in seat.events if i==6 and op==1] == [
+            (30,1),(30,0),(42,1),(48,1),(48,0),(42,0)]
+        """#
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", test, LinuxPreviewGuest.keyboard]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+
     @Test("Desktop capture and direct input share the guarded virtual monitor", arguments: LinuxDesktop.allCases)
     func virtualSeat(_ desktop: LinuxDesktop) throws {
         let adapter = LinuxLiveAdapter()
@@ -288,7 +342,12 @@ struct LinuxDesktopPreviewTests {
         let tap = try input(.tap(x: 34, y: 52, target: nil))
         let drag = try input(.swipe(x1: 5, y1: 8, x2: 16, y2: 42, durationMs: nil))
         let capture = try adapter.buildCaptureCommand(instance: desktop.defaultDevice, host: nil).arguments.last ?? ""
-        for script in [tap, drag, capture, try input(.key(name: "Return"))] {
+        let keyboard = try [input(.key(name: "Return")), input(.type(text: "xyz", target: nil))]
+        for script in keyboard {
+            #expect(script.contains("zwp_virtual_keyboard_manager_v1"))
+            #expect(!script.contains("exec wtype"))
+        }
+        for script in [tap, drag, capture] + keyboard {
             #expect(script.contains("test -f /etc/faber-native-shell"))
             #expect(script.contains("test -S \"$XDG_RUNTIME_DIR/wayland-faber\""))
             #expect(script.contains("export WAYLAND_DISPLAY=wayland-1"))

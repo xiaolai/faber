@@ -590,9 +590,9 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             return try pointer + "\n" + move(x, y) +
                 "\ncursor press button1\ntrap 'cursor release button1' EXIT\n" + move(endX, endY)
         case .type(let text, _):
-            return "exec wtype -- \(SSHCommandBuilder.shellQuote(try RuntimeInputSanitizer.validateTextInput(text)))"
+            return "exec python3 -c \(SSHCommandBuilder.shellQuote(LinuxPreviewGuest.keyboard)) text \(SSHCommandBuilder.shellQuote(try RuntimeInputSanitizer.validateTextInput(text)))"
         case .key(let key):
-            return "exec wtype -k \(SSHCommandBuilder.shellQuote(try RuntimeInputSanitizer.validateDeviceIdentifier(key)))"
+            return "exec python3 -c \(SSHCommandBuilder.shellQuote(LinuxPreviewGuest.keyboard)) key \(SSHCommandBuilder.shellQuote(try RuntimeInputSanitizer.validateDeviceIdentifier(key)))"
         case .posture, .wait:
             throw LiveRuntimeError.invalidInput("Action is handled by LinuxLiveAdapter.")
         }

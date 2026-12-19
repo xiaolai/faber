@@ -49,6 +49,107 @@ enum LinuxPreviewGuest {
             raise SystemExit("Sway does not provide a virtual pointer")
     """#
 
+    static let keyboard = #"""
+    import os, socket, struct, sys, time
+
+    # Nested shells consume physical evdev codes. A text-specific wtype
+    # keymap on the outer seat maps the first three characters to Esc, 1, 2.
+    def strokes(mode, value):
+        named = {"Escape":1, "Backspace":14, "Tab":15, "Return":28, "Enter":28,
+                 "Space":57, "Home":102, "ArrowUp":103, "PageUp":104, "ArrowLeft":105,
+                 "ArrowRight":106, "End":107, "ArrowDown":108, "PageDown":109, "Delete":111}
+        if mode == "key":
+            value = {"Up":"ArrowUp", "Down":"ArrowDown", "Left":"ArrowLeft", "Right":"ArrowRight",
+                     "BackSpace":"Backspace", "space":"Space"}.get(value, value)
+        if mode == "key" and value in named:
+            return [(named[value], False)]
+        layout = {"\n":(28, False), "\t":(15, False)}
+        for first, plain, shifted in [
+            (2, "1234567890-=", "!@#$%^&*()_+"),
+            (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+            (30, "asdfghjkl;'"+chr(96), 'ASDFGHJKL:"~'),
+            (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
+            (57, " ", "")]:
+            for shift, chars in enumerate([plain, shifted]):
+                layout.update({c:(i, bool(shift)) for i,c in enumerate(chars, first)})
+        if (mode != "text" and len(value) != 1) or not value or any(c not in layout for c in value):
+            raise SystemExit("Unsupported Linux desktop key or text outside the US keyboard layout")
+        return [layout[c] for c in value]
+
+    keys = strokes(*sys.argv[1:])
+    display = socket.socket(socket.AF_UNIX)
+    display.settimeout(3)
+    display.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-1"))
+    def send(obj, opcode, payload, fd=None):
+        data = struct.pack("II", obj, ((8+len(payload)) << 16) | opcode) + payload
+        if fd is None:
+            display.sendall(data)
+        elif display.sendmsg([data], [(socket.SOL_SOCKET,socket.SCM_RIGHTS,struct.pack("i",fd))]) != len(data):
+            raise SystemExit("Failed to send desktop keymap")
+
+    def read(n):
+        data = b""
+        while len(data) < n:
+            chunk = display.recv(n-len(data))
+            if not chunk:
+                raise SystemExit("Virtual display closed")
+            data += chunk
+        return data
+
+    interfaces = {b"wl_seat\x00":4, b"zwp_virtual_keyboard_manager_v1\x00":5}
+    bindings = {}
+    def sync(callback):
+        send(1, 0, struct.pack("I", callback))
+        while True:
+            obj, word = struct.unpack("II", read(8))
+            payload = read((word >> 16)-8)
+            if obj == callback:
+                return
+            if obj == 1 and word & 0xffff == 0:
+                raise SystemExit("Virtual keyboard protocol error")
+            if obj == 2 and word & 0xffff == 0:
+                _, n = struct.unpack_from("II", payload)
+                name = payload[8:8+n]
+                if name == b"wl_seat\x00" and 4 in bindings:
+                    raise SystemExit("Ambiguous virtual seats")
+                index = interfaces.pop(name, None)
+                if index:
+                    bindings[index] = payload[:8+(n+3)//4*4] + struct.pack("II", 1, index)
+
+    send(1, 1, struct.pack("I", 2))
+    sync(3)
+    if interfaces:
+        raise SystemExit("Missing virtual keyboard or seat")
+    # Client object IDs must be allocated consecutively despite global announcement order.
+    for index in [4, 5]:
+        send(2, 0, bindings[index])
+    send(5, 0, struct.pack("II", 4, 6))
+    keymap = b'''xkb_keymap {
+      xkb_keycodes { include "evdev+aliases(qwerty)" };
+      xkb_types { include "complete" };
+      xkb_compatibility { include "complete" };
+      xkb_symbols { include "pc+us+inet(evdev)" };
+    };\x00'''
+    fd = os.memfd_create("faber-keymap")
+    os.write(fd, keymap)
+    os.lseek(fd,0,0)
+    send(6, 0, struct.pack("II", 1, len(keymap)), fd)
+    os.close(fd)
+    sync(7)
+    def key(code, down):
+        send(6, 1, struct.pack("III", int(time.monotonic()*1000)&0xffffffff, code, down))
+    for code, shift in keys:
+        if shift:
+            key(42, 1)
+            send(6, 2, struct.pack("IIII", 1,0,0,0))
+        key(code, 1)
+        key(code, 0)
+        if shift:
+            key(42, 0)
+            send(6, 2, struct.pack("IIII", 0,0,0,0))
+    sync(8)
+    """#
+
     static let pointerSetup = """
     pid=$(systemctl --user show faber-sway.service -p MainPID --value)
     export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$pid.sock"
