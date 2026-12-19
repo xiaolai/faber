@@ -2,8 +2,37 @@ import FaberRuntime
 import Foundation
 import Testing
 
+func windowsLifecycleAck(_ invocation: String) -> RuntimeCommandOutput? {
+    for action in ["start", "stop"] {
+        let marker = "'\(action)' '--session' '"
+        if let range = invocation.range(of: marker), let end = invocation[range.upperBound...].firstIndex(of: "'") {
+            let session = invocation[range.upperBound..<end]
+            return RuntimeCommandOutput(exitCode: 0, stdoutString:
+                #"{"ok":true,"action":"\#(action)","session":"\#(session)"}"#)
+        }
+    }
+    return nil
+}
+
 @Suite("WindowsLiveAdapter & faber-win-agent.ps1 Tests")
 struct WindowsLiveAdapterTests {
+    @Test func rejectsUnboundLifecycleReplies() throws {
+        for body in ["", "not-json", #"{"ok":true}"#,
+                     #"{"ok":false,"session":"s","action":"stop"}"#,
+                     #"{"ok":true,"session":"other","action":"stop"}"#,
+                     #"{"ok":true,"session":"s","action":"start"}"#] {
+            let adapter = WindowsLiveAdapter(executor: MockCommandExecutor { _ in
+                RuntimeCommandOutput(exitCode: 0, stdoutString: body)
+            })
+            #expect(throws: LiveRuntimeError.self) {
+                try adapter.stop(sessionId: "s", host: "desktop.example.invalid")
+            }
+            #expect(throws: LiveRuntimeError.self) {
+                try adapter.start(options: .init(host: "desktop.example.invalid"))
+            }
+        }
+    }
+
     // MARK: - SSH Connection Parsing & Security
 
     @Test("SSHConnectionSpec parses standard host, user@host:port, ssh:// URI, explicit port, and ProxyJump")
@@ -240,6 +269,7 @@ struct WindowsLiveAdapterTests {
             if let remote = spec.arguments.last,
                let range = remote.range(of: "-EncodedCommand ") {
                 let decoded = WindowsLiveAdapter.decodePowerShellCommand(String(remote[range.upperBound...])) ?? ""
+                if let ack = windowsLifecycleAck(decoded) { return ack }
                 if decoded.contains("'ax-tree'") {
                     return RuntimeCommandOutput(exitCode: 0, stdoutString: axJSON)
                 }

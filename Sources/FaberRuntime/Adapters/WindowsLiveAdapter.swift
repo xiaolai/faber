@@ -222,6 +222,22 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
 
     // MARK: - LiveSurfaceAdapter Lifecycle
 
+    // A successful SSH exit only proves the process returned. Bind both
+    // lifecycle acknowledgements to the requested operation and session.
+    private func requireLifecycleReply(_ spec: RuntimeCommandSpec, action: String, session: String) throws {
+        struct Reply: Decodable {
+            let ok: Bool
+            let action: String
+            let session: String
+        }
+        let output = try executor.executeChecked(spec)
+        let reply = try? JSONDecoder().decode(Reply.self, from: output.stdout)
+        guard AdapterWorkflow.driverContext(known: reply != nil, matching: reply?.session == session,
+                                            observed: reply?.action == action, ready: reply?.ok == true) else {
+            throw LiveRuntimeError.ioFailed("Windows agent did not confirm \(action) for this session.")
+        }
+    }
+
     public func start(options: LiveStartOptions) throws -> LiveSession {
         let rawHost = normalizedRemoteHost(options.host)
         let sshSpec: SSHConnectionSpec?
@@ -261,7 +277,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             port: sshSpec?.port,
             proxyJump: sshSpec?.proxyJump
         )
-        try executor.executeChecked(startSpec)
+        try requireLifecycleReply(startSpec, action: "start", session: sessionId)
 
         var metadata: [String: String] = [
             "transport": "ssh-win-agent",
@@ -304,7 +320,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     ) throws -> LiveActionReceipt {
         let cleanHost = normalizedRemoteHost(host)
         let spec = try buildAgentStopCommand(sessionId: sessionId, host: cleanHost, port: port, proxyJump: proxyJump)
-        try executor.executeChecked(spec)
+        try requireLifecycleReply(spec, action: "stop", session: sessionId)
         let detail = "Stopped Windows 11 live session '\(sessionId)' via faber-win-agent.ps1."
         return LiveActionReceipt(
             ok: true,

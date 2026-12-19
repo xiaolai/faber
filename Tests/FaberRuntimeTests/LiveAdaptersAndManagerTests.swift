@@ -329,6 +329,7 @@ struct LiveAdaptersAndManagerTests {
                let range = lastArg.range(of: "-EncodedCommand ") {
                 let encoded = String(lastArg[range.upperBound...])
                 let decoded = WindowsLiveAdapter.decodePowerShellCommand(encoded) ?? ""
+                if let ack = windowsLifecycleAck(decoded) { return ack }
                 if decoded.contains("'health'") {
                     return RuntimeCommandOutput(exitCode: 0, stdoutString: healthJSON)
                 }
@@ -341,6 +342,7 @@ struct LiveAdaptersAndManagerTests {
                let idx = spec.arguments.firstIndex(of: "-EncodedCommand"),
                idx + 1 < spec.arguments.count {
                 let decoded = WindowsLiveAdapter.decodePowerShellCommand(spec.arguments[idx + 1]) ?? ""
+                if let ack = windowsLifecycleAck(decoded) { return ack }
                 if decoded.contains("'health'") {
                     return RuntimeCommandOutput(exitCode: 0, stdoutString: healthJSON)
                 }
