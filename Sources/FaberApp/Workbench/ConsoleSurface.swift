@@ -68,6 +68,7 @@ struct FrozenConsole: View {
     let token: String
     let image: NSImage
     let isFocused: Bool
+    @FocusState private var surfaceFocused: Bool
     @State private var draft: CGRect?
     @State private var editing = false
     @State private var text = ""
@@ -143,6 +144,20 @@ struct FrozenConsole: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        // A CLI freeze can replace the keyboard-focused input layer without
+        // a mouse event. Move focus onto the frame, never the underlying guest.
+        .focusable()
+        .focused($surfaceFocused)
+        .task(id: isFocused && !editing) {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            surfaceFocused = isFocused && !editing
+        }
+        .onKeyPress(.escape) {
+            guard isFocused, !editing else { return .ignored }
+            Task { await console.dismiss() }
+            return .handled
+        }
         .onExitCommand {
             if editing { editing = false }
             else if isFocused { Task { await console.dismiss() } }
