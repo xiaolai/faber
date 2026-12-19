@@ -1,6 +1,7 @@
 //! Deterministic host resource decisions. The caller holds the inventory lock.
 pub mod budget;
 pub mod interaction;
+pub mod lease_workflow;
 pub mod scheduling;
 #[no_mangle]
 pub extern "C" fn faber_admission_v1(

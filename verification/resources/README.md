@@ -31,3 +31,15 @@ Run `bash verification/resources/negative.sh "$RATTLE_SOURCE"` to check that
 the proof rejects a refund at that point. The proof covers the effect selection.
 It relies on the adapter correctly distinguishing refusals from uncertain
 launch outcomes and on a later recovery probe when persistence fails.
+
+## Lease and guest transitions
+
+The model has 68 functions with 459 postconditions. For 37-field inputs
+the final JSON element is an array of 48 lease and guest decisions.
+The checker projects the independent lease flags onto each function's
+truth table and compares all 168,602 rows with the model and Python
+reference. Coverage includes ownership and boot generation, queue
+promotion, checkpoint validation, process observations and mobile
+canary readiness. The Rust tests separately cover contradictory probe
+evidence. SQLite change counts and OS probe results are host facts.
+A successful proof does not verify a running guest or SQLite transaction.

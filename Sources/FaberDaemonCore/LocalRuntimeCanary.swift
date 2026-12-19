@@ -148,10 +148,13 @@ struct LocalRuntimeCanary: RuntimeCanary {
         if platform == .web { return try webInputs() }
         if let live = LivePlatform(rawValue: platform.rawValue), [.ios, .android, .harmony].contains(live) {
             let root = paths.mobileVMRoot
-            if let mobileCandidate, mobileCandidate.platform == live {
+            let source = faber_resource_canary_driver_v1(true,
+                faber_resource_canary_bound_v1(mobileCandidate != nil, mobileCandidate?.platform == live),
+                FileManager.default.fileExists(atPath: root.appending(path: "\(live.rawValue)/installation.json").path))
+            if source == 1, let mobileCandidate {
                 return try MobileRuntimeCanary(mobileCandidate).inputs(hostBuild: hostBuild)
             }
-            if FileManager.default.fileExists(atPath: root.appending(path: "\(live.rawValue)/installation.json").path) {
+            if source == 2 {
                 let installed = try MobileTargetInstallation.load(root: root, platform: live)
                 return try MobileRuntimeCanary(installed).inputs(hostBuild: hostBuild)
             }
@@ -183,9 +186,11 @@ struct LocalRuntimeCanary: RuntimeCanary {
     }
 
     func discover(_ inputs: RuntimeInputs) throws -> CanaryEvidence {
-        if let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).discover() }
-        if inputs.platform == .web { return try discoverBrowser(inputs) }
-        if inputs.platform == .linux, inputs.sdkBuild.hasPrefix("observed-lima:") {
+        let source = faber_resource_canary_source_v1(inputs.mobile != nil, inputs.platform == .web,
+            inputs.platform == .linux, inputs.sdkBuild.hasPrefix("observed-lima:"))
+        if source == 1, let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).discover() }
+        if source == 2 { return try discoverBrowser(inputs) }
+        if source == 3 {
             return try discoverLima(inputs)
         }
         let result = try invoke(inputs, action: "discover", instance: UUID().uuidString)
@@ -201,9 +206,11 @@ struct LocalRuntimeCanary: RuntimeCanary {
     }
 
     func canary(_ inputs: RuntimeInputs, run: inout CanaryRun) throws -> CanaryEvidence {
-        if let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).run(&run) }
-        if inputs.platform == .web { return try runBrowser(inputs) }
-        if inputs.platform == .linux, inputs.sdkBuild.hasPrefix("observed-lima:") {
+        let source = faber_resource_canary_source_v1(inputs.mobile != nil, inputs.platform == .web,
+            inputs.platform == .linux, inputs.sdkBuild.hasPrefix("observed-lima:"))
+        if source == 1, let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).run(&run) }
+        if source == 2 { return try runBrowser(inputs) }
+        if source == 3 {
             return try canaryLima(inputs)
         }
         let instance = run.instance
@@ -284,8 +291,9 @@ struct LocalRuntimeCanary: RuntimeCanary {
             }
             throw DoctorFailure.unavailable("Runtime check timed out. Check the isolated driver and retry.")
         }
-        if child.terminationStatus == 5 { throw DoctorFailure.incompatible("Incompatible runtime. Repair the installed toolchain.") }
-        guard child.terminationStatus == 0 else { throw POSIXError(.EIO) }
+        let status = faber_resource_canary_status_v1(child.terminationStatus == 0, child.terminationStatus == 5)
+        if status == 5 { throw DoctorFailure.incompatible("Incompatible runtime. Repair the installed toolchain.") }
+        guard status == 0 else { throw POSIXError(.EIO) }
         let reader = pipe.fileHandleForReading
         guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0,
               let data = try reader.read(upToCount: 16_385), data.count <= 16_384 else { throw POSIXError(.EPROTO) }
@@ -295,7 +303,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
     private func webInputs() throws -> RuntimeInputs {
         let environment = ProcessInfo.processInfo.environment
         let missing = DoctorFailure.unavailable("Install Playwright, its matching Chromium and axe-core, then run faber doctor --platform web --deep.")
-        guard environment["FABER_WEB_TRANSPORT"]?.lowercased() != "memory" else {
+        guard !faber_resource_canary_memory_v1(true, environment["FABER_WEB_TRANSPORT"]?.lowercased() == "memory") else {
             throw DoctorFailure.unavailable("The in-memory transport cannot verify Chromium. Select Playwright to run the Web canary.")
         }
         guard let node = PlaywrightBridge.resolveNodeExecutable(installedOnly: true),
@@ -316,7 +324,8 @@ struct LocalRuntimeCanary: RuntimeCanary {
         struct Browser: Decodable { let path, version: String }
         let data = try run(tool, ["-e", locator, playwright.path], timeout: 5)
         let browser = try JSONDecoder().decode(Browser.self, from: data)
-        guard FileManager.default.isExecutableFile(atPath: browser.path), browser.path.hasPrefix("/"),
+        guard faber_resource_canary_browser_v1(FileManager.default.isReadableFile(atPath: browser.path), browser.path.hasPrefix("/"),
+                  FileManager.default.isExecutableFile(atPath: browser.path)),
               let range = browser.path.range(of: #"/chromium-\d+/"#, options: .regularExpression) else { throw missing }
         let browserRoot = URL(fileURLWithPath: String(browser.path[..<range.upperBound]))
         let relative = String(browser.path[range.upperBound...])

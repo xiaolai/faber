@@ -1,3 +1,4 @@
+import FaberRust
 #if !FABER_APP_STORE
 import Darwin
 import FaberCore
@@ -85,16 +86,16 @@ struct MobileRuntimeCanary {
         switch install.platform {
         case .ios:
             let list = try inventory()
-            guard UUID(uuidString: install.phone) != nil,
+            guard faber_resource_canary_ios_v1(UUID(uuidString: install.phone) != nil,
                   list.runtimes.contains(where: {
                       $0.identifier == install.runtimeID && $0.version == install.sdkVersion && $0.isAvailable
-                  }), list.devices[install.runtimeID]?.contains(where: { $0.udid == install.phone && $0.isAvailable }) == true
+                  }), list.devices[install.runtimeID]?.contains(where: { $0.udid == install.phone && $0.isAvailable }) == true)
             else { return .init(failed: ["runtimeBuildMatch"]) }
             return .init(passed: ["runtimeBuildMatch"])
         case .android:
             let names = try command(install.toolchain, ["-list-avds"]).split(whereSeparator: \.isNewline).map(String.init)
-            guard let fold = install.foldable, fold != install.phone, names.contains(fold), names.contains(install.phone),
-                  install.runtimeID == "system-images;android-\(install.sdkVersion);google_apis;arm64-v8a" else {
+            guard let fold = install.foldable, faber_resource_canary_pair_v1(fold != install.phone, names.contains(install.phone), names.contains(fold),
+                  install.runtimeID == "system-images;android-\(install.sdkVersion);google_apis;arm64-v8a") else {
                 return .init(failed: ["avdMatch"])
             }
             return .init(passed: ["avdMatch"])
@@ -107,7 +108,7 @@ struct MobileRuntimeCanary {
                 return .init(failed: ["devEco61"])
             }
             let names = HarmonyOSLiveAdapter.emulatorNames(try command(install.toolchain, ["-list"]))
-            guard let fold = install.foldable, fold != install.phone, names.contains(install.phone), names.contains(fold)
+            guard let fold = install.foldable, faber_resource_canary_pair_v1(fold != install.phone, names.contains(install.phone), names.contains(fold), !install.runtimeID.isEmpty)
             else { return .init(failed: ["emulatorList"]) }
             return .init(passed: ["devEco61", "emulatorList", "emulatorStart"])
         default: throw DoctorFailure.incompatible("Expected a mobile installation.")
@@ -121,10 +122,16 @@ struct MobileRuntimeCanary {
 
     private func verify(_ live: LiveSession, kind: CaptureKind) throws {
         defer { driver.close(live) }
+        guard faber_resource_canary_match_v1(live.platform == install.platform, live.device?.isEmpty == false, live.host == "local") else {
+            throw DoctorFailure.incompatible("The mobile canary requires its isolated guest.")
+        }
         let frame = try driver.frame(live)
-        guard frame.captureKind == kind, frame.scale.isFinite, frame.scale > 0,
-              let image = try? LayerNormalizer.cgImage(from: frame.png), image.width > 0, image.height > 0,
-              try !AXNormalizer.normalize(driver.tree(live)).isEmpty else {
+        let source = frame.captureKind == kind
+        let scale = frame.scale.isFinite && frame.scale > 0
+        let image = source && scale ? try? LayerNormalizer.cgImage(from: frame.png) : nil
+        let raster = image.map { $0.width > 0 && $0.height > 0 } ?? false
+        let tree = raster ? try !AXNormalizer.normalize(driver.tree(live)).isEmpty : false
+        guard faber_resource_canary_frame_v1(source, scale, raster, tree) else {
             throw DoctorFailure.incompatible("The selected mobile runtime did not supply its required frame and accessibility tree.")
         }
     }
@@ -205,7 +212,9 @@ struct MobileRuntimeCanary {
                 if (try? probe(["shell", "getprop", "sys.boot_completed"])) == "1" { break }
                 Thread.sleep(forTimeInterval: 0.5)
             }
-            guard child.isRunning, try probe(["shell", "getprop", "sys.boot_completed"]) == "1",
+            let running = child.isRunning
+            let ready = running ? try probe(["shell", "getprop", "sys.boot_completed"]) == "1" : false
+            guard faber_resource_canary_boot_v1(running, ready),
                   try command("/usr/sbin/lsof", ["-n", "-P", "-t", "-iTCP:\(port)", "-sTCP:LISTEN"]) == String(child.processIdentifier),
                   try probe(["shell", "getprop", "ro.build.version.sdk"]) == install.sdkVersion,
                   try probe(["shell", "getprop", "ro.product.cpu.abi"]) == "arm64-v8a",
@@ -271,7 +280,7 @@ struct MobileRuntimeCanary {
                 launcher = child
             } else { _ = try command(tool, args) }
             for _ in 0..<120 {
-                if let launcher, !launcher.isRunning, launcher.terminationStatus != 0 {
+                if let launcher, !launcher.isRunning, faber_resource_canary_child_v1(!launcher.isRunning, launcher.terminationStatus != 0) {
                     throw DoctorFailure.unavailable("DevEco could not start a disposable headless emulator.")
                 }
                 if try connected() { break }
@@ -282,10 +291,10 @@ struct MobileRuntimeCanary {
         }
         let stopped = (try? command(tool, ["-stop", name])) != nil
         for _ in 0..<40 {
-            if try !connected(), launcher?.isRunning != true { break }
+            if faber_resource_canary_idle_v1(try !connected(), launcher?.isRunning != true) { break }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        guard try !connected(), launcher?.isRunning != true else {
+        guard faber_resource_canary_idle_v1(try !connected(), launcher?.isRunning != true) else {
             throw DoctorFailure.unavailable("Cannot confirm that the disposable HarmonyOS guest stopped.")
         }
         _ = try command(tool, ["-delete", name, "-force"])

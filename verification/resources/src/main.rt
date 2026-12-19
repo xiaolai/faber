@@ -270,6 +270,658 @@ pub fn memory(bytes:u64,overhead:u64) -> u64
 {
     if bytes > overhead { bytes - overhead } else { 0 }
 }
+#[total]
+pub fn resume_claim(suspended: u64, unchanged: u64, generation: u64) -> u64
+    ensures { suspended ≡ 0 → unchanged ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { suspended ≡ 0 → unchanged ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { suspended ≡ 0 → unchanged ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { suspended ≡ 0 → unchanged ≡ 1 → generation ≡ 1 → result ≡ 0 }
+    ensures { suspended ≡ 1 → unchanged ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { suspended ≡ 1 → unchanged ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { suspended ≡ 1 → unchanged ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { suspended ≡ 1 → unchanged ≡ 1 → generation ≡ 1 → result ≡ 1 }
+{
+    if suspended == 1 && unchanged == 1 && generation == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn lease_fields(host: u64, guest: u64, job: u64, lease: u64) -> u64
+    ensures { host ≡ 0 → guest ≡ 0 → job ≡ 0 → lease ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 0 → job ≡ 0 → lease ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 0 → job ≡ 1 → lease ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 0 → job ≡ 1 → lease ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 1 → job ≡ 0 → lease ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 1 → job ≡ 0 → lease ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 1 → job ≡ 1 → lease ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 1 → job ≡ 1 → lease ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 0 → job ≡ 0 → lease ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 0 → job ≡ 0 → lease ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 0 → job ≡ 1 → lease ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 0 → job ≡ 1 → lease ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 1 → job ≡ 0 → lease ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 1 → job ≡ 0 → lease ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 1 → job ≡ 1 → lease ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 1 → job ≡ 1 → lease ≡ 1 → result ≡ 1 }
+{
+    if host == 1 && guest == 1 && job == 1 && lease == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn foreground_claim(exclusive: u64, foreground: u64) -> u64
+    ensures { exclusive ≡ 0 → foreground ≡ 0 → result ≡ 0 }
+    ensures { exclusive ≡ 0 → foreground ≡ 1 → result ≡ 0 }
+    ensures { exclusive ≡ 1 → foreground ≡ 0 → result ≡ 0 }
+    ensures { exclusive ≡ 1 → foreground ≡ 1 → result ≡ 1 }
+{
+    if exclusive == 1 && foreground == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn synchronize(held: u64, generation: u64) -> u64
+    ensures { held ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { held ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { held ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { held ≡ 1 → generation ≡ 1 → result ≡ 1 }
+{
+    if held == 1 && generation == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn stop_claim(same: u64, generation: u64, held: u64, outgoing: u64) -> u64
+    ensures { same ≡ 0 → generation ≡ 0 → held ≡ 0 → outgoing ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → generation ≡ 0 → held ≡ 0 → outgoing ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → generation ≡ 0 → held ≡ 1 → outgoing ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → generation ≡ 0 → held ≡ 1 → outgoing ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → generation ≡ 1 → held ≡ 0 → outgoing ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → generation ≡ 1 → held ≡ 0 → outgoing ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → generation ≡ 1 → held ≡ 1 → outgoing ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → generation ≡ 1 → held ≡ 1 → outgoing ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → generation ≡ 0 → held ≡ 0 → outgoing ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → generation ≡ 0 → held ≡ 0 → outgoing ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → generation ≡ 0 → held ≡ 1 → outgoing ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → generation ≡ 0 → held ≡ 1 → outgoing ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → generation ≡ 1 → held ≡ 0 → outgoing ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → generation ≡ 1 → held ≡ 0 → outgoing ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → generation ≡ 1 → held ≡ 1 → outgoing ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → generation ≡ 1 → held ≡ 1 → outgoing ≡ 1 → result ≡ 1 }
+{
+    if same == 1 && generation == 1 && held == 1 && outgoing == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn stop_owner(identity: u64, unique: u64) -> u64
+    ensures { identity ≡ 0 → unique ≡ 0 → result ≡ 0 }
+    ensures { identity ≡ 0 → unique ≡ 1 → result ≡ 0 }
+    ensures { identity ≡ 1 → unique ≡ 0 → result ≡ 0 }
+    ensures { identity ≡ 1 → unique ≡ 1 → result ≡ 1 }
+{
+    if identity == 1 && unique == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn settle_claim(host: u64, guest: u64, identity: u64, process: u64) -> u64
+    ensures { host ≡ 0 → guest ≡ 0 → identity ≡ 0 → process ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 0 → identity ≡ 0 → process ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 0 → identity ≡ 1 → process ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 0 → identity ≡ 1 → process ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 1 → identity ≡ 0 → process ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 1 → identity ≡ 0 → process ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 1 → identity ≡ 1 → process ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 0 → guest ≡ 1 → identity ≡ 1 → process ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 0 → identity ≡ 0 → process ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 0 → identity ≡ 0 → process ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 0 → identity ≡ 1 → process ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 0 → identity ≡ 1 → process ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 1 → identity ≡ 0 → process ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 1 → identity ≡ 0 → process ≡ 1 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 1 → identity ≡ 1 → process ≡ 0 → result ≡ 0 }
+    ensures { host ≡ 1 → guest ≡ 1 → identity ≡ 1 → process ≡ 1 → result ≡ 1 }
+{
+    if host == 1 && guest == 1 && identity == 1 && process == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn promote_claim(queued: u64, allowed: u64, generation: u64) -> u64
+    ensures { queued ≡ 0 → allowed ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { queued ≡ 0 → allowed ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { queued ≡ 0 → allowed ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { queued ≡ 0 → allowed ≡ 1 → generation ≡ 1 → result ≡ 0 }
+    ensures { queued ≡ 1 → allowed ≡ 0 → generation ≡ 0 → result ≡ 0 }
+    ensures { queued ≡ 1 → allowed ≡ 0 → generation ≡ 1 → result ≡ 0 }
+    ensures { queued ≡ 1 → allowed ≡ 1 → generation ≡ 0 → result ≡ 0 }
+    ensures { queued ≡ 1 → allowed ≡ 1 → generation ≡ 1 → result ≡ 1 }
+{
+    if queued == 1 && allowed == 1 && generation == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn instance_fields(platform: u64, configured: u64, ram: u64, disk: u64) -> u64
+    ensures { platform ≡ 0 → configured ≡ 0 → ram ≡ 0 → disk ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → configured ≡ 0 → ram ≡ 0 → disk ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 0 → configured ≡ 0 → ram ≡ 1 → disk ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → configured ≡ 0 → ram ≡ 1 → disk ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 0 → configured ≡ 1 → ram ≡ 0 → disk ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → configured ≡ 1 → ram ≡ 0 → disk ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 0 → configured ≡ 1 → ram ≡ 1 → disk ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → configured ≡ 1 → ram ≡ 1 → disk ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → configured ≡ 0 → ram ≡ 0 → disk ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → configured ≡ 0 → ram ≡ 0 → disk ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → configured ≡ 0 → ram ≡ 1 → disk ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → configured ≡ 0 → ram ≡ 1 → disk ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → configured ≡ 1 → ram ≡ 0 → disk ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → configured ≡ 1 → ram ≡ 0 → disk ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → configured ≡ 1 → ram ≡ 1 → disk ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → configured ≡ 1 → ram ≡ 1 → disk ≡ 1 → result ≡ 1 }
+{
+    if platform == 1 && configured == 1 && ram == 1 && disk == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn release_fenced(released: u64, held: u64) -> u64
+    ensures { released ≡ 0 → held ≡ 0 → result ≡ 0 }
+    ensures { released ≡ 0 → held ≡ 1 → result ≡ 0 }
+    ensures { released ≡ 1 → held ≡ 0 → result ≡ 0 }
+    ensures { released ≡ 1 → held ≡ 1 → result ≡ 1 }
+{
+    if released == 1 && held == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn repair_match(job: u64, platform: u64, unused: u64) -> u64
+    ensures { job ≡ 0 → platform ≡ 0 → unused ≡ 0 → result ≡ 0 }
+    ensures { job ≡ 0 → platform ≡ 0 → unused ≡ 1 → result ≡ 0 }
+    ensures { job ≡ 0 → platform ≡ 1 → unused ≡ 0 → result ≡ 0 }
+    ensures { job ≡ 0 → platform ≡ 1 → unused ≡ 1 → result ≡ 0 }
+    ensures { job ≡ 1 → platform ≡ 0 → unused ≡ 0 → result ≡ 0 }
+    ensures { job ≡ 1 → platform ≡ 0 → unused ≡ 1 → result ≡ 0 }
+    ensures { job ≡ 1 → platform ≡ 1 → unused ≡ 0 → result ≡ 0 }
+    ensures { job ≡ 1 → platform ≡ 1 → unused ≡ 1 → result ≡ 1 }
+{
+    if job == 1 && platform == 1 && unused == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn repair_unique(target: u64, reservation: u64) -> u64
+    ensures { target ≡ 0 → reservation ≡ 0 → result ≡ 0 }
+    ensures { target ≡ 0 → reservation ≡ 1 → result ≡ 0 }
+    ensures { target ≡ 1 → reservation ≡ 0 → result ≡ 0 }
+    ensures { target ≡ 1 → reservation ≡ 1 → result ≡ 1 }
+{
+    if target == 1 && reservation == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn guest_orphan(missing: u64, unbound: u64) -> u64
+    ensures { missing ≡ 0 → unbound ≡ 0 → result ≡ 0 }
+    ensures { missing ≡ 0 → unbound ≡ 1 → result ≡ 0 }
+    ensures { missing ≡ 1 → unbound ≡ 0 → result ≡ 0 }
+    ensures { missing ≡ 1 → unbound ≡ 1 → result ≡ 1 }
+{
+    if missing == 1 && unbound == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn stop_receipt(success: u64, stop: u64, identity: u64) -> u64
+    ensures { success ≡ 0 → stop ≡ 0 → identity ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 0 → stop ≡ 0 → identity ≡ 1 → result ≡ 0 }
+    ensures { success ≡ 0 → stop ≡ 1 → identity ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 0 → stop ≡ 1 → identity ≡ 1 → result ≡ 0 }
+    ensures { success ≡ 1 → stop ≡ 0 → identity ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 1 → stop ≡ 0 → identity ≡ 1 → result ≡ 0 }
+    ensures { success ≡ 1 → stop ≡ 1 → identity ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 1 → stop ≡ 1 → identity ≡ 1 → result ≡ 1 }
+{
+    if success == 1 && stop == 1 && identity == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn checkpoint_tag(prefix: u64, distinct: u64) -> u64
+    ensures { prefix ≡ 0 → distinct ≡ 0 → result ≡ 0 }
+    ensures { prefix ≡ 0 → distinct ≡ 1 → result ≡ 0 }
+    ensures { prefix ≡ 1 → distinct ≡ 0 → result ≡ 0 }
+    ensures { prefix ≡ 1 → distinct ≡ 1 → result ≡ 1 }
+{
+    if prefix == 1 && distinct == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn checkpoint_name(valid: u64, local: u64) -> u64
+    ensures { valid ≡ 0 → local ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 0 → local ≡ 1 → result ≡ 0 }
+    ensures { valid ≡ 1 → local ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 1 → local ≡ 1 → result ≡ 1 }
+{
+    if valid == 1 && local == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn tart_state(known: u64, consistent: u64) -> u64
+    ensures { known ≡ 0 → consistent ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 0 → consistent ≡ 1 → result ≡ 0 }
+    ensures { known ≡ 1 → consistent ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 1 → consistent ≡ 1 → result ≡ 1 }
+{
+    if known == 1 && consistent == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn tart_ready(matches: u64, alive: u64) -> u64
+    ensures { matches ≡ 0 → alive ≡ 0 → result ≡ 0 }
+    ensures { matches ≡ 0 → alive ≡ 1 → result ≡ 0 }
+    ensures { matches ≡ 1 → alive ≡ 0 → result ≡ 0 }
+    ensures { matches ≡ 1 → alive ≡ 1 → result ≡ 1 }
+{
+    if matches == 1 && alive == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn tart_discard(known: u64, idle: u64) -> u64
+    ensures { known ≡ 0 → idle ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 0 → idle ≡ 1 → result ≡ 0 }
+    ensures { known ≡ 1 → idle ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 1 → idle ≡ 1 → result ≡ 1 }
+{
+    if known == 1 && idle == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn lima_state(guest: u64, known: u64) -> u64
+    ensures { guest ≡ 0 → known ≡ 0 → result ≡ 0 }
+    ensures { guest ≡ 0 → known ≡ 1 → result ≡ 0 }
+    ensures { guest ≡ 1 → known ≡ 0 → result ≡ 0 }
+    ensures { guest ≡ 1 → known ≡ 1 → result ≡ 1 }
+{
+    if guest == 1 && known == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn lima_snapshot(unique: u64, named: u64) -> u64
+    ensures { unique ≡ 0 → named ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 0 → named ≡ 1 → result ≡ 0 }
+    ensures { unique ≡ 1 → named ≡ 0 → result ≡ 0 }
+    ensures { unique ≡ 1 → named ≡ 1 → result ≡ 1 }
+{
+    if unique == 1 && named == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_ios(valid: u64, runtime: u64, device: u64) -> u64
+    ensures { valid ≡ 0 → runtime ≡ 0 → device ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 0 → runtime ≡ 0 → device ≡ 1 → result ≡ 0 }
+    ensures { valid ≡ 0 → runtime ≡ 1 → device ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 0 → runtime ≡ 1 → device ≡ 1 → result ≡ 0 }
+    ensures { valid ≡ 1 → runtime ≡ 0 → device ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 1 → runtime ≡ 0 → device ≡ 1 → result ≡ 0 }
+    ensures { valid ≡ 1 → runtime ≡ 1 → device ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 1 → runtime ≡ 1 → device ≡ 1 → result ≡ 1 }
+{
+    if valid == 1 && runtime == 1 && device == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_pair(distinct: u64, phone: u64, fold: u64, runtime: u64) -> u64
+    ensures { distinct ≡ 0 → phone ≡ 0 → fold ≡ 0 → runtime ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 0 → phone ≡ 0 → fold ≡ 0 → runtime ≡ 1 → result ≡ 0 }
+    ensures { distinct ≡ 0 → phone ≡ 0 → fold ≡ 1 → runtime ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 0 → phone ≡ 0 → fold ≡ 1 → runtime ≡ 1 → result ≡ 0 }
+    ensures { distinct ≡ 0 → phone ≡ 1 → fold ≡ 0 → runtime ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 0 → phone ≡ 1 → fold ≡ 0 → runtime ≡ 1 → result ≡ 0 }
+    ensures { distinct ≡ 0 → phone ≡ 1 → fold ≡ 1 → runtime ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 0 → phone ≡ 1 → fold ≡ 1 → runtime ≡ 1 → result ≡ 0 }
+    ensures { distinct ≡ 1 → phone ≡ 0 → fold ≡ 0 → runtime ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 1 → phone ≡ 0 → fold ≡ 0 → runtime ≡ 1 → result ≡ 0 }
+    ensures { distinct ≡ 1 → phone ≡ 0 → fold ≡ 1 → runtime ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 1 → phone ≡ 0 → fold ≡ 1 → runtime ≡ 1 → result ≡ 0 }
+    ensures { distinct ≡ 1 → phone ≡ 1 → fold ≡ 0 → runtime ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 1 → phone ≡ 1 → fold ≡ 0 → runtime ≡ 1 → result ≡ 0 }
+    ensures { distinct ≡ 1 → phone ≡ 1 → fold ≡ 1 → runtime ≡ 0 → result ≡ 0 }
+    ensures { distinct ≡ 1 → phone ≡ 1 → fold ≡ 1 → runtime ≡ 1 → result ≡ 1 }
+{
+    if distinct == 1 && phone == 1 && fold == 1 && runtime == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_frame(source: u64, scale: u64, raster: u64, tree: u64) -> u64
+    ensures { source ≡ 0 → scale ≡ 0 → raster ≡ 0 → tree ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 0 → scale ≡ 0 → raster ≡ 0 → tree ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 0 → scale ≡ 0 → raster ≡ 1 → tree ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 0 → scale ≡ 0 → raster ≡ 1 → tree ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 0 → scale ≡ 1 → raster ≡ 0 → tree ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 0 → scale ≡ 1 → raster ≡ 0 → tree ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 0 → scale ≡ 1 → raster ≡ 1 → tree ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 0 → scale ≡ 1 → raster ≡ 1 → tree ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 1 → scale ≡ 0 → raster ≡ 0 → tree ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 1 → scale ≡ 0 → raster ≡ 0 → tree ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 1 → scale ≡ 0 → raster ≡ 1 → tree ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 1 → scale ≡ 0 → raster ≡ 1 → tree ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 1 → scale ≡ 1 → raster ≡ 0 → tree ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 1 → scale ≡ 1 → raster ≡ 0 → tree ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 1 → scale ≡ 1 → raster ≡ 1 → tree ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 1 → scale ≡ 1 → raster ≡ 1 → tree ≡ 1 → result ≡ 1 }
+{
+    if source == 1 && scale == 1 && raster == 1 && tree == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_idle(disconnected: u64, exited: u64) -> u64
+    ensures { disconnected ≡ 0 → exited ≡ 0 → result ≡ 0 }
+    ensures { disconnected ≡ 0 → exited ≡ 1 → result ≡ 0 }
+    ensures { disconnected ≡ 1 → exited ≡ 0 → result ≡ 0 }
+    ensures { disconnected ≡ 1 → exited ≡ 1 → result ≡ 1 }
+{
+    if disconnected == 1 && exited == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_browser(readable: u64, absolute: u64, executable: u64) -> u64
+    ensures { readable ≡ 0 → absolute ≡ 0 → executable ≡ 0 → result ≡ 0 }
+    ensures { readable ≡ 0 → absolute ≡ 0 → executable ≡ 1 → result ≡ 0 }
+    ensures { readable ≡ 0 → absolute ≡ 1 → executable ≡ 0 → result ≡ 0 }
+    ensures { readable ≡ 0 → absolute ≡ 1 → executable ≡ 1 → result ≡ 0 }
+    ensures { readable ≡ 1 → absolute ≡ 0 → executable ≡ 0 → result ≡ 0 }
+    ensures { readable ≡ 1 → absolute ≡ 0 → executable ≡ 1 → result ≡ 0 }
+    ensures { readable ≡ 1 → absolute ≡ 1 → executable ≡ 0 → result ≡ 0 }
+    ensures { readable ≡ 1 → absolute ≡ 1 → executable ≡ 1 → result ≡ 1 }
+{
+    if readable == 1 && absolute == 1 && executable == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_boot(connected: u64, ready: u64) -> u64
+    ensures { connected ≡ 0 → ready ≡ 0 → result ≡ 0 }
+    ensures { connected ≡ 0 → ready ≡ 1 → result ≡ 0 }
+    ensures { connected ≡ 1 → ready ≡ 0 → result ≡ 0 }
+    ensures { connected ≡ 1 → ready ≡ 1 → result ≡ 1 }
+{
+    if connected == 1 && ready == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_bound(mobile: u64, matching: u64) -> u64
+    ensures { mobile ≡ 0 → matching ≡ 0 → result ≡ 0 }
+    ensures { mobile ≡ 0 → matching ≡ 1 → result ≡ 0 }
+    ensures { mobile ≡ 1 → matching ≡ 0 → result ≡ 0 }
+    ensures { mobile ≡ 1 → matching ≡ 1 → result ≡ 1 }
+{
+    if mobile == 1 && matching == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_child(stopped: u64, failed: u64) -> u64
+    ensures { stopped ≡ 0 → failed ≡ 0 → result ≡ 0 }
+    ensures { stopped ≡ 0 → failed ≡ 1 → result ≡ 0 }
+    ensures { stopped ≡ 1 → failed ≡ 0 → result ≡ 0 }
+    ensures { stopped ≡ 1 → failed ≡ 1 → result ≡ 1 }
+{
+    if stopped == 1 && failed == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_match(platform: u64, instance: u64, isolated: u64) -> u64
+    ensures { platform ≡ 0 → instance ≡ 0 → isolated ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → instance ≡ 0 → isolated ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 0 → instance ≡ 1 → isolated ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → instance ≡ 1 → isolated ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → instance ≡ 0 → isolated ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → instance ≡ 0 → isolated ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → instance ≡ 1 → isolated ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → instance ≡ 1 → isolated ≡ 1 → result ≡ 1 }
+{
+    if platform == 1 && instance == 1 && isolated == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn canary_memory(browser: u64, memory: u64) -> u64
+    ensures { browser ≡ 0 → memory ≡ 0 → result ≡ 0 }
+    ensures { browser ≡ 0 → memory ≡ 1 → result ≡ 0 }
+    ensures { browser ≡ 1 → memory ≡ 0 → result ≡ 0 }
+    ensures { browser ≡ 1 → memory ≡ 1 → result ≡ 1 }
+{
+    if browser == 1 && memory == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn preflight_queue(temporary: u64, enqueue: u64) -> u64
+    ensures { temporary ≡ 0 → enqueue ≡ 0 → result ≡ 0 }
+    ensures { temporary ≡ 0 → enqueue ≡ 1 → result ≡ 0 }
+    ensures { temporary ≡ 1 → enqueue ≡ 0 → result ≡ 0 }
+    ensures { temporary ≡ 1 → enqueue ≡ 1 → result ≡ 1 }
+{
+    if temporary == 1 && enqueue == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn queue_owner(requested: u64, active: u64) -> u64
+    ensures { requested ≡ 0 → active ≡ 0 → result ≡ 0 }
+    ensures { requested ≡ 0 → active ≡ 1 → result ≡ 0 }
+    ensures { requested ≡ 1 → active ≡ 0 → result ≡ 0 }
+    ensures { requested ≡ 1 → active ≡ 1 → result ≡ 1 }
+{
+    if requested == 1 && active == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn restore_owner(exclusive: u64, running: u64) -> u64
+    ensures { exclusive ≡ 0 → running ≡ 0 → result ≡ 0 }
+    ensures { exclusive ≡ 0 → running ≡ 1 → result ≡ 0 }
+    ensures { exclusive ≡ 1 → running ≡ 0 → result ≡ 0 }
+    ensures { exclusive ≡ 1 → running ≡ 1 → result ≡ 1 }
+{
+    if exclusive == 1 && running == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn settle_target(present: u64, unchanged: u64) -> u64
+    ensures { present ≡ 0 → unchanged ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → unchanged ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → unchanged ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → unchanged ≡ 1 → result ≡ 1 }
+{
+    if present == 1 && unchanged == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn stop_peer(detached: u64, native: u64) -> u64
+    ensures { detached ≡ 0 → native ≡ 0 → result ≡ 0 }
+    ensures { detached ≡ 0 → native ≡ 1 → result ≡ 0 }
+    ensures { detached ≡ 1 → native ≡ 0 → result ≡ 0 }
+    ensures { detached ≡ 1 → native ≡ 1 → result ≡ 1 }
+{
+    if detached == 1 && native == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn launch_match(platform: u64, driver: u64) -> u64
+    ensures { platform ≡ 0 → driver ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 0 → driver ≡ 1 → result ≡ 0 }
+    ensures { platform ≡ 1 → driver ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → driver ≡ 1 → result ≡ 1 }
+{
+    if platform == 1 && driver == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn sync_instance(retain: u64, release: u64) -> u64
+    ensures { retain ≡ 0 → release ≡ 0 → result ≡ 0 }
+    ensures { retain ≡ 0 → release ≡ 1 → result ≡ 2 }
+    ensures { retain ≡ 1 → release ≡ 0 → result ≡ 1 }
+    ensures { retain ≡ 1 → release ≡ 1 → result ≡ 1 }
+{
+    if retain == 1 { 1 } else if release == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn os_probe(exists: u64, permission: u64, gone: u64) -> u64
+    ensures { exists ≡ 0 → permission ≡ 0 → gone ≡ 0 → result ≡ 0 }
+    ensures { exists ≡ 0 → permission ≡ 0 → gone ≡ 1 → result ≡ 2 }
+    ensures { exists ≡ 0 → permission ≡ 1 → gone ≡ 0 → result ≡ 1 }
+    ensures { exists ≡ 0 → permission ≡ 1 → gone ≡ 1 → result ≡ 1 }
+    ensures { exists ≡ 1 → permission ≡ 0 → gone ≡ 0 → result ≡ 1 }
+    ensures { exists ≡ 1 → permission ≡ 0 → gone ≡ 1 → result ≡ 1 }
+    ensures { exists ≡ 1 → permission ≡ 1 → gone ≡ 0 → result ≡ 1 }
+    ensures { exists ≡ 1 → permission ≡ 1 → gone ≡ 1 → result ≡ 1 }
+{
+    if exists == 1 || permission == 1 { 1 } else if gone == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn vm_probe(gone: u64, alive: u64, stopped: u64, registered: u64) -> u64
+    ensures { gone ≡ 0 → alive ≡ 0 → stopped ≡ 0 → registered ≡ 0 → result ≡ 0 }
+    ensures { gone ≡ 0 → alive ≡ 0 → stopped ≡ 0 → registered ≡ 1 → result ≡ 0 }
+    ensures { gone ≡ 0 → alive ≡ 0 → stopped ≡ 1 → registered ≡ 0 → result ≡ 3 }
+    ensures { gone ≡ 0 → alive ≡ 0 → stopped ≡ 1 → registered ≡ 1 → result ≡ 2 }
+    ensures { gone ≡ 0 → alive ≡ 1 → stopped ≡ 0 → registered ≡ 0 → result ≡ 1 }
+    ensures { gone ≡ 0 → alive ≡ 1 → stopped ≡ 0 → registered ≡ 1 → result ≡ 1 }
+    ensures { gone ≡ 0 → alive ≡ 1 → stopped ≡ 1 → registered ≡ 0 → result ≡ 1 }
+    ensures { gone ≡ 0 → alive ≡ 1 → stopped ≡ 1 → registered ≡ 1 → result ≡ 1 }
+    ensures { gone ≡ 1 → alive ≡ 0 → stopped ≡ 0 → registered ≡ 0 → result ≡ 3 }
+    ensures { gone ≡ 1 → alive ≡ 0 → stopped ≡ 0 → registered ≡ 1 → result ≡ 2 }
+    ensures { gone ≡ 1 → alive ≡ 0 → stopped ≡ 1 → registered ≡ 0 → result ≡ 3 }
+    ensures { gone ≡ 1 → alive ≡ 0 → stopped ≡ 1 → registered ≡ 1 → result ≡ 2 }
+    ensures { gone ≡ 1 → alive ≡ 1 → stopped ≡ 0 → registered ≡ 0 → result ≡ 1 }
+    ensures { gone ≡ 1 → alive ≡ 1 → stopped ≡ 0 → registered ≡ 1 → result ≡ 1 }
+    ensures { gone ≡ 1 → alive ≡ 1 → stopped ≡ 1 → registered ≡ 0 → result ≡ 1 }
+    ensures { gone ≡ 1 → alive ≡ 1 → stopped ≡ 1 → registered ≡ 1 → result ≡ 1 }
+{
+    if alive == 1 { 1 } else if gone == 0 && stopped == 0 { 0 } else if registered == 1 { 2 } else { 3 }
+}
+
+#[total]
+pub fn host_probe(runtime: u64, running: u64, eligible: u64, fallback: u64) -> u64
+    ensures { runtime ≡ 0 → running ≡ 0 → eligible ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { runtime ≡ 0 → running ≡ 0 → eligible ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { runtime ≡ 0 → running ≡ 0 → eligible ≡ 1 → fallback ≡ 0 → result ≡ 0 }
+    ensures { runtime ≡ 0 → running ≡ 0 → eligible ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+    ensures { runtime ≡ 0 → running ≡ 1 → eligible ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { runtime ≡ 0 → running ≡ 1 → eligible ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { runtime ≡ 0 → running ≡ 1 → eligible ≡ 1 → fallback ≡ 0 → result ≡ 0 }
+    ensures { runtime ≡ 0 → running ≡ 1 → eligible ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+    ensures { runtime ≡ 1 → running ≡ 0 → eligible ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { runtime ≡ 1 → running ≡ 0 → eligible ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { runtime ≡ 1 → running ≡ 0 → eligible ≡ 1 → fallback ≡ 0 → result ≡ 0 }
+    ensures { runtime ≡ 1 → running ≡ 0 → eligible ≡ 1 → fallback ≡ 1 → result ≡ 0 }
+    ensures { runtime ≡ 1 → running ≡ 1 → eligible ≡ 0 → fallback ≡ 0 → result ≡ 1 }
+    ensures { runtime ≡ 1 → running ≡ 1 → eligible ≡ 0 → fallback ≡ 1 → result ≡ 1 }
+    ensures { runtime ≡ 1 → running ≡ 1 → eligible ≡ 1 → fallback ≡ 0 → result ≡ 1 }
+    ensures { runtime ≡ 1 → running ≡ 1 → eligible ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+{
+    if runtime == 1 && running == 1 { 1 } else if runtime == 0 && eligible == 1 && fallback == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn checkpoint_backend(mac: u64, linux: u64) -> u64
+    ensures { mac ≡ 0 → linux ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 0 → linux ≡ 1 → result ≡ 2 }
+    ensures { mac ≡ 1 → linux ≡ 0 → result ≡ 1 }
+    ensures { mac ≡ 1 → linux ≡ 1 → result ≡ 1 }
+{
+    if mac == 1 { 1 } else if linux == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn lima_action(resume: u64, stopped: u64, qemu: u64, running: u64) -> u64
+    ensures { resume ≡ 0 → stopped ≡ 0 → qemu ≡ 0 → running ≡ 0 → result ≡ 2 }
+    ensures { resume ≡ 0 → stopped ≡ 0 → qemu ≡ 0 → running ≡ 1 → result ≡ 2 }
+    ensures { resume ≡ 0 → stopped ≡ 0 → qemu ≡ 1 → running ≡ 0 → result ≡ 3 }
+    ensures { resume ≡ 0 → stopped ≡ 0 → qemu ≡ 1 → running ≡ 1 → result ≡ 0 }
+    ensures { resume ≡ 0 → stopped ≡ 1 → qemu ≡ 0 → running ≡ 0 → result ≡ 2 }
+    ensures { resume ≡ 0 → stopped ≡ 1 → qemu ≡ 0 → running ≡ 1 → result ≡ 2 }
+    ensures { resume ≡ 0 → stopped ≡ 1 → qemu ≡ 1 → running ≡ 0 → result ≡ 3 }
+    ensures { resume ≡ 0 → stopped ≡ 1 → qemu ≡ 1 → running ≡ 1 → result ≡ 0 }
+    ensures { resume ≡ 1 → stopped ≡ 0 → qemu ≡ 0 → running ≡ 0 → result ≡ 1 }
+    ensures { resume ≡ 1 → stopped ≡ 0 → qemu ≡ 0 → running ≡ 1 → result ≡ 1 }
+    ensures { resume ≡ 1 → stopped ≡ 0 → qemu ≡ 1 → running ≡ 0 → result ≡ 1 }
+    ensures { resume ≡ 1 → stopped ≡ 0 → qemu ≡ 1 → running ≡ 1 → result ≡ 1 }
+    ensures { resume ≡ 1 → stopped ≡ 1 → qemu ≡ 0 → running ≡ 0 → result ≡ 2 }
+    ensures { resume ≡ 1 → stopped ≡ 1 → qemu ≡ 0 → running ≡ 1 → result ≡ 2 }
+    ensures { resume ≡ 1 → stopped ≡ 1 → qemu ≡ 1 → running ≡ 0 → result ≡ 0 }
+    ensures { resume ≡ 1 → stopped ≡ 1 → qemu ≡ 1 → running ≡ 1 → result ≡ 0 }
+{
+    if resume == 1 && stopped == 0 { 1 } else if qemu == 0 { 2 } else if resume == 0 && running == 0 { 3 } else { 0 }
+}
+
+#[total]
+pub fn checkpoint_verb(snapshot: u64, suspend: u64, resume: u64, restore: u64) -> u64
+    ensures { snapshot ≡ 0 → suspend ≡ 0 → resume ≡ 0 → restore ≡ 0 → result ≡ 0 }
+    ensures { snapshot ≡ 0 → suspend ≡ 0 → resume ≡ 0 → restore ≡ 1 → result ≡ 4 }
+    ensures { snapshot ≡ 0 → suspend ≡ 0 → resume ≡ 1 → restore ≡ 0 → result ≡ 3 }
+    ensures { snapshot ≡ 0 → suspend ≡ 0 → resume ≡ 1 → restore ≡ 1 → result ≡ 3 }
+    ensures { snapshot ≡ 0 → suspend ≡ 1 → resume ≡ 0 → restore ≡ 0 → result ≡ 2 }
+    ensures { snapshot ≡ 0 → suspend ≡ 1 → resume ≡ 0 → restore ≡ 1 → result ≡ 2 }
+    ensures { snapshot ≡ 0 → suspend ≡ 1 → resume ≡ 1 → restore ≡ 0 → result ≡ 2 }
+    ensures { snapshot ≡ 0 → suspend ≡ 1 → resume ≡ 1 → restore ≡ 1 → result ≡ 2 }
+    ensures { snapshot ≡ 1 → suspend ≡ 0 → resume ≡ 0 → restore ≡ 0 → result ≡ 1 }
+    ensures { snapshot ≡ 1 → suspend ≡ 0 → resume ≡ 0 → restore ≡ 1 → result ≡ 1 }
+    ensures { snapshot ≡ 1 → suspend ≡ 0 → resume ≡ 1 → restore ≡ 0 → result ≡ 1 }
+    ensures { snapshot ≡ 1 → suspend ≡ 0 → resume ≡ 1 → restore ≡ 1 → result ≡ 1 }
+    ensures { snapshot ≡ 1 → suspend ≡ 1 → resume ≡ 0 → restore ≡ 0 → result ≡ 1 }
+    ensures { snapshot ≡ 1 → suspend ≡ 1 → resume ≡ 0 → restore ≡ 1 → result ≡ 1 }
+    ensures { snapshot ≡ 1 → suspend ≡ 1 → resume ≡ 1 → restore ≡ 0 → result ≡ 1 }
+    ensures { snapshot ≡ 1 → suspend ≡ 1 → resume ≡ 1 → restore ≡ 1 → result ≡ 1 }
+{
+    if snapshot == 1 { 1 } else if suspend == 1 { 2 } else if resume == 1 { 3 } else if restore == 1 { 4 } else { 0 }
+}
+
+#[total]
+pub fn canary_source(mobile: u64, browser: u64, linux: u64, observed: u64) -> u64
+    ensures { mobile ≡ 0 → browser ≡ 0 → linux ≡ 0 → observed ≡ 0 → result ≡ 0 }
+    ensures { mobile ≡ 0 → browser ≡ 0 → linux ≡ 0 → observed ≡ 1 → result ≡ 0 }
+    ensures { mobile ≡ 0 → browser ≡ 0 → linux ≡ 1 → observed ≡ 0 → result ≡ 0 }
+    ensures { mobile ≡ 0 → browser ≡ 0 → linux ≡ 1 → observed ≡ 1 → result ≡ 3 }
+    ensures { mobile ≡ 0 → browser ≡ 1 → linux ≡ 0 → observed ≡ 0 → result ≡ 2 }
+    ensures { mobile ≡ 0 → browser ≡ 1 → linux ≡ 0 → observed ≡ 1 → result ≡ 2 }
+    ensures { mobile ≡ 0 → browser ≡ 1 → linux ≡ 1 → observed ≡ 0 → result ≡ 2 }
+    ensures { mobile ≡ 0 → browser ≡ 1 → linux ≡ 1 → observed ≡ 1 → result ≡ 2 }
+    ensures { mobile ≡ 1 → browser ≡ 0 → linux ≡ 0 → observed ≡ 0 → result ≡ 1 }
+    ensures { mobile ≡ 1 → browser ≡ 0 → linux ≡ 0 → observed ≡ 1 → result ≡ 1 }
+    ensures { mobile ≡ 1 → browser ≡ 0 → linux ≡ 1 → observed ≡ 0 → result ≡ 1 }
+    ensures { mobile ≡ 1 → browser ≡ 0 → linux ≡ 1 → observed ≡ 1 → result ≡ 1 }
+    ensures { mobile ≡ 1 → browser ≡ 1 → linux ≡ 0 → observed ≡ 0 → result ≡ 1 }
+    ensures { mobile ≡ 1 → browser ≡ 1 → linux ≡ 0 → observed ≡ 1 → result ≡ 1 }
+    ensures { mobile ≡ 1 → browser ≡ 1 → linux ≡ 1 → observed ≡ 0 → result ≡ 1 }
+    ensures { mobile ≡ 1 → browser ≡ 1 → linux ≡ 1 → observed ≡ 1 → result ≡ 1 }
+{
+    if mobile == 1 { 1 } else if browser == 1 { 2 } else if linux == 1 && observed == 1 { 3 } else { 0 }
+}
+
+#[total]
+pub fn canary_status(success: u64, incompatible: u64) -> u64
+    ensures { success ≡ 0 → incompatible ≡ 0 → result ≡ 1 }
+    ensures { success ≡ 0 → incompatible ≡ 1 → result ≡ 5 }
+    ensures { success ≡ 1 → incompatible ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 1 → incompatible ≡ 1 → result ≡ 0 }
+{
+    if success == 1 { 0 } else if incompatible == 1 { 5 } else { 1 }
+}
+
+#[total]
+pub fn tart_resume(known: u64, running: u64, suspended: u64) -> u64
+    ensures { known ≡ 0 → running ≡ 0 → suspended ≡ 0 → result ≡ 1 }
+    ensures { known ≡ 0 → running ≡ 0 → suspended ≡ 1 → result ≡ 1 }
+    ensures { known ≡ 0 → running ≡ 1 → suspended ≡ 0 → result ≡ 1 }
+    ensures { known ≡ 0 → running ≡ 1 → suspended ≡ 1 → result ≡ 1 }
+    ensures { known ≡ 1 → running ≡ 0 → suspended ≡ 0 → result ≡ 2 }
+    ensures { known ≡ 1 → running ≡ 0 → suspended ≡ 1 → result ≡ 0 }
+    ensures { known ≡ 1 → running ≡ 1 → suspended ≡ 0 → result ≡ 1 }
+    ensures { known ≡ 1 → running ≡ 1 → suspended ≡ 1 → result ≡ 1 }
+{
+    if known == 0 || running == 1 { 1 } else if suspended == 0 { 2 } else { 0 }
+}
+
+#[total]
+pub fn canary_driver(mobile: u64, candidate: u64, installed: u64) -> u64
+    ensures { mobile ≡ 0 → candidate ≡ 0 → installed ≡ 0 → result ≡ 0 }
+    ensures { mobile ≡ 0 → candidate ≡ 0 → installed ≡ 1 → result ≡ 0 }
+    ensures { mobile ≡ 0 → candidate ≡ 1 → installed ≡ 0 → result ≡ 0 }
+    ensures { mobile ≡ 0 → candidate ≡ 1 → installed ≡ 1 → result ≡ 0 }
+    ensures { mobile ≡ 1 → candidate ≡ 0 → installed ≡ 0 → result ≡ 0 }
+    ensures { mobile ≡ 1 → candidate ≡ 0 → installed ≡ 1 → result ≡ 2 }
+    ensures { mobile ≡ 1 → candidate ≡ 1 → installed ≡ 0 → result ≡ 1 }
+    ensures { mobile ≡ 1 → candidate ≡ 1 → installed ≡ 1 → result ≡ 1 }
+{
+    if mobile == 0 { 0 } else if candidate == 1 { 1 } else if installed == 1 { 2 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -314,8 +966,9 @@ fn main() {
         let flag: u64 = fields.next().unwrap().parse().unwrap();
         let kind: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(p,h,a,s,r,q,l,d,f,n), eligible(p,b,u,w), before(p,i,t,j,v), recover(state,web,zero,probe,cancel), cancellation(state), refund(verified,cancel,release,queued,occupied), schedule(stage,fg,blocked,cancel), checkpoint(op,status,step,outcome), occupancy(state), reservation(phase,durable,flag,kind),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(p,h,a,s,r,q,l,d,f,n), eligible(p,b,u,w), before(p,i,t,j,v), recover(state,web,zero,probe,cancel), cancellation(state), refund(verified,cancel,release,queued,occupied), schedule(stage,fg,blocked,cancel), checkpoint(op,status,step,outcome), occupancy(state), reservation(phase,durable,flag,kind),
             charge(state,web),reuse(web,zero),budget(web,zero,cancel,verified,release),
-            queue(d,cancel,verified,release,queued,occupied,fg),fits(l,r,q,a,s),capacity(web,zero,blocked,state,cancel,verified,release),retained(web,r,q),placement(state,web,zero),recovery(web,zero,verified),memory(r,q));
+            queue(d,cancel,verified,release,queued,occupied,fg),fits(l,r,q,a,s),capacity(web,zero,blocked,state,cancel,verified,release),retained(web,r,q),placement(state,web,zero),recovery(web,zero,verified),memory(r,q),
+            resume_claim(web,zero,cancel), lease_fields(zero,cancel,verified,release), foreground_claim(cancel,verified), synchronize(verified,release), stop_claim(release,queued,occupied,fg), stop_owner(queued,occupied), settle_claim(occupied,fg,blocked,web), promote_claim(fg,blocked,web), instance_fields(blocked,web,zero,cancel), release_fenced(web,zero), repair_match(zero,cancel,verified), repair_unique(cancel,verified), guest_orphan(verified,release), stop_receipt(release,queued,occupied), checkpoint_tag(queued,occupied), checkpoint_name(occupied,fg), tart_state(fg,blocked), tart_ready(blocked,web), tart_discard(web,zero), lima_state(zero,cancel), lima_snapshot(cancel,verified), canary_ios(verified,release,queued), canary_pair(release,queued,occupied,fg), canary_frame(queued,occupied,fg,blocked), canary_idle(occupied,fg), canary_browser(fg,blocked,web), canary_boot(blocked,web), canary_bound(web,zero), canary_child(zero,cancel), canary_match(cancel,verified,release), canary_memory(verified,release), preflight_queue(release,queued), queue_owner(queued,occupied), restore_owner(occupied,fg), settle_target(fg,blocked), stop_peer(blocked,web), launch_match(web,zero), sync_instance(zero,cancel), os_probe(cancel,verified,release), vm_probe(verified,release,queued,occupied), host_probe(release,queued,occupied,fg), checkpoint_backend(queued,occupied), lima_action(occupied,fg,blocked,web), checkpoint_verb(fg,blocked,web,zero), canary_source(blocked,web,zero,cancel), canary_status(web,zero), tart_resume(zero,cancel,verified), canary_driver(cancel,verified,release));
     }
 }

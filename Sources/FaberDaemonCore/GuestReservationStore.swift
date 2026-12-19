@@ -269,8 +269,9 @@ public final class GuestReservationStore: @unchecked Sendable {
     /// dispatching the resume. A crash after this commit retains the RAM.
     func reserveResume(_ record: Record, admission: Admission) throws {
         try transaction {
-            guard record.state == .suspended, try fetchRecordUnlocked(leaseId: record.leaseId) == record,
-                  try bootGenerationUnlocked() == record.bootGeneration else {
+            guard faber_resource_resume_claim_v1(record.state == .suspended,
+                  try fetchRecordUnlocked(leaseId: record.leaseId) == record,
+                  try bootGenerationUnlocked() == record.bootGeneration) else {
                 throw Failure.invalidRecord("Suspended lease changed during resume")
             }
             if record.requiresForeground, let holder = try activeForegroundRecordUnlocked(
@@ -287,11 +288,11 @@ public final class GuestReservationStore: @unchecked Sendable {
 
     @discardableResult
     func insert(_ record: Record, admission: Admission?) throws -> Record {
-        guard !record.host.isEmpty, !record.guest.isEmpty, !record.jobId.isEmpty, !record.leaseId.isEmpty else {
+        guard faber_resource_lease_fields_v1(!record.host.isEmpty, !record.guest.isEmpty, !record.jobId.isEmpty, !record.leaseId.isEmpty) else {
             throw Failure.invalidRecord("Reservation host, guest, jobId, and leaseId must be non-empty")
         }
         return try transaction {
-            if record.requiresForeground && record.state.holdsForeground {
+            if faber_resource_foreground_claim_v1(record.requiresForeground, record.state.holdsForeground) {
                 if let holder = try activeForegroundRecordUnlocked(
                     host: record.host,
                     guest: record.guest,
@@ -337,7 +338,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                     record.cancelRequested ? "1" : "0",
                 ])
             } catch Failure.sqlite(let message) where message.contains("UNIQUE constraint failed") &&
-                record.requiresForeground && record.state.holdsForeground {
+                faber_resource_foreground_claim_v1(record.requiresForeground, record.state.holdsForeground) {
                 let holder = try? activeForegroundRecordUnlocked(
                     host: record.host,
                     guest: record.guest,
@@ -443,7 +444,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                 throw Failure.notFound(leaseId)
             }
             if syncGuest {
-                guard current.state.holdsResources, try bootGenerationUnlocked() == current.bootGeneration else {
+                guard faber_resource_synchronize_v1(current.state.holdsResources, try bootGenerationUnlocked() == current.bootGeneration) else {
                     throw Failure.invalidRecord("Guest acknowledgement refers to a closed lease or prior boot")
                 }
                 try query(.updateInstanceProcess, [state.rawValue, processId.map(String.init), processIdentity, String(nowMs()),
@@ -457,7 +458,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             }
             let nextGuest = guest ?? current.guest
             let nextBoot = bootGeneration ?? current.bootGeneration
-            if current.requiresForeground && state.holdsForeground {
+            if faber_resource_foreground_claim_v1(current.requiresForeground, state.holdsForeground) {
                 if let holder = try activeForegroundRecordUnlocked(
                     host: current.host,
                     guest: nextGuest,
@@ -498,7 +499,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                     leaseId,
                 ])
             } catch Failure.sqlite(let message) where message.contains("UNIQUE constraint failed") &&
-                current.requiresForeground && state.holdsForeground {
+                faber_resource_foreground_claim_v1(current.requiresForeground, state.holdsForeground) {
                 let holder = try? activeForegroundRecordUnlocked(
                     host: current.host,
                     guest: nextGuest,
@@ -536,11 +537,12 @@ public final class GuestReservationStore: @unchecked Sendable {
     }
 
     private func validateLiveStopUnlocked(_ expectedLiveStop: Record, current: Record, next: ReservationState) throws {
-        guard expectedLiveStop == current, try bootGenerationUnlocked() == current.bootGeneration,
-              let identity = current.processIdentity, current.state.holdsResources,
-              !next.holdsResources else { throw Failure.staleStopReceipt }
+        guard faber_resource_stop_claim_v1(expectedLiveStop == current, try bootGenerationUnlocked() == current.bootGeneration,
+                  current.state.holdsResources, !next.holdsResources), let identity = current.processIdentity else {
+            throw Failure.staleStopReceipt
+        }
         let matches = try query(.processLeases, [identity, current.platform.rawValue])
-        guard matches.count == 1 else { throw Failure.staleStopReceipt }
+        guard faber_resource_stop_owner_v1(!identity.isEmpty, matches.count == 1) else { throw Failure.staleStopReceipt }
     }
 
     #if !FABER_APP_STORE
@@ -550,10 +552,13 @@ public final class GuestReservationStore: @unchecked Sendable {
     func settle(_ record: Record, verified: Bool, releaseHostIfIdle: Bool,
                 expectedLiveStop: Record?) throws -> GuestScheduling.Exit? {
         try transaction {
-            guard let current = try fetchRecordUnlocked(leaseId: record.leaseId),
-                  current.bootGeneration == record.bootGeneration, current.host == record.host,
-                  current.guest == record.guest, current.processIdentity == record.processIdentity,
-                  current.processId == record.processId else { throw Failure.staleStopReceipt }
+            let existing = try fetchRecordUnlocked(leaseId: record.leaseId)
+            guard faber_resource_settle_target_v1(existing != nil, existing?.bootGeneration == record.bootGeneration),
+                  let current = existing,
+                  faber_resource_settle_claim_v1(current.host == record.host, current.guest == record.guest,
+                    current.processIdentity == record.processIdentity, current.processId == record.processId) else {
+                throw Failure.staleStopReceipt
+            }
             guard current.state.holdsResources else { return nil }
             let siblings = try query(.siblingStates, [current.host, current.guest, current.leaseId]).map { row -> ReservationState in
                     guard let raw = row[0], let state = ReservationState(rawValue: raw) else {
@@ -574,9 +579,10 @@ public final class GuestReservationStore: @unchecked Sendable {
             } else {
                 try query(.clearReservationResources, [plan.state.rawValue, now, current.leaseId])
             }
-            if plan == .retain || plan.releaseHostIfIdle {
+            let update = faber_resource_sync_instance_v1(plan == .retain, plan.releaseHostIfIdle)
+            if update != 0 {
                 try query(.setInstanceState,
-                          [plan == .retain ? "unverified" : "released", now, current.host, current.guest])
+                          [update == 1 ? "unverified" : "released", now, current.host, current.guest])
             }
             return plan
         }
@@ -652,9 +658,8 @@ public final class GuestReservationStore: @unchecked Sendable {
             guard let current = try fetchRecordUnlocked(leaseId: leaseId) else {
                 return .notEligible
             }
-            guard current.state == .queued,
-                  !current.cancelRequested,
-                  current.bootGeneration == expectedBootGeneration else {
+            guard faber_resource_promote_claim_v1(current.state == .queued, !current.cancelRequested,
+                  current.bootGeneration == expectedBootGeneration) else {
                 return .notEligible
             }
             let nextBoot = targetBootGeneration ?? expectedBootGeneration
@@ -720,8 +725,8 @@ public final class GuestReservationStore: @unchecked Sendable {
                 return .notEligible
             }
 
-            if hostPlatform != nil, configuredHostRAMBytes != nil,
-               hostInstanceRAMBytes != nil, hostInstanceDiskBytes != nil {
+            if faber_resource_instance_fields_v1(hostPlatform != nil, configuredHostRAMBytes != nil,
+               hostInstanceRAMBytes != nil, hostInstanceDiskBytes != nil) {
                 _ = try upsertGuestInstanceUnlocked(instance)
             }
 
@@ -858,7 +863,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             let now = nowMs()
             if state == .released {
                 let holders = try query(.instanceHolders, [host, guest])
-                if !holders.isEmpty { return current }
+                if faber_resource_release_fenced_v1(state == .released, !holders.isEmpty) { return current }
             }
             let nextBoot = bootGeneration ?? current.bootGeneration
             let nextConfigured = configuredRAMBytes ?? current.configuredRAMBytes

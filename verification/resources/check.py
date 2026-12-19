@@ -82,7 +82,55 @@ def reference(p, heavy, active, slots, used, adding, limit, disk, free, required
     retained = max(used, adding) if lease_web else adding
     placement = (2 if lease_web else 3 if zero else 4) if state == 7 else int(state in (1,4,5))
     source = 1 if lease_web else 2 if zero else 3 if verified else 0
-    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm[:4]), [1,7,7,7,3,7,7,0,0][state], plan, charge, reuse, budget, queue, fits, capacity, retained, placement, source, max(0, used - adding)]
+    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm[:4]), [1,7,7,7,3,7,7,0,0][state], plan, charge, reuse, budget, queue, fits, capacity, retained, placement, source, max(0, used - adding),
+            (1 if lease_web and zero and cancel else 0),
+            (1 if zero and cancel and verified and release else 0),
+            (1 if cancel and verified else 0),
+            (1 if verified and release else 0),
+            (1 if release and queued and occupied and fg else 0),
+            (1 if queued and occupied else 0),
+            (1 if occupied and fg and blocked and lease_web else 0),
+            (1 if fg and blocked and lease_web else 0),
+            (1 if blocked and lease_web and zero and cancel else 0),
+            (1 if lease_web and zero else 0),
+            (1 if zero and cancel and verified else 0),
+            (1 if cancel and verified else 0),
+            (1 if verified and release else 0),
+            (1 if release and queued and occupied else 0),
+            (1 if queued and occupied else 0),
+            (1 if occupied and fg else 0),
+            (1 if fg and blocked else 0),
+            (1 if blocked and lease_web else 0),
+            (1 if lease_web and zero else 0),
+            (1 if zero and cancel else 0),
+            (1 if cancel and verified else 0),
+            (1 if verified and release and queued else 0),
+            (1 if release and queued and occupied and fg else 0),
+            (1 if queued and occupied and fg and blocked else 0),
+            (1 if occupied and fg else 0),
+            (1 if fg and blocked and lease_web else 0),
+            (1 if blocked and lease_web else 0),
+            (1 if lease_web and zero else 0),
+            (1 if zero and cancel else 0),
+            (1 if cancel and verified and release else 0),
+            (1 if verified and release else 0),
+            (1 if release and queued else 0),
+            (1 if queued and occupied else 0),
+            (1 if occupied and fg else 0),
+            (1 if fg and blocked else 0),
+            (1 if blocked and lease_web else 0),
+            (1 if lease_web and zero else 0),
+            (1 if zero else (2 if cancel else 0)),
+            (1 if cancel or verified else (2 if release else 0)),
+            (1 if release else (0 if verified == 0 and queued == 0 else (2 if occupied else 3))),
+            (1 if release and queued else (1 if release == 0 and occupied and fg else 0)),
+            (1 if queued else (2 if occupied else 0)),
+            (1 if occupied and fg == 0 else (2 if blocked == 0 else (3 if occupied == 0 and lease_web == 0 else 0))),
+            (1 if fg else (2 if blocked else (3 if lease_web else (4 if zero else 0)))),
+            (1 if blocked else (2 if lease_web else (3 if zero and cancel else 0))),
+            (0 if lease_web else (5 if zero else 1)),
+            (1 if zero == 0 or cancel else (2 if verified == 0 else 0)),
+            (0 if cancel == 0 else (1 if verified else (2 if release else 0)))]
 
 
 def compare(rows, model, rust):
@@ -91,7 +139,8 @@ def compare(rows, model, rust):
     for row, m, r in zip(rows, model, rust):
         expected = reference(*row)
         a = list(map(int, m.split()))
-        b = json.loads(r)
+        results = json.loads(r)
+        b = results[:-1] + results[-1]
         if a != expected or b != expected or any(type(n) is not int for n in b):
             raise ValueError(json.dumps(dict(input=row, expected=expected, model=a, rust=b)))
 

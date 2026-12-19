@@ -244,7 +244,7 @@ extension DaemonRouter {
 
         let record: Session
         do {
-            guard live.platform.rawValue == request.platform.rawValue else {
+            guard faber_resource_launch_match_v1(live.platform.rawValue == request.platform.rawValue, !live.sessionId.isEmpty) else {
                 throw JSONRPCError.offline("Unexpected runtime platform")
             }
             // Persist the adapter identity before publishing the session in the other database.
@@ -304,16 +304,16 @@ extension DaemonRouter {
         // Repair only a unique target+physical guest match, never guess between leases.
         for rec in preRecoveryRecords where rec.state == .reserving && rec.processIdentity == nil {
             let matches = sessions.filter { session in
-                guard session.targetId == rec.jobId, session.platform == rec.platform,
-                      !preRecoveryRecords.contains(where: { $0.processIdentity == session.session }) else { return false }
+                guard faber_resource_repair_match_v1(session.targetId == rec.jobId, session.platform == rec.platform,
+                      !preRecoveryRecords.contains(where: { $0.processIdentity == session.session })) else { return false }
                 let descriptor = GuestScheduler.canonicalGuestDescriptor(
                     platform: session.platform, host: rec.host, device: session.device, targetId: session.targetId
                 )
                 return descriptor.guest == rec.guest
             }
-            guard matches.count == 1, let match = matches.first,
+            guard let match = matches.first, faber_resource_repair_unique_v1(matches.count == 1,
                   preRecoveryRecords.filter({ $0.jobId == rec.jobId && $0.guest == rec.guest &&
-                      $0.host == rec.host && $0.state == .reserving }).count == 1 else { continue }
+                      $0.host == rec.host && $0.state == .reserving }).count == 1) else { continue }
             _ = try scheduler.store.updateState(
                 leaseId: rec.leaseId, state: .unverified, processIdentity: match.session
             )
@@ -357,51 +357,25 @@ extension DaemonRouter {
         // Reconcile persisted GuestReservationStore records first.
         let report = try scheduler.recover(
             probe: { rec in
-                // 1. Direct OS process check when a local PID was recorded.
+                var process: UInt8 = 0
                 if rec.host == "local", let pid = rec.processId, pid > 0 {
-                    if kill(pid, 0) == 0 || errno == EPERM {
-                        return .alive
-                    }
-                    if errno == ESRCH {
-                        // Only confirm exited if no live VM or adapter registration contradicts it.
-                        if let vmState = vmStatesSnapshot[rec.guest],
-                           vmState == "running" || vmState == "paused" {
-                            return .alive
-                        }
-                        if let identity = rec.processIdentity, liveRegistrationBySessionId[identity] != nil {
-                            return .unknown
-                        }
-                        return .exited
-                    }
+                    let exists = kill(pid, 0) == 0
+                    let error = exists ? 0 : errno
+                    process = faber_resource_os_probe_v1(exists, error == EPERM, error == ESRCH)
                 }
-                // 2. Live VM / adapter driver probe when running against real RuntimeSessions.
-                if hasLiveRuntimeProbe {
-                    if rec.host == "local", let vmState = vmStatesSnapshot[rec.guest] {
-                        if vmState == "running" || vmState == "paused" {
-                            return .alive
-                        }
-                        if vmState == "stopped" {
-                            if let identity = rec.processIdentity, liveRegistrationBySessionId[identity] != nil {
-                                return .unknown
-                            }
-                            return .exited
-                        }
-                    }
-                    if let identity = rec.processIdentity,
-                       let reg = liveRegistrationBySessionId[identity] {
-                        return (reg.status == "running" || reg.status == "live") ? .alive : .unknown
-                    }
-                    // Never trust SQLite alone when no live process/VM/driver evidence confirms exit or liveness.
-                    return .unknown
+                let vm = rec.host == "local" ? vmStatesSnapshot[rec.guest] : nil
+                let registration = rec.processIdentity.flatMap { liveRegistrationBySessionId[$0] }
+                let stored = rec.processIdentity.flatMap { sessionById[$0] } ?? sessionById[rec.guest]
+                let snapshot = FaberLeaseProbe(process: process, runtime: hasLiveRuntimeProbe,
+                    alive: vm == "running" || vm == "paused", stopped: vm == "stopped",
+                    registered: registration != nil, running: registration?.status == "running" || registration?.status == "live",
+                    eligible: rec.state != .reserving && rec.state != .unverified,
+                    fallback: stored != nil && stored?.status != "unverified")
+                switch faber_resource_probe_v1(snapshot) {
+                case 1: return .alive
+                case 3: return .exited
+                default: return .unknown
                 }
-                // 3. Non-RuntimeSessions test doubles without PID: stay conservative on pre-launch/unverified.
-                if rec.state == .reserving || rec.state == .unverified {
-                    return .unknown
-                }
-                if let sess = rec.processIdentity.flatMap({ sessionById[$0] }) ?? sessionById[rec.guest] {
-                    return sess.status == "unverified" ? .unknown : .alive
-                }
-                return .unknown
             },
             legacyWebSessions: sessions.filter { $0.platform == .web && $0.ramReservedBytes == 0 && $0.diskReservedBytes == 0 }
         )
@@ -475,7 +449,7 @@ extension DaemonRouter {
                 try ledger.startSession(targetId: live.metadata["targetId"] ?? live.sessionId, platform: platform,
                     device: device, posture: live.posture?.rawValue, sessionId: live.sessionId,
                     ramReservedBytes: charge.ramBytes, diskReservedBytes: charge.growthBytes, unverified: true)
-                if !trackedSessionIds.contains(live.sessionId) && !trackedGuestKeys.contains(canonicalGuest) {
+                if faber_resource_guest_orphan_v1(!trackedSessionIds.contains(live.sessionId), !trackedGuestKeys.contains(canonicalGuest)) {
                     governor.recoverHostGuest(canonicalGuest, reservation: charge, state: .running)
                     trackedGuestKeys.insert(canonicalGuest)
                 }
@@ -518,7 +492,7 @@ extension DaemonRouter {
 
     private func stopUnderOwnershipLock(_ current: Session) throws -> JSONValue {
         let outcome = try runtime.stop(current)
-        if outcome == .detached, current.platform != .web {
+        if faber_resource_stop_peer_v1(outcome == .detached, current.platform != .web) {
             let peers = try ledger.sessions(platform: current.platform)
             guard peers.contains(where: { $0.session != current.session && $0.device == current.device &&
                 $0.ramReservedBytes >= current.ramReservedBytes }) else {
@@ -973,7 +947,7 @@ public final class GuestScheduler: Sendable {
             case .unavailable:
                 return .unavailable(remediation: preflight.remediation ?? "Resources unavailable")
             case .queued:
-                if !enqueueOnTemporaryShortage {
+                if !faber_resource_preflight_queue_v1(preflight.availability == .queued, enqueueOnTemporaryShortage) {
                     return .rejected(reason: preflight.queueReason ?? "Temporarily unavailable. Retry later.")
                 }
                 return try enqueueUnlocked(
@@ -1007,13 +981,13 @@ public final class GuestScheduler: Sendable {
                 do {
                     try store.insert(record, admission: admission(for: request, budget: budget, boot: bootGen, at: targetURL))
                 } catch GuestReservationStore.Failure.capacityInsufficient(let reason) {
-                    guard enqueueOnTemporaryShortage else { return .rejected(reason: reason) }
+                    guard faber_resource_preflight_queue_v1(true, enqueueOnTemporaryShortage) else { return .rejected(reason: reason) }
                     return try enqueueUnlocked(request: request, budget: budget, leaseId: leaseId,
                                                bootGen: bootGen, key: key, reason: reason)
                 } catch GuestReservationStore.Failure.foregroundContended(_, _, let holderLeaseId) {
                     // Another daemon instance sharing the same SQLite DB won the foreground lease!
                     let reason = "Foreground display lock on guest '\(request.guest)' (host '\(request.host)') is held by '\(holderLeaseId ?? "another instance")'"
-                    if !enqueueOnTemporaryShortage {
+                    if !faber_resource_preflight_queue_v1(true, enqueueOnTemporaryShortage) {
                         return .rejected(reason: reason)
                     }
                     return try enqueueUnlocked(
@@ -1047,7 +1021,7 @@ public final class GuestScheduler: Sendable {
                 state.withLock { s in
                     s.requestsByLease[leaseId] = request
                     s.activeLeases[leaseId] = lease
-                    if request.requiresExclusiveForeground {
+                    if faber_resource_queue_owner_v1(request.requiresExclusiveForeground, record.state.holdsForeground) {
                         s.foregroundHolderByGuest[key] = leaseId
                     }
                 }
@@ -1231,7 +1205,7 @@ public final class GuestScheduler: Sendable {
     public func reconcileLiveStop(
         _ receipt: LiveActionReceipt, candidates: [GuestReservationStore.Record]
     ) throws {
-        guard receipt.ok, receipt.action == "stop", let id = receipt.sessionId, !id.isEmpty else { return }
+        guard let id = receipt.sessionId, faber_resource_stop_receipt_v1(receipt.ok, receipt.action == "stop", !id.isEmpty) else { return }
         let platform = PlatformCapabilityMetadata.descriptor(for: receipt.platform).faberPlatform
         let matches = candidates.filter { $0.platform == platform && $0.processIdentity == id && $0.state.holdsResources }
         guard matches.count == 1, let expected = matches.first else { return }
@@ -1608,7 +1582,7 @@ public final class GuestScheduler: Sendable {
         )
         state.withLock { s in
             s.activeLeases[record.leaseId] = lease
-            if record.requiresForeground && status != .suspended {
+            if faber_resource_restore_owner_v1(record.requiresForeground, status != .suspended) {
                 s.foregroundHolderByGuest[key] = record.leaseId
             }
         }

@@ -1,3 +1,4 @@
+import FaberRust
 #if !FABER_APP_STORE
 import FaberProtocol
 import FaberRuntime
@@ -24,17 +25,18 @@ struct TartLimaCheckpoint: Sendable {
     func perform(_ operation: CheckpointOperation, platform: FaberPlatform, name: String, tag: String) throws {
         try validate(name)
         try validate(tag)
-        guard tag.hasPrefix("faber-"), tag != name else { throw JSONRPCError.invalid("Invalid checkpoint tag") }
+        guard faber_resource_checkpoint_tag_v1(tag.hasPrefix("faber-"), tag != name) else { throw JSONRPCError.invalid("Invalid checkpoint tag") }
         let slot = Slot(root: directory, platform: platform, name: name, tag: tag)
-        switch platform {
-        case .macos:
-            switch operation {
-            case .suspend: try suspendTart(name)
-            case .resume: try resumeTart(name)
-            case .snapshot: try snapshotTart(name, slot: slot)
-            case .restore: try restoreTart(name, slot: slot)
+        switch faber_resource_checkpoint_backend_v1(platform == .macos, platform == .linux) {
+        case 1:
+            switch faber_resource_checkpoint_verb_v1(operation == .snapshot, operation == .suspend, operation == .resume, operation == .restore) {
+            case 1: try snapshotTart(name, slot: slot)
+            case 2: try suspendTart(name)
+            case 3: try resumeTart(name)
+            case 4: try restoreTart(name, slot: slot)
+            default: throw JSONRPCError.invalid("Unexpected checkpoint operation.")
             }
-        case .linux:
+        case 2:
             try checkpointLima(operation, name: name, slot: slot)
         default:
             throw JSONRPCError.offline("No Tart or Lima guest for this platform.")
@@ -43,11 +45,11 @@ struct TartLimaCheckpoint: Sendable {
 
     func stop(platform: FaberPlatform, name: String) throws {
         try validate(name)
-        switch platform {
-        case .macos:
+        switch faber_resource_checkpoint_backend_v1(platform == .macos, platform == .linux) {
+        case 1:
             if try tartState(name) != "stopped" { try run("tart", ["stop", name]) }
             try waitForTart(name, state: "stopped")
-        case .linux:
+        case 2:
             let guest = try limaGuest(name)
             if guest.status == "Running" { try run("limactl", ["stop", name]) }
             guard try limaGuest(name).status == "Stopped" else {
@@ -59,8 +61,8 @@ struct TartLimaCheckpoint: Sendable {
     }
 
     private func validate(_ value: String) throws {
-        guard try RuntimeInputSanitizer.validateBundleIdentifier(value) == value,
-              !value.lowercased().hasSuffix(".yaml"), !value.lowercased().hasSuffix(".yml") else {
+        guard faber_resource_checkpoint_name_v1(try RuntimeInputSanitizer.validateBundleIdentifier(value) == value,
+              !value.lowercased().hasSuffix(".yaml") && !value.lowercased().hasSuffix(".yml")) else {
             throw JSONRPCError.invalid("Invalid local guest name")
         }
     }
@@ -108,8 +110,8 @@ struct TartLimaCheckpoint: Sendable {
         struct Info: Decodable { let State: String; let Running: Bool }
         let data = try run("tart", ["get", name, "--format", "json"])
         guard let info = try? JSONDecoder().decode(Info.self, from: data),
-              ["running", "suspended", "stopped"].contains(info.State.lowercased()),
-              info.Running == (info.State.lowercased() == "running") else {
+              faber_resource_tart_state_v1(["running", "suspended", "stopped"].contains(info.State.lowercased()),
+                info.Running == (info.State.lowercased() == "running")) else {
             throw JSONRPCError.offline("Tart returned an unknown or inconsistent guest state.")
         }
         return info.State.lowercased()
@@ -118,8 +120,10 @@ struct TartLimaCheckpoint: Sendable {
     private func waitForTart(_ name: String, state: String, alive: () -> Bool = { true }) throws {
         let deadline = ProcessInfo.processInfo.systemUptime + transitionTimeout
         repeat {
-            if try tartState(name) == state, alive() { return }
-            if !alive() || ProcessInfo.processInfo.systemUptime >= deadline { break }
+            let matched = try tartState(name) == state
+            let running = alive()
+            if faber_resource_tart_ready_v1(matched, running) { return }
+            if !running || ProcessInfo.processInfo.systemUptime >= deadline { break }
             Thread.sleep(forTimeInterval: 0.2)
         } while true
         throw JSONRPCError.offline("Tart did not confirm \(state). Check that the guest supports suspension.")
@@ -133,10 +137,12 @@ struct TartLimaCheckpoint: Sendable {
     }
 
     private func resumeTart(_ name: String) throws {
-        guard let state = try? tartState(name), state != "running" else {
+        let state = try? tartState(name)
+        let plan = faber_resource_tart_resume_v1(state != nil, state == "running", state == "suspended")
+        guard plan != 1 else {
             throw CheckpointFailure.resumeUnverified
         }
-        guard state == "suspended" else { throw JSONRPCError.offline("Tart has no suspended state to restore.") }
+        guard plan == 0 else { throw JSONRPCError.offline("Tart has no suspended state to restore.") }
         let alive = try launch(.init(executable: "tart", arguments: ["run", "--no-graphics", "--suspendable", name]))
         do { try waitForTart(name, state: "running", alive: alive) }
         catch {
@@ -146,7 +152,8 @@ struct TartLimaCheckpoint: Sendable {
     }
 
     private func discardClone(_ candidate: String) {
-        if let state = try? tartState(candidate), state != "running" {
+        let state = try? tartState(candidate)
+        if faber_resource_tart_discard_v1(state != nil, state != "running") {
             _ = try? run("tart", ["delete", candidate])
         }
     }
@@ -220,7 +227,7 @@ struct TartLimaCheckpoint: Sendable {
     private func limaGuest(_ name: String) throws -> LimaGuest {
         let data = try run("limactl", ["list", "--json", name])
         guard let guest = try? JSONDecoder().decode(LimaGuest.self, from: data),
-              guest.name == name, ["Running", "Stopped"].contains(guest.status) else {
+              faber_resource_lima_state_v1(guest.name == name, ["Running", "Stopped"].contains(guest.status)) else {
             throw JSONRPCError.offline("Lima did not confirm the requested guest and state.")
         }
         return guest
@@ -230,7 +237,7 @@ struct TartLimaCheckpoint: Sendable {
         struct Snapshot: Decodable { let tag: String; let id: String }
         let data = try run("limactl", ["snapshot", "list", name, "--json"])
         let rows = try? data.split(separator: 10).map { try JSONDecoder().decode(Snapshot.self, from: Data($0)) }
-        guard let matches = rows?.filter({ $0.tag == tag }), matches.count == 1, !matches[0].id.isEmpty else {
+        guard let matches = rows?.filter({ $0.tag == tag }), faber_resource_lima_snapshot_v1(matches.count == 1, matches.first?.id.isEmpty == false) else {
             throw JSONRPCError.offline("Lima snapshot is missing or ambiguous.")
         }
     }
@@ -242,11 +249,13 @@ struct TartLimaCheckpoint: Sendable {
             if operation == .resume { throw CheckpointFailure.resumeUnverified }
             throw error
         }
-        if operation == .resume, guest.status != "Stopped" { throw CheckpointFailure.resumeUnverified }
-        guard guest.vmType == "qemu" else {
+        let action = faber_resource_lima_action_v1(operation == .resume, guest.status == "Stopped",
+                                                  guest.vmType == "qemu", guest.status == "Running")
+        if action == 1 { throw CheckpointFailure.resumeUnverified }
+        if action == 2 {
             throw JSONRPCError.offline("This Lima driver cannot save live VM state. Use a QEMU-backed instance.")
         }
-        guard guest.status == (operation == .resume ? "Stopped" : "Running") else {
+        guard action == 0 else {
             throw JSONRPCError.offline("Lima guest state changed. Refresh the target before retrying.")
         }
         switch operation {
