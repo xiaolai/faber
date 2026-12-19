@@ -10,6 +10,7 @@ pub mod grading;
 pub mod guidelines;
 pub mod icon_audit;
 pub mod measure;
+pub mod native_geometry;
 pub mod probe;
 pub mod provenance;
 pub mod receipts;

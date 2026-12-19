@@ -273,7 +273,7 @@ class AuditRunner:
                     valid = True
                     font = True
                     if mac:
-                        res = self._run_remote("stat -f %u /dev/console && which swift screencapture osascript plutil", cmds)
+                        res = self._run_remote("stat -f %u /dev/console && which swift swiftc screencapture plutil", cmds)
                         console_uid = (res.stdout.strip().splitlines() or [""])[0].strip()
                         ready, valid = res.returncode == 0, console_uid.isdigit()
                         detail = res.stderr.strip() or f"console_uid={console_uid}"

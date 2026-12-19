@@ -328,7 +328,7 @@ def test_runner_macos_10_phase_lifecycle_and_immutable_bundle(tmp_path: Path) ->
     assert len(ssh_cmds) >= 10
     captures = [c[-1] for c in ssh_cmds if "screencapture -x" in c[-1]]
     assert len(captures) == 8
-    assert all("osascript -l JavaScript" in cmd and "entireContents" in cmd and "--fixture" in cmd for cmd in captures)
+    assert all("ReadWindow" in cmd and "windowNumber" in cmd and "--fixture" in cmd for cmd in captures)
     assert all("pkill" not in c[-1] for c in ssh_cmds)
     assert all("-o" in c and "BatchMode=yes" in c for c in ssh_cmds)
     assert any("launchctl asuser 501" in c[-1] for c in ssh_cmds)
@@ -643,3 +643,14 @@ def test_runner_refuses_unverified_macos_states(tmp_path, failure):
     assert receipt["lifecycle"][7]["status"] == "SKIPPED"
     assert receipt["lifecycle"][-1]["phase"] == "RESET"
     assert not (Path(receipt["bundleDir"]) / "state-matrix.json").exists()
+
+
+def test_native_ax_description_is_limited_to_system_controls():
+    from conformance.geometry import GeometryNode
+
+    node = {"role": "AXButton", "subrole": "AXZoomButton", "roleDescription": "zoom button",
+            "rect": {"x": 3, "y": 2, "width": 20, "height": 20}}
+    assert GeometryNode.from_dict(node, a11y_checked=True).name == "zoom button"
+    assert GeometryNode.from_dict({**node, "name": ""}, a11y_checked=True).name == ""
+    assert GeometryNode.from_dict({**node, "subrole": ""}, a11y_checked=True).name == ""
+    assert GeometryNode.from_dict({**node, "label": "Resize"}, a11y_checked=True).name == "Resize"

@@ -220,6 +220,7 @@ pub fn request(line: &str) -> Option<String> {
                 .or_else(|| crate::icon_audit::decide(op, &f))
                 .or_else(|| crate::probe::decide(op, &f))
                 .or_else(|| crate::audit_runner::decide(op, &f))
+                .or_else(|| crate::native_geometry::decide(op, &f))
         }
     })
 }

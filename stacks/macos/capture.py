@@ -28,38 +28,7 @@ from stacks import capture_adapter as capture
 
 SPARSE_8_CELLS: List[Dict[str, Any]] = capture.evaluate("capture-cells", "macos")
 
-AX_DUMP_JXA = r"""
-ObjC.import('stdlib');
-function run(argv) {
-  var pid = Number(argv[0]);
-  var se = Application('System Events');
-  var proc = se.applicationProcesses.whose({unixId: pid})()[0];
-  var out = {viewport: null, elements: []};
-  if (proc && proc.exists() && proc.windows.length > 0) {
-    var win = proc.windows[0];
-    var pos = win.position();
-    var sz = win.size();
-    out.viewport = {x: 0, y: 0, width: sz[0], height: sz[1]};
-    out.crop = [pos[0], pos[1], sz[0], sz[1]].map(Math.round).join(",");
-    var uiElems = win.entireContents();
-    for (var i = 0; i < uiElems.length && i < 200; i++) {
-      try {
-        var el = uiElems[i];
-        var ep = el.position();
-        var es = el.size();
-        out.elements.push({
-          id: String(el.name() || el.role() || ('ax_' + i)),
-          role: String(el.role() || 'AXUnknown'),
-          text: String(el.title() || el.value() || ''),
-          rect: {x: ep[0] - pos[0], y: ep[1] - pos[1], width: es[0], height: es[1]},
-          visible: true
-        });
-      } catch (e) {}
-    }
-  }
-  return JSON.stringify(out);
-}
-""".strip()
+AX_READER = Path(__file__).with_name("ReadWindow.swift")
 
 
 @dataclass
@@ -98,7 +67,9 @@ def build_ssh_command(remote_host: str, remote_shell_cmd: str) -> List[str]:
 
 def build_launchctl_asuser_cmd(console_uid: str, inner_cmd: str) -> str:
     """Wrap a GUI command in `launchctl asuser <uid>` for headless Aqua session access."""
-    return f"launchctl asuser {shlex.quote(console_uid)} /bin/sh -c {shlex.quote(inner_cmd)}"
+    uid = shlex.quote(console_uid)
+    command = f"/bin/sh -c {shlex.quote(inner_cmd)}"
+    return f'if [ "$(id -u)" = {uid} ]; then {command}; else launchctl asuser {uid} {command}; fi'
 
 
 def _resolve_console_uid(remote_host: Optional[str], executor: ExecutorFn) -> str:
@@ -115,11 +86,13 @@ def build_harness_app_command(spike_dir: str, app_bundle_path: str, product_name
     q_spike = shlex.quote(spike_dir)
     q_app = shlex.quote(app_bundle_path)
     q_prod = shlex.quote(product_name)
+    reader = shlex.quote(AX_READER.read_text(encoding="utf-8"))
     return (
         f"set -e; "
         f"cd {q_spike} && swift build -c release && "
         f"BIN_DIR=$(swift build -c release --show-bin-path) && "
         f"mkdir -p {q_app}/Contents/MacOS && "
+        f"printf '%s' {reader} | swiftc - -o {q_app}/Contents/MacOS/ReadWindow && "
         f"cp \"$BIN_DIR\"/{q_prod} {q_app}/Contents/MacOS/{q_prod} && "
         f"printf '%s\\n' "
         f"'<?xml version=\"1.0\" encoding=\"UTF-8\"?>' "
@@ -143,9 +116,9 @@ def build_cell_command(app_bundle: str, product_name: str, cell: Dict[str, Any],
         f">/dev/null 2>&1 & pid=$!; "
         "trap 'kill $pid 2>/dev/null || true' EXIT; "
         "sleep 1.2; "
-        f'osascript -l JavaScript -e {shlex.quote(AX_DUMP_JXA)} "$pid" > {shlex.quote(tree)}; '
-        f'crop=$(plutil -extract crop raw -o - {shlex.quote(tree)}); '
-        f'screencapture -x -R"$crop" {shlex.quote(png)}'
+        f'{shlex.quote(app_bundle)}/Contents/MacOS/ReadWindow "$pid" > {shlex.quote(tree)}; '
+        f'window=$(plutil -extract windowNumber raw -o - {shlex.quote(tree)}); '
+        f'screencapture -x -o -l"$window" {shlex.quote(png)}'
     )
 
 

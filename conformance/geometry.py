@@ -9,6 +9,7 @@ else:
 
 import math
 import re
+from urllib.parse import quote
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from urllib.parse import quote
@@ -16,13 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 
-INTERACTIVE_ROLES = frozenset({
-    "button", "link", "a", "menuitem", "menuitemcheckbox", "menuitemradio",
-    "tab", "checkbox", "radio", "switch", "combobox", "slider", "spinbutton",
-    "textbox", "searchbox", "input", "select", "textarea", "option",
-    "axbutton", "axlink", "axcheckbox", "axradiobutton", "axtextfield",
-    "gtkbutton", "gtktogglebutton", "splitbutton", "push button",
-})
+INTERACTIVE_ROLES = frozenset(evaluate("interactive-roles"))
 
 # WorkbenchMetrics uses guest logical units. Image scale is applied only
 # when sampling pixels. Linux buttons have a separate allocation rule.
@@ -138,7 +133,8 @@ class GeometryNode:
 
     @property
     def actionable(self) -> bool:
-        return self.interactive if self.interactive is not None else self.role.lower() in INTERACTIVE_ROLES
+        return evaluate("native-action", self.interactive is not None, bool(self.interactive),
+                        self.role.lower() in INTERACTIVE_ROLES)
 
     @classmethod
     def from_dict(
@@ -163,13 +159,17 @@ class GeometryNode:
                 or data.get("title") or data.get("label") or data.get("text") or ""
             ).strip()
 
-        if data.get("name") is not None:
-            # An explicit empty AX name is evidence. Never substitute visual copy.
+        description = str(data.get("roleDescription") or "").strip()
+        source = evaluate("native-name", data.get("name") is not None, bool(resolved_name), bool(description),
+                          quote(str(data.get("role") or "-")), quote(str(data.get("subrole") or "-")))
+        if source == 1:
             resolved_name = str(data["name"]).strip()
+        elif source == 3:
+            resolved_name = description
         raw_interactive = data.get("interactive")
         font_size = _opt_float(data.get("fontSizePt", data.get("font_size_pt")))
-        bold = data.get("bold") or (_opt_float(data.get("fontWeight")) or 0) >= 700
-        large_text = font_size is not None and font_size >= (14 if bold else 18)
+        large_text = evaluate("native-large", bool(data.get("bold")), _opt_float(data.get("fontWeight")) or 0,
+                              font_size or 0)
         overflow_x = data.get("overflowX", data.get("overflow"))
         overflow_y = data.get("overflowY", data.get("overflow"))
         active_style = data.get("activeStyle") if isinstance(data.get("activeStyle"), dict) else {}
@@ -282,7 +282,8 @@ def extract_geometry_from_inspect(
             seen.add(parent.element_id)
             # AT-SPI applications and grouping nodes can have no component
             # extents. Their visible children remain independently measurable.
-            if not parent.visible and (not parent.has_bounds or (parent.rect.width > 0 and parent.rect.height > 0)):
+            if evaluate("native-hidden", parent.visible, parent.has_bounds,
+                        parent.rect.width > 0 and parent.rect.height > 0):
                 node.visible = False
                 break
             parent = by_id.get(parent.parent_ref)
@@ -309,7 +310,8 @@ def _overlaps(a: Rect, b: Rect, epsilon: float) -> bool:
 
 
 def _overflow(scrolls, extent, client, epsilon):
-    return not scrolls and extent is not None and client is not None and extent > client + epsilon
+    return evaluate("native-overflow", scrolls, extent if extent is not None else "none",
+                    client if client is not None else "none", epsilon)
 
 
 def _clip_findings(
@@ -395,7 +397,7 @@ def grade_layer1_geometry(
     for node in visible:
         role = node.role.lower()
         widget = node.widget_type or role
-        if node.row_group and node.has_bounds and not (os_id == "linux" and widget == "adwwindowtitle"):
+        if evaluate("native-row", bool(node.row_group), node.has_bounds, os_id == "linux", widget == "adwwindowtitle"):
             rows.setdefault(node.row_group, []).append(node)
 
         target = evaluate("geometry-target", node.enabled, node.actionable, node.is_inline,
