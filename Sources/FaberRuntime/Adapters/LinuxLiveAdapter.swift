@@ -822,10 +822,10 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 'children': children,
             }
 
+        pid = int(os.environ.get("FABER_AX_PID", "0"))
         def snapshot():
             desktop = Atspi.get_desktop(0)
             apps = []
-            pid = int(os.environ.get("FABER_AX_PID", "0"))
             for idx in range(desktop.get_child_count()):
                 app = desktop.get_child_at_index(idx)
                 if app is None or (pid and app.get_process_id() != pid):
@@ -844,7 +844,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         for attempt in range(3):
             try:
                 apps = snapshot()
-                if apps or not os.environ.get("FABER_AX_PID"):
+                if apps or not pid:
                     break
                 if attempt == 2:
                     sys.exit("No AT-SPI tree for the managed client")

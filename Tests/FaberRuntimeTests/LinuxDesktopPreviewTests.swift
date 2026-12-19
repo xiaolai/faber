@@ -114,7 +114,7 @@ struct LinuxDesktopPreviewTests {
         #expect(script.contains("app.get_process_id() != pid"))
         #expect(script.contains("if not pid and proc_filter"))
         #expect(script.contains("if title_filter and title_filter not in"))
-        #expect(script.contains("if apps or not os.environ.get"))
+        #expect(script.contains("if apps or not pid:"))
         #expect(script.contains("except GLib.Error as exc"))
         #expect(script.contains("attempt == 2"))
     }
@@ -414,6 +414,45 @@ struct LinuxDesktopPreviewTests {
                                           rebuild: false)
             }
         }
+    }
+
+    @Test("Only a verified GNOME launch may dismiss the startup overview, at most twice")
+    func startupOverview() throws {
+        let launch = LinuxPreviewGuest.launch
+        let start = try #require(launch.range(of: "def dismiss_startup_overview():"))
+        let end = try #require(launch.range(of: "    if evidence():", range: start.upperBound..<launch.endIndex))
+        let recovery = String(launch[start.lowerBound..<end.lowerBound])
+        let code = """
+        class Path:
+            def __init__(self, value): pass
+            def __truediv__(self, value): return self
+            def readlink(self): return "expected"
+        class time:
+            def sleep(value): pass
+        def main_pid(name): return 42
+        def verify_shell(): calls.append("verified")
+        def run(*args):
+            assert args[-3:] == ("OverviewActive", "b", "false")
+            calls.append("dismissed")
+        unit = "test"
+        def exercise(native, desktop, visible, binary):
+            global calls
+            calls = []
+            overview_active = lambda: visible
+        """ + "\n" + recovery.split(separator: "\n").map { "    " + $0 }.joined(separator: "\n") + "\n" + """
+            return calls
+        assert exercise(True, "gnome", True, "expected") == ["verified", "dismissed"] * 2
+        assert exercise(True, "gnome", False, "expected") == []
+        assert exercise(True, "gnome", True, "different") == []
+        assert exercise(False, "gnome", True, "expected") == []
+        assert exercise(True, "kde", True, "expected") == []
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", code]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
     }
 
     @Test("Inspection never changes GNOME overview state or starts the compositor")

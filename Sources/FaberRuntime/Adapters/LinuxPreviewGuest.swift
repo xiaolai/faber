@@ -158,18 +158,33 @@ enum LinuxPreviewGuest {
                    QT_STYLE_OVERRIDE="Breeze", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
         if theme != "system":
             env["KDE_COLOR_SCHEME_PATH"] = str(scheme)
-    if native and desktop == "gnome":
-        run("busctl", "--user", "set-property", "org.gnome.Shell", "/org/gnome/Shell",
-            "org.gnome.Shell", "OverviewActive", "b", "false")
     run("systemd-run", "--user", "--quiet", "--unit=" + unit, "--collect",
         "--property=Type=exec", "--working-directory=" + str(binary.parent),
         *["--setenv=" + k + "=" + v for k, v in env.items()], "--", str(binary),
         "--demo-state", scene, "--color-scheme", theme, "--width", width, "--height", height)
+    # The startup overview can reopen after Shell announces its D-Bus name.
+    # Recover only during this launch. All observation probes remain read-only.
+    def dismiss_startup_overview():
+        if not native or desktop != "gnome" or not overview_active():
+            return False
+        pid = main_pid(unit)
+        if pid <= 1 or (Path("/proc") / str(pid) / "exe").readlink() != binary:
+            return False
+        verify_shell()
+        run("busctl", "--user", "set-property", "org.gnome.Shell", "/org/gnome/Shell",
+            "org.gnome.Shell", "OverviewActive", "b", "false")
+        return True
+
+    dismissals = 0
     for _ in range(100):
         time.sleep(0.1)
+        if dismissals < 2 and dismiss_startup_overview():
+            dismissals += 1
+            time.sleep(0.3)
+            continue
         if evidence():
             # Both clients open Preferences asynchronously after creating their main window.
-            time.sleep(0.6 if scene == "prefs" else 0.15)
+            time.sleep(1.5 if native and desktop == "gnome" else (0.6 if scene == "prefs" else 0.15))
             result = evidence()
             if result:
                 print(json.dumps(result))
@@ -260,10 +275,16 @@ enum LinuxPreviewGuest {
         except (OSError, subprocess.SubprocessError, ValueError):
             raise SystemExit("Faber: Native desktop unavailable. Inspect faber-shell.service in the guest.")
 
+    def overview_active():
+        state = run("busctl", "--user", "get-property", "org.gnome.Shell",
+                    "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive")
+        if state not in ("b true", "b false"):
+            raise SystemExit("Faber: Cannot confirm GNOME overview state.")
+        return state == "b true"
+
     def native_window(pid):
         # Bind the client to this shell, then require a live accessible top-level window.
-        if desktop == "gnome" and run("busctl", "--user", "get-property", "org.gnome.Shell",
-                                      "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive") != "b false":
+        if desktop == "gnome" and overview_active():
             return False
         env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
         session = b"GNOME" if desktop == "gnome" else b"KDE"
