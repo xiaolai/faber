@@ -1,4 +1,5 @@
 use faber_policy::host::*;
+use faber_policy::operations::*;
 use std::io::{self, BufRead};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !std::env::args().skip(1).eq(["--json"]) {
@@ -29,6 +30,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             faber_update_recover_v1(a, b, c),
             preview(a, op.parse()?, b, c, d),
             faber_frame_reuse_v1(a, b, c) as u8,
+            action(a, b, c),
+            faber_receipt_v1(a, b, c, d) as u8,
+            faber_snapshot_v1(a, b, c, d) as u8,
+            faber_proof_requirement_v1(a, b, c, d),
+            faber_remote_guest_v1(a, b, c, d, e, f) as u8,
+            member(op.parse()?, [a, b, c, d, e, f]) as u8,
+            faber_mobile_match_v1(a, b, c, d, e, f) as u8,
+            faber_log_sequence_v1(a as u64, b as u64, op.parse()?) as u8,
+            faber_action_retry_v1(a),
         ];
         println!("{out:?}");
     }

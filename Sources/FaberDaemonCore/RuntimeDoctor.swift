@@ -48,29 +48,8 @@ struct CanaryRequirements {
     var all: Set<String> { discover.union(canary) }
 
     init(_ platform: FaberPlatform) {
-        switch platform {
-        case .macos:
-            discover = ["tart"]
-            canary = ["clone", "boot", "screenCaptureKit", "axUIElement", "verifiedStop"]
-        case .ios:
-            discover = ["runtimeBuildMatch"]
-            canary = ["boot", "wdaMJPEG", "xcTestTree", "verifiedStop"]
-        case .windows:
-            discover = ["qemuHVF"]
-            canary = ["qmpQueryCommands", "agentHealth", "wgc", "uia", "verifiedProcessExit"]
-        case .linux:
-            discover = ["limaJSONInventory"]
-            canary = ["grimPNG", "atSPI2", "notoSansCJKSC", "verifiedStop"]
-        case .android:
-            discover = ["avdMatch"]
-            canary = ["emulatorSerial", "bootCompleted", "scrcpy", "uiAutomation", "posture", "verifiedStop"]
-        case .harmony:
-            discover = ["devEco61", "emulatorList", "emulatorStart"]
-            canary = ["hdcEmulator", "uiTestScreenCap", "dumpLayout", "verifiedStop"]
-        case .web:
-            discover = ["browserRevision"]
-            canary = ["isolatedContext", "cdpScreencast", "dom", "ax", "axeCore", "verifiedStop"]
-        }
+        discover = CapabilityOperation.probes(platform, 7)
+        canary = CapabilityOperation.probes(platform, 8)
     }
 }
 

@@ -1,6 +1,7 @@
 #if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import Foundation
 import Synchronization
@@ -43,10 +44,12 @@ final class MobileRuntimeIdentity: Sendable {
         if lstat(record.path, &info) != 0 {
             // Preserve explicitly configured legacy runners. Never downgrade a
             // damaged or removed managed installation to a legacy runner.
-            guard errno == ENOENT, verified.withLock({ $0[platform] == nil }) else { return false }
-            if lstat(current.path, &info) != 0 { return errno == ENOENT }
-            // The pre-provisioning protocol stores its own standalone driver.
-            return FileManager.default.fileExists(atPath: current.appending(path: "faber-canary").path)
+            let absent = errno == ENOENT
+            let prior = verified.withLock { $0[platform] != nil }
+            let legacy = lstat(current.path, &info) != 0
+                ? errno == ENOENT
+                : FileManager.default.fileExists(atPath: current.appending(path: "faber-canary").path)
+            return faber_mobile_match_v1(false, absent, prior, legacy, false, false)
         }
         guard let fingerprint else { return false }
         do {
@@ -59,8 +62,9 @@ final class MobileRuntimeIdentity: Sendable {
             let entry = Entry(fingerprint: fingerprint, stamps: before)
             if verified.withLock({ $0[platform] == entry }) { return true }
             let identity = try inputs.identity()
-            guard try identity.fingerprint == fingerprint, try VerifiedRuntimePair(root: directory).matches(identity),
-                  try files.map(Stamp.init) == before else { return false }
+            let matching = try identity.fingerprint == fingerprint && VerifiedRuntimePair(root: directory).matches(identity)
+            guard faber_mobile_match_v1(true, false, false, false, matching,
+                                        try files.map(Stamp.init) == before) else { return false }
             verified.withLock { $0[platform] = entry }
             return true
         } catch { return false }

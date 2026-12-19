@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 public struct ActRequest: Codable, Hashable, Sendable {
@@ -23,31 +24,29 @@ public struct ActRequest: Codable, Hashable, Sendable {
             self.text = text
             self.key = key
             self.durationMs = durationMs
-            let selectors = [ref != nil, target != nil, norm != nil, xy != nil].filter { $0 }.count
-            let pairs = [norm, xy, endXY, delta].compactMap { $0 }
-            guard selectors <= 1, ref.map(isElementRef) != false, target?.isEmpty != true,
-                  pairs.allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isFinite) }),
-                  norm?.allSatisfy({ (0...1).contains($0) }) != false else {
-                throw AgentContractError.invalid("invalid or ambiguous action target")
+            func pair(_ values: [Double]?) -> FaberActionPair {
+                FaberActionPair(present: values != nil, count: values?.count ?? 0,
+                                x: values?.first ?? .nan, y: values?.last ?? .nan)
             }
-            // Reject extraneous arguments as well as missing ones. For example,
-            // a malformed type command must never send text to the focused field.
-            guard selectors == 0 || [.tap, .type, .swipe, .scroll].contains(op),
-                  endXY == nil || op == .swipe, delta == nil || op == .scroll,
-                  text == nil || op == .type, key == nil || op == .key,
-                  durationMs == nil || op == .swipe || op == .wait else {
-                throw AgentContractError.invalid("unexpected argument for \(op.rawValue)")
+            let tag: UInt8 = switch op {
+            case .tap: 1
+            case .scroll: 2
+            case .swipe: 3
+            case .type: 4
+            case .key: 5
+            case .back: 6
+            case .wait: 7
             }
-            let valid = switch op {
-            case .tap: selectors == 1
-            case .type: text != nil
-            case .key: key?.isEmpty == false
-            case .swipe: xy != nil && endXY != nil
-            case .scroll: delta != nil
-            case .back: true
-            case .wait: durationMs != nil
+            let shape = FaberActionShape(op: tag, reference: ref != nil, valid_ref: ref.map(isElementRef) ?? false,
+                target: target != nil, empty_target: target?.isEmpty == true, text: text != nil, key: key != nil,
+                empty_key: key?.isEmpty == true, duration: durationMs != nil,
+                norm: pair(norm), xy: pair(xy), end: pair(endXY), delta: pair(delta))
+            switch faber_action_shape_v1(shape) {
+            case 0: break
+            case 1: throw AgentContractError.invalid("invalid or ambiguous action target")
+            case 2: throw AgentContractError.invalid("unexpected argument for \(op.rawValue)")
+            default: throw AgentContractError.invalid("missing argument for \(op.rawValue)")
             }
-            guard valid else { throw AgentContractError.invalid("missing argument for \(op.rawValue)") }
         }
 
         public init(from decoder: Decoder) throws {
@@ -82,7 +81,7 @@ public struct ActRequest: Codable, Hashable, Sendable {
 
     public init(session: String, epoch: UInt64, snapshot: String, actionId: String, action: Action,
                 expect: Expectation? = nil, timeoutMs: UInt, thenInspect: Bool? = nil) throws {
-        guard !session.isEmpty, !snapshot.isEmpty, !actionId.isEmpty, timeoutMs > 0 else {
+        guard faber_snapshot_v1(!session.isEmpty && !snapshot.isEmpty && !actionId.isEmpty, timeoutMs > 0, false, false) else {
             throw AgentContractError.invalid("missing action identity or timeout")
         }
         self.session = session
@@ -123,9 +122,8 @@ public struct ActReceipt: Codable, Hashable, Sendable {
 
     public init(session: String, epoch: UInt64, snapshot: String, actionId: String, dispatch: Dispatch,
                 effect: Effect, settle: Settle, routeObserved: String? = nil, observation: InspectObservation? = nil) throws {
-        guard !session.isEmpty, !snapshot.isEmpty, !actionId.isEmpty,
-              dispatch != .rejected || effect != .verified,
-              observation == nil || observation?.session == session else {
+        guard faber_receipt_v1(!session.isEmpty && !snapshot.isEmpty && !actionId.isEmpty,
+              dispatch == .rejected, effect == .verified, observation.map { $0.session == session } ?? true) else {
             throw AgentContractError.invalid("invalid receipt identity or contradictory action outcome")
         }
         self.session = session
@@ -176,9 +174,9 @@ public struct AgentFailure: Error, LocalizedError, Codable, Hashable, Sendable {
         self.code = code
         self.message = message
         self.actionId = actionId
-        switch code {
-        case .staleRef: (retry, dispatch, effect) = (.inspect, .notSent, .unverified)
-        case .outcomeUnknown: (retry, dispatch, effect) = (.never, .unknown, .unknown)
+        switch faber_action_retry_v1(code == .staleRef) {
+        case 1: (retry, dispatch, effect) = (.inspect, .notSent, .unverified)
+        default: (retry, dispatch, effect) = (.never, .unknown, .unknown)
         }
     }
 

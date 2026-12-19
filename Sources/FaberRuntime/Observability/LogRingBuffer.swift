@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -10,7 +11,7 @@ public struct LogRingBuffer: Sendable {
     private let redactor = SecretRedactor()
 
     public init(capacity: Int = 2_000) {
-        self.capacity = max(1, capacity)
+        self.capacity = faber_log_capacity_v1(Int64(capacity))
     }
 
     public var count: Int { lines.count }
@@ -21,11 +22,13 @@ public struct LogRingBuffer: Sendable {
     mutating func recordDropped(_ count: UInt64) {
         guard count > 0 else { return }
         lines.removeAll(keepingCapacity: true)
-        nextSeq += count
+        nextSeq = faber_log_advance_v1(nextSeq, count)
     }
 
     public mutating func append(level: String, message: String) {
-        nextSeq += 1
+        let newSeq = faber_log_advance_v1(nextSeq, 1)
+        guard newSeq != nextSeq else { return }
+        nextSeq = newSeq
         if lines.count >= capacity {
             lines.removeFirst()
         }
@@ -34,12 +37,8 @@ public struct LogRingBuffer: Sendable {
 
     /// Lines with `seq` in `(after, next]`. Evicted sequence numbers are `lost`.
     public func page(after: UInt64, limit: Int) throws -> InspectLogs {
-        let capped = min(max(limit, 1), 200)
-        let eligible = lines.filter { $0.seq > after }
-        let page = Array(eligible.prefix(capped))
-        let next = page.last?.seq ?? after
-        let oldest = lines.first?.seq ?? (nextSeq == 0 ? 1 : nextSeq + 1)
-        let lost: UInt64 = after < oldest ? oldest - after - 1 : 0
-        return try InspectLogs(after: after, next: next, lost: lost, lines: page)
+        let plan = faber_log_page_v1(nextSeq, lines.count, after, Int64(limit))
+        return try InspectLogs(after: after, next: plan.next, lost: plan.lost,
+                               lines: Array(lines.dropFirst(plan.offset).prefix(plan.count)))
     }
 }

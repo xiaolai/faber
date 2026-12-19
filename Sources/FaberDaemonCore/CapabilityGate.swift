@@ -1,5 +1,6 @@
 #if !FABER_APP_STORE
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import Foundation
 
@@ -9,55 +10,26 @@ enum CapabilityOperation: String, Sendable {
     case start, capture, inspect, act, checkpoint, posture, audit
 
     func requirements(for platform: FaberPlatform) -> Set<String> {
-        switch self {
-        case .start:
-            let startup: Set<String> = switch platform {
-            case .macos: ["clone", "boot"]
-            case .ios: ["boot"]
-            case .windows: ["agentHealth"]
-            case .linux: []
-            case .android: ["emulatorSerial", "bootCompleted"]
-            case .harmony: ["hdcEmulator"]
-            case .web: ["isolatedContext"]
-            }
-            return CanaryRequirements(platform).discover.union(startup)
-                .union([platform == .windows ? "verifiedProcessExit" : "verifiedStop"])
-        case .capture:
-            switch platform {
-            case .macos: return ["screenCaptureKit"]
-            case .ios: return ["wdaMJPEG"]
-            case .windows: return ["agentHealth", "wgc"]
-            case .linux: return ["grimPNG"]
-            case .android: return ["emulatorSerial", "scrcpy"]
-            case .harmony: return ["hdcEmulator", "uiTestScreenCap"]
-            case .web: return ["isolatedContext", "cdpScreencast"]
-            }
-        case .inspect:
-            return Self.capture.requirements(for: platform).union(Self.act.requirements(for: platform))
-        case .act:
-            switch platform {
-            case .macos: return ["axUIElement"]
-            case .ios: return ["xcTestTree"]
-            case .windows: return ["agentHealth", "uia"]
-            case .linux: return ["atSPI2"]
-            case .android: return ["emulatorSerial", "uiAutomation"]
-            case .harmony: return ["hdcEmulator", "dumpLayout"]
-            case .web: return ["isolatedContext", "dom", "ax"]
-            }
-        case .checkpoint:
-            switch platform {
-            case .macos, .linux: return Self.start.requirements(for: platform)
-            case .windows: return ["qemuHVF", "qmpQueryCommands", "verifiedProcessExit"]
-            default: return [] // The checkpoint driver rejects unsupported platforms.
-            }
-        case .posture:
-            return platform == .android ? ["emulatorSerial", "posture"] : []
-        case .audit:
-            switch platform {
-            case .web: return ["axeCore"]
-            case .linux: return ["notoSansCJKSC"]
-            default: return []
-            }
+        let operation: UInt8 = switch self {
+        case .start: 0
+        case .capture: 1
+        case .inspect: 2
+        case .act: 3
+        case .checkpoint: 4
+        case .posture: 5
+        case .audit: 6
+        }
+        return Self.probes(platform, operation)
+    }
+
+    static func probes(_ platform: FaberPlatform, _ operation: UInt8) -> Set<String> {
+        var result = Set<String>()
+        var index = 0
+        while true {
+            let name = faber_probe_name_v1(ProjectTargetPolicy.platformID(platform), operation, index)
+            guard name.len > 0, let data = name.data else { return result }
+            result.insert(String(decoding: UnsafeBufferPointer(start: data, count: name.len), as: UTF8.self))
+            index += 1
         }
     }
 }
@@ -116,9 +88,9 @@ extension DaemonRouter {
             _ = try preview.inventoryState(executor: sessions.windows.executor)
             return
         }
-        if [.macos, .windows].contains(request.platform),
-           let sessions = runtime as? RuntimeSessions,
-           sessions.remoteSSHHost(for: request.platform) != nil {
+        if let sessions = runtime as? RuntimeSessions,
+           faber_remote_guest_v1(request.platform == .macos, request.platform == .windows,
+              sessions.remoteSSHHost(for: request.platform) != nil, false, true, false) {
             return
         }
         try requireCapability(.start, for: request.platform)
@@ -134,12 +106,12 @@ extension DaemonRouter {
             try preview.probe(thenInspect ? .inspect : operation, live: live, executor: sessions.windows.executor)
             return
         }
-        if [.macos, .windows].contains(session.platform),
-           [.capture, .inspect, .act].contains(operation),
-           let sessions = runtime as? RuntimeSessions,
-           let live = try? sessions.nativeGuest(session),
-           live.host != "local",
-           (session.platform == .macos || live.metadata["vmPID"] == nil) {
+        let interactive = [.capture, .inspect, .act].contains(operation)
+        if faber_remote_guest_v1(session.platform == .macos, session.platform == .windows,
+                                 true, false, false, interactive),
+           let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
+           faber_remote_guest_v1(session.platform == .macos, session.platform == .windows,
+                                 live.host != "local", live.metadata["vmPID"] != nil, false, interactive) {
             return
         }
         try requireCapability(operation, for: session.platform)
@@ -159,11 +131,14 @@ extension DaemonRouter {
             status: "UNKNOWN", passed: [], quarantined: [], remediation: nil)
         let valid = matches && proof.platform == platform && proof.fingerprint?.wholeMatch(of: /[0-9a-f]{64}/) != nil &&
             ["VERIFIED", "UNKNOWN", "INCOMPATIBLE"].contains(proof.status)
-        let quarantined = required.intersection(proof.quarantined)
-        let missing = valid ? required.subtracting(proof.passed).union(quarantined) : required
+        let decisions = required.map { name in
+            (name, faber_proof_requirement_v1(valid, proof.passed.contains(name),
+                proof.quarantined.contains(name), proof.status == "INCOMPATIBLE"))
+        }
+        let missing = decisions.compactMap { $0.1 == 0 ? nil : $0.0 }
         guard !missing.isEmpty else { return }
 
-        let incompatible = valid && proof.status == "INCOMPATIBLE" && !quarantined.isEmpty
+        let incompatible = decisions.contains { $0.1 == 3 }
         let recovery = "Run faber doctor --platform \(platform.rawValue) --deep after repairing the runtime."
         let remediation = valid ? proof.remediation.flatMap { $0.isEmpty ? nil : $0 } ?? recovery : recovery
         let names = missing.sorted()

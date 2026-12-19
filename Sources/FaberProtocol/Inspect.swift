@@ -1,10 +1,12 @@
+import FaberRust
 /// A protocol violation discovered while constructing or decoding an agent message.
 public enum AgentContractError: Error, Equatable, Sendable {
     case invalid(String)
 }
 
 func isElementRef(_ value: String) -> Bool {
-    value.wholeMatch(of: /@e[1-9][0-9]*/) != nil
+    let bytes = Array(value.utf8)
+    return faber_inspect_token_v1(bytes, bytes.count, false, false)
 }
 
 public struct InspectRequest: Codable, Hashable, Sendable {
@@ -36,7 +38,7 @@ public struct InspectRequest: Codable, Hashable, Sendable {
 
     public init(session: String, epoch: UInt64, interactive: Bool? = nil, depth: UInt? = nil,
                 som: Bool? = nil, logs: LogCursor? = nil, timeoutMs: UInt, includeURLDigest: Bool? = nil) throws {
-        guard !session.isEmpty, timeoutMs > 0, (1...200).contains(logs?.limit ?? 1) else {
+        guard faber_inspect_request_v1(!session.isEmpty, UInt64(timeoutMs), Int64(logs?.limit ?? 1)) else {
             throw AgentContractError.invalid("inspect requires a session, positive timeout and a log limit of 1...200")
         }
         self.session = session
@@ -63,7 +65,7 @@ public struct AgentRect: Codable, Hashable, Sendable {
     public let x, y, width, height: Double
 
     public init(x: Double, y: Double, width: Double, height: Double) throws {
-        guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, width >= 0, height >= 0 else {
+        guard faber_inspect_rect_v1(x, y, width, height) else {
             throw AgentContractError.invalid("non-finite rectangle or negative size")
         }
         self.x = x
@@ -84,7 +86,7 @@ public struct InspectImage: Codable, Hashable, Sendable {
     public let px: [Int]
 
     public init(image: String, px: [Int]) throws {
-        guard !image.isEmpty, px.count == 2, px.allSatisfy({ (1...65535).contains($0) }) else {
+        guard faber_inspect_image_v1(!image.isEmpty, px.count, Int64(px.first ?? 0), Int64(px.last ?? 0)) else {
             throw AgentContractError.invalid("expected an image path and pixel dimensions [width, height]")
         }
         self.image = image
@@ -109,10 +111,12 @@ public struct InspectFrame: Codable, Hashable, Sendable {
 
     public init(clean: InspectImage, som: InspectImage? = nil, unit: Unit, toPx: [Double],
                 captureKind: CaptureKind) throws {
-        guard toPx.count == 6, toPx.allSatisfy(\.isFinite) else {
+        let frame = faber_inspect_frame_v1(toPx.count, toPx.allSatisfy(\.isFinite),
+            som != nil, som?.px == clean.px, som?.image == clean.image)
+        if frame == 1 {
             throw AgentContractError.invalid("toPx must have six finite components")
         }
-        if let som, som.px != clean.px || som.image == clean.image {
+        if frame != 0 {
             throw AgentContractError.invalid("Set-of-Mark must be a separate image of the same dimensions")
         }
         self.clean = clean
@@ -221,12 +225,12 @@ public struct InspectLogs: Codable, Hashable, Sendable {
     public let lines: [Line]
 
     public init(after: UInt64, next: UInt64, lost: UInt64, lines: [Line]) throws {
-        guard lines.count <= 200, next >= after else {
+        guard faber_logs_valid_v1(lines.count, next, after) else {
             throw AgentContractError.invalid("invalid log cursor or more than 200 log lines")
         }
         var previous = after
         for line in lines {
-            guard line.seq > previous, line.seq <= next else {
+            guard faber_log_sequence_v1(previous, line.seq, next) else {
                 throw AgentContractError.invalid("log sequence must increase within (after, next]")
             }
             previous = line.seq
@@ -271,7 +275,7 @@ public struct InspectObservation: Codable, Hashable, Sendable {
                 frame: InspectFrame, nodes: [InspectNode],
                 consistency: Consistency, settle: ActReceipt.Settle, viewport: AgentRect? = nil,
                 skewBoundMs: UInt? = nil, logs: InspectLogs? = nil) throws {
-        guard !session.isEmpty, !snapshot.isEmpty, expiresInMs > 0, consistency != .bracketed || skewBoundMs != nil else {
+        guard faber_snapshot_v1(!session.isEmpty && !snapshot.isEmpty, expiresInMs > 0, consistency == .bracketed, skewBoundMs != nil) else {
             throw AgentContractError.invalid("missing snapshot identity, expiration or bracketed skew")
         }
         var refs = Set<String>()
@@ -289,7 +293,8 @@ public struct InspectObservation: Codable, Hashable, Sendable {
         self.platform = platform
         self.routeObserved = routeObserved
         if let observedURLSHA256 {
-            guard platform == .web, observedURLSHA256.wholeMatch(of: /[0-9a-f]{64}/) != nil else {
+            let bytes = Array(observedURLSHA256.utf8)
+            guard faber_inspect_token_v1(bytes, bytes.count, true, platform == .web) else {
                 throw AgentContractError.invalid("invalid observed web URL digest")
             }
         }
