@@ -51,6 +51,32 @@ package enum LiveWallPolicy {
         bytes(ext) { faber_wall_string_v1(2, $0) }
     }
 
+    package static func location(_ url: URL) -> (root: URL, source: URL?) {
+        guard fileManifest(url.pathExtension) else { return (url.standardizedFileURL, nil) }
+        let document = ProjectDocument(url)
+        return (document.root, document.source)
+    }
+
+    package static func http(_ link: String) -> Bool {
+        bytes(link) { faber_wall_string_v1(4, $0) }
+    }
+
+    package static func setting(_ text: String?) -> String? {
+        guard let text, bytes(text, { faber_wall_string_v1(5, $0) }) else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    package static func install(repository: Bool, defaults: Bool, web: String?, bundle: String?)
+      -> (remember: Bool, web: String?, bundle: String?) {
+        let bits = faber_wall_install_v1(repository, defaults, web != nil, bundle != nil)
+        return (bits & 1 != 0, bits & 2 != 0 ? web : nil, bits & 4 != 0 ? bundle : nil)
+    }
+
+    package enum Pick: UInt8 { case ignore, route, emptyFlow, flow }
+    package static func pick(flow: Bool, found: Bool, hasStep: Bool = false) -> Pick {
+        Pick(rawValue: faber_wall_pick_v1(flow, found, hasStep)) ?? .ignore
+    }
+
     package static func attach(_ platform: FaberPlatform) -> Bool {
         faber_wall_attach_v1(ProjectTargetPolicy.platformID(platform))
     }

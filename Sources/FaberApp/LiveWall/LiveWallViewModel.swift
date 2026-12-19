@@ -199,8 +199,7 @@ final class LiveWallViewModel {
     }
 
     var hasHTTPWebURL: Bool {
-        let link = resolvedDeepLink(for: .web).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return link.hasPrefix("http://") || link.hasPrefix("https://")
+        LiveWallPolicy.http(resolvedDeepLink(for: .web))
     }
 
     /// Structured JSON preview of the currently active route, fixture, theme, and posture.
@@ -229,8 +228,7 @@ final class LiveWallViewModel {
     }
 
     var effectiveRemoteHost: String? {
-        let trimmed = remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        LiveWallPolicy.setting(remoteHost)
     }
 
     var effectiveWebBaseURL: String? {
@@ -238,25 +236,26 @@ final class LiveWallViewModel {
     }
 
     var effectiveBundleId: String? {
-        let trimmed = targetBundleId.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        LiveWallPolicy.setting(targetBundleId)
     }
 
     // MARK: - Route & Flow Stepping
 
     func selectRoute(_ routeId: String) {
-        guard manifest.route(id: routeId) != nil else { return }
+        guard LiveWallPolicy.pick(flow: false, found: manifest.route(id: routeId) != nil) == .route else { return }
         selectedRouteId = routeId
         webNavigationError = nil
         persistStudioWallState()
     }
 
     func selectFlow(_ flowId: String) {
-        guard let flow = manifest.flow(id: flowId) else { return }
+        let flow = manifest.flow(id: flowId)
+        let pick = LiveWallPolicy.pick(flow: true, found: flow != nil, hasStep: flow?.steps.first != nil)
+        guard pick != .ignore else { return }
         selectedFlowId = flowId
         activeFlowStepIndex = 0
         isShowingFlowAfterState = false
-        if let firstStep = flow.steps.first {
+        if pick == .flow, let firstStep = flow?.steps.first {
             selectedRouteId = firstStep.fromRoute
         }
         persistStudioWallState()

@@ -259,6 +259,10 @@ pub unsafe extern "C" fn faber_wall_string_v1(kind: u8, s: WallString) -> bool {
         }
         1 => !s.is_empty() && s != "local",
         2 => s.eq_ignore_ascii_case("json"),
+        4 => s.trim().split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+        }),
+        5 => !s.trim().is_empty(),
         3 => s.contains("/usr/sbin/screencapture") || s.contains("No local macOS VM provisioned"),
         _ => false,
     }
@@ -610,6 +614,25 @@ pub extern "C" fn faber_wall_session_read_v1(failed: bool, duplicate: bool, prio
         2 + u8::from(duplicate)
     } else if prior {
         4
+    } else {
+        1
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_install_v1(repo: bool, defaults: bool, web: bool, bundle: bool) -> u8 {
+    if !repo {
+        return 0;
+    }
+    1 | (u8::from(defaults && web) << 1) | (u8::from(defaults && bundle) << 2)
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_pick_v1(flow: bool, found: bool, has_step: bool) -> u8 {
+    if !found {
+        0
+    } else if flow {
+        2 + u8::from(has_step)
     } else {
         1
     }

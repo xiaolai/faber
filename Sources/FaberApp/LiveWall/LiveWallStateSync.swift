@@ -24,39 +24,12 @@ extension LiveWallViewModel {
         persistToSharedState: Bool,
         applyManifestDefaults: Bool
     ) -> Bool {
-        let manifestURL: URL
-        let resolvedRepoURL: URL
-        if LiveWallPolicy.fileManifest(url.pathExtension) {
-            manifestURL = url.standardizedFileURL
-            resolvedRepoURL = manifestURL.deletingLastPathComponent().deletingLastPathComponent()
-        } else {
-            resolvedRepoURL = url.standardizedFileURL
-            manifestURL = RouteManifest.manifestURL(inRepo: resolvedRepoURL)
-        }
-
+        let location = LiveWallPolicy.location(url)
+        let manifestURL = location.source ?? RouteManifest.manifestURL(inRepo: location.root)
         do {
             let loaded = try RouteManifest.load(from: manifestURL)
-            wallProjectGeneration = UUID()
-            self.manifest = loaded
-            self.repoURL = resolvedRepoURL
-            self.validationResult = RouteValidator.validate(loaded, manifestPath: manifestURL.path)
-            self.repoLoadError = nil
-            self.selectedRouteId = loaded.routes.first?.id ?? ""
-            self.selectedFlowId = loaded.flows.first?.id
-            self.activeFlowStepIndex = 0
-            self.isShowingFlowAfterState = false
-            self.userDefaults.set(resolvedRepoURL.path, forKey: Self.lastOpenedRepoDefaultsKey)
-
-            if applyManifestDefaults {
-                if let defaultWeb = loaded.effectiveDefaultWebBaseURL {
-                    self.webBaseURL = defaultWeb
-                    self.webNavigationError = nil
-                }
-                if let defaultBundle = loaded.effectiveDefaultMacOSBundleID {
-                    self.targetBundleId = defaultBundle
-                }
-            }
-
+            install(loaded, root: location.root, source: url.standardizedFileURL,
+                    path: manifestURL.path, defaults: applyManifestDefaults)
             if persistToSharedState {
                 persistStudioWallState(actionMessage: "Loaded repository '\(loaded.app)'", clearBannerError: true)
             }
@@ -71,32 +44,46 @@ extension LiveWallViewModel {
         }
     }
 
-    /// Loads the built-in 12-route / 4-flow Sample App starter manifest.
-    func loadSample() {
-        let sample = RouteManifest.sampleStarter()
+    private func install(_ loaded: RouteManifest, root: URL? = nil, source: URL? = nil,
+                         path: String? = nil, defaults: Bool = false) {
+        let plan = LiveWallPolicy.install(repository: source != nil, defaults: defaults,
+                                          web: loaded.effectiveDefaultWebBaseURL,
+                                          bundle: loaded.effectiveDefaultMacOSBundleID)
         wallProjectGeneration = UUID()
-        self.manifest = sample
-        self.repoURL = nil
-        self.validationResult = RouteValidator.validate(sample)
-        self.repoLoadError = nil
-        self.selectedRouteId = sample.routes.first?.id ?? ""
-        self.selectedFlowId = sample.flows.first?.id
-        self.activeFlowStepIndex = 0
-        self.isShowingFlowAfterState = false
-        self.userDefaults.removeObject(forKey: Self.lastOpenedRepoDefaultsKey)
+        manifest = loaded
+        repoURL = root
+        validationResult = RouteValidator.validate(loaded, manifestPath: path)
+        repoLoadError = nil
+        selectedRouteId = loaded.routes.first?.id ?? ""
+        selectedFlowId = loaded.flows.first?.id
+        activeFlowStepIndex = 0
+        isShowingFlowAfterState = false
+        if plan.remember {
+            userDefaults.set(source?.path, forKey: Self.lastOpenedRepoDefaultsKey)
+        } else {
+            userDefaults.removeObject(forKey: Self.lastOpenedRepoDefaultsKey)
+        }
+        if let web = plan.web {
+            webBaseURL = web
+            webNavigationError = nil
+        }
+        if let bundle = plan.bundle { targetBundleId = bundle }
+    }
+
+    func loadSample() {
+        install(.sampleStarter())
         persistStudioWallState(actionMessage: "Loaded Sample App starter", clearRepository: true)
     }
 
+    private var savedRepository: URL? {
+        LiveWallPolicy.setting(userDefaults.string(forKey: Self.lastOpenedRepoDefaultsKey))
+            .map { URL(fileURLWithPath: $0).standardizedFileURL }
+    }
+
     func restoreLastOpenedRepositoryIfAvailable() {
-        guard let savedPath = userDefaults.string(forKey: Self.lastOpenedRepoDefaultsKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              !savedPath.isEmpty else {
-            return
-        }
-        let savedURL = URL(fileURLWithPath: savedPath).standardizedFileURL
-        let manifestURL = (savedURL.pathExtension.lowercased() == "json")
-            ? savedURL
-            : RouteManifest.manifestURL(inRepo: savedURL)
+        guard let savedURL = savedRepository else { return }
+        let location = LiveWallPolicy.location(savedURL)
+        let manifestURL = location.source ?? RouteManifest.manifestURL(inRepo: location.root)
         guard FileManager.default.fileExists(atPath: manifestURL.path) else {
             userDefaults.removeObject(forKey: Self.lastOpenedRepoDefaultsKey)
             return
@@ -169,13 +156,15 @@ extension LiveWallViewModel {
 
     @discardableResult
     func applySharedWallState(_ state: LiveWallState) -> Bool {
-        if let repoPath = state.repoPath?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !repoPath.isEmpty {
+        if let repoPath = LiveWallPolicy.setting(state.repoPath) {
             let incomingURL = URL(fileURLWithPath: repoPath).standardizedFileURL
             let changed = repoURL?.standardizedFileURL.path != incomingURL.path
             var action = LiveWallPolicy.snapshot(changed: changed)
             if action == .load {
-                let loaded = loadRepositoryInternal(at: incomingURL, persistToSharedState: false, applyManifestDefaults: true)
+                // Shared state identifies the root. Preserve the exact manifest chosen within it.
+                let saved = savedRepository.map(LiveWallPolicy.location)
+                let source = saved?.root.path == incomingURL.path ? saved?.source : nil
+                let loaded = loadRepositoryInternal(at: source ?? incomingURL, persistToSharedState: false, applyManifestDefaults: true)
                 action = LiveWallPolicy.snapshot(changed: changed, loaded: loaded)
             }
             // Keep the previous project's pins and leave the file token pending on failure.
@@ -199,13 +188,13 @@ extension LiveWallViewModel {
            let matchedPosture = LiveWallPostureOption.allCases.first(where: { $0.devicePosture == statePosture }) {
             posture = matchedPosture
         }
-        if let incomingBase = state.webBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !incomingBase.isEmpty {
+        if let incomingBase = LiveWallPolicy.setting(state.webBaseURL) {
             if webBaseURL != incomingBase {
                 webBaseURL = incomingBase
                 webNavigationError = nil
             }
         }
-        if let incomingBundle = state.targetBundleId?.trimmingCharacters(in: .whitespacesAndNewlines), !incomingBundle.isEmpty {
+        if let incomingBundle = LiveWallPolicy.setting(state.targetBundleId) {
             targetBundleId = incomingBundle
         }
         if let incomingAllowHost = state.allowHostWindow {

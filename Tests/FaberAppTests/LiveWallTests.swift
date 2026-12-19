@@ -882,7 +882,30 @@ struct LiveWallTests {
         #expect(vm.capabilityPillLabel(for: harmonyNoDevice, platform: .harmony) == "Ready · No Device")
     }
 
-    @Test("LiveWallViewModel persists and restores last opened repository path and uses Sample App (Starter) fallback")
+    @Test("Opening a standalone manifest preserves the source and project root")
+    @MainActor
+    func standaloneManifestRestoresExactSourceAndRoot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let source = root.appendingPathComponent("custom.JSON")
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let manager = LiveSessionManager(executor: StubLiveWallExecutor(),
+                                         sessionsFileURL: root.appendingPathComponent("sessions.json"))
+        try RouteManifest.sampleStarter().save(to: source)
+        let vm = LiveWallViewModel(sessionManager: manager, userDefaults: defaults)
+        vm.loadRepository(at: source)
+        #expect(vm.repoURL?.path == root.standardizedFileURL.path)
+        #expect(defaults.string(forKey: LiveWallViewModel.lastOpenedRepoDefaultsKey) == source.standardizedFileURL.path)
+        let reopened = LiveWallViewModel(sessionManager: manager, userDefaults: defaults)
+        #expect(reopened.repoURL?.path == root.standardizedFileURL.path)
+        #expect(reopened.repoLoadError == nil)
+        #expect(reopened.selectedRouteId == vm.selectedRouteId)
+    }
+
+    @Test
     @MainActor
     func lastOpenedRepoPersistenceAndSampleFallback() throws {
         let tmpRoot = FileManager.default.temporaryDirectory
