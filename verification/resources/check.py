@@ -9,7 +9,7 @@ import subprocess
 MAX = 2**64 - 1
 
 
-def cases():
+def governor_cases():
     values = (0, 1, 2, MAX - 1, MAX)
     for pressure, heavy, active, slots in itertools.product(range(3), range(2), range(3), range(3)):
         for ram in itertools.product(values, repeat=3):
@@ -20,14 +20,32 @@ def cases():
             yield pressure, 0, 0, 2, 1, 2, 3, 2, MAX, MAX, bg, suspended, web, *pair
 
 
+def cases():
+    for row in governor_cases():
+        yield row + (0,) * 12
+    for facts in itertools.product(range(9), range(2), range(2), range(4), *([range(2)] * 7), range(5)):
+        yield (0,) * 17 + facts
+
+
 def reference(p, heavy, active, slots, used, adding, limit, disk, free, required,
-              background, suspended, web, first, age, second, other_age):
+              background, suspended, web, first, age, second, other_age,
+              state, lease_web, zero, probe, cancel, verified, release, queued, occupied, fg, blocked, stage):
     failures = (p == 2, heavy and active >= slots, min(MAX, used + adding) > limit,
                 disk == 1, disk == 2 and free < required)
     code = next((i for i, failed in enumerate(failures, 1) if failed), 0)
     eligible = p != 0 and background and not suspended and not web
     before = first < second if p == 2 and first != second else age < other_age
-    return [code, int(eligible), int(before)]
+    recovery = [9, 2, 5, 8 - cancel][probe]
+    if state in (0, 7, 8):
+        recovery = state
+    elif lease_web and (zero or state == 6):
+        recovery = 6
+    elif state in (3, 4):
+        recovery = state
+    cancellation = [1, 2, 2, 2, 2, 2, 2, 0, 0][state]
+    refund = verified * (1 + cancel + 2 * int(release and not (queued or occupied)))
+    schedule = [int(not cancel and not (fg and blocked)), 2 * fg, 3, 2, 4 + fg][stage]
+    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule]
 
 
 def compare(rows, model, rust):

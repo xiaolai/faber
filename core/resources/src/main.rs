@@ -17,13 +17,58 @@ fn main() -> Result<(), &'static str> {
                 .map_err(|_| "invalid integer")?;
         }
         let [p, h, a, s, r, q, l, d, f, n, b, u, w, i, t, j, v] = values;
-        if fields.next().is_some() || p > 2 || d > 2 || h | b | u | w > 1 {
+        if p > 2 || d > 2 || h | b | u | w > 1 {
             return Err("invalid row");
         }
         let admit = faber_admission_v1(p as u8, h as u8, a, s, r, q, l, d as u8, f, n);
         let eligible = faber_evictable_v1(p as u8, b as u8, u as u8, w as u8);
         let before = faber_evict_before_v1(p as u8, i, t, j, v);
-        println!("[{admit},{eligible},{before}]");
+        if fields.clone().next().is_none() {
+            println!("[{admit},{eligible},{before}]");
+            continue;
+        }
+        use scheduling::*;
+        let mut facts = [0u8; 12];
+        for n in &mut facts {
+            *n = fields
+                .next()
+                .ok_or("short facts")?
+                .parse()
+                .map_err(|_| "invalid fact")?;
+        }
+        let [state, web, zero, probe, cancel, verified, release, queued, occupied, fg, blocked, stage] =
+            facts;
+        if fields.next().is_some()
+            || web | zero | cancel | verified | release | queued | occupied | fg | blocked > 1
+        {
+            return Err("invalid facts");
+        }
+        let lease = LeaseState::decode(state).ok_or("invalid state")?;
+        let signal = *[Probe::Pending, Probe::Alive, Probe::Unknown, Probe::Exited]
+            .get(probe as usize)
+            .ok_or("invalid probe")?;
+        let stage = *[
+            QueueStage::Waiting,
+            QueueStage::CapacityShortage,
+            QueueStage::LostClaim,
+            QueueStage::Contended,
+            QueueStage::Promoted,
+        ]
+        .get(stage as usize)
+        .ok_or("invalid stage")?;
+        let next = lease
+            .recover(web == 1, zero == 1, signal, cancel == 1)
+            .map_or(9, |x| x as u8);
+        let cancel_plan = lease.cancel() as u8;
+        let refund = exit_plan(
+            verified == 1,
+            cancel == 1,
+            release == 1,
+            queued == 1,
+            occupied == 1,
+        ) as u8;
+        let schedule = queue_plan(stage, fg == 1, blocked == 1, cancel == 1) as u8;
+        println!("[{admit},{eligible},{before},{next},{cancel_plan},{refund},{schedule}]");
     }
     Ok(())
 }

@@ -1152,34 +1152,7 @@ public final class GuestScheduler: Sendable {
         confirmedNotRunning: Bool,
         releaseHostIfIdle: Bool = false
     ) throws -> [GuestLease] {
-        try stateLock.withLock {
-            guard let record = try store.record(leaseId: leaseId) else {
-                throw GuestReservationStore.Failure.notFound(leaseId)
-            }
-            if !confirmedNotRunning {
-                _ = try store.updateState(leaseId: leaseId, state: .unverified)
-                _ = try store.updateGuestInstanceState(host: record.host, guest: record.guest, state: .unverified)
-                state.withLock { s in
-                    if let existing = s.activeLeases[leaseId] {
-                        s.activeLeases[leaseId] = GuestLease(
-                            leaseId: existing.leaseId,
-                            host: existing.host,
-                            guest: existing.guest,
-                            jobId: existing.jobId,
-                            bootGeneration: existing.bootGeneration,
-                            reusedGuest: existing.reusedGuest,
-                            hostRAMReservedBytes: existing.hostRAMReservedBytes,
-                            hostDiskReservedBytes: existing.hostDiskReservedBytes,
-                            guestInternalRAMBytes: existing.guestInternalRAMBytes,
-                            guestInternalDiskBytes: existing.guestInternalDiskBytes,
-                            state: .unverified
-                        )
-                    }
-                }
-                return []
-            }
-            return try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: releaseHostIfIdle)
-        }
+        try confirmExit(leaseId: leaseId, verified: confirmedNotRunning, releaseHostIfIdle: releaseHostIfIdle)
     }
 
     /// Cancel a queued or active lease. Cancelling a queued item removes it from the queue
@@ -1191,8 +1164,8 @@ public final class GuestScheduler: Sendable {
                 throw GuestReservationStore.Failure.notFound(leaseId)
             }
             let key = Self.guestKey(host: record.host, guest: record.guest)
-            switch record.state {
-            case .queued:
+            switch try GuestScheduling.cancel(record.state) {
+            case .withdraw:
                 // Conditional atomic cancel: only transitions to `.cancelled` if still `.queued`
                 // in SQLite (`sqlite3_changes == 1`). If another connection concurrently promoted
                 // the row to `.reserving`, fall through to `markCancelRequested` instead of clobbering it.
@@ -1205,10 +1178,10 @@ public final class GuestScheduler: Sendable {
                 }
                 _ = try store.markCancelRequested(leaseId: leaseId)
                 return .cancellationRequestedWhileActive
-            case .reserving, .running, .paused, .suspended, .unverified, .reprobeRequired:
+            case .request:
                 _ = try store.markCancelRequested(leaseId: leaseId)
                 return .cancellationRequestedWhileActive
-            case .cancelled, .released:
+            case .terminal:
                 return .alreadyTerminal
             }
         }
@@ -1306,12 +1279,7 @@ public final class GuestScheduler: Sendable {
             guard let record = try store.record(leaseId: leaseId) else {
                 throw GuestReservationStore.Failure.notFound(leaseId)
             }
-            guard verified else {
-                _ = try store.updateState(leaseId: leaseId, state: .unverified)
-                _ = try store.updateGuestInstanceState(host: record.host, guest: record.guest, state: .unverified)
-                return []
-            }
-            return try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: releaseHostIfIdle)
+            return try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: releaseHostIfIdle, verified: verified)
         }
     }
 
@@ -1401,7 +1369,14 @@ public final class GuestScheduler: Sendable {
                 let key = Self.guestKey(host: record.host, guest: record.guest)
                 let guestInstance = instanceByKey[key]
 
-                if record.state == .queued {
+                let next = try GuestScheduling.recover(
+                    record.state, web: record.platform == .web,
+                    zero: record.ramReservedBytes == 0 && record.guestInternalRAMBytes == 0,
+                    cancelled: record.cancelRequested
+                ) { probe(record) }
+
+                switch next {
+                case .queued:
                     state.withLock { s in
                         var q = s.fifoQueueByGuest[key] ?? []
                         if !q.contains(record.leaseId) { q.append(record.leaseId) }
@@ -1421,11 +1396,7 @@ public final class GuestScheduler: Sendable {
                             )
                         }
                     }
-                    continue
-                }
-
-                // Legacy zero-reservation Web record check: never treat as zero-cost!
-                if record.platform == .web && (record.state == .reprobeRequired || (record.ramReservedBytes == 0 && record.guestInternalRAMBytes == 0)) {
+                case .reprobeRequired:
                     let conservativeRAM = record.guestInternalRAMBytes > 0
                         ? record.guestInternalRAMBytes
                         : ResourceGovernor.WorkloadBudget.defaultInternalRAM(for: record.workloadKind)
@@ -1444,35 +1415,17 @@ public final class GuestScheduler: Sendable {
                     seenInstanceKeys.insert(key)
                     markedReprobeRequired.append(updated.leaseId)
                     if updated.cancelRequested { cancelRequestedIds.append(updated.leaseId) }
-                    continue
-                }
-
-                if record.state == .paused {
-                    let updated = try store.updateState(leaseId: record.leaseId, state: .paused, bootGeneration: bootGen)
-                    recoverIntoGovernor(updated, state: .paused, instance: guestInstance)
+                case .paused, .suspended:
+                    let updated = try store.updateState(leaseId: record.leaseId, state: next, bootGeneration: bootGen)
+                    recoverIntoGovernor(updated, state: next == .paused ? .paused : .suspended, instance: guestInstance)
                     seenInstanceKeys.insert(key)
-                    keptPaused.append(updated.leaseId)
+                    if next == .paused { keptPaused.append(updated.leaseId) }
+                    else { keptSuspended.append(updated.leaseId) }
                     if updated.cancelRequested { cancelRequestedIds.append(updated.leaseId) }
-                    continue
-                }
-
-                if record.state == .suspended {
-                    let updated = try store.updateState(leaseId: record.leaseId, state: .suspended, bootGeneration: bootGen)
-                    recoverIntoGovernor(updated, state: .suspended, instance: guestInstance)
-                    seenInstanceKeys.insert(key)
-                    keptSuspended.append(updated.leaseId)
-                    if updated.cancelRequested { cancelRequestedIds.append(updated.leaseId) }
-                    continue
-                }
-
-                // `.reserving` (crash before launch), `.running` (crash after launch), or `.unverified`:
-                let status = probe(record)
-                switch status {
-                case .exited:
-                    let terminalState: GuestReservationStore.ReservationState = record.cancelRequested ? .cancelled : .released
+                case .cancelled, .released:
                     _ = try store.updateState(
                         leaseId: record.leaseId,
-                        state: terminalState,
+                        state: next,
                         bootGeneration: bootGen,
                         ramReservedBytes: 0,
                         diskReservedBytes: 0,
@@ -1490,38 +1443,16 @@ public final class GuestScheduler: Sendable {
                     }
                     governor.releaseWorkload(record.leaseId, on: key, releaseHostIfIdle: !hasOtherActiveOnGuest)
                     releasedConfirmedDead.append(record.leaseId)
-                case .alive:
-                    let updated = try store.updateState(
-                        leaseId: record.leaseId,
-                        state: .running,
-                        bootGeneration: bootGen
-                    )
-                    _ = try store.updateGuestInstanceState(
-                        host: record.host,
-                        guest: record.guest,
-                        state: .running,
-                        bootGeneration: bootGen
-                    )
+                case .running, .unverified:
+                    let updated = try store.updateState(leaseId: record.leaseId, state: next, bootGeneration: bootGen)
+                    _ = try store.updateGuestInstanceState(host: record.host, guest: record.guest, state: next, bootGeneration: bootGen)
                     recoverIntoGovernor(updated, state: .running, instance: guestInstance)
                     seenInstanceKeys.insert(key)
-                    keptRunning.append(updated.leaseId)
+                    if next == .running { keptRunning.append(updated.leaseId) }
+                    else { markedUnverified.append(updated.leaseId) }
                     if updated.cancelRequested { cancelRequestedIds.append(updated.leaseId) }
-                case .unknown:
-                    let updated = try store.updateState(
-                        leaseId: record.leaseId,
-                        state: .unverified,
-                        bootGeneration: bootGen
-                    )
-                    _ = try store.updateGuestInstanceState(
-                        host: record.host,
-                        guest: record.guest,
-                        state: .unverified,
-                        bootGeneration: bootGen
-                    )
-                    recoverIntoGovernor(updated, state: .running, instance: guestInstance)
-                    seenInstanceKeys.insert(key)
-                    markedUnverified.append(updated.leaseId)
-                    if updated.cancelRequested { cancelRequestedIds.append(updated.leaseId) }
+                case .reserving:
+                    throw GuestReservationStore.Failure.invalidRecord("Invalid recovery transition")
                 }
             }
 
@@ -1536,12 +1467,7 @@ public final class GuestScheduler: Sendable {
                     platform: refreshed.platform,
                     guestRAMBytes: refreshed.configuredRAMBytes, remoteDesktop: refreshed.host != "local"
                 )
-                switch refreshed.state {
-                case .paused:
-                    governor.recoverHostGuest(key, reservation: hostRes, state: .paused)
-                case .suspended:
-                    governor.recoverHostGuest(key, reservation: hostRes, state: .suspended)
-                default:
+                let next = try GuestScheduling.recover(refreshed.state, web: false, zero: false, cancelled: false) {
                     let synthetic = GuestReservationStore.Record(
                         host: refreshed.host,
                         guest: refreshed.guest,
@@ -1561,32 +1487,20 @@ public final class GuestScheduler: Sendable {
                         processId: refreshed.processId,
                         processIdentity: refreshed.processIdentity
                     )
-                    switch probe(synthetic) {
-                    case .exited:
-                        _ = try store.updateGuestInstanceState(
-                            host: refreshed.host,
-                            guest: refreshed.guest,
-                            state: .released,
-                            bootGeneration: bootGen
-                        )
-                        governor.release(key)
-                    case .alive:
-                        _ = try store.updateGuestInstanceState(
-                            host: refreshed.host,
-                            guest: refreshed.guest,
-                            state: .running,
-                            bootGeneration: bootGen
-                        )
-                        governor.recoverHostGuest(key, reservation: hostRes, state: .running)
-                    case .unknown:
-                        _ = try store.updateGuestInstanceState(
-                            host: refreshed.host,
-                            guest: refreshed.guest,
-                            state: .unverified,
-                            bootGeneration: bootGen
-                        )
-                        governor.recoverHostGuest(key, reservation: hostRes, state: .running)
-                    }
+                    return probe(synthetic)
+                }
+                switch next {
+                case .paused:
+                    governor.recoverHostGuest(key, reservation: hostRes, state: .paused)
+                case .suspended:
+                    governor.recoverHostGuest(key, reservation: hostRes, state: .suspended)
+                case .running, .unverified, .released:
+                    _ = try store.updateGuestInstanceState(host: refreshed.host, guest: refreshed.guest,
+                                                          state: next, bootGeneration: bootGen)
+                    if next == .released { governor.release(key) }
+                    else { governor.recoverHostGuest(key, reservation: hostRes, state: .running) }
+                default:
+                    throw GuestReservationStore.Failure.invalidRecord("Invalid guest recovery transition")
                 }
             }
 
@@ -1730,28 +1644,27 @@ public final class GuestScheduler: Sendable {
     private func releaseAndPromoteUnlocked(
         record: GuestReservationStore.Record,
         releaseHostIfIdle: Bool,
-        expectedLiveStop: GuestReservationStore.Record? = nil
+        expectedLiveStop: GuestReservationStore.Record? = nil,
+        verified: Bool = true
     ) throws -> [GuestLease] {
         let key = Self.guestKey(host: record.host, guest: record.guest)
-        let terminalState: GuestReservationStore.ReservationState = record.cancelRequested ? .cancelled : .released
-        _ = try store.updateState(
-            leaseId: record.leaseId,
-            state: terminalState,
-            ramReservedBytes: 0,
-            diskReservedBytes: 0,
-            guestInternalRAMBytes: 0,
-            guestInternalDiskBytes: 0,
-            expectedLiveStop: expectedLiveStop
-        )
-        let hasQueuedForGuest = try store.activeRecords(host: record.host, guest: record.guest)
-            .contains { $0.state == .queued }
-        let hasOtherActiveOnGuest = try store.activeRecords(host: record.host, guest: record.guest)
-            .contains { $0.leaseId != record.leaseId && $0.state.holdsResources }
-        let shouldReleaseHost = releaseHostIfIdle && !hasQueuedForGuest && !hasOtherActiveOnGuest
-        governor.releaseWorkload(record.leaseId, on: key, releaseHostIfIdle: shouldReleaseHost)
-        if shouldReleaseHost {
-            _ = try store.updateGuestInstanceState(host: record.host, guest: record.guest, state: .released)
+        guard let plan = try store.settle(record, verified: verified, releaseHostIfIdle: releaseHostIfIdle,
+                                          expectedLiveStop: expectedLiveStop) else { return [] }
+        if plan == .retain {
+            state.withLock { s in
+                if let lease = s.activeLeases[record.leaseId] {
+                    s.activeLeases[record.leaseId] = GuestLease(
+                        leaseId: lease.leaseId, host: lease.host, guest: lease.guest, jobId: lease.jobId,
+                        bootGeneration: lease.bootGeneration, reusedGuest: lease.reusedGuest,
+                        hostRAMReservedBytes: lease.hostRAMReservedBytes, hostDiskReservedBytes: lease.hostDiskReservedBytes,
+                        guestInternalRAMBytes: lease.guestInternalRAMBytes, guestInternalDiskBytes: lease.guestInternalDiskBytes,
+                        state: .unverified
+                    )
+                }
+            }
+            return []
         }
+        governor.releaseWorkload(record.leaseId, on: key, releaseHostIfIdle: plan.releaseHostIfIdle)
         state.withLock { s in
             s.activeLeases[record.leaseId] = nil
             s.requestsByLease[record.leaseId] = nil
@@ -1785,14 +1698,13 @@ public final class GuestScheduler: Sendable {
             : 0
 
         for queuedRecord in allQueued {
-            if queuedRecord.cancelRequested {
-                continue
-            }
             let nextLeaseId = queuedRecord.leaseId
             let key = Self.guestKey(host: queuedRecord.host, guest: queuedRecord.guest)
-            if queuedRecord.requiresForeground && blockedForegroundGuests.contains(key) {
-                continue
+            func queuePlan(_ stage: GuestScheduling.Stage) throws -> GuestScheduling.Queue {
+                try GuestScheduling.queue(stage, foreground: queuedRecord.requiresForeground,
+                    blocked: blockedForegroundGuests.contains(key), cancelled: queuedRecord.cancelRequested)
             }
+            guard try queuePlan(.waiting) == .attempt else { continue }
             let nextRequest: GuestJobRequest = state.withLock { $0.requestsByLease[nextLeaseId] } ?? GuestJobRequest(
                 host: queuedRecord.host,
                 guest: queuedRecord.guest,
@@ -1814,12 +1726,7 @@ public final class GuestScheduler: Sendable {
             let budget = nextRequest.workloadBudget(leaseId: nextLeaseId)
             let preflight = governor.dryRun(budget, at: volumeURL, activeForegroundJob: activeFG)
             guard preflight.availability == .available else {
-                // Fair FIFO per guest: if the head foreground job on THIS guest cannot run yet,
-                // don't let later foreground jobs for the SAME guest jump ahead of it,
-                // while still allowing OTHER guests to wake up if host capacity is available.
-                if nextRequest.requiresExclusiveForeground {
-                    blockedForegroundGuests.insert(key)
-                }
+                if try queuePlan(.shortage) == .fence { blockedForegroundGuests.insert(key) }
                 continue
             }
             let hostPlatform: FaberPlatform = (nextRequest.platform == .web && !nextRequest.standaloneHostPlatform)
@@ -1845,29 +1752,32 @@ public final class GuestScheduler: Sendable {
                 hostDiskCeilingBytes: governor.diskBudget(at: volumeURL),
                 heavyLimit: governor.usage.maxActiveHeavyVMs
             )
-            switch outcome {
-            case .notEligible:
-                // Another instance already promoted or cancelled this queued lease (`sqlite3_changes == 0`).
-                state.withLock { s in
-                    s.fifoQueueByGuest[key]?.removeAll { $0 == nextLeaseId }
-                }
+            let stage: GuestScheduling.Stage = switch outcome {
+            case .notEligible: .lost
+            case .foregroundContended: .contended
+            case .capacityInsufficient: .shortage
+            case .promoted: .promoted
+            }
+            let plan = try queuePlan(stage)
+            switch plan {
+            case .discard:
+                state.withLock { $0.fifoQueueByGuest[key]?.removeAll { $0 == nextLeaseId } }
                 continue
-            case .foregroundContended:
+            case .fence:
                 blockedForegroundGuests.insert(key)
                 continue
-            case .capacityInsufficient:
-                if nextRequest.requiresExclusiveForeground {
-                    blockedForegroundGuests.insert(key)
-                }
+            case .skip:
                 continue
-            case .promoted:
+            case .admit, .admitAndFence:
                 break
+            case .attempt:
+                throw GuestReservationStore.Failure.invalidRecord("Invalid promotion transition")
             }
             do {
                 _ = try governor.admitWorkload(budget, at: volumeURL, activeForegroundJob: activeFG)
             } catch {
                 _ = try? store.updateState(leaseId: nextLeaseId, state: .queued, ramReservedBytes: 0, diskReservedBytes: 0)
-                if nextRequest.requiresExclusiveForeground {
+                if plan == .admitAndFence {
                     blockedForegroundGuests.insert(key)
                 }
                 continue
@@ -1888,12 +1798,12 @@ public final class GuestScheduler: Sendable {
             state.withLock { s in
                 s.fifoQueueByGuest[key]?.removeAll { $0 == nextLeaseId }
                 s.activeLeases[nextLeaseId] = lease
-                if nextRequest.requiresExclusiveForeground {
+                if plan == .admitAndFence {
                     s.foregroundHolderByGuest[key] = nextLeaseId
                 }
             }
             promoted.append(lease)
-            if nextRequest.requiresExclusiveForeground {
+            if plan == .admitAndFence {
                 blockedForegroundGuests.insert(key)
             }
         }

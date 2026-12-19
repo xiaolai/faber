@@ -466,15 +466,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                 throw Failure.notFound(leaseId)
             }
             if let expectedLiveStop {
-                guard expectedLiveStop == current, try bootGenerationUnlocked() == current.bootGeneration,
-                      let identity = current.processIdentity, current.state.holdsResources,
-                      !state.holdsResources else { throw Failure.staleStopReceipt }
-                let matches = try query("""
-                    SELECT lease_id FROM guest_reservations WHERE process_identity=? AND platform=?
-                      AND state IN ('reserving','running','paused','suspended','unverified','reprobeRequired')
-                    LIMIT 2
-                    """, [identity, current.platform.rawValue])
-                guard matches.count == 1 else { throw Failure.staleStopReceipt }
+                try validateLiveStopUnlocked(expectedLiveStop, current: current, next: state)
             }
             let nextGuest = guest ?? current.guest
             let nextBoot = bootGeneration ?? current.bootGeneration
@@ -562,6 +554,65 @@ public final class GuestReservationStore: @unchecked Sendable {
             )
         }
     }
+
+    private func validateLiveStopUnlocked(_ expectedLiveStop: Record, current: Record, next: ReservationState) throws {
+        guard expectedLiveStop == current, try bootGenerationUnlocked() == current.bootGeneration,
+              let identity = current.processIdentity, current.state.holdsResources,
+              !next.holdsResources else { throw Failure.staleStopReceipt }
+        let matches = try query("""
+            SELECT lease_id FROM guest_reservations WHERE process_identity=? AND platform=?
+              AND state IN ('reserving','running','paused','suspended','unverified','reprobeRequired')
+            LIMIT 2
+            """, [identity, current.platform.rawValue])
+        guard matches.count == 1 else { throw Failure.staleStopReceipt }
+    }
+
+    #if !FABER_APP_STORE
+    /// Inspect sibling charges and commit both tiers under one SQLite writer
+    /// lock. A crash cannot leave a released lease paired with an active VM
+    /// solely because the process died between two independent commits.
+    func settle(_ record: Record, verified: Bool, releaseHostIfIdle: Bool,
+                expectedLiveStop: Record?) throws -> GuestScheduling.Exit? {
+        try transaction {
+            guard let current = try fetchRecordUnlocked(leaseId: record.leaseId),
+                  current.bootGeneration == record.bootGeneration, current.host == record.host,
+                  current.guest == record.guest, current.processIdentity == record.processIdentity,
+                  current.processId == record.processId else { throw Failure.staleStopReceipt }
+            guard current.state.holdsResources else { return nil }
+            let siblings = try query("""
+                SELECT DISTINCT state FROM guest_reservations
+                WHERE host=? AND guest=? AND lease_id<>?
+                """, [current.host, current.guest, current.leaseId]).map { row -> ReservationState in
+                    guard let raw = row[0], let state = ReservationState(rawValue: raw) else {
+                        throw Failure.invalidRecord("Invalid guest reservation state")
+                    }
+                    return state
+                }
+            let plan = try GuestScheduling.exit(verified: verified, cancelled: current.cancelRequested,
+                release: releaseHostIfIdle, queued: siblings.contains(.queued),
+                occupied: siblings.contains(where: \.holdsResources))
+            if let expectedLiveStop {
+                try validateLiveStopUnlocked(expectedLiveStop, current: current, next: plan.state)
+            }
+            let now = String(nowMs())
+            if plan == .retain {
+                try query("UPDATE guest_reservations SET state='unverified', updated_at=? WHERE lease_id=?",
+                          [now, current.leaseId])
+            } else {
+                try query("""
+                    UPDATE guest_reservations SET state=?, ram_reserved_bytes=0, disk_reserved_bytes=0,
+                        guest_internal_ram_bytes=0, guest_internal_disk_bytes=0, updated_at=?
+                    WHERE lease_id=?
+                    """, [plan.state.rawValue, now, current.leaseId])
+            }
+            if plan == .retain || plan.releaseHostIfIdle {
+                try query("UPDATE guest_instances SET state=?, updated_at=? WHERE host=? AND guest=?",
+                          [plan == .retain ? "unverified" : "released", now, current.host, current.guest])
+            }
+            return plan
+        }
+    }
+    #endif
 
     @discardableResult
     public func markCancelRequested(leaseId: String) throws -> Record {
