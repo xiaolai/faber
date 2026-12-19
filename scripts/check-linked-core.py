@@ -24,9 +24,11 @@ def fixture(bright):
 def exercise(binaries, root):
     env = dict(os.environ, FABER_HOME=str(root / "profile"))
     cli, daemon = binaries / "faber", binaries / "faberd"
+    # The production ledger calls the connection-backed transaction API.
+    # Release builds can strip the unused standalone callback harness.
     required = {
         cli: ("visual_compare", "project_parse", "project_validate", "project_upgrade", "era_attention", "icon_export_plan"),
-        daemon: ("review_apply", "review_transaction", "review_history", "matrix_cell",
+        daemon: ("review_apply", "sql_transaction", "review_history", "matrix_cell",
                  "checkpoint_step", "parity_web", "sql_open", "sql_statement", "review_route", "live_frame"),
     }
     for executable, names in required.items():
