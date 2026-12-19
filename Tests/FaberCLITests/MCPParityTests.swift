@@ -7,6 +7,23 @@ import Testing
 
 @Suite("Orthogonal CLI and 12-tool MCP parity")
 struct MCPParityTests {
+    @Test("A malformed or rejected daemon list is never a successful empty list")
+    func daemonInventoryEnvelope() throws {
+        for json in [
+            "{}", #"{"sessions":null}"#, #"{"sessions":[{}]}"#,
+            #"{"ok":false,"sessions":[]}"#, #"{"ok":"false","sessions":[]}"#,
+            #"{"sessions":[{"session":"s","platform":"web","targetId":" ","epoch":1}]}"#
+        ] {
+            #expect(throws: (any Error).self) { try decodeSessionInventory(Data(json.utf8)) }
+        }
+        let empty = try decodeSessionInventory(Data(#"{"sessions":[]}"#.utf8))
+        #expect(empty.sessions.isEmpty)
+        let full = #"{"sessions":[{"session":"s","platform":"web","targetId":"id","epoch":1,"extra":42}]}"#
+        let inventory = try decodeSessionInventory(Data(full.utf8))
+        #expect(inventory.raw.first?["extra"] as? Int == 42)
+        #expect(inventory.sessions.first?.session == "s")
+    }
+
     @Test("An empty local inventory never certifies Workbench health on CLI or MCP")
     func emptyLocalInventory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -235,6 +252,13 @@ struct MCPParityTests {
 
         let up = CLIRunner.run(arguments: ["target", "up", "--id", "webDesktop", "--url", "http://fixture.test/desktop", "--width", "200", "--height", "120", "--json"])
         #expect(up.exitCode == 0)
+        let edit = ["target", "set", "--id", "webDesktop", "--json"]
+        for options in [[], ["--route", "prefs"], ["--posture", "desktop"],
+                        ["--theme", "dark", "--route", "prefs"], ["--theme", " "],
+                        ["--width", "600", "--height", "400"], ["--url", "ignored"]] {
+            #expect(CLIRunner.run(arguments: edit + options).exitCode == 2)
+        }
+        #expect(CLIRunner.run(arguments: edit + ["--theme", "light"]).exitCode == 0)
         let inspected = CLIRunner.run(arguments: ["inspect", "--target", "webDesktop", "--logs", "--som", "--json"])
         #expect(inspected.exitCode == 0)
         #expect(inspected.stdout.contains("@e1"))
@@ -580,7 +604,7 @@ struct MCPParityTests {
             case "act":
                 result = ["session": params["session"] ?? "", "epoch": params["epoch"] ?? 0, "snapshot": params["snapshot"] ?? "",
                           "actionId": params["actionId"] ?? "a1", "dispatch": "sent", "effect": "verified", "settle": "stable",
-                          "proof": params["timeoutMs"] as? Int == 8173 ? "timeout-forwarded" : "default"]
+                          "routeObserved": params["timeoutMs"] as? Int == 8173 ? "timeout-forwarded" : "default"]
             case "audit.run":
                 result = ["platform": "web", "status": "fail", "verdict": "FAIL", "exitCode": 1, "findings": [["ruleId": "web.target.hit-area", "tier": "runtime", "severity": "error", "confidence": "measured", "message": "small"]]]
             default:

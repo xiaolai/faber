@@ -44,6 +44,24 @@ def exercise(binaries, root):
             raise RuntimeError((args, result.stdout, result.stderr))
         return json.loads(result.stdout)
 
+    def mcp(op, success=True, **fields):
+        msg = dict(jsonrpc="2.0", id=1, method="tools/call",
+                   params=dict(name="faber_review_run", arguments=dict(op=op, **fields)))
+        init = dict(jsonrpc="2.0", id=0, method="initialize", params=dict(
+            protocolVersion="2025-06-18", capabilities={}, clientInfo=dict(name="linked-core", version="1")))
+        ready = dict(jsonrpc="2.0", method="notifications/initialized")
+        frames = "".join(json.dumps(item) + "\n" for item in (init, ready, msg))
+        reply = subprocess.run([cli, "mcp"], input=frames, env=env,
+                               text=True, capture_output=True, timeout=15, check=True)
+        hello, frame = map(json.loads, reply.stdout.splitlines())
+        assert hello["id"] == 0 and "protocolVersion" in hello["result"]
+        assert frame["id"] == 1
+        result = frame["result"]
+        assert result["isError"] == (not success)
+        receipt = json.loads(result["content"][0]["text"])
+        assert receipt == result["structuredContent"] and receipt["ok"] == success
+        return receipt
+
     @contextlib.contextmanager
     def session():
         proc = subprocess.Popen([daemon], env=env)
@@ -90,14 +108,19 @@ def exercise(binaries, root):
     with session():
         replay = request("claim", "one", **agent)
         assert replay["replayed"] and replay["current"]
+        mirrored = mcp("claim", operationId="one", outputId=output, **agent)
+        assert mirrored["current"] and mirrored["replayed"] and mirrored["generation"] == 1
         request("release", "two", generation=1, **agent)
         assert request("claim", "three", **agent)["generation"] == 2
         digest = hashlib.sha256(b.read_bytes()).hexdigest()
         late = request("deliver", "late", success=False, generation=1, digest=digest, **agent)
         assert late["code"] == "conflict"
+        stale = mcp("deliver", success=False, operationId="late-mcp", outputId=output,
+                    generation=1, digest=digest, **agent)
+        assert stale["code"] == "conflict"
         assert not request("deliver", "four", generation=2, digest=digest, **agent).get("revisionId")
         assert request("observe", "five", success=False, digest=digest)["code"] == "gap"
-    print(json.dumps(dict(ok=True, ratio=diff["pixelDiffRatio"], ssim=diff["ssim"],
+    print(json.dumps(dict(ok=True, mcpReplay=True, mcpConflict=True, ratio=diff["pixelDiffRatio"], ssim=diff["ssim"],
                           heatmap=hashlib.sha256(heat.read_bytes()).hexdigest())))
 
 
