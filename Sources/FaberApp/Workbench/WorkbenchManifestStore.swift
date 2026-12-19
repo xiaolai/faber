@@ -19,7 +19,7 @@ enum WorkbenchManifestStore {
                 viewport: spec.viewport ?? policy.defaultViewport,
                 sessionId: nil,
                 epoch: 0,
-                captureKind: spec.platform == .harmony ? .sampledPreview : .continuousVideo,
+                captureKind: WorkbenchWorkflow.initialCapture(spec.platform),
                 statusWord: .offline,
                 isApplying: false,
                 isAsleep: false,
@@ -130,14 +130,15 @@ extension WorkbenchViewModel {
         }
     }
 
-    func restoreLastOpenedProjectIfAvailable() {
-        guard let saved = userDefaults.string(forKey: Self.lastOpenedManifestKey)?
+    func restoreLastOpenedProjectIfAvailable(explicit: Bool = false) {
+        guard WorkbenchWorkflow.restoreProject(explicit: explicit), let saved = userDefaults.string(forKey: Self.lastOpenedManifestKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !saved.isEmpty else {
             return
         }
         let url = permissionsManager?.resolveBookmarkedURL(for: saved) ?? URL(fileURLWithPath: saved)
-        if WorkbenchWorkflow.restore(saved: !saved.isEmpty, available: ProjectDocument(url).available) { loadProject(at: url) }
+        if WorkbenchWorkflow.restoreProject(explicit: explicit, saved: !saved.isEmpty,
+                                            available: ProjectDocument(url).available) { loadProject(at: url) }
     }
 
     func rebuildFromManifest(_ manifest: FaberManifest) {
@@ -167,11 +168,8 @@ extension WorkbenchViewModel {
         } else {
             focusedTargetId = ""
         }
-        compareTargetIds = Array(
-            orderedCompareCandidates(for: selectedDeviceClass)
-                .prefix(WorkbenchMetrics.compareMaxInlineColumns)
-                .map(\.id)
-        )
+        let plan = comparisonPlan(for: selectedDeviceClass)
+        compareTargetIds = (plan.columns ?? []).map { targets[$0].id }
         selectedScreenId = defaultScreenID
         if reset.contains(.posture), let posture = focusedTarget?.posture {
             selectedPosture = posture

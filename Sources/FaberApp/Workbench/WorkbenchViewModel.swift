@@ -166,17 +166,19 @@ final class WorkbenchViewModel {
 
         rebuildFromManifest(initialManifest)
 
-        if manifest == nil {
-            restoreLastOpenedProjectIfAvailable()
-        }
+        restoreLastOpenedProjectIfAvailable(explicit: manifest != nil)
         refreshEraAttention()
     }
 
     /// Phone compare order: iOS, Android, HarmonyOS, then Web phone. Desktop keeps manifest order.
+    func comparisonPlan(for deviceClass: WorkbenchDeviceClass, cross: Bool = false) -> WorkbenchWorkflow.ComparePlan {
+        WorkbenchWorkflow.comparison(targets.map {
+            ($0.platform, $0.deviceClass == .phone, $0.id == focusedTargetId, $0.lastGoodFrame != nil, $0.sessionId != nil)
+        }, phone: deviceClass == .phone, cross: cross)
+    }
+
     func orderedCompareCandidates(for deviceClass: WorkbenchDeviceClass) -> [WorkbenchTargetState] {
-        let matching = targets.filter { $0.deviceClass == deviceClass }
-        guard deviceClass == .phone else { return matching }
-        return matching.sorted { WorkbenchWorkflow.phoneRank($0.platform) < WorkbenchWorkflow.phoneRank($1.platform) }
+        comparisonPlan(for: deviceClass).candidates.map { targets[$0] }
     }
 
     var phoneClassCompareCaption: String {
@@ -325,15 +327,15 @@ final class WorkbenchViewModel {
     }
 
     var projectPins: [PinRecord] {
-        pins.filter { $0.projectId == manifest.project.id }
+        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id)
     }
 
     var openPins: [PinRecord] {
-        projectPins.filter { $0.status == .open }
+        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id, status: .open)
     }
 
     var resolvedPins: [PinRecord] {
-        projectPins.filter { $0.status == .resolved }
+        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id, status: .resolved)
     }
 
     var allTargetsApplyEstimateCount: Int {
@@ -393,18 +395,11 @@ final class WorkbenchViewModel {
 
     func selectDeviceClass(_ deviceClass: WorkbenchDeviceClass) {
         selectedDeviceClass = deviceClass
-        let matching = orderedCompareCandidates(for: deviceClass)
-        let focused = focusedTargetId
-        func rank(_ item: WorkbenchTargetState) -> UInt8 {
-            WorkbenchWorkflow.focusRank(selected: item.id == focused, frame: item.lastGoodFrame != nil,
-                                        session: item.sessionId != nil)
+        let plan = comparisonPlan(for: deviceClass, cross: allowCrossClassCompare)
+        if let focus = plan.focus, targets[focus].id != focusedTargetId {
+            focusTarget(targets[focus].id)
         }
-        if let preferred = matching.min(by: { rank($0) < rank($1) }), preferred.id != focused {
-            focusTarget(preferred.id)
-        }
-        if !allowCrossClassCompare {
-            compareTargetIds = Array(matching.prefix(WorkbenchMetrics.compareMaxInlineColumns).map(\.id))
-        }
+        if let columns = plan.columns { compareTargetIds = columns.map { targets[$0].id } }
     }
 
     func focusTarget(_ targetId: String) {

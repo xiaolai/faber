@@ -301,3 +301,96 @@ extension WorkbenchWorkflow {
         Outcome(rawValue: faber_workbench_outcome_v1(remote, transport, ambiguous)) ?? .uncertain
     }
 }
+
+extension WorkbenchWorkflow {
+    package static func projectPins(_ pins: [PinRecord], project: String, status: PinRecord.Status? = nil) -> [PinRecord] {
+        pins.filter { faber_pin_projection_v1($0.projectId == project, status != nil, $0.status == status) }
+    }
+
+    package static func stage(_ record: PinRecord, connected: Bool, session: Bool,
+                              pins: inout [PinRecord], pending: inout Set<String>) -> Save? {
+        let index = pins.firstIndex { $0.pinId == record.pinId && $0.projectId == record.projectId }
+        guard let effect = Save(rawValue: faber_pin_stage_v1(record.status == .resolved, index != nil,
+            pending.contains(record.pinId), connected, session)) else { return nil }
+        if let index { pins[index] = record } else { pins.insert(record, at: 0) }
+        pending.insert(record.pinId)
+        return effect
+    }
+
+    package enum PinAddition { case ignore, invalid, saved, resolve(PinRecord) }
+
+    /// A human can resolve or verify an optimistic pin before the daemon assigns its permanent ID.
+    package static func acknowledgeAddition(_ reply: PinRecord, original: PinRecord, current: Bool,
+        session: String, pins: inout [PinRecord], pending: inout Set<String>, selected: inout String?) throws -> PinAddition {
+        guard let index = pins.firstIndex(where: {
+            $0.pinId == original.pinId && $0.projectId == original.projectId && $0.session == original.session
+        }) else { return .ignore }
+        let edited = pins[index]
+        let effect = response(current: current, pending: pending.contains(original.pinId),
+            original: original, reply: reply, session: session, present: true, selected: selected == original.pinId)
+        let plan = faber_pin_rebase_v1(current, pending.contains(original.pinId),
+            effect != .ignore && reply.status == .open, edited.status == .resolved, edited.verifyState != nil)
+        var replacement = reply
+        switch plan {
+        case 0: return .ignore
+        case 1: return .invalid
+        case 3, 5:
+            guard let state = edited.verifyState,
+                  let verified = try replacement.applying(.verified(state, edited.afterSha256)) else { return .invalid }
+            replacement = verified
+        case 2, 4: break
+        default: return .invalid
+        }
+        let result: PinAddition
+        switch plan {
+        case 4, 5:
+            guard let date = edited.resolvedAt,
+                  let resolved = try replacement.applying(.resolved(date)) else { return .invalid }
+            replacement = resolved
+            result = .resolve(resolved)
+        default: result = .saved
+        }
+        pending.remove(original.pinId)
+        if case .resolve = result { pending.insert(reply.pinId) }
+        pins[index] = replacement
+        // A parallel pins.list can deliver the assigned ID before pins.add returns.
+        if original.pinId != reply.pinId {
+            pins = pins.enumerated().compactMap { offset, pin in
+                offset != index && pin.pinId == reply.pinId && pin.projectId == reply.projectId ? nil : pin
+            }
+        }
+        if effect == .select { selected = reply.pinId }
+        return result
+    }
+}
+
+extension WorkbenchWorkflow {
+    package typealias CompareCandidate = (platform: FaberPlatform, phone: Bool, selected: Bool, frame: Bool, session: Bool)
+    package struct ComparePlan {
+        package let candidates: [Int]
+        package let focus: Int?
+        package let columns: [Int]?
+    }
+
+    package static func comparison(_ candidates: [CompareCandidate], phone: Bool, cross: Bool) -> ComparePlan {
+        var items = candidates.enumerated().map { index, item in
+            FaberCompareItem(index: index, platform: ProjectTargetPolicy.platformID(item.platform),
+                phone: item.phone, selected: item.selected, frame: item.frame, session: item.session)
+        }
+        let plan = items.withUnsafeMutableBufferPointer {
+            faber_workbench_compare_v1($0.baseAddress, $0.count, phone, cross)
+        }
+        let ordered = items.prefix(plan.matched).map(\.index)
+        let columns = plan.columns > faber_compare_columns_v1() ? nil : Array(ordered.prefix(Int(plan.columns)))
+        return ComparePlan(candidates: ordered, focus: items.indices.contains(plan.focus) ? plan.focus : nil,
+                           columns: columns)
+    }
+
+    package static func initialCapture(_ platform: FaberPlatform) -> CaptureKind {
+        faber_workbench_sampled_v1(UInt64(ProjectTargetPolicy.platformID(platform))) ? .sampledPreview : .continuousVideo
+    }
+
+    package static func restoreProject(explicit: Bool, saved: Bool = true, available: Bool = true) -> Bool {
+        faber_workbench_initial_v1(explicit, saved, available)
+    }
+}

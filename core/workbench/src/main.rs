@@ -125,6 +125,13 @@ fn main() -> ExitCode {
                     faber_pin_verify_remote_v1(a, b) as u8,
                     faber_pin_identity_v1(a, b, c, s, x) as u8,
                     faber_pin_ack_v1(a, b, c, s),
+                    faber_pin_stage_v1(a, b, c, s, x),
+                    faber_pin_rebase_v1(a, b, c, s, x),
+                    faber_pin_projection_v1(a, b, c) as u8,
+                    column_limit(nums[0], a),
+                    comparison(a, b, nums[0]),
+                    faber_workbench_sampled_v1(nums[0]) as u8,
+                    faber_workbench_initial_v1(a, b, c) as u8,
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

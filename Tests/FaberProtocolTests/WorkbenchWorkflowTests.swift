@@ -13,6 +13,26 @@ struct WorkbenchWorkflowTests {
         #expect(Flow.acknowledge(current: true, present: true, expected: true, valid: true) == .apply)
     }
 
+    @Test func comparisonSortsWithinDeviceClassAndKeepsExplicitCrossClassColumns() {
+        let rows: [WorkbenchWorkflow.CompareCandidate] = [
+            (.web, true, false, false, false), (.linux, false, true, false, false),
+            (.android, true, false, true, false), (.ios, true, false, false, false),
+            (.harmony, true, false, false, true), (.android, true, false, true, false)
+        ]
+        let mobile = WorkbenchWorkflow.comparison(rows, phone: true, cross: false)
+        #expect(mobile.candidates == [3, 2, 5, 4, 0])
+        #expect(mobile.columns == [3, 2, 5])
+        #expect(mobile.focus == 2)
+        let desktop = WorkbenchWorkflow.comparison(rows, phone: false, cross: true)
+        #expect(desktop.focus == 1)
+        #expect(desktop.columns == nil)
+        let none = WorkbenchWorkflow.comparison([], phone: false, cross: false)
+        #expect(none.focus == nil)
+        #expect(none.columns == [])
+        #expect(WorkbenchWorkflow.initialCapture(.harmony) == .sampledPreview)
+        #expect(!WorkbenchWorkflow.restoreProject(explicit: true))
+    }
+
     @Test func hostEventBoundaries() {
         typealias Flow = WorkbenchWorkflow
         #expect(!Flow.acceptPinReply(current: false, identity: true, pending: true, present: true))

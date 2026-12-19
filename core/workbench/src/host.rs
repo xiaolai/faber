@@ -489,6 +489,118 @@ pub extern "C" fn faber_pin_ack_v1(
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_pin_stage_v1(
+    resolve: bool,
+    present: bool,
+    pending: bool,
+    connected: bool,
+    session: bool,
+) -> u8 {
+    if resolve != present {
+        return 0;
+    }
+    faber_pin_save_v1(connected && !(resolve && pending), session, resolve)
+}
+#[no_mangle]
+pub extern "C" fn faber_pin_rebase_v1(
+    current: bool,
+    pending: bool,
+    valid: bool,
+    resolved: bool,
+    verified: bool,
+) -> u8 {
+    match faber_pin_ack_v1(current, true, pending, valid) {
+        2 => 2 + 2 * u8::from(resolved) + u8::from(verified),
+        other => other,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_pin_projection_v1(project: bool, filtered: bool, same: bool) -> bool {
+    project && (!filtered || same)
+}
+
+pub fn column_limit(count: u64, cross: bool) -> u8 {
+    if cross {
+        (crate::COLUMNS + 1) as u8
+    } else {
+        count.min(crate::COLUMNS) as u8
+    }
+}
+
+pub fn comparison(phone: bool, requested: bool, platform: u64) -> u8 {
+    if phone != requested {
+        0
+    } else if phone {
+        1 + faber_phone_rank_v1(platform)
+    } else {
+        1
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_workbench_sampled_v1(platform: u64) -> bool {
+    platform == 6
+}
+
+#[no_mangle]
+pub extern "C" fn faber_workbench_initial_v1(explicit: bool, saved: bool, available: bool) -> bool {
+    !explicit && faber_workbench_restore_v1(saved, available)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CompareItem {
+    pub index: usize,
+    pub platform: u8,
+    pub phone: bool,
+    pub selected: bool,
+    pub frame: bool,
+    pub session: bool,
+}
+
+#[repr(C)]
+pub struct ComparePlan {
+    pub matched: usize,
+    pub focus: usize,
+    pub columns: u8,
+}
+
+fn comparison_plan(items: &mut [CompareItem], phone: bool, cross: bool) -> ComparePlan {
+    // Stable sorting preserves the manifest order within each OS and on desktop.
+    let rank = |row: &CompareItem| comparison(row.phone, phone, row.platform.into());
+    items.sort_by_key(|row| rank(row).wrapping_sub(1));
+    let matched = items.partition_point(|row| rank(row) != 0);
+    let focus = items[..matched]
+        .iter()
+        .min_by_key(|row| faber_focus_rank_v1(row.selected, row.frame, row.session))
+        .map_or(items.len(), |row| row.index);
+    ComparePlan {
+        matched,
+        focus,
+        columns: column_limit(matched as u64, cross),
+    }
+}
+
+/// # Safety
+/// When nonempty, items must point at count exclusive, initialized records for this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_workbench_compare_v1(
+    items: *mut CompareItem,
+    count: usize,
+    phone: bool,
+    cross: bool,
+) -> ComparePlan {
+    if items.is_null() || count > isize::MAX as usize / std::mem::size_of::<CompareItem>() {
+        return comparison_plan(&mut [], phone, cross);
+    }
+    comparison_plan(
+        unsafe { std::slice::from_raw_parts_mut(items, count) },
+        phone,
+        cross,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -109,3 +109,15 @@ uint8_t faber_workbench_outcome_v1(bool remote, bool transport, bool ambiguous);
 bool faber_pin_verify_remote_v1(bool connected, bool pending);
 bool faber_pin_identity_v1(bool project, bool target, bool id, bool screen, bool state);
 uint8_t faber_pin_ack_v1(bool context, bool present, bool expected, bool valid);
+uint8_t faber_pin_stage_v1(bool resolve, bool present, bool pending, bool connected, bool session);
+uint8_t faber_pin_rebase_v1(bool current, bool pending, bool valid, bool resolved, bool verified);
+bool faber_pin_projection_v1(bool project, bool filtered, bool same);
+bool faber_workbench_sampled_v1(uint64_t platform);
+bool faber_workbench_initial_v1(bool explicit_manifest, bool saved, bool available);
+typedef struct {
+    size_t index;
+    uint8_t platform;
+    bool phone, selected, frame, session;
+} FaberCompareItem;
+typedef struct { size_t matched, focus; uint8_t columns; } FaberComparePlan;
+FaberComparePlan faber_workbench_compare_v1(FaberCompareItem *items, size_t count, bool phone, bool cross);

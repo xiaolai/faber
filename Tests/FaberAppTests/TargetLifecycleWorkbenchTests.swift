@@ -14,6 +14,9 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     var sessions: [DaemonSessionSummary] = []
     var capabilities: [FaberPlatform: DaemonRuntimeCapability] = [:]
     var rejectStop = false
+    var pinReply: PinRecord?
+    private var resolutionRequests: [String] = []
+    var pinResolutions: [String] { lock.withLock { resolutionRequests } }
     var startTargetOverride: String?
     var beforeStartReply: (@MainActor @Sendable () -> Void)?
     var startErrorsByTarget: [String: Error] = [:]
@@ -211,6 +214,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
         measuredRuleIds: [String],
         note: String?
     ) async throws -> PinRecord {
+        if let pinReply { return pinReply }
         throw DaemonClientError.invalidResponse("mock pin skipped")
     }
 
@@ -223,7 +227,9 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     }
 
     func resolvePin(pinId: String) async throws -> PinRecord? {
-        nil
+        lock.withLock { resolutionRequests.append(pinId) }
+        guard pinReply?.pinId == pinId else { return nil }
+        return try pinReply?.applying(.resolved("confirmed"))
     }
 
     func startMediaStreamListener() {}
@@ -270,6 +276,36 @@ struct TargetLifecycleWorkbenchTests {
             androidPhone: { open: "app://home" }
         """
         return try FaberManifest.parse(yaml: yaml)
+    }
+
+    @Test("Resolution during pins.add follows the assigned daemon ID exactly once")
+    func pinResolutionDuringAdd() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge,
+                                    userDefaults: makeIsolatedDefaults())
+        let index = try #require(vm.targets.firstIndex { $0.id == "webDesktop" })
+        vm.targets[index].bindSession("web-session")
+        vm.daemonConnected = true
+        _ = try #require(vm.beginSmartPin(targetId: "webDesktop", normalizedX: 0.4, normalizedY: 0.5))
+        let local = try #require(vm.confirmPendingPin())
+        let remote = try PinRecord.assemble(id: "permanent", project: local.projectId,
+            session: local.session, target: local.targetId, platform: local.platform, device: local.deviceClass,
+            screen: local.screenId, scenario: local.scenario, desktopTitle: nil, nx: local.nx, ny: local.ny,
+            node: local.node, rules: local.measuredRuleIds, note: local.note)
+        bridge.pinReply = remote
+        vm.pins.append(remote)
+        vm.resolvePin(id: local.pinId)
+        #expect(vm.resolvedPins.first?.pinId == local.pinId)
+        for _ in 0..<100 {
+            if vm.unsyncedPinIDs.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(bridge.pinResolutions == ["permanent"])
+        #expect(vm.unsyncedPinIDs.isEmpty)
+        #expect(vm.projectPins.count == 1)
+        #expect(vm.selectedPinId == "permanent")
+        #expect(vm.resolvedPins.first?.pinId == "permanent")
+        #expect(vm.resolvedPins.first?.resolvedAt == "confirmed")
     }
 
     @Test("Route picker intersects target declarations and rejects unrelated scenarios before RPC")
