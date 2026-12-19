@@ -53,6 +53,10 @@ enum LinuxDesktopTemplate {
 
     static func render(_ desktop: LinuxDesktop, from url: URL, memoryGiB: Int) throws -> String {
         let template = try String(contentsOf: url, encoding: .utf8)
+        if let missing = faber_provision_missing_v1(template, desktop.rawValue) {
+            defer { faber_provision_release_v1(missing) }
+            throw LiveRuntimeError.ioFailed("Update the Linux desktop template at \(url.path). Missing \(String(cString: missing)).")
+        }
         guard !template.utf8.contains(0), let yaml = faber_provision_render_v1(template, desktop.rawValue, memoryGiB) else {
             throw LiveRuntimeError.ioFailed("Invalid isolated Linux desktop template.")
         }
@@ -65,6 +69,7 @@ enum LinuxDesktopTemplate {
 public struct LimaBackend: Sendable {
     public let executor: any RuntimeCommandExecutor
     public let vmRootDirectory: URL
+    package var desktopTemplate: URL?
 
     public init(executor: any RuntimeCommandExecutor, vmRootDirectory: URL) {
         self.executor = executor
@@ -191,7 +196,7 @@ public struct LimaBackend: Sendable {
                     guard choice == 2 else {
                         throw LiveRuntimeError.invalidInput("Managed Linux desktop names require the Faber template. Use a different name with --image.")
                     }
-                    guard let source = FaberPaths.resolveBundledAssetPath(relative: LinuxDesktopTemplate.asset) else {
+                    guard let source = desktopTemplate?.path ?? FaberPaths.resolveBundledAssetPath(relative: LinuxDesktopTemplate.asset) else {
                         throw LiveRuntimeError.ioFailed("Cannot find \(LinuxDesktopTemplate.asset).")
                     }
                     let yaml = try LinuxDesktopTemplate.render(desktop, from: URL(fileURLWithPath: source), memoryGiB: memoryGiB)
@@ -258,7 +263,7 @@ public struct LimaBackend: Sendable {
                 ])
                 let status = try executor.execute(probe)
                 if status.exitCode == 1 {
-                    guard let source = FaberPaths.resolveBundledAssetPath(relative: LinuxDesktopTemplate.asset) else {
+                    guard let source = desktopTemplate?.path ?? FaberPaths.resolveBundledAssetPath(relative: LinuxDesktopTemplate.asset) else {
                         throw LiveRuntimeError.ioFailed("Cannot find \(LinuxDesktopTemplate.asset).")
                     }
                     let yaml = try LinuxDesktopTemplate.render(desktop, from: URL(fileURLWithPath: source), memoryGiB: memoryGiB)

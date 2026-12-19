@@ -20,6 +20,7 @@ public struct LocalVMManager: Sendable {
     public let vmRootDirectory: URL
     public let windowsISOResolver: WindowsISOResolver
     var qemu: any QEMUProcessControl
+    package var linuxDesktopTemplate: URL?
     private let governor: ResourceGovernor
     private let reservationCoordinator: (any VMReservationCoordinator)?
 
@@ -62,7 +63,9 @@ public struct LocalVMManager: Sendable {
     }
 
     private var limaBackend: LimaBackend {
-        LimaBackend(executor: executor, vmRootDirectory: vmRootDirectory)
+        var backend = LimaBackend(executor: executor, vmRootDirectory: vmRootDirectory)
+        backend.desktopTemplate = linuxDesktopTemplate
+        return backend
     }
 
     private var qemuBackend: QEMUBackend {

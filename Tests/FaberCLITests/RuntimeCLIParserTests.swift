@@ -103,7 +103,11 @@ struct RuntimeCLIParserTests {
             }
             return Self.tool(spec)
         }
-        let owner = manager(mock, governor: governor)
+        var owner = manager(mock, governor: governor)
+        // Exercise this checkout even if a different CLI is already installed.
+        owner.linuxDesktopTemplate = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "stacks/linux/faber-linux-desktop.yaml")
         for profile in ["gnome", "kde"] {
             let arguments = ["vm", "setup", "linux", "--name", "faber-linux-" + profile, "--json"]
             guard case .vm(let command) = try CLIParser.parse(arguments) else {
