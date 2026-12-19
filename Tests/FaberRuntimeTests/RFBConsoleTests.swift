@@ -51,4 +51,27 @@ struct RFBConsoleTests {
         let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
         #expect(decoded.width == 2 && decoded.height == 1)
     }
+
+    private struct AliasProcess: QEMUProcessControl {
+        let expected: String
+        func signal(_ pid: pid_t, _ value: Int32) -> Int32 { value == 0 ? 0 : EPERM }
+        func owns(_ pid: pid_t, pidFile: URL) -> Bool { pidFile.path == expected }
+        func pause() {}
+        func quit(_ pid: pid_t, socketURL: URL) -> Bool { false }
+    }
+
+    @Test("Listener ownership uses the same spelling as QEMU's original pidfile argument")
+    func temporaryDirectoryAlias() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/\(UUID().uuidString)").standardizedFileURL
+        let directory = root.appendingPathComponent("windows")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = directory.appendingPathComponent("demo.pid")
+        try "424242".write(to: file, atomically: false, encoding: .utf8)
+        let executor = MockCommandExecutor { _ in .init(exitCode: 0, stdoutString: "p424242\nf17\n") }
+        let backend = QEMUBackend(executor: executor, vmRootDirectory: root, windowsISOResolver: .init(),
+                                  qemu: AliasProcess(expected: file.path))
+        let owner = try backend.windowsGuest(forwardedHost: "127.0.0.1:32830")
+        #expect(owner.name == "demo" && owner.pid == 424242)
+    }
 }
