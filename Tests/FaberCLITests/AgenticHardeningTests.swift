@@ -184,7 +184,11 @@ struct AgenticHardeningTests {
         let cliStatus = CLIRunner.run(arguments: ["status", "--json"])
         #expect(cliStatus.exitCode == 0)
         let csJSON = try #require(JSONSerialization.jsonObject(with: Data(cliStatus.stdout.utf8)) as? [String: Any])
-        #expect(csJSON["ok"] as? Bool == true)
+        #expect(csJSON["inventoryAvailable"] as? Bool == true)
+        #expect((csJSON["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
+        if (csJSON["sessions"] as? [Any])?.isEmpty == true {
+            #expect(csJSON["ok"] as? Bool == false)
+        }
         #expect(csJSON["mode"] as? String == "local")
         #expect(csJSON["sessions"] != nil && csJSON["targets"] != nil)
 
@@ -192,6 +196,8 @@ struct AgenticHardeningTests {
         #expect(mcpStatus.isError == false)
         let msJSON = try #require(mcpStatus.json)
         #expect(msJSON["mode"] as? String == "local")
+        #expect(msJSON["ok"] as? Bool == csJSON["ok"] as? Bool)
+        #expect((msJSON["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
         #expect(msJSON["sessions"] != nil && msJSON["targets"] != nil)
 
         // target list includes mode, sessions, targets

@@ -64,7 +64,7 @@ enum OrthogonalCommands {
             }
             let errors = try LiveWallStateStore().errorsReport(limit: 10)
             var payload: [String: Any] = [
-                "ok": listed && errors.ok && !drift.mismatch && healthObj["pid"] != nil,
+                "ok": listed && !sessionsArray.isEmpty && errors.ok && !drift.mismatch && healthObj["pid"] != nil,
                 "scope": "daemonAndDiagnostics",
                 "sessionListAvailable": listed,
                 "activeErrorCount": errors.activeErrorCount,
@@ -99,11 +99,14 @@ enum OrthogonalCommands {
             TargetRow(id: $0.targetId, session: $0.session, url: $0.url, width: $0.width, height: $0.height, epoch: $0.latestEpoch, snapshot: $0.latestSnapshot, theme: $0.theme)
         }
         let encodedRows = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(rows))) as? [Any] ?? []
+        let errors = try LiveWallStateStore().errorsReport(limit: 10)
         let payload: [String: Any] = [
-            "ok": true,
+            "ok": !rows.isEmpty && errors.ok,
+            "inventoryAvailable": true,
             "mode": "local",
             "scope": "localInventory",
-            "workbench": ["verification": "notRun"],
+            "activeErrorCount": errors.activeErrorCount,
+            "workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(errors.workbench)),
             "profile": FaberRuntimeProfile.current.kind.rawValue,
             "version": CLIConstants.version,
             "transport": transport,
@@ -116,7 +119,7 @@ enum OrthogonalCommands {
             let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
             return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
         }
-        return CLIOutput(stdout: "mode=local transport=\(transport) targets=\(rows.count) launches=\(launches)\n", stderr: "", exitCode: 0)
+        return CLIOutput(stdout: "mode=local workbench=notRun recentErrors=\(errors.workbench?.errorCount ?? 0) transport=\(transport) targets=\(rows.count) launches=\(launches)\n", stderr: "", exitCode: 0)
     }
 
     static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, cached: Bool = false, json: Bool) throws -> CLIOutput {

@@ -155,7 +155,17 @@ if [[ "${MODE}" == "dev" ]]; then
     write_daemon_plist "${DEV_PLIST}" "${DEV_LABEL}" "${DEV_HELPER}" "1"
     echo "==> Recycling ${DOMAIN}/${DEV_LABEL}..."
     /bin/launchctl bootout "${DOMAIN}/${DEV_LABEL}" 2>/dev/null || true
-    /bin/launchctl bootstrap "${DOMAIN}" "${DEV_PLIST}"
+    # bootout can return before launchd releases the old label.
+    for attempt in 1 2 3 4 5 6; do
+        if /bin/launchctl bootstrap "${DOMAIN}" "${DEV_PLIST}"; then
+            break
+        fi
+        if [[ "${attempt}" == 6 ]]; then
+            echo "ERROR: could not register ${DEV_LABEL} after bootout." >&2
+            exit 1
+        fi
+        sleep 1
+    done
     /bin/launchctl kickstart -k "${DOMAIN}/${DEV_LABEL}"
 
     echo "==> Verifying faber-dev daemon health..."
