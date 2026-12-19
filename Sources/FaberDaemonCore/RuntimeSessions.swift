@@ -429,10 +429,15 @@ struct RuntimeSessions: SessionRuntime {
             var prepare: ((LiveSession) throws -> [String: String])? = pilot.map { fixture in
                 { live in try fixture.launch(live, native: self.native) }
             }
-            if platform == .ios, prepare == nil, let device = options.device, let app = target?.app,
+            if platform == .ios || platform == .android, prepare == nil, let device = options.device, let app = target?.app,
                app == options.bundleId {
                 prepare = { live in
-                    try Self.launchInstalledSimulatorApp(live, device: device, app: app, executor: self.windows.executor)
+                    if platform == .android {
+                        let adapter = AndroidLiveAdapter(executor: self.windows.executor, adbExecutable: live.metadata["adb"])
+                        try adapter.launchInstalledApp(live, selection: device, app: app)
+                    } else {
+                        try Self.launchInstalledSimulatorApp(live, device: device, app: app, executor: self.windows.executor)
+                    }
                     return [:]
                 }
             }

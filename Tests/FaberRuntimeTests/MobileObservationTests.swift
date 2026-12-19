@@ -68,6 +68,53 @@ extension MobileObservationTests {
     }
     #endif
 
+    @Test("Android launch requires the declared package on the same emulator")
+    func androidLaunch() throws {
+        let app = "org.example.app"
+        let name = "avd:TestFold"
+        let serial = "emulator-5554"
+        let script = ["TestFold", "priority=0\norg.example.app/.Main", "TestFold", "Status: ok\nComplete"]
+        func executor(_ lines: [String]) -> MockCommandExecutor {
+            let index = Mutex(0)
+            return MockCommandExecutor { _ in
+                let i = index.withLock { n in n += 1; return n - 1 }
+                guard i < lines.count else { return .init(exitCode: 1) }
+                return .init(exitCode: 0, stdoutString: lines[i])
+            }
+        }
+        let success = executor(script)
+        try AndroidLiveAdapter(executor: success).launchInstalledApp(android(), selection: name, app: app)
+        let intent = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", app]
+        let prefix = ["-s", serial]
+        #expect(success.executedSpecs.map(\.arguments) == [
+            prefix + ["emu", "avd", "name"],
+            prefix + ["shell", "cmd", "package", "resolve-activity", "--brief"] + intent,
+            prefix + ["emu", "avd", "name"],
+            prefix + ["shell", "am", "start", "-W"] + intent
+        ])
+        let absent = executor(["TestFold", "No activity found"])
+        try AndroidLiveAdapter(executor: absent).launchInstalledApp(android(), selection: serial, app: app)
+        #expect(absent.executedSpecs.count == 2)
+        for response in ["", "org.other.app/.Main"] {
+            let mock = executor(["TestFold", response])
+            #expect(throws: LiveRuntimeError.self) {
+                try AndroidLiveAdapter(executor: mock).launchInstalledApp(android(), selection: serial, app: app)
+            }
+            #expect(mock.executedSpecs.count == 2)
+        }
+        let changed = executor(["TestFold", script[1], "Other"])
+        #expect(throws: LiveRuntimeError.self) {
+            try AndroidLiveAdapter(executor: changed).launchInstalledApp(android(), selection: name, app: app)
+        }
+        #expect(changed.executedSpecs.count == 3)
+        let denied = executor([])
+        let adapter = AndroidLiveAdapter(executor: denied)
+        #expect(throws: LiveRuntimeError.self) { try adapter.launchInstalledApp(android("physical"), selection: name, app: app) }
+        #expect(throws: LiveRuntimeError.self) { try adapter.launchInstalledApp(android(), selection: name, app: "org.other") }
+        #expect(throws: LiveRuntimeError.self) { try adapter.launchInstalledApp(android(), selection: "avd:Other", app: app) }
+        #expect(denied.executedSpecs.isEmpty)
+    }
+
     @Test("No physical or ambiguous device may receive daemon operations")
     func rejectsUnknownDevices() throws {
         let mock = MockCommandExecutor { _ in .init(exitCode: 0, stdoutString: "ok") }

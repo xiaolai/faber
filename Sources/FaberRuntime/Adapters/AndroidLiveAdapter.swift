@@ -371,6 +371,36 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
+    /// Resolve only the manifest package's main activity. Never pass a
+    /// component name supplied by the guest back to its shell.
+    package func launchInstalledApp(_ live: LiveSession, selection: String, app: String) throws {
+        let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(app)
+        guard live.platform == .android, live.host == "local", let serial = live.device,
+              Self.isEmulatorSerial(serial), live.metadata["serial"] == serial,
+              live.metadata["bundleId"] == bundle, let name = live.metadata["avdName"],
+              selection == serial || selection == "avd:" + name,
+              queryRunningAVDName(serial: serial, host: nil) == name else {
+            throw LiveRuntimeError.invalidInput("Android emulator or application binding changed before launch.")
+        }
+        let intent = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", bundle]
+        let resolve = try buildADBCommand(device: serial,
+            args: ["shell", "cmd", "package", "resolve-activity", "--brief"] + intent, host: nil)
+        let result = try executor.executeChecked(resolve)
+        let resolution = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resolution == "No activity found" { return }
+        guard resolution.split(whereSeparator: \.isNewline).last?.hasPrefix(bundle + "/") == true else {
+            throw LiveRuntimeError.ioFailed("Android resolved an unexpected launcher activity.")
+        }
+        guard queryRunningAVDName(serial: serial, host: nil) == name else {
+            throw LiveRuntimeError.invalidInput("Android emulator changed before launch.")
+        }
+        let launch = try buildADBCommand(device: serial, args: ["shell", "am", "start", "-W"] + intent, host: nil)
+        let receipt = try executor.executeChecked(launch)
+        guard receipt.stdoutString.split(whereSeparator: \.isNewline).contains("Status: ok") else {
+            throw LiveRuntimeError.ioFailed("Android did not confirm the declared app launch.")
+        }
+    }
+
     public func buildDeepLinkCommand(device: String?, url: String, host: String?) throws -> RuntimeCommandSpec {
         let safeURL = try RuntimeInputSanitizer.validateDeepLink(url)
         return try buildADBCommand(
