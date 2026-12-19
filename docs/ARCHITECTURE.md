@@ -1,13 +1,13 @@
 # Faber Architecture
 
-**Faber** (macOS App Store title: **`Faber Review`** — *A workbench for Producers*, bundle ID: `review.faber.app`, website: `https://faber.review`) unifies Icon Studio, Conformance Gate / Design Atlas, and the CLI-first Multi-OS Operate Workbench on one shared Swift + Python core so the macOS SwiftUI Studio and the headless `faber` CLI / `faberd` daemon execute the exact same pipelines.
+**Faber Review** (`review.faber.app`) unifies Icon Studio, Conformance Gate / Design Atlas, and the CLI-first Multi-OS Operate Workbench on one shared Swift + Python core so the macOS SwiftUI Studio and the headless `faber` CLI / `faberd` daemon execute the exact same pipelines.
 
 ```text
 +-----------------------------------------------------------------------------+
 | Surfaces (Layer 4)                                                          |
 |  - FaberApp (Pure SwiftUI macOS 26/27 Studio — Decision #210)               |
 |    • Direct Build: Workbench | Icon Studio | Design Atlas                   |
-|    • App Store (-DFABER_APP_STORE): Sandboxed Icon Studio only (0 Process())|
+|    • Homebrew installation and signed Sparkle update checks                |
 |  - FaberCLI (`faber` headless CLI + MCP server) & FaberDaemon (`faberd`)    |
 +-----------------------------------------------------------------------------+
                     |                                     |
@@ -44,7 +44,8 @@
 
 1. **Single Source of Truth:** Icon exports (`faber.json` / `.icon`), guideline rules, and live verification state share canonical models and storage between `FaberApp`, `faber`, and `faberd`.
 2. **Pure SwiftUI Mandate (Decision `#210`):** `FaberApp` uses pure declarative SwiftUI (`@main struct FaberApp: App`, `NavigationSplitView`, `Inspector`, macOS 26/27 Liquid Glass). No hand-written AppKit window chrome.
-3. **Strict Mac App Store Sandbox Split (`#if FABER_APP_STORE`):**
+3. **Legacy sandbox regression tests (`#if FABER_APP_STORE`)**
+   - The only release target is the Developer ID build distributed through Homebrew and Sparkle. The sandbox configuration remains a test fixture.
    - Zero `Process()` instantiations compile into App Store targets (`FaberCore`, `FaberSpecRegistry`, `FaberConformance`, `FaberRuntime`, `FaberApp`), enforced continuously by static source audits in `AppleCompilerTests` and `WorkbenchTests`.
    - Icon export under `-DFABER_APP_STORE` uses pure-CoreGraphics `.icon`, `.appiconset`, `MenuBarIcon.imageset`, and binary PNG-chunk `.icns` encoding without invoking `xcrun actool`, `ictool`, or `iconutil`.
 4. **21-Scar AST Conformance Gate & Ratchet:** `conformance/gate.py` combines `tree-sitter` AST parsing with platform-specific rules (including Apple HIG checks) and ratchet baselines so regressions fail CI immediately.

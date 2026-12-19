@@ -98,7 +98,7 @@ public struct FaberVersionIdentity: Equatable, Hashable, Sendable {
     }
 }
 
-/// Normalized update payload parsed from GitHub Releases API (`xiaolai/faber`) or a manifest JSON.
+/// Normalized update payload from Sparkle, GitHub Releases, or a JSON manifest.
 public struct FaberAvailableUpdate: Equatable, Hashable, Sendable {
     public let version: String
     public let build: Int
@@ -107,6 +107,8 @@ public struct FaberAvailableUpdate: Equatable, Hashable, Sendable {
     public let downloadURL: URL?
     public let sha256: String?
     public let releasePageURL: URL?
+    public let edSignature: String?
+    public let archiveLength: Int64?
 
     public init(
         version: String,
@@ -115,7 +117,9 @@ public struct FaberAvailableUpdate: Equatable, Hashable, Sendable {
         publishedAt: String? = nil,
         downloadURL: URL? = nil,
         sha256: String? = nil,
-        releasePageURL: URL? = nil
+        releasePageURL: URL? = nil,
+        edSignature: String? = nil,
+        archiveLength: Int64? = nil
     ) {
         self.version = version.hasPrefix("v") || version.hasPrefix("V") ? String(version.dropFirst()) : version
         self.build = build
@@ -124,6 +128,8 @@ public struct FaberAvailableUpdate: Equatable, Hashable, Sendable {
         self.downloadURL = downloadURL
         self.sha256 = sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.releasePageURL = releasePageURL
+        self.edSignature = edSignature
+        self.archiveLength = archiveLength
     }
 
     public var identity: FaberVersionIdentity {
@@ -410,7 +416,7 @@ public enum FaberUpdateFeedParser {
     }
 }
 
-/// Zero-dependency, ETag-cached update checker polling `xiaolai/faber` GitHub Releases every 4 hours (Decision #272).
+/// Periodic and manual update checks with optional discovery and a legacy ETag-cached JSON feed.
 @MainActor
 public final class FaberUpdateChecker {
     public static let defaultFeedURL = URL(string: "https://api.github.com/repos/xiaolai/faber/releases/latest")!
@@ -422,6 +428,7 @@ public final class FaberUpdateChecker {
     public let checkInterval: TimeInterval
     private let transport: any FaberUpdateTransport
     private let platformKey: String
+    private let discovery: (@MainActor () async throws -> FaberAvailableUpdate?)?
 
     public private(set) var state: FaberUpdateState = .idle
     public private(set) var availableUpdate: FaberAvailableUpdate?
@@ -438,7 +445,8 @@ public final class FaberUpdateChecker {
         currentVersion: FaberVersionIdentity = .current,
         checkInterval: TimeInterval = FaberUpdateChecker.defaultCheckInterval,
         platformKey: String = "macos",
-        transport: any FaberUpdateTransport = URLSessionFaberUpdateTransport()
+        transport: any FaberUpdateTransport = URLSessionFaberUpdateTransport(),
+        discovery: (@MainActor () async throws -> FaberAvailableUpdate?)? = nil
     ) {
         if let feedURL {
             self.feedURL = feedURL
@@ -453,6 +461,7 @@ public final class FaberUpdateChecker {
         self.checkInterval = max(60, checkInterval)
         self.platformKey = platformKey
         self.transport = transport
+        self.discovery = discovery
     }
 
     public var badgeState: FaberUpdateBadgeState {
@@ -488,30 +497,30 @@ public final class FaberUpdateChecker {
         transition(to: .checking, available: availableUpdate)
         let fetchGeneration = stateGeneration
         do {
-            let response = try await transport.fetch(url: feedURL, etag: manual ? nil : cachedETag)
-            guard stateGeneration == fetchGeneration else { return state }
-            lastCheckedAt = Date()
-
-            if response.statusCode == 304 {
-                let nextState: FaberUpdateState = availableUpdate.map { .available($0) } ?? .upToDate
-                transition(to: nextState, available: availableUpdate)
-                return nextState
-            }
-
-            guard (200...299).contains(response.statusCode) else {
-                let err = FaberUpdateError.httpStatus(response.statusCode)
-                transition(to: .failed(err.localizedDescription), available: availableUpdate)
-                return state
-            }
-
-            let remote = try FaberUpdateFeedParser.parse(data: response.data, platformKey: platformKey)
-            // Update validator strictly after parsing succeeds; clear stale ETag if response omits one.
-            if let etag = response.etag, !etag.isEmpty {
-                cachedETag = etag
+            let remote: FaberAvailableUpdate?
+            if let discovery {
+                remote = try await discovery()
+                guard stateGeneration == fetchGeneration else { return state }
+                lastCheckedAt = Date()
             } else {
-                cachedETag = nil
+                let response = try await transport.fetch(url: feedURL, etag: manual ? nil : cachedETag)
+                guard stateGeneration == fetchGeneration else { return state }
+                lastCheckedAt = Date()
+
+                if response.statusCode == 304 {
+                    let nextState: FaberUpdateState = availableUpdate.map { .available($0) } ?? .upToDate
+                    transition(to: nextState, available: availableUpdate)
+                    return nextState
+                }
+                guard (200...299).contains(response.statusCode) else {
+                    throw FaberUpdateError.httpStatus(response.statusCode)
+                }
+                remote = try FaberUpdateFeedParser.parse(data: response.data, platformKey: platformKey)
+                // Commit the validator only after successful parsing.
+                cachedETag = response.etag.flatMap { $0.isEmpty ? nil : $0 }
             }
-            if remote.identity.isNewer(than: currentVersion) {
+
+            if let remote, remote.identity.isNewer(than: currentVersion) {
                 transition(to: .available(remote), available: remote)
             } else {
                 transition(to: .upToDate, available: nil)
@@ -570,6 +579,26 @@ public enum FaberUpdateVerifier {
         guard !normalizedExpected.isEmpty, actual == normalizedExpected else {
             throw FaberUpdateError.checksumMismatch(expected: normalizedExpected, actual: actual)
         }
+    }
+
+    /// Legacy builds may omit Sparkle entirely. A partial configuration must never bypass verification.
+    static func verifySparkleArchive(data: Data, update: FaberAvailableUpdate, publicKey: String?) throws {
+        guard publicKey != nil || update.edSignature != nil || update.archiveLength != nil else { return }
+        guard let length = update.archiveLength, length > 0, length == Int64(data.count) else {
+            throw FaberUpdateError.codeSignatureInvalid("Missing or incorrect Sparkle archive length.")
+        }
+        #if canImport(CryptoKit)
+        guard let publicKey, let keyData = Data(base64Encoded: publicKey), keyData.count == 32,
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData) else {
+            throw FaberUpdateError.codeSignatureInvalid("Missing or invalid Sparkle public key.")
+        }
+        guard let encoded = update.edSignature, let signature = Data(base64Encoded: encoded),
+              signature.count == 64, key.isValidSignature(signature, for: data) else {
+            throw FaberUpdateError.codeSignatureInvalid("Missing or invalid Sparkle archive signature.")
+        }
+        #else
+        throw FaberUpdateError.codeSignatureInvalid("Sparkle archive verification requires CryptoKit.")
+        #endif
     }
 
     /// Extracts the `TeamIdentifier` from `codesign -dvv` stderr output.
@@ -1282,7 +1311,10 @@ public final class FaberMacUpdateInstaller {
         let installedIdentity = Self.readInstalledVersion(of: targetAppURL)
         let runner = toolRunner
 
+        // A malformed Info.plist value is an invalid key, never an opt-out.
+        let sparkleKey = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey").map { $0 as? String ?? "" }
         let stagedAppURL = try await Task.detached(priority: .userInitiated) {
+            try FaberUpdateVerifier.verifySparkleArchive(data: data, update: update, publicKey: sparkleKey)
             if let expectedSHA = update.sha256, !expectedSHA.isEmpty {
                 try FaberUpdateVerifier.verifySHA256(data: data, expectedHex: expectedSHA)
             }

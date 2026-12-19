@@ -13,7 +13,7 @@ SIGN_IDENTITY="-"
 NOTARIZE_PROFILE=""
 DMG_OUTPUT=""
 APP_VERSION="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION" 2>/dev/null || echo "0.4.0")"
-APP_BUILD="10"
+APP_BUILD="11"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -109,9 +109,10 @@ fi
 
 cd "${REPO_ROOT}"
 
-SWIFT_EXTRA_FLAGS=()
+# Keep the array populated even for stable builds under macOS Bash 3.2 with nounset.
+SWIFT_BUILD_FLAGS=(-c release --manifest-cache none --disable-build-manifest-caching)
 if [[ "${PROFILE}" == "dev" ]]; then
-    SWIFT_EXTRA_FLAGS+=(-Xswiftc -DFABER_DEV)
+    SWIFT_BUILD_FLAGS+=(-Xswiftc -DFABER_DEV)
     APP_NAME="Faber Dev.app"
     BUNDLE_ID="review.faber.app.dev"
     BUNDLE_SHORT_NAME="Faber Dev"
@@ -153,12 +154,12 @@ fi
 
 # SwiftPM otherwise reuses the pre-daemon package graph after switching tracks.
 build_faber_release() {
-    swift build -c release --manifest-cache none --disable-build-manifest-caching "$@"
+    swift build "${SWIFT_BUILD_FLAGS[@]}" "$@"
 }
 
 echo "==> Building faber CLI (release, profile: ${PROFILE}, used for self-icon dogfooding)..."
-build_faber_release "${SWIFT_EXTRA_FLAGS[@]}" --product faber
-CLI_BIN_DIR="$(build_faber_release "${SWIFT_EXTRA_FLAGS[@]}" --show-bin-path)"
+build_faber_release --product faber
+CLI_BIN_DIR="$(build_faber_release --show-bin-path)"
 FABER_CLI="${CLI_BIN_DIR}/faber"
 if [[ ! -x "${FABER_CLI}" ]]; then
     echo "ERROR: Release CLI binary not found at ${FABER_CLI}" >&2
@@ -174,7 +175,7 @@ else
     # from a different checkout when building the protocol track by itself.
     if [[ -d Sources/FaberDaemonCore && -d Sources/FaberDaemon ]]; then
         echo "==> Building faberd (release, profile: ${PROFILE})..."
-        build_faber_release "${SWIFT_EXTRA_FLAGS[@]}" --product faberd
+        build_faber_release --product faberd
         HELPERS+=(faberd)
     elif [[ -d Sources/FaberDaemonCore || -d Sources/FaberDaemon ]]; then
         echo "ERROR: faberd requires both Sources/FaberDaemonCore and Sources/FaberDaemon." >&2
@@ -196,13 +197,27 @@ else
         fi
     done
     echo "==> Building FaberApp (release, Direct Studio, profile: ${PROFILE})..."
-    build_faber_release "${SWIFT_EXTRA_FLAGS[@]}" --product FaberApp
+    build_faber_release --product FaberApp
     APP_BIN_DIR="${CLI_BIN_DIR}"
 fi
 
 EXECUTABLE="${APP_BIN_DIR}/FaberApp"
 if [[ ! -x "${EXECUTABLE}" ]]; then
     echo "ERROR: Release app binary not found at ${EXECUTABLE}" >&2
+    exit 1
+fi
+
+# Fail before staging if SwiftPM reused the wrong product across build profiles.
+APP_LINKS="$(otool -L "${EXECUTABLE}")"
+if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
+    if [[ "${APP_LINKS}" != *"@rpath/Sparkle.framework/Versions/B/Sparkle "* ]] ||
+       ! otool -l "${EXECUTABLE}" | grep -F 'path @executable_path/../Frameworks ' >/dev/null; then
+        echo "ERROR: Direct FaberApp requires Sparkle and an executable-relative Frameworks runpath." >&2
+        exit 1
+    fi
+    SPARKLE_DIST="$("${SCRIPT_DIR}/sparkle-tools.sh")"
+elif [[ "${APP_LINKS}" == *"Sparkle.framework/"* ]]; then
+    echo "ERROR: Store FaberApp must not link Sparkle." >&2
     exit 1
 fi
 
@@ -249,6 +264,14 @@ fi
 
 # Keep the standalone CLI and app on exactly the same set of versioned assets.
 if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
+    SPARKLE_FRAMEWORK="${STAGED_BUNDLE}/Contents/Frameworks/Sparkle.framework"
+    mkdir -p "${STAGED_BUNDLE}/Contents/Frameworks" "${STAGED_BUNDLE}/Contents/Resources/ThirdPartyNotices"
+    ditto "${SPARKLE_DIST}/Sparkle.framework" "${SPARKLE_FRAMEWORK}"
+    cp "${SPARKLE_DIST}/LICENSE" "${STAGED_BUNDLE}/Contents/Resources/ThirdPartyNotices/Sparkle-LICENSE.txt"
+    if [[ ! -x "${SPARKLE_FRAMEWORK}/Versions/B/Sparkle" ]]; then
+        echo "ERROR: Staged Sparkle framework does not match FaberApp's load command." >&2
+        exit 1
+    fi
     mkdir -p "${STAGED_BUNDLE}/Contents/Helpers"
     for helper in "${HELPERS[@]}"; do
         install -m 755 "${CLI_BIN_DIR}/${helper}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
@@ -313,6 +336,27 @@ if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
         <true/>
     </dict>
 ATSPLIST
+    # Faber schedules checks itself. Dev builds have no feed or update key.
+    if [[ "${PROFILE}" == "stable" ]]; then
+        cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'SPARKLEPLIST'
+    <key>SUPublicEDKey</key>
+    <string>Gf2g3nXTv2UQgZQR5rwx6154Xx5AH1ohWSnyhua/OHY=</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/xiaolai/faber/releases/latest/download/appcast.xml</string>
+    <key>SUEnableAutomaticChecks</key>
+    <false/>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
+    <key>SUEnableSystemProfiling</key>
+    <false/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SUAllowsPackageUpdates</key>
+    <false/>
+SPARKLEPLIST
+    fi
 else
     cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'MASPLIST'
     <key>ITSAppUsesNonExemptEncryption</key>
@@ -325,22 +369,26 @@ cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLISTTAIL'
 </plist>
 PLISTTAIL
 
-CODESIGN_ARGS=(--force --deep --entitlements "${ENTITLEMENTS_FILE}" --sign "${SIGN_IDENTITY}")
+CODESIGN_ARGS=(--force --sign "${SIGN_IDENTITY}")
 if [[ "${SIGN_IDENTITY}" != "-" ]]; then
     CODESIGN_ARGS+=(--options runtime --timestamp)
 fi
 
 echo "==> Signing staged bundle (identity: ${SIGN_IDENTITY}, entitlements: $(basename "${ENTITLEMENTS_FILE}"))..."
 if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
-    HELPER_SIGN_ARGS=(--force --sign "${SIGN_IDENTITY}")
-    if [[ "${SIGN_IDENTITY}" != "-" ]]; then
-        HELPER_SIGN_ARGS+=(--options runtime --timestamp)
-    fi
+    # Sign nested code inside out, keeping Faber's entitlements on the host only.
+    SPARKLE_VERSION_DIR="${SPARKLE_FRAMEWORK}/Versions/Current"
+    codesign "${CODESIGN_ARGS[@]}" --preserve-metadata=entitlements "${SPARKLE_VERSION_DIR}/XPCServices/Downloader.xpc"
+    for component in XPCServices/Installer.xpc Autoupdate Updater.app; do
+        codesign "${CODESIGN_ARGS[@]}" "${SPARKLE_VERSION_DIR}/${component}"
+    done
+    codesign "${CODESIGN_ARGS[@]}" "${SPARKLE_FRAMEWORK}"
+    codesign --verify --deep --strict --all-architectures "${SPARKLE_FRAMEWORK}"
     for helper in "${HELPERS[@]}"; do
-        codesign "${HELPER_SIGN_ARGS[@]}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
+        codesign "${CODESIGN_ARGS[@]}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
     done
 fi
-codesign "${CODESIGN_ARGS[@]}" "${STAGED_BUNDLE}"
+codesign "${CODESIGN_ARGS[@]}" --entitlements "${ENTITLEMENTS_FILE}" "${STAGED_BUNDLE}"
 codesign --verify --deep --strict "${STAGED_BUNDLE}"
 
 echo "==> Publishing ${APP_BUNDLE} atomically..."

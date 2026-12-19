@@ -1,7 +1,10 @@
 #if !FABER_APP_STORE
 import Foundation
-import FaberCore
+@testable import FaberCore
 import Testing
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 private actor MockFaberUpdateTransport: FaberUpdateTransport {
     private var responses: [Result<FaberUpdateHTTPResponse, Error>]
@@ -229,6 +232,99 @@ struct FaberUpdateServiceTests {
 
         let etags = await transport.capturedETags()
         #expect(etags == [nil, nil, "\"etag-35\"", nil, nil])
+    }
+
+    @Test("Background and manual discovery use the same state machine without falling back to JSON")
+    @MainActor
+    func injectedDiscovery() async {
+        let transport = MockFaberUpdateTransport(responses: [])
+        let update = FaberAvailableUpdate(version: "0.4.1", build: 11, edSignature: "signature", archiveLength: 42)
+        var calls = 0
+        let checker = FaberUpdateChecker(
+            currentVersion: FaberVersionIdentity(version: "0.4.0", build: 10),
+            transport: transport,
+            discovery: {
+                calls += 1
+                switch calls {
+                case 1: return update
+                case 2: throw FaberUpdateError.invalidManifest
+                case 3: return nil
+                default: return FaberAvailableUpdate(version: "0.4.0", build: 9)
+                }
+            }
+        )
+        let background = await checker.checkForUpdates(manual: false)
+        #expect(background == .available(update))
+        #expect(checker.badgeState.showsBadge)
+        #expect(checker.lastCheckedAt != nil)
+        let failed = await checker.checkForUpdates(manual: true)
+        #expect(failed == .failed(FaberUpdateError.invalidManifest.localizedDescription))
+        #expect(checker.availableUpdate == update)
+        let noUpdate = await checker.checkForUpdates(manual: true)
+        #expect(noUpdate == .upToDate)
+        #expect(!checker.badgeState.showsBadge)
+        let older = await checker.checkForUpdates(manual: false)
+        #expect(older == .upToDate)
+        #expect(calls == 4)
+        #expect(checker.cachedETag == nil)
+        let requests = await transport.capturedETags()
+        #expect(requests.isEmpty)
+    }
+
+    #if canImport(CryptoKit)
+    @Test("Sparkle requires an exact archive length and valid Ed25519 signature from the configured key")
+    func verifiesSparkleArchive() throws {
+        let archive = Data("archive".utf8)
+        let length = Int64(archive.count)
+        let signer = Curve25519.Signing.PrivateKey()
+        let key = signer.publicKey.rawRepresentation.base64EncodedString()
+        let signature = try signer.signature(for: archive).base64EncodedString()
+        func verify(_ data: Data, _ publicKey: String?, _ signed: String?, _ size: Int64?) throws {
+            let update = FaberAvailableUpdate(version: "0.4.1", edSignature: signed, archiveLength: size)
+            try FaberUpdateVerifier.verifySparkleArchive(data: data, update: update, publicKey: publicKey)
+        }
+        try verify(archive, key, signature, length)
+        try verify(archive, nil, nil, nil) // Legacy builds without Sparkle metadata.
+        #expect(throws: FaberUpdateError.self) { try verify(archive, key, nil, nil) }
+        #expect(throws: FaberUpdateError.self) { try verify(archive, key, nil, length) }
+        #expect(throws: FaberUpdateError.self) { try verify(archive, nil, signature, length) }
+        #expect(throws: FaberUpdateError.self) { try verify(archive, "", signature, length) }
+        #expect(throws: FaberUpdateError.self) { try verify(archive, key, "invalid!", length) }
+        #expect(throws: FaberUpdateError.self) { try verify(archive, key, signature, nil) }
+        #expect(throws: FaberUpdateError.self) { try verify(archive, key, signature, 0) }
+        #expect(throws: FaberUpdateError.self) { try verify(archive, key, signature, length + 1) }
+        #expect(throws: FaberUpdateError.self) { try verify(Data("changed".utf8), key, signature, length) }
+    }
+    #endif
+
+    @Test("A signed enclosure cannot reach archive extraction with an invalid signature even if SHA-256 matches")
+    @MainActor
+    func rejectsInvalidSignatureBeforeExtraction() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let target = root.appendingPathComponent("Faber.app")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = URL(string: "https://updates.example.invalid/\(UUID().uuidString)/Faber.zip")!
+        let data = Data("archive".utf8)
+        MockInstallerURLProtocol.register(url: url, data: data)
+        defer { MockInstallerURLProtocol.unregister(url: url) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockInstallerURLProtocol.self]
+        let installer = FaberMacUpdateInstaller(session: URLSession(configuration: config)) { _, _ in
+            Issue.record("Extraction tool called before signature validation")
+            return (1, "")
+        }
+        let update = FaberAvailableUpdate(
+            version: "0.4.1", downloadURL: url, sha256: FaberUpdateVerifier.sha256Hex(of: data),
+            edSignature: "invalid!", archiveLength: Int64(data.count)
+        )
+        do {
+            _ = try await installer.downloadVerifyAndStage(update: update, targetAppURL: target) { _ in }
+            Issue.record("Expected signature verification failure")
+        } catch FaberUpdateError.codeSignatureInvalid {
+            let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            #expect(entries == ["Faber.app"])
+        }
     }
 
     @Test("In-flight check does not overwrite downloading state when installation starts concurrently")

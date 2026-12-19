@@ -1,11 +1,22 @@
-# Faber
+# Faber Review
 
-**Unified All-Platform Icon Studio (`FaberCore`), 21-Scar Conformance Gate & Living Spec Registry (`FaberSpecRegistry` / `FaberConformance`), and CLI-First Multi-OS Live Verifier / Daemon Workbench (`FaberRuntime` / `FaberDaemonCore`).**
+*A workbench for producers*
 
-- **App Name:** `Faber`
-- **macOS App Store Title:** `Faber Review` — *A workbench for producers* (sandboxed, `-DFABER_APP_STORE`, zero subprocess spawns)
-- **macOS Bundle ID:** `review.faber.app`
-- **Website / Support / Privacy:** `https://faber.review`
+Review a changing PNG, compare one page in three browsers, or inspect native clients in isolated guests. Pin a note to the version you saw. An agent can read it through the CLI or MCP and deliver a revision for review.
+
+## Install and update
+
+Faber requires an Apple silicon Mac running macOS 26 or later. Homebrew installs the signed, notarized app, `faber` and `faberd`.
+
+```sh
+brew install --cask xiaolai/tap/faber
+```
+
+**Upgrading from 0.3.x** — The app identifier changed to `review.faber.app`. Close active previews, quit Faber and run `brew upgrade --cask xiaolai/tap/faber` once for existing cask installations. If you installed manually, move the old app out of Applications before installing the cask. Check `which -a faber faberd` for older copies on your path.
+
+Starting with 0.4.0 build 11, use **Check for Updates** in Faber. Sparkle checks a signed feed. Choose **Update & Restart** when your sessions and guests are idle. To manage upgrades through Homebrew instead, use `brew upgrade --cask --greedy xiaolai/tap/faber`.
+
+[Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Release process](docs/RELEASING.md)
 
 ---
 
@@ -17,13 +28,13 @@ The Direct build can run Mochie’s GTK and Kirigami clients side by side in sep
 
 ### Review a PNG
 
-Use **File → Open Project or PNG…** (⌘O) to watch a single PNG in Focus. The sandboxed app previews the selected file locally. The Direct build with a matching daemon also stores versions and shares that file’s review with local clients of the same profile. Click the image to pin a note. Press ⌘Return to save it against the version you were viewing. **Show Latest** catches up after an edit. Use **Remove Access** to end the grant.
+Use **File → Open Project or PNG…** (⌘O) to watch a single PNG in Focus. Faber previews the file locally. A matching daemon stores versions and shares that file’s review with local clients of the same profile. Click the image to pin a note. Press ⌘Return to save it against the version you were viewing. **Show Latest** catches up after an edit. Use **Remove Access** to end the grant.
 
 Agents can discover the contract offline with `faber review describe --json`. The [PNG walkthrough](examples/review-png.md) covers the command line, MCP, and the difference between reported delivery and a file Faber has actually observed. No project or VM is needed.
 
 ### Icon Smith (`FaberCore`, `FaberApp/IconStudio`, `faber`)
 Authors a single layered icon source document (native Apple `.icon` bundle + `faber.json`) and compiles pixel-accurate, HIG-compliant icons for every major platform:
-- **Apple:** macOS 26/27 `.icon` (Liquid Glass) → `Assets.car` via `xcrun actool`, iOS/iPadOS/watchOS `.appiconset`, `MenuBarIcon.imageset` (`@1x/@2x/@3x` + 18pt PDF), and `.icns` (via `iconutil` in direct builds or pure-CoreGraphics PNG-chunk `.icns` in Mac App Store sandbox builds)
+- **Apple:** macOS 26/27 `.icon` (Liquid Glass) → `Assets.car` via `xcrun actool`, iOS/iPadOS/watchOS `.appiconset`, `MenuBarIcon.imageset` (`@1x/@2x/@3x` + 18pt PDF), and `.icns` (via `iconutil`)
 - **Android:** Adaptive Icons (`mipmap-*/`, foreground/background/monochrome)
 - **Windows:** Multi-resolution `.ico` and MSIX / Fluent 2 assets
 - **Linux:** Freedesktop `hicolor` PNG ladder + scalable SVG
@@ -39,9 +50,6 @@ Enforces native platform fidelity across 7 target OS families (macOS, iOS/iPadOS
 Runs, captures, inspects, diffs, and grades real native apps across local and remote OS targets:
 - **Live Adapters & Guest Agents:** macOS (`Virtualization.framework` + `tools/faber-macos-guest`), iOS Simulator (`simctl`), Android Emulator (`adb`), Linux (`Virtualization.framework` / Wayland), Windows 11 (`tools/faber-win-agent`, `tools/faber-win-agent-ps`), HarmonyOS (`tools/faber-oh-capture`), and Web (`playwright` / headless)
 - **CLI-First Workflows:** `faber target`, `faber app`, `faber inspect`, `faber act`, `faber matrix`, `faber hig`, `faber pins`, `faber gate`, `faber audit`, `faber diff`, `faber baseline`, `faber contact-sheet`, `faber spec`, and `faber mcp`
-- **Dual Distribution Split (`#if FABER_APP_STORE`):**
-  - **Direct / Developer ID (`Faber.app` + `faber` + `faberd`):** Unified Studio with **Workbench**, **Icon Studio**, and **Design Atlas** + CLI & daemon
-  - **Mac App Store (`Faber Review`):** Sandboxed Workbench, PNG preview, Icon Studio, Design Atlas and in-process audits with zero `Process()` calls
 
 ---
 
@@ -61,26 +69,17 @@ Runs, captures, inspects, diffs, and grades real native apps across local and re
 
 ---
 
-## Quick Start
+## Build from source
 
 ```bash
 # Run all Swift tests
 swift test
-
-# Verify sandboxed Mac App Store build (zero Process() spawns)
-swift build --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
-
-# Exercise the sandbox test graph separately from the Direct build
-FABER_APP_STORE_TESTS=1 swift test --disable-default-traits -Xswiftc -DFABER_APP_STORE --scratch-path .build/app-store
 
 # Run Python conformance & capture driver test suite
 pytest conformance/tests -q
 
 # Build & install local ~/Applications/Faber.app + ~/.local/bin/faber
 ./scripts/build-app.sh
-
-# Build sandbox-entitled Mac App Store bundle
-./scripts/build-app.sh --app-store /tmp/faber-mas
 
 # Inspect CLI commands & live runners
 faber --help
@@ -100,5 +99,5 @@ faber live runners --json
 - [Runtime doctor and verified fallbacks](docs/RUNTIME-DOCTOR.md)
 - [Project eras and reproducible guideline releases](docs/GUIDELINES-LOCK.md)
 - Architecture overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Entitlements & distribution templates: `packaging/FaberAppStore.entitlements`, `packaging/FaberDirect.entitlements`, `packaging/faber.rb`, `packaging/review.faber.daemon.plist`, `packaging/review.faber.radar.plist`, `packaging/review.faber.harvest.plist`
+- Entitlements & distribution templates: `packaging/FaberDirect.entitlements`, `packaging/faber.rb`, `packaging/review.faber.daemon.plist`, `packaging/review.faber.radar.plist`, `packaging/review.faber.harvest.plist`
 - CI & monthly spec drift workflows: `.github/workflows/ci.yml`, `.github/workflows/spec-harvest.yml`

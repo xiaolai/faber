@@ -8,7 +8,7 @@ on:
 
 jobs:
   swift-and-conformance:
-    name: Swift Test, App Store Sandbox Build & Conformance Tests
+    name: Swift Test, Legacy Sandbox Build & Conformance Tests
     runs-on: macos-26
 
     steps:
@@ -23,10 +23,10 @@ jobs:
       - name: Run Swift test suite
         run: swift test
 
-      - name: Verify sandboxed Mac App Store build (-DFABER_APP_STORE)
+      - name: Verify legacy sandbox build (-DFABER_APP_STORE)
         run: swift build --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
 
-      - name: Run sandboxed Mac App Store test suite (-DFABER_APP_STORE)
+      - name: Run legacy sandbox test suite (-DFABER_APP_STORE)
         env:
           FABER_APP_STORE_TESTS: "1"
         run: swift test --disable-default-traits -Xswiftc -DFABER_APP_STORE --scratch-path .build/app-store

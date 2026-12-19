@@ -26,6 +26,11 @@ let package = Package(
         .default(enabledTraits: ["DirectStudio"]),
     ],
     targets: [
+        .binaryTarget(
+            name: "Sparkle",
+            url: "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-for-Swift-Package-Manager.zip",
+            checksum: "f5328479d1cc4474e22ee872b4bba05f1db736490aedf9edfa50cf07f98a6c15"
+        ),
         .target(
             name: "FaberSpecRegistry",
             path: "Sources/FaberSpecRegistry",
@@ -94,12 +99,16 @@ let package = Package(
                 "FaberProtocol",
                 "FaberCore",
                 "FaberConformance",
+                .target(name: "Sparkle", condition: directStudio),
                 .target(name: "FaberRuntime", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),
             ],
             path: "Sources/FaberApp",
             resources: [
                 .process("Resources"),
+            ],
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"], .when(traits: ["DirectStudio"])),
             ]
         ),
         .testTarget(
@@ -144,6 +153,7 @@ let package = Package(
                 "FaberProtocol",
                 "FaberCore",
                 "FaberConformance",
+                .target(name: "Sparkle", condition: directStudio),
                 .target(name: "FaberRuntime", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),
             ],

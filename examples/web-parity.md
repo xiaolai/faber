@@ -1,6 +1,6 @@
 # Web Parity
 
-Web Parity opens one page in three browser columns. A board contains the viewport, appearance, locale, captures and DOM evidence for each column. The Direct Workbench, CLI and MCP share the same boards through the local Faber daemon. The sandboxed App Store build keeps device comparison only.
+Web Parity opens one page in three browser columns. A board contains the viewport, appearance, locale, captures and DOM evidence for each column. The Direct Workbench, CLI and MCP share the same boards through the local Faber daemon.
 
 ## Serve the fixture
 

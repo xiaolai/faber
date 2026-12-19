@@ -1,6 +1,6 @@
 # Provision a mobile target
 
-Use the direct build of Faber. The App Store build cannot install tools or run a guest.
+Use the direct build of Faber.
 Review a plan without installing packages, opening the Huawei portal or starting an emulator.
 
 ```sh

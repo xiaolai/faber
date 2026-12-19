@@ -1,6 +1,6 @@
 # Compare Mochie’s Linux clients
 
-Run the Direct build on a Mac with Lima. Use `faber-dev` throughout for Faber Dev. The development profile prefixes the guest names with `dev-` automatically and uses a separate daemon. The App Store build cannot start these guests.
+Run the Direct build on a Mac with Lima. Use `faber-dev` throughout for Faber Dev. The development profile prefixes the guest names with `dev-` automatically and uses a separate daemon.
 
 ## Prepare the project
 

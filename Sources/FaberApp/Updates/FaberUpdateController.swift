@@ -42,7 +42,7 @@ final class FaberUpdateController {
 
     init(
         profile: FaberRuntimeProfile = .current,
-        checker: FaberUpdateChecker = FaberUpdateChecker(),
+        checker: FaberUpdateChecker? = nil,
         installer: FaberMacUpdateInstaller = FaberMacUpdateInstaller(),
         daemonPlistURLProvider: @escaping () -> URL = {
             // Always match DaemonLaunchAgent's global standard LaunchAgent location.
@@ -59,7 +59,12 @@ final class FaberUpdateController {
         urlOpener: (@MainActor (URL) -> Void)? = nil
     ) {
         self.profile = profile
-        self.checker = checker
+        if let checker {
+            self.checker = checker
+        } else {
+            let source = SparkleUpdateSource()
+            self.checker = FaberUpdateChecker(discovery: { try await source.check() })
+        }
         self.installer = installer
         self.daemonPlistURLProvider = daemonPlistURLProvider
         self.failureLogURLProvider = failureLogURLProvider
@@ -201,7 +206,6 @@ final class FaberUpdateController {
         defer { isInstalling = false }
 
         if update.downloadURL != nil {
-            let allowHTTP = ProcessInfo.processInfo.environment["FABER_UPDATE_FEED_URL"] != nil
             let targetAppURL = targetAppURLProvider()
             // Ad-hoc / unsigned Direct builds cannot satisfy publisher codesign verification;
             // open the release page directly instead of downloading an archive that will fail verification.
@@ -220,7 +224,7 @@ final class FaberUpdateController {
                 let staged = try await installer.downloadVerifyAndStage(
                     update: update,
                     targetAppURL: targetAppURL,
-                    allowInsecureHTTP: allowHTTP
+                    allowInsecureHTTP: false
                 ) { [weak self] nextState in
                     self?.checker.markState(nextState)
                 }
