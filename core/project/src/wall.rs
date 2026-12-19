@@ -259,6 +259,7 @@ pub unsafe extern "C" fn faber_wall_string_v1(kind: u8, s: WallString) -> bool {
         }
         1 => !s.is_empty() && s != "local",
         2 => s.eq_ignore_ascii_case("json"),
+        3 => s.contains("/usr/sbin/screencapture") || s.contains("No local macOS VM provisioned"),
         _ => false,
     }
 }
@@ -377,6 +378,39 @@ pub extern "C" fn faber_wall_draft_v1(explicit: bool, route: bool) -> u8 {
 #[no_mangle]
 pub extern "C" fn faber_wall_flow_v1(ok: bool, shot: bool, error: bool) -> u8 {
     u8::from(ok) | (u8::from(shot) << 1) | (u8::from(!ok && !error) << 2)
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_snapshot_v1(changed: bool, attempted: bool, loaded: bool) -> u8 {
+    match (changed, attempted, loaded) {
+        (true, false, _) => 1,
+        (true, true, false) => 0,
+        _ => 2,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_sync_v1(force: bool, present: bool, changed: bool) -> bool {
+    force || present && changed
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_banner_v1(structured: bool, legacy: bool, action: bool) -> u8 {
+    if structured {
+        1
+    } else if legacy {
+        2
+    } else if action {
+        3
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_metadata_v1(p: u8, web: bool, mac: bool) -> u8 {
+    match p {
+        7 if !web => 1,
+        1 if !mac => 2,
+        _ => 0,
+    }
 }
 
 #[cfg(test)]

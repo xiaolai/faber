@@ -14,3 +14,10 @@ if [[ $rc != 1 ]] || ! grep -Fq 'error: `backoff` has goals' "$scratch/check"; t
     exit 1
 fi
 grep -m3 -E 'backoff|goal returns' "$scratch/check"
+cp "$here/src/main.rt" "$scratch/live/src/main.rt"
+sed -i 's/else if loaded == 1 {2}/else if loaded == 0 {2}/' "$scratch/live/src/main.rt"
+if bash "$scratch/live/prove.sh" "$1" "$scratch/snapshot" >"$scratch/log" 2>&1; then
+    echo "Failed repository load was allowed to update the previous project" >&2
+    exit 1
+fi
+grep -F 'error: `snapshot` has goals' "$scratch/log"

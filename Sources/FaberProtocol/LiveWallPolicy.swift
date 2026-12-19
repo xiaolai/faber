@@ -175,3 +175,28 @@ extension LiveWallPolicy {
         Flow(rawValue: faber_wall_flow_v1(ok, shot, error))
     }
 }
+
+extension LiveWallPolicy {
+    package enum Snapshot: UInt8 { case deferRead, load, apply }
+    package static func snapshot(changed: Bool, loaded: Bool? = nil) -> Snapshot {
+        Snapshot(rawValue: faber_wall_snapshot_v1(changed, loaded != nil, loaded == true)) ?? .deferRead
+    }
+
+    package static func sync(force: Bool, present: Bool, changed: Bool) -> Bool {
+        faber_wall_sync_v1(force, present, changed)
+    }
+
+    package enum Banner: UInt8 { case clear, structured, legacy, feedback }
+    package static func banner(structured: Bool, legacy: String?, action: String?) -> Banner {
+        Banner(rawValue: faber_wall_banner_v1(structured, legacy?.isEmpty == false, action?.isEmpty == false)) ?? .clear
+    }
+
+    package enum Metadata: UInt8 { case skip, baseURL, bundle }
+    package static func metadata(platform: FaberPlatform, web: Bool, mac: Bool) -> Metadata {
+        Metadata(rawValue: faber_wall_metadata_v1(ProjectTargetPolicy.platformID(platform), web, mac)) ?? .skip
+    }
+
+    package static func runnerError(_ message: String) -> Bool {
+        bytes(message) { faber_wall_string_v1(3, $0) }
+    }
+}

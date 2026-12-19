@@ -50,6 +50,10 @@ fn main() -> Result<(), &'static str> {
             faber_wall_selection_v1(a == 1, c == 1, d == 1) as u64,
             faber_wall_draft_v1(a == 1, c == 1) as u64,
             faber_wall_flow_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_snapshot_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_sync_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_banner_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_metadata_v1(g as u8, a == 1, c == 1) as u64,
         ];
         println!("{result:?}");
     }

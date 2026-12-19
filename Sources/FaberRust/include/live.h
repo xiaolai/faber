@@ -43,3 +43,7 @@ bool faber_wall_edits_v1(uint8_t op, uint8_t *flags, size_t count);
 uint8_t faber_wall_selection_v1(bool explicit_id, bool valid, bool fallback);
 uint8_t faber_wall_draft_v1(bool explicit_note, bool route);
 uint8_t faber_wall_flow_v1(bool ok, bool shot, bool error);
+uint8_t faber_wall_snapshot_v1(bool changed, bool attempted, bool loaded);
+bool faber_wall_sync_v1(bool force, bool present, bool changed);
+uint8_t faber_wall_banner_v1(bool structured, bool legacy, bool action);
+uint8_t faber_wall_metadata_v1(uint8_t platform, bool web, bool mac);

@@ -112,13 +112,13 @@ extension LiveWallViewModel {
     func syncFromSharedStateIfAvailable(force: Bool = false) {
         let wallToken = sessionManager.liveWallStateStore.modificationToken()
         let sessionsToken = sessionManager.sessionsModificationToken()
-        let wallChanged = force || (wallToken != nil && wallToken != lastWallStateModToken)
-        let sessionsChanged = force || (sessionsToken != nil && sessionsToken != lastSessionsModToken)
+        let wallChanged = LiveWallPolicy.sync(force: force, present: wallToken != nil, changed: wallToken != lastWallStateModToken)
+        let sessionsChanged = LiveWallPolicy.sync(force: force, present: sessionsToken != nil, changed: sessionsToken != lastSessionsModToken)
 
         guard wallChanged || sessionsChanged else { return }
 
         if wallChanged, let state = sessionManager.liveWallStateStore.loadIfExists() {
-            applySharedWallState(state)
+            guard applySharedWallState(state) else { return }
             lastWallStateModToken = wallToken
         } else if wallToken == nil {
             lastWallStateModToken = nil
@@ -131,17 +131,19 @@ extension LiveWallViewModel {
         }
     }
 
-    func applySharedWallState(_ state: LiveWallState) {
+    @discardableResult
+    func applySharedWallState(_ state: LiveWallState) -> Bool {
         if let repoPath = state.repoPath?.trimmingCharacters(in: .whitespacesAndNewlines),
            !repoPath.isEmpty {
             let incomingURL = URL(fileURLWithPath: repoPath).standardizedFileURL
-            if repoURL?.standardizedFileURL.path != incomingURL.path {
-                _ = loadRepositoryInternal(
-                    at: incomingURL,
-                    persistToSharedState: false,
-                    applyManifestDefaults: true
-                )
+            let changed = repoURL?.standardizedFileURL.path != incomingURL.path
+            var action = LiveWallPolicy.snapshot(changed: changed)
+            if action == .load {
+                let loaded = loadRepositoryInternal(at: incomingURL, persistToSharedState: false, applyManifestDefaults: true)
+                action = LiveWallPolicy.snapshot(changed: changed, loaded: loaded)
             }
+            // Keep the previous project's pins and leave the file token pending on failure.
+            guard action == .apply else { return false }
         }
 
         if let routeId = state.selectedRouteId, manifest.route(id: routeId) != nil {
@@ -200,20 +202,19 @@ extension LiveWallViewModel {
             pinnedIssues = sharedPins
         }
 
-        if let bannerErr = state.lastBannerError {
-            if let p = bannerErr.platform {
-                lastSessionError = "[\(p.shortTitle)] \(bannerErr.message)"
-            } else {
-                lastSessionError = bannerErr.message
+        switch LiveWallPolicy.banner(structured: state.lastBannerError != nil,
+            legacy: state.lastErrorMessage, action: state.lastActionMessage) {
+        case .structured:
+            if let error = state.lastBannerError {
+                lastSessionError = error.platform.map { "[\($0.shortTitle)] \(error.message)" } ?? error.message
             }
-        } else if let err = state.lastErrorMessage, !err.isEmpty {
-            lastSessionError = err
-        } else {
+        case .legacy: lastSessionError = state.lastErrorMessage
+        case .feedback:
             lastSessionError = nil
-            if let msg = state.lastActionMessage, !msg.isEmpty {
-                lastSessionFeedback = msg
-            }
+            lastSessionFeedback = state.lastActionMessage
+        case .clear: lastSessionError = nil
         }
+        return true
     }
 
     func applyActiveSessions(_ sessions: [LiveSession]) {
@@ -225,16 +226,16 @@ extension LiveWallViewModel {
             if LiveWallPolicy.attach(session.platform.faberPlatform) {
                 syncedVMs[session.platform] = session
             }
-            if session.platform == .web,
-               effectiveWebBaseURL == nil,
-               let sessionBase = RouteManifest.normalizedWebBaseURL(session.metadata["baseURL"]) {
-                webBaseURL = sessionBase
-            }
-            if session.platform == .macos,
-               effectiveBundleId == nil,
-               let sessionBundle = session.metadata["bundleId"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !sessionBundle.isEmpty {
-                targetBundleId = sessionBundle
+            switch LiveWallPolicy.metadata(platform: session.platform.faberPlatform,
+                web: effectiveWebBaseURL != nil, mac: effectiveBundleId != nil) {
+            case .skip: break
+            case .baseURL:
+                if let base = RouteManifest.normalizedWebBaseURL(session.metadata["baseURL"]) {
+                    webBaseURL = base
+                }
+            case .bundle:
+                if let bundle = session.metadata["bundleId"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !bundle.isEmpty { targetBundleId = bundle }
             }
         }
         activeSessions = syncedSessions
@@ -375,7 +376,7 @@ extension LiveWallViewModel {
     /// Reconciles local UI errors when the user changes `allowHostWindow` or `remoteHost`.
     func handleRunnerConfigChanged() {
         if let macErr = platformErrors[.macos],
-           macErr.contains("/usr/sbin/screencapture") || macErr.contains("No local macOS VM provisioned") {
+           LiveWallPolicy.runnerError(macErr) {
             platformErrors.removeValue(forKey: .macos)
             clearStudioPlatformError(.macos, actionMessage: nil)
         }

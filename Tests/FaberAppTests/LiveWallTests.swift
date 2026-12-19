@@ -1149,6 +1149,33 @@ struct LiveWallTests {
         #expect(cliManager.pinsReport().issueCount == 0)
     }
 
+    @Test("An unreadable project snapshot cannot replace the current project's pins or consume its token")
+    @MainActor
+    func unreadableIncomingSnapshot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manager = LiveSessionManager(executor: StubLiveWallExecutor(),
+            sessionsFileURL: root.appendingPathComponent("sessions.json"),
+            liveWallStateURL: root.appendingPathComponent("wall.json"))
+        let model = LiveWallViewModel(sessionManager: manager,
+            captureOutputDirectory: root.appendingPathComponent("captures"), userDefaults: defaults)
+        let original = model.addPinnedIssue(platform: .ios, normalizedX: 0.4, normalizedY: 0.5, note: "retain")
+        let token = model.lastWallStateModToken
+        _ = try manager.liveWallStateStore.update {
+            $0.repoPath = root.appendingPathComponent("missing").path
+            $0.pinnedIssues = []
+        }
+        model.syncFromSharedStateIfAvailable(force: true)
+        #expect(model.repoLoadError != nil)
+        #expect(model.pinnedIssues == [original])
+        #expect(model.lastWallStateModToken == token)
+    }
+
     @Test("LiveWallViewModel isolates captureOutputDirectory to temp state dir and reconciles stale host/screencapture errors")
     @MainActor
     func testIsolationAndStaleErrorReconciliation() throws {

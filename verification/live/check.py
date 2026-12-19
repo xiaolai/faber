@@ -26,7 +26,9 @@ def reference(a, b, c, d, e, f, g):
             int(g in (1,5)), 2 if c else 1-a, a*(1+int(bool(c and b<3 and d))), max(b,f),
             0 if a else {7:7,4:5,1:13,5:9}.get(g,1), int(a or g==3),
             c if a else d, a*int(g in (1,2,3)),
-            c if a else 2*d, 3-a-2*c, a+2*c+4*(1-a)*(1-d)]
+            c if a else 2*d, 3-a-2*c, a+2*c+4*(1-a)*(1-d),
+            2 if not a else 1 if not c else d*2, max(a,c*d),
+            1 if a else 2 if c else 3*d, (1-a) if g==7 else 2*(1-c) if g==1 else 0]
 
 
 def compare(rows, model, rust):
