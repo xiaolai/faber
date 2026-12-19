@@ -1026,6 +1026,45 @@ pub fn visible(limited:u64,included:u64) -> u64
     if (limited == 0) | (included == 1) { 1 } else { 0 }
 }
 
+#[total]
+pub fn cutout_source(alpha:u64,vision:u64,ready:u64) -> u64
+    ensures { alpha ≡ 1 → result ≡ 1 }
+    ensures { alpha ≡ 0 → vision ≡ 1 → ready ≡ 0 → result ≡ 2 }
+    ensures { alpha ≡ 0 → vision ≡ 1 → ready ≡ 1 → result ≡ 3 }
+    ensures { alpha ≡ 0 → vision ≡ 0 → result ≡ 4 }
+{
+    if alpha == 1 { 1 } else if vision == 1 {
+        if ready == 1 { 3 } else { 2 }
+    } else { 4 }
+}
+
+#[total]
+pub fn flood_step(near:u64,band:u64,similar:u64) -> u64
+    ensures { near ≡ 1 → result ≡ 1 }
+    ensures { near ≡ 0 → band ≡ 0 → result ≡ 0 }
+    ensures { near ≡ 0 → similar ≡ 0 → result ≡ 0 }
+    ensures { band ≡ 1 → similar ≡ 1 → result ≡ 1 }
+{
+    if (near == 1) | ((band == 1) & (similar == 1)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn texture_sample(alpha:u64,close:u64) -> u64
+    ensures { alpha < 240 → result ≡ 0 }
+    ensures { 239 < alpha → close ≡ 1 → result ≡ 2 }
+    ensures { 239 < alpha → close ≡ 0 → result ≡ 1 }
+{
+    if alpha < 240 { 0 } else if close == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn strip_inset(size:u64) -> u64
+    ensures { size < 64 → result ≡ 0 }
+    ensures { 63 < size → result ≡ 2 }
+{
+    if size < 64 { 0 } else { 2 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -1049,7 +1088,7 @@ fn main() {
         let overridden:u64 = fields.next().unwrap().parse().unwrap();
         let code:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
             missing(targets) as u64, canvas_error(canvas) as u64, plate(platform, style) as u64,
             position(n, selected, dest, before, moving, rank), deletion(n, selected, dest),
             publish(name, moving, style) as u64, refine(current,enabled,overridden,code), scan(current,enabled,overridden,moving),
@@ -1058,6 +1097,6 @@ fn main() {
             authorize(current,enabled,n,overridden),launch(current,enabled,overridden),
             timing(n,selected,code,current,enabled),safety(current,enabled,overridden),
             fresh(n,selected),spacing(code),header(schema,current,selected,enabled),
-            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),stroke(code,n),alpha_zone(code,n,selected),outside(code,n,current,enabled),placement(current,enabled,overridden),snap(code),desktop(current,enabled,platform,code),contrast(code),layer(current,enabled),tray_style(current,code),work_size(n,code),edge_width(code),cutout(code,enabled,n,selected),grain(code,enabled),material_steps(platform),ico_dimension(n,selected),ico_count(code),tray_asset(current,enabled),variant(code,enabled,overridden),zone_size(code),dock_fit(current,enabled,overridden),treatment(code,enabled),visible(current,enabled),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
+            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),stroke(code,n),alpha_zone(code,n,selected),outside(code,n,current,enabled),placement(current,enabled,overridden),snap(code),desktop(current,enabled,platform,code),contrast(code),layer(current,enabled),tray_style(current,code),work_size(n,code),edge_width(code),cutout(code,enabled,n,selected),grain(code,enabled),material_steps(platform),ico_dimension(n,selected),ico_count(code),tray_asset(current,enabled),variant(code,enabled,overridden),zone_size(code),dock_fit(current,enabled,overridden),treatment(code,enabled),visible(current,enabled),cutout_source(current,enabled,overridden),flood_step(current,enabled,overridden),texture_sample(code,current),strip_inset(code),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
     }
 }

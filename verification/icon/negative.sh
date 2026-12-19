@@ -68,3 +68,12 @@ if [[ $rc != 1 ]] || ! grep -Fq 'error: `stroke` has goals' "$scratch/check"; th
     exit 1
 fi
 grep -F 'error: `stroke` has goals' "$scratch/check"
+cp "$here/src/main.rt" "$scratch/icon/src/main.rt"
+sed -i 's/if alpha < 240 { 0 }/if alpha < 241 { 0 }/' "$scratch/icon/src/main.rt"
+rc=0
+bash "$scratch/icon/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1 || rc=$?
+if [[ $rc != 1 ]] || ! grep -Fq 'error: `texture_sample` has goals' "$scratch/check"; then
+    tail -20 "$scratch/check" >&2
+    exit 1
+fi
+grep -F 'error: `texture_sample` has goals' "$scratch/check"
