@@ -1,4 +1,5 @@
 #if !FABER_APP_STORE
+import FaberDaemonCore
 import Foundation
 import Testing
 @testable import FaberCLI
@@ -14,22 +15,23 @@ struct Wave4AuditParityTests {
     }
 
     private func audit(_ args: [String], mcp: [String: Any], expected: Int32) throws -> [String: Any] {
-        setenv("FABER_CONTROL_MODE", "local", 1)
-        let cli = CLIRunner.run(arguments: ["audit", "--json", "--strict"] + args)
-        #expect(cli.exitCode == expected, "stderr: \(cli.stderr) stdout: \(cli.stdout)")
-        let request: [String: Any] = [
-            "jsonrpc": "2.0", "id": 19, "method": "tools/call",
-            "params": ["name": "faber_audit", "arguments": mcp.merging(["strict": true]) { a, _ in a }]
-        ]
-        let response = try #require(MCPServer.handleMessageData(try JSONSerialization.data(withJSONObject: request)))
-        let document = try #require(JSONSerialization.jsonObject(with: response) as? [String: Any])
-        let result = try #require(document["result"] as? [String: Any])
-        #expect(result["isError"] as? Bool == (expected != 0))
-        let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
-        let viaMCP = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary)
-        let receipt = try #require(JSONSerialization.jsonObject(with: Data(cli.stdout.utf8)) as? [String: Any])
-        #expect(viaMCP.isEqual(to: receipt))
-        return receipt
+        try FaberDaemonClient.$controlModeOverride.withValue("local") {
+            let cli = CLIRunner.run(arguments: ["audit", "--json", "--strict"] + args)
+            #expect(cli.exitCode == expected, "stderr: \(cli.stderr) stdout: \(cli.stdout)")
+            let request: [String: Any] = [
+                "jsonrpc": "2.0", "id": 19, "method": "tools/call",
+                "params": ["name": "faber_audit", "arguments": mcp.merging(["strict": true]) { a, _ in a }]
+            ]
+            let response = try #require(MCPServer.handleMessageData(try JSONSerialization.data(withJSONObject: request)))
+            let document = try #require(JSONSerialization.jsonObject(with: response) as? [String: Any])
+            let result = try #require(document["result"] as? [String: Any])
+            #expect(result["isError"] as? Bool == (expected != 0))
+            let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
+            let viaMCP = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary)
+            let receipt = try #require(JSONSerialization.jsonObject(with: Data(cli.stdout.utf8)) as? [String: Any])
+            #expect(viaMCP.isEqual(to: receipt))
+            return receipt
+        }
     }
 
     @Test func pinnedPairs() throws {

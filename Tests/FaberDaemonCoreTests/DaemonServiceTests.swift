@@ -5,7 +5,7 @@ import Synchronization
 import Testing
 @testable import FaberDaemonCore
 
-@Suite("Daemon client and RPC dispatch")
+@Suite("Daemon client and RPC dispatch", .serialized)
 struct DaemonServiceTests {
     let root = URL(fileURLWithPath: "/tmp/faberd-\(UUID().uuidString)")
     var paths: DaemonPaths { DaemonPaths(rootURL: root) }
@@ -87,13 +87,16 @@ struct DaemonServiceTests {
     func noRetry() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let count = Mutex(0)
+        let dispatched = DispatchSemaphore(value: 0)
+        let releaseReply = DispatchSemaphore(value: 0)
         let server = DaemonServer(controlURL: paths.controlURL, mediaURL: paths.mediaURL) { _, _ in
             count.withLock { $0 += 1 }
-            Thread.sleep(forTimeInterval: 0.4)
+            dispatched.signal()
+            _ = releaseReply.wait(timeout: .now() + 5)
             return .null
         }
         try server.start()
-        defer { server.stop() }
+        defer { releaseReply.signal(); server.stop() }
         let client = FaberDaemonClient(paths: paths, timeout: 0.1, launch: { Issue.record("relaunch after dispatch") })
         do {
             _ = try client.call("act", params: .object(["actionId": .string("a1")]))
@@ -103,6 +106,7 @@ struct DaemonServiceTests {
             #expect(failure.code == .outcomeUnknown)
             #expect(failure.retry == .never)
         }
+        try #require(dispatched.wait(timeout: .now() + 3) == .success)
         #expect(count.withLock { $0 } == 1)
     }
 

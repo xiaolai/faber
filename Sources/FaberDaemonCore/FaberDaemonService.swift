@@ -421,7 +421,17 @@ final class DaemonRouter: Sendable {
             limit: limit,
             directory: paths.logsURL
         )
-        return try JSONValue(encoding: report)
+        return try Self.logsPayload(report)
+    }
+
+    static func logsPayload(_ report: FaberLogsReport) throws -> JSONValue {
+        // Reserve room for the RPC envelope. An oversized frame would otherwise
+        // drop the connection and hide the reason from the caller.
+        let data = try JSONEncoder().encode(report)
+        guard data.count <= JSONRPCCodec.maxPayloadSize - 8192 else {
+            throw JSONRPCError.invalid("Log response too large. Reduce limit or narrow the time range.")
+        }
+        return try JSONDecoder().decode(JSONValue.self, from: data)
     }
 
     private func currentDesignResourceBudget(_ request: DesignRequest) -> DesignResourceBudgetMetadata {

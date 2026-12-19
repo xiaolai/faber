@@ -5,7 +5,7 @@ import Foundation
 import Testing
 @testable import FaberDaemonCore
 
-@Suite("faberd Unix sockets")
+@Suite("faberd Unix sockets", .serialized)
 struct DaemonControlMediaTests {
     @Test("Private sockets, checked credentials, fragmented requests and notification-safe batches")
     func control() throws {
@@ -67,7 +67,7 @@ struct DaemonControlMediaTests {
     func mixedBatch() throws {
         let fixture = try Fixture()
         defer { fixture.stop() }
-        let client = try UnixSocket.connect(to: fixture.control, timeout: 10)
+        let client = try UnixSocket.connect(to: fixture.control, timeout: 2)
         let batch = Data(#"[42,{"jsonrpc":"2.0","method":"echo"},{"jsonrpc":"2.0","method":"echo","id":3}]"#.utf8)
         try client.write(withUnsafeBytes(of: UInt32(batch.count).bigEndian) { Data($0) } + batch)
         #expect(try client.readRPC() == .batch([
@@ -83,7 +83,7 @@ struct DaemonControlMediaTests {
     func simultaneousClients() throws {
         let fixture = try Fixture()
         defer { fixture.stop() }
-        let peers = try (0..<8).map { _ in try UnixSocket.connect(to: fixture.control, timeout: 10) }
+        let peers = try (0..<8).map { _ in try UnixSocket.connect(to: fixture.control, timeout: 2) }
         let request = try JSONRPCCodec.encode(.request(id: .integer(1), method: "echo"))
         try peers[0].write(request.prefix(1))
         for peer in peers.dropFirst() { try peer.write(request) }
@@ -193,7 +193,7 @@ struct DaemonControlMediaTests {
         #expect(try blocked.readFrame() == frame(1))
         let start = ContinuousClock.now
         for seq: UInt64 in 2...40 { try fixture.hub.publish(frame(seq, size: 512 * 1_024)) }
-        try fixture.ping(UnixSocket.connect(to: fixture.control, timeout: 10))
+        try fixture.ping(UnixSocket.connect(to: fixture.control, timeout: 2))
         var received: [UInt64] = []
         while received.last != 40 {
             let seq = try blocked.readFrame().header.seq
@@ -249,7 +249,7 @@ private struct Fixture {
     }
 
     func subscribe(session: String = "s1") throws -> String {
-        let client = try UnixSocket.connect(to: control, timeout: 10)
+        let client = try UnixSocket.connect(to: control, timeout: 2)
         try client.write(JSONRPCCodec.encode(.request(
             id: .integer(1), method: "media.subscribe", params: .object(["session": .string(session)])
         )))
@@ -260,7 +260,7 @@ private struct Fixture {
     }
 
     func attach(_ token: String) throws -> UnixSocket {
-        let socket = try UnixSocket.connect(to: media, timeout: 10)
+        let socket = try UnixSocket.connect(to: media, timeout: 2)
         try socket.sendToken(token)
         return socket
     }

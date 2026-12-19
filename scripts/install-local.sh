@@ -67,45 +67,51 @@ read_launchd_pid() {
 }
 
 write_daemon_plist() {
-    local plist_path="$1"
-    local label="$2"
-    local executable="$3"
-    local is_dev="$4"
-    local dir
-    dir="$(dirname "${plist_path}")"
-    mkdir -p "${dir}"
-    chmod 700 "${dir}"
+    # Keep the same profile layout and launchd settings as DaemonLaunchAgent.job.
+    python3 - "$@" <<'PYTHON'
+import os
+import plistlib
+import sys
+import tempfile
+from pathlib import Path
 
-    local env_block=""
-    if [[ "${is_dev}" == "1" ]]; then
-        env_block=$'    <key>EnvironmentVariables</key>\n    <dict>\n        <key>FABER_PROFILE</key>\n        <string>dev</string>\n    </dict>\n'
-    fi
+path, label, executable, is_dev = sys.argv[1:]
+plist = Path(path)
+profile = plist.parent.parent
+logs = profile / "logs"
+os.umask(0o077)
+for directory in (profile, plist.parent, logs):
+    if directory.is_symlink():
+        sys.exit(f"Refusing linked daemon directory {directory}")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory != profile:
+        directory.chmod(0o700)
 
-    local tmp_plist
-    tmp_plist="$(mktemp "${dir}/.${label}.plist.XXXXXX")"
-    cat > "${tmp_plist}" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-${env_block}    <key>Label</key>
-    <string>${label}</string>
-    <key>ProcessType</key>
-    <string>Interactive</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${executable}</string>
-    </array>
-    <key>RunAtLoad</key>
-    <false/>
-    <key>ThrottleInterval</key>
-    <integer>1</integer>
-    <key>Umask</key>
-    <integer>63</integer>
-</dict>
-</plist>
-PLIST
-    mv -f "${tmp_plist}" "${plist_path}"
+job = {
+    "Label": label,
+    "ProcessType": "Interactive",
+    "ProgramArguments": [os.path.abspath(executable)],
+    "RunAtLoad": False,
+    "ThrottleInterval": 1,
+    "Umask": 0o077,
+}
+if is_dev == "1":
+    job["EnvironmentVariables"] = {"FABER_PROFILE": "dev"}
+for key, name in (("StandardOutPath", "faberd.out.log"), ("StandardErrorPath", "faberd.err.log")):
+    destination = logs / name
+    if destination.is_symlink() or (destination.exists() and (not destination.is_file() or destination.stat().st_nlink != 1)):
+        sys.exit(f"Refusing invalid daemon log {destination}")
+    if destination.exists():
+        destination.chmod(0o600)
+    else:
+        destination.touch(mode=0o600, exist_ok=False)
+    job[key] = str(destination)
+
+data = plistlib.dumps(job)
+with tempfile.NamedTemporaryFile(dir=plist.parent, delete=False) as tmp:
+    tmp.write(data)
+os.replace(tmp.name, plist)
+PYTHON
 }
 
 verify_share_stacks() {
@@ -138,9 +144,9 @@ if [[ "${MODE}" == "dev" ]]; then
     DEV_PLIST="${HOME}/.faber-dev/daemon/${DEV_LABEL}.plist"
     DEV_HELPER="${INSTALL_DIR}/Faber Dev.app/Contents/Helpers/faberd-dev"
 
+    write_daemon_plist "${DEV_PLIST}" "${DEV_LABEL}" "${DEV_HELPER}" "1"
     echo "==> Recycling ${DOMAIN}/${DEV_LABEL}..."
     /bin/launchctl bootout "${DOMAIN}/${DEV_LABEL}" 2>/dev/null || true
-    write_daemon_plist "${DEV_PLIST}" "${DEV_LABEL}" "${DEV_HELPER}" "1"
     /bin/launchctl bootstrap "${DOMAIN}" "${DEV_PLIST}"
     /bin/launchctl kickstart -k "${DOMAIN}/${DEV_LABEL}"
 
@@ -188,9 +194,9 @@ else
     STABLE_PLIST="${HOME}/.faber/daemon/${STABLE_LABEL}.plist"
     STABLE_HELPER="${INSTALL_DIR}/Faber.app/Contents/Helpers/faberd"
 
+    write_daemon_plist "${STABLE_PLIST}" "${STABLE_LABEL}" "${STABLE_HELPER}" "0"
     echo "==> Recycling ${DOMAIN}/${STABLE_LABEL}..."
     /bin/launchctl bootout "${DOMAIN}/${STABLE_LABEL}" 2>/dev/null || true
-    write_daemon_plist "${STABLE_PLIST}" "${STABLE_LABEL}" "${STABLE_HELPER}" "0"
     /bin/launchctl bootstrap "${DOMAIN}" "${STABLE_PLIST}"
     /bin/launchctl kickstart -k "${DOMAIN}/${STABLE_LABEL}"
 

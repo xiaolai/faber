@@ -6,7 +6,7 @@ import Synchronization
 import Testing
 @testable import FaberDaemonCore
 
-@Suite("Control, media and storage share one session")
+@Suite("Control, media and storage share one session", .serialized)
 struct SessionRPCTests {
     let root = URL(fileURLWithPath: "/tmp/faber-\(UUID().uuidString)")
 

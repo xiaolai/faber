@@ -40,6 +40,49 @@ struct FaberErrorLogTests {
         #expect(readBack == [entry])
     }
 
+    @Test("Structured fields are scrubbed on disk and on reads from legacy backups")
+    func scrubsStructuredLogs() throws {
+        let dir = try makeTempDir("scrub")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let marker = "testMarkerForRedaction"
+        let value = "Bearer " + marker
+        let entry = FaberLogEntry(
+            level: .error, source: .daemon, component: value, platform: value,
+            sessionId: value, rpcMethod: value, errorCode: value,
+            message: value + String(repeating: "界", count: 2000),
+            remediation: value, profile: value
+        )
+        let url = FaberErrorLog.fileURL(for: .daemon, directory: dir)
+        FaberErrorLog.append(entry, directory: dir)
+        let stored = try Data(contentsOf: url)
+        #expect(!String(decoding: stored, as: UTF8.self).contains(marker))
+        let safe = try JSONDecoder().decode(FaberLogEntry.self, from: stored)
+        #expect(safe.rpcMethod == "Bearer [REDACTED]")
+        #expect(safe.message.hasPrefix("Bearer [REDACTED]界"))
+        #expect(safe.message.utf8.count <= 4096)
+        #expect(!safe.message.contains("�"))
+
+        try JSONEncoder().encode(entry).write(to: url.appendingPathExtension("1"))
+        let report = FaberErrorLog.report(directory: dir)
+        #expect(report.entries == [safe, safe])
+    }
+
+    @Test("A bounded stderr tail discards partial lines and scrubs before clipping")
+    func scrubsStderrTail() throws {
+        let dir = try makeTempDir("stderr")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let value = "Bearer " + "syntheticMarker"
+        let input = "older\nBearer " + String(repeating: "x", count: 300_000)
+            + "\nrecent \(value)\n" + String(repeating: "a", count: 4080) + " \(value)\n"
+        try input.write(to: FaberErrorLog.daemonStderrURL(directory: dir), atomically: true, encoding: .utf8)
+        let tail = try #require(FaberErrorLog.report(source: .stderr, directory: dir).stderrTail)
+        try #require(tail.count == 2)
+        #expect(tail[0] == "recent Bearer [REDACTED]")
+        #expect(tail[1].utf8.count == 4096)
+        #expect(!tail[1].contains("synthe"))
+        #expect(FaberErrorLog.readStderrTail(limit: 1, directory: dir) == [tail[1]])
+    }
+
     @Test("Rotates files keeping up to 3 backups (.1, .2, .3) and reads newest entries across rotated files")
     func rotationAndCrossFileRead() throws {
         let base = try makeTempDir("rotate")

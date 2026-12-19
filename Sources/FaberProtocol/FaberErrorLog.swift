@@ -75,6 +75,25 @@ public struct FaberLogEntry: Codable, Equatable, Hashable, Sendable {
         self.remediation = remediation
         self.profile = profile
     }
+
+    /// Apply the same policy before writing and when returning older, unsanitized files.
+    fileprivate var sanitized: Self {
+        let redactor = FaberLogRedactor()
+        func field(_ text: String) -> String { redactor.logField(text) }
+        return Self(
+            timestamp: field(timestamp),
+            level: level,
+            source: source,
+            component: field(component),
+            platform: platform.map(field),
+            sessionId: sessionId.map(field),
+            rpcMethod: rpcMethod.map(field),
+            errorCode: errorCode.map(field),
+            message: field(message),
+            remediation: remediation.map(field),
+            profile: field(profile)
+        )
+    }
 }
 
 public struct FaberLogsReport: Codable, Equatable, Sendable {
@@ -213,7 +232,7 @@ public enum FaberErrorLog {
     ) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard var lineData = try? encoder.encode(entry) else { return }
+        guard var lineData = try? encoder.encode(entry.sanitized) else { return }
         lineData.append(0x0A) // '\n'
 
         let targetDir = (directory ?? defaultLogsDirectory).standardizedFileURL
@@ -372,30 +391,38 @@ public enum FaberErrorLog {
             return lhs.sequence < rhs.sequence
         }
 
-        if collected.count > limit {
-            return collected.suffix(limit).map(\.entry)
-        }
-        return collected.map(\.entry)
+        return collected.suffix(limit).map { $0.entry.sanitized }
     }
 
-    /// Reads the last `limit` non-empty lines from `faberd.err.log`.
+    /// Reads up to `limit` non-empty lines from the final 256 KiB of launchd's stderr file.
     public static func readStderrTail(
         limit: Int = 100,
         directory: URL? = nil
     ) -> [String] {
         guard limit > 0 else { return [] }
         let url = daemonStderrURL(directory: directory)
-        guard let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .utf8) else {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let size = try handle.seekToEnd()
+            let window = 256 * 1024
+            let count = min(size, UInt64(window + 1))
+            try handle.seek(toOffset: size - count)
+            guard var data = try handle.read(upToCount: Int(count)) else { return [] }
+            if size > UInt64(window) {
+                // A prefix containing a credential marker may fall outside the window.
+                // Drop the entire partial line including the overlap byte.
+                guard let newline = data.firstIndex(of: 0x0A) else { return [] }
+                data = data[data.index(after: newline)...]
+            }
+            let redactor = FaberLogRedactor()
+            let text = redactor.redact(String(decoding: data, as: UTF8.self))
+            return text.split(whereSeparator: \.isNewline)
+                .suffix(limit)
+                .map { redactor.clipRedacted(String($0)) }
+        } catch {
             return []
         }
-        let lines = text
-            .split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
-            .map(String.init)
-        if lines.count > limit {
-            return Array(lines.suffix(limit))
-        }
-        return lines
     }
 
     /// Builds a unified `FaberLogsReport` used by both `daemon.logs` RPC and `faber logs --json`.
@@ -429,7 +456,7 @@ public enum FaberErrorLog {
         }
         return FaberLogsReport(
             profile: profile.kind.rawValue,
-            logsDir: dir.path,
+            logsDir: FaberLogRedactor().logField(dir.path),
             entries: entries,
             stderrTail: stderrTail
         )

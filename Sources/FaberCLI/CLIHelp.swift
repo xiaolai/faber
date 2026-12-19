@@ -280,6 +280,7 @@ extension CLIParser {
             Operate Runtime & Verification Commands:
               faber review <op> [--request <json|->] [--json]
               faber status [--json]
+              faber logs [--source all|daemon|app|stderr] [--level error|warn|info] [--since <duration|timestamp>] [--limit <n>] [--json]
               faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
               faber target list|up|down|set|snapshot|restore|suspend|resume|provision|import [--id <target>] [--url <url>] [--json]
               faber app launch|kill|route [--target <id>] [--manifest <faber.yaml>] [--json]

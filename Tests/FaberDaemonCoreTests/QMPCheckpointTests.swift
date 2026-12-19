@@ -6,7 +6,7 @@ import Synchronization
 import Testing
 @testable import FaberDaemonCore
 
-@Suite("QEMU checkpoint monitor protocol")
+@Suite("QEMU checkpoint monitor protocol", .serialized)
 struct QMPCheckpointTests {
     private static let snapshot = "faber-0123456789abcdef01234567-snapshot"
     private static let sleep = "faber-0123456789abcdef01234567-sleep"
@@ -74,7 +74,9 @@ struct QMPCheckpointTests {
         let peer = try UnixSocket(descriptor: descriptors[1], timeout: 3)
         let done = DispatchSemaphore(value: 0)
         let failure = Mutex<(any Error)?>(nil)
-        DispatchQueue.global().async {
+        // A blocking socket peer must be ready even when every shared worker
+        // is waiting for a reply in another daemon test.
+        Thread.detachNewThread {
             defer { peer.close(); done.signal() }
             do { try Self.serve(peer, greeting: greeting, script: script) }
             catch { failure.withLock { $0 = error } }

@@ -49,6 +49,20 @@ struct DaemonLogsRPCTests {
         #expect(infoReport.entries.contains { $0.component == "daemon.lifecycle" && $0.message.contains("started") })
     }
 
+    @Test("Oversized log requests produce an actionable RPC error instead of a dropped connection")
+    func boundedResponse() throws {
+        let message = String(repeating: "A", count: 4096)
+        let entry = FaberLogEntry(level: .error, source: .daemon, component: "test", message: message)
+        let report = FaberLogsReport(profile: "dev", logsDir: "logs", entries: Array(repeating: entry, count: 4096))
+        do {
+            _ = try DaemonRouter.logsPayload(report)
+            Issue.record("Oversized response accepted")
+        } catch let error as JSONRPCError {
+            #expect(error.code == -32602)
+            #expect(error.message.contains("Reduce limit"))
+        }
+    }
+
     @Test("DaemonLaunchAgent plist wires StandardOutPath and StandardErrorPath into profile logs dir")
     func launchAgentLogPaths() throws {
         let stableLogs = URL(fileURLWithPath: "/tmp/test-stable/logs", isDirectory: true)
