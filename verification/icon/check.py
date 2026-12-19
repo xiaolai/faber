@@ -32,11 +32,12 @@ def main(model, rust):
     if len(actual) != len(rows) or len(expected) != len(rows):
         raise ValueError("incomplete comparison")
     for row, got, want in zip(rows, actual, expected):
-        schema, name, targets, canvas, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing = map(int, want.split())
+        schema, name, targets, canvas, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target = map(int, want.split())
         issues = schema + 2 * name + 4 * targets + 8 * canvas
         if json.loads(got) != dict(issues=issues, plate=plate, position=position,
                                   deletion=deletion, publish=publish, refine=refine, scan=scan, background=background, install=install, undo=undo, slug=slug,
-                                  authorize=authorize, launch=launch, timing=timing, safety=safety, fresh=fresh, spacing=spacing):
+                                  authorize=authorize, launch=launch, timing=timing, safety=safety, fresh=fresh, spacing=spacing,
+                                  header=header, binding=binding, target=target):
             raise ValueError((row, want, got))
     print(json.dumps({"ok": True, "iconCases": len(rows)}))
 

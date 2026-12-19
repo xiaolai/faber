@@ -144,7 +144,6 @@ enum ExportSceneFixtureError: Error, LocalizedError, Equatable, Sendable {
 
 /// Frozen `faber.design.v1.json` fixture manifest for WI-001 (Icon Studio ExportSheet pilot).
 struct ExportSceneFixtureManifest: Codable, Equatable, Sendable {
-    static let supportedVersion = 1
 
     struct StarterSpec: Codable, Equatable, Sendable {
         let assetName: String
@@ -214,95 +213,75 @@ enum ExportSceneFixtureValidator {
     }
 
     static func validate(_ manifest: ExportSceneFixtureManifest) throws {
-        guard manifest.version == ExportSceneFixtureManifest.supportedVersion else {
-            throw ExportSceneFixtureError.unsupportedVersion(manifest.version)
-        }
-        guard manifest.buildVariant == "direct" else {
-            throw ExportSceneFixtureError.invalidBuildVariant(manifest.buildVariant)
-        }
-        if manifest.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw ExportSceneFixtureError.missingRequiredField("bundleIdentifier")
-        }
-        if manifest.sceneID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw ExportSceneFixtureError.missingRequiredField("sceneID")
-        }
-        if manifest.entryPoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw ExportSceneFixtureError.missingRequiredField("entryPoint")
-        }
-
-        // Starter spec invariants
-        if manifest.starter.assetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw ExportSceneFixtureError.missingRequiredField("starter.assetName")
-        }
-        if manifest.starter.syntheticAppName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw ExportSceneFixtureError.missingRequiredField("starter.syntheticAppName")
-        }
-        if manifest.starter.scriptVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw ExportSceneFixtureError.missingRequiredField("starter.scriptVersion")
-        }
-        guard manifest.starter.excludeRandomLayerIDs else {
-            throw ExportSceneFixtureError.randomLayerIDsMustBeExcluded
-        }
-
-        // Bounded spacing binding invariants (4, 8, 12 pt; never edit shared StudioMetrics)
+        // Mirror faber_icon_manifest_v1. No string terminators or delimiter escaping.
+        var packet = IconFixturePolicy.Manifest()
+        let starter = manifest.starter
         let binding = manifest.spacingBinding
-        guard binding.allowedPoints.count == 3, binding.allowedPoints.allSatisfy(IconFixturePolicy.spacing),
-              binding.allowedPoints == Array(Set(binding.allowedPoints)).sorted() else {
-            throw ExportSceneFixtureError.invalidSpacingBinding("allowedPoints must be [4, 8, 12]")
-        }
-        guard binding.allowedPoints.contains(binding.defaultPoints) else {
-            throw ExportSceneFixtureError.invalidSpacingBinding("defaultPoints \(binding.defaultPoints) is outside allowedPoints")
-        }
-        guard binding.forbidSharedMetricsEdit else {
-            throw ExportSceneFixtureError.invalidSpacingBinding("forbidSharedMetricsEdit must be true")
-        }
-        guard binding.line > 0, !binding.file.isEmpty, !binding.symbol.isEmpty else {
-            throw ExportSceneFixtureError.invalidSpacingBinding("file, line, and symbol must be populated")
-        }
-
-        // Fixture safety invariants: no file picker, no real export, no Workbench Open Project shortcut
-        switch IconFixturePolicy.safety(picker: manifest.safety.allowFilePicker,
-            write: manifest.safety.allowRealExport, isolated: manifest.safety.forbidWorkbenchOpenProjectForStarter) {
-        case 0: break
-        case 1: throw ExportSceneFixtureError.unsafeFixturePolicy("allowFilePicker must be false in fixture mode")
-        case 2: throw ExportSceneFixtureError.unsafeFixturePolicy("allowRealExport must be false in fixture mode")
-        default: throw ExportSceneFixtureError.unsafeFixturePolicy("forbidWorkbenchOpenProjectForStarter must be true")
-        }
-
-        // Expected states validation
-        guard !manifest.expectedStates.isEmpty else {
-            throw ExportSceneFixtureError.missingRequiredField("expectedStates")
-        }
-        for state in manifest.expectedStates {
-            if state.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw ExportSceneFixtureError.missingRequiredField("expectedStates[].id")
-            }
-            var seenTargets: Set<PlatformTarget> = []
-            for rawTarget in state.selectedTargets {
-                guard let parsed = PlatformTarget(rawValue: rawTarget) else {
-                    throw ExportSceneFixtureError.unknownPlatformTarget(rawTarget)
-                }
-                if !seenTargets.insert(parsed).inserted {
-                    throw ExportSceneFixtureError.duplicatePlatformTarget(stateID: state.id, target: rawTarget)
-                }
-            }
-        }
-
-        // Baseline timing spec validation
         let timing = manifest.baselineTimingSpec
-        guard !timing.baselineMethod.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ExportSceneFixtureError.invalidBaselineTimingSpec("baselineMethod must not be empty")
+        packet.append(manifest.version)
+        packet.append(manifest.buildVariant)
+        packet.append(manifest.bundleIdentifier)
+        packet.append(manifest.sceneID)
+        packet.append(manifest.entryPoint)
+        packet.append(starter.assetName)
+        packet.append(starter.syntheticAppName)
+        packet.append(starter.scriptVersion)
+        packet.append(starter.excludeRandomLayerIDs)
+        packet.append(binding.allowedPoints.count)
+        for point in binding.allowedPoints { packet.append(point) }
+        packet.append(binding.defaultPoints)
+        packet.append(binding.forbidSharedMetricsEdit)
+        packet.append(binding.line)
+        packet.append(binding.file)
+        packet.append(binding.symbol)
+        packet.append(manifest.safety.allowFilePicker)
+        packet.append(manifest.safety.allowRealExport)
+        packet.append(manifest.safety.forbidWorkbenchOpenProjectForStarter)
+        packet.append(manifest.expectedStates.count)
+        for state in manifest.expectedStates {
+            packet.append(state.id)
+            packet.append(state.selectedTargets.count)
+            for target in state.selectedTargets { packet.append(target) }
         }
-        switch IconFixturePolicy.timing(runs: timing.pairedRunsTarget, pairs: timing.minimumPilotPairs,
-            percent: timing.medianReductionThresholdPercent, disabled: timing.animationsDisabled,
-            metrics: !timing.metrics.isEmpty) {
-        case 0: break
-        case 1:
-            throw ExportSceneFixtureError.invalidBaselineTimingSpec("pairedRunsTarget must be >= 5 and minimumPilotPairs >= 1")
-        case 2:
-            throw ExportSceneFixtureError.invalidBaselineTimingSpec("animationsDisabled must be true")
-        default:
-            throw ExportSceneFixtureError.invalidBaselineTimingSpec("metrics must be non-empty and medianReductionThresholdPercent >= 30")
+        packet.append(timing.baselineMethod)
+        packet.append(timing.pairedRunsTarget)
+        packet.append(timing.minimumPilotPairs)
+        packet.append(timing.medianReductionThresholdPercent)
+        packet.append(timing.animationsDisabled)
+        packet.append(timing.metrics.count)
+        let issue = packet.validate()
+        switch issue.code {
+        case 0: return
+        case 1: throw ExportSceneFixtureError.unsupportedVersion(manifest.version)
+        case 2: throw ExportSceneFixtureError.invalidBuildVariant(manifest.buildVariant)
+        case 3...8:
+            let labels = ["bundleIdentifier", "sceneID", "entryPoint", "starter.assetName",
+                          "starter.syntheticAppName", "starter.scriptVersion"]
+            throw ExportSceneFixtureError.missingRequiredField(labels[issue.code - 3])
+        case 9: throw ExportSceneFixtureError.randomLayerIDsMustBeExcluded
+        case 10: throw ExportSceneFixtureError.invalidSpacingBinding("allowedPoints must be [4, 8, 12]")
+        case 11: throw ExportSceneFixtureError.invalidSpacingBinding("defaultPoints \(binding.defaultPoints) is outside allowedPoints")
+        case 12: throw ExportSceneFixtureError.invalidSpacingBinding("forbidSharedMetricsEdit must be true")
+        case 13: throw ExportSceneFixtureError.invalidSpacingBinding("file, line, and symbol must be populated")
+        case 14: throw ExportSceneFixtureError.unsafeFixturePolicy("allowFilePicker must be false in fixture mode")
+        case 15: throw ExportSceneFixtureError.unsafeFixturePolicy("allowRealExport must be false in fixture mode")
+        case 16: throw ExportSceneFixtureError.unsafeFixturePolicy("forbidWorkbenchOpenProjectForStarter must be true")
+        case 17: throw ExportSceneFixtureError.missingRequiredField("expectedStates")
+        case 18: throw ExportSceneFixtureError.missingRequiredField("expectedStates[].id")
+        case 19, 20:
+            guard manifest.expectedStates.indices.contains(issue.state),
+                  manifest.expectedStates[issue.state].selectedTargets.indices.contains(issue.target) else {
+                throw ExportSceneFixtureError.unsafeFixturePolicy("Invalid manifest error location")
+            }
+            let state = manifest.expectedStates[issue.state]
+            let target = state.selectedTargets[issue.target]
+            if issue.code == 19 { throw ExportSceneFixtureError.unknownPlatformTarget(target) }
+            throw ExportSceneFixtureError.duplicatePlatformTarget(stateID: state.id, target: target)
+        case 21: throw ExportSceneFixtureError.invalidBaselineTimingSpec("baselineMethod must not be empty")
+        case 22: throw ExportSceneFixtureError.invalidBaselineTimingSpec("pairedRunsTarget must be >= 5 and minimumPilotPairs >= 1")
+        case 23: throw ExportSceneFixtureError.invalidBaselineTimingSpec("animationsDisabled must be true")
+        case 24: throw ExportSceneFixtureError.invalidBaselineTimingSpec("metrics must be non-empty and medianReductionThresholdPercent >= 30")
+        default: throw ExportSceneFixtureError.unsafeFixturePolicy("Malformed manifest transport")
         }
     }
 

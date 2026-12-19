@@ -66,7 +66,7 @@ pub struct Launch {
     pub selection: u8,
 }
 
-const TARGETS: [&str; 6] = ["apple", "android", "windows", "linux", "harmony", "web"];
+pub(crate) const TARGETS: [&str; 6] = ["apple", "android", "windows", "linux", "harmony", "web"];
 fn selection(raw: Option<&str>) -> Option<u8> {
     match raw {
         None => Some(63),

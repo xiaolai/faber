@@ -10,17 +10,21 @@ package enum IconFixturePolicy {
         faber_icon_fresh_v1(previous, now)
     }
 
-    package static func safety(picker: Bool, write: Bool, isolated: Bool) -> UInt8 {
-        faber_icon_safety_v1(picker, write, isolated)
-    }
-
-    package static func spacing(_ value: Int) -> Bool {
-        faber_icon_spacing_v1(UInt64(clamping: value))
-    }
-
-    package static func timing(runs: Int, pairs: Int, percent: Int, disabled: Bool, metrics: Bool) -> UInt8 {
-        faber_icon_timing_v1(UInt64(clamping: runs), UInt64(clamping: pairs),
-                             UInt64(clamping: percent), disabled, metrics)
+    package struct Manifest {
+        private var bytes: [UInt8] = []
+        package init() {}
+        package mutating func append(_ value: Int) {
+            withUnsafeBytes(of: UInt64(clamping: value).littleEndian) { bytes.append(contentsOf: $0) }
+        }
+        package mutating func append(_ value: Bool) { append(value ? 1 : 0) }
+        package mutating func append(_ value: String) {
+            append(value.utf8.count)
+            bytes.append(contentsOf: value.utf8)
+        }
+        package func validate() -> (code: Int, state: Int, target: Int) {
+            let result = bytes.withUnsafeBufferPointer { faber_icon_manifest_v1($0.baseAddress, $0.count) }
+            return (Int(clamping: result.code), Int(clamping: result.state), Int(clamping: result.target))
+        }
     }
 
     package static func launch(scene: String, appearance: String, targets: String?)

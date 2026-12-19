@@ -24,3 +24,6 @@ bool faber_icon_fresh_v1(uint64_t previous, uint64_t now);
 bool faber_icon_spacing_v1(uint64_t points);
 typedef struct { uint8_t status; bool active; uint8_t appearance, selection; } FaberIconLaunch;
 FaberIconLaunch faber_icon_launch_v1(const char *scene, const char *appearance, const char *targets);
+
+typedef struct { uint64_t code, state, target; } FaberIconManifestIssue;
+FaberIconManifestIssue faber_icon_manifest_v1(const uint8_t *bytes, size_t length);

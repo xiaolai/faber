@@ -2,6 +2,7 @@
 pub mod document;
 pub mod edit;
 pub mod fixture;
+pub mod icon_manifest;
 pub mod publication;
 pub mod studio;
 pub const MAX_CANVAS: u64 = 4096;

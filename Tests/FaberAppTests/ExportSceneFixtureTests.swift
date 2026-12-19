@@ -401,7 +401,7 @@ extension ExportSceneFixtureTests {
         let config = try parse(args + ["--design-fixture-selection", "linux,web"])
         #expect(config.selectedTargets == [.linux, .web])
         #expect(IconFixturePolicy.launch(scene: "export-sheet\0bad", appearance: "", targets: nil).active == false)
-        #expect(!IconFixturePolicy.spacing(-4))
+        #expect(IconFixturePolicy.Manifest().validate().code == 255)
         #expect(!IconFixturePolicy.current(.max, 0))
     }
 }
@@ -427,5 +427,32 @@ extension ExportSceneFixtureTests {
         }
         #expect(!studio.isExporting)
         #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+}
+
+extension ExportSceneFixtureTests {
+    @Test func invalidManifestFieldsReachSharedValidator() throws {
+        let url = Self.repoRootURL.appendingPathComponent("examples/faber.design.v1.json")
+        let original = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+        let root = try #require(original as? [String: Any])
+        let changes: [(String, String, Any, ExportSceneFixtureError)] = [
+            ("starter", "scriptVersion", "  \n", .missingRequiredField("starter.scriptVersion")),
+            ("starter", "excludeRandomLayerIDs", false, .randomLayerIDsMustBeExcluded),
+            ("spacingBinding", "allowedPoints", [4, 12, 8], .invalidSpacingBinding("allowedPoints must be [4, 8, 12]")),
+            ("spacingBinding", "line", -1, .invalidSpacingBinding("file, line, and symbol must be populated")),
+            ("safety", "allowRealExport", true, .unsafeFixturePolicy("allowRealExport must be false in fixture mode")),
+            ("baselineTimingSpec", "pairedRunsTarget", 4,
+                .invalidBaselineTimingSpec("pairedRunsTarget must be >= 5 and minimumPilotPairs >= 1")),
+            ("baselineTimingSpec", "medianReductionThresholdPercent", 29,
+                .invalidBaselineTimingSpec("metrics must be non-empty and medianReductionThresholdPercent >= 30")),
+        ]
+        for (section, key, value, error) in changes {
+            var document = root
+            var nested = try #require(root[section] as? [String: Any])
+            nested[key] = value
+            document[section] = nested
+            let data = try JSONSerialization.data(withJSONObject: document)
+            #expect(throws: error) { try ExportSceneFixtureValidator.decodeAndValidate(from: data) }
+        }
     }
 }

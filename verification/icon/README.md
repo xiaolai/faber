@@ -9,9 +9,9 @@ cargo build --manifest-path core/Cargo.toml --release --frozen -p faber-icon
 python3 verification/icon/check.py --model "$out/model" --rust core/target/release/faber-icon
 ```
 
-Eighteen functions and 87 postconditions cover missing metadata, canvas bounds, platform
+Twenty-one functions and 102 postconditions cover missing metadata, canvas bounds, platform
 plate resolution, layer positioning, selection after deletion, publication
-eligibility, repository rescan triggers, stale preview rejection, document-scoped undo, installation and rollback choices, application ID character filtering, export authorization, fixture launch status, timing thresholds, isolation, generation freshness and spacing. Token parsing and string-to-tag conversion are tested separately. The Rust tests independently enumerate every
+eligibility, repository rescan triggers, stale preview rejection, document-scoped undo, installation and rollback choices, application ID character filtering, export authorization, fixture launch status, timing thresholds, isolation, generation freshness, spacing, manifest header and binding validation, and duplicate target rejection. Token parsing and string-to-tag conversion are tested separately. The Rust tests independently enumerate every
 selection and destination for up to nine layers, checking that the resulting order is
 the expected stable permutation. The model assumes the host supplies accurate ranks.
 File safety, Unicode trimming, effect execution, layer rendering and Rust equivalence remain outside the proof.
