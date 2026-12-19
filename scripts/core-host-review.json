@@ -260,9 +260,9 @@
     "sha256": "fe6e9198e31b8e2b5ed832c6401a68f38083b1ad9c54febbe296a7dfec6bb195"
   },
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
-    "reason": "Sidebar, stage switching and keyboard shortcuts dispatch view model actions.",
+    "reason": "Displays a visible sync warning in each sidebar row until the daemon acknowledges the pin.",
     "role": "presentation",
-    "sha256": "81bc43721ecca419967c8631c531ba73a323270190313963c19886ef5bb3c391"
+    "sha256": "0681c5d4c150a66d947dd5b3177ab1fbc74e2a526aa7ea45898154775fe95925"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Renders first-frame progress and forwards focused gestures to the shared pin coordinator.",
@@ -320,9 +320,9 @@
     "sha256": "b7fd30613d52f0f71b39c5f7ffc5da24525b923d29bcd6237e97cebece3ea3f1"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
-    "reason": "Binds drafts to the current observation and reports placement rejection or acknowledgement from the daemon.",
+    "reason": "Tracks pin attempts across epoch and subscription replacement and surfaces placement and daemon acknowledgement errors.",
     "role": "adapter",
-    "sha256": "b583432450452503039a485f5bff93b48d1f02948fd14f31bfc1add5620ebacb"
+    "sha256": "6de6b5f6cc13264e7707d1f19a2a6872a9ec47527a5bd86812db3040e52b16c7"
   },
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Serializes UI dispatch and requests observation after user gestures.",
@@ -825,9 +825,9 @@
     "sha256": "6f79264eb1756c26921b919b91ba93b3bf2b1ddd47aead1b0f04574951b5dd25"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "Dispatches subscribed mobile and managed Linux preview producers and distinguishes external session acknowledgements.",
+    "reason": "Seeds and streams bound mobile capture without an accessibility read and tracks acknowledged remote session detachment.",
     "role": "adapter",
-    "sha256": "ca8fb6dd83a672bc4e09fd0be443948204a7f227f33299bbe77ec63d628addab"
+    "sha256": "940c84ef2f2152048622bf2fc16e1aedb8a8e4a2dc3f2521e77811e01fb25dc5"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -920,9 +920,9 @@
     "sha256": "d66a0c389f34e72e67aeb79d427f4bcd268bc3fd47ed3da2ac8d55335c2f1eac"
   },
   "Sources/FaberDaemonCore/PinRPC.swift": {
-    "reason": "Binds pin request fields and image measurements to Rust validation and review transitions.",
+    "reason": "Checks guest capture and client dimensions against separate desktop evidence before persisting a pin.",
     "role": "adapter",
-    "sha256": "4d1d77a48b21a2339d8cb2ce941d48f529348dbe075a45d4bfda889b1583f9f8"
+    "sha256": "e674285a01ecc065345aefc2265e362d6a26ea4f3af7fb2e920980a821f9be66"
   },
   "Sources/FaberDaemonCore/PinRecordStore.swift": {
     "reason": "Loads and saves local pin JSON and applies caller-supplied record edits.",
@@ -1260,19 +1260,19 @@
     "sha256": "ac898617f14eeb66dddf5f090a3fe9dd98cbe24899101663a80b9819268cf98a"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
-    "reason": "Invokes the native shell readiness probe inside an isolated desktop guest.",
+    "reason": "Reads the guest monitor geometry separately from the client launch viewport.",
     "role": "adapter",
-    "sha256": "a4e7b5b62517ef33b89af0311b6d91ce5c741ae1df17a61586bdd142dc32784b"
+    "sha256": "680070e07b1c0c181c6fdf2cf6b6e125e062980e5ebaac0cb11e101c73984ed3"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Routes inputs and captures to the same seat and retries read-only AT-SPI enumeration scoped to the managed PID.",
+    "reason": "Verifies the managed client PID and retries interrupted or temporarily empty AT-SPI observations.",
     "role": "adapter",
-    "sha256": "ea92e52e3aad623efc50ba1bbdf47b2cf641b4b88d4ce0a16ae6afeb715590b7"
+    "sha256": "09c2bf9955fc24bd70d38c919df51c844392132637b533cf2f48f962a3963159"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
-    "reason": "Checks compositor services, native Wayland sockets and IPC before reusing a Linux desktop.",
+    "reason": "Queries actual Sway output geometry, shell services and native sockets in the managed guest.",
     "role": "adapter",
-    "sha256": "f6535bfebfb1c80dcca1d4b4d7167bdfa2366a4020a3925184a368195d33e8ed"
+    "sha256": "c5b213948d1a8016f9e8821a4423725df4640d6d66c99dd7a657e390e75decb9"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
@@ -1500,14 +1500,14 @@
     "sha256": "d127b4157cd61a90060b44f50300595fa48940c209c44375ece8a4089d559af6"
   },
   "Sources/FaberRuntime/Virtualization/LocalVMModels.swift": {
-    "reason": "VM inventory, configuration and action receipts describe the virtualization boundary.",
+    "reason": "Encodes optional QEMU installation media topology for new configurations.",
     "role": "contract",
-    "sha256": "4c97b8ba8f4532fd888a5a48140a96fb5743e57da4bed43aa5272cf25fde3cca"
+    "sha256": "fc93004e1c7b4bfacc0e26d0a06d7fa685b305e70df9f531555e369ff346aac3"
   },
   "Sources/FaberRuntime/Virtualization/QEMUBackend.swift": {
-    "reason": "Native process, monitor and file operations using Rust VM ownership, signal and ISO decisions.",
+    "reason": "Attaches installer and signed driver media as separate read-only USB devices on newly configured guests.",
     "role": "adapter",
-    "sha256": "4d7c9131fe742cd5f33df3222cd514125734792f3cbde1d9d6a5901648b47912"
+    "sha256": "31946143f01a37c2a1b26ad7da5ef1de52c15947292b7c92a6c3bbc76bf7f6e7"
   },
   "Sources/FaberRuntime/Virtualization/ResourceGovernor.swift": {
     "reason": "Keeps the process lock and native capacity observations. Rust calculates guest budgets, charges, recovery maxima, activity, admission, eviction and resume checks.",
