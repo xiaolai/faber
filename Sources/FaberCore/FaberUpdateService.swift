@@ -1445,15 +1445,24 @@ public final class FaberMacUpdateInstaller {
         guard attach.exitCode == 0 else {
             throw FaberUpdateError.extractionFailed(attach.stderr)
         }
-        defer {
-            _ = try? runTool("/usr/bin/hdiutil", ["detach", mountDir.path, "-quiet"])
+        let extracted = Result<URL, Error> {
+            guard let mountedApp = findAppBundle(in: mountDir) else {
+                throw FaberUpdateError.extractionFailed("No .app bundle found in DMG.")
+            }
+            let copiedApp = stagingRoot.appendingPathComponent(mountedApp.lastPathComponent, isDirectory: true)
+            try FileManager.default.copyItem(at: mountedApp, to: copiedApp)
+            return copiedApp
         }
-        guard let mountedApp = findAppBundle(in: mountDir) else {
-            throw FaberUpdateError.extractionFailed("No .app bundle found in DMG.")
+        // Indexing can briefly hold the mounted volume. Never force-detach it
+        // or declare the update staged while cleanup is still outstanding.
+        var failure = ""
+        for attempt in 0..<3 {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.2 * Double(attempt)) }
+            let status = try runTool("/usr/bin/hdiutil", ["detach", mountDir.path])
+            if status.exitCode == 0 { return try extracted.get() }
+            failure = status.stderr
         }
-        let copiedApp = stagingRoot.appendingPathComponent(mountedApp.lastPathComponent, isDirectory: true)
-        try FileManager.default.copyItem(at: mountedApp, to: copiedApp)
-        return copiedApp
+        throw FaberUpdateError.extractionFailed("Cannot detach update image. " + failure)
     }
 
     private nonisolated static func verifyPublisherAndCodeSignature(

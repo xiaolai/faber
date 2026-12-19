@@ -1,5 +1,6 @@
 #if !FABER_APP_STORE
 import Foundation
+import Synchronization
 @testable import FaberCore
 import Testing
 #if canImport(CryptoKit)
@@ -608,7 +609,12 @@ struct FaberUpdateServiceTests {
         }
 
         // 1. Success path: real hdiutil attach -> copy -> detach; mount point must be detached afterwards.
+        let detachAttempts = Mutex(0)
         let acceptingInstaller = FaberMacUpdateInstaller(session: session) { exe, args in
+            if exe == "/usr/bin/hdiutil", args.first == "detach" {
+                let first = detachAttempts.withLock { count in count += 1; return count == 1 }
+                if first { return (1, "device busy") }
+            }
             if exe == "/usr/bin/codesign" {
                 if args.first == "-dvv" { return (0, "TeamIdentifier=TEAM_FABER1\n") }
                 if args.first == "--verify" { return (0, "") }
@@ -621,6 +627,7 @@ struct FaberUpdateServiceTests {
         ) { _ in }
         defer { try? fm.removeItem(at: staged.stagingRootURL) }
         #expect(fm.fileExists(atPath: staged.stagedAppURL.appendingPathComponent("Contents/Helpers/faberd").path))
+        #expect(detachAttempts.withLock { $0 } >= 2)
         #expect(hdiutilInfoContains(staged.stagingRootURL.path) == false)
 
         // 2. Failure after DMG mount: mismatched publisher must still detach DMG and remove staging directory.
