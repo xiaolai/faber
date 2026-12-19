@@ -18,6 +18,7 @@ struct ParityWebDriverTests {
         let explicit = Site(["FABER_W3C_RUNNER": "dedicated-test-machine"])
         #if FABER_DEV
         #expect(explicit == .dedicatedRunner)
+        #expect(explicit.identity != Site.guest.identity)
         #expect(explicit.command("/usr/bin/curl", ["-q"]).executable == "/usr/bin/curl")
         #else
         #expect(explicit == .guest)

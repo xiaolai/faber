@@ -96,7 +96,7 @@ struct RuntimeSessions: SessionRuntime {
         self.webPool = WebDriverPool(
             artifactsURL: paths.directory.appendingPathComponent("web-driver"),
             factory: webTransportFactory,
-            guestTransport: GuestWebDriverTransport(executor: windows.executor),
+            guestTransport: GuestWebDriverTransport(executor: windows.executor, environment: ProcessInfo.processInfo.environment),
             w3cClient: w3cClient,
             w3cEndpoints: w3cEndpoints,
             w3cGuestBundles: w3cGuestBundles
@@ -365,7 +365,7 @@ struct RuntimeSessions: SessionRuntime {
                 "driverVersion": w3cSession.proof.driverVersion,
                 "bundleIdentifier": w3cSession.proof.bundleIdentifier,
                 "w3cSessionId": w3cSession.sessionId,
-                "w3cGuest": LocalVMManager.defaultVMName(for: .macos),
+                "w3cGuest": webPool.siteIdentity,
                 "w3cEndpoint": w3cSession.endpoint.absoluteString,
                 "captureMode": w3cSession.proof.captureMode.rawValue,
                 "accessibilitySource": w3cSession.proof.accessibilitySource.rawValue,
@@ -856,6 +856,7 @@ private final class WebDriverPool: @unchecked Sendable {
 
     private let artifactsURL: URL
     private let factory: (@Sendable () throws -> any WebContextTransport)?
+    let siteIdentity: String
     private let guestTransport: GuestWebDriverTransport?
     private let w3cClient: W3CWebDriverClient
     private let w3cEndpoints: [WebBrowserProduct: URL]
@@ -881,6 +882,7 @@ private final class WebDriverPool: @unchecked Sendable {
     ) {
         self.artifactsURL = artifactsURL
         self.factory = factory
+        self.siteIdentity = guestTransport.identity
         self.guestTransport = w3cClient == nil && w3cGuestBundles == nil ? guestTransport : nil
         self.w3cClient = w3cClient ?? W3CWebDriverClient(transport: guestTransport)
         self.w3cEndpoints = w3cEndpoints ?? Self.defaultW3CEndpoints()
@@ -926,12 +928,15 @@ private final class WebDriverPool: @unchecked Sendable {
         }
         guard let w3cSessionId = live.metadata["w3cSessionId"], !w3cSessionId.isEmpty,
               let endpointStr = live.metadata["w3cEndpoint"], let endpoint = URL(string: endpointStr),
-              live.metadata["w3cGuest"] == LocalVMManager.defaultVMName(for: .macos)
+              live.metadata["w3cGuest"] == siteIdentity
         else {
             throw JSONRPCError.offline("Cannot verify persisted WebDriver guest identity.")
         }
         let productRaw = live.metadata["browserProductKey"] ?? live.device ?? live.metadata["browserProduct"] ?? ""
         let product = try WebBrowserProduct.parse(productRaw)
+        guard w3cEndpoints[product] == endpoint else {
+            throw JSONRPCError.offline("Configured WebDriver endpoint changed. Start a new browser session.")
+        }
         let browserVersion = live.metadata["browserVersion"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let driverVersion = live.metadata["driverVersion"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard AdapterWorkflow.restoreDriver(

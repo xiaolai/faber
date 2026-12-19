@@ -860,9 +860,9 @@
     "sha256": "2c49e890af590266a0ba844c94ef35f7098a8dc8a9f02f0aa0f2433745f64313"
   },
   "Sources/FaberDaemonCore/GuestWebDriverTransport.swift": {
-    "reason": "Routes driver HTTP requests to the configured execution site.",
-    "role": "transport",
-    "sha256": "e0c2cb84063749e5240d800c6ef6235fe4844c238d90fa3fccf6c1566f2abc33"
+    "reason": "Distinguishes isolated guest and explicitly selected dev runner during browser recovery.",
+    "role": "adapter",
+    "sha256": "d3d4140814bed7d4515866d47580b355cf034e14c1f659cc0da1e00ace9c23bb"
   },
   "Sources/FaberDaemonCore/LedgerStatement.swift": {
     "reason": "Maps journal operations to the Rust SQL catalog.",
@@ -992,7 +992,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Obtains native or browser frame data from the bound driver, including on reopen.",
     "role": "adapter",
-    "sha256": "c6443e250e5805891ae29d44c85556627a576327d8a3e29abc55a9bb5d3a30dc"
+    "sha256": "566d9517497e67b0fe03d541b92e5e3352bf79cb4b598d55dacb755809bede02"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",

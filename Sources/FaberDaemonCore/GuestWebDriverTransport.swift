@@ -22,6 +22,15 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
             self = .guest
         }
 
+        var identity: String {
+            switch self {
+            case .guest: LocalVMManager.defaultVMName(for: .macos)
+            #if FABER_DEV
+            case .dedicatedRunner: "dedicated-test-machine"
+            #endif
+            }
+        }
+
         func command(_ executable: String, _ arguments: [String]) -> RuntimeCommandSpec {
             switch self {
             case .guest:
@@ -46,6 +55,7 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
     }
 
     private let site: Site
+    var identity: String { site.identity }
 
     init(executor: any RuntimeCommandExecutor, environment: [String: String] = [:]) {
         self.executor = executor
