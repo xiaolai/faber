@@ -9,10 +9,10 @@ package enum LiveWallPolicy {
     }
 
     package static func failingText(_ node: InspectNode) -> Bool {
-        let role = node.role.lowercased()
+        let title = bytes(node.role) { faber_wall_string_v1(0, $0) }
         let cjk = (node.text ?? node.name).unicodeScalars.contains { faber_wall_cjk_v1($0.value) }
         return faber_wall_text_v1(node.truncated == true,
-            role.contains("heading") || role.contains("navigation"), !node.name.isEmpty, cjk,
+            title, !node.name.isEmpty, cjk,
             node.fontSizePt ?? 0, node.lineHeightPt ?? .nan)
     }
 
@@ -32,16 +32,86 @@ package enum LiveWallPolicy {
 
     package static func missing(platform: FaberPlatform, implemented: Bool, available: Bool, host: String) -> Bool {
         faber_wall_missing_v1(ProjectTargetPolicy.platformID(platform), implemented, available,
-                              !host.isEmpty && host != "local")
+                              bytes(host) { faber_wall_string_v1(1, $0) })
     }
 
     package static func stale(_ message: String, missing: Bool, available: Bool, mac: Bool,
                               allow: Bool, host: String) -> Bool {
-        let lower = message.lowercased()
-        let active = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return faber_wall_error_v1(missing, available, mac, allow, !active.isEmpty && active != "local",
-            lower.contains(active), lower.contains("/usr/bin/ssh"), lower.contains("nonexistent.invalid"),
-            lower.contains("not authorized to send apple events to system events") || lower.contains("(-1743)"),
-            lower.contains("/usr/sbin/screencapture"))
+        bytes(message) { text in
+            bytes(host) { faber_wall_stale_message_v1(text, $0, missing, available, mac, allow) }
+        }
+    }
+
+    private static func bytes<T>(_ value: String, _ run: (FaberWallString) -> T) -> T {
+        var copy = value
+        return copy.withUTF8 { run(FaberWallString(data: $0.baseAddress, count: $0.count)) }
+    }
+
+    package static func fileManifest(_ ext: String) -> Bool {
+        bytes(ext) { faber_wall_string_v1(2, $0) }
+    }
+
+    package static func attach(_ platform: FaberPlatform) -> Bool {
+        faber_wall_attach_v1(ProjectTargetPolicy.platformID(platform))
+    }
+
+    package static func replace(current: UInt64, next: UInt64) -> Bool {
+        faber_wall_replace_v1(current, next)
+    }
+
+    package enum BundleSource: UInt8 { case none, manifest, custom }
+    package static func bundle(_ platform: FaberPlatform, custom: Bool) -> BundleSource {
+        BundleSource(rawValue: faber_wall_bundle_v1(ProjectTargetPolicy.platformID(platform), custom)) ?? .none
+    }
+
+    package enum Navigation: UInt8 { case keep, report, clear }
+    package static func navigation(_ error: String?, current: String?, previous: String?, loading: Bool) -> Navigation {
+        let result = bytes(error ?? "") { message in
+            bytes(current ?? "") {
+                faber_wall_navigation_v1(message, $0, loading, current != nil && previous == current)
+            }
+        }
+        return Navigation(rawValue: result) ?? .keep
+    }
+
+    package enum Frame: UInt8 { case clearError, error, show }
+    package static func restore(error: String?, path: String) -> Frame {
+        Frame(rawValue: faber_wall_restore_v1(error?.isEmpty == false, !path.isEmpty)) ?? .clearError
+    }
+
+    package static func visible(platform: Bool, route: Bool) -> Bool {
+        faber_wall_visible_v1(platform, route)
+    }
+
+    package static func pinNote(_ note: String?, draft: String, title: String) -> String {
+        let value = note ?? draft
+        var out = [UInt8](repeating: 0, count: max(value.utf8.count, 32 + title.utf8.count))
+        let capacity = out.count
+        let size = bytes(value) { candidate in
+            bytes(title) { faber_wall_note_v1(note != nil, candidate, $0, &out, capacity) }
+        }
+        return String(decoding: out.prefix(size), as: UTF8.self)
+    }
+
+    package enum Edit: UInt8 { case update = 1, remove, clear }
+    package enum PinChange: UInt8 { case keep, update, remove }
+    package static func pin(_ edit: Edit, matches: Bool, handled: Bool) -> PinChange {
+        PinChange(rawValue: faber_wall_pin_v1(edit.rawValue, matches, handled)) ?? .keep
+    }
+}
+
+extension LiveWallPolicy {
+    package enum Recovery { case retire, disconnect, retry(delay: Int, count: UInt64) }
+    package static func recovery(active: Bool, error: Error, retries: UInt64) -> Recovery {
+        let plan = faber_wall_recovery_v1(active, error is POSIXError, retries)
+        switch plan.action {
+        case 0: return .retire
+        case 2: return .retry(delay: Int(plan.delay), count: plan.count)
+        default: return .disconnect
+        }
+    }
+
+    package static func advance(_ generation: UInt64, incoming: UInt64) -> UInt64 {
+        faber_wall_advance_v1(generation, incoming)
     }
 }

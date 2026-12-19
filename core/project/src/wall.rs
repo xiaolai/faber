@@ -124,6 +124,202 @@ pub extern "C" fn faber_wall_error_v1(
         mac && capture && !remote && !allow,
     )
 }
+
+#[no_mangle]
+pub extern "C" fn faber_wall_replace_v1(current: u64, next: u64) -> bool {
+    next >= current
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_pin_v1(op: u8, same: bool, handled: bool) -> u8 {
+    match (op, same, handled) {
+        (1, true, false) => 1,
+        (2, true, _) | (3, _, _) => 2,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_visible_v1(platform: bool, route: bool) -> bool {
+    platform && route
+}
+
+pub fn navigation(error: bool, duplicate: bool, loading: bool, transient: bool) -> u8 {
+    match (error, duplicate, loading, transient) {
+        (true, false, _, _) => 1,
+        (false, _, false, true) => 2,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_bundle_v1(platform: u8, custom: bool) -> u8 {
+    match platform {
+        1 if custom => 2,
+        1..=4 | 6 => 1,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_restore_v1(error: bool, path: bool) -> u8 {
+    if error {
+        1
+    } else if path {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_attach_v1(platform: u8) -> bool {
+    matches!(platform, 1 | 5)
+}
+pub fn note(explicit: bool, empty: bool) -> u8 {
+    if empty {
+        2
+    } else {
+        u8::from(!explicit)
+    }
+}
+
+#[repr(C)]
+pub struct WallString {
+    pub data: *const u8,
+    pub count: usize,
+}
+impl WallString {
+    unsafe fn text(&self) -> Option<&str> {
+        if self.count == 0 {
+            return Some("");
+        }
+        if self.data.is_null() || self.count > isize::MAX as usize {
+            return None;
+        }
+        std::str::from_utf8(unsafe { std::slice::from_raw_parts(self.data, self.count) }).ok()
+    }
+}
+/// # Safety
+/// Both strings must reference readable UTF-8 storage for this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_wall_navigation_v1(
+    error: WallString,
+    current: WallString,
+    loading: bool,
+    previous: bool,
+) -> u8 {
+    let (Some(error), Some(current)) = (unsafe { error.text() }, unsafe { current.text() }) else {
+        return 0;
+    };
+    navigation(
+        !error.is_empty(),
+        error == current,
+        loading,
+        previous || current.starts_with("HTTP ") || current.to_lowercase().contains("connect"),
+    )
+}
+/// # Safety
+/// Both strings must reference readable UTF-8 storage for this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_wall_stale_message_v1(
+    message: WallString,
+    host: WallString,
+    missing: bool,
+    available: bool,
+    mac: bool,
+    allow: bool,
+) -> bool {
+    let (Some(message), Some(host)) = (unsafe { message.text() }, unsafe { host.text() }) else {
+        return false;
+    };
+    let message = message.to_lowercase();
+    let host = host.trim().to_lowercase();
+    faber_wall_error_v1(
+        missing,
+        available,
+        mac,
+        allow,
+        !host.is_empty() && host != "local",
+        message.contains(&host),
+        message.contains("/usr/bin/ssh"),
+        message.contains("nonexistent.invalid"),
+        message.contains("not authorized to send apple events to system events")
+            || message.contains("(-1743)"),
+        message.contains("/usr/sbin/screencapture"),
+    )
+}
+/// # Safety
+/// The string must reference readable UTF-8 storage for this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_wall_string_v1(kind: u8, s: WallString) -> bool {
+    let Some(s) = (unsafe { s.text() }) else {
+        return false;
+    };
+    match kind {
+        0 => {
+            let role = s.to_lowercase();
+            role.contains("heading") || role.contains("navigation")
+        }
+        1 => !s.is_empty() && s != "local",
+        2 => s.eq_ignore_ascii_case("json"),
+        _ => false,
+    }
+}
+/// # Safety
+/// The two inputs must be readable and the output must be writable for capacity bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_wall_note_v1(
+    explicit: bool,
+    value: WallString,
+    title: WallString,
+    output: *mut u8,
+    capacity: usize,
+) -> usize {
+    let (Some(value), Some(title)) = (unsafe { value.text() }, unsafe { title.text() }) else {
+        return 0;
+    };
+    let trimmed = value.trim();
+    let fallback;
+    let text = if note(explicit, trimmed.is_empty()) == 2 {
+        fallback = format!("Visual issue pinned on {title}");
+        fallback.as_str()
+    } else {
+        trimmed
+    };
+    if text.len() > capacity || output.is_null() {
+        return 0;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), output, text.len()) }
+    text.len()
+}
+
+pub fn recovery(active: bool, outage: bool, count: u64, delayed: bool) -> u64 {
+    if !active {
+        0
+    } else if outage && count < 3 && delayed {
+        2
+    } else {
+        1
+    }
+}
+#[repr(C)]
+pub struct RecoveryPlan {
+    pub action: u8,
+    pub delay: u16,
+    pub count: u64,
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_recovery_v1(active: bool, outage: bool, count: u64) -> RecoveryPlan {
+    let delay = faber_wall_backoff_v1(outage, count);
+    let action = recovery(active, outage, count, delay != 0) as u8;
+    RecoveryPlan {
+        action,
+        delay,
+        count: if action == 2 { count + 1 } else { count },
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_advance_v1(current: u64, incoming: u64) -> u64 {
+    current.max(incoming)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

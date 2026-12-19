@@ -38,3 +38,112 @@ extension WorkbenchWorkflow {
         faber_focus_rank_v1(selected, frame, session)
     }
 }
+
+extension WorkbenchWorkflow {
+    package enum Keyboard: UInt8 { case reject, key, text }
+
+    package static func keyboard(blocked: Bool, key: Bool, text: String, controls: Bool) -> Keyboard {
+        let restricted = controls || text.unicodeScalars.contains { faber_workbench_scalar_v1($0.value) }
+        return Keyboard(rawValue: faber_workbench_key_v1(blocked, key, !text.isEmpty, restricted)) ?? .reject
+    }
+
+    package static func dispatch(current: Bool, same: Bool, action: ActRequest.Action,
+                                 previous: ActRequest.Action?, count: Int) -> (operation: Input, delta: [Double]) {
+        let plan = faber_workbench_dispatch_v1(current, same, action.op == .scroll, previous?.op == .scroll,
+            UInt64(clamping: count), previous?.delta?.first ?? .nan, previous?.delta?.last ?? .nan,
+            action.delta?.first ?? .nan, action.delta?.last ?? .nan)
+        return (Input(rawValue: plan.operation) ?? .reject, [plan.x, plan.y])
+    }
+
+    package static func pixel(_ position: Double, _ size: Int) -> Double {
+        faber_workbench_pixel_v1(position, UInt64(clamping: size))
+    }
+
+    package static func duration(_ seconds: Double) -> UInt { UInt(faber_workbench_duration_v1(seconds)) }
+    package static func tap(x: Double, y: Double) -> Bool { faber_workbench_tap_v1(x, y) }
+    package static func running(bound: Bool, asleep: Bool) -> Bool { faber_workbench_running_v1(bound, asleep) }
+
+    package static func reopen(local: Bool, file: Bool, png: Bool, replace: Bool) -> Bool {
+        faber_workbench_reopen_v1(local, file, png, replace)
+    }
+
+    package enum Restore: UInt8 { case keep, live, sampled }
+    package static func resubscribe(media: String?, last: String?, sampled: Bool) -> Restore {
+        Restore(rawValue: faber_workbench_resubscribe_v1(media != nil, media == last, last != nil, sampled)) ?? .keep
+    }
+
+    package static func precedes(_ left: Int, _ right: Int, classesDiffer: Bool, desktop: Bool, name: Bool) -> Bool {
+        faber_workbench_order_v1(left != right, left < right, classesDiffer, desktop, name)
+    }
+}
+
+extension WorkbenchWorkflow {
+    package enum VerificationEffect: UInt8 { case ignore, local, remote }
+    package static func verification(context: Bool, unchanged: Bool, reply: PinRecord?,
+                                     original: PinRecord) -> VerificationEffect {
+        let identity = reply?.pinId == original.pinId && reply?.projectId == original.projectId
+            && reply?.targetId == original.targetId
+        return VerificationEffect(rawValue: faber_workbench_verify_pin_v1(context, unchanged, reply != nil, identity)) ?? .ignore
+    }
+
+    package static func provision(_ status: String?) -> Bool {
+        var value = status ?? ""
+        return value.withUTF8 { faber_workbench_provision_v1($0.baseAddress, $0.count) }
+    }
+
+    package enum Drain: UInt8 { case keep, drop, send }
+    package static func drain(failure: Bool = false, same: Bool = false,
+                               current: Bool = false, head: Bool = false) -> Drain {
+        Drain(rawValue: faber_workbench_drain_v1(failure, same, current, head)) ?? .drop
+    }
+}
+
+/// Native input payloads stay typed. Rust defines admission, queue order,
+/// coalescing, cancellation and survivor selection for each source.
+package struct PreviewPayloads<Source: Equatable> {
+    private var rows: [(Source, ActRequest.Action)] = []
+    package init() {}
+
+    private mutating func project(_ operation: UInt8, matching: Source? = nil) {
+        guard !rows.isEmpty else { return }
+        var flags: [UInt8] = rows.map { $0.0 == matching ? 1 : 0 }
+        let count = flags.count
+        guard faber_queue_project_v1(operation, &flags, count) else {
+            rows.removeAll()
+            return
+        }
+        rows = zip(rows, flags).compactMap { $1 == 1 ? $0 : nil }
+    }
+
+    package mutating func invalidate(context: Bool = false, held: Bool = false, pin: Bool = false) {
+        if faber_queue_invalidate_v1(context, held, pin) { rows.removeAll() }
+    }
+
+    package mutating func enqueue(_ action: ActRequest.Action, source: Source, current: Bool) -> WorkbenchWorkflow.Input {
+        let plan = WorkbenchWorkflow.dispatch(current: current, same: rows.last?.0 == source,
+            action: action, previous: rows.last?.1, count: rows.count)
+        let payload: ActRequest.Action?
+        switch plan.operation {
+        case .reject: return .reject
+        case .append: payload = action
+        case .cancel: payload = nil
+        case .merge:
+            guard let merged = try? ActRequest.Action(op: .scroll, norm: action.norm, delta: plan.delta)
+            else { return .reject }
+            payload = merged
+        }
+        project(plan.operation.rawValue)
+        if let payload { rows.append((source, payload)) }
+        return plan.operation
+    }
+
+    package mutating func take() -> (Source, ActRequest.Action)? {
+        let head = rows.first
+        project(5)
+        return head
+    }
+
+    package mutating func failed(_ source: Source) {
+        project(4, matching: source)
+    }
+}

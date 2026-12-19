@@ -38,11 +38,8 @@ enum WorkbenchManifestStore {
         return built.sorted { lhs, rhs in
             let lhsRank = ProjectTargetPolicy.rank(lhs.platform)
             let rhsRank = ProjectTargetPolicy.rank(rhs.platform)
-            if lhsRank != rhsRank { return lhsRank < rhsRank }
-            if lhs.deviceClass != rhs.deviceClass {
-                return lhs.deviceClass == .desktop
-            }
-            return lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending
+            return WorkbenchWorkflow.precedes(lhsRank, rhsRank, classesDiffer: lhs.deviceClass != rhs.deviceClass,
+                desktop: lhs.deviceClass == .desktop, name: lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending)
         }
     }
 

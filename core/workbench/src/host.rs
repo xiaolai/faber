@@ -61,6 +61,188 @@ pub extern "C" fn faber_focus_rank_v1(selected: bool, frame: bool, session: bool
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_workbench_key_v1(
+    blocked: bool,
+    key: bool,
+    text: bool,
+    restricted: bool,
+) -> u8 {
+    match (blocked, key, text, restricted) {
+        (false, true, _, _) => 1,
+        (false, false, true, false) => 2,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_scalar_v1(s: u32) -> bool {
+    matches!(s, 0xf700..=0xf8ff)
+}
+pub fn preview_dispatch(
+    current: bool,
+    same: bool,
+    scroll: bool,
+    previous: bool,
+    bounded: bool,
+    count: u64,
+) -> u8 {
+    let merge = faber_preview_effect_v1(current, same, scroll, previous) == 2 && bounded;
+    crate::faber_input_queue_v1(current, merge, count)
+}
+#[repr(C)]
+pub struct ScrollPlan {
+    pub operation: u8,
+    pub x: f64,
+    pub y: f64,
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_dispatch_v1(
+    current: bool,
+    same: bool,
+    scroll: bool,
+    previous: bool,
+    count: u64,
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+) -> ScrollPlan {
+    let (x, y) = (x + dx, y + dy);
+    let bounded = x.abs() <= 65535. && y.abs() <= 65535.;
+    ScrollPlan {
+        operation: preview_dispatch(current, same, scroll, previous, bounded, count),
+        x,
+        y,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_reopen_v1(
+    local: bool,
+    file: bool,
+    png: bool,
+    replace: bool,
+) -> bool {
+    local && file && png && replace
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_running_v1(bound: bool, asleep: bool) -> bool {
+    bound && !asleep
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_resubscribe_v1(
+    media: bool,
+    same: bool,
+    other: bool,
+    sampled: bool,
+) -> u8 {
+    if !media || (!same && other) {
+        0
+    } else {
+        1 + u8::from(sampled)
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_order_v1(
+    diff: bool,
+    less: bool,
+    classes: bool,
+    desktop: bool,
+    name: bool,
+) -> bool {
+    if diff {
+        less
+    } else if classes {
+        desktop
+    } else {
+        name
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_duration_v1(seconds: f64) -> u64 {
+    ((seconds * 1000.) as u64).clamp(80, 1500)
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_pixel_v1(position: f64, size: u64) -> f64 {
+    (position * size as f64)
+        .max(0.)
+        .min(size.saturating_sub(1) as f64)
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_tap_v1(x: f64, y: f64) -> bool {
+    x.hypot(y) < 4.
+}
+
+#[no_mangle]
+pub extern "C" fn faber_workbench_drain_v1(
+    failure: bool,
+    same: bool,
+    current: bool,
+    head: bool,
+) -> u8 {
+    match (failure, same, current, head) {
+        (true, true, _, _) => 1,
+        (false, _, true, true) => 2,
+        (false, _, false, true) => 1,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_verify_pin_v1(
+    context: bool,
+    unchanged: bool,
+    remote: bool,
+    valid: bool,
+) -> u8 {
+    match (context, unchanged, remote, valid) {
+        (true, true, false, _) => 1,
+        (true, true, true, true) => 2,
+        _ => 0,
+    }
+}
+pub fn target_flags(unknown: bool, incompatible: bool) -> bool {
+    unknown || incompatible
+}
+/// # Safety
+/// The status buffer must contain count initialized bytes and remain valid during this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_workbench_provision_v1(data: *const u8, count: usize) -> bool {
+    if data.is_null() || count > isize::MAX as usize {
+        return false;
+    }
+    let status = unsafe { std::slice::from_raw_parts(data, count) };
+    target_flags(status == b"UNKNOWN", status == b"INCOMPATIBLE")
+}
+
+pub fn projection(operation: u64, last: bool) -> bool {
+    operation != 3 && !(operation == 2 && last)
+}
+#[no_mangle]
+pub extern "C" fn faber_queue_invalidate_v1(context: bool, held: bool, pin: bool) -> bool {
+    context || held || pin
+}
+/// # Safety
+/// The buffer holds count mutable bytes. For a failure these are source
+/// equality flags. On return they indicate which payloads must survive.
+#[no_mangle]
+pub unsafe extern "C" fn faber_queue_project_v1(
+    operation: u8,
+    flags: *mut u8,
+    count: usize,
+) -> bool {
+    if operation > 5 || count > 128 || flags.is_null() {
+        return false;
+    }
+    let rows = unsafe { std::slice::from_raw_parts_mut(flags, count) };
+    for (i, row) in rows.iter_mut().enumerate() {
+        *row = u8::from(match operation {
+            4 => faber_workbench_drain_v1(true, *row == 1, false, false) == 0,
+            5 => faber_workbench_drain_v1(false, false, false, i == 0) == 0,
+            _ => projection(u64::from(operation), i + 1 == count),
+        });
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

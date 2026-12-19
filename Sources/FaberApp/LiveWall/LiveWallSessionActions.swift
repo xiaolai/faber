@@ -29,7 +29,7 @@ extension LiveWallViewModel {
 
     #if canImport(Virtualization)
     func attachVirtualMachine(_ vm: VZVirtualMachine, for platform: LivePlatform) {
-        guard platform == .macos || platform == .linux else { return }
+        guard LiveWallPolicy.attach(platform.faberPlatform) else { return }
         attachedVirtualMachines[platform] = vm
     }
     #endif
@@ -119,7 +119,7 @@ extension LiveWallViewModel {
         switch result {
         case .success(let session):
             activeSessions[platform] = session
-            if platform == .macos || platform == .linux {
+            if LiveWallPolicy.attach(platform.faberPlatform) {
                 attachedVMMetadata[platform] = session
             }
             if platform == .web {

@@ -149,13 +149,17 @@ extension WorkbenchViewModel {
     func reverifyPin(id: String) async {
         guard let original = pins.first(where: { $0.pinId == id }) else { return }
         let context = projectContext
-        if daemonConnected, let updated = try? await daemonClient.verifyPin(pinId: id) {
-            let index = pins.firstIndex(where: { $0.pinId == id })
-            guard WorkbenchWorkflow.acceptPinReply(
-                current: context == projectContext,
-                identity: updated.pinId == id && updated.projectId == original.projectId && updated.targetId == original.targetId,
-                pending: index.map { pins[$0] == original } ?? false, present: index != nil
-            ), let index else { return }
+        let reply = daemonConnected ? try? await daemonClient.verifyPin(pinId: id) : nil
+        let index = pins.firstIndex(of: original)
+        switch WorkbenchWorkflow.verification(context: context == projectContext, unchanged: index != nil,
+                                               reply: reply, original: original) {
+        case .ignore: return
+        case .local:
+            let state = localPinVerification(id: id)
+            setPinVerification(id: id, verifyState: state, afterSha: original.afterSha256)
+            lastPinFeedback = PinVerifyBadge.title(state)
+        case .remote:
+            guard let updated = reply, let index else { return }
             pins[index] = updated
             lastPinFeedback = updated.verifyState.map(PinVerifyBadge.title) ?? "Re-verified"
             await refreshSessionsFromDaemon(preservingErrors: true)
@@ -163,13 +167,7 @@ extension WorkbenchViewModel {
             if let refreshed = targetState(id: updated.targetId), let sid = refreshed.sessionId {
                 await refreshInspectionAndAudit(targetId: refreshed.id, sessionId: sid, epoch: refreshed.epoch)
             }
-            return
         }
-        guard context == projectContext, pins.contains(original) else { return }
-        let state = localPinVerification(id: id)
-        let after = pins.first(where: { $0.pinId == id })?.afterSha256
-        setPinVerification(id: id, verifyState: state, afterSha: after)
-        lastPinFeedback = PinVerifyBadge.title(state)
     }
 
     /// Only human confirmation resolves a pin (`status = .resolved`).

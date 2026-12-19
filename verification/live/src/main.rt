@@ -111,6 +111,99 @@ pub fn stale(missing:u64,available:u64,obsolete:u64,local_blocked:u64)->u64
     if missing == 1 || local_blocked == 1 || (available == 1 && obsolete == 1) {1} else {0}
 }
 
+#[total]
+pub fn replacement(current:u64,next:u64)->u64
+    ensures { next < current → result ≡ 0 }
+    ensures { next ≡ current → result ≡ 1 }
+    ensures { current < next → result ≡ 1 }
+{
+    if next < current {0} else {1}
+}
+
+#[total]
+pub fn pin(op:u64,same:u64,handled:u64)->u64
+    ensures { same ≡ 0 → op ≡ 1 → result ≡ 0 }
+    ensures { handled ≡ 1 → op ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → (op ≡ 1) × (same ≡ 1) × (handled ≡ 0) }
+    ensures { op ≡ 3 → result ≡ 2 }
+    ensures { op ≡ 2 → same ≡ 1 → result ≡ 2 }
+{
+    if op == 3 || (op == 2 && same == 1) {2}
+    else if op == 1 && same == 1 && handled == 0 {1} else {0}
+}
+
+#[total]
+pub fn visible(platform:u64,route:u64)->u64
+    ensures { result ≡ 1 → (platform ≡ 1) × (route ≡ 1) }
+    ensures { platform ≡ 1 → route ≡ 1 → result ≡ 1 }
+{
+    if platform == 1 && route == 1 {1} else {0}
+}
+
+#[total]
+pub fn navigation(error:u64,duplicate:u64,loading:u64,transient:u64)->u64
+    ensures { result ≡ 2 → (error ≡ 0) × (loading ≡ 0) × (transient ≡ 1) }
+    ensures { error ≡ 1 → duplicate ≡ 1 → result ≡ 0 }
+    ensures { error ≡ 1 → duplicate ≡ 0 → result ≡ 1 }
+{
+    if error == 1 && duplicate == 0 {1}
+    else if error == 0 && loading == 0 && transient == 1 {2} else {0}
+}
+
+#[total]
+pub fn bundle(platform:u64,custom:u64)->u64
+    ensures { platform ≡ 7 → result ≡ 0 }
+    ensures { platform ≡ 5 → result ≡ 0 }
+    ensures { result ≡ 2 → (platform ≡ 1) × (custom ≡ 1) }
+{
+    if platform == 1 && custom == 1 {2}
+    else if platform == 1 || platform == 2 || platform == 3 || platform == 4 || platform == 6 {1} else {0}
+}
+
+#[total]
+pub fn restore(error:u64,path:u64)->u64
+    ensures { error ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 2 → (error ≡ 0) × (path ≡ 1) }
+{
+    if error != 0 {1} else if path == 1 {2} else {0}
+}
+
+#[total]
+pub fn attach(platform:u64)->u64
+    ensures { result ≡ 1 → (platform ≡ 1) ⊎ (platform ≡ 5) }
+    ensures { platform ≡ 1 → result ≡ 1 }
+    ensures { platform ≡ 5 → result ≡ 1 }
+{
+    if platform == 1 || platform == 5 {1} else {0}
+}
+
+#[total]
+pub fn note(explicit:u64,empty:u64)->u64
+    ensures { explicit ≡ 0 → empty ≡ 0 → result ≡ 1 }
+    ensures { empty ≡ 1 → result ≡ 2 }
+    ensures { explicit ≡ 1 → empty ≡ 0 → result ≡ 0 }
+{
+    if empty == 1 {2} else if explicit == 0 {1} else {0}
+}
+
+#[total]
+pub fn recovery(active:u64,outage:u64,count:u64,delay:u64)->u64
+    ensures { active ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (active ≡ 1) × (outage ≡ 1) × (count < 3) }
+    ensures { active ≡ 1 → 2 < count → result ≡ 1 }
+{
+    if active != 1 {0} else if outage == 1 && count < 3 && delay != 0 {2} else {1}
+}
+
+#[total]
+pub fn advance(current:u64,incoming:u64)->u64
+    ensures { incoming < current → result ≡ current }
+    ensures { current < incoming → result ≡ incoming }
+    ensures { current ≡ incoming → result ≡ current }
+{
+    if incoming < current {current} else {incoming}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -125,6 +218,6 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let g:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e));
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f));
     }
 }

@@ -349,6 +349,112 @@ pub fn pin_scenario(desktop:u64,applied:u64) -> u64
     else if applied == 1 { 1 } else { 0 }
 }
 
+#[total]
+pub fn keyboard(blocked:u64,key:u64,text:u64,restricted:u64)->u64
+    ensures { blocked ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → (blocked ≡ 0) × (key ≡ 1) }
+    ensures { result ≡ 2 → (blocked ≡ 0) × (text ≡ 1) × (restricted ≡ 0) }
+{
+    if blocked != 0 {0} else if key == 1 {1} else if text == 1 && restricted == 0 {2} else {0}
+}
+
+#[total]
+pub fn dispatch(current:u64,same:u64,scroll:u64,previous:u64,bounded:u64,count:u64)->u64
+    ensures { current ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (same ≡ 1) × (scroll ≡ 1) × (previous ≡ 1) × (bounded ≡ 1) }
+    ensures { result ≡ 1 → count < 128 }
+    ensures { result ≡ 3 → 127 < count }
+{
+    if current != 1 {0}
+    else if same == 1 && scroll == 1 && previous == 1 && bounded == 1 {2}
+    else if count < 128 {1} else {3}
+}
+
+#[total]
+pub fn reopen(local:u64,file:u64,png:u64,replace:u64)->u64
+    ensures { result ≡ 1 → (local ≡ 1) × (file ≡ 1) × (png ≡ 1) × (replace ≡ 1) }
+    ensures { replace ≡ 0 → result ≡ 0 }
+{
+    if local == 1 && file == 1 && png == 1 && replace == 1 {1} else {0}
+}
+
+#[total]
+pub fn running(bound:u64,asleep:u64)->u64
+    ensures { asleep ≡ 1 → result ≡ 0 }
+    ensures { bound ≡ 0 → result ≡ 0 }
+{
+    if bound == 1 && asleep == 0 {1} else {0}
+}
+
+#[total]
+pub fn resubscribe(media:u64,same:u64,other:u64,sampled:u64)->u64
+    ensures { media ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → other ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 2 → (media ≡ 1) × (sampled ≡ 1) }
+{
+    if media != 1 || (same == 0 && other == 1) {0} else if sampled == 1 {2} else {1}
+}
+
+#[total]
+pub fn ordering(diff:u64,less:u64,classes:u64,desktop:u64,name:u64)->u64
+    ensures { diff ≡ 1 → less ≡ 0 → result ≡ 0 }
+    ensures { diff ≡ 0 → classes ≡ 1 → desktop ≡ 1 → result ≡ 1 }
+    ensures { diff ≡ 0 → classes ≡ 0 → name ≡ 1 → result ≡ 1 }
+{
+    if diff == 1 {less} else if classes == 1 {desktop} else {name}
+}
+
+#[total]
+pub fn drain(failure:u64,same:u64,current:u64,head:u64)->u64
+    ensures { failure ≡ 1 → same ≡ 1 → result ≡ 1 }
+    ensures { failure ≡ 1 → same ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (failure ≡ 0) × (current ≡ 1) × (head ≡ 1) }
+    ensures { failure ≡ 0 → head ≡ 1 → current ≡ 0 → result ≡ 1 }
+{
+    if failure != 0 {if same == 1 {1} else {0}}
+    else if head != 1 {0} else if current == 1 {2} else {1}
+}
+
+#[total]
+pub fn pin_effect(context:u64,unchanged:u64,remote:u64,valid:u64)->u64
+    ensures { context ≡ 0 → result ≡ 0 }
+    ensures { unchanged ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (remote ≡ 1) × (valid ≡ 1) }
+    ensures { result ≡ 1 → remote ≡ 0 }
+{
+    if context != 1 || unchanged != 1 {0} else if remote == 0 {1}
+    else if remote == 1 && valid == 1 {2} else {0}
+}
+
+#[total]
+pub fn target_flags(unknown:u64,incompatible:u64)->u64
+    ensures { unknown ≡ 1 → result ≡ 1 }
+    ensures { incompatible ≡ 1 → result ≡ 1 }
+    ensures { unknown ≡ 0 → incompatible ≡ 0 → result ≡ 0 }
+{
+    if unknown == 1 || incompatible == 1 {1} else {0}
+}
+
+#[total]
+pub fn projection(operation:u64,last:u64)->u64
+    ensures { operation ≡ 3 → result ≡ 0 }
+    ensures { operation ≡ 2 → last ≡ 1 → result ≡ 0 }
+    ensures { operation ≡ 1 → result ≡ 1 }
+    ensures { operation ≡ 0 → result ≡ 1 }
+{
+    if operation == 3 || (operation == 2 && last == 1) {0} else {1}
+}
+
+#[total]
+pub fn invalidate(context:u64,held:u64,pin:u64)->u64
+    ensures { context ≡ 1 → result ≡ 1 }
+    ensures { held ≡ 1 → result ≡ 1 }
+    ensures { pin ≡ 1 → result ≡ 1 }
+    ensures { context ≡ 0 → held ≡ 0 → pin ≡ 0 → result ≡ 0 }
+{
+    if context == 1 || held == 1 || pin == 1 {1} else {0}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -368,7 +474,7 @@ fn main() {
         let c:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let level = scope(platform, declared);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
            frame(duplicate,platform,declared,selected,current,count), queue(same,cross,count),
            commit(duplicate,same,cross,a,b), change(a,b,c,cross), scenario(duplicate,same,cross,a,b,c),
            inspect(current,duplicate,same,cross),result_step(a,b,c,duplicate,declared,count),
@@ -378,6 +484,6 @@ fn main() {
            pin_sibling(duplicate,a,b),pin_finding(same,cross,c,a),pin_limit(count),
            pin_reply(a,b,c,same),preview_effect(a,b,c,same),rebind(a,b),phone_rank(count),
            remove_column(count,a),era_match(a,b,count),mode(a,b),focus_rank(a,b,c),
-           pin_command(a,b,c),pin_transition(a,b),pin_scenario(a,b));
+           pin_command(a,b,c),pin_transition(a,b),pin_scenario(a,b),keyboard(a,b,c,same),dispatch(a,b,c,same,cross,count),reopen(a,b,c,same),running(a,b),resubscribe(a,b,c,same),ordering(a,b,c,same,cross),drain(a,b,c,same),pin_effect(a,b,c,same),target_flags(a,b),projection(current,a),invalidate(a,b,c));
     }
 }

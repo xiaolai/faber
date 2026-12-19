@@ -20,3 +20,18 @@ uint64_t faber_wall_cursor_v1(uint64_t index, uint64_t count, bool after, bool f
 uint8_t faber_wall_toggle_v1(bool selected, uint64_t count);
 bool faber_wall_missing_v1(uint8_t platform, bool implemented, bool available, bool remote);
 bool faber_wall_error_v1(bool missing, bool available, bool mac, bool allow, bool remote, bool matches, bool ssh, bool invalid, bool denied, bool capture);
+
+typedef struct { const uint8_t *data; size_t count; } FaberWallString;
+bool faber_wall_replace_v1(uint64_t current, uint64_t next);
+uint8_t faber_wall_pin_v1(uint8_t op, bool same, bool handled);
+bool faber_wall_visible_v1(bool platform, bool route);
+uint8_t faber_wall_bundle_v1(uint8_t platform, bool custom);
+uint8_t faber_wall_restore_v1(bool error, bool path);
+bool faber_wall_attach_v1(uint8_t platform);
+uint8_t faber_wall_navigation_v1(FaberWallString error, FaberWallString current, bool loading, bool previous);
+bool faber_wall_stale_message_v1(FaberWallString message, FaberWallString host, bool missing, bool available, bool mac, bool allow);
+bool faber_wall_string_v1(uint8_t kind, FaberWallString text);
+size_t faber_wall_note_v1(bool explicit_note, FaberWallString value, FaberWallString title, uint8_t *output, size_t capacity);
+typedef struct {uint8_t action; uint16_t delay; uint64_t count;} FaberRecoveryPlan;
+FaberRecoveryPlan faber_wall_recovery_v1(bool active, bool outage, uint64_t count);
+uint64_t faber_wall_advance_v1(uint64_t current, uint64_t incoming);

@@ -131,24 +131,31 @@ actor MediaStreamHub {
                 do {
                     let frame = try stream.readFrame()
                     guard await self.shouldContinue(session: session, id: pump.id) else { return }
-                    generation = max(generation, frame.header.generation)
+                    generation = LiveWallPolicy.advance(generation, incoming: frame.header.generation)
                     continuation.yield(frame)
                 } catch {
-                    let previous = stream
                     stream.close()
-                    var reason = error.localizedDescription
-                    // Only a transport outage permits a new ticket. A retired reader
-                    // must never reclaim a target that was stopped or reattached.
-                    while let delay = LiveWallPolicy.backoff(error, attempt: retries) {
-                        retries += 1
-                        try? await Task.sleep(for: .milliseconds(delay))
+                    var failure = error
+                    reconnect: while true {
+                        let active = await self.shouldContinue(session: session, id: pump.id)
+                        switch LiveWallPolicy.recovery(active: active, error: failure, retries: retries) {
+                        case .retire: return
+                        case .disconnect:
+                            await self.finish(session: session, id: pump.id,
+                                              reason: "Media socket disconnected: \(failure.localizedDescription)")
+                            return
+                        case .retry(let delay, let count):
+                            retries = count
+                            try? await Task.sleep(for: .milliseconds(delay))
+                        }
                         guard await self.shouldContinue(session: session, id: pump.id) else { return }
                         do {
                             let next = try pump.reconnect()
-                            guard next.generation >= generation else {
+                            guard LiveWallPolicy.replace(current: generation, next: next.generation) else {
                                 next.close()
-                                reason = "The replacement media stream has an older generation."
-                                break
+                                await self.finish(session: session, id: pump.id,
+                                    reason: "Media socket disconnected: The replacement media stream has an older generation.")
+                                return
                             }
                             guard await self.replace(session: session, pump: pump, with: next) else {
                                 next.close()
@@ -156,15 +163,10 @@ actor MediaStreamHub {
                             }
                             stream = next
                             generation = next.generation
-                            break
+                            break reconnect
                         } catch {
-                            reason = error.localizedDescription
-                            if LiveWallPolicy.backoff(error, attempt: retries) == nil { break }
+                            failure = error
                         }
-                    }
-                    if stream === previous {
-                        await self.finish(session: session, id: pump.id, reason: "Media socket disconnected: " + reason)
-                        return
                     }
                 }
             }

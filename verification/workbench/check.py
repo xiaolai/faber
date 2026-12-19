@@ -50,6 +50,12 @@ def main(model, rust):
                                 int(a or b and n in (1,2)), 1 if a else 2*b,
                                 0 if a else 1 if b or c else 2,
                                 a*b*(1+c), (1-a)*(1+b), 2*a+b])
+        expected_policy.extend([0 if a else 1 if b else 2*c*(1-s),
+                                0 if not a else 2 if b*c*s*x else 1 if n < 128 else 3,
+                                a*b*c*s, a*(1-b), a*max(b,1-c)*(1+s),
+                                b if a else s if c else x])
+        expected_policy.extend([b if a else s*(1+c), a*b*(2*s if c else 1), max(a,b)])
+        expected_policy.extend([int(generation != 3 and not (generation == 2 and a)), max(a,b,c)])
         if policy != expected_policy:
             raise ValueError((row, policy, expected_policy))
         if json.loads(got) != dict(admission=admission, scope=scope, broadcast=broadcast, policy=policy):

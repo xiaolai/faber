@@ -94,6 +94,17 @@ fn main() -> ExitCode {
                     pin_command(a, b, c),
                     faber_pin_transition_v1(a, b),
                     pin_scenario(a, b),
+                    faber_workbench_key_v1(a, b, c, s),
+                    preview_dispatch(a, b, c, s, x, nums[0]),
+                    faber_workbench_reopen_v1(a, b, c, s) as u8,
+                    faber_workbench_running_v1(a, b) as u8,
+                    faber_workbench_resubscribe_v1(a, b, c, s),
+                    faber_workbench_order_v1(a, b, c, s, x) as u8,
+                    faber_workbench_drain_v1(a, b, c, s),
+                    faber_workbench_verify_pin_v1(a, b, c, s),
+                    target_flags(a, b) as u8,
+                    projection(nums[7], a) as u8,
+                    faber_queue_invalidate_v1(a, b, c) as u8,
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

@@ -26,7 +26,7 @@ extension LiveWallViewModel {
     ) -> Bool {
         let manifestURL: URL
         let resolvedRepoURL: URL
-        if url.pathExtension.lowercased() == "json" {
+        if LiveWallPolicy.fileManifest(url.pathExtension) {
             manifestURL = url.standardizedFileURL
             resolvedRepoURL = manifestURL.deletingLastPathComponent().deletingLastPathComponent()
         } else {
@@ -186,14 +186,13 @@ extension LiveWallViewModel {
         for (rawKey, frame) in state.capturedFrames {
             guard let platform = LivePlatform.parse(rawKey) else { continue }
             selectedPlatforms.insert(platform)
-            if let err = frame.error, !err.isEmpty {
-                platformErrors[platform] = err
-            } else {
+            switch LiveWallPolicy.restore(error: frame.error, path: frame.path) {
+            case .error: platformErrors[platform] = frame.error
+            case .clearError: platformErrors.removeValue(forKey: platform)
+            case .show:
                 platformErrors.removeValue(forKey: platform)
-                if !frame.path.isEmpty {
-                    capturedFramePaths[platform] = frame.path
-                    capturedFrameTimestamps[platform] = Date()
-                }
+                capturedFramePaths[platform] = frame.path
+                capturedFrameTimestamps[platform] = Date()
             }
         }
 
@@ -223,7 +222,7 @@ extension LiveWallViewModel {
         for session in sessions {
             syncedSessions[session.platform] = session
             selectedPlatforms.insert(session.platform)
-            if session.platform == .macos || session.platform == .linux {
+            if LiveWallPolicy.attach(session.platform.faberPlatform) {
                 syncedVMs[session.platform] = session
             }
             if session.platform == .web,

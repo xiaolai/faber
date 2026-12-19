@@ -26,3 +26,35 @@ struct LiveWallPolicyTests {
         #expect(LiveWallPolicy.toggle(selected: true, count: 2) == .remove)
     }
 }
+
+extension LiveWallPolicyTests {
+    @Test func pinEditsAndTypedNotes() {
+        #expect(LiveWallPolicy.pin(.update, matches: true, handled: true) == .keep)
+        #expect(LiveWallPolicy.pin(.remove, matches: true, handled: true) == .remove)
+        #expect(LiveWallPolicy.pinNote(nil, draft: " 注释 ", title: "Mac") == "注释")
+        #expect(LiveWallPolicy.pinNote(" ", draft: "draft", title: "Mac") == "Visual issue pinned on Mac")
+        #expect(LiveWallPolicy.pinNote("a\0b", draft: "", title: "") == "a\0b")
+    }
+
+    @Test func replacementAndNavigation() {
+        #expect(!LiveWallPolicy.replace(current: .max, next: 0))
+        #expect(LiveWallPolicy.replace(current: 8, next: 8))
+        #expect(LiveWallPolicy.navigation(nil, current: "HTTP 500", previous: nil, loading: true) == .keep)
+        #expect(LiveWallPolicy.navigation(nil, current: "Connection reset", previous: nil, loading: false) == .clear)
+        #expect(LiveWallPolicy.navigation("A", current: "B", previous: nil, loading: false) == .report)
+        #expect(LiveWallPolicy.bundle(.windows, custom: true) == .manifest)
+        #expect(LiveWallPolicy.fileManifest("JsOn"))
+    }
+}
+
+extension LiveWallPolicyTests {
+    @Test func recoveryRequiresOwnershipAndTransportFailure() {
+        let error = POSIXError(.ECONNRESET)
+        guard case .retire = LiveWallPolicy.recovery(active: false, error: error, retries: 0),
+              case .disconnect = LiveWallPolicy.recovery(active: true, error: CancellationError(), retries: 0),
+              case .disconnect = LiveWallPolicy.recovery(active: true, error: error, retries: .max),
+              case .retry(delay: 2250, count: 3) = LiveWallPolicy.recovery(active: true, error: error, retries: 2)
+        else { Issue.record("Incorrect retry effect"); return }
+        #expect(LiveWallPolicy.advance(.max, incoming: 0) == .max)
+    }
+}

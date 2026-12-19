@@ -13,15 +13,15 @@ struct PreviewInputSource: Equatable {
 
     func swipe(from start: CGPoint, to end: CGPoint, duration: TimeInterval) throws -> ActRequest.Action {
         func pixel(_ point: CGPoint) -> [Double] {
-            [min(Double(width - 1), max(0, point.x * Double(width))),
-             min(Double(height - 1), max(0, point.y * Double(height)))]
+            [WorkbenchWorkflow.pixel(point.x, width),
+             WorkbenchWorkflow.pixel(point.y, height)]
         }
         return try .init(op: .swipe, xy: pixel(start), endXY: pixel(end),
-                         durationMs: UInt(min(1500, max(80, duration * 1000))))
+                         durationMs: WorkbenchWorkflow.duration(duration))
     }
 
     static func keyboard(_ key: KeyEquivalent, characters: String, modifiers: EventModifiers) -> ActRequest.Action? {
-        guard modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
+        let blocked = !modifiers.intersection([.command, .control, .option]).isEmpty
         let name: String? = switch key {
         case .return: "Enter"
         case .delete: "Backspace"
@@ -34,11 +34,12 @@ struct PreviewInputSource: Equatable {
         case .rightArrow: "ArrowRight"
         default: nil
         }
-        if let name { return try? .init(op: .key, key: name) }
-        guard !characters.isEmpty, !characters.unicodeScalars.contains(where: {
-            CharacterSet.controlCharacters.contains($0) || (0xF700...0xF8FF).contains($0.value)
-        }) else { return nil }
-        return try? .init(op: .type, text: characters)
+        switch WorkbenchWorkflow.keyboard(blocked: blocked, key: name != nil, text: characters,
+            controls: characters.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)) {
+        case .key: return try? .init(op: .key, key: name)
+        case .text: return try? .init(op: .type, text: characters)
+        case .reject: return nil
+        }
     }
 }
 
@@ -60,34 +61,21 @@ extension WorkbenchViewModel {
     /// Preserve ordering across a tap that focuses a field and the following keys.
     /// Never retry or redirect an action to another target after a context change.
     func enqueuePreviewInput(_ action: ActRequest.Action, from source: PreviewInputSource) {
-        var merged: ActRequest.Action?
-        let effect = WorkbenchWorkflow.previewEffect(current: previewInputSource(for: source.targetID) == source,
-            same: previewQueue.last?.0 == source, scroll: action.op == .scroll, previous: previewQueue.last?.1.op == .scroll)
-        guard effect != .reject else { return }
-        if effect == .merge, let a = previewQueue.last?.1.delta, let b = action.delta {
-            merged = try? ActRequest.Action(op: .scroll, norm: action.norm, delta: [a[0] + b[0], a[1] + b[1]])
-        }
-        switch WorkbenchWorkflow.input(current: true,
-                                       merge: merged != nil, count: previewQueue.count) {
+        let current = previewInputSource(for: source.targetID) == source
+        switch previewQueue.enqueue(action, source: source, current: current) {
         case .append: break
-        case .reject: return
-        case .merge:
-            if let merged { previewQueue[previewQueue.count - 1].1 = merged }
-            return
+        case .reject, .merge: return
         case .cancel:
-            previewQueue.removeAll()
             if let i = targets.firstIndex(where: { $0.id == source.targetID }) {
                 targets[i].lastError = "Input is delayed. Pending actions were cancelled. Check the preview before continuing."
                 targets[i].statusWord = .issues
             }
             return
         }
-        previewQueue.append((source, action))
         guard previewDispatch == nil else { return }
         previewDispatch = Task { @MainActor [weak self] in
-            while let self, !self.previewQueue.isEmpty {
-                let (source, action) = self.previewQueue.removeFirst()
-                guard WorkbenchWorkflow.previewEffect(current: self.previewInputSource(for: source.targetID) == source) == .dispatch else { continue }
+            while let self, let (source, action) = self.previewQueue.take() {
+                guard WorkbenchWorkflow.drain(current: self.previewInputSource(for: source.targetID) == source, head: true) == .send else { continue }
                 do {
                     let request = try PreviewInputRequest(session: source.session, epoch: source.epoch,
                         width: source.width, height: source.height, action: action)
@@ -102,8 +90,8 @@ extension WorkbenchViewModel {
                     }
                     try await self.daemonClient.previewInput(request)
                 } catch {
-                    self.previewQueue.removeAll { $0.0 == source }
-                    guard WorkbenchWorkflow.previewEffect(current: self.previewInputSource(for: source.targetID) == source) == .dispatch else { continue }
+                    self.previewQueue.failed(source)
+                    guard WorkbenchWorkflow.drain(current: self.previewInputSource(for: source.targetID) == source, head: true) == .send else { continue }
                     await self.handlePostDispatchFailure(error, targetId: source.targetID, actionKind: "preview.input")
                 }
             }
@@ -163,7 +151,7 @@ struct PreviewInputLayer: View {
                     guard let began, let start = normalized(value.startLocation, in: size),
                           let end = normalized(value.location, in: size) else { return }
                     let action: ActRequest.Action?
-                    if hypot(value.translation.width, value.translation.height) < 4 {
+                    if WorkbenchWorkflow.tap(x: value.translation.width, y: value.translation.height) {
                         action = try? .init(op: .tap, norm: [start.x, start.y])
                     } else {
                         action = try? source.swipe(from: start, to: end, duration: value.time.timeIntervalSince(began))

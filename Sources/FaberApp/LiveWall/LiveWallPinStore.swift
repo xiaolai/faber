@@ -2,12 +2,13 @@
 import AppKit
 import FaberRuntime
 import Foundation
+import FaberProtocol
 
 // MARK: - Click-to-Pin Issues & Export
 
 extension LiveWallViewModel {
     func pinnedIssues(for platform: LivePlatform) -> [PinnedIssue] {
-        pinnedIssues.filter { $0.platform == platform && $0.routeId == selectedRouteId }
+        pinnedIssues.filter { LiveWallPolicy.visible(platform: $0.platform == platform, route: $0.routeId == selectedRouteId) }
     }
 
     @discardableResult
@@ -17,8 +18,6 @@ extension LiveWallViewModel {
         normalizedY: Double,
         note: String? = nil
     ) -> PinnedIssue {
-        let trimmedDraft = draftPinNote.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveNote = (note ?? trimmedDraft).trimmingCharacters(in: .whitespacesAndNewlines)
         let issue = PinnedIssue(
             routeId: selectedRoute?.id ?? "unknown",
             platform: platform,
@@ -26,7 +25,7 @@ extension LiveWallViewModel {
             theme: appearance,
             posture: posture.devicePosture,
             normalizedPoint: NormalizedSurfacePoint(x: normalizedX, y: normalizedY),
-            note: effectiveNote.isEmpty ? "Visual issue pinned on \(platform.shortTitle)" : effectiveNote
+            note: LiveWallPolicy.pinNote(note, draft: draftPinNote, title: platform.shortTitle)
         )
         if note == nil {
             draftPinNote = ""
@@ -36,19 +35,37 @@ extension LiveWallViewModel {
     }
 
     func updatePinnedIssueNote(id: UUID, note: String) {
-        commitPins { state in
-            guard let index = state.pinnedIssues?.firstIndex(where: { $0.id == id }) else { return }
-            state.pinnedIssues?[index].note = note
-        }
+        editPins(.update, id: id, note: note)
     }
 
     func removePinnedIssue(id: UUID) {
-        commitPins { $0.pinnedIssues?.removeAll { issue in issue.id == id } }
+        editPins(.remove, id: id)
     }
 
     func clearPinnedIssues() {
         lastExportFeedback = nil
-        commitPins { $0.clearPinnedIssues() }
+        editPins(.clear)
+    }
+
+    private func editPins(_ operation: LiveWallPolicy.Edit, id: UUID? = nil, note: String = "") {
+        commitPins { state in
+            var handled = false
+            guard let stored = state.pinnedIssues else {
+                if operation == .clear { state.pinnedIssues = [] }
+                return
+            }
+            state.pinnedIssues = stored.compactMap { issue in
+                switch LiveWallPolicy.pin(operation, matches: issue.id == id, handled: handled) {
+                case .keep: return issue
+                case .remove: return nil
+                case .update:
+                    handled = true
+                    var updated = issue
+                    updated.note = note
+                    return updated
+                }
+            }
+        }
     }
 
     /// Apply only this edit to the current locked state. A GUI snapshot

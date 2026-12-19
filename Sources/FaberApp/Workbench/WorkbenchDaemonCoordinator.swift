@@ -259,9 +259,11 @@ extension WorkbenchViewModel {
         guard let idx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == session }) else { return }
         let ticket = UUID()
         targets[idx].mediaTicket = ticket
-        if targets[idx].lastError == targets[idx].mediaError { targets[idx].lastError = nil }
-        if targets[idx].mediaError != nil && targets[idx].lastError == nil {
-            targets[idx].statusWord = targets[idx].captureKind == .sampledPreview ? .sampled : .live
+        let restore = WorkbenchWorkflow.resubscribe(media: targets[idx].mediaError, last: targets[idx].lastError,
+                                                     sampled: targets[idx].captureKind == .sampledPreview)
+        if restore != .keep {
+            targets[idx].lastError = nil
+            targets[idx].statusWord = restore == .sampled ? .sampled : .live
         }
         targets[idx].mediaError = nil
         let failed: @MainActor @Sendable (String) -> Void = { [weak self] message in

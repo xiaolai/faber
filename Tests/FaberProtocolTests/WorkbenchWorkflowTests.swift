@@ -155,3 +155,50 @@ extension WorkbenchWorkflowTests {
         #expect(try resolved.applying(.resolved("later")) == nil)
     }
 }
+
+@Test func queueDoesNotSynthesizeInvalidScrollDeltas() throws {
+    let action = try ActRequest.Action(op: .scroll, norm: [0.5, 0.5], delta: [32000, -33000])
+    let plan = WorkbenchWorkflow.dispatch(current: true, same: true, action: action, previous: action, count: 1)
+    #expect(plan.operation == .append)
+    let small = try ActRequest.Action(op: .scroll, norm: [0, 0], delta: [1, 1])
+    let merged = WorkbenchWorkflow.dispatch(current: true, same: true, action: small, previous: action, count: 1)
+    #expect(merged.operation == .merge)
+    #expect(merged.delta == [32001, -32999])
+    #expect(WorkbenchWorkflow.dispatch(current: false, same: true, action: small, previous: small, count: 1).operation == .reject)
+    #expect(WorkbenchWorkflow.resubscribe(media: "reset", last: "other", sampled: true) == .keep)
+    #expect(WorkbenchWorkflow.resubscribe(media: "reset", last: "reset", sampled: true) == .sampled)
+}
+
+extension WorkbenchWorkflowTests {
+    @Test func drainingDiscardsOnlyFailedSource() {
+        #expect(WorkbenchWorkflow.drain(failure: true, same: true) == .drop)
+        #expect(WorkbenchWorkflow.drain(failure: true, same: false) == .keep)
+        #expect(WorkbenchWorkflow.drain(current: true, head: true) == .send)
+        #expect(WorkbenchWorkflow.drain(current: false, head: true) == .drop)
+        #expect(WorkbenchWorkflow.provision("INCOMPATIBLE"))
+        #expect(!WorkbenchWorkflow.provision("READY"))
+    }
+}
+
+extension WorkbenchWorkflowTests {
+    @Test func queuedPayloadsPreserveOrderAcrossSources() throws {
+        var queue = PreviewPayloads<Int>()
+        let scroll = try ActRequest.Action(op: .scroll, norm: [0, 0], delta: [2, 1])
+        let tap = try ActRequest.Action(op: .tap, norm: [0, 0])
+        #expect(queue.enqueue(tap, source: 1, current: true) == .append)
+        #expect(queue.enqueue(scroll, source: 2, current: true) == .append)
+        #expect(queue.enqueue(scroll, source: 2, current: true) == .merge)
+        #expect(queue.enqueue(tap, source: 3, current: true) == .append)
+        queue.failed(1)
+        let first = queue.take()
+        #expect(first?.0 == 2)
+        #expect(first?.1.delta == [4, 2])
+        #expect(queue.take()?.0 == 3)
+        #expect(queue.take() == nil)
+        for _ in 0..<128 {
+            #expect(queue.enqueue(tap, source: 1, current: true) == .append)
+        }
+        #expect(queue.enqueue(tap, source: 1, current: true) == .cancel)
+        #expect(queue.take() == nil)
+    }
+}

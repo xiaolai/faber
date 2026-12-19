@@ -310,7 +310,7 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var needsPreviewScene: Bool { previewState.missing }
 
     var isRunning: Bool {
-        sessionId != nil && !isAsleep
+        WorkbenchWorkflow.running(bound: sessionId != nil, asleep: isAsleep)
     }
 
     var isBusy: Bool {
@@ -318,7 +318,7 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     }
 
     var needsProvisioning: Bool {
-        runtimeStatus == "UNKNOWN" || runtimeStatus == "INCOMPATIBLE"
+        WorkbenchWorkflow.provision(runtimeStatus)
     }
 
     var busyLabel: String? {

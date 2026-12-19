@@ -48,7 +48,7 @@ final class WorkbenchViewModel {
     }
     var selectedDeviceClass: WorkbenchDeviceClass = .desktop
     var focusedTargetId: String = "" {
-        didSet { if focusedTargetId != oldValue { previewQueue.removeAll() } }
+        didSet { previewQueue.invalidate(context: focusedTargetId != oldValue) }
     }
     var compareTargetIds: [String] = []
     var allowCrossClassCompare: Bool = false
@@ -56,9 +56,9 @@ final class WorkbenchViewModel {
     var scaleMode: StageScaleMode = .fit
     var inspectionOverlay: InspectionOverlayMode = .off
     var isLiveFrameHeld: Bool = false {
-        didSet { if isLiveFrameHeld { previewQueue.removeAll() } }
+        didSet { previewQueue.invalidate(held: isLiveFrameHeld) }
     }
-    @ObservationIgnored var previewQueue: [(PreviewInputSource, ActRequest.Action)] = []
+    @ObservationIgnored var previewQueue = PreviewPayloads<PreviewInputSource>()
     @ObservationIgnored var previewDispatch: Task<Void, Never>?
 
     // MARK: - Inspector Broadcast & Scenario Controls
@@ -104,7 +104,7 @@ final class WorkbenchViewModel {
 
     // MARK: - Confirm-First Smart Pins
     var isPinModeEnabled: Bool = false {
-        didSet { if isPinModeEnabled { previewQueue.removeAll() } }
+        didSet { previewQueue.invalidate(pin: isPinModeEnabled) }
     }
     var pendingPinDraft: PendingPinDraft?
     var pins: [PinRecord] = []
@@ -381,8 +381,8 @@ final class WorkbenchViewModel {
     /// A Finder event alone must not grant local agents access to a new file.
     @discardableResult
     func openPNGIfSelected(_ url: URL, fromPicker: Bool) -> Bool {
-        guard url.isFileURL, url.host?.isEmpty != false, !url.hasDirectoryPath,
-              url.pathExtension.lowercased() == "png", canReplaceReview else { return false }
+        guard WorkbenchWorkflow.reopen(local: url.host?.isEmpty != false, file: url.isFileURL && !url.hasDirectoryPath,
+            png: url.pathExtension.lowercased() == "png", replace: canReplaceReview) else { return false }
         pngReview = PNGReviewSession(file: url, daemon: daemonClient, enableReview: fromPicker)
         selectLens(.focus)
         return true

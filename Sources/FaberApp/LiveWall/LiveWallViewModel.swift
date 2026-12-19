@@ -310,19 +310,14 @@ final class LiveWallViewModel {
     func updateWebNavigationState(isLoading: Bool, error: String?) {
         let previousNavError = webNavigationError
         webNavigationError = error
-        if let error, !error.isEmpty {
-            let isDuplicate = (platformErrors[.web] == error)
+        switch LiveWallPolicy.navigation(error, current: platformErrors[.web], previous: previousNavError, loading: isLoading) {
+        case .keep: break
+        case .report:
             platformErrors[.web] = error
-            if !isDuplicate {
-                recordStudioError(platform: .web, action: "navigate", message: error)
-            }
-        } else if !isLoading {
-            // Clear stale Web navigation errors once the page loads cleanly.
-            if let currentErr = platformErrors[.web],
-               currentErr.hasPrefix("HTTP ") || currentErr.localizedCaseInsensitiveContains("connect") || currentErr == previousNavError {
-                platformErrors[.web] = nil
-                clearStudioPlatformError(.web, actionMessage: "Web surface loaded")
-            }
+            if let error { recordStudioError(platform: .web, action: "navigate", message: error) }
+        case .clear:
+            platformErrors[.web] = nil
+            clearStudioPlatformError(.web, actionMessage: "Web surface loaded")
         }
     }
 
@@ -351,13 +346,10 @@ final class LiveWallViewModel {
     /// Resolves the target bundle/process identifier appropriate for `platform`.
     /// Prevents macOS reverse-DNS bundle IDs (e.g. `im.mochie.app`) from being forwarded as Windows `--process`.
     func effectiveBundleId(for platform: LivePlatform) -> String? {
-        switch platform {
-        case .macos:
-            return effectiveBundleId ?? manifest.defaultBundleID(for: .macos)
-        case .windows, .ios, .android, .harmony:
-            return manifest.defaultBundleID(for: platform)
-        case .web, .linux:
-            return nil
+        switch LiveWallPolicy.bundle(platform.faberPlatform, custom: effectiveBundleId != nil) {
+        case .custom: return effectiveBundleId
+        case .manifest: return manifest.defaultBundleID(for: platform)
+        case .none: return nil
         }
     }
 

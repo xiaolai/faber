@@ -19,7 +19,11 @@ def reference(a, b, c, d, e, f, g):
             [28,28,44,48,28,28,48,24][g], int(bool(a and not (c and d) or e and b == 1)),
             int(bool(a and c and (d or e))), (250 * (b+1)**2 if a and b < 3 else 0),
             0 if not a else (1 if c != d else 2*e), 1 if not a else 2*int(b>1),
-            int(bool(a and not c and not d and g in (1,4,6))), int(bool(a or c and d or e))]
+            int(bool(a and not c and not d and g in (1,4,6))), int(bool(a or c and d or e)),
+            int(f >= b), 2 if g == 3 or g == 2 and a else int(g == 1 and a and not c),
+            a*c, int(a and not c) + 2*int(not a and not d and e),
+            int(g in (1,2,3,4,6)) + int(g==1 and a), 1 if a else 2*c,
+            int(g in (1,5)), 2 if c else 1-a, a*(1+int(bool(c and b<3 and d))), max(b,f)]
 
 
 def compare(rows, model, rust):
