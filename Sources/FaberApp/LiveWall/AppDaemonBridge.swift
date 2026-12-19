@@ -179,10 +179,6 @@ enum DaemonClientError: Error, LocalizedError, Equatable, Sendable {
 
 // MARK: - App Daemon Bridge Protocol
 
-protocol PNGReviewClient: Sendable {
-    func review(_ request: ReviewRequest) async throws -> ReviewReceipt
-}
-
 protocol AppDaemonBridgeProtocol: PNGReviewClient {
     func parity(_ request: ParityRequest) async throws -> ParityReceipt
     var mediaFrames: AsyncStream<MediaFrame> { get }

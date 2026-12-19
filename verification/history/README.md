@@ -13,3 +13,9 @@ enumerates all 64 combinations and discards writes for conflicts.
 
 These contracts cover decisions over supplied facts. The daemon tests separately
 exercise signed counters, reopening, transaction rollback, events and evidence.
+
+The same 64 rows independently enumerate the session inputs for installing a
+frame (revocation, cancellation, pending draft and current selection) and
+reloading history (revocation, cursor movement and expired leases). This proves
+the decisions at the instant of evaluation. Host integration tests cover
+resuming an asynchronous read and preserving the selected revision.

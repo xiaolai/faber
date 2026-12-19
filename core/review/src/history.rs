@@ -1,5 +1,6 @@
 //! State transitions for a single authorized output. The adapter compares
 //! opaque identities and reads the current head under the transaction lock.
+pub mod session;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mutation {
     Open,

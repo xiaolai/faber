@@ -18,6 +18,22 @@ fn main() -> io::Result<()> {
         else {
             std::process::exit(2)
         };
+        use faber_review_core::history::session::{Input, Session};
+        // Reuse the six independent bits as a second Cartesian product.
+        let p = Session {
+            revoked: same_head,
+            draft: following,
+            ..Default::default()
+        }
+        .plan(Input {
+            cancelled: automatic,
+            selected: success,
+            moved: same_digest,
+            expired: problem_changed,
+            ..Default::default()
+        });
+        let frame = u8::from(p.install);
+        let reload = u8::from(p.reload);
         match (Change {
             op: Mutation::Observe,
             current: Tracking {
@@ -38,11 +54,11 @@ fn main() -> io::Result<()> {
         .plan()
         {
             Ok(p) => println!(
-                "[0,{},{}]",
+                "[0,{},{},{frame},{reload}]",
                 u8::from(p.insert_revision),
                 u8::from(p.append_event)
             ),
-            Err(Failure::Conflict) => println!("[1,0,0]"),
+            Err(Failure::Conflict) => println!("[1,0,0,{frame},{reload}]"),
             _ => std::process::exit(1),
         }
     }

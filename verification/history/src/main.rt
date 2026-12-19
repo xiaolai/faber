@@ -26,6 +26,27 @@ pub fn emit(automatic: u64, added: u64, changed: u64) -> bool
     (automatic == 0) | (added == 1) | (changed == 1)
 }
 
+#[total]
+pub fn install(revoked: u64, cancelled: u64, draft: u64, selected: u64) -> bool
+    ensures { revoked ≡ 1 → result ≡ false }
+    ensures { cancelled ≡ 1 → result ≡ false }
+    ensures { draft ≡ 1 → result ≡ false }
+    ensures { selected ≡ 0 → result ≡ false }
+    ensures { revoked ≡ 0 → cancelled ≡ 0 → draft ≡ 0 → selected ≡ 1 → result ≡ true }
+{
+    (revoked == 0) & (cancelled == 0) & (draft == 0) & (selected == 1)
+}
+
+#[total]
+pub fn reload(revoked: u64, moved: u64, expired: u64) -> bool
+    ensures { revoked ≡ 1 → result ≡ false }
+    ensures { revoked ≡ 0 → moved ≡ 1 → result ≡ true }
+    ensures { revoked ≡ 0 → expired ≡ 1 → result ≡ true }
+    ensures { moved ≡ 0 → expired ≡ 0 → result ≡ false }
+{
+    (revoked == 0) & ((moved == 1) | (expired == 1))
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -40,6 +61,6 @@ fn main() {
         let changed: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let added = append(success, duplicate) as u64;
-        println!("{} {} {}", conflict(same, automatic, following) as u64, added, emit(automatic, added, changed) as u64);
+        println!("{} {} {} {} {}", conflict(same, automatic, following) as u64, added, emit(automatic, added, changed) as u64, install(same, automatic, following, success) as u64, reload(same, duplicate, changed) as u64);
     }
 }

@@ -25,3 +25,16 @@ typedef struct {
     uint32_t status, include_output, include_revision, save_operation;
 } FaberReceiptPlan;
 FaberReceiptPlan faber_review_receipt_v1(uint64_t cursor, uint32_t op, uint32_t append, uint32_t automatic);
+
+typedef struct {
+    uint32_t revoked, opening, online, connected_build, busy, draft, has_frame, newer, held, earlier;
+} FaberReviewSessionState;
+
+typedef struct {
+    uint32_t cancelled, selected, moved, expired, note, same_mark, denied, ok, gap;
+} FaberReviewSessionInput;
+
+typedef struct {
+    uint32_t preview, enable, leave, select, pin, save, reuse, change_access, keep_hold, use_held, earlier, install, reload, accept_page, remove, accept, opened;
+} FaberReviewSessionPlan;
+FaberReviewSessionPlan faber_review_session_v1(FaberReviewSessionState state, FaberReviewSessionInput input);

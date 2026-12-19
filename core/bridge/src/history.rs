@@ -131,3 +131,99 @@ pub extern "C" fn faber_review_receipt_v1(
         },
     }
 }
+
+use faber_review_core::history::session::{Input, Session};
+#[repr(C)]
+pub struct FaberReviewSessionState {
+    pub revoked: u32,
+    pub opening: u32,
+    pub online: u32,
+    pub connected_build: u32,
+    pub busy: u32,
+    pub draft: u32,
+    pub has_frame: u32,
+    pub newer: u32,
+    pub held: u32,
+    pub earlier: u32,
+}
+#[repr(C)]
+pub struct FaberReviewSessionInput {
+    pub cancelled: u32,
+    pub selected: u32,
+    pub moved: u32,
+    pub expired: u32,
+    pub note: u32,
+    pub same_mark: u32,
+    pub denied: u32,
+    pub ok: u32,
+    pub gap: u32,
+}
+#[repr(C)]
+pub struct FaberReviewSessionPlan {
+    pub preview: u32,
+    pub enable: u32,
+    pub leave: u32,
+    pub select: u32,
+    pub pin: u32,
+    pub save: u32,
+    pub reuse: u32,
+    pub change_access: u32,
+    pub keep_hold: u32,
+    pub use_held: u32,
+    pub earlier: u32,
+    pub install: u32,
+    pub reload: u32,
+    pub accept_page: u32,
+    pub remove: u32,
+    pub accept: u32,
+    pub opened: u32,
+}
+#[no_mangle]
+pub extern "C" fn faber_review_session_v1(
+    state: FaberReviewSessionState,
+    input: FaberReviewSessionInput,
+) -> FaberReviewSessionPlan {
+    let state = Session {
+        revoked: state.revoked == 1,
+        opening: state.opening == 1,
+        online: state.online == 1,
+        connected_build: state.connected_build == 1,
+        busy: state.busy == 1,
+        draft: state.draft == 1,
+        has_frame: state.has_frame == 1,
+        newer: state.newer == 1,
+        held: state.held == 1,
+        earlier: state.earlier == 1,
+    };
+    let input = Input {
+        cancelled: input.cancelled == 1,
+        selected: input.selected == 1,
+        moved: input.moved == 1,
+        expired: input.expired == 1,
+        note: input.note == 1,
+        same_mark: input.same_mark == 1,
+        denied: input.denied == 1,
+        ok: input.ok == 1,
+        gap: input.gap == 1,
+    };
+    let p = state.plan(input);
+    FaberReviewSessionPlan {
+        preview: p.preview.into(),
+        enable: p.enable.into(),
+        leave: p.leave.into(),
+        select: p.select.into(),
+        pin: p.pin.into(),
+        save: p.save.into(),
+        reuse: p.reuse.into(),
+        change_access: p.change_access.into(),
+        keep_hold: p.keep_hold.into(),
+        use_held: p.use_held.into(),
+        earlier: p.earlier.into(),
+        install: p.install.into(),
+        reload: p.reload.into(),
+        accept_page: p.accept_page.into(),
+        remove: p.remove.into(),
+        accept: p.accept.into(),
+        opened: p.opened.into(),
+    }
+}
