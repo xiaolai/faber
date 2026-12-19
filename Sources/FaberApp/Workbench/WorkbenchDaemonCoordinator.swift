@@ -410,7 +410,8 @@ extension WorkbenchViewModel {
     func refreshInspectionAndAudit(targetId: String, sessionId: String, epoch: UInt64,
                                    onInspection: (() -> Void)? = nil) async {
         let context = projectContext
-        guard let index = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == epoch }) else { return }
+        guard let index = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == epoch }),
+              !targets[index].isApplying else { return }
         let ticket = UUID()
         targets[index].inspectionTicket = ticket
         await WorkbenchWorkflow.refresh(session: sessionId, epoch: epoch, current: {
@@ -454,6 +455,8 @@ extension WorkbenchViewModel {
     func beginApplyingState(targetIds: [String]) {
         for id in targetIds {
             if let idx = targets.firstIndex(where: { $0.id == id }) {
+                // The old epoch remains visible until target.set returns. Retire its pending inspection now.
+                targets[idx].inspectionTicket = UUID()
                 targets[idx].isApplying = true
                 targets[idx].statusWord = .applying
                 targets[idx].lastError = nil

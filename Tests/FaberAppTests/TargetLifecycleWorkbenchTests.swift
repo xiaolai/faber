@@ -32,6 +32,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     private(set) var requestedGuests: [String] = []
     private(set) var subscriptions: [String] = []
     private(set) var inspectedEpochs: [UInt64] = []
+    var beforeInspectionReply: (@MainActor @Sendable () -> Void)?
     var suppliesLinuxInspection = false
     var mediaError: DaemonClientError?
     var disconnect: (@MainActor @Sendable (String) -> Void)?
@@ -159,6 +160,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     }
 
     func inspect(request: InspectRequest) async throws -> InspectObservation {
+        await beforeInspectionReply?()
         guard suppliesLinuxInspection else { throw DaemonClientError.invalidResponse("mock inspect skipped") }
         lock.withLock { inspectedEpochs.append(request.epoch) }
         let image = try InspectImage(image: "preview.png", px: [800, 600])
@@ -188,6 +190,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     }
 
     func runAudit(targetPath: String?, session: String?, snapshot: String?, platform: FaberPlatform) async throws -> FaberProtocol.AuditReceipt {
+        await beforeInspectionReply?()
         guard suppliesLinuxInspection else { throw DaemonClientError.invalidResponse("mock audit skipped") }
         return try FaberProtocol.AuditReceipt(platform: platform, findings: [])
     }
@@ -346,6 +349,24 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.selectedPinId == "permanent")
         #expect(vm.resolvedPins.first?.pinId == "permanent")
         #expect(vm.resolvedPins.first?.resolvedAt == "confirmed")
+    }
+
+    @Test("Starting a route change invalidates startup inspection before target.set returns")
+    func supersededInspection() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge,
+                                    userDefaults: makeIsolatedDefaults())
+        let index = try #require(vm.targets.firstIndex { $0.id == "webDesktop" })
+        vm.targets[index].bindSession("web-session")
+        bridge.beforeInspectionReply = { [weak vm] in vm?.beginApplyingState(targetIds: ["webDesktop"]) }
+        let epoch = vm.targets[index].epoch
+        await vm.refreshInspectionAndAudit(targetId: "webDesktop", sessionId: "web-session", epoch: epoch)
+        #expect(vm.targets[index].isApplying)
+        #expect(vm.targets[index].lastError == nil)
+        #expect(vm.targets[index].statusWord == .applying)
+        bridge.suppliesLinuxInspection = true
+        await vm.refreshInspectionAndAudit(targetId: "webDesktop", sessionId: "web-session", epoch: epoch)
+        #expect(bridge.inspectedEpochs.isEmpty)
     }
 
     @Test("Failed target status without an error string cannot be accepted or trigger inspection")

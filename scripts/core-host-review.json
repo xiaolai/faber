@@ -300,9 +300,9 @@
     "sha256": "e26404404b40bf7b84df08e853b3aab637ffb4825f17a407e9648b509617601f"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
-    "reason": "Discards superseded async daemon replies and publishes inspection and audit results.",
+    "reason": "Retires pending inspection tickets before dispatching a scene change and displays current daemon replies.",
     "role": "adapter",
-    "sha256": "684d89404a4d2a570a23bf3aafad43aa887d38bfdb78a683e63d9474d8ab1af3"
+    "sha256": "ea0de19dadd99b40511deb2a9e0c1047b34e02d165e8458c1ba16ac79f62fece"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation.",
