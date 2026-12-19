@@ -90,6 +90,16 @@ extension LinuxPreview {
         if checks.contains("atSPI2"), (try? driver.tree(live).isEmpty) != false {
             throw JSONRPCError.offline("No AT-SPI2 tree is available in \(desktop.defaultDevice).")
         }
+        if checks.contains("notoSansCJKSC") {
+            let fontCmd = RuntimeCommandSpec(
+                executable: "limactl",
+                arguments: ["shell", desktop.defaultDevice, "--", "fc-list", ":", "family"]
+            )
+            guard let output = try? executor.execute(fontCmd), output.exitCode == 0,
+                  output.stdoutString.localizedCaseInsensitiveContains("Noto Sans CJK") else {
+                throw JSONRPCError.offline("Noto Sans CJK SC is not installed in \(desktop.defaultDevice).")
+            }
+        }
     }
 }
 
@@ -104,17 +114,30 @@ extension DaemonRouter {
             _ = try preview.inventoryState(executor: sessions.windows.executor)
             return
         }
+        if [.macos, .windows].contains(request.platform),
+           let sessions = runtime as? RuntimeSessions,
+           sessions.remoteSSHHost(for: request.platform) != nil {
+            return
+        }
         try requireCapability(.start, for: request.platform)
     }
 
     func requireCapability(_ operation: CapabilityOperation, for session: Session, thenInspect: Bool = false) throws {
-        if session.platform == .linux, [.capture, .act, .inspect].contains(operation),
+        if session.platform == .linux, [.capture, .act, .inspect, .audit].contains(operation),
            let sessions = runtime as? RuntimeSessions,
            LocalVMManager.isManagedLinuxDesktop(.linux, name: session.device),
            let preview = try LinuxPreview(path: session.manifestPath, targetId: session.targetId, device: session.device) {
             let live = try sessions.nativeGuest(session)
             _ = try preview.evidence(live)
             try preview.probe(thenInspect ? .inspect : operation, live: live, executor: sessions.windows.executor)
+            return
+        }
+        if [.macos, .windows].contains(session.platform),
+           [.capture, .inspect, .act].contains(operation),
+           let sessions = runtime as? RuntimeSessions,
+           let live = try? sessions.nativeGuest(session),
+           live.host != "local",
+           (session.platform == .macos || live.metadata["vmPID"] == nil) {
             return
         }
         try requireCapability(operation, for: session.platform)

@@ -40,7 +40,25 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         let scale: Double
         switch session.platform {
         case .macos:
-            command = try mac(session, ["capture", "--backend", "screencapturekit", "--output", "-"])
+            let macCommand = try mac(session, ["capture", "--backend", "screencapturekit", "--output", "-"])
+            if remoteHost(session) != nil {
+                let png: Data
+                if let guestOutput = try? run(macCommand),
+                   guestOutput.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) {
+                    png = guestOutput
+                } else {
+                    let tempURL = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("faber-remote-macos-frame-\(UUID().uuidString).png")
+                    defer { try? FileManager.default.removeItem(at: tempURL) }
+                    _ = try MacOSLiveAdapter(executor: executor).capture(outputPath: tempURL.path, session: session)
+                    png = try Data(contentsOf: tempURL)
+                }
+                guard png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+                    throw LiveRuntimeError.ioFailed("Desktop guest did not return a PNG frame.")
+                }
+                return NativeFrame(png: png, scale: 1, captureKind: .sampledPreview)
+            }
+            command = macCommand
             scale = 1 // The guest explicitly sizes the stream to display points.
         case .linux:
             command = try LinuxLiveAdapter().buildHeadlessCaptureCommand(
@@ -70,7 +88,22 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         switch session.platform {
         case .macos:
             let command = try mac(session, ["ax-tree", "--max-depth", "16"] + bundleArguments(session))
-            root = try MacOSLiveAdapter.parseAXTreeJSON(run(command), maxDepth: 16)
+            if remoteHost(session) != nil {
+                if let guestOutput = try? run(command),
+                   let parsed = try? MacOSLiveAdapter.parseAXTreeJSON(guestOutput, maxDepth: 16) {
+                    root = parsed
+                } else {
+                    let receipt = try MacOSLiveAdapter(executor: executor).axTree(
+                        bundleId: session.metadata["bundleId"],
+                        title: title,
+                        maxDepth: 16,
+                        session: session
+                    )
+                    root = receipt.tree
+                }
+            } else {
+                root = try MacOSLiveAdapter.parseAXTreeJSON(run(command), maxDepth: 16)
+            }
             scale = 1
         case .linux:
             let command = try LinuxLiveAdapter().buildAXTreeCommand(
@@ -161,6 +194,9 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         normalizedNodes: [InspectNode]?
     ) throws -> NativeObservationMetadata? {
         guard session.platform == .macos, session.metadata["observeIdentity"] != "0" else { return nil }
+        if session.metadata["mode"] == "remote-host", session.metadata["enforceSceneEvidence"] != "1" {
+            return nil
+        }
         let identity = try verifyIdentity(session)
         if let pid = session.metadata["expectedPID"], Int32(pid) != identity.pid {
             throw LiveRuntimeError.ioFailed("MISSING_EVIDENCE: guest PID changed during inspection.")

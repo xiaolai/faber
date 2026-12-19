@@ -150,10 +150,18 @@ struct RuntimeSessions: SessionRuntime {
         return selected
     }
 
+    func remoteSSHHost(for platform: FaberPlatform) -> String? {
+        guard let livePlatform = LivePlatform(rawValue: platform.rawValue) else { return nil }
+        return try? manager().runnerRegistry.resolvedHost(for: livePlatform, explicitHost: nil)
+    }
+
     func reservation(for request: SessionStart) throws -> ResourceGovernor.Reservation {
         if request.platform == .web, let product = Self.formalWebProduct(targetId: request.targetId, device: request.device) {
             _ = try webPool.qualifiedBundle(product)
             return .init(platform: .macos, guestRAMBytes: try windows.configuredRAM(platform: .macos, name: nil))
+        }
+        if remoteSSHHost(for: request.platform) != nil {
+            return .init(platform: request.platform, guestRAMBytes: 0)
         }
         guard let platform = LivePlatform(rawValue: request.platform.rawValue),
               LocalVMManager.supportedPlatforms.contains(platform) else {
@@ -341,14 +349,14 @@ struct RuntimeSessions: SessionRuntime {
             }
         }
         let options = LiveStartOptions(
-            device: device, posture: posture, host: "local",
+            device: device, posture: posture, host: nil,
             baseURL: platform == .web ? request.baseURL ?? target?.app : nil,
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
             bundleId: platform == .web || preview != nil ? nil : request.bundleId ?? target?.app,
             allowHostWindow: false)
         return try lifecycle(platform) {
             let manager = manager()
-            if LocalVMManager.supportedPlatforms.contains(platform) {
+            if LocalVMManager.supportedPlatforms.contains(platform), remoteSSHHost(for: request.platform) == nil {
                 let device = try manager.runnerRegistry.resolvedDevice(for: platform, explicitDevice: options.device)
                     ?? LocalVMManager.defaultVMName(for: platform)
                 if try manager.loadSessions().contains(where: {
@@ -414,7 +422,16 @@ struct RuntimeSessions: SessionRuntime {
         if platform == .macos || platform == .linux {
             return try lifecycle(platform) {
                 let peers = try manager.loadSessions().filter { $0.platform == platform }
-                guard let live = peers.first(where: { $0.sessionId == session.session }), live.host == "local",
+                guard let live = peers.first(where: { $0.sessionId == session.session }) else {
+                    throw JSONRPCError.offline("No managed local guest identity.")
+                }
+                if platform == .macos, live.host != "local" {
+                    let receipt = try manager.stop(platform: platform, sessionId: session.session,
+                                                   adapterOwnsSession: false, source: "studio")
+                    guard receipt.ok else { throw JSONRPCError.offline("Session shutdown was not confirmed") }
+                    return .detached
+                }
+                guard live.host == "local",
                       live.metadata["allowHostWindow"] != "1", let name = live.metadata["vmName"] ?? live.metadata["instance"],
                       name == session.device else { throw JSONRPCError.offline("No managed local guest identity.") }
                 let shared = peers.contains { $0.sessionId != live.sessionId && $0.device == name }
@@ -427,7 +444,16 @@ struct RuntimeSessions: SessionRuntime {
             return try lifecycle(platform) {
                 let registered = try manager.loadSessions()
                 let matches = registered.filter { $0.sessionId == session.session && $0.platform == platform }
-                guard matches.count == 1, let live = matches.first, let name = live.metadata["vmName"],
+                guard matches.count == 1, let live = matches.first else {
+                    throw JSONRPCError.offline("Missing Windows guest ownership information.")
+                }
+                if live.host != "local", live.metadata["vmPID"] == nil {
+                    let receipt = try manager.stop(platform: platform, sessionId: session.session,
+                                                   adapterOwnsSession: false, source: "studio")
+                    guard receipt.ok else { throw JSONRPCError.offline("Session shutdown was not confirmed") }
+                    return .detached
+                }
+                guard let name = live.metadata["vmName"],
                       let pid = live.metadata["vmPID"].flatMap(pid_t.init) else {
                     throw JSONRPCError.offline("Missing Windows guest ownership information.")
                 }

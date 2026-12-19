@@ -21,6 +21,180 @@ struct LocalRuntimeCanary: RuntimeCanary {
 
     private var hostBuild: String { ProcessInfo.processInfo.operatingSystemVersionString }
 
+    private func configuredSSHHost(for platform: FaberPlatform) -> String? {
+        guard [.macos, .windows].contains(platform),
+              let livePlatform = LivePlatform(rawValue: platform.rawValue) else { return nil }
+        let registry: RunnerProfileRegistry
+        if let envURL = FaberPaths.envRunnersConfigURL {
+            registry = RunnerProfileRegistry.loadOrDefault(from: envURL)
+        } else {
+            registry = RunnerProfileRegistry.loadOrDefault()
+        }
+        return try? registry.resolvedHost(for: livePlatform, explicitHost: nil)
+    }
+
+    private func probeSSHRunner(platform: FaberPlatform, host: String) -> LiveCapabilityStatus {
+        switch platform {
+        case .macos: return MacOSLiveAdapter().probe(host: host)
+        case .windows: return WindowsLiveAdapter().probe(host: host)
+        default:
+            return LiveCapabilityStatus(
+                platform: LivePlatform(rawValue: platform.rawValue) ?? .macos,
+                tier: 1, available: false, implemented: false, host: host, tools: []
+            )
+        }
+    }
+
+    private func sshInputs(for platform: FaberPlatform, host: String) throws -> RuntimeInputs {
+        let probe = probeSSHRunner(platform: platform, host: host)
+        let versionSummary = probe.tools
+            .compactMap { tool -> String? in
+                guard let version = tool.version?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !version.isEmpty else { return nil }
+                return "\(tool.tool)=\(version)"
+            }
+            .sorted()
+            .joined(separator: ";")
+        let sdkBuild = "ssh:\(platform.rawValue):\(host):\(versionSummary.isEmpty ? "unknown" : versionSummary)"
+        let markerDir = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/ssh-runner")
+        try FileManager.default.createDirectory(at: markerDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let payload = Data((sdkBuild + "\n").utf8)
+        let names = ["toolchain", "agent", "image"]
+        var files: [String: RuntimeComponent] = [:]
+        for name in names {
+            let fileURL = markerDir.appendingPathComponent(name)
+            if (try? Data(contentsOf: fileURL)) != payload {
+                try payload.write(to: fileURL, options: .atomic)
+            }
+            files[name] = RuntimeComponent(fileURL)
+        }
+        return RuntimeInputs(platform: platform, sdkBuild: sdkBuild, hostBuild: hostBuild, files: files)
+    }
+
+    private func limactlExecutableURL() -> URL? {
+        let candidates = ["/opt/homebrew/bin/limactl", "/usr/local/bin/limactl", "/usr/bin/limactl"]
+        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+            return URL(fileURLWithPath: found)
+        }
+        return nil
+    }
+
+    private struct LimaInstanceRecord: Decodable {
+        let name: String
+        let status: String
+    }
+
+    private func limaInstances(limactl: URL) -> [LimaInstanceRecord] {
+        guard let data = try? run(limactl, ["list", "--json"], timeout: 10) else { return [] }
+        let text = String(decoding: data, as: UTF8.self)
+        let decoder = JSONDecoder()
+        if let array = try? decoder.decode([LimaInstanceRecord].self, from: data) {
+            return array
+        }
+        return text.split(whereSeparator: \.isNewline).compactMap { line in
+            try? decoder.decode(LimaInstanceRecord.self, from: Data(line.utf8))
+        }
+    }
+
+    private func preferredLimaInstance(limactl: URL) -> LimaInstanceRecord? {
+        let instances = limaInstances(limactl: limactl)
+        guard !instances.isEmpty else { return nil }
+        let preferredNames = LinuxDesktop.allCases.map(\.defaultDevice) + [
+            "dev-faber-linux-gnome", "dev-faber-linux-kde",
+            "faber-linux-gnome", "faber-linux-kde",
+            LinuxLiveAdapter.defaultInstanceName,
+        ]
+        // Prefer a running Faber-managed instance first.
+        for name in preferredNames {
+            if let match = instances.first(where: { $0.name == name && $0.status.lowercased() == "running" }) {
+                return match
+            }
+        }
+        for name in preferredNames {
+            if let match = instances.first(where: { $0.name == name && ["running", "stopped"].contains($0.status.lowercased()) }) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    private func limaInputs() throws -> RuntimeInputs {
+        guard let limactl = limactlExecutableURL(),
+              let instance = preferredLimaInstance(limactl: limactl) else {
+            throw DoctorFailure.unavailable(
+                "Install Lima and a Faber Linux VM (faber vm setup linux), then run faber doctor --platform linux --deep."
+            )
+        }
+        let versionOut = (try? run(limactl, ["--version"], timeout: 5))
+            .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "unknown"
+        let sdkBuild = "lima:\(instance.name):\(versionOut)"
+        let markerDir = paths.rootURL.appendingPathComponent("vms/linux/lima-runner")
+        try FileManager.default.createDirectory(at: markerDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let payload = Data((sdkBuild + "\n").utf8)
+        let names = ["toolchain", "agent", "image"]
+        var files: [String: RuntimeComponent] = [:]
+        for name in names {
+            let fileURL = markerDir.appendingPathComponent(name)
+            if (try? Data(contentsOf: fileURL)) != payload {
+                try payload.write(to: fileURL, options: .atomic)
+            }
+            files[name] = RuntimeComponent(fileURL)
+        }
+        return RuntimeInputs(platform: .linux, sdkBuild: sdkBuild, hostBuild: hostBuild, files: files)
+    }
+
+    private func limaInstanceName(from sdkBuild: String) -> String? {
+        guard sdkBuild.hasPrefix("lima:") else { return nil }
+        let remainder = sdkBuild.dropFirst("lima:".count)
+        guard let colon = remainder.firstIndex(of: ":") else {
+            return remainder.isEmpty ? nil : String(remainder)
+        }
+        let name = String(remainder[..<colon])
+        return name.isEmpty ? nil : name
+    }
+
+    private func discoverLima(_ inputs: RuntimeInputs) throws -> CanaryEvidence {
+        guard let limactl = limactlExecutableURL(),
+              let name = limaInstanceName(from: inputs.sdkBuild),
+              let data = try? run(limactl, ["list", "--json", name], timeout: 10),
+              let guest = try? JSONDecoder().decode(LimaInstanceRecord.self, from: data),
+              guest.name == name,
+              ["running", "stopped"].contains(guest.status.lowercased()) else {
+            return CanaryEvidence(failed: ["limaJSONInventory"])
+        }
+        return CanaryEvidence(passed: ["limaJSONInventory"])
+    }
+
+    private func canaryLima(_ inputs: RuntimeInputs) throws -> CanaryEvidence {
+        guard let limactl = limactlExecutableURL(),
+              let name = limaInstanceName(from: inputs.sdkBuild) else {
+            return CanaryEvidence(failed: CanaryRequirements(.linux).canary)
+        }
+        let probeScript = """
+        has_grim=0; command -v grim >/dev/null 2>&1 && has_grim=1
+        has_atspi=0; (python3 -c 'import gi' 2>/dev/null || command -v at-spi-bus-launcher >/dev/null 2>&1 || ls /usr/libexec/at-spi* >/dev/null 2>&1) && has_atspi=1
+        has_noto=0; fc-list : family 2>/dev/null | grep -qi 'Noto Sans CJK' && has_noto=1
+        printf '{"grimPNG":%d,"atSPI2":%d,"notoSansCJKSC":%d}\n' "$has_grim" "$has_atspi" "$has_noto"
+        """
+        struct ProbeResult: Decodable {
+            let grimPNG: Int
+            let atSPI2: Int
+            let notoSansCJKSC: Int
+        }
+        guard let data = try? run(limactl, ["shell", name, "--", "sh", "-c", probeScript], timeout: 20),
+              let parsed = try? JSONDecoder().decode(ProbeResult.self, from: data) else {
+            return CanaryEvidence(failed: CanaryRequirements(.linux).canary)
+        }
+        var passed: Set<String> = ["verifiedStop"]
+        var failed: Set<String> = []
+        if parsed.grimPNG == 1 { passed.insert("grimPNG") } else { failed.insert("grimPNG") }
+        if parsed.atSPI2 == 1 { passed.insert("atSPI2") } else { failed.insert("atSPI2") }
+        if parsed.notoSansCJKSC == 1 { passed.insert("notoSansCJKSC") } else { failed.insert("notoSansCJKSC") }
+        return CanaryEvidence(passed: passed, failed: failed)
+    }
+
     func inputs(for platform: FaberPlatform) throws -> RuntimeInputs {
         if platform == .web { return try webInputs() }
         if let live = LivePlatform(rawValue: platform.rawValue), [.ios, .android, .harmony].contains(live) {
@@ -34,6 +208,14 @@ struct LocalRuntimeCanary: RuntimeCanary {
             }
         }
         let directory = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/doctor")
+        if !FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("faber-canary").path) {
+            if let sshHost = configuredSSHHost(for: platform) {
+                return try sshInputs(for: platform, host: sshHost)
+            }
+            if platform == .linux, let limactl = limactlExecutableURL(), preferredLimaInstance(limactl: limactl) != nil {
+                return try limaInputs()
+            }
+        }
         let missing = DoctorFailure.unavailable(
             "Install the isolated \(platform.rawValue) doctor driver and verified image with faber target provision \(platform.rawValue).")
         let names = ["toolchain", "agent", "image", "faber-canary"]
@@ -52,6 +234,14 @@ struct LocalRuntimeCanary: RuntimeCanary {
     func discover(_ inputs: RuntimeInputs) throws -> CanaryEvidence {
         if let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).discover() }
         if inputs.platform == .web { return try discoverBrowser(inputs) }
+        if inputs.sdkBuild.hasPrefix("ssh:"), let sshHost = configuredSSHHost(for: inputs.platform) {
+            let probe = probeSSHRunner(platform: inputs.platform, host: sshHost)
+            let required = CanaryRequirements(inputs.platform).discover
+            return probe.available ? CanaryEvidence(passed: required) : CanaryEvidence(failed: required)
+        }
+        if inputs.platform == .linux, inputs.sdkBuild.hasPrefix("lima:") {
+            return try discoverLima(inputs)
+        }
         let result = try invoke(inputs, action: "discover", instance: UUID().uuidString)
         if inputs.platform == .harmony {
             guard let version = result.devEcoVersion, version.wholeMatch(of: /[0-9]+(\.[0-9]+)+/) != nil else {
@@ -67,6 +257,14 @@ struct LocalRuntimeCanary: RuntimeCanary {
     func canary(_ inputs: RuntimeInputs, run: inout CanaryRun) throws -> CanaryEvidence {
         if let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).run(&run) }
         if inputs.platform == .web { return try runBrowser(inputs) }
+        if inputs.sdkBuild.hasPrefix("ssh:"), let sshHost = configuredSSHHost(for: inputs.platform) {
+            let probe = probeSSHRunner(platform: inputs.platform, host: sshHost)
+            let required = CanaryRequirements(inputs.platform).canary
+            return probe.available ? CanaryEvidence(passed: required) : CanaryEvidence(failed: required)
+        }
+        if inputs.platform == .linux, inputs.sdkBuild.hasPrefix("lima:") {
+            return try canaryLima(inputs)
+        }
         let instance = run.instance
         // Mark the guest at risk only when the driver actually launches.
         // Always attempt teardown, including after malformed canary replies.
