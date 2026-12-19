@@ -38,6 +38,7 @@ pub extern "C" fn faber_board_width_v1(preset: u64) -> u64 {
         0 => 1440,
         1 => 768,
         2 => 390,
+        3 => 1280,
         _ => 0,
     }
 }
@@ -48,6 +49,7 @@ pub extern "C" fn faber_board_height_v1(preset: u64) -> u64 {
         0 => 900,
         1 => 1024,
         2 => 844,
+        3 => 720,
         _ => 0,
     }
 }

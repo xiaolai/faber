@@ -274,6 +274,8 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var appliedRouteID: String?
     var appliedAppearance: String?
     var linuxRefreshError: String?
+    var inspectionTicket = UUID()
+    var awaitingInputInspection = false
     var mediaTicket: UUID?
     var mediaError: String?
 
@@ -295,6 +297,8 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
             lastGoodFrame = nil
         }
         if reset.contains(.observations) {
+            inspectionTicket = UUID()
+            awaitingInputInspection = false
             latestObservation = nil
             contrastReport = nil
             auditReceipt = nil
@@ -342,6 +346,7 @@ struct PendingPinDraft: Equatable, Sendable {
     let scenario: PinRecord.Scenario
     let nx: Double
     let ny: Double
+    var snapshot: String? = nil
     let candidateNodes: [InspectNode]
     /// `nil` selects `"Area / Human Taste"` instead of a specific DOM/AX node.
     var selectedNodeIndex: Int?

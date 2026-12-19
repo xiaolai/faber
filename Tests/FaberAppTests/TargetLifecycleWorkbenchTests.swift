@@ -459,13 +459,32 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.lastStaticAuditSummary?.contains("Static checks only") == true)
     }
 
+    @Test func livePinInspectsAtPlacementAndRejectsReplacedSnapshot() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        let index = try #require(vm.targets.firstIndex { $0.id == "gtk" })
+        vm.targets[index].bindSession("pin-session")
+        vm.targets[index].epoch = 2
+        vm.targets[index].appliedRouteID = "settings"
+        vm.focusTarget("gtk")
+        vm.daemonConnected = true
+        vm.isPinModeEnabled = true
+        bridge.suppliesLinuxInspection = true
+        await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
+        #expect(bridge.inspectedEpochs == [2])
+        #expect(vm.pendingPinDraft?.snapshot == "snap-2")
+        vm.targets[index].latestObservation = nil
+        #expect(vm.confirmPendingPin() == nil)
+        #expect(vm.pins.isEmpty)
+    }
+
     @Test func directInputRequiresTheDisplayedSessionButNoInspection() async throws {
         let bridge = MockTargetLifecycleBridge()
         let vm = try makeLinuxWorkbench(bridge)
         defer { vm.stopDaemonStreams() }
         bridge.sessions = [
             DaemonSessionSummary(session: "preview", targetId: "gtk", platform: "linux", epoch: 3,
-                                 device: "faber-linux-gnome", manifestPath: vm.sessionManifestURL?.path)
+                                 device: LinuxDesktop.gnome.defaultDevice, manifestPath: vm.sessionManifestURL?.path)
         ]
         vm.focusTarget("gtk")
         await vm.connectAndSyncWithDaemon()
@@ -493,8 +512,15 @@ struct TargetLifecycleWorkbenchTests {
         #expect(PreviewInputSource.keyboard("p", characters: "p", modifiers: [.command]) == nil)
         let scroll = try ActRequest.Action(op: .scroll, norm: [0.2, 0.3], delta: [0, 20])
         let inputs = [tap, letter, key, scroll]
+        bridge.suppliesLinuxInspection = true
+        let inspections = bridge.inspectedEpochs.count
         for action in inputs { vm.enqueuePreviewInput(action, from: source) }
         await vm.previewDispatch?.value
+        for _ in 0..<100 where vm.targetState(id: "gtk")?.latestObservation == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(vm.targetState(id: "gtk")?.latestObservation?.snapshot == "snap-3")
+        #expect(bridge.inspectedEpochs.count == inspections + 1)
         #expect(bridge.inputRequests.map(\.action) == inputs)
         #expect(bridge.inputRequests.allSatisfy { $0.session == "preview" && $0.epoch == 3 && $0.width == 1 && $0.height == 1 })
 
@@ -544,7 +570,7 @@ struct TargetLifecycleWorkbenchTests {
         defer { vm.stopDaemonStreams() }
         bridge.sessions = [
             DaemonSessionSummary(session: "ours", targetId: "gtk", platform: "linux", epoch: 3,
-                                 device: "faber-linux-gnome", manifestPath: vm.sessionManifestURL?.path)
+                                 device: LinuxDesktop.gnome.defaultDevice, manifestPath: vm.sessionManifestURL?.path)
         ]
         bridge.mediaError = .rpcError(code: -32003, message: "Capture unavailable")
         await vm.connectAndSyncWithDaemon()
@@ -566,7 +592,7 @@ struct TargetLifecycleWorkbenchTests {
         let bridge = MockTargetLifecycleBridge()
         let vm = try makeLinuxWorkbench(bridge)
         bridge.provisionReceiptByPlatform[.linux] = TargetProvisionReceipt(
-            status: "planned", platform: "linux", name: "faber-linux-kde", channel: "stable", source: "lima",
+            status: "planned", platform: "linux", name: LinuxDesktop.kde.defaultDevice, channel: "stable", source: "lima",
             steps: [], remediation: nil, exitCode: 0, checkedAt: "2026-12-18T22:20:00Z")
         await vm.provisionTarget("qt")
         #expect(vm.targetState(id: "qt")?.runtimeStatus == "UNKNOWN")
@@ -581,10 +607,10 @@ struct TargetLifecycleWorkbenchTests {
         let path = try #require(vm.sessionManifestURL?.path)
         bridge.capabilities[.linux] = DaemonRuntimeCapability(status: "VERIFIED", checkedAt: "2026-12-18T22:00:00Z")
         bridge.sessions = [
-            DaemonSessionSummary(session: "ours", targetId: "gtk", platform: "linux", epoch: 3, device: "faber-linux-gnome", manifestPath: path),
-            DaemonSessionSummary(session: "other", targetId: "gtk", platform: "linux", epoch: 9, device: "faber-linux-gnome", manifestPath: path + ".other"),
-            DaemonSessionSummary(session: "wrong-guest", targetId: "qt", platform: "linux", epoch: 1, device: "faber-linux-gnome", manifestPath: path),
-            DaemonSessionSummary(session: "unknown", targetId: "qt", platform: "linux", epoch: 1, device: "faber-linux-kde"),
+            DaemonSessionSummary(session: "ours", targetId: "gtk", platform: "linux", epoch: 3, device: LinuxDesktop.gnome.defaultDevice, manifestPath: path),
+            DaemonSessionSummary(session: "other", targetId: "gtk", platform: "linux", epoch: 9, device: LinuxDesktop.gnome.defaultDevice, manifestPath: path + ".other"),
+            DaemonSessionSummary(session: "wrong-guest", targetId: "qt", platform: "linux", epoch: 1, device: LinuxDesktop.gnome.defaultDevice, manifestPath: path),
+            DaemonSessionSummary(session: "unknown", targetId: "qt", platform: "linux", epoch: 1, device: LinuxDesktop.kde.defaultDevice),
         ]
         await vm.connectAndSyncWithDaemon()
         #expect(bridge.subscriptions == ["ours"])
@@ -595,7 +621,7 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.targetState(id: "qt")?.runtimeStatus != "VERIFIED")
         #expect(vm.targetState(id: "legacy")?.runtimeStatus == "VERIFIED")
         await vm.provisionTarget("qt")
-        #expect(bridge.requestedGuests == ["faber-linux-kde"])
+        #expect(bridge.requestedGuests == [LinuxDesktop.kde.defaultDevice])
         #expect(vm.targetState(id: "qt")?.runtimeStatus == "VERIFIED")
         #expect(vm.targetState(id: "gtk")?.sessionId == "ours")
         vm.stopDaemonStreams()
@@ -615,7 +641,7 @@ struct TargetLifecycleWorkbenchTests {
         }
         func session(_ epoch: UInt64, error: String? = nil) -> DaemonSessionSummary {
             DaemonSessionSummary(session: "gnome-session", targetId: "gtk", platform: "linux", epoch: epoch,
-                device: "faber-linux-gnome", routeId: epoch == 1 ? "populated" : "settings",
+                device: LinuxDesktop.gnome.defaultDevice, routeId: epoch == 1 ? "populated" : "settings",
                 theme: epoch == 1 ? "light" : "dark", linuxRefreshError: error,
                 manifestPath: path, viewport: epoch == 1 ? [1280, 800] : [800, 600])
         }
@@ -669,7 +695,7 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.quietTileHeader(for: "qt").contains("KDE Plasma"))
         await vm.startTarget("gtk")
         await vm.startTarget("qt")
-        #expect(bridge.requestedDevices == ["faber-linux-gnome", "faber-linux-kde"])
+        #expect(bridge.requestedDevices == [LinuxDesktop.gnome.defaultDevice, LinuxDesktop.kde.defaultDevice])
         #expect(bridge.requestedBundleIDs.isEmpty)
         #expect(bridge.sessions.allSatisfy { $0.viewport == [1280, 800] })
         vm.selectedScreenId = "settings"

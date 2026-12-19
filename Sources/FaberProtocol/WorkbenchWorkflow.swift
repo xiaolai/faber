@@ -4,6 +4,9 @@ import Foundation
 /// IDs and transport objects stay with the native host. This adapter maps their
 /// observed relationships to the same policy for CLI and native clients.
 package enum WorkbenchWorkflow {
+    /// Includes both accessibility samples around a frame on slower mobile guests.
+    package static let inspectionTimeoutMs: UInt = 20_000
+
     package enum Scope: UInt8 { case none, focus, compare, peers, all }
     package enum RequestScope: UInt8 { case focus, visible, all }
     package enum TargetAction: UInt8 { case start, stop, provision, startAll, restart, wallInput }
@@ -268,7 +271,7 @@ extension WorkbenchWorkflow {
                 case .discard: return
                 case .inspect:
                     observation = try await inspect(InspectRequest(session: session, epoch: epoch,
-                        interactive: false, som: false, timeoutMs: 5000))
+                        interactive: false, som: false, timeoutMs: inspectionTimeoutMs))
                     stage = .inspected
                 case .grade:
                     guard let observation else { return }

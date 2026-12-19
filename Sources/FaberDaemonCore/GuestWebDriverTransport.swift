@@ -2,16 +2,60 @@
 import Foundation
 import FaberRuntime
 
-/// Bundle inspection and every WebDriver request run in the same managed guest.
-/// A localhost endpoint always refers to that guest, including after a restart.
+/// Bind bundle inspection and every loopback request to the same execution site.
+/// Only the development daemon can opt into an isolated test machine.
 struct GuestWebDriverTransport: WebDriverHTTPTransport {
     let executor: any RuntimeCommandExecutor
-    private var guest: String { LocalVMManager.defaultVMName(for: .macos) }
+    enum Site: Equatable {
+        case guest
+        #if FABER_DEV
+        case dedicatedRunner
+        #endif
 
-    private func run(_ arguments: [String]) throws -> Data {
-        let output = try executor.execute(.init(executable: "tart", arguments: ["exec", guest, "--"] + arguments))
+        init(_ environment: [String: String]) {
+            #if FABER_DEV
+            if environment["FABER_W3C_RUNNER"] == "dedicated-test-machine" {
+                self = .dedicatedRunner
+                return
+            }
+            #endif
+            self = .guest
+        }
+
+        func command(_ executable: String, _ arguments: [String]) -> RuntimeCommandSpec {
+            switch self {
+            case .guest:
+                let guest = LocalVMManager.defaultVMName(for: .macos)
+                return .init(executable: "tart", arguments: ["exec", guest, "--", executable] + arguments)
+            #if FABER_DEV
+            case .dedicatedRunner:
+                return .init(executable: executable, arguments: arguments)
+            #endif
+            }
+        }
+
+        func bundle(_ name: String) -> String {
+            let path = "/Applications/\(name).app"
+            #if FABER_DEV
+            if self == .dedicatedRunner && !FileManager.default.fileExists(atPath: path) {
+                return FileManager.default.homeDirectoryForCurrentUser.path + path
+            }
+            #endif
+            return path
+        }
+    }
+
+    private let site: Site
+
+    init(executor: any RuntimeCommandExecutor, environment: [String: String] = [:]) {
+        self.executor = executor
+        site = Site(environment)
+    }
+
+    private func run(_ executable: String, _ arguments: [String]) throws -> Data {
+        let output = try executor.execute(site.command(executable, arguments))
         guard output.exitCode == 0 else {
-            throw WebBrowserIdentityError.protocolError("Guest WebDriver command failed. Check Tart guest agent and driver availability.")
+            throw WebBrowserIdentityError.protocolError("WebDriver command failed. Check the configured runner and driver availability.")
         }
         return output.stdout
     }
@@ -24,9 +68,9 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
         case .chrome: app = "Google Chrome"
         case .firefox: app = "Firefox"
         }
-        let plist = "/Applications/\(app).app/Contents/Info.plist"
+        let plist = site.bundle(app) + "/Contents/Info.plist"
         func read(_ key: String) throws -> String {
-            let data = try run(["/usr/bin/plutil", "-extract", key, "raw", "-o", "-", plist])
+            let data = try run("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist])
             return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let identifier = try read("CFBundleIdentifier")
@@ -41,7 +85,7 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
         }
         // Safari permission is not inferred from /status. The handshake must succeed.
         let safariDriverVersion: String?
-        if product == .safari, let output = try? run(["/usr/bin/safaridriver", "--version"]) {
+        if product == .safari, let output = try? run("/usr/bin/safaridriver", ["--version"]) {
             let version = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             safariDriverVersion = version.isEmpty ? nil : version
         } else {
@@ -57,12 +101,12 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
 
     private func response(_ request: WebDriverHTTPRequest) throws -> WebDriverHTTPResponse {
         try W3CWebDriverClient.validateLoopbackEndpoint(request.url)
-        var arguments = ["/usr/bin/curl", "-q", "--silent", "--globoff", "--noproxy", "*", "--max-time", "30",
+        var arguments = ["-q", "--silent", "--globoff", "--noproxy", "*", "--max-time", "30",
                          "--write-out", "\\n%{http_code}", "--request", request.method]
         if let body = request.body {
             arguments += ["--header", "Content-Type: application/json", "--data-raw", String(decoding: body, as: UTF8.self)]
         }
-        let data = try run(arguments + ["--", request.url.absoluteString])
+        let data = try run("/usr/bin/curl", arguments + ["--", request.url.absoluteString])
         guard let separator = data.lastIndex(of: 10),
               let code = Int(String(decoding: data[(separator + 1)...], as: UTF8.self)), (100...599).contains(code)
         else { throw WebBrowserIdentityError.protocolError("Invalid guest WebDriver HTTP response.") }

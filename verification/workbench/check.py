@@ -74,7 +74,7 @@ def main(model, rust):
         expected_policy.extend([a*b*c*(1+s), a*b*(1-c)*(1-s)*(1+x), driver,
                                 a*b*c*{0:1,1:1,2:2,3:3*s,4:4}.get(n,0), a*b*c,
                                 1-a+2*(1-b)+4*c*(1-s), 1200*(1-a)*b,
-                                {0:1440,1:768,2:390}.get(n,0), {0:900,1:1024,2:844}.get(n,0)])
+                                {0:1440,1:768,2:390,3:1280}.get(n,0), {0:900,1:1024,2:844,3:720}.get(n,0)])
         expected_policy.extend([1 if a else 2 if b else 3 if c else 4*s,
                                 a*(1+(1-b)*c),a*(1-b)*(1+c),a*(1+b*c*s)])
         expected_policy.extend([

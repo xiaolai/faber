@@ -217,7 +217,7 @@ struct CompareStageView: View {
                     viewModel.focusTarget(target.id)
                     Task { @MainActor in
                         await Task.yield()
-                        _ = viewModel.beginSmartPin(targetId: target.id, normalizedX: nx, normalizedY: ny)
+                        await viewModel.placePin(targetId: target.id, normalizedX: nx, normalizedY: ny)
                     }
                 },
                 inputSource: viewModel.previewInputSource(for: target.id),

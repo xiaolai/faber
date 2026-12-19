@@ -356,6 +356,21 @@ public actor WebDriver: SurfaceDriver {
             || abs(stored.width - live.width) > 2 || abs(stored.height - live.height) > 2
     }
 
+    /// Compare the whole destination, including query and fragment. Never log the URL.
+    package static func confirmsURL(_ expected: String, observed: String?, digest: String? = nil) -> Bool {
+        func normalized(_ value: String) -> String? {
+            guard var parts = URLComponents(string: value), parts.host?.isEmpty == false else { return nil }
+            if parts.path.isEmpty { parts.path = "/" }
+            return parts.string
+        }
+        guard let url = normalized(expected) else { return false }
+        if let digest {
+            return faber_url_proof_v1(true, digest == urlDigest(url), false, false)
+        }
+        let actual = observed.flatMap(normalized)
+        return faber_url_proof_v1(false, false, actual != nil, actual == url)
+    }
+
     package static func urlDigest(_ href: String) -> String {
         SHA256.hash(data: Data(href.utf8)).map { String(format: "%02x", $0) }.joined()
     }

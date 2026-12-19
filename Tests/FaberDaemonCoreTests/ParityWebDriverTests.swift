@@ -10,6 +10,20 @@ import Testing
 
 @Suite("Parity verification through managed guest WebDriver")
 struct ParityWebDriverTests {
+    @Test func runnerRequiresExplicitDevOptIn() {
+        typealias Site = GuestWebDriverTransport.Site
+        for env in [[:], ["FABER_W3C_RUNNER": "true"], ["FABER_W3C_CHROME_URL": "http://localhost:9515"]] {
+            #expect(Site(env) == .guest)
+        }
+        let explicit = Site(["FABER_W3C_RUNNER": "dedicated-test-machine"])
+        #if FABER_DEV
+        #expect(explicit == .dedicatedRunner)
+        #expect(explicit.command("/usr/bin/curl", ["-q"]).executable == "/usr/bin/curl")
+        #else
+        #expect(explicit == .guest)
+        #endif
+    }
+
     private func command(_ browser: ParityBrowser, _ action: ParityAction) -> ParityCommand {
         ParityCommand(session: browser.rawValue, browser: browser, action: action,
                       url: "https://example.test/", width: 320, height: 240, theme: "system", locale: "system")
@@ -118,7 +132,7 @@ struct ParityWebDriverTests {
     }
 
     @Test("Reject false identity, changing DOM and mismatched pixels, closing the failed session",
-          arguments: [ParityGuest.Fault.identity, .moving, .dpr])
+          arguments: [ParityGuest.Fault.identity, .moving, .dpr, .redirect])
     fileprivate func invalidEvidence(_ fault: ParityGuest.Fault) async throws {
         let guest = ParityGuest(fault: fault)
         let driver = ParityWebDriver(executor: guest, environment: ParityGuest.endpoints)
@@ -131,7 +145,7 @@ struct ParityWebDriverTests {
 /// Simulate only the argv accepted by the managed macOS guest. Unexpected
 /// commands (including pointer dispatch or a host browser launch) fail the test.
 private final class ParityGuest: RuntimeCommandExecutor {
-    enum Fault: Sendable { case identity, moving, dpr }
+    enum Fault: Sendable { case identity, moving, dpr, redirect }
     struct State {
         var calls = 0
         var urls: [WebBrowserProduct: String] = [:]
@@ -212,7 +226,7 @@ private final class ParityGuest: RuntimeCommandExecutor {
             let item: [String: Any] = ["key": "link", "tag": "a", "text": product.rawValue,
                 "x": fault == .moving ? snapshot.calls : 0, "y": 0, "width": 30, "height": 20,
                 "styles": [String: String](), "clipped": false]
-            value = ["url": snapshot.urls[product] ?? "", "width": 320, "height": 240, "dpr": fault == .dpr ? 2 : 1,
+            value = ["url": fault == .redirect ? "https://example.test/?unexpected#different" : snapshot.urls[product] ?? "", "width": 320, "height": 240, "dpr": fault == .dpr ? 2 : 1,
                      "locale": "en-US", "theme": "light", "scroll": snapshot.reportedScroll ?? snapshot.positions[product] ?? 0,
                      "elements": [item]] as [String: Any]
         case "/session/same/screenshot":

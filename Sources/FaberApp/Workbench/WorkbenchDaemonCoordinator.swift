@@ -407,17 +407,29 @@ extension WorkbenchViewModel {
         }
     }
 
-    func refreshInspectionAndAudit(targetId: String, sessionId: String, epoch: UInt64) async {
+    func refreshInspectionAndAudit(targetId: String, sessionId: String, epoch: UInt64,
+                                   onInspection: (() -> Void)? = nil) async {
         let context = projectContext
+        guard let index = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == epoch }) else { return }
+        let ticket = UUID()
+        targets[index].inspectionTicket = ticket
         await WorkbenchWorkflow.refresh(session: sessionId, epoch: epoch, current: {
             let target = targetState(id: targetId)
-            return context == projectContext && target?.sessionId == sessionId && target?.epoch == epoch
+            return context == projectContext && target?.sessionId == sessionId && target?.epoch == epoch &&
+                target?.inspectionTicket == ticket
         }, displayed: { targetState(id: targetId)?.latestObservation?.snapshot == $0.snapshot },
            inspect: { try await daemonClient.inspect(request: $0) },
            grade: { await GraderBridge.computeContrastReport(for: $0) },
            audit: { try await daemonClient.runAudit(targetPath: nil, session: sessionId,
                                                     snapshot: $0.snapshot, platform: $0.platform) },
-           showObservation: { updateObservation($0, for: targetId) },
+           showObservation: { observation in
+               guard let i = targets.firstIndex(where: { $0.id == targetId }) else { return }
+               targets[i].awaitingInputInspection = false
+               targets[i].auditReceipt = nil
+               targets[i].contrastReport = nil
+               updateObservation(observation, for: targetId)
+               onInspection?()
+           },
            showContrast: { updateContrastReport($0, for: targetId) },
            showAudit: { updateAuditReceipt($0, for: targetId) },
            report: { await handlePostDispatchFailure($0, targetId: targetId, actionKind: $1) })

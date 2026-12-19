@@ -127,6 +127,7 @@ extension WorkbenchWorkflowTests {
             await WorkbenchWorkflow.refresh(session: "S", epoch: 2, current: { selected },
                 displayed: { _ in false },
                 inspect: { request in
+                    #expect(request.timeoutMs == 20_000)
                     calls.append(request.session)
                     selected = !invalidate
                     throw AgentContractError.invalid("missing")

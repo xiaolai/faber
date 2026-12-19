@@ -142,7 +142,7 @@ struct FocusStageView: View {
                     viewModel.updateHover(normalizedX: point?.0, normalizedY: point?.1, for: target.id)
                 },
                 onPinTap: { nx, ny in
-                    _ = viewModel.beginSmartPin(targetId: target.id, normalizedX: nx, normalizedY: ny)
+                    Task { await viewModel.placePin(targetId: target.id, normalizedX: nx, normalizedY: ny) }
                 },
                 inputSource: viewModel.previewInputSource(for: target.id),
                 onPreviewInput: { action, source in viewModel.enqueuePreviewInput(action, from: source) },

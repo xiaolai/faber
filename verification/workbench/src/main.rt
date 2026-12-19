@@ -859,8 +859,9 @@ pub fn browser_preset_width(preset:u64)->u64
     ensures { preset ≡ 0 → result ≡ 1440 }
     ensures { preset ≡ 1 → result ≡ 768 }
     ensures { preset ≡ 2 → result ≡ 390 }
+    ensures { preset ≡ 3 → result ≡ 1280 }
 {
-    if preset == 0 {1440} else if preset == 1 {768} else if preset == 2 {390} else {0}
+    if preset == 0 {1440} else if preset == 1 {768} else if preset == 2 {390} else if preset == 3 {1280} else {0}
 }
 
 #[total]
@@ -868,8 +869,9 @@ pub fn browser_preset_height(preset:u64)->u64
     ensures { preset ≡ 0 → result ≡ 900 }
     ensures { preset ≡ 1 → result ≡ 1024 }
     ensures { preset ≡ 2 → result ≡ 844 }
+    ensures { preset ≡ 3 → result ≡ 720 }
 {
-    if preset == 0 {900} else if preset == 1 {1024} else if preset == 2 {844} else {0}
+    if preset == 0 {900} else if preset == 1 {1024} else if preset == 2 {844} else if preset == 3 {720} else {0}
 }
 
 #[total]

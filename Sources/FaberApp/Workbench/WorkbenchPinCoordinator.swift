@@ -39,10 +39,32 @@ extension WorkbenchViewModel {
         )
     }
 
+    /// Acquire a fresh daemon snapshot on a live tap, even after a long idle period.
+    /// A held frame must never be rebound to the current live scene.
+    func placePin(targetId: String, normalizedX: Double, normalizedY: Double) async {
+        guard let target = targetState(id: targetId), pendingPinDraft == nil else { return }
+        guard daemonConnected, let session = target.sessionId, !isLiveFrameHeld else {
+            beginSmartPin(targetId: targetId, normalizedX: normalizedX, normalizedY: normalizedY)
+            return
+        }
+        let screen = pinScreen(for: target)
+        let scenario = pinScenario(for: target)
+        let context = projectContext
+        await previewDispatch?.value
+        guard context == projectContext, focusedTargetId == targetId, isPinModeEnabled else { return }
+        await refreshInspectionAndAudit(targetId: targetId, sessionId: session, epoch: target.epoch) { [weak self] in
+            guard let self, self.isPinModeEnabled, !self.isLiveFrameHeld, self.pendingPinDraft == nil,
+                  self.focusedTargetId == targetId, let current = self.targetState(id: targetId),
+                  current.mediaTicket == target.mediaTicket, self.pinScreen(for: current) == screen,
+                  self.pinScenario(for: current) == scenario else { return }
+            self.beginSmartPin(targetId: targetId, normalizedX: normalizedX, normalizedY: normalizedY)
+        }
+    }
+
     @discardableResult
     func beginSmartPin(targetId: String, normalizedX: Double, normalizedY: Double) -> PendingPinDraft? {
         guard let target = targetState(id: targetId), WorkbenchWorkflow.pinAllowed(
-            applying: target.isApplying, missingScene: target.needsPreviewScene) else { return nil }
+            applying: target.isApplying || target.awaitingInputInspection, missingScene: target.needsPreviewScene) else { return nil }
         let selection = WorkbenchWorkflow.pinSelection(in: target.latestObservation, nx: normalizedX, ny: normalizedY)
         let draft = PendingPinDraft(
             targetId: targetId,
@@ -52,6 +74,7 @@ extension WorkbenchViewModel {
             scenario: pinScenario(for: target),
             nx: selection.nx,
             ny: selection.ny,
+            snapshot: target.latestObservation?.snapshot,
             candidateNodes: selection.nodes,
             selectedNodeIndex: selection.nodes.indices.first,
             note: ""
@@ -65,9 +88,9 @@ extension WorkbenchViewModel {
         let draft = pendingPinDraft
         let target = draft.flatMap { targetState(id: $0.targetId) }
         let valid = target.map {
-            WorkbenchWorkflow.pinAllowed(applying: $0.isApplying, missingScene: $0.needsPreviewScene,
+            WorkbenchWorkflow.pinAllowed(applying: $0.isApplying || $0.awaitingInputInspection, missingScene: $0.needsPreviewScene,
                 session: draft?.sessionId == $0.sessionId, epoch: draft?.epoch == $0.epoch,
-                screen: draft?.screenID == pinScreen(for: $0))
+                screen: draft?.screenID == pinScreen(for: $0) && draft?.snapshot == $0.latestObservation?.snapshot)
         } ?? false
         let plan = WorkbenchWorkflow.confirm(draft: draft != nil, target: target != nil,
             valid: valid, sameScenario: draft?.scenario == target.map { pinScenario(for: $0) })
@@ -95,11 +118,11 @@ extension WorkbenchViewModel {
             selectedPinId = record.pinId
             pendingPinDraft = nil
             isPinModeEnabled = false
-            lastPinFeedback = "Confirmed pin on \(chosenNode?.ref ?? "Area / Human Taste")"
+            lastPinFeedback = request == .add ? "Saving pin…" : "Pin saved locally."
 
             if request == .add, let sid = target.sessionId {
                 let client = daemonClient
-                let snapshot = target.latestObservation?.snapshot
+                let snapshot = draft.snapshot
                 let epoch = target.epoch
                 let localID = record.pinId
                 let context = projectContext
@@ -125,7 +148,9 @@ extension WorkbenchViewModel {
                         switch try WorkbenchWorkflow.acknowledgeAddition(daemonPin, original: record,
                             current: context == self.projectContext, session: sid, pins: &self.pins,
                             pending: &self.unsyncedPinIDs, selected: &self.selectedPinId) {
-                        case .ignore, .saved: break
+                        case .ignore: break
+                        case .saved:
+                            if self.selectedPinId == daemonPin.pinId { self.lastPinFeedback = "Pin saved." }
                         case .invalid:
                             self.lastPinFeedback = "The daemon returned a different pin. The edit is still local."
                         case .resolve(let updated): self.sendResolution(updated)
@@ -134,7 +159,8 @@ extension WorkbenchViewModel {
                         guard WorkbenchWorkflow.acceptPinReply(current: context == self.projectContext,
                             identity: true, pending: self.unsyncedPinIDs.contains(localID),
                             present: self.pins.contains { $0.pinId == localID && $0.projectId == record.projectId }) else { return }
-                        self.lastPinFeedback = error.localizedDescription
+                        self.lastPinFeedback = "Pin is only local. " + error.localizedDescription
+                        self.recordLedgerEntry(kind: "pins.op", verdict: "ERROR", detail: error.localizedDescription)
                     }
                 }
             }

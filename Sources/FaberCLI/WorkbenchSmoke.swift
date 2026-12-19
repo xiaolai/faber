@@ -203,7 +203,7 @@ struct WorkbenchSmoke {
             }
             let observation = try? perform("inspect") {
                 let request = try InspectRequest(session: session, epoch: epoch, interactive: false, som: false,
-                                                 timeoutMs: 5000, includeURLDigest: target.platform == .web ? true : nil)
+                                                 timeoutMs: WorkbenchWorkflow.inspectionTimeoutMs, includeURLDigest: target.platform == .web ? true : nil)
                 let obs = try rpc("inspect", JSONValue(encoding: request), 30).decode(InspectObservation.self)
                 let status = faber_smoke_observe_v1(obs.session == session, obs.epoch == epoch,
                                                     obs.platform == target.platform, obs.isGradable,
@@ -284,13 +284,7 @@ struct WorkbenchSmoke {
             }
         }
         guard let url = expected.string else { return false }
-        if let digest = observation.observedURLSHA256 {
-            return faber_url_proof_v1(true, digest == WebDriver.urlDigest(url), false, false)
-        }
-        // W3C reports the full URL. A legacy path alone cannot verify origin or query.
-        guard let observed = observation.routeObserved, var actual = URLComponents(string: observed),
-              actual.host != nil else { return false }
-        if actual.path.isEmpty { actual.path = "/" }
-        return faber_url_proof_v1(false, false, actual.host != nil, actual.string == url)
+        return WebDriver.confirmsURL(url, observed: observation.routeObserved,
+                                     digest: observation.observedURLSHA256)
     }
 }

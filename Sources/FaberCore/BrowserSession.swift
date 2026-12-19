@@ -6,6 +6,7 @@ import Observation
 
 package enum BrowserViewportPreset: String, CaseIterable {
     case desktop = "Desktop"
+    case laptop = "Laptop"
     case tablet = "Tablet"
     case phone = "Phone"
 
@@ -14,6 +15,7 @@ package enum BrowserViewportPreset: String, CaseIterable {
         case .desktop: 0
         case .tablet: 1
         case .phone: 2
+        case .laptop: 3
         }
     }
 

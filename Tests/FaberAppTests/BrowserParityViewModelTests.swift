@@ -480,6 +480,19 @@ struct BrowserParityViewModelTests {
         #expect(scroll.scroll == 0.75)
     }
 
+    @Test func laptopUsesExactSharedViewport() async throws {
+        let bridge = TestBrowserParityBridge()
+        let model = BrowserParityViewModel { await bridge.send($0) }
+        model.address = "http://localhost:3000"
+        await model.submitAddress()
+        await model.selectViewport(.laptop)
+        let requests = await bridge.requests
+        let change = try #require(requests.last { $0.op == .navigate && $0.width != nil })
+        #expect(change.width == 1280 && change.height == 720)
+        #expect(change.browser == nil)
+        #expect(BrowserViewportPreset.desktop.width == 1440 && BrowserViewportPreset.desktop.height == 900)
+    }
+
     @Test func stalePinKeepsDraftAndUsesVisibleRevision() async throws {
         let bridge = TestBrowserParityBridge()
         let model = BrowserParityViewModel { await bridge.send($0) }

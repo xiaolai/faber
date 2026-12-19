@@ -31,7 +31,7 @@ actor ParityWebDriver {
 
     init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
          environment: [String: String] = ProcessInfo.processInfo.environment) {
-        guest = GuestWebDriverTransport(executor: executor)
+        guest = GuestWebDriverTransport(executor: executor, environment: environment)
         var endpoints = [WebBrowserProduct: URL]()
         for product in WebBrowserProduct.allCases {
             endpoints[product] = environment[Self.endpointKey(product)].flatMap(URL.init(string:))
@@ -135,6 +135,9 @@ actor ParityWebDriver {
             try await client.scroll(sessionId: id, fraction: fraction)
         }
         let (png, page) = try await client.parityCapture(sessionId: id)
+        if effect == .navigate && !WebDriver.confirmsURL(command.url, observed: page.url) {
+            throw WebBrowserIdentityError.protocolError("The browser reached a different destination. Check redirects and reopen the intended URL.")
+        }
         let matches = ReviewEvidenceAvailability.validateDecodablePNG(png).map { pixels in
             ReviewEvidenceAvailability.matchesViewport(width: pixels.width, height: pixels.height,
                 viewport: [page.width, page.height], dpr: page.dpr)

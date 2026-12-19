@@ -74,6 +74,7 @@ extension WorkbenchViewModel {
         }
         guard previewDispatch == nil else { return }
         previewDispatch = Task { @MainActor [weak self] in
+            var changed = [String: PreviewInputSource]()
             while let self, let (source, action) = self.previewQueue.take() {
                 guard WorkbenchWorkflow.drain(current: self.previewInputSource(for: source.targetID) == source, head: true) == .send else { continue }
                 do {
@@ -82,6 +83,9 @@ extension WorkbenchViewModel {
                     // The daemon expires snapshot references before dispatch. Pin
                     // placement and overlays must not reuse the previous scene.
                     if let i = self.targets.firstIndex(where: { $0.id == source.targetID }) {
+                        self.targets[i].inspectionTicket = UUID()
+                        self.targets[i].awaitingInputInspection = true
+                        changed[source.targetID] = source
                         self.targets[i].latestObservation = nil
                         self.targets[i].contrastReport = nil
                         self.targets[i].auditReceipt = nil
@@ -95,7 +99,27 @@ extension WorkbenchViewModel {
                     await self.handlePostDispatchFailure(error, targetId: source.targetID, actionKind: "preview.input")
                 }
             }
-            self?.previewDispatch = nil
+            guard let self else { return }
+            self.previewDispatch = nil
+            for source in changed.values {
+                self.inspectAfterInput(source)
+            }
+        }
+    }
+
+    /// Coalesce a burst of keys. An inspection must never block the next dispatch.
+    private func inspectAfterInput(_ source: PreviewInputSource) {
+        guard let i = targets.firstIndex(where: { $0.id == source.targetID && $0.sessionId == source.session &&
+            $0.epoch == source.epoch && $0.mediaTicket == source.ticket }) else { return }
+        let ticket = UUID()
+        targets[i].inspectionTicket = ticket
+        targets[i].awaitingInputInspection = true
+        let context = projectContext
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, self.projectContext == context, let target = self.targetState(id: source.targetID),
+                  target.inspectionTicket == ticket, target.mediaTicket == source.ticket else { return }
+            await self.refreshInspectionAndAudit(targetId: source.targetID, sessionId: source.session, epoch: source.epoch)
         }
     }
 }
