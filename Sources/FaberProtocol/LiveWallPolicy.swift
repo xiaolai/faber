@@ -328,3 +328,10 @@ extension LiveWallPolicy {
         }
     }
 }
+
+extension LiveWallPolicy {
+    package enum SessionRead: UInt8 { case apply = 1, report, retain, recover }
+    package static func sessionRead(error: String?, previous: String?) -> SessionRead {
+        SessionRead(rawValue: faber_wall_session_read_v1(error != nil, error == previous, previous != nil)) ?? .retain
+    }
+}

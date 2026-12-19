@@ -84,6 +84,7 @@ extension LiveWallViewModel {
             syncFromSharedStateIfAvailable(force: false)
         case .failure(let error):
             statusError = error.localizedDescription
+            _ = readSharedSessions(token: manager.sessionsModificationToken())
         }
     }
 
@@ -256,7 +257,7 @@ extension LiveWallViewModel {
             webNavigationError = nil
         }
         lastSessionFeedback = receipt.detail
-        applyActiveSessions(manager.loadActiveSessions())
+        guard readSharedSessions(token: manager.sessionsModificationToken()) else { return nil }
         if effects.contains(.persist) { persistStudioWallState(actionMessage: receipt.detail) }
 
         if effects.contains(.capture), let capReceipt = await performCapture(for: platform) {

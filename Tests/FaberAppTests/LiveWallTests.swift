@@ -1161,6 +1161,44 @@ struct LiveWallTests {
         #expect(cliManager.pinsReport().issueCount == 0)
     }
 
+    @Test("A corrupt session registry preserves the last snapshot and reports once until repaired")
+    @MainActor
+    func unreadableSessionSnapshot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("sessions.json")
+        let manager = LiveSessionManager(executor: StubLiveWallExecutor(), sessionsFileURL: file,
+                                         liveWallStateURL: root.appendingPathComponent("wall.json"))
+        let session = LiveSession(sessionId: "active", platform: .web, device: nil, posture: nil,
+            host: "local", status: "live", startedAt: "2026-01-01T00:00:00Z")
+        try JSONEncoder().encode([session]).write(to: file)
+        let model = LiveWallViewModel(sessionManager: manager,
+            captureOutputDirectory: root.appendingPathComponent("captures"), userDefaults: defaults)
+        model.syncFromSharedStateIfAvailable(force: true)
+        let token = model.lastSessionsModToken
+        #expect(model.activeSessions[.web] == session)
+        try Data("{".utf8).write(to: file)
+        for _ in 0..<2 { model.syncFromSharedStateIfAvailable(force: true) }
+        #expect(model.lastSessionsModToken == token)
+        #expect(model.activeSessions[.web] == session)
+        #expect(model.lastSessionError?.contains("registry") == true)
+        #expect(try Data(contentsOf: file) == Data("{".utf8))
+        let report = try manager.wallErrorsReport()
+        #expect(!report.ok)
+        #expect(report.lastBannerError?.action == "session.read")
+        #expect(report.errorHistory.count == 1)
+        try Data("[]".utf8).write(to: file)
+        model.syncFromSharedStateIfAvailable()
+        #expect(model.activeSessions.isEmpty)
+        #expect(model.lastSessionError == nil)
+        #expect(try manager.wallErrorsReport().ok)
+    }
+
     @Test("An unreadable project snapshot cannot replace the current project's pins or consume its token")
     @MainActor
     func unreadableIncomingSnapshot() throws {

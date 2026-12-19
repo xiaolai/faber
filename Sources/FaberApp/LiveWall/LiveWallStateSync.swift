@@ -130,11 +130,41 @@ extension LiveWallViewModel {
             lastWallStateModToken = nil
         }
 
-        if sessionsChanged {
-            let sessions = sessionManager.loadActiveSessions()
-            applyActiveSessions(sessions)
-            lastSessionsModToken = sessionsToken
+        if sessionsChanged || sessionReadError != nil {
+            _ = readSharedSessions(token: sessionsToken)
         }
+    }
+
+    @discardableResult
+    func readSharedSessions(token: String?) -> Bool {
+        let snapshot: [LiveSession]
+        do {
+            snapshot = try sessionManager.readActiveSessions()
+        } catch {
+            let message = error.localizedDescription
+            let plan = LiveWallPolicy.sessionRead(error: message, previous: sessionReadError)
+            lastSessionError = message
+            if plan == .report, writeWallState({ state in
+                state.recordError(platform: nil, source: "studio", action: "session.read",
+                                  message: message, updateFrameError: false)
+            }) != nil {
+                sessionReadError = message
+            }
+            return false
+        }
+        if LiveWallPolicy.sessionRead(error: nil, previous: sessionReadError) == .recover {
+            guard writeWallState({ state in
+                if let banner = state.lastBannerError, banner.source == "studio",
+                   banner.action == "session.read", banner.message == sessionReadError {
+                    state.clearBannerErrorIfMatching(platform: nil)
+                }
+            }) != nil else { return false }
+            if lastSessionError == sessionReadError { lastSessionError = nil }
+            sessionReadError = nil
+        }
+        applyActiveSessions(snapshot)
+        lastSessionsModToken = token
+        return true
     }
 
     @discardableResult
@@ -212,6 +242,7 @@ extension LiveWallViewModel {
             legacy: state.lastErrorMessage, action: state.lastActionMessage) {
         case .structured:
             if let error = state.lastBannerError {
+                if error.source == "studio", error.action == "session.read" { sessionReadError = error.message }
                 lastSessionError = error.platform.map { "[\($0.shortTitle)] \(error.message)" } ?? error.message
             }
         case .legacy: lastSessionError = state.lastErrorMessage

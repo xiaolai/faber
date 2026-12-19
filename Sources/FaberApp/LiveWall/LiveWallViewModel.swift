@@ -88,6 +88,7 @@ final class LiveWallViewModel {
     let userDefaults: UserDefaults
     let captureOutputDirectory: URL
     var lastWallStateModToken: String?
+    var sessionReadError: String?
     var lastSessionsModToken: String?
 
     init(

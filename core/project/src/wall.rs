@@ -604,6 +604,17 @@ pub extern "C" fn faber_wall_operation_v1(op: u8, current: bool, valid: bool) ->
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_wall_session_read_v1(failed: bool, duplicate: bool, prior: bool) -> u8 {
+    if failed {
+        2 + u8::from(duplicate)
+    } else if prior {
+        4
+    } else {
+        1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

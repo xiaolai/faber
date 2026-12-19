@@ -69,3 +69,4 @@ uint64_t faber_wall_history_v1(uint64_t count);
 bool faber_wall_begin_action_v1(uint8_t op, bool busy, bool missing);
 bool faber_wall_receipt_v1(bool ok, bool identity, bool capture, uint64_t bytes, bool path);
 uint8_t faber_wall_operation_v1(uint8_t op, bool current, bool valid);
+uint8_t faber_wall_session_read_v1(bool failed, bool duplicate, bool prior);
