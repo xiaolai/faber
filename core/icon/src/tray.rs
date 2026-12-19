@@ -255,11 +255,15 @@ pub unsafe extern "C" fn faber_icon_mask_v1(p: *mut u8, n: usize, m: Mask) -> bo
         .as_chunks_mut::<4>()
         .0;
     match m.mode {
-        1 => {
+        1 | 4 => {
             let cut =
                 (crate::document_host::faber_icon_clamp_v1(3, m.threshold) * 255.).round() as u8;
             for p in px {
-                let a = crate::optics::faber_icon_alpha_v1(p[3], cut, 28);
+                let a = if m.mode == 4 {
+                    p[3]
+                } else {
+                    crate::optics::faber_icon_alpha_v1(p[3], cut, 28)
+                };
                 let c = |v: f64| {
                     (crate::document_host::faber_icon_clamp_v1(0, v) * f64::from(a)).round() as u8
                 };

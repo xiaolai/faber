@@ -2,7 +2,7 @@ use faber_icon::*;
 use std::io::{self, BufRead};
 use std::process::ExitCode;
 
-fn decide(row: &str) -> Option<([u64; 59], [u16; 17])> {
+fn decide(row: &str) -> Option<([u64; 63], [u16; 17])> {
     let mut fields = row.split_ascii_whitespace();
     let mut input = [0u64; 16];
     for value in &mut input[..if fields.clone().count() == 12 { 12 } else { 16 }] {
@@ -103,6 +103,10 @@ fn decide(row: &str) -> Option<([u64; 59], [u16; 17])> {
             tray::cutout(code, enabled == 1, count, selected) as u64,
             material::grain(code, enabled == 1) as u64,
             material::material_steps(platform) as u64,
+            export::faber_icon_ico_dimension_v1(count as usize, selected as usize) as u64,
+            export::faber_icon_ico_count_v1(code as usize) as u64,
+            export::faber_icon_tray_asset_v1(current == 1, enabled == 1) as u64,
+            export::faber_icon_variant_v1(code as u8, enabled == 1, overridden == 1) as u64,
         ],
         std::array::from_fn(|i| rendition::faber_icon_rendition_v1(i as u8, code as usize).pixels),
     ))
@@ -115,14 +119,14 @@ fn main() -> ExitCode {
     }
     for line in io::stdin().lock().lines() {
         let Some((
-            [issues, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan, stroke, zone, outside, placement, snap, desktop, contrast, layer, tray_style, work_size, edge_width, cutout, grain, material_steps],
+            [issues, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan, stroke, zone, outside, placement, snap, desktop, contrast, layer, tray_style, work_size, edge_width, cutout, grain, material_steps, ico_dimension, ico_count, tray_asset, variant],
             pixels,
         )) = line.ok().and_then(|s| decide(&s))
         else {
             eprintln!("Invalid icon facts");
             return ExitCode::from(2);
         };
-        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background},\"install\":{install},\"undo\":{undo},\"slug\":{slug},\"authorize\":{authorize},\"launch\":{launch},\"timing\":{timing},\"safety\":{safety},\"fresh\":{fresh},\"spacing\":{spacing},\"header\":{header},\"binding\":{binding},\"target\":{target},\"startup\":{startup},\"preference\":{preference},\"starter\":{starter},\"recovery\":{recovery},\"source\":{source},\"preview\":{preview},\"job\":{job},\"autosave\":{autosave},\"advance\":{advance},\"receipt\":{receipt},\"channel\":{channel},\"metadata\":{metadata},\"group\":{group},\"asset\":{asset},\"geometry\":{geometry},\"restore\":{restore},\"render\":{render},\"color\":{color},\"compiler\":{compiler},\"master\":{master},\"mask_name\":{mask_name},\"snapshot\":{snapshot},\"studio_target\":{studio_target},\"render_plan\":{render_plan},\"project_scan\":{project_scan},\"stroke\":{stroke},\"zone\":{zone},\"outside\":{outside},\"placement\":{placement},\"snap\":{snap},\"desktop\":{desktop},\"contrast\":{contrast},\"layer\":{layer},\"tray_style\":{tray_style},\"work_size\":{work_size},\"edge_width\":{edge_width},\"cutout\":{cutout},\"grain\":{grain},\"material_steps\":{material_steps},\"pixels\":{pixels:?}}}");
+        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background},\"install\":{install},\"undo\":{undo},\"slug\":{slug},\"authorize\":{authorize},\"launch\":{launch},\"timing\":{timing},\"safety\":{safety},\"fresh\":{fresh},\"spacing\":{spacing},\"header\":{header},\"binding\":{binding},\"target\":{target},\"startup\":{startup},\"preference\":{preference},\"starter\":{starter},\"recovery\":{recovery},\"source\":{source},\"preview\":{preview},\"job\":{job},\"autosave\":{autosave},\"advance\":{advance},\"receipt\":{receipt},\"channel\":{channel},\"metadata\":{metadata},\"group\":{group},\"asset\":{asset},\"geometry\":{geometry},\"restore\":{restore},\"render\":{render},\"color\":{color},\"compiler\":{compiler},\"master\":{master},\"mask_name\":{mask_name},\"snapshot\":{snapshot},\"studio_target\":{studio_target},\"render_plan\":{render_plan},\"project_scan\":{project_scan},\"stroke\":{stroke},\"zone\":{zone},\"outside\":{outside},\"placement\":{placement},\"snap\":{snap},\"desktop\":{desktop},\"contrast\":{contrast},\"layer\":{layer},\"tray_style\":{tray_style},\"work_size\":{work_size},\"edge_width\":{edge_width},\"cutout\":{cutout},\"grain\":{grain},\"material_steps\":{material_steps},\"ico_dimension\":{ico_dimension},\"ico_count\":{ico_count},\"tray_asset\":{tray_asset},\"variant\":{variant},\"pixels\":{pixels:?}}}");
     }
     ExitCode::SUCCESS
 }
@@ -134,7 +138,7 @@ fn validates_ids() {
         Some([
             0, 1, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 3, 0, 0, 2, 1, 1, 1, 4, 1, 0, 0, 0, 1, 0, 0,
             0, 0, 3, 0, 0, 1, 1, 0, 4, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 4, 2, 0, 1,
-            2
+            2, 0, 1, 1, 0
         ])
     );
     assert_eq!(decide("1 1 1 4096 7 2 4 1 4 1 1 0"), None);

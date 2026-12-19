@@ -3,6 +3,7 @@ pub mod artwork;
 pub mod document;
 pub mod document_host;
 pub mod edit;
+pub mod export;
 pub mod fixture;
 pub mod icon_manifest;
 pub mod material;

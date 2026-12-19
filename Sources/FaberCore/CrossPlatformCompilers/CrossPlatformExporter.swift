@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 
@@ -150,7 +151,7 @@ public struct IconExportSource: @unchecked Sendable {
         canvasSize: Int = IconProject.defaultCanvasSize,
         resolveTrayAsset: Bool = true
     ) throws {
-        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else {
+        guard faber_icon_layer_v1(1, 1, Int64(canvasSize), false).error == 0 else {
             throw CrossPlatformExporterError.invalidDimensions(width: canvasSize, height: canvasSize)
         }
         let loadAsset: (String) throws -> Data = { assetPath in
@@ -190,7 +191,8 @@ public struct IconExportSource: @unchecked Sendable {
 
         let resolvedBackground = try resolveBackground(project.background)
         let resolvedDarkBackground: CGImage?
-        if let darkStyle = project.appearanceBackgrounds[.dark] {
+        let dark = project.appearanceBackgrounds[.dark]
+        if faber_icon_variant_v1(0, dark != nil, false) == 1, let darkStyle = dark {
             resolvedDarkBackground = try resolveBackground(darkStyle)
         } else {
             resolvedDarkBackground = try? MaterialPresets.generateSolidImage(
@@ -210,16 +212,11 @@ public struct IconExportSource: @unchecked Sendable {
         let derivedAppId = try IconExportWorkflow.appID(bundle: project.bundleIdentifier, name: project.name)
 
         let resolvedTraySource: CGImage?
-        switch project.trayIcon.source {
-        case .autoFromForeground:
-            resolvedTraySource = resolvedForeground
-        case .customAsset(let assetPath):
-            if resolveTrayAsset {
-                let data = try loadAsset(assetPath)
-                resolvedTraySource = try LayerNormalizer.cgImage(from: data)
-            } else {
-                resolvedTraySource = nil
-            }
+        let tray = TrayIconRenderer.trayAsset(project.trayIcon.source, resolve: resolveTrayAsset)
+        if let path = tray.path {
+            resolvedTraySource = try LayerNormalizer.cgImage(from: loadAsset(path))
+        } else {
+            resolvedTraySource = tray.useForeground ? resolvedForeground : nil
         }
 
         self.init(
@@ -280,13 +277,18 @@ public struct IconExportSource: @unchecked Sendable {
         return (foreground, OpticalInkMetrics.measure(foreground))
     }
 
+    private var selectedTrayArtwork: CGImage {
+        if faber_icon_variant_v1(1, trayIcon != nil, false) == 3, let trayIcon { return trayIcon }
+        return foreground
+    }
+
     /// Renders a tray/status/symbolic `CGImage` at `size×size` using `trayIcon` (or `foreground` fallback)
     /// and `traySpec`.
     public func resolvedTrayImage(
         size: Int,
         tintColor: SRGBColor = TrayIconRenderer.blackTint
     ) throws -> CGImage {
-        let base = trayIcon ?? foreground
+        let base = selectedTrayArtwork
         return try TrayIconRenderer.renderTrayImage(
             from: base,
             spec: traySpec,
@@ -301,7 +303,7 @@ public struct IconExportSource: @unchecked Sendable {
         tintColor: SRGBColor = TrayIconRenderer.blackTint,
         dotColor: SRGBColor = TrayIconRenderer.defaultAttentionDotColor
     ) throws -> CGImage {
-        let base = trayIcon ?? foreground
+        let base = selectedTrayArtwork
         return try TrayIconRenderer.renderAttentionTrayImage(
             from: base,
             spec: traySpec,
@@ -318,11 +320,11 @@ public struct IconExportSource: @unchecked Sendable {
         scale: Double = 0.84,
         tintColor: SRGBColor = TrayIconRenderer.whiteTint
     ) throws -> CGImage {
-        let base = trayIcon ?? foreground
+        let base = selectedTrayArtwork
         var spec = traySpec
         spec.renderingMode = .templateMonochrome
         spec.opticalFit = .trimmedInk
-        spec.scale = min(max(scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
+        spec.scale = faber_icon_clamp_v1(2, scale)
         return try TrayIconRenderer.renderTrayImage(
             from: base,
             spec: spec,
@@ -340,7 +342,7 @@ public struct IconExportSource: @unchecked Sendable {
         var spec = traySpec
         spec.renderingMode = .fullColor
         spec.opticalFit = .trimmedInk
-        spec.scale = min(max(scale, TrayIconSpec.validScaleRange.lowerBound), TrayIconSpec.validScaleRange.upperBound)
+        spec.scale = faber_icon_clamp_v1(2, scale)
         return try TrayIconRenderer.renderTrayImage(
             from: foreground,
             spec: spec,
@@ -356,7 +358,7 @@ public struct IconExportSource: @unchecked Sendable {
         scale: Double = 0.88
     ) throws -> CGImage {
         let ink = OpticalInkMetrics.measure(foreground)
-        guard !ink.isEmpty else {
+        guard faber_icon_variant_v1(2, false, !ink.isEmpty) == 5 else {
             return try flattenedImage(size: size)
         }
         return try resolvedUnplatedImage(size: size, scale: scale)
@@ -421,66 +423,30 @@ public enum CrossPlatformImageCodec {
     /// - `N × 16`-byte `ICONDIRENTRY` directory table (`0` denotes `256` px)
     /// - Concatenated raw PNG frame payloads
     public static func encodeICO(frames: [CGImage]) throws -> Data {
-        guard !frames.isEmpty else {
-            throw CrossPlatformExporterError.emptyICOFrames
-        }
-        guard frames.count <= Int(UInt16.max) else {
-            throw CrossPlatformExporterError.icoFrameTooLarge(frames.count)
-        }
-
-        struct EncodedFrame {
-            let width: Int
-            let height: Int
-            let pngData: Data
+        switch faber_icon_ico_count_v1(frames.count) {
+        case 1: throw CrossPlatformExporterError.emptyICOFrames
+        case 2: throw CrossPlatformExporterError.icoFrameTooLarge(frames.count)
+        default: break
         }
 
-        var encodedFrames: [EncodedFrame] = []
-        encodedFrames.reserveCapacity(frames.count)
-
+        var entries: [FaberICOFrame] = []
+        var payloads: [Data] = []
         for frame in frames {
-            let w = frame.width
-            let h = frame.height
-            guard w > 0, h > 0, w == h, w <= 256, h <= 256 else {
-                throw CrossPlatformExporterError.invalidICOFrameSize(width: w, height: h)
+            guard faber_icon_ico_dimension_v1(frame.width, frame.height) else {
+                throw CrossPlatformExporterError.invalidICOFrameSize(width: frame.width, height: frame.height)
             }
             let png = try encodePNG(frame)
-            guard png.count <= Int(UInt32.max) else {
-                throw CrossPlatformExporterError.icoFrameTooLarge(png.count)
-            }
-            encodedFrames.append(EncodedFrame(width: w, height: h, pngData: png))
+            entries.append(FaberICOFrame(side: frame.width, len: png.count))
+            payloads.append(png)
         }
-
-        let headerSize = 6
-        let entrySize = 16
-        let totalPayloadBytes = encodedFrames.reduce(0) { $0 + $1.pngData.count }
-        var data = Data(capacity: headerSize + entrySize * encodedFrames.count + totalPayloadBytes)
-
-        // ICONDIR header (6 bytes, little-endian)
-        appendUInt16LE(0, to: &data) // idReserved = 0
-        appendUInt16LE(1, to: &data) // idType = 1 (icon)
-        appendUInt16LE(UInt16(encodedFrames.count), to: &data) // idCount
-
-        // ICONDIRENTRY table (16 bytes per frame)
-        var currentOffset = UInt32(headerSize + entrySize * encodedFrames.count)
-        for frame in encodedFrames {
-            let widthByte: UInt8 = frame.width == 256 ? 0 : UInt8(frame.width)
-            let heightByte: UInt8 = frame.height == 256 ? 0 : UInt8(frame.height)
-            data.append(widthByte) // bWidth
-            data.append(heightByte) // bHeight
-            data.append(0) // bColorCount
-            data.append(0) // bReserved
-            appendUInt16LE(1, to: &data) // wPlanes
-            appendUInt16LE(32, to: &data) // wBitCount (32-bit RGBA PNG)
-            appendUInt32LE(UInt32(frame.pngData.count), to: &data) // dwBytesInRes
-            appendUInt32LE(currentOffset, to: &data) // dwImageOffset
-            currentOffset += UInt32(frame.pngData.count)
+        var data = Data(count: 6 + 16 * entries.count)
+        let encoded = data.withUnsafeMutableBytes { buffer in
+            faber_icon_ico_v1(entries, entries.count, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count)
         }
-
-        // Raw PNG frame payloads
-        for frame in encodedFrames {
-            data.append(frame.pngData)
+        guard encoded else {
+            throw CrossPlatformExporterError.icoFrameTooLarge(payloads.reduce(0) { $0 + $1.count })
         }
-
+        for payload in payloads { data.append(payload) }
         return data
     }
 
@@ -647,24 +613,11 @@ public enum CrossPlatformImageCodec {
             context.clear(fullRect)
             context.draw(scaled, in: fullRect)
 
-            let c = tintColor.clamped
-            let tintR = c.red
-            let tintG = c.green
-            let tintB = c.blue
-
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
-            for offset in stride(from: 0, to: bytes.count, by: 4) {
-                let alphaByte = bytes[offset + 3]
-                if alphaByte == 0 {
-                    bytes[offset] = 0
-                    bytes[offset + 1] = 0
-                    bytes[offset + 2] = 0
-                } else {
-                    let a = Double(alphaByte)
-                    bytes[offset] = UInt8(min(255.0, max(0.0, (tintR * a).rounded())))
-                    bytes[offset + 1] = UInt8(min(255.0, max(0.0, (tintG * a).rounded())))
-                    bytes[offset + 2] = UInt8(min(255.0, max(0.0, (tintB * a).rounded())))
-                }
+            let mask = FaberTrayMask(w: size, h: size, target: size, threshold: 0,
+                                     r: tintColor.red, g: tintColor.green, b: tintColor.blue, mode: 4)
+            guard faber_icon_mask_v1(bytes.baseAddress, bytes.count, mask) else {
+                throw CrossPlatformExporterError.imageCreationFailed
             }
 
             guard let result = context.makeImage() else {
@@ -681,7 +634,7 @@ public enum CrossPlatformImageCodec {
         assets: [String: Data]? = nil,
         canvasSize: Int
     ) throws -> CGImage {
-        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else {
+        guard faber_icon_layer_v1(1, 1, Int64(canvasSize), false).error == 0 else {
             throw CrossPlatformExporterError.invalidDimensions(width: canvasSize, height: canvasSize)
         }
 
@@ -761,12 +714,8 @@ public enum CrossPlatformImageCodec {
     /// Validates that an identifier is safe for use as a single filename component (no slashes or `..`).
     public static func validateSafeIdentifier(_ identifier: String) throws -> String {
         let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trimmed.contains("/"),
-              !trimmed.contains("\\"),
-              !trimmed.contains(".."),
-              trimmed != "."
-        else {
+        let bytes = Array(trimmed.utf8)
+        guard faber_icon_identifier_v1(bytes, bytes.count) else {
             throw CrossPlatformExporterError.invalidAppIdentifier(identifier)
         }
         return trimmed
@@ -780,34 +729,7 @@ public enum CrossPlatformImageCodec {
         canvasSize: CGFloat,
         scale: Double
     ) -> CGRect {
-        let clampedScale = max(0.0, scale)
-        let targetMax = canvasSize * CGFloat(clampedScale)
-        let srcW = CGFloat(max(1, sourceWidth))
-        let srcH = CGFloat(max(1, sourceHeight))
-        let drawWidth: CGFloat
-        let drawHeight: CGFloat
-        if srcW >= srcH {
-            drawWidth = targetMax
-            drawHeight = targetMax * (srcH / srcW)
-        } else {
-            drawHeight = targetMax
-            drawWidth = targetMax * (srcW / srcH)
-        }
-        return CGRect(
-            x: (canvasSize - drawWidth) * 0.5,
-            y: (canvasSize - drawHeight) * 0.5,
-            width: drawWidth,
-            height: drawHeight
-        )
-    }
-
-    private static func appendUInt16LE(_ value: UInt16, to data: inout Data) {
-        var le = value.littleEndian
-        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-    }
-
-    private static func appendUInt32LE(_ value: UInt32, to data: inout Data) {
-        var le = value.littleEndian
-        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        let fit = faber_icon_aspect_v1(sourceWidth, sourceHeight, canvasSize, scale)
+        return CGRect(x: fit.x, y: fit.y, width: fit.w, height: fit.h)
     }
 }

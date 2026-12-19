@@ -337,19 +337,28 @@ public enum TrayIconRenderer {
         return result
     }
 
+    static func trayAsset(_ source: TrayIconSource, resolve: Bool) -> (useForeground: Bool, path: String?) {
+        let path: String? = switch source {
+        case .customAsset(let path): path
+        case .autoFromForeground: nil
+        }
+        let action = faber_icon_tray_asset_v1(path != nil, resolve)
+        return (action == 1, action == 2 ? path : nil)
+    }
+
     private static func resolveSourceArtwork(
         project: IconProject,
         assets: [String: Data],
         referenceCanvasSize: Int
     ) throws -> CGImage {
-        switch project.trayIcon.source {
-        case .customAsset(let assetPath):
+        let source = trayAsset(project.trayIcon.source, resolve: true)
+        if let assetPath = source.path {
             guard let data = assets[assetPath] else {
                 throw TrayIconRendererError.missingCustomAsset(assetPath)
             }
             return try LayerNormalizer.cgImage(from: data)
 
-        case .autoFromForeground:
+        } else {
             return try renderForegroundStackFromMemory(
                 layers: project.foregroundLayers,
                 assets: assets,
@@ -406,8 +415,6 @@ public enum TrayIconRenderer {
         return result
     }
 
-    /// Automatically detects high-contrast interior features (e.g., eyes, glyphs, inner strokes
-    /// on a filled body) and punches them out cleanly so filled icons stay recognizable in monochrome
     /// Draw and read back native images around the shared premultiplied RGBA operation.
     private static func applyMask(
         _ image: CGImage, targetSize: Int, mode: UInt8, threshold: Double = 0, tint: SRGBColor = blackTint
