@@ -9,21 +9,52 @@ import subprocess
 import threading
 
 
+# Keep in sync with the faber-conformance protocol subcommand.
+_PROTOCOL = 1
+
+
+def _build(manifest: Path, *extra: str) -> Path:
+    build = subprocess.check_output([
+        "cargo", "build", "--frozen", "--quiet", "--manifest-path", str(manifest),
+        "--bin", "faber-conformance", "--message-format=json", *extra,
+    ], text=True, timeout=90)
+    for line in build.splitlines():
+        item = json.loads(line)
+        if item.get("executable") and item["target"]["name"] == "faber-conformance":
+            return Path(item["executable"])
+    raise FileNotFoundError("Cargo did not produce the conformance helper")
+
+
+def _compatible(helper: Path) -> bool:
+    try:
+        result = subprocess.run([str(helper), "protocol", "--json"], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=5)
+        return result.returncode == 0 and json.loads(result.stdout) == {"protocol": _PROTOCOL}
+    except (ValueError, subprocess.TimeoutExpired, OSError):
+        return False
+
+
 @functools.lru_cache(maxsize=1)
 def command(root: Path) -> tuple[str, ...]:
     manifest = root / "core/conformance/Cargo.toml"
     if manifest.is_file():
-        build = subprocess.check_output([
-            "cargo", "build", "--frozen", "--quiet", "--manifest-path", str(manifest),
-            "--bin", "faber-conformance", "--message-format=json",
-        ], text=True, timeout=90)
-        for line in build.splitlines():
-            item = json.loads(line)
-            if item.get("executable") and item["target"]["name"] == "faber-conformance":
-                return (item["executable"],)
-        raise FileNotFoundError("Cargo did not produce the conformance helper")
+        helper = _build(manifest)
+        if _compatible(helper):
+            return (str(helper),)
+        # Snapshot sync can retain an older binary with a newer mtime than the source.
+        # Rebuild away from shared artifacts without deleting other workers' targets.
+        target = root / "core/target" / f"conformance-protocol-{_PROTOCOL}"
+        helper = _build(manifest, "--target-dir", str(target))
+    else:
+        helper = _packaged(root)
+    if not _compatible(helper):
+        raise RuntimeError(f"Incompatible faber-conformance helper, expected protocol {_PROTOCOL}")
+    return (str(helper),)
+
+
+def _packaged(root: Path) -> Path:
     if (root / "faber-conformance").is_file():
-        return (str(root / "faber-conformance"),)
+        return root / "faber-conformance"
     if root.name == "Resources":
         helpers = root.parent / "Helpers"
         candidates = [helpers / name for name in ("faber-conformance", "faber-conformance-dev")]
@@ -34,7 +65,7 @@ def command(root: Path) -> tuple[str, ...]:
         candidates = []
     for path in candidates:
         if path.is_file():
-            return (str(path),)
+            return path
     raise FileNotFoundError("Missing packaged faber-conformance helper")
 
 

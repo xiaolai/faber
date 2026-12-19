@@ -56,3 +56,26 @@ def test_grader_persistent_transport():
     with pytest.raises(ValueError):
         core_adapter.evaluate("unknown")
     assert core_adapter.evaluate("distance", 13, 6, 12) == 4
+
+
+def test_stale_source_binary_rebuilds_in_isolation(tmp_path, monkeypatch, helper):
+    manifest = tmp_path / "core/conformance/Cargo.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.touch()
+    calls = []
+
+    def build(path, *extra):
+        assert path == manifest
+        calls.append(extra)
+        return helper if extra else tmp_path / "stale-binary"
+
+    monkeypatch.setattr(core_adapter, "_build", build)
+    assert core_adapter.command(tmp_path) == (str(helper),)
+    assert calls == [(), ("--target-dir", str(tmp_path / "core/target/conformance-protocol-1"))]
+
+
+def test_incompatible_package_never_builds(tmp_path, monkeypatch):
+    monkeypatch.setattr(core_adapter, "_packaged", lambda root: tmp_path / "stale-binary")
+    monkeypatch.setattr(core_adapter, "_build", lambda *_: pytest.fail("unexpected Cargo build"))
+    with pytest.raises(RuntimeError, match="expected protocol"):
+        core_adapter.command(tmp_path)

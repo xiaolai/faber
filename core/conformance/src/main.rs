@@ -32,6 +32,11 @@ fn decide(row: &str) -> Option<[u8; 5]> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["protocol", "--json"] {
+        // Bump together with conformance/core_adapter.py when changing wire operations.
+        println!(r#"{{"protocol":1}}"#);
+        return ExitCode::SUCCESS;
+    }
     if args == ["grade", "--json"] {
         for line in io::stdin().lock().lines() {
             let Ok(line) = line else {
