@@ -77,14 +77,14 @@ struct LinuxPreview {
                 "viewportWidth": String(size[0]), "viewportHeight": String(size[1])]
     }
 
-    func evidence(_ live: LiveSession) throws -> LinuxDesktopEvidence {
+    func evidence(_ live: LiveSession, console: Bool = false) throws -> LinuxDesktopEvidence {
         guard faber_observe_linux_bound_v1(live.platform == .linux && live.host == "local", live.device == desktop.defaultDevice,
                   live.metadata["instance"] == desktop.defaultDevice, live.metadata["targetId"] == targetId),
               live.metadata["linuxDesktop"] == desktop.rawValue,
               live.metadata["linuxProject"] == LinuxDesktopEvidence.key(for: root) else {
             throw JSONRPCError.offline("The Linux client registration changed. Reopen the target.")
         }
-        let proof = try LinuxLiveAdapter().inspectDesktop(desktop: desktop, instance: desktop.defaultDevice)
+        let proof = try LinuxLiveAdapter().desktopEvidence(desktop: desktop, instance: desktop.defaultDevice, console: console)
         guard faber_observe_linux_evidence_v1(proof.projectKey == live.metadata["linuxProject"], proof.desktop == desktop,
                   proof.scene == live.metadata["linuxScene"], proof.theme == live.metadata["theme"]),
               faber_observe_linux_running_v1(String(proof.pid) == live.metadata["linuxPID"],

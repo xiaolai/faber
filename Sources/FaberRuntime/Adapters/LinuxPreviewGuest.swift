@@ -85,6 +85,17 @@ enum LinuxPreviewGuest {
     print(shell)
     """#
 
+    /// The full monitor can show the shell or another window of this guest.
+    /// A console frame never authorizes an accessibility action.
+    static let console = common + "\n" + #"""
+    if not native:
+        raise SystemExit("Faber: The console requires a verified native shell.")
+    result = client_evidence(console=True)
+    if not result:
+        raise SystemExit("Faber: The registered client no longer owns this desktop session.")
+    print(json.dumps(result))
+    """#
+
     static let probe = common + "\n" + #"""
     result = evidence()
     if not result:
@@ -309,15 +320,17 @@ enum LinuxPreviewGuest {
             return None
         return {"b true": True, "b false": False}.get(state)
 
-    def native_window(pid):
+    def native_window(pid, console=False):
         # Bind the client to this shell, then require a live accessible top-level window.
-        if desktop == "gnome" and overview_active() is not False:
+        if not console and desktop == "gnome" and overview_active() is not False:
             return False
         env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
         session = b"GNOME" if desktop == "gnome" else b"KDE"
         if not {b"WAYLAND_DISPLAY=wayland-faber", b"XDG_SESSION_TYPE=wayland",
                 b"XDG_CURRENT_DESKTOP=" + session}.issubset(env):
             return False
+        if console:
+            return True
         import gi
         gi.require_version("Atspi", "2.0")
         from gi.repository import Atspi
@@ -342,9 +355,9 @@ enum LinuxPreviewGuest {
             # A process may exit between MainPID and any /proc read.
             return None
 
-    def client_evidence():
+    def client_evidence(console=False):
         pid = main_pid(unit)
-        if pid <= 1 or not (native_window(pid) if native else visible(sway("-t", "get_tree"), pid)):
+        if pid <= 1 or not (native_window(pid, console) if native else visible(sway("-t", "get_tree"), pid)):
             return None
         proc = Path("/proc") / str(pid)
         binary = (proc / "exe").readlink()

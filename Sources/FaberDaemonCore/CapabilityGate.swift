@@ -120,7 +120,7 @@ extension DaemonRouter {
            LocalVMManager.isManagedLinuxDesktop(.linux, name: session.device),
            let preview = try LinuxPreview(path: session.manifestPath, targetId: session.targetId, device: session.device) {
             let live = try sessions.nativeGuest(session)
-            _ = try preview.evidence(live)
+            _ = try preview.evidence(live, console: operation == .capture && !thenInspect)
             try preview.probe(operation, thenInspect: thenInspect, live: live, executor: sessions.windows.executor)
             return
         }

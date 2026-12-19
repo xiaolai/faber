@@ -108,9 +108,13 @@ extension LinuxLiveAdapter {
 
     /// Read-only probe. Never stages, starts, or builds project code.
     public func inspectDesktop(desktop: LinuxDesktop, instance: String) throws -> LinuxDesktopEvidence {
+        try desktopEvidence(desktop: desktop, instance: instance, console: false)
+    }
+
+    package func desktopEvidence(desktop: LinuxDesktop, instance: String, console: Bool) throws -> LinuxDesktopEvidence {
         try verifyDesktopGuest(desktop: desktop, instance: instance)
         return try readDesktop(desktop, command: guestCommand(
-            instance, script: LinuxPreviewGuest.probe, arguments: [desktop.rawValue]
+            instance, script: console ? LinuxPreviewGuest.console : LinuxPreviewGuest.probe, arguments: [desktop.rawValue]
         ))
     }
 

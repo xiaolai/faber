@@ -378,6 +378,12 @@ struct LinuxDesktopPreviewTests {
             if spec.arguments.last == LinuxPreviewGuest.identity {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: desktop.rawValue)
             }
+            if spec.arguments.contains(LinuxPreviewGuest.console) {
+                let shell = desktop == .gnome ? "gnome-shell" : "plasma"
+                let json = response.stdoutString.replacingOccurrences(of: "sway", with: shell)
+                    .replacingOccurrences(of: "false", with: "true")
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: json)
+            }
             return response
         }
         let adapter = LinuxLiveAdapter(executor: executor)
@@ -394,6 +400,10 @@ struct LinuxDesktopPreviewTests {
         #expect(measured == live)
         #expect(executor.executedSpecs.count == 7)
         #expect(executor.executedSpecs.last?.arguments.contains(LinuxPreviewGuest.probe) == true)
+        let console = try adapter.desktopEvidence(desktop: desktop, instance: desktop.defaultDevice, console: true)
+        #expect(console.nativeDesktop && console.pid == measured.pid)
+        #expect(executor.executedSpecs.suffix(2).first?.arguments.last == LinuxPreviewGuest.identity)
+        #expect(executor.executedSpecs.last?.arguments.contains(LinuxPreviewGuest.console) == true)
         #expect(!LinuxPreviewGuest.probe.contains("systemd-run"))
         #expect(!LinuxPreviewGuest.probe.contains("make"))
     }
@@ -414,6 +424,44 @@ struct LinuxDesktopPreviewTests {
                                           rebuild: false)
             }
         }
+    }
+
+    @Test("The managed console checks session identity without requiring GTK or Kirigami accessibility")
+    func consoleDoesNotRequireAX() throws {
+        let console = LinuxPreviewGuest.console
+        let start = try #require(console.range(of: "def native_window("))
+        let end = try #require(console.range(of: "def evidence():"))
+        let code = #"""
+        import sys
+        sys.modules["gi"] = None
+        class Path:
+            def __init__(self, path): assert path == "/proc/42/environ"
+            def read_bytes(self): return environment
+        def overview_active(): return overview
+        exec(sys.argv[1])
+        for desktop in ("gnome", "kde"):
+            overview = False
+            environment = b"WAYLAND_DISPLAY=wayland-faber\0XDG_SESSION_TYPE=wayland\0XDG_CURRENT_DESKTOP=" + desktop.upper().encode()
+            assert native_window(42, console=True)
+            try:
+                native_window(42)
+                raise AssertionError("Inspection ran without AT-SPI")
+            except ModuleNotFoundError: pass
+            overview = True
+            assert native_window(42, console=True)
+            if desktop == "gnome": assert not native_window(42)
+            environment = environment.replace(b"wayland-faber", b"wayland-1")
+            assert not native_window(42, console=True)
+        """#
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-I", "-c", code, String(console[start.lowerBound..<end.lowerBound])]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(console.contains("result = client_evidence(console=True)"))
+        #expect(!LinuxPreviewGuest.probe.contains("console=True"))
+        #expect(!LinuxPreviewGuest.launch.contains("console=True"))
     }
 
     @Test("Only a new GNOME seat is centered, and a missing compositor socket fails closed")
