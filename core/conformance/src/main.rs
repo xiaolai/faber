@@ -178,6 +178,15 @@ fn main() -> ExitCode {
                 faber_contrast_plan_v1(native, sdk, a, b),
             ];
             println!("{project:?}");
+            let audit = [
+                static_audit::static_line(native, sdk, a, b, c),
+                static_audit::static_platform(native, sdk, a, b, c, d),
+                static_audit::static_asset(native, sdk, a, b, c),
+                static_audit::static_raster(native, sdk, a, b),
+                static_audit::faber_desktop_rule_v1(native, sdk, a, b, c, d),
+                u8::from(static_audit::faber_desktop_path_v1(native, sdk, a, b, c)),
+            ];
+            println!("{audit:?}");
         }
         return ExitCode::SUCCESS;
     }

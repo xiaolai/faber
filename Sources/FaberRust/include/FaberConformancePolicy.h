@@ -31,3 +31,13 @@ bool faber_registry_directory_v1(bool dir, bool crosswalk, bool web);
 size_t faber_rule_selection_v1(const uint8_t *ranks, size_t count);
 // Contrast returns 0 unmeasured, 1 run grader, 2 deliver receipt.
 uint8_t faber_contrast_plan_v1(bool stable, bool unstable, bool finished, bool measured);
+
+size_t faber_static_limit_v1(uint8_t field);
+const char *faber_static_catalog_v1(const char *key);
+uint8_t faber_static_rule_v1(bool skip, bool token, bool hex, bool apple, bool color, bool web,
+                             bool font, bool kit, bool image, bool outline);
+// 1 empty, 2 invalid SVG, 3 undecodable, 4 incorrect master dimensions, 8 over budget.
+uint8_t faber_static_asset_v1(int64_t bytes, bool svg, bool root, bool raster, bool decoder,
+                              int64_t width, int64_t height, bool icon);
+uint8_t faber_desktop_rule_v1(bool gnome, bool window, bool allow, bool qml, bool token, bool hex);
+bool faber_desktop_path_v1(bool absolute, bool parent, bool ignored, bool safe, bool dir);

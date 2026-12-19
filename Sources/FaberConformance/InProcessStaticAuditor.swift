@@ -33,20 +33,19 @@ public struct InProcessAuditResult: Equatable, Sendable {
 /// In-process, App-Sandbox-safe Static Design-System & Asset-Binary auditor.
 /// Evaluates source code and binary image/icon assets directly in-process without spawning Python or CLI helpers.
 public struct InProcessStaticAuditor: Sendable {
-    private static let ignoredDirectories: Set<String> = [
-        ".git", ".build", ".swiftpm", ".wt", "DerivedData", "node_modules",
-        "dist", "build", "target", ".next", ".nuxt", "Pods", "Carthage",
-        "__pycache__", ".venv", "venv", ".gradle",
-    ]
+    private static func catalog(_ key: String) -> Set<String> {
+        let values = String(cString: faber_static_catalog_v1(key))
+        return Set(values.split(separator: " ").map(String.init))
+    }
 
-    private static let assetImageExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "webp", "heic", "tiff", "tif", "gif",
-    ]
-
-    private static let maxSourceFiles = 800
-    private static let maxAssetFiles = 400
-    private static let maxFindingsPerCategory = 80
-    private static let oversizedAssetByteThreshold = 2 * 1024 * 1024 // 2 MB
+    private static let ignoredDirectories = catalog("ignore")
+    private static let assetImageExtensions = catalog("images")
+    private static let tokenPaths = catalog("token-paths")
+    private static let maxSourceFiles = faber_static_limit_v1(0)
+    private static let maxAssetFiles = faber_static_limit_v1(1)
+    private static let maxFindingsPerCategory = faber_static_limit_v1(2)
+    private static let maxDesktopFileSize = faber_static_limit_v1(3)
+    private static let snippetLimit = faber_static_limit_v1(4)
 
     public init() {}
 
@@ -89,7 +88,7 @@ public struct InProcessStaticAuditor: Sendable {
         at repoURL: URL,
         platform: FaberPlatform
     ) throws -> (findings: [AuditFinding], filesScanned: Int) {
-        let extensions = sourceExtensions(for: platform)
+        let extensions = Self.catalog(platform.rawValue)
         let files = enumerateFiles(under: repoURL, matchingExtensions: extensions, limit: Self.maxSourceFiles)
         var findings: [AuditFinding] = []
 
@@ -104,93 +103,52 @@ public struct InProcessStaticAuditor: Sendable {
                 guard findings.count < Self.maxFindingsPerCategory else { break }
                 let lineNumber = idx + 1
                 let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-                if trimmed.isEmpty || trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") || trimmed.hasPrefix("*") {
-                    continue
+                let hex = firstHexColorLiteral(in: trimmed)
+                let rule = faber_static_rule_v1(
+                    trimmed.isEmpty || trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") || trimmed.hasPrefix("*"),
+                    isTokenFile, hex != nil, platform == .macos || platform == .ios,
+                    trimmed.contains("\"") || trimmed.contains("Color"), platform == .web,
+                    trimmed.contains(".font(.system(size:") && !trimmed.contains("relativeTo:"),
+                    trimmed.contains("WKWebView") || trimmed.contains("import WebKit"),
+                    trimmed.contains("<img ") && !trimmed.contains("alt="),
+                    trimmed.contains("outline: none") || trimmed.contains("outline:none")
+                )
+                let id: String, message: String, fix: String
+                let severity: AuditFinding.Severity
+                switch rule {
+                case 1:
+                    guard let hexMatch = hex else { continue }
+                    id = "\(platform.specPlatformID.rawValue).tokens.no-hardcoded-color"
+                    severity = .warning
+                    message = "Hardcoded color literal '\(hexMatch)' outside design token definitions."
+                    fix = "Use a semantic design token or platform dynamic system color instead of a raw hex literal."
+                case 2:
+                    id = "\(platform.specPlatformID.rawValue).typography.dynamic-type"
+                    severity = .warning
+                    message = "Fixed point font size without Dynamic Type scaling."
+                    fix = "Prefer semantic text styles (.body, .callout, .headline) or specify a relativeTo text style."
+                case 3:
+                    id = "\(platform.specPlatformID.rawValue).architecture.native-surface"
+                    severity = .warning
+                    message = "Embedded WebKit/WKWebView surface detected in native Apple UI target."
+                    fix = "Prefer native SwiftUI/AppKit/UIKit controls for primary application chrome."
+                case 4:
+                    id = "web.accessibility.img-alt"
+                    severity = .error
+                    message = "Image element missing required 'alt' attribute."
+                    fix = "Provide descriptive alt text or alt=\"\" for decorative images."
+                case 5:
+                    id = "web.accessibility.focus-visible"
+                    severity = .warning
+                    message = "Focus outline removed without a visible replacement."
+                    fix = "Use :focus-visible with a high-contrast focus ring instead of removing focus outlines."
+                default: continue
                 }
-
-                // Rule 1: Hardcoded hex color literals outside design token files
-                if !isTokenFile, let hexMatch = firstHexColorLiteral(in: trimmed, platform: platform) {
-                    if let finding = try? AuditFinding(
-                        ruleId: "\(platform.specPlatformID.rawValue).tokens.no-hardcoded-color",
-                        tier: .static,
-                        severity: .warning,
-                        confidence: .measured,
-                        message: "Hardcoded color literal '\(hexMatch)' outside design token definitions.",
-                        path: relativePath,
-                        line: lineNumber,
-                        snippet: String(trimmed.prefix(120)),
-                        nativeFix: "Use a semantic design token or platform dynamic system color instead of a raw hex literal."
-                    ) {
-                        findings.append(finding)
-                    }
-                    continue
-                }
-
-                // Rule 2: Apple-specific static HIG checks
-                if platform == .macos || platform == .ios {
-                    if trimmed.contains(".font(.system(size:") && !trimmed.contains("relativeTo:") {
-                        if let finding = try? AuditFinding(
-                            ruleId: "\(platform.specPlatformID.rawValue).typography.dynamic-type",
-                            tier: .static,
-                            severity: .warning,
-                            confidence: .measured,
-                            message: "Fixed point font size without Dynamic Type scaling.",
-                            path: relativePath,
-                            line: lineNumber,
-                            snippet: String(trimmed.prefix(120)),
-                            nativeFix: "Prefer semantic text styles (.body, .callout, .headline) or specify a relativeTo text style."
-                        ) {
-                            findings.append(finding)
-                        }
-                    } else if trimmed.contains("WKWebView") || trimmed.contains("import WebKit") {
-                        if let finding = try? AuditFinding(
-                            ruleId: "\(platform.specPlatformID.rawValue).architecture.native-surface",
-                            tier: .static,
-                            severity: .warning,
-                            confidence: .measured,
-                            message: "Embedded WebKit/WKWebView surface detected in native Apple UI target.",
-                            path: relativePath,
-                            line: lineNumber,
-                            snippet: String(trimmed.prefix(120)),
-                            nativeFix: "Prefer native SwiftUI/AppKit/UIKit controls for primary application chrome."
-                        ) {
-                            findings.append(finding)
-                        }
-                    }
-                }
-
-                // Rule 3: Web static accessibility / token checks
-                if platform == .web {
-                    if trimmed.contains("<img ") && !trimmed.contains("alt=") {
-                        if let finding = try? AuditFinding(
-                            ruleId: "web.accessibility.img-alt",
-                            tier: .static,
-                            severity: .error,
-                            confidence: .measured,
-                            message: "Image element missing required 'alt' attribute.",
-                            path: relativePath,
-                            line: lineNumber,
-                            snippet: String(trimmed.prefix(120)),
-                            nativeFix: "Provide descriptive alt text or alt=\"\" for decorative images."
-                        ) {
-                            findings.append(finding)
-                        }
-                    } else if trimmed.contains("outline: none") || trimmed.contains("outline:none") {
-                        if let finding = try? AuditFinding(
-                            ruleId: "web.accessibility.focus-visible",
-                            tier: .static,
-                            severity: .warning,
-                            confidence: .measured,
-                            message: "Focus outline removed without a visible replacement.",
-                            path: relativePath,
-                            line: lineNumber,
-                            snippet: String(trimmed.prefix(120)),
-                            nativeFix: "Use :focus-visible with a high-contrast focus ring instead of removing focus outlines."
-                        ) {
-                            findings.append(finding)
-                        }
-                    }
-                }
+                findings.append(try AuditFinding(
+                    ruleId: id, tier: .static, severity: severity, confidence: .measured,
+                    message: message, path: relativePath, line: lineNumber,
+                    snippet: String(trimmed.prefix(Self.snippetLimit)), nativeFix: fix
+                ))
             }
         }
 
@@ -203,7 +161,7 @@ public struct InProcessStaticAuditor: Sendable {
         at repoURL: URL,
         platform: FaberPlatform
     ) throws -> (findings: [AuditFinding], filesScanned: Int) {
-        let assetExts = Self.assetImageExtensions.union(["svg", "icns"])
+        let assetExts = Self.assetImageExtensions.union(Self.catalog("assets"))
         let files = enumerateFiles(under: repoURL, matchingExtensions: assetExts, limit: Self.maxAssetFiles)
         var findings: [AuditFinding] = []
 
@@ -215,8 +173,27 @@ public struct InProcessStaticAuditor: Sendable {
             let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
             let byteSize = (attrs?[.size] as? NSNumber)?.intValue ?? 0
 
-            if byteSize == 0 {
-                if let finding = try? AuditFinding(
+            let svg = ext == "svg"
+            let raster = Self.assetImageExtensions.contains(ext)
+            let svgText = svg ? try? String(contentsOf: fileURL, encoding: .utf8) : nil
+            var width = 0, height = 0
+            #if canImport(ImageIO)
+            let decoder = true
+            if raster, let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+               CGImageSourceGetCount(source) > 0,
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+                width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
+                height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
+            }
+            #else
+            let decoder = false
+            #endif
+            let result = faber_static_asset_v1(
+                Int64(byteSize), svg, svgText?.lowercased().contains("<svg") == true, raster, decoder,
+                Int64(width), Int64(height), relativePath.contains("AppIcon.appiconset") && relativePath.contains("1024")
+            )
+            if result == 1 {
+                findings.append(try AuditFinding(
                     ruleId: "assets.binary.non-empty",
                     tier: .static,
                     severity: .error,
@@ -224,84 +201,52 @@ public struct InProcessStaticAuditor: Sendable {
                     message: "Asset file is empty (0 bytes).",
                     path: relativePath,
                     nativeFix: "Regenerate or remove the empty asset binary."
-                ) {
-                    findings.append(finding)
-                }
-                continue
+                ))
             }
-
-            if ext == "svg" {
-                if let svgText = try? String(contentsOf: fileURL, encoding: .utf8),
-                   !svgText.lowercased().contains("<svg") {
-                    if let finding = try? AuditFinding(
-                        ruleId: "assets.svg.valid-root",
-                        tier: .static,
-                        severity: .error,
-                        confidence: .measured,
-                        message: "SVG asset is missing a valid <svg> root element.",
-                        path: relativePath,
-                        nativeFix: "Export a valid UTF-8 SVG document with an explicit viewBox."
-                    ) {
-                        findings.append(finding)
-                    }
-                }
-                continue
+            if result == 2 {
+                findings.append(try AuditFinding(
+                    ruleId: "assets.svg.valid-root",
+                    tier: .static,
+                    severity: .error,
+                    confidence: .measured,
+                    message: "SVG asset is missing a valid <svg> root element.",
+                    path: relativePath,
+                    nativeFix: "Export a valid UTF-8 SVG document with an explicit viewBox."
+                ))
             }
-
-            if Self.assetImageExtensions.contains(ext) {
-                #if canImport(ImageIO)
-                guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
-                      CGImageSourceGetCount(source) > 0,
-                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                      width > 0, height > 0 else {
-                    if let finding = try? AuditFinding(
-                        ruleId: "assets.binary.decodable-image",
-                        tier: .static,
-                        severity: .error,
-                        confidence: .measured,
-                        message: "Raster image asset failed ImageIO decoding or has zero pixel dimensions.",
-                        path: relativePath,
-                        nativeFix: "Re-export the image as a valid PNG, JPEG, or WebP file."
-                    ) {
-                        findings.append(finding)
-                    }
-                    continue
-                }
-
-                // Check AppIcon 1024x1024 compliance for AppIcon.appiconset entries
-                if relativePath.contains("AppIcon.appiconset") && relativePath.lowercased().contains("1024") {
-                    if width != 1024 || height != 1024 {
-                        if let finding = try? AuditFinding(
-                            ruleId: "assets.appicon.dimensions",
-                            tier: .static,
-                            severity: .error,
-                            confidence: .measured,
-                            message: "AppIcon 1024 asset has dimensions \(width)×\(height) instead of 1024×1024.",
-                            path: relativePath,
-                            nativeFix: "Re-export the AppIcon master using Faber App Icon Lens (⌘4) at exact 1024×1024 pixels."
-                        ) {
-                            findings.append(finding)
-                        }
-                    }
-                }
-                #endif
-
-                if byteSize > Self.oversizedAssetByteThreshold {
-                    let mb = Double(byteSize) / (1024.0 * 1024.0)
-                    if let finding = try? AuditFinding(
-                        ruleId: "assets.binary.size-budget",
-                        tier: .static,
-                        severity: .warning,
-                        confidence: .measured,
-                        message: String(format: "Raster asset is %.1f MB (exceeds 2.0 MB bundle budget).", mb),
-                        path: relativePath,
-                        nativeFix: "Compress or resize the asset before shipping in production bundles."
-                    ) {
-                        findings.append(finding)
-                    }
-                }
+            if result == 3 {
+                findings.append(try AuditFinding(
+                    ruleId: "assets.binary.decodable-image",
+                    tier: .static,
+                    severity: .error,
+                    confidence: .measured,
+                    message: "Raster image asset failed ImageIO decoding or has zero pixel dimensions.",
+                    path: relativePath,
+                    nativeFix: "Re-export the image as a valid PNG, JPEG, or WebP file."
+                ))
+            }
+            if result & 4 != 0 {
+                findings.append(try AuditFinding(
+                    ruleId: "assets.appicon.dimensions",
+                    tier: .static,
+                    severity: .error,
+                    confidence: .measured,
+                    message: "AppIcon 1024 asset has dimensions \(width)×\(height) instead of 1024×1024.",
+                    path: relativePath,
+                    nativeFix: "Re-export the AppIcon master using Faber App Icon Lens (⌘4) at exact 1024×1024 pixels."
+                ))
+            }
+            if result & 8 != 0 {
+                let mb = Double(byteSize) / (1024.0 * 1024.0)
+                findings.append(try AuditFinding(
+                    ruleId: "assets.binary.size-budget",
+                    tier: .static,
+                    severity: .warning,
+                    confidence: .measured,
+                    message: String(format: "Raster asset is %.1f MB (exceeds 2.0 MB bundle budget).", mb),
+                    path: relativePath,
+                    nativeFix: "Compress or resize the asset before shipping in production bundles."
+                ))
             }
         }
 
@@ -310,44 +255,18 @@ public struct InProcessStaticAuditor: Sendable {
 
     // MARK: - Helpers
 
-    private func sourceExtensions(for platform: FaberPlatform) -> Set<String> {
-        switch platform {
-        case .macos, .ios:
-            return ["swift"]
-        case .android:
-            return ["kt", "kts", "xml"]
-        case .harmony:
-            return ["ets", "ts"]
-        case .windows:
-            return ["xaml", "cs", "cpp"]
-        case .linux:
-            return ["rs", "py", "c", "vala", "ui"]
-        case .web:
-            return ["tsx", "jsx", "ts", "css", "scss", "html", "vue", "svelte"]
-        }
-    }
-
     private func isDesignTokenDefinitionFile(relativePath: String) -> Bool {
         let lower = relativePath.lowercased()
-        return lower.contains("token")
-            || lower.contains("theme")
-            || lower.contains("palette")
-            || lower.contains("metrics")
-            || lower.contains("colors")
-            || lower.contains("designsystem")
+        return Self.tokenPaths.contains { lower.contains($0) }
     }
 
-    private func firstHexColorLiteral(in line: String, platform: FaberPlatform) -> String? {
+    private func firstHexColorLiteral(in line: String) -> String? {
         // Match #RRGGBB or #RRGGBBAA in quotes or CSS properties
         let pattern = #"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?\b"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
               let range = Range(match.range, in: line) else {
             return nil
-        }
-        // Avoid false positives on Swift #if / URL anchors without hex
-        if platform == .macos || platform == .ios {
-            guard line.contains("\"") || line.contains("Color") else { return nil }
         }
         return String(line[range])
     }
@@ -407,15 +326,18 @@ extension InProcessStaticAuditor {
         at root: URL, targetId: String, desktop: LinuxDesktop, sourcePaths: [String], strict: Bool
     ) throws -> UnifiedAuditReceipt {
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
-        let extensions: Set<String> = desktop == .gnome ? ["go"] : ["qml", "cpp", "cc"]
-        let excluded: Set<String> = ["CMakeFiles", "vendor", "testdata"]
+        let extensions = Self.catalog(desktop.rawValue)
+        let excluded = Self.catalog("desktop-ignore")
         var files = Set<URL>()
         for path in sourcePaths {
             let parts = path.split(separator: "/").map(String.init)
             let dir = base.appendingPathComponent(path).standardizedFileURL
-            guard !path.hasPrefix("/"), !parts.contains(".."), Self.ignoredDirectories.union(excluded).isDisjoint(with: parts),
-                  dir.resolvingSymlinksInPath().path == dir.path,
-                  try dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+            let local = dir.resolvingSymlinksInPath().path == dir.path
+            let isDirectory = (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            guard faber_desktop_path_v1(
+                path.hasPrefix("/"), parts.contains(".."),
+                !Self.ignoredDirectories.union(excluded).isDisjoint(with: parts), local, isDirectory
+            ) else {
                 throw DesktopSourceError("Expected a repo-local source directory for \(targetId): \(path)")
             }
             files.formUnion(enumerateFiles(under: dir, matchingExtensions: extensions,
@@ -424,15 +346,14 @@ extension InProcessStaticAuditor {
                 throw DesktopSourceError("Narrow sourcePaths for \(targetId) to at most \(Self.maxSourceFiles) source files.")
             }
         }
-        let symbols = desktop == .gnome
-            ? ["adw.NewApplicationWindow(", "adw.NewHeaderBar(", "adw.StyleManagerGetDefault("]
-            : ["Kirigami.ApplicationWindow", "Kirigami.Units.", "Kirigami.Theme.", "QQmlApplicationEngine"]
+        let symbols = Self.catalog(desktop.rawValue + "-symbols")
+        let toolkit = Self.catalog(desktop.rawValue + "-toolkit")
         var evidence = [String: DesktopSourceEvidence]()
         var findings = [UnifiedAuditFinding]()
         var scanned = 0
         for url in files.sorted(by: { $0.path < $1.path }) where !url.lastPathComponent.hasSuffix("_test.go") {
             let path = relativePathString(of: url, from: base)
-            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 2 * 1024 * 1024 else {
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= Self.maxDesktopFileSize else {
                 throw DesktopSourceError("Source file exceeds the 2 MiB desktop scan limit: \(path)")
             }
             let source = try String(contentsOf: url, encoding: .utf8)
@@ -444,16 +365,22 @@ extension InProcessStaticAuditor {
                     evidence[symbol] = DesktopSourceEvidence(symbol: symbol, path: path, line: index + 1)
                 }
                 let rule: String, message: String, fix: String
-                if desktop == .gnome, line.contains("gtk.NewApplicationWindow("), !raw.contains("faber-allow: raw-gtk-window") {
+                switch faber_desktop_rule_v1(
+                    desktop == .gnome, line.contains("gtk.NewApplicationWindow("),
+                    raw.contains("faber-allow: raw-gtk-window"), url.pathExtension == "qml",
+                    isDesignTokenDefinitionFile(relativePath: path),
+                    line.contains(/\bcolor\s*:\s*["']#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?["']/)
+                ) {
+                case 1:
                     rule = "linux.gnome.adw-window"
                     message = "A raw GTK application window is constructed in the GNOME client."
                     fix = "Use adw.NewApplicationWindow for the Adwaita shell."
-                } else if desktop == .kde, url.pathExtension == "qml", !isDesignTokenDefinitionFile(relativePath: path),
-                          line.contains(/\bcolor\s*:\s*["']#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?["']/) {
+                case 2:
                     rule = "linux.kde.semantic-color"
                     message = "A QML color property uses a fixed hex literal."
                     fix = "Use a semantic Kirigami.Theme color."
-                } else { continue }
+                default: continue
+                }
                 guard findings.count < Self.maxFindingsPerCategory else {
                     throw DesktopSourceError("More than \(Self.maxFindingsPerCategory) desktop findings. Narrow sourcePaths.")
                 }
@@ -461,7 +388,7 @@ extension InProcessStaticAuditor {
                                       confidence: "measured", message: message, path: path, line: index + 1, nativeFix: fix))
             }
         }
-        let hasToolkitEvidence = evidence.keys.contains { desktop == .gnome || $0.hasPrefix("Kirigami.") }
+        let hasToolkitEvidence = evidence.keys.contains { symbol in toolkit.contains { symbol.hasPrefix($0) } }
         let code = faber_desktop_verdict_v1(UInt64(findings.count), hasToolkitEvidence ? 1 : 0)
         let verdict: AuditVerdict
         switch code {
