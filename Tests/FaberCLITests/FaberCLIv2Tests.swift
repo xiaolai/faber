@@ -20,35 +20,7 @@ struct FaberCLIv2Tests {
     }
 
     private func cliExecutableURL() throws -> URL {
-        let fm = FileManager.default
-        // Swift Testing may load this suite without registering its bundle
-        // in allBundles. Resolve the sibling executable in the same build.
-        final class BundleMarker: NSObject {}
-        let directory = Bundle(for: BundleMarker.self).bundleURL.deletingLastPathComponent()
-        var candidates: [URL] = [directory.appendingPathComponent("faber")]
-
-        for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
-            let dir = bundle.bundleURL.deletingLastPathComponent()
-            candidates.append(dir.appendingPathComponent("faber"))
-        }
-
-        let root = Self.packageRootURL
-        candidates.append(root.appendingPathComponent(".build/debug/faber"))
-        candidates.append(root.appendingPathComponent(".build/arm64-apple-macosx/debug/faber"))
-        candidates.append(root.appendingPathComponent(".build/x86_64-apple-macosx/debug/faber"))
-        candidates.append(root.appendingPathComponent(".build/release/faber"))
-
-        for candidate in candidates where fm.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-
-        struct MissingBinaryError: Error, CustomStringConvertible {
-            let searched: [String]
-            var description: String {
-                "Could not locate built faber executable. Searched: \(searched.joined(separator: ", "))"
-            }
-        }
-        throw MissingBinaryError(searched: candidates.map(\.path))
+        try currentBuildCLI()
     }
 
     private func runCLI(_ arguments: [String]) throws -> CLIResult {

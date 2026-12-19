@@ -19,26 +19,7 @@ struct FaberV3CLIIntegrationTests {
     }
 
     private func cliExecutableURL() throws -> URL {
-        let fm = FileManager.default
-        var candidates: [URL] = []
-
-        for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
-            let dir = bundle.bundleURL.deletingLastPathComponent()
-            candidates.append(dir.appendingPathComponent("faber"))
-        }
-
-        let root = Self.packageRootURL
-        candidates.append(root.appendingPathComponent(".build/debug/faber"))
-        candidates.append(root.appendingPathComponent(".build/arm64-apple-macosx/debug/faber"))
-        candidates.append(root.appendingPathComponent(".build/x86_64-apple-macosx/debug/faber"))
-        candidates.append(root.appendingPathComponent(".build/release/faber"))
-
-        for candidate in candidates where fm.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-
-        struct MissingBinaryError: Error {}
-        throw MissingBinaryError()
+        try currentBuildCLI()
     }
 
     private func runCLI(

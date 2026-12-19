@@ -429,19 +429,8 @@ struct MCPParityTests {
     }
 
     private static func locateFaberBinary() throws -> URL {
-        let productsDir = Bundle(for: BundleToken.self).bundleURL.deletingLastPathComponent()
-        let candidates = [
-            productsDir.appendingPathComponent("faber"),
-            productsDir.deletingLastPathComponent().appendingPathComponent("faber"),
-            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/debug/faber"),
-        ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw TestError(message: "Unable to locate faber executable for CLI daemon parity test.")
+        try currentBuildCLI()
     }
-
-    private final class BundleToken {}
 
     private final class MockDaemonControlServer: @unchecked Sendable {
         private let fd: Int32

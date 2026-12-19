@@ -10,22 +10,7 @@ struct TargetProvisionCLITests {
     }
 
     private func cliExecutableURL() throws -> URL {
-        let fm = FileManager.default
-        var candidates: [URL] = []
-        for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
-            candidates.append(bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("faber"))
-        }
-        let packageRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        for relative in [".build/debug/faber", ".build/arm64-apple-macosx/debug/faber", ".build/x86_64-apple-macosx/debug/faber"] {
-            candidates.append(packageRoot.appendingPathComponent(relative))
-        }
-        for candidate in candidates where fm.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw CocoaError(.fileNoSuchFile)
+        try currentBuildCLI()
     }
 
     private func runCLI(_ arguments: [String], environment: [String: String]) throws -> CLIResult {

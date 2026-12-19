@@ -15,38 +15,7 @@ struct FaberCLITests {
     }
 
     private func cliExecutableURL() throws -> URL {
-        // Locate the compiled `faber` executable in SwiftPM's build products directory.
-        let fm = FileManager.default
-        var candidates: [URL] = []
-
-        for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
-            let dir = bundle.bundleURL.deletingLastPathComponent()
-            candidates.append(dir.appendingPathComponent("faber"))
-        }
-
-        // Package root derived from `#filePath` (`.../Tests/FaberCLITests/FaberCLITests.swift`).
-        let packageRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        candidates.append(packageRoot.appendingPathComponent(".build/debug/faber"))
-        candidates.append(packageRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/faber"))
-        candidates.append(packageRoot.appendingPathComponent(".build/x86_64-apple-macosx/debug/faber"))
-        candidates.append(packageRoot.appendingPathComponent(".build/release/faber"))
-
-        for candidate in candidates {
-            if fm.isExecutableFile(atPath: candidate.path) {
-                return candidate
-            }
-        }
-
-        struct MissingBinaryError: Error, CustomStringConvertible {
-            let searched: [String]
-            var description: String {
-                "Could not locate built faber executable. Searched: \(searched.joined(separator: ", "))"
-            }
-        }
-        throw MissingBinaryError(searched: candidates.map(\.path))
+        try currentBuildCLI()
     }
 
     private func runCLI(_ arguments: [String]) throws -> CLIResult {
