@@ -420,9 +420,9 @@
     "sha256": "a63f3bcd11f7f6203ead8e1243fab4d540bf47e711361882f508e9a91be1d25a"
   },
   "Sources/FaberCLI/LiveCommands.swift": {
-    "reason": "Includes the daemon console inventory without starting guests.",
+    "reason": "Routes CLI launch failures and owned teardown evidence to the shared scheduler.",
     "role": "transport",
-    "sha256": "62ee427335abd76cf69f763fb10d1c98a430aa948c6fd3e31e2fc982ba9596a1"
+    "sha256": "9cda0463b6a941836464e130df712cf0a6ce63ebaeb0b38e486d82edba1f1591"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -955,9 +955,9 @@
     "sha256": "c28b03ac73ee9551debc42ec7dc09a49517b540c953d22ce79624b37a4333917"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
-    "reason": "Releases displayed overlays after acknowledged guest shutdown.",
+    "reason": "Settles daemon and CLI reservations using the runtime rollback receipt and releases stopped overlays.",
     "role": "adapter",
-    "sha256": "fabdc009ed1e2c6be545e1524b481860a07061aceaa81dafa3a5994cacb0e028"
+    "sha256": "82fcf0b61902dc53b23fdd3e91e7b1f7a596f6122210d9ceadba24afdf0ac0e1"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -1290,14 +1290,14 @@
     "sha256": "465b40393d22843df10288fee5e86f9051c0235f188d44b18439e652535833a5"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Dispatches the nested Wayland keyboard transport only for managed desktops.",
+    "reason": "Initializes the managed seat before forwarding key and text input to isolated nested desktops.",
     "role": "adapter",
-    "sha256": "137da210e2ffd760640ff5e5f44121c62f48fcaafb309f7ed22fe294ff1cc471"
+    "sha256": "3defa21fdb7a075daeadd54ae7926551825822d5d5d5caad03ab2b7171220fec"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
-    "reason": "Checks compositor ownership, process binding, project and scene without consulting AT-SPI for display.",
+    "reason": "Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
     "role": "adapter",
-    "sha256": "e63450ec15603cc13e2f3f4476911e065a193a80a966d93c5dbf5533a409a212"
+    "sha256": "a6ebb7250666ccce565cb331005075fa1b68aca5ce3e4a4c84d138b289a7e17a"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
@@ -1330,9 +1330,9 @@
     "sha256": "4915d5bcab4f442363b1b95764ef4714b1bfdd4ae4585ffb95d0ed7ddda68e8f"
   },
   "Sources/FaberRuntime/Drivers/MobileGuestStartup.swift": {
-    "reason": "Executes native tool requests under Rust launch and rollback authority.",
+    "reason": "Preserves proof of a completed process shutdown from the owned stop handle under Rust rollback policy.",
     "role": "adapter",
-    "sha256": "6a73f28e802c0d3c74b79a067f8acfd90af7c3579dc33d7a141f6ce84392e97d"
+    "sha256": "18279d5a39807249934e3b66772c5ab37f685c7e2c37d0f0c6080aada53362cc"
   },
   "Sources/FaberRuntime/Drivers/MobileObservationDriver.swift": {
     "reason": "Binds the Android emulator for lossless inspection captures while keeping live video for streaming.",
@@ -1400,9 +1400,9 @@
     "sha256": "1588e9ea4bdb17b2f4da65c424bef015f95dcc776a5089e2b3321d4ef281ee35"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
-    "reason": "Selects the managed Windows display integration at guest start.",
+    "reason": "Propagates owned startup rollback evidence before registration and binds managed Windows displays.",
     "role": "adapter",
-    "sha256": "19aa15788f42e9a74fd9ccb1c8e2de459b3acf53e16f2af9f5e8bbd91f3dc73b"
+    "sha256": "ca5944e639f76e0f98c0f6fa90ffc0722fffe27772d4f6e7bcb39ab106f124a8"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust manifest identity, normalization and binding decisions.",
