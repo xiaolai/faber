@@ -8,6 +8,8 @@ import FaberRust
 @Observable
 package final class IconWorkspace {
     private let neutral: SRGBColor
+    @ObservationIgnored private let writer = IconAutosave()
+    @ObservationIgnored private var autosave: Task<Void, Never>?
     package private(set) var generation: UInt64 = 0
     package var errorMessage: String?
     package var statusMessage: String?
@@ -301,12 +303,8 @@ package final class IconWorkspace {
         return faber_icon_subject_v1(packed)
     }
     package func toggleLayerVisibility(_ id: UUID) {
-        guard project.foregroundLayers.contains(where: { $0.id == id }) else { return }
-        if hiddenLayerIDs.contains(id) {
-            hiddenLayerIDs.remove(id)
-        } else {
-            hiddenLayerIDs.insert(id)
-        }
+        guard let index = project.foregroundLayers.firstIndex(where: { $0.id == id }) else { return }
+        project.applyLayers(.toggle, index: index, selection: &selectedLayerID, hidden: &hiddenLayerIDs)
     }
 
     package func isLayerVisible(_ id: UUID) -> Bool {
@@ -481,22 +479,33 @@ extension IconWorkspace {
     }
 
     package func insert(_ layer: ForegroundLayer, payload: Data) {
+        guard !payload.isEmpty, IconPolicy.transformIssues(layer) == 0,
+              !project.foregroundLayers.contains(where: { $0.id == layer.id }),
+              project.applyLayers(.insert, payload: layer, selection: &selectedLayerID, hidden: &hiddenLayerIDs) else { return }
         assets[layer.assetPath] = payload
-        project.foregroundLayers.insert(layer, at: 0)
-        selectedLayerID = layer.id
     }
 
     package func updateTray(_ transform: (inout TrayIconSpec) -> Void) {
-        transform(&project.trayIcon)
+        var proposed = project.trayIcon
+        transform(&proposed)
+        let path: String?
+        if case .customAsset(let name) = proposed.source { path = name } else { path = nil }
+        let effect = faber_icon_tray_v1(proposed.scale, proposed.alphaThreshold,
+            path != nil, path.flatMap { assets[$0] }?.isEmpty == false)
+        guard effect != 0 else { return }
+        project.trayIcon = proposed
+        if effect == 1 {
+            customTrayAssetName = nil
+            activeTrayProjectIconID = nil
+        }
     }
 
     package func resetTray() {
-        project.trayIcon.source = .autoFromForeground
-        customTrayAssetName = nil
-        activeTrayProjectIconID = nil
+        updateTray { $0.source = .autoFromForeground }
     }
 
     package func setTray(_ name: String, payload: Data, displayName: String) {
+        guard faber_icon_tray_v1(project.trayIcon.scale, project.trayIcon.alphaThreshold, true, !payload.isEmpty) == 2 else { return }
         assets[name] = payload
         project.trayIcon.source = .customAsset(assetPath: name)
         customTrayAssetName = displayName
@@ -508,9 +517,35 @@ extension IconWorkspace {
         lastSampledTextureAssetPath = name
     }
 
-    package func setBackground(_ background: BackgroundSpec, sampledName: String?) {
+    package struct BackgroundUndo {
+        package let generation: UInt64
+        package let spec: BackgroundSpec
+        package let sampledName: String?
+    }
+
+    package func texture(fallback: MaterialPresetID) -> BackgroundSpec {
+        let path = lastSampledTextureAssetPath
+        let available = path.flatMap { assets[$0] }?.isEmpty == false
+        if faber_icon_background_v1(generation, generation, true, true, available) == 2, let path {
+            return .fullBleedImage(assetPath: path)
+        }
+        return .proceduralMaterial(fallback)
+    }
+
+    package func setBackground(_ background: BackgroundSpec, sampledName: String?, modeChanged: Bool,
+                               expected: UInt64?) -> BackgroundUndo? {
+        let changed = IconSession.shouldRegisterUndo(from: project.background, to: background, modeChanged: modeChanged)
+        let path: String?
+        if case .fullBleedImage(let assetPath) = background { path = assetPath } else { path = nil }
+        let action = faber_icon_background_v1(generation, expected ?? generation, changed, path != nil,
+            path.flatMap { assets[$0] }?.isEmpty == false)
+        guard action != 0, path == nil || action == 2 else { return nil }
+        let previous = BackgroundUndo(generation: generation, spec: project.background, sampledName: sampledTextureName)
         project.background = background
         sampledTextureName = sampledName
+        if action == 2 { lastSampledTextureAssetPath = path }
+        if case .proceduralMaterial = background { lastSampledTextureAssetPath = nil }
+        return previous
     }
 
     package func recover(from directory: URL, allowSamePID: Bool) throws -> Bool {
@@ -532,5 +567,31 @@ extension IconWorkspace {
         }
         if case .customAsset(let path) = project.trayIcon.source { customTrayAssetName = path }
         return true
+    }
+}
+
+extension IconWorkspace {
+    package func saveRecovery(exporting: Bool, to directory: URL) throws {
+        try IconSession.save(project: project, assets: assets, hidden: hiddenLayerIDs, recovery: true,
+                             exporting: exporting, to: directory)
+    }
+
+    package func cancelAutosave() {
+        autosave?.cancel()
+        autosave = nil
+    }
+
+    package func scheduleAutosave(to directory: URL, delay: UInt64,
+                                  onError: @escaping @MainActor (Error) -> Void) {
+        cancelAutosave()
+        autosave = Task { [project, assets, hiddenLayerIDs, writer] in
+            do {
+                if delay > 0 { try await Task.sleep(nanoseconds: delay) }
+                try Task.checkCancellation()
+                try await writer.write(project: project, assets: assets, hidden: hiddenLayerIDs, to: directory)
+            } catch {
+                if !Task.isCancelled { onError(error) }
+            }
+        }
     }
 }

@@ -43,45 +43,52 @@ enum IconPolicy {
 }
 
 extension IconProject {
-    /// A layer deletion updates selection and preview visibility together.
+    enum LayerEdit: UInt8 { case insert = 1, replace, remove, toggle, move, visible }
+
+    /// The host supplies stable payload indices. Rust emits the new order,
+    /// selected position and visibility in one transaction.
+    @discardableResult
+    mutating func applyLayers(_ edit: LayerEdit, index: Int = 0, source: IndexSet = [],
+                              payload: ForegroundLayer? = nil, selection: inout UUID?, hidden: inout Set<UUID>) -> Bool {
+        let layers = foregroundLayers
+        let count = layers.count
+        guard index >= 0, (source.last ?? -1) < count, (source.first ?? 0) >= 0 else { return false }
+        var slots = layers.enumerated().map { offset, layer in
+            FaberLayerSlot(slot: offset, hidden: hidden.contains(layer.id) ? 1 : 0, moving: source.contains(offset) ? 1 : 0)
+        }
+        slots.append(FaberLayerSlot())
+        let selected = selection.flatMap { id in layers.firstIndex { $0.id == id } } ?? count
+        let result = faber_icon_edit_v1(&slots, count, selected, edit.rawValue, index)
+        guard (0...slots.count).contains(result.count) else { return false }
+        let output = slots.prefix(result.count)
+        var next = [ForegroundLayer]()
+        var visibility = Set<UUID>()
+        for slot in output {
+            guard let layer = slot.slot == count ? payload : layers[slot.slot] else { return false }
+            next.append(layer)
+            if slot.hidden == 1 { visibility.insert(layer.id) }
+        }
+        let focus = result.selected == result.count ? nil : next[result.selected].id
+        guard next != layers || visibility != hidden || focus != selection else { return false }
+        foregroundLayers = next
+        selection = focus
+        hidden = visibility
+        return true
+    }
+
     @discardableResult
     public mutating func deleteLayer(_ id: UUID, selection: inout UUID?, hidden: inout Set<UUID>) -> Bool {
-        guard let removed = foregroundLayers.firstIndex(where: { $0.id == id }) else { return false }
-        let n = foregroundLayers.count
-        let selected = selection.flatMap { id in foregroundLayers.firstIndex(where: { $0.id == id }) } ?? n
-        let next = Int(faber_icon_deletion_v1(UInt64(n), UInt64(selected), UInt64(removed)))
-        guard next < n else { return false }
-        foregroundLayers.remove(at: removed)
-        hidden.remove(id)
-        selection = next < foregroundLayers.count ? foregroundLayers[next].id : nil
-        return true
+        guard let index = foregroundLayers.firstIndex(where: { $0.id == id }) else { return false }
+        return applyLayers(.remove, index: index, selection: &selection, hidden: &hidden)
     }
 
-    /// The destination is a gap in the original list. Reorder foreground layers atomically.
-    /// A stale selection, invalid destination or unchanged order leaves the project untouched.
     @discardableResult
     public mutating func moveLayers(from source: IndexSet, to destination: Int) -> Bool {
-        let n = foregroundLayers.count
-        guard (0...n).contains(destination), let first = source.first, first >= 0,
-              let last = source.last, last < n else { return false }
-        let before = source.count(in: 0..<destination)
-        var order = Array(repeating: -1, count: n)
-        var movingRank = 0
-        for index in 0..<n {
-            let moving = source.contains(index)
-            let rank = moving ? movingRank : index - movingRank
-            let position = faber_icon_rank_v1(UInt64(n), UInt64(source.count), UInt64(destination),
-                                              UInt64(before), moving ? 1 : 0, UInt64(rank))
-            guard position < UInt64(n), order[Int(position)] == -1 else { return false }
-            order[Int(position)] = index
-            if moving { movingRank += 1 }
-        }
-        guard !order.elementsEqual(foregroundLayers.indices) else { return false }
-        foregroundLayers = order.map { foregroundLayers[$0] }
-        return true
+        var selection: UUID?
+        var hidden = Set<UUID>()
+        return applyLayers(.move, index: destination, source: source, selection: &selection, hidden: &hidden)
     }
 }
-
 
 extension ForegroundLayer {
     public static var studioScale: Double {
@@ -103,7 +110,8 @@ extension IconProject {
         edit(&candidate)
         guard candidate.id == id, IconPolicy.transformIssues(candidate) == 0,
               candidate != foregroundLayers[index] else { return false }
-        foregroundLayers[index] = candidate
-        return true
+        var selection: UUID?
+        var hidden = Set<UUID>()
+        return applyLayers(.replace, index: index, payload: candidate, selection: &selection, hidden: &hidden)
     }
 }

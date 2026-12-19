@@ -121,3 +121,70 @@ pub unsafe extern "C" fn faber_icon_candidate_v1(
         .and_then(|s| studio::candidate(s, size))
         .unwrap_or_default()
 }
+
+use faber_icon::edit::{self, Change, Layer};
+#[repr(C)]
+pub struct Edited {
+    count: usize,
+    selected: usize,
+}
+/// # Safety
+/// The host lends an exclusive buffer containing n initialized layers and one
+/// extra writable slot. A rejected command leaves it unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_edit_v1(
+    slots: *mut Layer,
+    n: usize,
+    selected: usize,
+    command: u8,
+    index: usize,
+) -> Edited {
+    let reject = Edited {
+        count: usize::MAX,
+        selected: usize::MAX,
+    };
+    if slots.is_null() || n >= isize::MAX as usize / std::mem::size_of::<Layer>() {
+        return reject;
+    }
+    let action = match command {
+        1 => Change::Insert,
+        2 => Change::Replace(index),
+        3 => Change::Remove(index),
+        4 => Change::Toggle(index),
+        5 => Change::Move(index),
+        6 => Change::Visible,
+        _ => return reject,
+    };
+    let input = unsafe { std::slice::from_raw_parts(slots, n) };
+    let Some(result) = edit::edit(input, selected, action) else {
+        return reject;
+    };
+    let count = result.layers.len();
+    unsafe { std::ptr::copy_nonoverlapping(result.layers.as_ptr(), slots, count) }
+    Edited {
+        count,
+        selected: result.selected.unwrap_or(count),
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_background_v1(
+    current: u64,
+    expected: u64,
+    changed: bool,
+    texture: bool,
+    asset: bool,
+) -> u8 {
+    edit::background(current, expected, changed, texture, asset)
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_tray_v1(scale: f64, alpha: f64, custom: bool, available: bool) -> u8 {
+    edit::tray(scale, alpha, custom, available)
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_snapshot_v1(
+    live: bool,
+    ctx: *mut std::ffi::c_void,
+    run: Option<extern "C" fn(*mut std::ffi::c_void, u8) -> bool>,
+) -> bool {
+    run.is_some_and(|run| edit::snapshot(|step| run(ctx, step), live))
+}

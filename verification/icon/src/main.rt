@@ -104,6 +104,19 @@ pub fn scan(available:u64, changed:u64, force:u64, active:u64) -> u64
     if available == 1 && (changed == 1 || force == 1 || active == 0) { 1 } else { 0 }
 }
 
+#[total]
+pub fn background(current:u64, expected:u64, changed:u64, texture:u64, asset:u64) -> u64
+    ensures { current < expected → result ≡ 0 }
+    ensures { expected < current → result ≡ 0 }
+    ensures { changed ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (texture ≡ 1) × (asset ≡ 1) }
+    ensures { current ≡ expected → changed ≡ 1 → 0 < result }
+{
+    if current != expected || changed == 0 { 0 }
+    else if texture == 1 && asset == 1 { 2 }
+    else { 1 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -127,9 +140,10 @@ fn main() {
         let overridden:u64 = fields.next().unwrap().parse().unwrap();
         let code:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
+        println!("{} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
             missing(targets) as u64, canvas_error(canvas) as u64, plate(platform, style) as u64,
             position(n, selected, dest, before, moving, rank), deletion(n, selected, dest),
-            publish(name, moving, style) as u64, refine(current,enabled,overridden,code), scan(current,enabled,overridden,moving));
+            publish(name, moving, style) as u64, refine(current,enabled,overridden,code), scan(current,enabled,overridden,moving),
+            background(n,selected,current,enabled,overridden));
     }
 }

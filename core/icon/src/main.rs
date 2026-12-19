@@ -2,7 +2,7 @@ use faber_icon::*;
 use std::io::{self, BufRead};
 use std::process::ExitCode;
 
-fn decide(row: &str) -> Option<[u64; 7]> {
+fn decide(row: &str) -> Option<[u64; 8]> {
     let mut fields = row.split_ascii_whitespace();
     let mut input = [0u64; 16];
     for value in &mut input[..if fields.clone().count() == 12 { 12 } else { 16 }] {
@@ -40,6 +40,7 @@ fn decide(row: &str) -> Option<[u64; 7]> {
         )
         .scan
         .into(),
+        edit::background(count, selected, current == 1, enabled == 1, overridden == 1) as u64,
     ])
 }
 
@@ -49,13 +50,13 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     for line in io::stdin().lock().lines() {
-        let Some([issues, plate, position, deletion, publish, refine, scan]) =
+        let Some([issues, plate, position, deletion, publish, refine, scan, background]) =
             line.ok().and_then(|s| decide(&s))
         else {
             eprintln!("Invalid icon facts");
             return ExitCode::from(2);
         };
-        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan}}}");
+        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background}}}");
     }
     ExitCode::SUCCESS
 }
@@ -64,7 +65,7 @@ fn main() -> ExitCode {
 fn validates_ids() {
     assert_eq!(
         decide("1 1 1 4096 3 2 4 1 4 1 1 0"),
-        Some([0, 1, 3, 4, 0, 0, 0])
+        Some([0, 1, 3, 4, 0, 0, 0, 0])
     );
     assert_eq!(decide("1 1 1 4096 7 2 4 1 4 1 1 0"), None);
 }

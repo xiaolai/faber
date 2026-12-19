@@ -456,9 +456,6 @@ final class StudioViewModel {
     @ObservationIgnored
     private var ictoolTask: Task<Void, Never>?
     @ObservationIgnored
-    private let autosaveWriter = IconAutosave()
-    private var sessionAutosaveTask: Task<Void, Never>?
-    @ObservationIgnored
     private var renderGeneration: UInt64 = 0
     @ObservationIgnored
     private let enableDebouncedIctool: Bool
@@ -610,23 +607,10 @@ final class StudioViewModel {
                 actionName: "Switch Background to Gradient"
             )
         case .texture:
-            if let assetPath = lastSampledTextureAssetPath, assets[assetPath] != nil {
-                applyBackgroundTransition(
-                    to: .fullBleedImage(assetPath: assetPath),
-                    fillMode: .texture,
-                    sampledName: sampledTextureName,
-                    undoManager: undoManager,
-                    actionName: "Switch Background to Texture"
-                )
-            } else {
-                applyBackgroundTransition(
-                    to: .proceduralMaterial(lastTexturePreset),
-                    fillMode: .texture,
-                    sampledName: nil,
-                    undoManager: undoManager,
-                    actionName: "Switch Background to Texture"
-                )
-            }
+            applyBackgroundTransition(
+                to: workspace.texture(fallback: lastTexturePreset), fillMode: .texture,
+                sampledName: sampledTextureName, undoManager: undoManager, actionName: "Switch Background to Texture"
+            )
         }
     }
 
@@ -686,7 +670,6 @@ final class StudioViewModel {
 
     func selectPreset(_ preset: MaterialPresetID, undoManager: UndoManager? = nil) {
         lastTexturePreset = preset
-        lastSampledTextureAssetPath = nil
         applyBackgroundTransition(
             to: .proceduralMaterial(preset),
             fillMode: .texture,
@@ -710,26 +693,25 @@ final class StudioViewModel {
         fillMode newMode: BackgroundFillMode,
         sampledName newSampledName: String?,
         undoManager: UndoManager?,
-        actionName: String
+        actionName: String,
+        expected: UInt64? = nil
     ) {
-        let previousBackground = project.background
         let previousMode = backgroundFillMode
-        let previousSampledName = sampledTextureName
-
-        if let undoManager, IconSession.shouldRegisterUndo(from: previousBackground, to: newBackground, modeChanged: previousMode != newMode) {
+        guard let inverse = workspace.setBackground(newBackground, sampledName: newSampledName,
+            modeChanged: previousMode != newMode, expected: expected) else { return }
+        if let undoManager {
             undoManager.registerUndo(withTarget: self) { target in
                 target.applyBackgroundTransition(
-                    to: previousBackground,
+                    to: inverse.spec,
                     fillMode: previousMode,
-                    sampledName: previousSampledName,
+                    sampledName: inverse.sampledName,
                     undoManager: undoManager,
-                    actionName: actionName
+                    actionName: actionName, expected: inverse.generation
                 )
             }
             undoManager.setActionName(actionName)
         }
 
-        workspace.setBackground(newBackground, sampledName: newSampledName)
         backgroundFillMode = newMode
         syncBackgroundEditorControls(with: newBackground)
         errorMessage = nil
@@ -873,29 +855,8 @@ final class StudioViewModel {
 
     func scheduleSessionAutosave() {
         guard enableSessionAutosave else { return }
-        sessionAutosaveTask?.cancel()
-        let snapshotProject = project
-        let snapshotHidden = hiddenLayerIDs
-        let snapshotAssets = assets
-        let targetDir = sessionDirectoryURL
-        let debounceNS = sessionAutosaveDebounceNanoseconds
-
-        sessionAutosaveTask = Task {
-            do {
-                if debounceNS > 0 {
-                    try await Task.sleep(nanoseconds: debounceNS)
-                }
-            } catch {
-                return
-            }
-            guard !Task.isCancelled else { return }
-
-            do {
-                try await autosaveWriter.write(project: snapshotProject, assets: snapshotAssets,
-                                               hidden: snapshotHidden, to: targetDir)
-            } catch {
-                if !Task.isCancelled { errorMessage = "Autosave failed: \(error.localizedDescription)" }
-            }
+        workspace.scheduleAutosave(to: sessionDirectoryURL, delay: sessionAutosaveDebounceNanoseconds) { [weak self] error in
+            self?.errorMessage = "Autosave failed: \(error.localizedDescription)"
         }
     }
 
@@ -917,8 +878,7 @@ final class StudioViewModel {
     /// into a dedicated recovery directory before self-update termination, throwing if an export is active,
     /// an unrecovered prior snapshot exists, or any asset/write fails. Leaves normal autosave untouched.
     func savePendingUpdateRecoverySnapshot(to directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL) throws {
-        try IconSession.save(project: project, assets: assets, hidden: hiddenLayerIDs,
-                             recovery: true, exporting: isExporting, to: directory)
+        try workspace.saveRecovery(exporting: isExporting, to: directory)
     }
 
     /// Restores a pending pre-update Icon Studio project snapshot on relaunch (if present).
@@ -932,8 +892,7 @@ final class StudioViewModel {
         do {
             guard try workspace.recover(from: directory, allowSamePID: allowSamePIDForTesting) else { return false }
         } catch {
-            sessionAutosaveTask?.cancel()
-            sessionAutosaveTask = nil
+            workspace.cancelAutosave()
             return false
         }
         syncFillMode(for: project.background)

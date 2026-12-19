@@ -123,3 +123,29 @@ struct IconWorkspaceTests {
         #expect(IconWorkspace.refinement(current: true, enabled: true, overridden: false, result: 2) == .showNative)
     }
 }
+
+extension IconWorkspaceTests {
+    @Test @MainActor func atomicEditsAndUndoFence() throws {
+        let black = SRGBColor(red: 0, green: 0, blue: 0)
+        let workspace = IconWorkspace(project: IconProject(name: "Draft"), assets: [:], neutral: black)
+        let front = ForegroundLayer(name: "Front", assetPath: "front.png")
+        let back = ForegroundLayer(name: "Back", assetPath: "back.png")
+        workspace.insert(back, payload: Data([1]))
+        workspace.insert(front, payload: Data([2]))
+        workspace.toggleLayerVisibility(back.id)
+        workspace.moveLayers(from: [0], to: 2)
+        #expect(workspace.project.foregroundLayers == [back, front])
+        #expect(workspace.visibleProject.foregroundLayers == [front])
+        workspace.deleteLayer(front.id)
+        #expect(workspace.selectedLayerID == back.id)
+        workspace.updateTray { $0.scale = 0.1 }
+        #expect(workspace.project.trayIcon.scale == TrayIconSpec.default.scale)
+        let undo = try #require(workspace.setBackground(.solid(black), sampledName: nil,
+                                                        modeChanged: true, expected: nil))
+        workspace.enterStandaloneIconMode()
+        let rejected = workspace.setBackground(undo.spec, sampledName: undo.sampledName,
+                                               modeChanged: true, expected: undo.generation)
+        #expect(rejected == nil)
+        #expect(workspace.project.background == .solid(black))
+    }
+}

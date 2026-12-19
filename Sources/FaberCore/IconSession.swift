@@ -52,7 +52,9 @@ public enum IconSession {
 
     public static func visible(_ project: IconProject, hiding hidden: Set<UUID>) -> IconProject {
         var result = project
-        result.foregroundLayers.removeAll { hidden.contains($0.id) }
+        var focus: UUID?
+        var mask = hidden
+        result.applyLayers(.visible, selection: &focus, hidden: &mask)
         return result
     }
 
@@ -76,32 +78,62 @@ public enum IconSession {
         let assetRoot = AppleIconBundleCodec.assetsDirectoryName
         let assetsDir = staging.appendingPathComponent(assetRoot)
         var preserve = false
-        defer { if !preserve { try? fm.removeItem(at: staging) } }
-        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
         var paths = [String]()
-        for name in referencedAssetNames(in: document) {
-            guard AppleIconBundleCodec.isSafeAssetName(name), let bytes = assets[name], !bytes.isEmpty else {
-                throw UpdateRestartPreconditionError.missingReferencedAsset(name)
+        let port = SnapshotPort { effect in
+            switch effect {
+            case 1:
+                try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+            case 2:
+                for name in referencedAssetNames(in: document) {
+                    guard AppleIconBundleCodec.isSafeAssetName(name), let bytes = assets[name], !bytes.isEmpty else {
+                        throw UpdateRestartPreconditionError.missingReferencedAsset(name)
+                    }
+                    try bytes.write(to: assetsDir.appendingPathComponent(name), options: .atomic)
+                    paths.append(assetRoot + "/" + name)
+                }
+            case 3:
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let json: Data
+                if live {
+                    json = try encoder.encode(document)
+                } else {
+                    let snapshot = PendingUpdateStudioSnapshot(savedByPID: ProcessInfo.processInfo.processIdentifier,
+                        project: document, hiddenLayerIDs: hidden.sorted { $0.uuidString < $1.uuidString })
+                    json = try encoder.encode(snapshot)
+                }
+                try json.write(to: staging.appendingPathComponent("faber.json"), options: .atomic)
+            case 4:
+                try IconExportWorkflow.publish(paths: paths + ["faber.json"], staging: staging, root: directory, preserveBackup: &preserve)
+                try? fm.removeItem(at: staging)
+            case 5:
+                try fm.moveItem(at: staging, to: directory)
+            case 6:
+                if !preserve { try? fm.removeItem(at: staging) }
+            default: throw CocoaError(.coderInvalidValue)
             }
-            try bytes.write(to: assetsDir.appendingPathComponent(name), options: .atomic)
-            paths.append(assetRoot + "/" + name)
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let json: Data
-        if live {
-            json = try encoder.encode(document)
-        } else {
-            let snapshot = PendingUpdateStudioSnapshot(savedByPID: ProcessInfo.processInfo.processIdentifier,
-                project: document, hiddenLayerIDs: hidden.sorted { $0.uuidString < $1.uuidString })
-            json = try encoder.encode(snapshot)
+        let ok = withExtendedLifetime(port) {
+            faber_icon_snapshot_v1(live, Unmanaged.passUnretained(port).toOpaque()) { ctx, effect in
+                guard let ctx else { return false }
+                let port = Unmanaged<SnapshotPort>.fromOpaque(ctx).takeUnretainedValue()
+                do {
+                    try port.perform(effect)
+                    return true
+                } catch {
+                    port.error = error
+                    return false
+                }
+            }
         }
-        try json.write(to: staging.appendingPathComponent("faber.json"), options: .atomic)
-        if live {
-            try IconExportWorkflow.publish(paths: paths + ["faber.json"], staging: staging, root: directory, preserveBackup: &preserve)
-        } else {
-            try fm.moveItem(at: staging, to: directory)
-        }
+        if let error = port.error { throw error }
+        guard ok else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    private final class SnapshotPort {
+        let perform: (UInt8) throws -> Void
+        var error: Error?
+        init(_ perform: @escaping (UInt8) throws -> Void) { self.perform = perform }
     }
 
     /// The caller acknowledges recovery only after installing the complete result.
