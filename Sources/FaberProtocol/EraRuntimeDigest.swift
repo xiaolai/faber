@@ -15,8 +15,10 @@ package struct EraRuntimeCard: Identifiable, Equatable, Codable, Sendable {
     package var id: String { platformKey }
 
     package var canAdopt: Bool {
-        guard let current, current != proposed, EraEditor.isSafeProposed(proposed) else { return false }
-        return EraEditor.precedes(current, proposed)
+        faber_digest_adopt_v1(
+            current != nil, current.map(EraEditor.isSafeProposed) ?? false,
+            EraEditor.isSafeProposed(proposed), current.map { EraEditor.precedes($0, proposed) } ?? false
+        )
     }
 }
 
@@ -122,7 +124,7 @@ package enum FaberEraDigest {
                 floorValue.map { EraEditor.precedes($0, floor) }
             } ?? false
             let lines = digestLines(guidelinesDirectory: guidelinesDirectory, folders: entry.folders) ?? entry.lines
-            let design = eraMoved || current == nil ? "Design · \(entry.proposed)" : "Design · Current"
+            let design = faber_digest_proposed_v1(current != nil, eraMoved) ? "Design · \(entry.proposed)" : "Design · Current"
             return EraRuntimeCard(
                 platformKey: entry.platformKey,
                 title: entry.title,
@@ -162,8 +164,9 @@ package enum FaberEraDigest {
               let platforms = root["platforms"] as? [String: Any] else { return [] }
         return Set(platforms.compactMap { key, value in
             guard let record = value as? [String: Any],
-                  let sha = record["runtimeImageSHA256"] as? String,
-                  sha.utf8.count == 64, sha.allSatisfy({ $0.isHexDigit }) else { return nil }
+                  let sha = record["runtimeImageSHA256"] as? String else { return nil }
+            let bytes = Array(sha.lowercased().utf8)
+            guard faber_registry_digest_v1(bytes, bytes.count) else { return nil }
             return key
         })
     }

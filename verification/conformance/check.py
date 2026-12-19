@@ -33,7 +33,7 @@ def main(model, rust):
         "projectAuditCases": 6, "staticAuditCases": 6, "measurementCases": 7, "geometryCases": 2, "visualCases": 9,
         "provenanceCases": 6, "desktopAnalyzerCases": 6, "auditWorkflowCases": 8,
         "iconAuditCases": 7, "captureProbeCases": 8, "runnerCases": 6,
-        "nativeGeometryCases": 6, "cliAuditCases": 9, "repoInitCases": 7,
+        "nativeGeometryCases": 6, "cliAuditCases": 9, "repoInitCases": 7, "auditScopeCases": 11,
     }
     groups = tuple(widths.items())
     if (len(actual) != len(matrix)*len(groups) or len(updates) != len(matrix)

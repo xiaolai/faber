@@ -65,3 +65,6 @@ uint8_t faber_repo_apple_v1(bool known, bool ios);
 uint8_t faber_repo_inspect_v1(uint8_t mode, const char *value);
 const char *faber_repo_era_v1(const char *platform, bool gtk, bool qt);
 size_t faber_repo_slug_v1(const char *value, uint8_t *output, size_t capacity);
+
+bool faber_digest_adopt_v1(bool present, bool valid, bool safe, bool earlier);
+bool faber_digest_proposed_v1(bool present, bool moved);

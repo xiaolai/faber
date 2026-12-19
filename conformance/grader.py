@@ -245,7 +245,7 @@ def grade_inspect_payload(
 
     return {
         "verdict": verdict.value, "reason": None,
-        "exitCodeHint": EXIT_PASS if verdict == Verdict.PASS else EXIT_FAIL,
+        "exitCodeHint": evaluate("grade-status", False, False, verdict == Verdict.PASS, False),
         "platform": platform, "consistency": meta.get("consistency"), "settle": meta.get("settle"),
         "summary": {
             "totalCells": 1, "passedCells": 1 if verdict == Verdict.PASS else 0,
@@ -397,7 +397,7 @@ def grade_bundle(
     failed = any(m["contrastStatus"] == "FAIL" for m in contrast)
     return {
         "verdict": overall.value, "platform": platform, "bundleDir": str(bundle_dir), "reason": reason,
-        "exitCodeHint": EXIT_INFRA if reason else (EXIT_PASS if overall == Verdict.PASS else EXIT_FAIL),
+        "exitCodeHint": evaluate("grade-status", bool(reason), False, overall == Verdict.PASS, False),
         "summary": {
             "totalCells": len(cell_reports),
             "passedCells": sum(1 for c in cell_reports if c["verdict"] == Verdict.PASS.value),
@@ -407,7 +407,7 @@ def grade_bundle(
             "findingCount": len(findings),
         },
         "contrast": {
-            "contrastStatus": "UNMEASURED" if not checked else ("FAIL" if failed else "PASS"),
+            "contrastStatus": evaluate("audit-contrast", bool(checked), failed),
             "checkedColorPairs": checked,
             "flattenedPixelPairs": sum(m.get("flattenedPixelPairs", 0) for m in contrast),
             "unverifiableCount": sum(m.get("unverifiableCount", 0) for m in contrast),

@@ -1,5 +1,6 @@
 //! Shared conformance decisions. Callers decode findings and probe local capabilities.
 pub mod audit_runner;
+pub mod audit_scope;
 pub mod audit_workflow;
 pub mod capture;
 pub mod catalog;

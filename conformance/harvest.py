@@ -574,9 +574,10 @@ def harvest_specs(
         ("winmd", win_paths, parse_windows_sdk, windows_facts),
         ("harmony", harmony_paths, parse_harmony_sdk, harmony_facts),
     )
-    if source != "local":
+    gaps = evaluate("audit-harvest", source == "local", any(paths for _, paths, _, _ in inputs))
+    if gaps & 1:
         findings.append("Upstream evidence unavailable in this local harvester")
-    if not any(paths for _, paths, _, _ in inputs):
+    if gaps & 2:
         findings.append("No SDK inputs supplied")
     for kind, paths, parse, collect in inputs:
         for path in paths:

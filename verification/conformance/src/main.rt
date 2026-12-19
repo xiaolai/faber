@@ -1894,6 +1894,160 @@ pub fn repo_linux(gtk:u64,qt:u64) -> u64
     if qt == 0 { 0 } else if gtk == 1 { 2 } else { 1 }
 }
 
+#[total]
+pub fn audit_cap(low:u64,middle:u64) -> u64
+    ensures { low ≡ 0 → middle ≡ 0 → result ≡ 2 }
+    ensures { low ≡ 0 → middle ≡ 1 → result ≡ 1 }
+    ensures { low ≡ 1 → middle ≡ 0 → result ≡ 0 }
+    ensures { low ≡ 1 → middle ≡ 1 → result ≡ 0 }
+{
+    if low == 1 { 0 } else if middle == 1 { 1 } else { 2 }
+}
+
+#[total]
+pub fn audit_exclude(canonical:u64,present:u64,withdrawn:u64) -> u64
+    ensures { canonical ≡ 0 → present ≡ 0 → withdrawn ≡ 0 → result ≡ 0 }
+    ensures { canonical ≡ 0 → present ≡ 0 → withdrawn ≡ 1 → result ≡ 0 }
+    ensures { canonical ≡ 0 → present ≡ 1 → withdrawn ≡ 0 → result ≡ 0 }
+    ensures { canonical ≡ 0 → present ≡ 1 → withdrawn ≡ 1 → result ≡ 0 }
+    ensures { canonical ≡ 1 → present ≡ 0 → withdrawn ≡ 0 → result ≡ 1 }
+    ensures { canonical ≡ 1 → present ≡ 0 → withdrawn ≡ 1 → result ≡ 1 }
+    ensures { canonical ≡ 1 → present ≡ 1 → withdrawn ≡ 0 → result ≡ 0 }
+    ensures { canonical ≡ 1 → present ≡ 1 → withdrawn ≡ 1 → result ≡ 1 }
+{
+    if (canonical == 1) & ((present == 0) | (withdrawn == 1)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn audit_allow(matched:u64,scoped:u64,inside:u64,path:u64) -> u64
+    ensures { matched ≡ 0 → scoped ≡ 0 → inside ≡ 0 → path ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 0 → scoped ≡ 0 → inside ≡ 0 → path ≡ 1 → result ≡ 0 }
+    ensures { matched ≡ 0 → scoped ≡ 0 → inside ≡ 1 → path ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 0 → scoped ≡ 0 → inside ≡ 1 → path ≡ 1 → result ≡ 0 }
+    ensures { matched ≡ 0 → scoped ≡ 1 → inside ≡ 0 → path ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 0 → scoped ≡ 1 → inside ≡ 0 → path ≡ 1 → result ≡ 0 }
+    ensures { matched ≡ 0 → scoped ≡ 1 → inside ≡ 1 → path ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 0 → scoped ≡ 1 → inside ≡ 1 → path ≡ 1 → result ≡ 0 }
+    ensures { matched ≡ 1 → scoped ≡ 0 → inside ≡ 0 → path ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 1 → scoped ≡ 0 → inside ≡ 0 → path ≡ 1 → result ≡ 1 }
+    ensures { matched ≡ 1 → scoped ≡ 0 → inside ≡ 1 → path ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 1 → scoped ≡ 0 → inside ≡ 1 → path ≡ 1 → result ≡ 1 }
+    ensures { matched ≡ 1 → scoped ≡ 1 → inside ≡ 0 → path ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 1 → scoped ≡ 1 → inside ≡ 0 → path ≡ 1 → result ≡ 0 }
+    ensures { matched ≡ 1 → scoped ≡ 1 → inside ≡ 1 → path ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 1 → scoped ≡ 1 → inside ≡ 1 → path ≡ 1 → result ≡ 1 }
+{
+    if (matched == 1) & ((scoped == 0) | (inside == 1)) & (path == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn audit_gate_required(required:u64,found:u64,mismatch:u64) -> u64
+    ensures { required ≡ 0 → found ≡ 0 → mismatch ≡ 0 → result ≡ 0 }
+    ensures { required ≡ 0 → found ≡ 0 → mismatch ≡ 1 → result ≡ 1 }
+    ensures { required ≡ 0 → found ≡ 1 → mismatch ≡ 0 → result ≡ 0 }
+    ensures { required ≡ 0 → found ≡ 1 → mismatch ≡ 1 → result ≡ 1 }
+    ensures { required ≡ 1 → found ≡ 0 → mismatch ≡ 0 → result ≡ 1 }
+    ensures { required ≡ 1 → found ≡ 0 → mismatch ≡ 1 → result ≡ 1 }
+    ensures { required ≡ 1 → found ≡ 1 → mismatch ≡ 0 → result ≡ 0 }
+    ensures { required ≡ 1 → found ≡ 1 → mismatch ≡ 1 → result ≡ 1 }
+{
+    if (mismatch == 1) | ((required == 1) & (found == 0)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn audit_backend(seen:u64,tree:u64,standard:u64) -> u64
+    ensures { seen ≡ 0 → tree ≡ 0 → standard ≡ 0 → result ≡ 0 }
+    ensures { seen ≡ 0 → tree ≡ 0 → standard ≡ 1 → result ≡ 1 }
+    ensures { seen ≡ 0 → tree ≡ 1 → standard ≡ 0 → result ≡ 0 }
+    ensures { seen ≡ 0 → tree ≡ 1 → standard ≡ 1 → result ≡ 1 }
+    ensures { seen ≡ 1 → tree ≡ 0 → standard ≡ 0 → result ≡ 0 }
+    ensures { seen ≡ 1 → tree ≡ 0 → standard ≡ 1 → result ≡ 0 }
+    ensures { seen ≡ 1 → tree ≡ 1 → standard ≡ 0 → result ≡ 1 }
+    ensures { seen ≡ 1 → tree ≡ 1 → standard ≡ 1 → result ≡ 1 }
+{
+    if seen == 1 { tree } else { standard }
+}
+
+#[total]
+pub fn audit_contrast(checked:u64,failed:u64) -> u64
+    ensures { checked ≡ 0 → failed ≡ 0 → result ≡ 2 }
+    ensures { checked ≡ 0 → failed ≡ 1 → result ≡ 2 }
+    ensures { checked ≡ 1 → failed ≡ 0 → result ≡ 0 }
+    ensures { checked ≡ 1 → failed ≡ 1 → result ≡ 1 }
+{
+    if checked == 0 { 2 } else { failed }
+}
+
+#[total]
+pub fn audit_desktop(scoped:u64,desktop:u64,windows:u64) -> u64
+    ensures { scoped ≡ 0 → desktop ≡ 0 → windows ≡ 0 → result ≡ 2 }
+    ensures { scoped ≡ 0 → desktop ≡ 0 → windows ≡ 1 → result ≡ 2 }
+    ensures { scoped ≡ 0 → desktop ≡ 1 → windows ≡ 0 → result ≡ 2 }
+    ensures { scoped ≡ 0 → desktop ≡ 1 → windows ≡ 1 → result ≡ 2 }
+    ensures { scoped ≡ 1 → desktop ≡ 0 → windows ≡ 0 → result ≡ 0 }
+    ensures { scoped ≡ 1 → desktop ≡ 0 → windows ≡ 1 → result ≡ 0 }
+    ensures { scoped ≡ 1 → desktop ≡ 1 → windows ≡ 0 → result ≡ 1 }
+    ensures { scoped ≡ 1 → desktop ≡ 1 → windows ≡ 1 → result ≡ 2 }
+{
+    if (scoped == 1) & (desktop == 0) { 0 } else if (windows == 1) | (scoped == 0) { 2 } else { 1 }
+}
+
+#[total]
+pub fn audit_live_gap(hint:u64,infra:u64,skipped:u64) -> u64
+    ensures { hint ≡ 0 → infra ≡ 0 → skipped ≡ 0 → result ≡ 0 }
+    ensures { hint ≡ 0 → infra ≡ 0 → skipped ≡ 1 → result ≡ 1 }
+    ensures { hint ≡ 0 → infra ≡ 1 → skipped ≡ 0 → result ≡ 1 }
+    ensures { hint ≡ 0 → infra ≡ 1 → skipped ≡ 1 → result ≡ 1 }
+    ensures { hint ≡ 1 → infra ≡ 0 → skipped ≡ 0 → result ≡ 1 }
+    ensures { hint ≡ 1 → infra ≡ 0 → skipped ≡ 1 → result ≡ 1 }
+    ensures { hint ≡ 1 → infra ≡ 1 → skipped ≡ 0 → result ≡ 1 }
+    ensures { hint ≡ 1 → infra ≡ 1 → skipped ≡ 1 → result ≡ 1 }
+{
+    if (hint == 1) | (infra == 1) | (skipped == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn audit_harvest(local:u64,supplied:u64) -> u64
+    ensures { local ≡ 0 → supplied ≡ 0 → result ≡ 3 }
+    ensures { local ≡ 0 → supplied ≡ 1 → result ≡ 1 }
+    ensures { local ≡ 1 → supplied ≡ 0 → result ≡ 2 }
+    ensures { local ≡ 1 → supplied ≡ 1 → result ≡ 0 }
+{
+    if local == 0 { if supplied == 0 { 3 } else { 1 } } else if supplied == 0 { 2 } else { 0 }
+}
+
+#[total]
+pub fn era_adoption(present:u64,valid:u64,safe:u64,earlier:u64) -> u64
+    ensures { present ≡ 0 → valid ≡ 0 → safe ≡ 0 → earlier ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → valid ≡ 0 → safe ≡ 0 → earlier ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 0 → valid ≡ 0 → safe ≡ 1 → earlier ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → valid ≡ 0 → safe ≡ 1 → earlier ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 0 → valid ≡ 1 → safe ≡ 0 → earlier ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → valid ≡ 1 → safe ≡ 0 → earlier ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 0 → valid ≡ 1 → safe ≡ 1 → earlier ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → valid ≡ 1 → safe ≡ 1 → earlier ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → valid ≡ 0 → safe ≡ 0 → earlier ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → valid ≡ 0 → safe ≡ 0 → earlier ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → valid ≡ 0 → safe ≡ 1 → earlier ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → valid ≡ 0 → safe ≡ 1 → earlier ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → valid ≡ 1 → safe ≡ 0 → earlier ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → valid ≡ 1 → safe ≡ 0 → earlier ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → valid ≡ 1 → safe ≡ 1 → earlier ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → valid ≡ 1 → safe ≡ 1 → earlier ≡ 1 → result ≡ 1 }
+{
+    if (present == 1) & (valid == 1) & (safe == 1) & (earlier == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn era_proposed(present:u64,moved:u64) -> u64
+    ensures { present ≡ 0 → moved ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → moved ≡ 1 → result ≡ 1 }
+    ensures { present ≡ 1 → moved ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → moved ≡ 1 → result ≡ 1 }
+{
+    if (present == 0) | (moved == 1) { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -2066,6 +2220,18 @@ fn main() {
                 repo_scheme(v0,v1,v2),
                 repo_web(v0,v1,v2),
                 repo_linux(v0,v1));
+            println!("{} {} {} {} {} {} {} {} {} {} {}",
+                audit_cap(v0,v1),
+                audit_exclude(v0,v1,v2),
+                audit_allow(v0,v1,v2,v3),
+                audit_gate_required(v0,v1,v2),
+                audit_backend(v0,v1,v2),
+                audit_contrast(v0,v1),
+                audit_desktop(v0,v1,v2),
+                audit_live_gap(v0,v1,v2),
+                audit_harvest(v0,v1),
+                era_adoption(v0,v1,v2,v3),
+                era_proposed(v0,v1));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

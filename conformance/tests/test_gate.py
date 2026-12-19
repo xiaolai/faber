@@ -317,3 +317,22 @@ def test_gtk414_css_compatibility_in_tok001(tmp_path: Path) -> None:
     assert receipt_bad["verdict"] == "FAIL"
     tok001 = [f for f in receipt_bad["findings"] if f["rule_id"] == "TOK-001"]
     assert tok001 and "GTK 4.14" in tok001[0]["message"]
+
+
+def test_required_evidence_cannot_be_waived(tmp_path: Path) -> None:
+    (tmp_path / "faber.allowlist.json").write_text(
+        json.dumps({"allow": [{"rule": "VIS-001", "justification": "acknowledged"}]}), encoding="utf-8"
+    )
+    receipt = run_gate(tmp_path, strict=True, require_tier2=True)
+    assert receipt["exitCode"] == 1
+    assert receipt["tiers"]["tier2"] == receipt["verdict"] == "FAIL"
+
+
+def test_canonical_rule_cannot_escape_platform_allowlist_scope(tmp_path: Path) -> None:
+    from conformance.gate import _is_allowlisted
+    from conformance.rules import Finding
+
+    entries = [{"rule": "canonical", "_scope_dir": str(tmp_path / "macos"), "path": "App.swift"}]
+    for directory, applies in [("ios", False), ("macos", True)]:
+        finding = Finding("legacy", "tier1", "error", "control", path=str(tmp_path / directory / "App.swift"))
+        assert _is_allowlisted(finding, entries, "canonical") is applies

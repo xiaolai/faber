@@ -101,15 +101,8 @@ EXTENSION_ANALYZERS = {
     ".rs": analyze_rust,
 }
 
-PLATFORM_EXTENSIONS: Dict[str, Set[str]] = {
-    "web": {".html", ".htm", ".css", ".ts", ".tsx", ".jsx"},
-    "macos": {".swift"},
-    "ios": {".swift"},
-    "android": {".kt"},
-    "windows": {".xaml", ".cs"},
-    "linux": {".rs", ".css"},
-    "harmony": {".ets"},
-}
+PLATFORM_EXTENSIONS = {key: set(items) for key, items in evaluate("audit-extensions").items()}
+WRAPPERS = evaluate("audit-wrappers")
 
 META_ANALYZERS: Dict[str, Tuple[str, Callable[[Path, str], Tuple[List[Finding], Dict[str, Any]]]]] = {
     ".swift": ("swift", analyze_swift_with_meta),
@@ -118,15 +111,7 @@ META_ANALYZERS: Dict[str, Tuple[str, Callable[[Path, str], Tuple[List[Finding], 
 }
 
 
-ALL_PLATFORM_DIR_NAMES: Dict[str, Set[str]] = {
-    "web": {"web"},
-    "macos": {"macos"},
-    "ios": {"ios"},
-    "android": {"android"},
-    "windows": {"windows"},
-    "linux": {"linux"},
-    "harmony": {"harmony", "harmonyos"},
-}
+ALL_PLATFORM_DIR_NAMES = {key: set(items) for key, items in evaluate("audit-directories").items()}
 
 
 def _is_other_platform_path(rel_path: str, platform: str) -> bool:
@@ -175,8 +160,10 @@ def _load_allowlist(
     return entries
 
 
-def _is_allowlisted(finding: Finding, allowlist: Sequence[Dict[str, str]]) -> bool:
+def _is_allowlisted(finding: Finding, allowlist: Sequence[Dict[str, str]], canonical: Optional[str] = None) -> bool:
     candidates = {finding.rule_id}
+    if canonical:
+        candidates.add(canonical)
     if finding.legacy_alias:
         candidates.add(finding.legacy_alias)
     spec = ALL_RULES.get(finding.rule_id)
@@ -186,18 +173,18 @@ def _is_allowlisted(finding: Finding, allowlist: Sequence[Dict[str, str]]) -> bo
         if spec.canonical_id:
             candidates.add(spec.canonical_id)
     for entry in allowlist:
-        if entry.get("rule") not in candidates:
-            continue
         scope_dir = entry.get("_scope_dir")
         target_path_str = finding.path
+        inside = False
         if scope_dir:
             try:
-                rel_in_scope = Path(finding.path).resolve().relative_to(Path(scope_dir)).as_posix()
-            except Exception:
-                continue
-            target_path_str = rel_in_scope
+                target_path_str = Path(finding.path).resolve().relative_to(Path(scope_dir)).as_posix()
+                inside = True
+            except (OSError, RuntimeError, ValueError):
+                pass
         pat = entry.get("path", "")
-        if not pat or pat in target_path_str:
+        if evaluate("audit-allow", entry.get("rule") in candidates, bool(scope_dir), inside,
+                    isinstance(pat, str) and (not pat or pat in target_path_str)):
             return True
     return False
 
@@ -329,7 +316,8 @@ def _check_repo_level_guards(
         return findings
     if is_test_dir_name(root.name):
         return findings
-    if platform is not None and platform not in {"macos", "windows", "linux"}:
+    mode = evaluate("audit-desktop", platform is not None, platform in {"macos", "windows", "linux"}, platform == "windows")
+    if not mode:
         return findings
 
     cfg = load_faber_yaml_config(root)
@@ -357,7 +345,7 @@ def _check_repo_level_guards(
                 for sec in ("dependencies", "devDependencies"):
                     if isinstance(pkg.get(sec), dict):
                         all_deps.update(pkg[sec])
-                for forbidden in ("electron", "@tauri-apps/api", "@tauri-apps/cli"):
+                for forbidden in WRAPPERS["package.json"]:
                     if forbidden in all_deps:
                         findings.append(
                             make_finding(
@@ -372,7 +360,7 @@ def _check_repo_level_guards(
         elif p.name == "Cargo.toml":
             try:
                 cargo_text = p.read_text(encoding="utf-8")
-                for forbidden in ("tauri", "tauri-build", "wry"):
+                for forbidden in WRAPPERS["Cargo.toml"]:
                     if any(
                         line.strip().startswith(f"{forbidden} ") or line.strip().startswith(f"{forbidden}=")
                         for line in cargo_text.splitlines()
@@ -387,10 +375,10 @@ def _check_repo_level_guards(
                         )
             except Exception:
                 pass
-        elif p.suffix.lower() == ".csproj" and platform in (None, "windows"):
+        elif p.suffix.lower() == ".csproj" and mode == 2:
             try:
                 csproj_text = p.read_text(encoding="utf-8")
-                for legacy_tag in ("<UseWPF>true</UseWPF>", "<UseWindowsForms>true</UseWindowsForms>"):
+                for legacy_tag in WRAPPERS["csproj"]:
                     if legacy_tag in csproj_text:
                         findings.append(
                             make_finding(
@@ -627,10 +615,9 @@ def run_gate(
             f_list = [f for f in f_list if f.rule_id != "TOK-002"]
         tier1_findings.extend(f_list)
 
-    if used_backends:
-        parser_backend = "tree-sitter" if used_backends == {"tree-sitter"} else "fallback"
-    else:
-        parser_backend = overall_default_backend
+    use_tree = evaluate("audit-backend", bool(used_backends), used_backends == {"tree-sitter"},
+                        overall_default_backend == "tree-sitter")
+    parser_backend = "tree-sitter" if use_tree else "fallback"
 
     # --- Tier 2: Visual / A11y / Runtime Evidence Hook ---
     if target.is_dir():
@@ -689,12 +676,14 @@ def run_gate(
     tiers = {f.tier for f in filtered}
     tier0_status = evaluate("tier-status", "tier0" in tiers, False, False)
     tier1_status = evaluate("tier-status", "tier1" in tiers, False, False)
-    tier2_status = evaluate("tier-status", "tier2" in tiers, bool(tier2_meta.get("platform_mismatch")),
+    mandatory = evaluate("audit-required", require_tier2, bool(tier2_meta.get("evidence_found")),
+                         bool(tier2_meta.get("platform_mismatch")))
+    tier2_status = evaluate("tier-status", "tier2" in tiers, mandatory,
                             tier2_status == "SKIPPED")
 
     failed = any(evaluate("blocks", f.confidence == "measured", f.severity == "error",
                           f.severity == "warning", strict) for f in filtered)
-    exit_code = evaluate("gate", tier2_meta.get("exit_code") == 3, failed)
+    exit_code = evaluate("gate", tier2_meta.get("exit_code") == 3, failed or mandatory)
 
     receipt: Dict[str, Any] = {
         "verdict": {0: "PASS", 1: "FAIL", 3: "SKIPPED"}[exit_code],

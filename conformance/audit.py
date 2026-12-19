@@ -156,7 +156,8 @@ def _lower_level(detector: str, metadata: Dict[str, Any], key: str) -> str:
     """Neither the detector nor a pinned policy can promote the other's evidence."""
     levels = ("info", "warning", "error") if key == "severity" else ("advisory", "inferred", "measured")
     configured = metadata.get(key, detector)
-    return next(level for level in levels if level in (detector, configured))
+    observed = (detector, configured)
+    return levels[evaluate("audit-cap", levels[0] in observed, levels[1] in observed)]
 
 
 def _enrich_static_finding(
@@ -320,11 +321,12 @@ def run_unified_audit(
         # token and evidence guards) remain independent of the project era.
         for spec in ALL_RULES.values():
             canonical = spec.canonical_id
-            if canonical and (canonical not in rule_meta or canonical in excluded):
+            if evaluate("audit-exclude", bool(canonical), canonical in rule_meta, canonical in excluded):
                 excluded.add(spec.rule_id)
                 if spec.legacy_alias:
                     excluded.add(spec.legacy_alias)
     findings: List[Dict[str, Any]] = []
+    provenance = set()
     suppressed: List[Dict[str, Any]] = []
     files_scanned = 0
     elements_inspected = 0
@@ -402,14 +404,11 @@ def run_unified_audit(
                 continue
             enriched = _enrich_static_finding(sf, root, rule_meta)
             ids = (sf.rule_id, sf.legacy_alias, enriched["ruleId"])
-            if sf.tier != "tier0" and any(
-                (enriched["path"], line, key) in inline for key in ids for line in (sf.line, sf.line - 1)
-            ):
+            inline_match = any((enriched["path"], line, key) in inline for key in ids for line in (sf.line, sf.line - 1))
+            if evaluate("gate-filter", sf.tier == "tier0", inline_match, False, False) == 1:
                 continue
-            if sf.tier != "tier0" and (_is_allowlisted(sf, allowlist) or any(
-                entry["rule"] == enriched["ruleId"] and (entry.get("path") or "") in sf.path
-                for entry in allowlist
-            )):
+            allowed = _is_allowlisted(sf, allowlist, enriched["ruleId"])
+            if evaluate("gate-filter", sf.tier == "tier0", allowed, False, False) == 1:
                 suppressed.append(
                     {
                         "ruleId": sf.rule_id,
@@ -420,6 +419,8 @@ def run_unified_audit(
                     }
                 )
                 continue
+            if sf.tier == "tier0":
+                provenance.add(_unified_fingerprint(enriched))
             findings.append(enriched)
 
     # 2. Live pass
@@ -463,8 +464,9 @@ def run_unified_audit(
         if observed and observed != "unknown" and platform_key(observed) != platform:
             live_report = {"verdict": Verdict.INFRA_ERROR.value, "reason": "PLATFORM_MISMATCH"}
             contrast_report = None
-        if (live_report.get("exitCodeHint") == EXIT_INFRA or
-                live_report.get("verdict") in (Verdict.INFRA_ERROR.value, Verdict.SKIPPED.value)):
+        if evaluate("audit-gap", live_report.get("exitCodeHint") == EXIT_INFRA,
+                    live_report.get("verdict") == Verdict.INFRA_ERROR.value,
+                    live_report.get("verdict") == Verdict.SKIPPED.value):
             reason = str(live_report.get("reason") or "INFRA_ERROR")
             return {
                 "schemaVersion": "1.0",
@@ -565,7 +567,7 @@ def run_unified_audit(
         suppressed_count = 0
         for item in findings:
             fp = _unified_fingerprint(item)
-            if evaluate("gate-filter", False, False, budget[fp] > 0, item["confidence"] == "measured") == 2:
+            if evaluate("gate-filter", fp in provenance, False, budget[fp] > 0, item["confidence"] == "measured") == 2:
                 budget[fp] -= 1
                 suppressed_count += 1
                 continue
