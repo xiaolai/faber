@@ -551,6 +551,19 @@ struct DesignLedgerTests {
             #expect(error.code == .missingEvidence && error.exitCode == 3)
         }
 
+        // A rejected digest must not consume the base revision.
+        do {
+            _ = try ledger.captureDesignEvidence(try DesignRequest(
+                op: .capture, projectId: "proj-1", operationId: "cap-wrong-digest",
+                session: sessionId, writerId: "writer-1",
+                epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
+                baseRevision: 0, frameDigest: bogusDigest, evidenceKind: .warm
+            ), frameData: realBytes, artifactStore: artifacts)
+            Issue.record("Mismatched requested digest accepted")
+        } catch let error as DesignContractError {
+            #expect(error.code == .invalidInput)
+        }
+
         // 4. Real frame bytes persisted to ArtifactStore first, digest computed & verified on readback -> succeeds!
         let captured = try ledger.captureDesignEvidence(
             try DesignRequest(

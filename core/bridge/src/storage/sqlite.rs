@@ -413,8 +413,12 @@ mod tests {
     struct Fixture(CString);
     impl Fixture {
         fn new() -> Self {
+            // Parallel tests can observe the same system clock tick.
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
             let path = std::env::temp_dir().join(format!(
-                "faber-sqlite-{}-{}",
+                "faber-sqlite-{}-{}-{}",
+                NEXT.fetch_add(1, Ordering::Relaxed),
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

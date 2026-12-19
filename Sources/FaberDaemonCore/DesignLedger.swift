@@ -129,9 +129,7 @@ extension SQLiteLedger {
             }
             let digest = try store.put(frameData)
             let readBack = try store.read(digest)
-            guard PureSwiftSHA256.hexDigest(of: readBack) == digest,
-                  Self.validateDecodedImage(readBack) != nil
-            else {
+            guard Self.readback(readBack, digest: digest) == 0 else {
                 throw DesignContractError.domain(
                     code: .missingEvidence,
                     message: "Persisted frame artifact '\(digest)' failed readback verification.",
@@ -656,18 +654,28 @@ extension SQLiteLedger {
         let ref: String
     }
 
+    private static func readback(_ data: Data, digest: String, requested: String? = nil) -> UInt32 {
+        let matches = PureSwiftSHA256.hexDigest(of: data) == digest
+        return faber_design_readback_v1(matches, matches && validateDecodedImage(data) != nil,
+                                        requested != nil, requested == digest)
+    }
+
     private func liveFrameLocked(_ source: LiveSnapshot, project: String, design: String,
                                  store: ArtifactStore?, now: Int64) throws -> (id: String, data: Data, expiry: Int64) {
-        guard let store, try boundTargetLocked(project: project, session: design) == source.session,
+        guard let store, let bound = try boundTargetLocked(project: project, session: design),
               let row = try query(.designSnapshot, [source.session, String(source.epoch)]).first,
-              let id = row[0], row[1] == source.ref, let treeHash = row[3], let frameHash = row[4],
-              let expiry = row[5].flatMap(Int64.init), expiry > now,
-              let tree = try? store.read(treeHash), PureSwiftSHA256.hexDigest(of: tree) == treeHash,
+              let id = row[0], let treeHash = row[3], let frameHash = row[4],
+              let expiry = row[5].flatMap(Int64.init),
+              faber_design_live_v1(bound == source.session, row[1] == source.ref, expiry, now),
+              let tree = try? store.read(treeHash),
               let observation = try? JSONDecoder().decode(InspectObservation.self, from: tree),
-              observation.isGradable, observation.session == source.session, observation.epoch == source.epoch,
-              observation.snapshot == source.ref, String(observation.revision) == row[2],
-              observation.platform.rawValue == row[6], let bytes = try? store.read(frameHash),
-              PureSwiftSHA256.hexDigest(of: bytes) == frameHash else {
+              let bytes = try? store.read(frameHash),
+              faber_design_observed_v1(FaberObservationFacts(
+                  tree: PureSwiftSHA256.hexDigest(of: tree) == treeHash,
+                  gradable: observation.isGradable, session: observation.session == source.session,
+                  epoch: observation.epoch == source.epoch, snapshot: observation.snapshot == source.ref,
+                  revision: String(observation.revision) == row[2], platform: observation.platform.rawValue == row[6],
+                  frame: PureSwiftSHA256.hexDigest(of: bytes) == frameHash)) else {
             throw DesignContractError.domain(code: .missingEvidence, message: "Live observation is stale, unstable or incomplete.",
                                              hint: "Retry capture without a frame digest to inspect again.")
         }
@@ -731,7 +739,7 @@ extension SQLiteLedger {
             }
             let frameData = live?.data ?? frameData
             let frameExpiresAt = live?.expiry ?? frameExpiresAt
-            if let frameExpiresAt, frameExpiresAt <= now {
+            if let frameExpiresAt, !faber_design_live_v1(true, true, frameExpiresAt, now) {
                 throw DesignContractError.domain(
                     code: .missingEvidence,
                     message: "Captured frame expired before persistence.",
@@ -792,8 +800,8 @@ extension SQLiteLedger {
                         epoch: lease.epoch
                     )
                 }
-                let verifiedDigest = PureSwiftSHA256.hexDigest(of: readBack)
-                guard verifiedDigest == storedDigest, Self.validateDecodedImage(readBack) != nil else {
+                let verification = Self.readback(readBack, digest: storedDigest, requested: request.frameDigest)
+                if verification == 1 || verification == 2 {
                     throw DesignContractError.domain(
                         code: .missingEvidence,
                         message: "Frame artifact digest or image decode mismatch on readback for '\(storedDigest)'.",
@@ -802,7 +810,7 @@ extension SQLiteLedger {
                         epoch: lease.epoch
                     )
                 }
-                if let requestedDigest = request.frameDigest, requestedDigest != storedDigest {
+                if verification == 3, let requestedDigest = request.frameDigest {
                     throw DesignContractError.domain(
                         code: .invalidInput,
                         message: "Requested frameDigest '\(requestedDigest)' does not match stored artifact digest '\(storedDigest)'.",
@@ -811,6 +819,7 @@ extension SQLiteLedger {
                         epoch: lease.epoch
                     )
                 }
+                guard verification == 0 else { throw Failure.corruptRecord }
                 let expAt = try frameExpiresAt ?? Self.advance(now, by: Self.defaultFrameFreshnessMs)
                 try query(.saveFrameProvenance,
                     [
@@ -845,7 +854,8 @@ extension SQLiteLedger {
                             epoch: lease.epoch
                         )
                     }
-                    guard PureSwiftSHA256.hexDigest(of: readBack) == requestedDigest else {
+                    let verification = Self.readback(readBack, digest: requestedDigest)
+                    if verification == 1 {
                         throw DesignContractError.domain(
                             code: .missingEvidence,
                             message: "Frame artifact '\(requestedDigest)' failed digest verification on readback.",
@@ -854,7 +864,7 @@ extension SQLiteLedger {
                             epoch: lease.epoch
                         )
                     }
-                    guard Self.validateDecodedImage(readBack) != nil else {
+                    guard verification == 0 else {
                         throw DesignContractError.domain(
                             code: .missingEvidence,
                             message: "Frame artifact '\(requestedDigest)' is not a valid decodable image (JSON receipts and truncated stubs are rejected).",
@@ -1306,8 +1316,8 @@ extension SQLiteLedger {
                 resolvedJob = try jobRows.first?[0].map { try loadJobLocked(jobId: $0) }
             }
 
-            let isExpired = lease.closed || lease.expiresAt <= now
-            let statusText = Self.sessionStatus(faber_design_replay_v1(lease.closed, lease.expiresAt <= now, lease.frozen, true))
+            let projection = faber_design_projection_v1(lease.closed, lease.expiresAt, now, lease.frozen, true, true)
+            let statusText = Self.sessionStatus(projection.status)
 
             return DesignReceipt(
                 op: .status,
@@ -1326,7 +1336,7 @@ extension SQLiteLedger {
                 jobId: resolvedJob?.jobId,
                 job: resolvedJob,
                 frozen: lease.frozen,
-                expired: isExpired
+                expired: projection.expired
             )
         }
     }
@@ -1464,9 +1474,7 @@ extension SQLiteLedger {
                         session: record.sessionId
                     )
                 }
-                guard PureSwiftSHA256.hexDigest(of: bytes) == frameDigest,
-                      Self.validateDecodedImage(bytes) != nil
-                else {
+                guard Self.readback(bytes, digest: frameDigest) == 0 else {
                     throw DesignContractError.domain(
                         code: .missingEvidence,
                         message: "Frame artifact '\(frameDigest)' for evidence '\(record.id)' failed digest or image decode verification on readback.",
@@ -1666,10 +1674,8 @@ extension SQLiteLedger {
     ) throws -> DesignLease {
         let lease = try loadSessionLocked(projectId: projectId, sessionId: sessionId)
         let sameWriter = lease.writerId == writerId
-        let identity = lease.epoch == epoch && lease.leaseGeneration == leaseGeneration
-        let expired = lease.expiresAt <= now
-        let decision: UInt32
-        decision = faber_design_write_v1(lease.closed, expired, lease.frozen, allowFrozen, sameWriter, identity)
+        let decision = faber_design_writer_v1(lease.closed, lease.expiresAt, now, lease.frozen, allowFrozen,
+                                              sameWriter, lease.epoch == epoch, lease.leaseGeneration == leaseGeneration)
         switch decision {
         case 0: return lease
         case 1:
@@ -1783,13 +1789,12 @@ extension SQLiteLedger {
             return historical
         }
         let lease = try loadSessionLocked(projectId: projectId, sessionId: sessionId)
-        let isExpired = lease.closed || lease.expiresAt <= now
-        let generationMatches = historical.epoch == lease.epoch && historical.leaseGeneration == lease.leaseGeneration
-        let decision: UInt32
-        decision = faber_design_replay_v1(lease.closed, lease.expiresAt <= now, lease.frozen, generationMatches)
-        let currentStatus = Self.sessionStatus(decision)
-        let valid = decision == 0
-        let validity = decision == 4 ? "active with a newer lease" : currentStatus
+        let projection = faber_design_projection_v1(lease.closed, lease.expiresAt, now, lease.frozen,
+                                                    historical.epoch == lease.epoch,
+                                                    historical.leaseGeneration == lease.leaseGeneration)
+        let currentStatus = Self.sessionStatus(projection.status)
+        let valid = projection.valid
+        let validity = projection.status == 4 ? "active with a newer lease" : currentStatus
         let invalidMessage = markReplayed
             ? "Replayed historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(validity)."
             : "Historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(validity)."
@@ -1823,7 +1828,7 @@ extension SQLiteLedger {
             currentSessionStatus: currentStatus,
             sessionValid: valid,
             frozen: lease.frozen,
-            expired: isExpired,
+            expired: projection.expired,
             next: valid ? historical.next : [],
             code: historical.code,
             retry: historical.retry,

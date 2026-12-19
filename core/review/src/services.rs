@@ -285,3 +285,85 @@ fn capture_cannot_cross_targets_or_claim_cold_evidence() {
         4
     );
 }
+
+/// A frame must belong to the selected observation and still be fresh.
+pub fn live(bound: bool, reference: bool, fresh: bool) -> bool {
+    bound && reference && fresh
+}
+
+/// All identities come from a single ledger transaction.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ObservationFacts {
+    pub tree: bool,
+    pub gradable: bool,
+    pub session: bool,
+    pub epoch: bool,
+    pub snapshot: bool,
+    pub revision: bool,
+    pub platform: bool,
+    pub frame: bool,
+}
+
+impl ObservationFacts {
+    pub fn accepts(self) -> bool {
+        self.tree
+            && self.gradable
+            && self.session
+            && self.epoch
+            && self.snapshot
+            && self.revision
+            && self.platform
+            && self.frame
+    }
+}
+
+/// 0 verified, 1 digest mismatch, 2 invalid image, 3 requested digest mismatch.
+pub fn readback(digest: bool, decoded: bool, requested: bool, matching: bool) -> u32 {
+    match (digest, decoded, requested, matching) {
+        (false, _, _, _) => 1,
+        (_, false, _, _) => 2,
+        (_, _, true, false) => 3,
+        _ => 0,
+    }
+}
+
+pub fn same_lease(epoch: bool, generation: bool) -> bool {
+    epoch && generation
+}
+
+pub fn expired(closed: bool, elapsed: bool) -> bool {
+    closed || elapsed
+}
+
+#[test]
+fn evidence_checks_every_fact_and_readback_error_precedence() {
+    let valid = ObservationFacts {
+        tree: true,
+        gradable: true,
+        session: true,
+        epoch: true,
+        snapshot: true,
+        revision: true,
+        platform: true,
+        frame: true,
+    };
+    assert!(valid.accepts());
+    assert!(!ObservationFacts {
+        revision: false,
+        ..valid
+    }
+    .accepts());
+    assert!(!ObservationFacts {
+        platform: false,
+        ..valid
+    }
+    .accepts());
+    assert!(!live(true, true, false));
+    assert_eq!(readback(false, false, true, false), 1);
+    assert_eq!(readback(true, false, true, false), 2);
+    assert_eq!(readback(true, true, true, false), 3);
+    assert_eq!(readback(true, true, false, false), 0);
+    assert!(!same_lease(true, false));
+    assert!(expired(true, false));
+}

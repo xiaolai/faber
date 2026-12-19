@@ -172,6 +172,55 @@ pub fn capture(ready:u64,replayed:u64,current:u64,target:u64,matching:u64,bound:
     1
 }
 
+#[total]
+pub fn live(bound:u64,reference:u64,fresh:u64) -> bool
+    ensures { result ≡ true → (bound ≡ 1) × (reference ≡ 1) × (fresh ≡ 1) }
+    ensures { bound ≡ 1 → reference ≡ 1 → fresh ≡ 1 → result ≡ true }
+{
+    (bound == 1) & (reference == 1) & (fresh == 1)
+}
+
+#[total]
+pub fn observed(tree:u64,gradable:u64,session:u64,epoch:u64,snapshot:u64,revision:u64,platform:u64,frame:u64) -> bool
+    ensures { result ≡ true → (tree ≡ 1) × (gradable ≡ 1) × (frame ≡ 1) }
+    ensures { result ≡ true → (session ≡ 1) × (epoch ≡ 1) × (snapshot ≡ 1) }
+    ensures { result ≡ true → (revision ≡ 1) × (platform ≡ 1) }
+    ensures { tree ≡ 1 → gradable ≡ 1 → session ≡ 1 → epoch ≡ 1 → snapshot ≡ 1 → revision ≡ 1 → platform ≡ 1 → frame ≡ 1 → result ≡ true }
+{
+    (tree == 1) & (gradable == 1) & (session == 1) & (epoch == 1) & (snapshot == 1) & (revision == 1) & (platform == 1) & (frame == 1)
+}
+
+#[total]
+pub fn readback(digest:u64,decoded:u64,requested:u64,matching:u64) -> u64
+    ensures { result ≡ 0 → (digest ≡ 1) × (decoded ≡ 1) }
+    ensures { digest ≡ 0 → result ≡ 1 }
+    ensures { digest ≡ 1 → decoded ≡ 0 → result ≡ 2 }
+    ensures { digest ≡ 1 → decoded ≡ 1 → requested ≡ 1 → matching ≡ 0 → result ≡ 3 }
+    ensures { digest ≡ 1 → decoded ≡ 1 → matching ≡ 1 → result ≡ 0 }
+{
+    if digest != 1 { return 1; }
+    if decoded != 1 { return 2; }
+    if requested == 1 && matching != 1 { return 3; }
+    0
+}
+
+#[total]
+pub fn identity(epoch:u64,generation:u64) -> bool
+    ensures { result ≡ true → (epoch ≡ 1) × (generation ≡ 1) }
+    ensures { epoch ≡ 1 → generation ≡ 1 → result ≡ true }
+{
+    (epoch == 1) & (generation == 1)
+}
+
+#[total]
+pub fn expired(closed:u64,elapsed:u64) -> bool
+    ensures { closed ≡ 1 → result ≡ true }
+    ensures { elapsed ≡ 1 → result ≡ true }
+    ensures { closed ≡ 0 → elapsed ≡ 0 → result ≡ false }
+{
+    (closed == 1) | (elapsed == 1)
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -193,6 +242,6 @@ fn main() {
         let current: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let probe: u64 = if (frozen == 1) & (valid == 1) { 2 } else if (frozen == 1) | (valid == 1) { 1 } else { 0 };
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64, available(used, bytes), watch(step, ok, used) as u64, dispatch(queued,cancel,deadline,lease,frozen,valid,writer,current), update_gate(queued,cancel,deadline,lease,probe), advance(used,bytes), schedule(queued,cancel,deadline), outcome(step), provenance(writer,current,used,bytes,count), invariant(lease,frozen,valid,writer), workload(queued,cancel,deadline,lease,frozen), binding(valid,writer,current), capture(ok,queued,cancel,deadline,lease,frozen,valid,writer));
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64, available(used, bytes), watch(step, ok, used) as u64, dispatch(queued,cancel,deadline,lease,frozen,valid,writer,current), update_gate(queued,cancel,deadline,lease,probe), advance(used,bytes), schedule(queued,cancel,deadline), outcome(step), provenance(writer,current,used,bytes,count), invariant(lease,frozen,valid,writer), workload(queued,cancel,deadline,lease,frozen), binding(valid,writer,current), capture(ok,queued,cancel,deadline,lease,frozen,valid,writer), live(queued,cancel,deadline) as u64, observed(queued,cancel,deadline,lease,frozen,valid,writer,current) as u64, readback(queued,cancel,deadline,lease), identity(frozen,valid) as u64, expired(writer,current) as u64);
     }
 }

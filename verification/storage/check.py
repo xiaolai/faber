@@ -15,6 +15,8 @@ rows = list(itertools.product([0,1,2,3,4,5,maximum], [0,1,2], amounts, amounts, 
 rows = [row + (0,) * 8 for row in rows]
 rows.extend((0,) * 5 + flags for flags in itertools.product(range(2), repeat=8))
 rows.extend((0,1,0,0,0) + flags for flags in itertools.product(range(2), repeat=8))
+# Exercise every observation mismatch alongside a stale capture revision.
+rows.extend((2,1,1,1,1) + flags for flags in itertools.product(range(2), repeat=8))
 bounds = [0,1,2**63-2,2**63-1,2**63,maximum]
 rows.extend((step,1,now,expiry,captured,1,0,1,0,0,0,1,1)
             for step,now,expiry,captured in itertools.product(range(6,10),bounds,bounds,[0,5000,5001,5002,maximum]))

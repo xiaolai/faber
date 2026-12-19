@@ -1,5 +1,6 @@
 use faber_review_core::services::{
-    advance, binding, invariant, outcome, provenance, schedule, workload, CaptureGate,
+    advance, binding, expired, invariant, live, outcome, provenance, readback, same_lease,
+    schedule, workload, CaptureGate, ObservationFacts,
 };
 use faber_review_core::storage::{available, fits, more, watch, Step::*};
 use std::io::{self, BufRead};
@@ -35,7 +36,7 @@ fn main() -> io::Result<()> {
             _ => Failed,
         };
         println!(
-            "[{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}]",
+            "[{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}]",
             step.next(ok == 1) as u32,
             fits(used, bytes) as u8,
             more(count) as u8,
@@ -72,7 +73,22 @@ fn main() -> io::Result<()> {
                 cold: valid != 0,
                 receipt: writer != 0
             }
-            .decide()
+            .decide(),
+            live(queued == 1, cancel == 1, deadline == 1) as u8,
+            ObservationFacts {
+                tree: queued == 1,
+                gradable: cancel == 1,
+                session: deadline == 1,
+                epoch: lease == 1,
+                snapshot: frozen == 1,
+                revision: valid == 1,
+                platform: writer == 1,
+                frame: current == 1
+            }
+            .accepts() as u8,
+            readback(queued == 1, cancel == 1, deadline == 1, lease == 1),
+            same_lease(frozen == 1, valid == 1) as u8,
+            expired(writer == 1, current == 1) as u8
         );
     }
     Ok(())

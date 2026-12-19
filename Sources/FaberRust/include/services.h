@@ -22,3 +22,17 @@ uint32_t faber_design_binding_v1(bool present,bool running,bool manifest);
 bool faber_design_capture_ready_v1(bool ready,bool replayed);
 // 0 skip, 1 inspect, 2 stale revision, 3 wrong target, 4 invalid live evidence.
 uint32_t faber_design_capture_v1(int64_t revision,int64_t base,bool target,bool matching,bool bound,bool cold,bool receipt);
+
+typedef struct {
+    bool tree, gradable, session, epoch, snapshot, revision, platform, frame;
+} FaberObservationFacts;
+typedef struct {
+    uint32_t status;
+    bool expired, valid;
+} FaberLeaseProjection;
+
+bool faber_design_live_v1(bool bound, bool reference, int64_t expiry, int64_t now);
+bool faber_design_observed_v1(FaberObservationFacts facts);
+uint32_t faber_design_readback_v1(bool digest, bool decoded, bool requested, bool matching);
+FaberLeaseProjection faber_design_projection_v1(bool closed, int64_t expiry, int64_t now, bool frozen, bool epoch, bool generation);
+uint32_t faber_design_writer_v1(bool closed, int64_t expiry, int64_t now, bool frozen, bool allowFrozen, bool writer, bool epoch, bool generation);
