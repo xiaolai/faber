@@ -51,19 +51,7 @@ final class HIGAtlasViewModel {
 
     func nativeConstructs(for column: NativeOSColumn, entry: CrosswalkPlatformEntry?) -> [String] {
         guard let entry else { return [] }
-        guard entry.platform == "apple" else { return entry.nativeConstructs }
-        let iosHints = ["ios", "iphone", "tabview", "44pt", "44x44"]
-        let macHints = ["macos", "mac ", "navigationsplitview", "inspector", "toolbar", "glass", "hiddentitlebar"]
-        let filtered = entry.nativeConstructs.filter { construct in
-            let line = construct.lowercased()
-            let ios = iosHints.contains { line.contains($0) }
-            let mac = macHints.contains { line.contains($0) }
-            if column.id == "ios" { return !mac || ios }
-            if column.id == "macos" { return !ios || mac }
-            return true
-        }
-        if !filtered.isEmpty { return filtered }
-        return entry.notes.isEmpty ? entry.nativeConstructs : [entry.notes]
+        return HostPolicy.constructs(entry.nativeConstructs, platform: entry.platform, column: column.id, notes: entry.notes)
     }
 
     var filteredPatterns: [CrosswalkPattern] {

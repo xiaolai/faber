@@ -15,18 +15,19 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPTH = 8
 # Coverage changes require an explicit review of the comparison space.
 DOMAINS = {
+    "host": dict(cases=448),
     "visual": dict(cases=143258, pixelCases=131072),
     "policy": dict(opticalCases=15625),
     "resources": dict(cases=168602),
-    "workbench": dict(workbenchCases=35168),
+    "workbench": dict(workbenchCases=35680),
     "parity": dict(cases=2472, flagCombinations=64),
     "project": dict(cases=3920),
     "evidence": dict(cases=32768, flagCombinations=32768),
     "conformance": dict(conformanceCases=8192),
-    "icon": dict(iconCases=25483),
+    "icon": dict(iconCases=25739),
     "history": dict(historyCases=64),
     "storage": dict(storageCases=5268),
-    "live": dict(cases=1792),
+    "live": dict(cases=2048),
 }
 ATLAS = ROOT / "verification/ux_atlas_out/ux_atlas_state.json"
 

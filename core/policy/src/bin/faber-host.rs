@@ -1,0 +1,36 @@
+use faber_policy::host::*;
+use std::io::{self, BufRead};
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if !std::env::args().skip(1).eq(["--json"]) {
+        return Err("expected --json".into());
+    }
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        let (flags, op) = line.rsplit_once(' ').ok_or("missing operation")?;
+        let values: Vec<_> = flags
+            .split_ascii_whitespace()
+            .map(|s| match s {
+                "0" => Ok(false),
+                "1" => Ok(true),
+                _ => Err("expected binary flag"),
+            })
+            .collect::<Result<_, _>>()?;
+        let &[a, b, c, d, e, f] = values.as_slice() else {
+            return Err("expected six flags".into());
+        };
+        let out = [
+            faber_update_destination_v1(a, b, c, d, e, f),
+            faber_update_checks_v1(a, b, c, d, e),
+            construct(a, b, c, d, e) as u8,
+            link(a, b, c, d, e),
+            crop(a, b, c) as u8,
+            faber_construct_fallback_v1(a, b, c),
+            faber_update_manual_v1(a, b, c, d),
+            faber_update_recover_v1(a, b, c),
+            preview(a, op.parse()?, b, c, d),
+            faber_frame_reuse_v1(a, b, c) as u8,
+        ];
+        println!("{out:?}");
+    }
+    Ok(())
+}

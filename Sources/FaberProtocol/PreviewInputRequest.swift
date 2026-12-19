@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// Human input bound to the displayed guest surface. No element selectors,
@@ -9,21 +10,27 @@ public struct PreviewInputRequest: Codable, Hashable, Sendable {
     public let action: ActRequest.Action
 
     public init(session: String, epoch: UInt64, width: Int, height: Int, action: ActRequest.Action) throws {
-        func inside(_ point: [Double]?) -> Bool {
-            guard let point else { return false }
-            return (0..<Double(width)).contains(point[0]) && (0..<Double(height)).contains(point[1])
+        let op: UInt8 = switch action.op {
+        case .tap: 1
+        case .scroll: 2
+        case .swipe: 3
+        case .type: 4
+        case .key: 5
+        case .back, .wait: 0
         }
-        guard !session.isEmpty, (1...65535).contains(width), (1...65535).contains(height),
-              action.ref == nil, action.target == nil else { throw AgentContractError.invalid("Invalid preview surface") }
-        let valid = switch action.op {
-        case .tap: action.norm != nil
-        case .scroll: action.norm != nil && action.delta?.allSatisfy { abs($0) <= 65535 } == true
-        case .swipe: inside(action.xy) && inside(action.endXY) && (action.durationMs ?? 250) <= 5000
-        case .type: action.xy == nil && action.norm == nil && (1...4096).contains(action.text?.utf8.count ?? 0)
-        case .key: (1...64).contains(action.key?.utf8.count ?? 0)
-        default: false
+        let input = FaberSurfaceInput(
+            session: !session.isEmpty, selector: action.ref != nil || action.target != nil,
+            norm: action.norm != nil, xy: action.xy != nil, op: op,
+            width: Int64(width), height: Int64(height), duration: UInt64(action.durationMs ?? 0),
+            text: action.text?.utf8.count ?? 0, key: action.key?.utf8.count ?? 0,
+            x: action.xy?.first ?? .nan, y: action.xy?.last ?? .nan,
+            end_x: action.endXY?.first ?? .nan, end_y: action.endXY?.last ?? .nan,
+            dx: action.delta?.first ?? .nan, dy: action.delta?.last ?? .nan)
+        switch faber_surface_input_v1(input) {
+        case 0: break
+        case 1: throw AgentContractError.invalid("Invalid preview surface")
+        default: throw AgentContractError.invalid("Invalid preview input")
         }
-        guard valid else { throw AgentContractError.invalid("Invalid preview input") }
         self.session = session
         self.epoch = epoch
         self.width = width

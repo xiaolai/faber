@@ -146,24 +146,23 @@ final class FaberUpdateController {
     }
 
     func startPeriodicChecksIfNeeded(fixtureMode: Bool = false, onPersistedFailure: (() -> Void)? = nil) {
-        guard profile.selfUpdateEnabled else { return }
-        if fixtureMode {
-            isFixtureMode = true
-            return
-        }
-        guard !didStartPeriodicChecks else { return }
-        let persistedFailure = consumePersistedUpdateFailureIfAny()
-        if persistedFailure != nil {
-            // Surface rollback failure visibly and defer automatic background overwrite until manual check.
-            onPersistedFailure?()
+        let enabled = profile.selfUpdateEnabled
+        let initial = HostPolicy.checks(enabled: enabled, fixture: fixtureMode, started: didStartPeriodicChecks,
+                                        failure: false, disabled: false)
+        if initial == .fixture { isFixtureMode = true }
+        guard initial == .start else { return }
+        let decision = HostPolicy.checks(enabled: enabled, fixture: isFixtureMode, started: didStartPeriodicChecks,
+            failure: consumePersistedUpdateFailureIfAny() != nil,
+            disabled: ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] == "1")
+        switch decision {
+        case .reportFailure:
             didStartPeriodicChecks = true
-            return
+            onPersistedFailure?()
+        case .start:
+            didStartPeriodicChecks = true
+            checker.startPeriodicChecks()
+        case .fixture, .wait: return
         }
-        if ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] == "1" {
-            return
-        }
-        didStartPeriodicChecks = true
-        checker.startPeriodicChecks()
     }
 
     @discardableResult
@@ -184,9 +183,11 @@ final class FaberUpdateController {
     }
 
     func checkForUpdates(manual: Bool = true) async {
-        guard profile.selfUpdateEnabled, !isFixtureMode else { return }
+        let action = HostPolicy.manual(enabled: profile.selfUpdateEnabled, fixture: isFixtureMode, requested: manual,
+                                       disabled: ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] == "1")
+        guard action != .skip else { return }
         _ = await checker.checkForUpdates(manual: manual)
-        if manual && ProcessInfo.processInfo.environment["FABER_DISABLE_UPDATE_CHECK"] != "1" {
+        if action == .checkAndSchedule {
             checker.startPeriodicChecks()
         }
     }
@@ -196,29 +197,28 @@ final class FaberUpdateController {
     }
 
     func installAvailableUpdateAndRestart() async {
-        guard profile.selfUpdateEnabled else {
+        let initial = HostPolicy.destination(enabled: profile.selfUpdateEnabled,
+            busy: isFixtureMode || isInstalling || state.isBusy, available: availableUpdate != nil,
+            download: availableUpdate?.downloadURL != nil, signed: false, page: availableUpdate?.releasePageURL != nil)
+        if initial == .disabled {
             checker.markState(.failed(Self.devUpdateDisabledMessage))
             return
         }
-        guard !isFixtureMode, !isInstalling, !state.isBusy, let update = availableUpdate else { return }
+        guard initial != .wait, let update = availableUpdate else { return }
         isInstalling = true
         defer { isInstalling = false }
-
+        let targetAppURL = targetAppURLProvider()
+        var signed = false
         if update.downloadURL != nil {
-            let targetAppURL = targetAppURLProvider()
-            // Ad-hoc / unsigned Direct builds cannot satisfy publisher codesign verification;
-            // open the release page directly instead of downloading an archive that will fail verification.
-            let hasSignedPublisher = await Task.detached(priority: .userInitiated) {
+            signed = await Task.detached(priority: .userInitiated) {
                 FaberMacUpdateInstaller.hasVerifiablePublisherSignature(at: targetAppURL)
             }.value
-            if !hasSignedPublisher {
-                if let releaseURL = update.releasePageURL {
-                    urlOpener(releaseURL)
-                } else {
-                    checker.markState(.failed("This build is ad-hoc signed and cannot self-update in place. Download \(update.displayVersion) from GitHub Releases."))
-                }
-                return
-            }
+        }
+        let destination = HostPolicy.destination(enabled: profile.selfUpdateEnabled, busy: isFixtureMode || state.isBusy,
+            available: availableUpdate == update, download: update.downloadURL != nil,
+            signed: signed, page: update.releasePageURL != nil)
+        switch destination {
+        case .install:
             do {
                 let staged = try await installer.downloadVerifyAndStage(
                     update: update,
@@ -252,11 +252,12 @@ final class FaberUpdateController {
                     }.value
                     try? FileManager.default.removeItem(at: staged.stagingRootURL)
                     onCancelTermination?()
-                    if consumePersistedUpdateFailureIfAny() == nil {
+                    if HostPolicy.recover(snapshot: didSaveRecoverySnapshot, failed: false,
+                                          logged: consumePersistedUpdateFailureIfAny() != nil) == .cancelAndRestore {
                         checker.markState(.available(update))
                     }
                 } catch {
-                    if didSaveRecoverySnapshot {
+                    if HostPolicy.recover(snapshot: didSaveRecoverySnapshot, failed: true, logged: false) == .cancel {
                         onCancelTermination?()
                     }
                     try? FileManager.default.removeItem(at: staged.stagingRootURL)
@@ -265,10 +266,13 @@ final class FaberUpdateController {
             } catch {
                 checker.markState(.failed(error.localizedDescription))
             }
-        } else if let releaseURL = update.releasePageURL {
-            urlOpener(releaseURL)
-        } else {
+        case .page:
+            if let releaseURL = update.releasePageURL { urlOpener(releaseURL) }
+        case .unsigned:
+            checker.markState(.failed("This build is ad-hoc signed and cannot self-update in place. Download \(update.displayVersion) from GitHub Releases."))
+        case .missing:
             checker.markState(.failed(FaberUpdateError.missingDownloadURL.localizedDescription))
+        case .disabled, .wait: return
         }
     }
 

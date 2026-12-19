@@ -453,10 +453,7 @@ struct BrowserParityStageView: View {
     }
 
     private func links(in column: ParityColumn, receipt: ParityReceipt) -> [ParityElement] {
-        column.elements.filter {
-            $0.href != nil && $0.width > 0 && $0.height > 0 && $0.x + $0.width > 0 && $0.y + $0.height > 0
-                && $0.x < Double(receipt.width) && $0.y < Double(receipt.height)
-        }
+        HostPolicy.links(column.elements, width: receipt.width, height: receipt.height).visible
     }
 
     private func linksMenu(_ column: ParityColumn, receipt: ParityReceipt) -> some View {
@@ -480,11 +477,7 @@ struct BrowserParityStageView: View {
     }
 
     private func openLink(atX x: Double, y: Double, in column: ParityColumn, receipt: ParityReceipt) {
-        let px = x * Double(receipt.width)
-        let py = y * Double(receipt.height)
-        let link = links(in: column, receipt: receipt)
-            .filter { px >= $0.x && px <= $0.x + $0.width && py >= $0.y && py <= $0.y + $0.height }
-            .min { $0.width * $0.height < $1.width * $1.height }
+        let link = HostPolicy.links(column.elements, width: receipt.width, height: receipt.height, x: x, y: y).selected
         if let href = link?.href, let url = model.linkURL(href, in: column) {
             Task { await model.navigate(to: url, from: column.browser) }
         } else {

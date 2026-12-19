@@ -24,10 +24,11 @@ package enum ParityFrames {
         var frames: [ParityBrowser: CGImage] = [:]
         return await withTaskGroup(of: (ParityBrowser, CGImage?).self) { group in
             for column in receipt.columns where column.digest != nil {
-                if previous?.receipt.id == id,
+                if faber_frame_reuse_v1(previous?.receipt.id == id,
                    previous?.receipt.columns.contains(where: {
                        $0.browser == column.browser && $0.digest == column.digest
-                   }) == true, let image = previous?.frames[column.browser] {
+                   }) == true, previous?.frames[column.browser] != nil),
+                   let image = previous?.frames[column.browser] {
                     frames[column.browser] = image
                     continue
                 }

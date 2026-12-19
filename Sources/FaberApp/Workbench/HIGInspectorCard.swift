@@ -602,23 +602,7 @@ struct HIGInspectorCard: View {
     }
 
     static func resolvedAfterCropPath(for pin: PinRecord) -> String? {
-        guard let sha = pin.afterSha256,
-              sha.count == WorkbenchMetrics.shaFullLength,
-              sha.allSatisfy(\.isHexDigit),
-              pin.nodeCrop.contains("/sha256/") else { return nil }
-        let beforeURL = URL(fileURLWithPath: pin.nodeCrop)
-        let components = beforeURL.pathComponents
-        guard components.count > WorkbenchMetrics.shaPathTrailCount else { return nil }
-        let storeRoot = components.dropLast(WorkbenchMetrics.shaPathTrailCount).reduce(URL(fileURLWithPath: "/")) { base, comp in
-            comp == "/" ? base : base.appendingPathComponent(comp, isDirectory: true)
-        }
-        let shard1 = String(sha.prefix(WorkbenchMetrics.shaShardLength))
-        let shard2 = String(sha.dropFirst(WorkbenchMetrics.shaShardLength).prefix(WorkbenchMetrics.shaShardLength))
-        return storeRoot
-            .appendingPathComponent(shard1, isDirectory: true)
-            .appendingPathComponent(shard2, isDirectory: true)
-            .appendingPathComponent(sha, isDirectory: false)
-            .path
+        HostPolicy.afterCrop(pin.nodeCrop, digest: pin.afterSha256)
     }
 
     private func pinCropColumn(title: String, path: String?, sha: String?) -> some View {

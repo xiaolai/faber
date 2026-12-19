@@ -1,4 +1,5 @@
 //! The host measures pixels and renders messages. Policy sees only normalized measurements.
+pub mod host;
 const LIMITS: [f64; 4] = [0.35, 0.60, 0.02, 2.5];
 
 #[no_mangle]
