@@ -2,6 +2,7 @@
 //! The host supplies facts from a consistent snapshot and owns all I/O.
 pub mod design;
 pub mod matrix;
+pub mod provisioning;
 #[repr(u32)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Write {

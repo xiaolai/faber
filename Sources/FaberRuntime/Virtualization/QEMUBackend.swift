@@ -1,3 +1,4 @@
+import FaberRust
 import CryptoKit
 import Darwin
 import Foundation
@@ -117,8 +118,9 @@ public struct QEMUBackend: Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty == false ? URL(fileURLWithPath: isoPath!).standardizedFileURL.path : nil
 
-        if resolveOnly {
-            if let cleanedOverrideISO {
+        let route = faber_provision_vm_iso_v1(resolveOnly, cleanedOverrideISO != nil, fetchISO)
+        if route == 1 || route == 2 {
+            if route == 1, let cleanedOverrideISO {
                 guard FileManager.default.fileExists(atPath: cleanedOverrideISO) else {
                     throw LiveRuntimeError.ioFailed("Windows 11 ARM64 ISO not found at '\(cleanedOverrideISO)'.")
                 }
@@ -145,7 +147,10 @@ public struct QEMUBackend: Sendable {
         let qemuImg = prober.probeTool("qemu-img", versionArgs: ["--version"], host: nil)
         let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
 
-        guard qemuProbe.available || utm.available else {
+        let installed = utm.available && discoverUTMVMs().contains(where: { $0.vmName == vmName })
+        let qualification = faber_provision_vm_qualification_v1(qemuProbe.available || utm.available, installed,
+                                                               cleanedOverrideISO != nil, false)
+        guard qualification != 0 else {
             throw LiveRuntimeError.missingTool(
                 platform: .windows,
                 tool: "qemu-system-aarch64",
@@ -159,7 +164,7 @@ public struct QEMUBackend: Sendable {
         let configURL = dir.appendingPathComponent("\(vmName).json", isDirectory: false)
         var commands: [String] = []
 
-        if utm.available, discoverUTMVMs().contains(where: { $0.vmName == vmName }) {
+        if qualification == 1 {
             return LocalVMSetupReceipt(
                 ok: true, platform: .windows, vmName: vmName, backend: "utm",
                 vmRootPath: vmRootDirectory.path, artifactPath: configURL.path, state: "provisioned",
@@ -173,7 +178,7 @@ public struct QEMUBackend: Sendable {
         if let cleanedISO, !FileManager.default.fileExists(atPath: cleanedISO) {
             throw LiveRuntimeError.ioFailed("Windows 11 ARM64 ISO not found at '\(cleanedISO)'.")
         }
-        if cleanedISO == nil && fetchISO {
+        if route == 4 {
             let resolved = try windowsISOResolver.resolveOfficialARM64ISO()
             isoResolution = resolved
             let downloadedURL = try windowsISOResolver.downloadISO(resolved, into: dir)
@@ -359,8 +364,9 @@ public struct QEMUBackend: Sendable {
         }
         func verifiedExit() -> LocalVMActionReceipt {
             let current = QEMUPIDFile.read(pidURL)
-            if current != .missing {
-                guard current == original else { return receipt(false, "PID changed during shutdown of '\(vmName)'.") }
+            let cleanup = faber_provision_pid_cleanup_v1(current == .missing, current == original)
+            if cleanup != 1 {
+                guard cleanup == 2 else { return receipt(false, "PID changed during shutdown of '\(vmName)'.") }
                 guard unlink(pidURL.path) == 0 || errno == ENOENT else {
                     return receipt(false, "Verified exit of PID \(pid), but could not remove its PID file.")
                 }
@@ -370,8 +376,11 @@ public struct QEMUBackend: Sendable {
 
         for signal in [SIGTERM, SIGKILL] {
             let probe = qemu.signal(pid, 0)
-            if probe == ESRCH { return verifiedExit() }
-            guard probe == 0, qemu.owns(pid, pidFile: pidURL), QEMUPIDFile.read(pidURL) == original else {
+            let owned = probe == 0 && qemu.owns(pid, pidFile: pidURL)
+            let action = faber_provision_vm_signal_v1(probe == ESRCH, probe == 0, owned,
+                                                       owned && QEMUPIDFile.read(pidURL) == original)
+            if action == 1 { return verifiedExit() }
+            guard action == 2 else {
                 if qemu.signal(pid, 0) == ESRCH { return verifiedExit() }
                 return receipt(false, "Cannot verify that PID \(pid) belongs to '\(vmName)'. No further signals sent.")
             }

@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 extension MobileProvisioning {
@@ -29,15 +30,17 @@ extension MobileProvisioning {
             return result
         }
         func matchesPin(_ runtime: SimulatorInventory.Runtime) -> Bool {
-            runtime.identifier == runtimeID && runtime.version == version && runtime.isAvailable
+            faber_provision_ios_pin_v1(runtime.identifier == runtimeID, runtime.version == version, runtime.isAvailable)
         }
         var selection: SimulatorInventory?
         if let input {
-            guard (input.pathExtension.lowercased() == "dmg" && regular(input)) ||
-                    (input.pathExtension.lowercased() == "exportedbundle" && input.hasDirectoryPath) else {
+            let ext = input.pathExtension.lowercased()
+            let format = faber_provision_runtime_format_v1(true, regular(input), input.hasDirectoryPath,
+                                                          ext == "dmg", ext == "exportedbundle")
+            guard format != 0 else {
                 throw Failure(5, "Import an Apple iOS \(version) Simulator runtime DMG or .exportedBundle.")
             }
-            if input.pathExtension.lowercased() == "dmg" {
+            if format == 1 {
                 try checkDigest(input, required: false)
                 try command("simctl-import", "Import the Apple-signed runtime.", "xcrun", ["simctl", "runtime", "add", input.path])
             } else {
@@ -70,7 +73,7 @@ extension MobileProvisioning {
         let evidence = URL(fileURLWithPath: bundlePath).appending(path: "Contents/Info.plist")
         guard regular(evidence) else { throw Failure(3, "The selected Simulator runtime has no readable manifest.") }
         let supported = runtime.supportedDeviceTypes?.map(\.identifier).filter {
-            $0.hasPrefix("com.apple.CoreSimulator.SimDeviceType.iPhone-") &&
+            ProvisionText.phone.accepts($0) &&
             (try? RuntimeInputSanitizer.validateDeviceIdentifier($0)) != nil
         } ?? [preferredType]
         guard let type = supported.contains(preferredType) ? preferredType : supported.first else {
@@ -85,8 +88,9 @@ extension MobileProvisioning {
             throw Failure(3, "Point FABER_WDA_AGENT at a Simulator .xctestrun or executable launcher.")
         }
         let matches = (inventory.devices[runtimeID] ?? []).filter { $0.name == name && $0.isAvailable }
-        guard matches.count <= 1 else { throw Failure(5, "Ambiguous Simulator name. Choose a unique --name.") }
-        let phone = try matches.first?.udid ?? create(type)
+        let action = faber_provision_sim_action_v1(!matches.isEmpty, matches.count > 1)
+        guard action != 0 else { throw Failure(5, "Ambiguous Simulator name. Choose a unique --name.") }
+        let phone = try action == 2 ? create(type) : (matches.first?.udid ?? "")
         guard UUID(uuidString: phone) != nil else { throw Failure(5, "simctl did not return a Simulator UDID.") }
         return .init(platform: .ios, name: name, sdkVersion: version, runtimeID: runtimeID, phone: phone,
             imageEvidence: evidence.path, toolchain: simctl, agent: runner.path)
@@ -104,8 +108,11 @@ extension MobileProvisioning {
 
     private func checkAndroidImage(_ folder: URL) throws {
         let metadata = properties(folder.appending(path: "source.properties"))
-        guard metadata["AndroidVersion.ApiLevel"] == version, metadata["SystemImage.Abi"] == "arm64-v8a",
-              metadata["SystemImage.TagId"] == "google_apis", regular(folder.appending(path: "system.img"))
+        guard faber_provision_android_image_v1(
+            metadata["AndroidVersion.ApiLevel"] == version,
+            ProvisionText.androidABI.accepts(metadata["SystemImage.Abi"] ?? ""),
+            ProvisionText.androidTag.accepts(metadata["SystemImage.TagId"] ?? ""),
+            regular(folder.appending(path: "system.img")))
         else { throw Failure(5, "Expected an Android API \(version) Google APIs arm64-v8a system image.") }
     }
 
@@ -125,19 +132,24 @@ extension MobileProvisioning {
             profiles = Set(inventory.matches(of: /id:\s*[0-9]+\s+or\s+"([^"\r\n]+)"/).map { String($0.1) })
         }
         for (device, allowed) in devices {
-            if !names.contains(device) {
-                guard let profile = execute ? allowed.first(where: profiles.contains) : allowed.first else {
+            let action = faber_provision_mobile_device_v1(names.contains(device), execute,
+                profiles.contains(allowed[0]), allowed.count > 1 && profiles.contains(allowed[1]))
+            if action != 1 {
+                guard allowed.indices.contains(Int(action) - 2) else {
                     throw Failure(5, "Install Android command-line tools with the \(allowed.joined(separator: " or ")) profile.")
                 }
+                let profile = allowed[Int(action) - 2]
                 try command(device == fold ? "avd-fold" : "avd-phone", "Create \(profile) AVD if absent.", manager,
                     ["create", "avd", "--name", device, "--package", package, "--device", profile], environment: environment)
             }
             if execute {
                 let config = properties(avds.appending(path: "\(device).avd/config.ini"))
                 let relative = package.replacingOccurrences(of: ";", with: "/")
-                guard config["image.sysdir.1"]?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == relative,
-                      config["abi.type"] == "arm64-v8a", let profile = config["hw.device.name"], allowed.contains(profile),
-                      device != fold || config["hw.sensor.hinge"] != "no" else {
+                guard faber_provision_android_device_v1(
+                    config["image.sysdir.1"]?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == relative,
+                    ProvisionText.androidABI.accepts(config["abi.type"] ?? ""),
+                    config["hw.device.name"].map(allowed.contains) ?? false,
+                    device != fold || config["hw.sensor.hinge"] != "no") else {
                     throw Failure(5, "AVD \(device) does not match the pinned ARM64 image and device profile. Choose another --name.")
                 }
             }

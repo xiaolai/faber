@@ -60,8 +60,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let describe = design::describe_gate(closed, expired, frozen);
         let dry_error = design::faber_design_dry_error_v1(identity, unique, enabled);
         let provenance = design::provenance_route(visible, frame, rules);
+        let provision = [
+            provisioning::faber_provision_vm_signal_v1(closed, expired, frozen, allow),
+            provisioning::faber_provision_pid_cleanup_v1(expired, frozen),
+            provisioning::faber_provision_guest_setup_v1(frozen, allow, writer, identity),
+            provisioning::faber_provision_vm_template_v1(allow, writer, identity),
+            provisioning::faber_provision_backend_v1(writer, identity, unique, visible, enabled),
+            provisioning::faber_provision_linux_isolation_v1(identity, unique, visible, enabled)
+                as u8,
+            provisioning::faber_provision_origin_v1(unique, visible, enabled) as u8,
+            provisioning::faber_provision_portable_file_v1(visible, enabled, gradable) as u8,
+            provisioning::faber_provision_digest_check_v1(enabled, gradable, rules, route, frame),
+            provisioning::faber_provision_mobile_input_v1(gradable, rules, route) as u8,
+            provisioning::faber_provision_android_image_v1(rules, route, frame, failed) as u8,
+            provisioning::faber_provision_android_device_v1(route, frame, failed, complete) as u8,
+            provisioning::faber_provision_ios_pin_v1(frame, failed, complete) as u8,
+            provisioning::faber_provision_wda_cache_v1(failed, complete),
+            provisioning::faber_provision_harmony_candidate_v1(complete, closed, expired) as u8,
+            provisioning::faber_provision_harmony_portal_v1(closed, expired),
+            provisioning::faber_provision_installation_v1(expired, frozen, allow, writer, identity)
+                as u8,
+            provisioning::faber_provision_lan_golden_v1(frozen, allow, writer, identity),
+            provisioning::faber_provision_windows_import_v1(allow, writer, identity, unique),
+            provisioning::faber_provision_vm_source_v1(writer, identity, unique),
+            provisioning::faber_provision_vm_inventory_v1(identity, unique, visible),
+            provisioning::faber_provision_sim_action_v1(closed, expired),
+            provisioning::faber_provision_mobile_device_v1(expired, frozen, allow, writer),
+            provisioning::faber_provision_runtime_format_v1(
+                frozen, allow, writer, identity, unique,
+            ),
+            provisioning::faber_provision_harmony_source_v1(allow, writer, identity),
+            provisioning::faber_provision_harmony_cli_v1(writer, identity, unique, visible) as u8,
+            provisioning::faber_provision_harmony_verify_v1(identity),
+            provisioning::faber_provision_vm_iso_v1(unique, visible, enabled),
+            provisioning::faber_provision_vm_qualification_v1(visible, enabled, gradable, rules),
+            provisioning::faber_provision_vm_proof_v1(enabled, gradable) as u8,
+            provisioning::faber_provision_vm_catalog_v1(gradable, rules, route, frame),
+            provisioning::faber_provision_vm_watcher_v1(rules, route, frame) as u8,
+            provisioning::faber_provision_vm_required_v1(route, frame, failed, complete) as u8,
+            provisioning::faber_provision_vm_checkpoint_v1(frame, failed, complete, closed),
+            provisioning::faber_provision_vm_can_start_v1(failed, complete, closed) as u8,
+            provisioning::faber_provision_image_kind_v1(closed, expired, frozen, allow),
+            provisioning::faber_provision_image_stage_v1(expired, frozen, allow, writer, identity),
+            provisioning::faber_provision_image_unattend_v1(frozen, allow, writer) as u8,
+            provisioning::faber_provision_image_produced_v1(allow, writer) as u8,
+            provisioning::faber_provision_image_golden_v1(writer, identity, unique),
+            provisioning::faber_provision_image_copy_v1(identity, unique),
+            provisioning::faber_provision_disk_admit_v1(unique, visible) as u8,
+        ];
         println!(
-            "[{write},{replay},{},{verdict},{cell},{summary},{badge},{count},{enabled_op},{verified},{action},{dry},{status},{range},{src},{admit_evidence},{scope},{job},{result},{submit},{describe},{dry_error},{provenance}]",
+            "[{write},{replay},{},{verdict},{cell},{summary},{badge},{count},{enabled_op},{verified},{action},{dry},{status},{range},{src},{admit_evidence},{scope},{job},{result},{submit},{describe},{dry_error},{provenance},{provision:?}]",
             u8::from(gate)
         );
     }

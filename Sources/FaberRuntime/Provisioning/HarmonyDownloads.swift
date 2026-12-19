@@ -1,3 +1,4 @@
+import FaberRust
 import CoreServices
 import Foundation
 
@@ -6,14 +7,12 @@ enum HarmonyDownloads {
 
     enum Kind: Equatable { case studio, tools, image }
     static func kind(_ url: URL) -> Kind? {
-        let name = url.lastPathComponent.lowercased()
-        guard !["x64", "amd64", "x86", "intel", "windows", "linux"].contains(where: name.contains) else { return nil }
-        if name.hasPrefix("devecostudio-") || name.hasPrefix("deveco-studio-") {
-            return name.hasSuffix(".dmg") || name.hasSuffix(".zip") ? .studio : nil
+        switch faber_provision_harmony_kind_v1(url.lastPathComponent) {
+        case 1: .studio
+        case 2: .tools
+        case 3: .image
+        default: nil
         }
-        if name.hasPrefix("commandline-tools-"), name.hasSuffix(".zip") { return .tools }
-        if name.hasPrefix("system-image-"), name.hasSuffix(".zip") { return .image }
-        return nil
     }
 
     static func scan(_ directory: URL) -> [URL] {
@@ -22,7 +21,7 @@ enum HarmonyDownloads {
                                                                  options: [.skipsHiddenFiles])
         return (items ?? []).filter { url in
             guard kind(url) != nil, let v = try? url.resourceValues(forKeys: keys) else { return false }
-            return v.isRegularFile == true && v.isSymbolicLink == false && (v.fileSize ?? 0) > 0
+            return faber_provision_regular_v1(v.isRegularFile == true, v.isSymbolicLink == false, v.fileSize ?? 0, false)
         }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
     }
 
@@ -30,10 +29,9 @@ enum HarmonyDownloads {
     /// still arriving. Every scan uses new URL values to avoid cached sizes.
     static func hasChecksum(_ image: URL) -> Bool {
         let file = URL(fileURLWithPath: image.path + ".sha256")
-        guard let metadata = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-              metadata.isRegularFile == true, metadata.isSymbolicLink == false,
-              let size = metadata.fileSize, (1...4096).contains(size) else { return false }
-        return true
+        let metadata = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        return faber_provision_regular_v1(metadata?.isRegularFile == true, metadata?.isSymbolicLink == false,
+                                          metadata?.fileSize ?? 0, true)
     }
 
     private struct Download: Equatable {
@@ -44,7 +42,7 @@ enum HarmonyDownloads {
 
     private static func snapshot(_ directory: URL, imageOnly: Bool) -> [Download] {
         scan(directory).compactMap { file in
-            guard imageOnly ? (kind(file) == .image && hasChecksum(file)) : kind(file) != .image,
+            guard faber_provision_vm_watcher_v1(imageOnly, kind(file) == .image, imageOnly && hasChecksum(file)),
                   let info = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
                   let size = info.fileSize, let date = info.contentModificationDate else { return nil }
             return Download(file: file, size: size, modified: date)

@@ -1,3 +1,4 @@
+import FaberRust
 import CryptoKit
 import Darwin
 import FaberProtocol
@@ -55,8 +56,8 @@ public struct TargetProvisioner: Sendable {
     }
 
     public static func requiredHeadroomBytes(platform: String, activeHeavyClones: Int) -> Int64 {
-        let adding = Self.wave2Platforms.contains(platform) && platform != "web" ? 1 : 0
-        return baselineHeadroomBytes + Int64(max(0, activeHeavyClones) + adding) * heavyCloneBytes
+        let target = faber_provision_target_v1(platform)
+        return faber_provision_headroom_v1((2...4).contains(target), activeHeavyClones, baselineHeadroomBytes, heavyCloneBytes)
     }
 
     public static var defaultDownloadsDirectory: URL {
@@ -150,7 +151,8 @@ public struct TargetProvisioner: Sendable {
                 steps: [], remediation: "Invalid --name '\(rawName)' for this profile.", exitCode: 2
             )
         }
-        guard Self.wave2Platforms.contains(platform) || Self.mobilePlatforms.contains(platform) else {
+        let route = platform.utf8.contains(0) ? 0 : faber_provision_target_v1(platform)
+        guard route != 0 else {
             return make(
                 status: "usage", platform: platform, name: resolvedName, channel: channel, source: "none",
                 steps: [],
@@ -161,15 +163,15 @@ public struct TargetProvisioner: Sendable {
         if let blocked = headroomReceipt(platform: platform, name: resolvedName, channel: channel, activeHeavyClones: activeHeavyClones) {
             return blocked
         }
-        if Self.mobilePlatforms.contains(platform), let target = LivePlatform(rawValue: platform) {
+        if route >= 5, let target = LivePlatform(rawValue: platform) {
             return MobileProvisioning(self, target, resolvedName, channel, execute: execute, fromLAN: fromLan).run()
         }
-        switch platform {
-        case "web":
+        switch route {
+        case 1:
             return provisionWeb(name: resolvedName, channel: channel, execute: execute)
-        case "linux":
+        case 2:
             return provisionLinux(name: resolvedName, channel: channel, execute: execute)
-        case "macos":
+        case 3:
             return provisionMacOS(name: resolvedName, channel: channel, execute: execute)
         default:
             return provisionWindows(name: resolvedName, channel: channel, fromLan: fromLan, execute: execute, importURL: nil)
@@ -189,7 +191,7 @@ public struct TargetProvisioner: Sendable {
             return make(status: "usage", platform: platform, name: name, channel: "stable", source: "import",
                         steps: [], remediation: "Invalid --name.", exitCode: 2)
         }
-        if Self.mobilePlatforms.contains(platform), let target = LivePlatform(rawValue: platform) {
+        if faber_provision_target_v1(platform) >= 5, let target = LivePlatform(rawValue: platform) {
             if let blocked = headroomReceipt(platform: platform, name: resolvedName, channel: "stable", activeHeavyClones: activeHeavyClones) {
                 return blocked
             }
@@ -264,11 +266,10 @@ public struct TargetProvisioner: Sendable {
             return make(status: "infra", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
                         remediation: "Missing or invalid \(asset).", exitCode: 3)
         }
-        let required = ["sway", "grim", "ydotool", "python3-gi", "fonts-noto-cjk"]
-        let missing = required.filter { !yaml.contains($0) }
-        if !missing.isEmpty {
+        if let raw = faber_provision_missing_v1(yaml, desktop?.rawValue ?? "") {
+            defer { faber_provision_release_v1(raw) }
             return make(status: "blocked", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
-                        remediation: "Linux template is missing Sway guest packages: \(missing.joined(separator: ", ")).", exitCode: 3)
+                        remediation: "Linux template is missing guest packages: \(String(cString: raw)).", exitCode: 3)
         }
         let dest = vmRoot.appendingPathComponent("linux/\(name).yaml")
         var steps = [TargetProvisionStep(
@@ -412,13 +413,28 @@ public struct TargetProvisioner: Sendable {
 
     private func cachedWindowsImage(fromLan: String?, rejections: inout [String]) -> WindowsPick? {
         let windowsDir = vmRoot.appendingPathComponent("windows", isDirectory: true)
-        if let golden = acceptedGolden(in: windowsDir, source: "local-golden", rejections: &rejections) {
-            return golden
+        let golden = acceptedGolden(in: windowsDir, source: "local-golden", rejections: &rejections)
+        let download = golden == nil ? acceptedDownload(rejections: &rejections) : nil
+        let lan = golden == nil && download == nil ? acceptedLAN(fromLan: fromLan, rejections: &rejections) : nil
+        switch faber_provision_vm_source_v1(golden != nil, download != nil, lan != nil) {
+        case 1: return golden
+        case 2: return download
+        case 3: return lan
+        default: return nil
         }
-        if let downloaded = acceptedDownload(rejections: &rejections) {
-            return downloaded
+    }
+
+    private func goldenDigest(_ url: URL, rejections: inout [String]) -> String? {
+        let link = isSymlink(url)
+        let sidecar = link ? nil : readSidecar(for: url)
+        let actual = sidecar == nil ? nil : try? Self.sha256File(url)
+        switch faber_provision_image_golden_v1(link, sidecar != nil, actual == sidecar) {
+        case 0: return actual
+        case 1: rejections.append("Refusing symlink \(url.path)")
+        case 2: rejections.append("Missing SHA-256 sidecar for \(url.lastPathComponent)")
+        default: rejections.append("SHA-256 mismatch for \(url.lastPathComponent)")
         }
-        return acceptedLAN(fromLan: fromLan, rejections: &rejections)
+        return nil
     }
 
     private func acceptedGolden(in directory: URL, source: String, rejections: inout [String]) -> WindowsPick? {
@@ -428,18 +444,7 @@ public struct TargetProvisioner: Sendable {
                 && isARM64WindowsName($0.lastPathComponent)
         }
         for url in [exact] + extras where FileManager.default.fileExists(atPath: url.path) {
-            if isSymlink(url) {
-                rejections.append("Refusing symlink \(url.path)")
-                continue
-            }
-            guard let sidecar = readSidecar(for: url) else {
-                rejections.append("Missing SHA-256 sidecar for \(url.lastPathComponent)")
-                continue
-            }
-            guard let actual = try? Self.sha256File(url), actual == sidecar else {
-                rejections.append("SHA-256 mismatch for \(url.lastPathComponent)")
-                continue
-            }
+            guard let actual = goldenDigest(url, rejections: &rejections) else { continue }
             return WindowsPick(source: source, location: url.path, sha256: actual, kind: "qcow2.zst", needsUnattend: false, rejections: rejections)
         }
         return nil
@@ -449,14 +454,7 @@ public struct TargetProvisioner: Sendable {
         let files = regularFiles(in: downloadsDirectory).filter { isARM64WindowsName($0.lastPathComponent) && !isSymlink($0) }
         let goldens = files.filter { $0.lastPathComponent.lowercased().hasSuffix(".qcow2.zst") }
         for url in goldens {
-            guard let sidecar = readSidecar(for: url) else {
-                rejections.append("Missing SHA-256 sidecar for \(url.lastPathComponent)")
-                continue
-            }
-            guard let actual = try? Self.sha256File(url), actual == sidecar else {
-                rejections.append("SHA-256 mismatch for \(url.lastPathComponent)")
-                continue
-            }
+            guard let actual = goldenDigest(url, rejections: &rejections) else { continue }
             return WindowsPick(source: "downloads-golden", location: url.path, sha256: actual, kind: "qcow2.zst", needsUnattend: false, rejections: rejections)
         }
         if let iso = files.first(where: { ["iso", "esd"].contains($0.pathExtension.lowercased()) }) {
@@ -475,26 +473,28 @@ public struct TargetProvisioner: Sendable {
             return nil
         }
         let host = windows["host"] as? String
-        if let fromLan {
-            guard host == fromLan else {
-                rejections.append("LAN cache host '\(host ?? "none")' does not match --from-lan \(fromLan)")
-                return nil
-            }
-        }
         let url = URL(fileURLWithPath: path)
-        guard FileManager.default.fileExists(atPath: url.path), !isSymlink(url) else {
+        let matchesHost = fromLan == nil || host == fromLan
+        let regular = matchesHost && FileManager.default.fileExists(atPath: url.path) && !isSymlink(url)
+        let expected = (windows["goldenSHA256"] as? String)?.lowercased()
+        let valid = expected.map(ProvisionText.digest.accepts) ?? false
+        let observed = regular && valid ? try? Self.sha256File(url) : nil
+        switch faber_provision_lan_golden_v1(matchesHost, regular, valid, observed == expected) {
+        case 0: break
+        case 1:
+            rejections.append("LAN cache host '\(host ?? "none")' does not match --from-lan \(fromLan ?? "")")
+            return nil
+        case 2:
             rejections.append("LAN golden cache is missing at \(path)")
             return nil
-        }
-        let expected = (windows["goldenSHA256"] as? String)?.lowercased()
-        guard let expected, expected.count == 64 else {
+        case 3:
             rejections.append("LAN golden cache has no goldenSHA256")
             return nil
-        }
-        guard let actual = try? Self.sha256File(url), actual == expected else {
+        default:
             rejections.append("SHA-256 mismatch for LAN golden cache")
             return nil
         }
+        guard let actual = observed else { return nil }
         return WindowsPick(source: "lan-golden", location: url.path, sha256: actual, kind: "qcow2.zst", needsUnattend: false, rejections: rejections)
     }
 
@@ -533,7 +533,7 @@ public struct TargetProvisioner: Sendable {
             url: MicrosoftESDCatalog.officialCatalogURL,
             headers: WindowsISOResolver.defaultRequestHeaders
         )
-        guard (200...299).contains(response.statusCode), let xml = String(data: response.body, encoding: .utf8) else {
+        guard faber_provision_http_v1(response.statusCode, false), let xml = String(data: response.body, encoding: .utf8) else {
             throw LiveRuntimeError.ioFailed("Official ESD catalog returned HTTP \(response.statusCode).")
         }
         return xml
@@ -544,14 +544,17 @@ public struct TargetProvisioner: Sendable {
         let rejections = pick.rejections
         let state = execute ? "done" : "planned"
         steps.append(TargetProvisionStep(id: "acquire", detail: "Selected \(pick.source) \(pick.kind).", command: pick.location, state: state))
-        if pick.needsUnattend {
+        let phase = faber_provision_image_stage_v1(pick.needsUnattend, pick.location.hasPrefix("https://"),
+                                                    pick.kind == "qcow2.zst", pick.kind == "qcow2", execute)
+        if phase == 1 || phase == 2 {
             guard let root = sourceRoot, FileManager.default.fileExists(atPath: root.appendingPathComponent("stacks/windows/Autounattend.xml").path) else {
                 return make(status: "infra", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
                             rejections: rejections, remediation: "Missing stacks/windows/Autounattend.xml.", exitCode: 3)
             }
             let unattend = root.appendingPathComponent("stacks/windows/Autounattend.xml")
             let text = (try? String(contentsOf: unattend, encoding: .utf8)) ?? ""
-            if !text.contains("BypassTPMCheck") || !text.contains("HideOnlineAccountScreens") || !text.contains(">faber<") {
+            if !faber_provision_image_unattend_v1(text.contains("BypassTPMCheck"), text.contains("HideOnlineAccountScreens"),
+                                                   text.contains(">faber<")) {
                 return make(status: "blocked", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
                             rejections: rejections, remediation: "Autounattend.xml is missing the unattended faber admin contract.", exitCode: 3)
             }
@@ -581,7 +584,7 @@ public struct TargetProvisioner: Sendable {
             } else {
                 steps.append(TargetProvisionStep(id: "unattend-iso", detail: "Build faber-unattend.iso.", command: hybrid.displayString, state: "planned"))
             }
-            if pick.location.hasPrefix("https://") {
+            if phase == 1 {
                 let dest = vmRoot.appendingPathComponent("windows/\(name)/\(sanitizedFileName(pick.location))")
                 let curl = RuntimeCommandSpec(
                     executable: "/usr/bin/curl",
@@ -591,7 +594,7 @@ public struct TargetProvisioner: Sendable {
                     return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
                                 rejections: rejections, remediation: "Official download failed.", exitCode: 1)
                 }
-                if execute, !FileManager.default.fileExists(atPath: dest.path) {
+                if !faber_provision_image_produced_v1(execute, FileManager.default.fileExists(atPath: dest.path)) {
                     return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
                                 rejections: rejections, remediation: "Download command succeeded but the image is missing.", exitCode: 1)
                 }
@@ -602,7 +605,7 @@ public struct TargetProvisioner: Sendable {
                 command: "qemu-img snapshot -c golden \(vmRoot.appendingPathComponent("windows/\(name)/disk.qcow2").path)",
                 state: "deferred"
             ))
-        } else if pick.kind == "qcow2.zst" {
+        } else if phase == 3 {
             let dest = vmRoot.appendingPathComponent("windows/\(name)/disk.qcow2")
             let unpack = RuntimeCommandSpec(
                 executable: "zstd",
@@ -612,17 +615,26 @@ public struct TargetProvisioner: Sendable {
                 return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
                             rejections: rejections, remediation: "zstd unpack failed.", exitCode: 1)
             }
-            if execute && !FileManager.default.fileExists(atPath: dest.path) {
+            if !faber_provision_image_produced_v1(execute, FileManager.default.fileExists(atPath: dest.path)) {
                 return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
                             rejections: rejections, remediation: "zstd reported success but the QCOW2 is missing.", exitCode: 1)
             }
         } else {
             let dest = vmRoot.appendingPathComponent("windows/\(name)/\(URL(fileURLWithPath: pick.location).lastPathComponent)")
-            if execute && pick.kind == "qcow2" {
+            if phase == 4 {
                 do {
                     try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
-                    try FileManager.default.copyItem(at: URL(fileURLWithPath: pick.location), to: dest)
+                    let original = URL(fileURLWithPath: pick.location)
+                    let same = original.resolvingSymlinksInPath().path == dest.resolvingSymlinksInPath().path
+                    let copy = faber_provision_image_copy_v1(same, FileManager.default.fileExists(atPath: dest.path))
+                    if copy == 1 {
+                        let temporary = dest.deletingLastPathComponent().appending(path: UUID().uuidString)
+                        try FileManager.default.copyItem(at: original, to: temporary)
+                        defer { try? FileManager.default.removeItem(at: temporary) }
+                        _ = try FileManager.default.replaceItemAt(dest, withItemAt: temporary)
+                    } else if copy == 2 {
+                        try FileManager.default.copyItem(at: original, to: dest)
+                    }
                     steps.append(TargetProvisionStep(id: "register", detail: "Registered the ARM64 QCOW2.", command: dest.path, state: "done"))
                 } catch {
                     return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
@@ -648,46 +660,50 @@ public struct TargetProvisioner: Sendable {
             return .failure(make(status: "infra", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
                                  steps: [], remediation: "Image not found at \(url.path).", exitCode: 3))
         }
-        if isSymlink(url) {
+        let name = url.lastPathComponent
+        let source = faber_provision_windows_import_v1(isSymlink(url), isExplicitIntelName(name), true, true)
+        if source == 1 {
             return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
                                  steps: [], remediation: "Refusing to import a symlink.", exitCode: 5))
         }
-        let name = url.lastPathComponent
-        if isExplicitIntelName(name) {
+        if source == 2 {
             return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
                                  steps: [], remediation: "Refusing non-ARM64 Windows image '\(name)'.", exitCode: 5))
         }
-        if isDir.boolValue {
+        let ext = url.pathExtension.lowercased()
+        let kind = faber_provision_image_kind_v1(isDir.boolValue, name.lowercased().hasSuffix(".qcow2.zst"),
+                                                 ext == "qcow2", ext == "iso" || ext == "esd")
+        if kind == 1 {
             let config = url.appendingPathComponent("config.plist")
             let text = (try? String(contentsOf: config, encoding: .utf8))?.lowercased() ?? ""
-            guard text.contains("arm64") || text.contains("aarch64") else {
+            guard faber_provision_windows_name_v1(text, 1) else {
                 return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
                                      steps: [], remediation: "UTM bundle is not marked ARM64.", exitCode: 5))
             }
             return .success(WindowsPick(source: "import", location: url.path, sha256: nil, kind: "utm", needsUnattend: false, rejections: []))
         }
-        let ext = url.pathExtension.lowercased()
-        let armNamed = isARM64WindowsName(name) || name.lowercased().contains("arm64") || name.lowercased().contains("aarch64")
-        if name.lowercased().hasSuffix(".qcow2.zst") {
-            guard armNamed, hasMagic(url, bytes: [0x28, 0xB5, 0x2F, 0xFD]) else {
+        let armNamed = faber_provision_windows_name_v1(name, 1)
+        if kind == 2 {
+            guard faber_provision_windows_import_v1(false, false, armNamed, hasMagic(url, bytes: [0x28, 0xB5, 0x2F, 0xFD])) == 0 else {
                 return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
                                      steps: [], remediation: "QCOW2.zst is not an ARM64 zstd image.", exitCode: 5))
             }
             return .success(WindowsPick(source: "import", location: url.path, sha256: try? Self.sha256File(url), kind: "qcow2.zst", needsUnattend: false, rejections: []))
         }
-        if ext == "qcow2" {
-            guard armNamed, hasMagic(url, bytes: [0x51, 0x46, 0x49, 0xFB]) else {
+        if kind == 3 {
+            guard faber_provision_windows_import_v1(false, false, armNamed, hasMagic(url, bytes: [0x51, 0x46, 0x49, 0xFB])) == 0 else {
                 return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
                                      steps: [], remediation: "QCOW2 is not an ARM64 image.", exitCode: 5))
             }
             return .success(WindowsPick(source: "import", location: url.path, sha256: try? Self.sha256File(url), kind: "qcow2", needsUnattend: false, rejections: []))
         }
-        if ext == "iso" || ext == "esd" {
-            guard armNamed else {
+        if kind == 4 {
+            let decision = faber_provision_windows_import_v1(false, false, armNamed, ext != "iso" || isISO9660(url))
+            guard decision != 3 else {
                 return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
                                      steps: [], remediation: "ISO/ESD name does not identify ARM64.", exitCode: 5))
             }
-            if ext == "iso" && !isISO9660(url) {
+            if decision == 4 {
                 return .failure(make(status: "incompatible", platform: "windows", name: "faber-windows", channel: "stable", source: "import",
                                      steps: [], remediation: "ISO is missing the CD001 volume descriptor.", exitCode: 5))
             }
@@ -702,7 +718,7 @@ public struct TargetProvisioner: Sendable {
     private func headroomReceipt(platform: String, name: String, channel: String, activeHeavyClones: Int) -> TargetProvisionReceipt? {
         let required = Self.requiredHeadroomBytes(platform: platform, activeHeavyClones: activeHeavyClones)
         let available = availableBytes()
-        guard available >= required else {
+        guard faber_provision_disk_admit_v1(available == required, available > required) else {
             return make(
                 status: "infra", platform: platform, name: name, channel: channel, source: "disk-gate", steps: [],
                 remediation: "APFS headroom \(available) bytes is below the \(required) byte gate (16 GiB plus heavy clone reservations).",
@@ -798,16 +814,11 @@ public struct TargetProvisioner: Sendable {
     }
 
     private func isARM64WindowsName(_ name: String) -> Bool {
-        if isExplicitIntelName(name) { return false }
-        let lower = name.lowercased()
-        let arm = lower.contains("arm64") || lower.contains("aarch64")
-        let win = lower.contains("win11") || lower.contains("windows11") || lower.contains("windows-11")
-        return arm && win
+        faber_provision_windows_name_v1(name, 2)
     }
 
     private func isExplicitIntelName(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return lower.contains("x86_64") || lower.contains("amd64") || lower.contains("x64")
+        faber_provision_windows_name_v1(name, 0)
     }
 
     private func hasMagic(_ url: URL, bytes: [UInt8]) -> Bool {

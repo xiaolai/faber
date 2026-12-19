@@ -54,7 +54,49 @@ def reference(closed, expired, frozen, allow, writer, identity,
             1 if failed else 2 if closed else 3 if expired else 0, frozen * (1 + failed),
             1 if not closed else 0 if not expired else 2 + frozen,
             0 if not identity or unique else 2 - enabled,
-            0 if not visible else 1 if frame else 3 - rules]
+            0 if not visible else 1 if frame else 3 - rules,
+            (1 if closed else (2 if expired and frozen and allow else 0)),
+            (1 if expired else (2 if frozen else 0)),
+            (1 if frozen and (allow == 0 or writer == 0) else (2 if writer and identity == 0 else 0)),
+            0 if allow else (1 if identity else 2) if writer else 3 if identity else 4,
+            (1 if writer else (2 if identity else (0 if unique == 0 else (4 if visible and enabled == 0 else 3)))),
+            (1 if identity and unique and visible and enabled else 0),
+            (1 if unique and (visible or enabled) else 0),
+            (1 if gradable and (visible or enabled) else 0),
+            (1 if gradable and rules else 2) if enabled else 3 if route or frame else 1,
+            (1 if gradable and rules and route else 0),
+            (1 if rules and route and frame and failed else 0),
+            (1 if route and frame and failed and complete else 0),
+            (1 if frame and failed and complete else 0),
+            (1 if failed else (2 if complete else 3)),
+            (1 if complete and (closed or expired) else 0),
+            (1 if expired else 2) if closed else 3 if expired else 4,
+            (1 if expired and frozen and allow and writer and identity else 0),
+            (1 if frozen == 0 else (2 if allow == 0 else (3 if writer == 0 else (4 if identity == 0 else 0)))),
+            (1 if allow else (2 if writer else (3 if identity == 0 else (4 if unique == 0 else 0)))),
+            (1 if writer else (2 if identity else (3 if unique else 4))),
+            (1 if identity == 0 else (2 if unique else (3 if visible else 4))),
+            (0 if expired else (1 if closed else 2)),
+            (1 if expired else (2 if frozen == 0 or allow else (3 if writer else 0))),
+            (0 if frozen == 0 else (1 if identity and allow else (2 if unique and writer else 0))),
+            (1 if allow == 0 and writer == 0 else (2 if identity else (3 if allow else 4))),
+            (1 if writer and identity and unique and visible else 0),
+            (1 if identity else 2),
+            (1 if unique and visible else (2 if unique else (3 if visible else (4 if enabled else 5)))),
+            (0 if visible == 0 else (1 if enabled else (0 if rules and gradable == 0 else 2))),
+            (1 if enabled and gradable else 0),
+            (0 if gradable == 0 or rules == 0 else (2 if route == 0 or frame == 0 else 1)),
+            (1 if rules == 0 and route == 0 else (1 if rules and route and frame else 0)),
+            (0 if route == 0 else (1 if frame == 0 and failed == 0 else (1 if complete else 0))),
+            (1 if frame == 0 else (0 if failed == 0 else (1 if complete and closed else 2))),
+            (1 if failed == 0 else (0 if complete or closed else 1)),
+            (1 if closed else (2 if expired else (3 if frozen else (4 if allow else 0)))),
+            (1 if expired and frozen else (2 if expired else (3 if allow else (4 if writer and identity else 5)))),
+            (1 if frozen and allow and writer else 0),
+            (1 if allow == 0 or writer else 0),
+            (1 if writer else (2 if identity == 0 else (3 if unique == 0 else 0))),
+            (0 if identity else (1 if unique else 2)),
+            (1 if unique or visible else 0)]
 
 
 def compare(rows, model, rust):
@@ -63,7 +105,8 @@ def compare(rows, model, rust):
     for row, m, r in zip(rows, model, rust):
         expected = reference(*row)
         a = list(map(int, m.split()))
-        b = json.loads(r)
+        data = json.loads(r)
+        b = data[:-1] + data[-1]
         if a != expected or b != expected or any(type(n) is not int for n in b):
             raise ValueError(json.dumps(dict(input=row, expected=expected, model=a, rust=b)))
 

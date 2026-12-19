@@ -1,3 +1,4 @@
+import FaberRust
 import Darwin
 import FaberProtocol
 import FaberSpecRegistry
@@ -69,7 +70,7 @@ final class MobileProvisioning {
                 sha256: fingerprint, remediation: remedy, exitCode: code, checkedAt: owner.clock())
         }
         do {
-            guard channel == "stable", fromLAN == nil, name.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9_.-]{0,54}/) != nil else {
+            guard faber_provision_mobile_input_v1(channel == "stable", fromLAN == nil, ProvisionText.device.accepts(name)) else {
                 throw Failure(2, "Use a short device name, the stable channel and a local mobile runtime.")
             }
             guard !version.isEmpty, let target = FaberPlatform(rawValue: platform.rawValue) else {
@@ -81,7 +82,7 @@ final class MobileProvisioning {
                 throw Failure(2, "Specify the path to the runtime image.")
             }
             if let digest = options.expectedSHA256 {
-                guard let input, digest.wholeMatch(of: /[a-fA-F0-9]{64}/) != nil, regular(input) else {
+                guard let input, ProvisionText.digest.accepts(digest), regular(input) else {
                     throw Failure(2, "Specify a file and its published 64-digit SHA-256.")
                 }
             }
@@ -108,7 +109,8 @@ final class MobileProvisioning {
                 return result
             }
             let proof = try verify(installation)
-            guard proof.exitCode == 0, let fingerprint = proof.fingerprint, fingerprint.wholeMatch(of: /[0-9a-f]{64}/) != nil else {
+            guard faber_provision_vm_proof_v1(proof.exitCode == 0, proof.fingerprint.map(ProvisionText.fingerprint.accepts) ?? false),
+                  let fingerprint = proof.fingerprint else {
                 step("canary", "The disposable runtime did not qualify.", failed: true)
                 throw Failure(proof.exitCode == 5 ? 5 : 3, proof.remediation ?? "Repair the runtime and run faber doctor --deep.")
             }
@@ -129,16 +131,16 @@ final class MobileProvisioning {
     func checkInput(_ url: URL) throws {
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
         guard let values else { throw Failure(3, "Runtime image not found. Check the import path.") }
-        guard values.isSymbolicLink == false, values.isDirectory == true || values.isRegularFile == true else {
+        guard faber_provision_portable_file_v1(values.isRegularFile == true, values.isDirectory == true, values.isSymbolicLink == false) else {
             throw Failure(5, "Import requires a local file or directory, never a symlink or special file.")
         }
     }
 
     private func acquire() throws -> MobileTargetInstallation? {
-        switch platform {
-        case .ios: return try ios()
-        case .android: return try android()
-        case .harmony: return try harmony()
+        switch faber_provision_target_v1(platform.rawValue) {
+        case 5: return try ios()
+        case 6: return try android()
+        case 7: return try harmony()
         default: throw Failure(2, "Choose a mobile platform.")
         }
     }
@@ -168,23 +170,23 @@ final class MobileProvisioning {
 
     func regular(_ url: URL) -> Bool {
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        return values?.isRegularFile == true && values?.isSymbolicLink == false && (values?.fileSize ?? 0) > 0
+        return faber_provision_regular_v1(values?.isRegularFile == true, values?.isSymbolicLink == false, values?.fileSize ?? 0, false)
     }
 
     /// The emulator also opens companion files such as the kernel, ramdisk
     /// and vendor image. None of those may redirect outside the imported tree.
     func validateImageTree(_ root: URL) throws {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
-        guard let metadata = try? root.resourceValues(forKeys: keys), metadata.isDirectory == true,
-              metadata.isSymbolicLink == false else { throw Failure(5, "Expected a local system image directory.") }
+        guard let metadata = try? root.resourceValues(forKeys: keys),
+              faber_provision_portable_file_v1(false, metadata.isDirectory == true, metadata.isSymbolicLink == false) else { throw Failure(5, "Expected a local system image directory.") }
         var readError = false
         guard let files = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys), errorHandler: { _, _ in
             readError = true
             return false
         }) else { throw Failure(5, "Cannot read system image files.") }
         for case let file as URL in files {
-            guard let info = try? file.resourceValues(forKeys: keys), info.isSymbolicLink == false,
-                  info.isDirectory == true || info.isRegularFile == true else {
+            guard let info = try? file.resourceValues(forKeys: keys),
+                  faber_provision_portable_file_v1(info.isRegularFile == true, info.isDirectory == true, info.isSymbolicLink == false) else {
                 throw Failure(5, "System images cannot contain links or special files.")
             }
         }
@@ -197,13 +199,15 @@ final class MobileProvisioning {
         let smallSidecar = regular(sidecar) && ((try? sidecar.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max) <= 4096
         let checksum = expected ?? (smallSidecar ? (try? String(contentsOf: sidecar, encoding: .utf8))?
             .split(whereSeparator: \.isWhitespace).first.map(String.init) : nil)
-        if let checksum {
-            guard checksum.wholeMatch(of: /[a-fA-F0-9]{64}/) != nil,
-                  try TargetProvisioner.sha256File(staged ?? url) == checksum.lowercased() else {
-                throw Failure(5, "SHA-256 mismatch. Download an intact official package.")
-            }
-            step("sha256", "Verified the image SHA-256.")
-        } else if required || fm.fileExists(atPath: sidecar.path) {
+        let valid = checksum.map(ProvisionText.digest.accepts) ?? false
+        let actual = valid ? try TargetProvisioner.sha256File(staged ?? url) : nil
+        switch faber_provision_digest_check_v1(checksum != nil, valid, actual == checksum?.lowercased(),
+                                                required, fm.fileExists(atPath: sidecar.path)) {
+        case 1:
+            if checksum != nil { step("sha256", "Verified the image SHA-256.") }
+        case 2:
+            throw Failure(5, "SHA-256 mismatch. Download an intact official package.")
+        default:
             throw Failure(5, "Use --sha256 with the published digest or place a .sha256 checksum beside the archive.")
         }
     }
@@ -221,8 +225,7 @@ final class MobileProvisioning {
         try checkDigest(zip, required: !signedTools, staged: archive)
         let inventory = try command("archive-check", "Check archive entries before extraction.", "/usr/bin/tar",
             ["-tf", archive.path], failureCode: 5)
-        let entries = inventory.split(whereSeparator: \.isNewline)
-        guard !entries.isEmpty, entries.allSatisfy({ !$0.hasPrefix("/") && !$0.split(separator: "/").contains("..") }) else {
+        guard ProvisionText.archive.accepts(inventory) else {
             throw Failure(5, "The archive is empty or contains unsafe paths.")
         }
         let contents = stage.appending(path: "contents")
@@ -231,5 +234,16 @@ final class MobileProvisioning {
                     ["-xkf", archive.path, "--no-same-owner", "--no-same-permissions", "-C", contents.path], failureCode: 5)
         if !signedTools { try validateImageTree(contents) }
         return try use(contents)
+    }
+}
+
+/// Host encoding for length-delimited provisioning inputs. Embedded NULs are preserved for validation.
+enum ProvisionText: UInt8 {
+    case device, digest, fingerprint, path, archive, runner, xcode, project, harmonyABI, runnerBundle
+    case phone, harmonyPhone, androidABI, androidTag
+
+    func accepts(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        return faber_provision_mobile_text_v1(bytes, bytes.count, rawValue)
     }
 }

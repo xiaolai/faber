@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 // MARK: - Official Microsoft Windows 11 ARM64 ISO Resolution Models
@@ -262,14 +263,7 @@ public struct WindowsISOResolver: Sendable {
 
     /// Strict allowlist of official Microsoft CDN hosts for Windows ISO delivery.
     public static func isTrustedMicrosoftDownloadHost(_ host: String) -> Bool {
-        let lower = host.lowercased()
-        if lower == "software.download.prss.microsoft.com"
-            || lower == "software-static.download.prss.microsoft.com"
-            || lower == "download.microsoft.com"
-        {
-            return true
-        }
-        return lower.hasSuffix(".download.prss.microsoft.com")
+        !host.utf8.contains(0) && faber_provision_microsoft_v1(host, 1, true)
     }
 
     /// Extracts the official ARM64 ISO `go.microsoft.com/fwlink` URL from Microsoft's Evaluation Center HTML.
@@ -292,8 +286,8 @@ public struct WindowsISOResolver: Sendable {
                     .replacingOccurrences(of: "&amp;", with: "&")
                     .replacingOccurrences(of: "&#61;", with: "=")
                 if let url = URL(string: raw),
-                   url.scheme?.lowercased() == "https",
-                   url.host?.lowercased() == "go.microsoft.com"
+                   let host = url.host,
+                   faber_provision_microsoft_v1(host, 2, url.scheme?.lowercased() == "https")
                 {
                     return url
                 }
@@ -309,7 +303,7 @@ public struct WindowsISOResolver: Sendable {
         // Best-effort live discovery from Microsoft's official Eval Center page so fwlink rotations
         // are picked up automatically; falls back cleanly to Microsoft's permanent fwlink if needed.
         if let pageResp = try? transport.get(url: Self.officialEvalCenterPageURL, headers: Self.defaultRequestHeaders),
-           pageResp.statusCode == 200,
+           faber_provision_http_v1(pageResp.statusCode, true),
            let html = String(data: pageResp.body, encoding: .utf8),
            let discovered = Self.parseARM64FwlinkFromEvalCenterHTML(html)
         {
@@ -318,7 +312,7 @@ public struct WindowsISOResolver: Sendable {
 
         let headHeaders = ["User-Agent": Self.defaultRequestHeaders["User-Agent"] ?? "Faber/0.3"]
         let headResp = try transport.head(url: fwlinkURL, headers: headHeaders)
-        guard (200...299).contains(headResp.statusCode) else {
+        guard faber_provision_http_v1(headResp.statusCode, false) else {
             throw LiveRuntimeError.ioFailed(
                 "Official Microsoft Windows 11 ARM64 ISO HEAD check returned HTTP \(headResp.statusCode) for '\(fwlinkURL.absoluteString)'."
             )
@@ -380,13 +374,7 @@ public struct WindowsISOResolver: Sendable {
            let attrs = try? fm.attributesOfItem(atPath: destURL.path),
            let existingSize = (attrs[.size] as? NSNumber)?.int64Value
         {
-            if let expected = resolution.contentLength, expected > 0 {
-                if existingSize == expected {
-                    return destURL
-                }
-            } else if existingSize > 0 {
-                return destURL
-            }
+            if faber_provision_cached_iso_v1(existingSize, resolution.contentLength ?? 0) { return destURL }
         }
 
         let headers = ["User-Agent": Self.defaultRequestHeaders["User-Agent"] ?? "Faber/0.3"]

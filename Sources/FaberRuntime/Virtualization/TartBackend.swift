@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// Shared lightweight inventory record returned by hypervisor backends.
@@ -49,13 +50,11 @@ public struct TartBackend: Sendable {
         }
         var items: [LocalVMInfo] = []
         for rawLine in out.stdoutString.split(whereSeparator: \.isNewline) {
-            let cols = rawLine.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
-            guard cols.count >= 2 else { continue }
-            let name = (cols[0].lowercased() == "local" || cols[0].lowercased() == "oci") ? cols[1] : cols[0]
-            if name.lowercased() == "name" || name.lowercased() == "source" { continue }
-            let state = cols.reversed().map { $0.lowercased() }.first {
-                ["running", "paused", "suspended", "stopped"].contains($0)
-            } ?? "unknown"
+            guard let encoded = faber_provision_tart_v1(String(rawLine)) else { continue }
+            let fields = String(cString: encoded).split(separator: "\t")
+            faber_provision_release_v1(encoded)
+            guard fields.count == 2 else { continue }
+            let (name, state) = (String(fields[0]), String(fields[1]))
             items.append(LocalVMInfo(
                 platform: .macos,
                 vmName: name,
@@ -107,9 +106,10 @@ public struct TartBackend: Sendable {
         let metaURL = dir.appendingPathComponent("\(vmName).json", isDirectory: false)
         var commands: [String] = []
 
-        if existing == nil {
-            let sourceImage = image?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedImage = (sourceImage?.isEmpty == false) ? sourceImage! : LocalVMManager.defaultMacOSImage
+        let sourceImage = image?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let choice = faber_provision_vm_template_v1(existing != nil, false, sourceImage?.isEmpty == false)
+        if choice != 0 {
+            let resolvedImage = choice == 3 ? (sourceImage ?? LocalVMManager.defaultMacOSImage) : LocalVMManager.defaultMacOSImage
             let cloneSpec = RuntimeCommandSpec(
                 executable: "tart",
                 arguments: ["clone", resolvedImage, vmName],
@@ -125,7 +125,8 @@ public struct TartBackend: Sendable {
             )
             commands.append(setSpec.displayString)
             try executor.executeChecked(setSpec)
-            if let measured = try inventoryGuest(name: vmName)?.memoryBytes, measured != reservedRAM {
+            let measured = try inventoryGuest(name: vmName)?.memoryBytes
+            if faber_provision_guest_setup_v1(false, false, measured != nil, measured == reservedRAM) == 2 {
                 throw LiveRuntimeError.ioFailed("Tart did not apply the requested RAM allocation.")
             }
         }

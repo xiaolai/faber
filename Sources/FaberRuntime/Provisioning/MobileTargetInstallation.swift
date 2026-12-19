@@ -1,3 +1,4 @@
+import FaberRust
 import Darwin
 import Foundation
 
@@ -45,10 +46,10 @@ public struct MobileTargetInstallation: Codable, Equatable, Sendable {
               info.st_mode & 0o022 == 0, let bytes = try handle.read(upToCount: 65_537), bytes.count <= 65_536
         else { throw POSIXError(.EACCES) }
         let value = try JSONDecoder().decode(Self.self, from: bytes)
-        guard value.platform == platform, [.ios, .android, .harmony].contains(platform),
-              !value.runtimeID.isEmpty, !value.sdkVersion.isEmpty,
-              [value.imageEvidence, value.toolchain, value.agent, value.sdkRoot, value.emulator, value.hdc]
-                .compactMap({ $0 }).allSatisfy({ $0.hasPrefix("/") && !$0.contains("\0") }) else {
+        let paths: [String?] = [value.imageEvidence, value.toolchain, value.agent, value.sdkRoot, value.emulator, value.hdc]
+        let pathsOK = paths.compactMap { $0 }.allSatisfy(ProvisionText.path.accepts)
+        guard faber_provision_installation_v1(value.platform == platform, faber_provision_target_v1(platform.rawValue) >= 5,
+                                              !value.runtimeID.isEmpty, !value.sdkVersion.isEmpty, pathsOK) else {
             throw POSIXError(.EINVAL)
         }
         for id in [value.name, value.phone, value.foldable].compactMap({ $0 }) {

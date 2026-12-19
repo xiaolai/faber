@@ -152,24 +152,25 @@ public struct LocalVMManager: Sendable {
     ) throws -> LocalVMSetupReceipt {
         let platform = try Self.validateVMPlatform(rawPlatform)
         let meta = PlatformCapabilityMetadata.descriptor(for: platform)
-        guard !checkpointable || meta.supportsCheckpointableLinux else {
+        guard faber_provision_vm_checkpoint_v1(checkpointable, meta.supportsCheckpointableLinux, true, true) != 0 else {
             throw LiveRuntimeError.invalidInput("Checkpointable setup requires Linux.")
         }
         let vmName = try Self.resolvedName(name, for: platform)
             ?? (checkpointable ? Self.checkpointableLinuxName : meta.defaultVMName)
         if checkpointable {
-            guard try RuntimeInputSanitizer.validateBundleIdentifier(vmName) == vmName,
-                  !vmName.lowercased().hasSuffix(".yaml"), !vmName.lowercased().hasSuffix(".yml") else {
+            let valid = try RuntimeInputSanitizer.validateBundleIdentifier(vmName) == vmName
+            let local = !vmName.lowercased().hasSuffix(".yaml") && !vmName.lowercased().hasSuffix(".yml")
+            guard faber_provision_vm_checkpoint_v1(checkpointable, meta.supportsCheckpointableLinux, valid, local) == 1 else {
                 throw LiveRuntimeError.invalidInput("Use a local instance name for checkpointable setup.")
             }
         }
-        let cleanCPUs = max(1, min(16, cpus))
         let managed = Self.isManagedLinuxDesktop(platform, name: vmName)
         let defaultRAM = managed ? LinuxDesktopTemplate.memoryGiB(ceilingBytes: governor.ceilingBytes) : 8
-        let cleanMemGiB = max(managed ? 1 : 2, min(64, memoryGiB ?? defaultRAM))
-        let cleanDiskGiB = max(16, min(512, diskGiB))
-
-        if resolveOnly && meta.vmBackend == .qemuHVF && !fetchISO {
+        let capacity = faber_provision_capacity_v1(cpus, memoryGiB ?? defaultRAM, diskGiB, managed)
+        let (cleanCPUs, cleanMemGiB, cleanDiskGiB) = (capacity.cpu, capacity.memory, capacity.disk)
+        let backend = faber_provision_backend_v1(meta.vmBackend == .tart, meta.vmBackend == .lima,
+                                                 meta.vmBackend == .qemuHVF, resolveOnly, fetchISO)
+        if backend == 4 {
             return try qemuBackend.setup(
                 vmName: vmName, isoPath: image, cpus: cleanCPUs, memoryGiB: cleanMemGiB,
                 diskGiB: cleanDiskGiB, resolveOnly: true, fetchISO: false
@@ -179,6 +180,7 @@ public struct LocalVMManager: Sendable {
         let growth = ResourceGovernor.Reservation(platform: target).growthBytes
         try governor.checkDiskHeadroom(at: vmRootDirectory, additionalGrowth: growth)
         let existing = try inventoryGuest(platform, vmName, requireBackend: checkpointable)
+        let inventory = faber_provision_vm_inventory_v1(existing != nil, existing?.state == "paused", existing?.state == "running")
         var memory = UInt64(cleanMemGiB) * ResourceGovernor.gib
         if let existing {
             if checkpointable && existing.vmType != "qemu" {
@@ -188,33 +190,33 @@ public struct LocalVMManager: Sendable {
                 throw LiveRuntimeError.ioFailed("Cannot verify memory for the existing guest '\(vmName)'.")
             }
             memory = effective
-            guard existing.state != "paused" else {
+            guard inventory != 2 else {
                 throw LiveRuntimeError.ioFailed("Resume or stop the paused guest before setup.")
             }
         }
         func provision() throws -> LocalVMSetupReceipt {
-            switch meta.vmBackend {
-            case .tart:
+            switch backend {
+            case 1:
                 return try tartBackend.setup(
                     vmName: vmName, image: image, cpus: cleanCPUs, memoryGiB: cleanMemGiB,
                     existing: existing, reservedRAM: memory, writeMetadata: writeMetadata
                 )
-            case .lima:
+            case 2:
                 return try limaBackend.setup(
                     vmName: vmName, image: image, cpus: cleanCPUs, memoryGiB: cleanMemGiB,
                     diskGiB: cleanDiskGiB, checkpointable: checkpointable, existing: existing,
                     reservedRAM: memory, writeMetadata: writeMetadata
                 )
-            case .qemuHVF:
+            case 3:
                 return try qemuBackend.setup(
                     vmName: vmName, isoPath: image, cpus: cleanCPUs, memoryGiB: cleanMemGiB,
                     diskGiB: cleanDiskGiB, resolveOnly: resolveOnly, fetchISO: fetchISO
                 )
-            case nil:
+            default:
                 throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
             }
         }
-        if existing?.state == "running" {
+        if inventory == 3 {
             governor.recoverHostGuest(
                 reservationID(platform.rawValue, vmName),
                 reservation: .init(platform: target, guestRAMBytes: memory),
@@ -222,7 +224,7 @@ public struct LocalVMManager: Sendable {
             )
             return try provision()
         }
-        if meta.vmBackend == .lima {
+        if backend == 2 {
             return try admittingVM(target, name: vmName, ram: memory, provision)
         }
         return try admittingVM(target, name: vmName, ram: memory, temporary: true, provision)
@@ -238,11 +240,11 @@ public struct LocalVMManager: Sendable {
                                        additionalGrowth: ResourceGovernor.Reservation(platform: target).growthBytes)
         let ram = try configuredRAM(platform: platform, name: vmName)
         return try admittingVM(target, name: vmName, ram: ram) {
-            switch meta.vmBackend {
-            case .tart: return try tartBackend.start(vmName: vmName)
-            case .lima: return try limaBackend.start(vmName: vmName)
-            case .qemuHVF: return try qemuBackend.start(vmName: vmName)
-            case nil: throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
+            switch faber_provision_backend_v1(meta.vmBackend == .tart, meta.vmBackend == .lima, meta.vmBackend == .qemuHVF, false, false) {
+            case 1: return try tartBackend.start(vmName: vmName)
+            case 2: return try limaBackend.start(vmName: vmName)
+            case 3: return try qemuBackend.start(vmName: vmName)
+            default: throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
             }
         }
     }
@@ -253,11 +255,11 @@ public struct LocalVMManager: Sendable {
         let vmName = try Self.resolvedName(name, for: platform) ?? meta.defaultVMName
 
         let result: LocalVMActionReceipt
-        switch meta.vmBackend {
-        case .tart: result = try tartBackend.stop(vmName: vmName)
-        case .lima: result = try limaBackend.stop(vmName: vmName)
-        case .qemuHVF: result = try qemuBackend.stop(vmName: vmName)
-        case nil: throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
+        switch faber_provision_backend_v1(meta.vmBackend == .tart, meta.vmBackend == .lima, meta.vmBackend == .qemuHVF, false, false) {
+        case 1: result = try tartBackend.stop(vmName: vmName)
+        case 2: result = try limaBackend.stop(vmName: vmName)
+        case 3: result = try qemuBackend.stop(vmName: vmName)
+        default: throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
         }
         if Self.releasesStoppedGuest(result) {
             let id = reservationID(platform.rawValue, vmName)
@@ -427,10 +429,11 @@ public struct LocalVMManager: Sendable {
 
     private func inventoryGuest(_ platform: LivePlatform, _ name: String,
                                 requireBackend: Bool = false) throws -> VMInventoryGuest? {
-        switch PlatformCapabilityMetadata.descriptor(for: platform).vmBackend {
-        case .tart: return try tartBackend.inventoryGuest(name: name)
-        case .lima: return try limaBackend.inventoryGuest(name: name, requireBackend: requireBackend)
-        case .qemuHVF, nil: return nil
+        let backend = PlatformCapabilityMetadata.descriptor(for: platform).vmBackend
+        switch faber_provision_backend_v1(backend == .tart, backend == .lima, backend == .qemuHVF, false, false) {
+        case 1: return try tartBackend.inventoryGuest(name: name)
+        case 2: return try limaBackend.inventoryGuest(name: name, requireBackend: requireBackend)
+        default: return nil
         }
     }
 

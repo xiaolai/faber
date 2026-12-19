@@ -108,6 +108,32 @@ struct QualifiedDesktopAndProvisionTests {
         #expect(rejected.links.isEmpty)
     }
 
+    @Test("Headroom saturates for oversized inventories and ignores negative clone counts")
+    func headroomBoundaries() {
+        #expect(TargetProvisioner.requiredHeadroomBytes(platform: "windows", activeHeavyClones: .max) == Int64.max)
+        #expect(TargetProvisioner.requiredHeadroomBytes(platform: "linux", activeHeavyClones: -1) ==
+                TargetProvisioner.requiredHeadroomBytes(platform: "linux", activeHeavyClones: 0))
+    }
+
+    @Test("Named Linux guests reject templates that only install Sway", arguments: ["gnome", "kde"])
+    func requiresDesktopShell(_ desktop: String) throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executor = RecordingExecutor()
+        var provisioner = makeProvisioner(executor: executor, vmRoot: root.appending(path: "vms"),
+            downloads: root.appending(path: "Downloads"), runners: root.appending(path: "runners.json"))
+        let asset = "stacks/linux/faber-linux-desktop.yaml"
+        let yaml = try String(contentsOf: packageRoot().appending(path: asset), encoding: .utf8)
+        let altered = root.appending(path: asset)
+        try FileManager.default.createDirectory(at: altered.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let command = desktop == "gnome" ? "/usr/bin/gnome-shell" : "/usr/bin/kwin_wayland"
+        try yaml.replacingOccurrences(of: command, with: "/usr/bin/sway").write(to: altered, atomically: true, encoding: .utf8)
+        provisioner.sourceRoot = root
+        let plan = provisioner.provision(platform: "linux", name: "faber-linux-" + desktop)
+        #expect(plan.exitCode == 3)
+        #expect(executor.commands.isEmpty)
+    }
+
     @Test("Web, Linux, and macOS plans stay pinned and do not launch tools during dry-run")
     func desktopAndWebPlans() throws {
         let root = try tempDir()
@@ -295,7 +321,13 @@ struct QualifiedDesktopAndProvisionTests {
         try Data([0x51, 0x46, 0x49, 0xFB, 0x00, 0x01]).write(to: qcow)
         let imported = provisioner.importImage(platform: "windows", path: qcow.path, name: "faber-windows", execute: true)
         #expect(imported.exitCode == 0 && imported.status == "imported")
-        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("vms/windows/faber-windows/Win11_ARM64.qcow2").path))
+        let staged = root.appendingPathComponent("vms/windows/faber-windows/Win11_ARM64.qcow2")
+        let expected = try Data(contentsOf: qcow)
+        for source in [staged, qcow] {
+            let repeated = provisioner.importImage(platform: "windows", path: source.path, name: "faber-windows", execute: true)
+            #expect(repeated.exitCode == 0)
+            #expect(try Data(contentsOf: staged) == expected)
+        }
 
         let harmony = provisioner.importImage(platform: "harmony", path: root.appending(path: "missing.dmg").path)
         #expect(harmony.exitCode == 3)

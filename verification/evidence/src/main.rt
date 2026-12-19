@@ -245,6 +245,788 @@ pub fn provenance_route(rows: u64, session: u64, project: u64) -> u64
     if rows == 0 { 0 } else if session != 0 { 1 } else if project != 0 { 2 } else { 3 }
 }
 
+#[total]
+pub fn vm_signal(gone: u64, live: u64, owned: u64, same: u64) -> u64
+    ensures { gone ≡ 0 → live ≡ 0 → owned ≡ 0 → same ≡ 0 → result ≡ 0 }
+    ensures { gone ≡ 0 → live ≡ 0 → owned ≡ 0 → same ≡ 1 → result ≡ 0 }
+    ensures { gone ≡ 0 → live ≡ 0 → owned ≡ 1 → same ≡ 0 → result ≡ 0 }
+    ensures { gone ≡ 0 → live ≡ 0 → owned ≡ 1 → same ≡ 1 → result ≡ 0 }
+    ensures { gone ≡ 0 → live ≡ 1 → owned ≡ 0 → same ≡ 0 → result ≡ 0 }
+    ensures { gone ≡ 0 → live ≡ 1 → owned ≡ 0 → same ≡ 1 → result ≡ 0 }
+    ensures { gone ≡ 0 → live ≡ 1 → owned ≡ 1 → same ≡ 0 → result ≡ 0 }
+    ensures { gone ≡ 0 → live ≡ 1 → owned ≡ 1 → same ≡ 1 → result ≡ 2 }
+    ensures { gone ≡ 1 → live ≡ 0 → owned ≡ 0 → same ≡ 0 → result ≡ 1 }
+    ensures { gone ≡ 1 → live ≡ 0 → owned ≡ 0 → same ≡ 1 → result ≡ 1 }
+    ensures { gone ≡ 1 → live ≡ 0 → owned ≡ 1 → same ≡ 0 → result ≡ 1 }
+    ensures { gone ≡ 1 → live ≡ 0 → owned ≡ 1 → same ≡ 1 → result ≡ 1 }
+    ensures { gone ≡ 1 → live ≡ 1 → owned ≡ 0 → same ≡ 0 → result ≡ 1 }
+    ensures { gone ≡ 1 → live ≡ 1 → owned ≡ 0 → same ≡ 1 → result ≡ 1 }
+    ensures { gone ≡ 1 → live ≡ 1 → owned ≡ 1 → same ≡ 0 → result ≡ 1 }
+    ensures { gone ≡ 1 → live ≡ 1 → owned ≡ 1 → same ≡ 1 → result ≡ 1 }
+{
+    if gone != 0 { 1 } else if live == 1 && owned == 1 && same == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn pid_cleanup(missing: u64, same: u64) -> u64
+    ensures { missing ≡ 0 → same ≡ 0 → result ≡ 0 }
+    ensures { missing ≡ 0 → same ≡ 1 → result ≡ 2 }
+    ensures { missing ≡ 1 → same ≡ 0 → result ≡ 1 }
+    ensures { missing ≡ 1 → same ≡ 1 → result ≡ 1 }
+{
+    if missing != 0 { 1 } else if same == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn guest_setup(checkpoint: u64, qemu: u64, measured: u64, equal: u64) -> u64
+    ensures { checkpoint ≡ 0 → qemu ≡ 0 → measured ≡ 0 → equal ≡ 0 → result ≡ 0 }
+    ensures { checkpoint ≡ 0 → qemu ≡ 0 → measured ≡ 0 → equal ≡ 1 → result ≡ 0 }
+    ensures { checkpoint ≡ 0 → qemu ≡ 0 → measured ≡ 1 → equal ≡ 0 → result ≡ 2 }
+    ensures { checkpoint ≡ 0 → qemu ≡ 0 → measured ≡ 1 → equal ≡ 1 → result ≡ 0 }
+    ensures { checkpoint ≡ 0 → qemu ≡ 1 → measured ≡ 0 → equal ≡ 0 → result ≡ 0 }
+    ensures { checkpoint ≡ 0 → qemu ≡ 1 → measured ≡ 0 → equal ≡ 1 → result ≡ 0 }
+    ensures { checkpoint ≡ 0 → qemu ≡ 1 → measured ≡ 1 → equal ≡ 0 → result ≡ 2 }
+    ensures { checkpoint ≡ 0 → qemu ≡ 1 → measured ≡ 1 → equal ≡ 1 → result ≡ 0 }
+    ensures { checkpoint ≡ 1 → qemu ≡ 0 → measured ≡ 0 → equal ≡ 0 → result ≡ 1 }
+    ensures { checkpoint ≡ 1 → qemu ≡ 0 → measured ≡ 0 → equal ≡ 1 → result ≡ 1 }
+    ensures { checkpoint ≡ 1 → qemu ≡ 0 → measured ≡ 1 → equal ≡ 0 → result ≡ 1 }
+    ensures { checkpoint ≡ 1 → qemu ≡ 0 → measured ≡ 1 → equal ≡ 1 → result ≡ 1 }
+    ensures { checkpoint ≡ 1 → qemu ≡ 1 → measured ≡ 0 → equal ≡ 0 → result ≡ 1 }
+    ensures { checkpoint ≡ 1 → qemu ≡ 1 → measured ≡ 0 → equal ≡ 1 → result ≡ 1 }
+    ensures { checkpoint ≡ 1 → qemu ≡ 1 → measured ≡ 1 → equal ≡ 0 → result ≡ 2 }
+    ensures { checkpoint ≡ 1 → qemu ≡ 1 → measured ≡ 1 → equal ≡ 1 → result ≡ 0 }
+{
+    if checkpoint == 1 && (qemu == 0 || measured == 0) { 1 } else if measured == 1 && equal == 0 { 2 } else { 0 }
+}
+
+#[total]
+pub fn vm_template(existing: u64, desktop: u64, custom: u64) -> u64
+    ensures { existing ≡ 0 → desktop ≡ 0 → custom ≡ 0 → result ≡ 4 }
+    ensures { existing ≡ 0 → desktop ≡ 0 → custom ≡ 1 → result ≡ 3 }
+    ensures { existing ≡ 0 → desktop ≡ 1 → custom ≡ 0 → result ≡ 2 }
+    ensures { existing ≡ 0 → desktop ≡ 1 → custom ≡ 1 → result ≡ 1 }
+    ensures { existing ≡ 1 → desktop ≡ 0 → custom ≡ 0 → result ≡ 0 }
+    ensures { existing ≡ 1 → desktop ≡ 0 → custom ≡ 1 → result ≡ 0 }
+    ensures { existing ≡ 1 → desktop ≡ 1 → custom ≡ 0 → result ≡ 0 }
+    ensures { existing ≡ 1 → desktop ≡ 1 → custom ≡ 1 → result ≡ 0 }
+{
+    if existing != 0 { 0 } else if desktop != 0 { if custom != 0 { 1 } else { 2 } } else if custom != 0 { 3 } else { 4 }
+}
+
+#[total]
+pub fn backend(tart: u64, lima: u64, qemu: u64, resolve: u64, fetch: u64) -> u64
+    ensures { tart ≡ 0 → lima ≡ 0 → qemu ≡ 0 → resolve ≡ 0 → fetch ≡ 0 → result ≡ 0 }
+    ensures { tart ≡ 0 → lima ≡ 0 → qemu ≡ 0 → resolve ≡ 0 → fetch ≡ 1 → result ≡ 0 }
+    ensures { tart ≡ 0 → lima ≡ 0 → qemu ≡ 0 → resolve ≡ 1 → fetch ≡ 0 → result ≡ 0 }
+    ensures { tart ≡ 0 → lima ≡ 0 → qemu ≡ 0 → resolve ≡ 1 → fetch ≡ 1 → result ≡ 0 }
+    ensures { tart ≡ 0 → lima ≡ 0 → qemu ≡ 1 → resolve ≡ 0 → fetch ≡ 0 → result ≡ 3 }
+    ensures { tart ≡ 0 → lima ≡ 0 → qemu ≡ 1 → resolve ≡ 0 → fetch ≡ 1 → result ≡ 3 }
+    ensures { tart ≡ 0 → lima ≡ 0 → qemu ≡ 1 → resolve ≡ 1 → fetch ≡ 0 → result ≡ 4 }
+    ensures { tart ≡ 0 → lima ≡ 0 → qemu ≡ 1 → resolve ≡ 1 → fetch ≡ 1 → result ≡ 3 }
+    ensures { tart ≡ 0 → lima ≡ 1 → qemu ≡ 0 → resolve ≡ 0 → fetch ≡ 0 → result ≡ 2 }
+    ensures { tart ≡ 0 → lima ≡ 1 → qemu ≡ 0 → resolve ≡ 0 → fetch ≡ 1 → result ≡ 2 }
+    ensures { tart ≡ 0 → lima ≡ 1 → qemu ≡ 0 → resolve ≡ 1 → fetch ≡ 0 → result ≡ 2 }
+    ensures { tart ≡ 0 → lima ≡ 1 → qemu ≡ 0 → resolve ≡ 1 → fetch ≡ 1 → result ≡ 2 }
+    ensures { tart ≡ 0 → lima ≡ 1 → qemu ≡ 1 → resolve ≡ 0 → fetch ≡ 0 → result ≡ 2 }
+    ensures { tart ≡ 0 → lima ≡ 1 → qemu ≡ 1 → resolve ≡ 0 → fetch ≡ 1 → result ≡ 2 }
+    ensures { tart ≡ 0 → lima ≡ 1 → qemu ≡ 1 → resolve ≡ 1 → fetch ≡ 0 → result ≡ 2 }
+    ensures { tart ≡ 0 → lima ≡ 1 → qemu ≡ 1 → resolve ≡ 1 → fetch ≡ 1 → result ≡ 2 }
+    ensures { tart ≡ 1 → lima ≡ 0 → qemu ≡ 0 → resolve ≡ 0 → fetch ≡ 0 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 0 → qemu ≡ 0 → resolve ≡ 0 → fetch ≡ 1 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 0 → qemu ≡ 0 → resolve ≡ 1 → fetch ≡ 0 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 0 → qemu ≡ 0 → resolve ≡ 1 → fetch ≡ 1 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 0 → qemu ≡ 1 → resolve ≡ 0 → fetch ≡ 0 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 0 → qemu ≡ 1 → resolve ≡ 0 → fetch ≡ 1 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 0 → qemu ≡ 1 → resolve ≡ 1 → fetch ≡ 0 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 0 → qemu ≡ 1 → resolve ≡ 1 → fetch ≡ 1 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 1 → qemu ≡ 0 → resolve ≡ 0 → fetch ≡ 0 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 1 → qemu ≡ 0 → resolve ≡ 0 → fetch ≡ 1 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 1 → qemu ≡ 0 → resolve ≡ 1 → fetch ≡ 0 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 1 → qemu ≡ 0 → resolve ≡ 1 → fetch ≡ 1 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 1 → qemu ≡ 1 → resolve ≡ 0 → fetch ≡ 0 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 1 → qemu ≡ 1 → resolve ≡ 0 → fetch ≡ 1 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 1 → qemu ≡ 1 → resolve ≡ 1 → fetch ≡ 0 → result ≡ 1 }
+    ensures { tart ≡ 1 → lima ≡ 1 → qemu ≡ 1 → resolve ≡ 1 → fetch ≡ 1 → result ≡ 1 }
+{
+    if tart != 0 { 1 } else if lima != 0 { 2 } else if qemu == 0 { 0 } else if resolve == 1 && fetch == 0 { 4 } else { 3 }
+}
+
+#[total]
+pub fn linux_isolation(placeholder: u64, marker: u64, mounts: u64, agent: u64) -> u64
+    ensures { placeholder ≡ 0 → marker ≡ 0 → mounts ≡ 0 → agent ≡ 0 → result ≡ 0 }
+    ensures { placeholder ≡ 0 → marker ≡ 0 → mounts ≡ 0 → agent ≡ 1 → result ≡ 0 }
+    ensures { placeholder ≡ 0 → marker ≡ 0 → mounts ≡ 1 → agent ≡ 0 → result ≡ 0 }
+    ensures { placeholder ≡ 0 → marker ≡ 0 → mounts ≡ 1 → agent ≡ 1 → result ≡ 0 }
+    ensures { placeholder ≡ 0 → marker ≡ 1 → mounts ≡ 0 → agent ≡ 0 → result ≡ 0 }
+    ensures { placeholder ≡ 0 → marker ≡ 1 → mounts ≡ 0 → agent ≡ 1 → result ≡ 0 }
+    ensures { placeholder ≡ 0 → marker ≡ 1 → mounts ≡ 1 → agent ≡ 0 → result ≡ 0 }
+    ensures { placeholder ≡ 0 → marker ≡ 1 → mounts ≡ 1 → agent ≡ 1 → result ≡ 0 }
+    ensures { placeholder ≡ 1 → marker ≡ 0 → mounts ≡ 0 → agent ≡ 0 → result ≡ 0 }
+    ensures { placeholder ≡ 1 → marker ≡ 0 → mounts ≡ 0 → agent ≡ 1 → result ≡ 0 }
+    ensures { placeholder ≡ 1 → marker ≡ 0 → mounts ≡ 1 → agent ≡ 0 → result ≡ 0 }
+    ensures { placeholder ≡ 1 → marker ≡ 0 → mounts ≡ 1 → agent ≡ 1 → result ≡ 0 }
+    ensures { placeholder ≡ 1 → marker ≡ 1 → mounts ≡ 0 → agent ≡ 0 → result ≡ 0 }
+    ensures { placeholder ≡ 1 → marker ≡ 1 → mounts ≡ 0 → agent ≡ 1 → result ≡ 0 }
+    ensures { placeholder ≡ 1 → marker ≡ 1 → mounts ≡ 1 → agent ≡ 0 → result ≡ 0 }
+    ensures { placeholder ≡ 1 → marker ≡ 1 → mounts ≡ 1 → agent ≡ 1 → result ≡ 1 }
+{
+    if placeholder == 1 && marker == 1 && mounts == 1 && agent == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn origin(secure: u64, exact: u64, suffix: u64) -> u64
+    ensures { secure ≡ 0 → exact ≡ 0 → suffix ≡ 0 → result ≡ 0 }
+    ensures { secure ≡ 0 → exact ≡ 0 → suffix ≡ 1 → result ≡ 0 }
+    ensures { secure ≡ 0 → exact ≡ 1 → suffix ≡ 0 → result ≡ 0 }
+    ensures { secure ≡ 0 → exact ≡ 1 → suffix ≡ 1 → result ≡ 0 }
+    ensures { secure ≡ 1 → exact ≡ 0 → suffix ≡ 0 → result ≡ 0 }
+    ensures { secure ≡ 1 → exact ≡ 0 → suffix ≡ 1 → result ≡ 1 }
+    ensures { secure ≡ 1 → exact ≡ 1 → suffix ≡ 0 → result ≡ 1 }
+    ensures { secure ≡ 1 → exact ≡ 1 → suffix ≡ 1 → result ≡ 1 }
+{
+    if secure == 1 && (exact == 1 || suffix == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn portable_file(regular: u64, folder: u64, clean: u64) -> u64
+    ensures { regular ≡ 0 → folder ≡ 0 → clean ≡ 0 → result ≡ 0 }
+    ensures { regular ≡ 0 → folder ≡ 0 → clean ≡ 1 → result ≡ 0 }
+    ensures { regular ≡ 0 → folder ≡ 1 → clean ≡ 0 → result ≡ 0 }
+    ensures { regular ≡ 0 → folder ≡ 1 → clean ≡ 1 → result ≡ 1 }
+    ensures { regular ≡ 1 → folder ≡ 0 → clean ≡ 0 → result ≡ 0 }
+    ensures { regular ≡ 1 → folder ≡ 0 → clean ≡ 1 → result ≡ 1 }
+    ensures { regular ≡ 1 → folder ≡ 1 → clean ≡ 0 → result ≡ 0 }
+    ensures { regular ≡ 1 → folder ≡ 1 → clean ≡ 1 → result ≡ 1 }
+{
+    if clean == 1 && (regular == 1 || folder == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn digest_check(present: u64, valid: u64, matches: u64, required: u64, sidecar: u64) -> u64
+    ensures { present ≡ 0 → valid ≡ 0 → matches ≡ 0 → required ≡ 0 → sidecar ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → valid ≡ 0 → matches ≡ 0 → required ≡ 0 → sidecar ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 0 → matches ≡ 0 → required ≡ 1 → sidecar ≡ 0 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 0 → matches ≡ 0 → required ≡ 1 → sidecar ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 0 → matches ≡ 1 → required ≡ 0 → sidecar ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → valid ≡ 0 → matches ≡ 1 → required ≡ 0 → sidecar ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 0 → matches ≡ 1 → required ≡ 1 → sidecar ≡ 0 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 0 → matches ≡ 1 → required ≡ 1 → sidecar ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 1 → matches ≡ 0 → required ≡ 0 → sidecar ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → valid ≡ 1 → matches ≡ 0 → required ≡ 0 → sidecar ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 1 → matches ≡ 0 → required ≡ 1 → sidecar ≡ 0 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 1 → matches ≡ 0 → required ≡ 1 → sidecar ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 1 → matches ≡ 1 → required ≡ 0 → sidecar ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → valid ≡ 1 → matches ≡ 1 → required ≡ 0 → sidecar ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 1 → matches ≡ 1 → required ≡ 1 → sidecar ≡ 0 → result ≡ 3 }
+    ensures { present ≡ 0 → valid ≡ 1 → matches ≡ 1 → required ≡ 1 → sidecar ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 1 → valid ≡ 0 → matches ≡ 0 → required ≡ 0 → sidecar ≡ 0 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 0 → matches ≡ 0 → required ≡ 0 → sidecar ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 0 → matches ≡ 0 → required ≡ 1 → sidecar ≡ 0 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 0 → matches ≡ 0 → required ≡ 1 → sidecar ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 0 → matches ≡ 1 → required ≡ 0 → sidecar ≡ 0 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 0 → matches ≡ 1 → required ≡ 0 → sidecar ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 0 → matches ≡ 1 → required ≡ 1 → sidecar ≡ 0 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 0 → matches ≡ 1 → required ≡ 1 → sidecar ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 1 → matches ≡ 0 → required ≡ 0 → sidecar ≡ 0 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 1 → matches ≡ 0 → required ≡ 0 → sidecar ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 1 → matches ≡ 0 → required ≡ 1 → sidecar ≡ 0 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 1 → matches ≡ 0 → required ≡ 1 → sidecar ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 1 → valid ≡ 1 → matches ≡ 1 → required ≡ 0 → sidecar ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 1 → valid ≡ 1 → matches ≡ 1 → required ≡ 0 → sidecar ≡ 1 → result ≡ 1 }
+    ensures { present ≡ 1 → valid ≡ 1 → matches ≡ 1 → required ≡ 1 → sidecar ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 1 → valid ≡ 1 → matches ≡ 1 → required ≡ 1 → sidecar ≡ 1 → result ≡ 1 }
+{
+    if present != 0 { if valid == 1 && matches == 1 { 1 } else { 2 } } else if required != 0 || sidecar != 0 { 3 } else { 1 }
+}
+
+#[total]
+pub fn mobile_input(stable: u64, local: u64, valid: u64) -> u64
+    ensures { stable ≡ 0 → local ≡ 0 → valid ≡ 0 → result ≡ 0 }
+    ensures { stable ≡ 0 → local ≡ 0 → valid ≡ 1 → result ≡ 0 }
+    ensures { stable ≡ 0 → local ≡ 1 → valid ≡ 0 → result ≡ 0 }
+    ensures { stable ≡ 0 → local ≡ 1 → valid ≡ 1 → result ≡ 0 }
+    ensures { stable ≡ 1 → local ≡ 0 → valid ≡ 0 → result ≡ 0 }
+    ensures { stable ≡ 1 → local ≡ 0 → valid ≡ 1 → result ≡ 0 }
+    ensures { stable ≡ 1 → local ≡ 1 → valid ≡ 0 → result ≡ 0 }
+    ensures { stable ≡ 1 → local ≡ 1 → valid ≡ 1 → result ≡ 1 }
+{
+    if stable == 1 && local == 1 && valid == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn android_image(version: u64, abi: u64, tag: u64, payload: u64) -> u64
+    ensures { version ≡ 0 → abi ≡ 0 → tag ≡ 0 → payload ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 0 → abi ≡ 0 → tag ≡ 0 → payload ≡ 1 → result ≡ 0 }
+    ensures { version ≡ 0 → abi ≡ 0 → tag ≡ 1 → payload ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 0 → abi ≡ 0 → tag ≡ 1 → payload ≡ 1 → result ≡ 0 }
+    ensures { version ≡ 0 → abi ≡ 1 → tag ≡ 0 → payload ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 0 → abi ≡ 1 → tag ≡ 0 → payload ≡ 1 → result ≡ 0 }
+    ensures { version ≡ 0 → abi ≡ 1 → tag ≡ 1 → payload ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 0 → abi ≡ 1 → tag ≡ 1 → payload ≡ 1 → result ≡ 0 }
+    ensures { version ≡ 1 → abi ≡ 0 → tag ≡ 0 → payload ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 1 → abi ≡ 0 → tag ≡ 0 → payload ≡ 1 → result ≡ 0 }
+    ensures { version ≡ 1 → abi ≡ 0 → tag ≡ 1 → payload ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 1 → abi ≡ 0 → tag ≡ 1 → payload ≡ 1 → result ≡ 0 }
+    ensures { version ≡ 1 → abi ≡ 1 → tag ≡ 0 → payload ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 1 → abi ≡ 1 → tag ≡ 0 → payload ≡ 1 → result ≡ 0 }
+    ensures { version ≡ 1 → abi ≡ 1 → tag ≡ 1 → payload ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 1 → abi ≡ 1 → tag ≡ 1 → payload ≡ 1 → result ≡ 1 }
+{
+    if version == 1 && abi == 1 && tag == 1 && payload == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn android_device(image: u64, abi: u64, profile: u64, hinge: u64) -> u64
+    ensures { image ≡ 0 → abi ≡ 0 → profile ≡ 0 → hinge ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 0 → abi ≡ 0 → profile ≡ 0 → hinge ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 0 → abi ≡ 0 → profile ≡ 1 → hinge ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 0 → abi ≡ 0 → profile ≡ 1 → hinge ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 0 → abi ≡ 1 → profile ≡ 0 → hinge ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 0 → abi ≡ 1 → profile ≡ 0 → hinge ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 0 → abi ≡ 1 → profile ≡ 1 → hinge ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 0 → abi ≡ 1 → profile ≡ 1 → hinge ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 1 → abi ≡ 0 → profile ≡ 0 → hinge ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 1 → abi ≡ 0 → profile ≡ 0 → hinge ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 1 → abi ≡ 0 → profile ≡ 1 → hinge ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 1 → abi ≡ 0 → profile ≡ 1 → hinge ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 1 → abi ≡ 1 → profile ≡ 0 → hinge ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 1 → abi ≡ 1 → profile ≡ 0 → hinge ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 1 → abi ≡ 1 → profile ≡ 1 → hinge ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 1 → abi ≡ 1 → profile ≡ 1 → hinge ≡ 1 → result ≡ 1 }
+{
+    if image == 1 && abi == 1 && profile == 1 && hinge == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn ios_pin(identifier: u64, version: u64, available: u64) -> u64
+    ensures { identifier ≡ 0 → version ≡ 0 → available ≡ 0 → result ≡ 0 }
+    ensures { identifier ≡ 0 → version ≡ 0 → available ≡ 1 → result ≡ 0 }
+    ensures { identifier ≡ 0 → version ≡ 1 → available ≡ 0 → result ≡ 0 }
+    ensures { identifier ≡ 0 → version ≡ 1 → available ≡ 1 → result ≡ 0 }
+    ensures { identifier ≡ 1 → version ≡ 0 → available ≡ 0 → result ≡ 0 }
+    ensures { identifier ≡ 1 → version ≡ 0 → available ≡ 1 → result ≡ 0 }
+    ensures { identifier ≡ 1 → version ≡ 1 → available ≡ 0 → result ≡ 0 }
+    ensures { identifier ≡ 1 → version ≡ 1 → available ≡ 1 → result ≡ 1 }
+{
+    if identifier == 1 && version == 1 && available == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn wda_cache(plan: u64, exists: u64) -> u64
+    ensures { plan ≡ 0 → exists ≡ 0 → result ≡ 3 }
+    ensures { plan ≡ 0 → exists ≡ 1 → result ≡ 2 }
+    ensures { plan ≡ 1 → exists ≡ 0 → result ≡ 1 }
+    ensures { plan ≡ 1 → exists ≡ 1 → result ≡ 1 }
+{
+    if plan == 1 { 1 } else if exists != 0 { 2 } else { 3 }
+}
+
+#[total]
+pub fn harmony_candidate(image: u64, explicit: u64, checksum: u64) -> u64
+    ensures { image ≡ 0 → explicit ≡ 0 → checksum ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 0 → explicit ≡ 0 → checksum ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 0 → explicit ≡ 1 → checksum ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 0 → explicit ≡ 1 → checksum ≡ 1 → result ≡ 0 }
+    ensures { image ≡ 1 → explicit ≡ 0 → checksum ≡ 0 → result ≡ 0 }
+    ensures { image ≡ 1 → explicit ≡ 0 → checksum ≡ 1 → result ≡ 1 }
+    ensures { image ≡ 1 → explicit ≡ 1 → checksum ≡ 0 → result ≡ 1 }
+    ensures { image ≡ 1 → explicit ≡ 1 → checksum ≡ 1 → result ≡ 1 }
+{
+    if image == 1 && (explicit == 1 || checksum == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn harmony_portal(path: u64, execute: u64) -> u64
+    ensures { path ≡ 0 → execute ≡ 0 → result ≡ 4 }
+    ensures { path ≡ 0 → execute ≡ 1 → result ≡ 3 }
+    ensures { path ≡ 1 → execute ≡ 0 → result ≡ 2 }
+    ensures { path ≡ 1 → execute ≡ 1 → result ≡ 1 }
+{
+    if path != 0 { if execute != 0 { 1 } else { 2 } } else if execute != 0 { 3 } else { 4 }
+}
+
+#[total]
+pub fn installation(same: u64, mobile: u64, runtime: u64, sdk: u64, paths: u64) -> u64
+    ensures { same ≡ 0 → mobile ≡ 0 → runtime ≡ 0 → sdk ≡ 0 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 0 → runtime ≡ 0 → sdk ≡ 0 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 0 → runtime ≡ 0 → sdk ≡ 1 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 0 → runtime ≡ 0 → sdk ≡ 1 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 0 → runtime ≡ 1 → sdk ≡ 0 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 0 → runtime ≡ 1 → sdk ≡ 0 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 0 → runtime ≡ 1 → sdk ≡ 1 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 0 → runtime ≡ 1 → sdk ≡ 1 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 1 → runtime ≡ 0 → sdk ≡ 0 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 1 → runtime ≡ 0 → sdk ≡ 0 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 1 → runtime ≡ 0 → sdk ≡ 1 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 1 → runtime ≡ 0 → sdk ≡ 1 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 1 → runtime ≡ 1 → sdk ≡ 0 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 1 → runtime ≡ 1 → sdk ≡ 0 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 1 → runtime ≡ 1 → sdk ≡ 1 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → mobile ≡ 1 → runtime ≡ 1 → sdk ≡ 1 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 0 → runtime ≡ 0 → sdk ≡ 0 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 0 → runtime ≡ 0 → sdk ≡ 0 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 0 → runtime ≡ 0 → sdk ≡ 1 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 0 → runtime ≡ 0 → sdk ≡ 1 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 0 → runtime ≡ 1 → sdk ≡ 0 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 0 → runtime ≡ 1 → sdk ≡ 0 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 0 → runtime ≡ 1 → sdk ≡ 1 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 0 → runtime ≡ 1 → sdk ≡ 1 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 1 → runtime ≡ 0 → sdk ≡ 0 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 1 → runtime ≡ 0 → sdk ≡ 0 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 1 → runtime ≡ 0 → sdk ≡ 1 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 1 → runtime ≡ 0 → sdk ≡ 1 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 1 → runtime ≡ 1 → sdk ≡ 0 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 1 → runtime ≡ 1 → sdk ≡ 0 → paths ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 1 → runtime ≡ 1 → sdk ≡ 1 → paths ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → mobile ≡ 1 → runtime ≡ 1 → sdk ≡ 1 → paths ≡ 1 → result ≡ 1 }
+{
+    if same == 1 && mobile == 1 && runtime == 1 && sdk == 1 && paths == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn lan_golden(host: u64, file: u64, digest: u64, matches: u64) -> u64
+    ensures { host ≡ 0 → file ≡ 0 → digest ≡ 0 → matches ≡ 0 → result ≡ 1 }
+    ensures { host ≡ 0 → file ≡ 0 → digest ≡ 0 → matches ≡ 1 → result ≡ 1 }
+    ensures { host ≡ 0 → file ≡ 0 → digest ≡ 1 → matches ≡ 0 → result ≡ 1 }
+    ensures { host ≡ 0 → file ≡ 0 → digest ≡ 1 → matches ≡ 1 → result ≡ 1 }
+    ensures { host ≡ 0 → file ≡ 1 → digest ≡ 0 → matches ≡ 0 → result ≡ 1 }
+    ensures { host ≡ 0 → file ≡ 1 → digest ≡ 0 → matches ≡ 1 → result ≡ 1 }
+    ensures { host ≡ 0 → file ≡ 1 → digest ≡ 1 → matches ≡ 0 → result ≡ 1 }
+    ensures { host ≡ 0 → file ≡ 1 → digest ≡ 1 → matches ≡ 1 → result ≡ 1 }
+    ensures { host ≡ 1 → file ≡ 0 → digest ≡ 0 → matches ≡ 0 → result ≡ 2 }
+    ensures { host ≡ 1 → file ≡ 0 → digest ≡ 0 → matches ≡ 1 → result ≡ 2 }
+    ensures { host ≡ 1 → file ≡ 0 → digest ≡ 1 → matches ≡ 0 → result ≡ 2 }
+    ensures { host ≡ 1 → file ≡ 0 → digest ≡ 1 → matches ≡ 1 → result ≡ 2 }
+    ensures { host ≡ 1 → file ≡ 1 → digest ≡ 0 → matches ≡ 0 → result ≡ 3 }
+    ensures { host ≡ 1 → file ≡ 1 → digest ≡ 0 → matches ≡ 1 → result ≡ 3 }
+    ensures { host ≡ 1 → file ≡ 1 → digest ≡ 1 → matches ≡ 0 → result ≡ 4 }
+    ensures { host ≡ 1 → file ≡ 1 → digest ≡ 1 → matches ≡ 1 → result ≡ 0 }
+{
+    if host == 0 { 1 } else if file == 0 { 2 } else if digest == 0 { 3 } else if matches == 0 { 4 } else { 0 }
+}
+
+#[total]
+pub fn windows_import(symlink: u64, intel: u64, arch: u64, magic: u64) -> u64
+    ensures { symlink ≡ 0 → intel ≡ 0 → arch ≡ 0 → magic ≡ 0 → result ≡ 3 }
+    ensures { symlink ≡ 0 → intel ≡ 0 → arch ≡ 0 → magic ≡ 1 → result ≡ 3 }
+    ensures { symlink ≡ 0 → intel ≡ 0 → arch ≡ 1 → magic ≡ 0 → result ≡ 4 }
+    ensures { symlink ≡ 0 → intel ≡ 0 → arch ≡ 1 → magic ≡ 1 → result ≡ 0 }
+    ensures { symlink ≡ 0 → intel ≡ 1 → arch ≡ 0 → magic ≡ 0 → result ≡ 2 }
+    ensures { symlink ≡ 0 → intel ≡ 1 → arch ≡ 0 → magic ≡ 1 → result ≡ 2 }
+    ensures { symlink ≡ 0 → intel ≡ 1 → arch ≡ 1 → magic ≡ 0 → result ≡ 2 }
+    ensures { symlink ≡ 0 → intel ≡ 1 → arch ≡ 1 → magic ≡ 1 → result ≡ 2 }
+    ensures { symlink ≡ 1 → intel ≡ 0 → arch ≡ 0 → magic ≡ 0 → result ≡ 1 }
+    ensures { symlink ≡ 1 → intel ≡ 0 → arch ≡ 0 → magic ≡ 1 → result ≡ 1 }
+    ensures { symlink ≡ 1 → intel ≡ 0 → arch ≡ 1 → magic ≡ 0 → result ≡ 1 }
+    ensures { symlink ≡ 1 → intel ≡ 0 → arch ≡ 1 → magic ≡ 1 → result ≡ 1 }
+    ensures { symlink ≡ 1 → intel ≡ 1 → arch ≡ 0 → magic ≡ 0 → result ≡ 1 }
+    ensures { symlink ≡ 1 → intel ≡ 1 → arch ≡ 0 → magic ≡ 1 → result ≡ 1 }
+    ensures { symlink ≡ 1 → intel ≡ 1 → arch ≡ 1 → magic ≡ 0 → result ≡ 1 }
+    ensures { symlink ≡ 1 → intel ≡ 1 → arch ≡ 1 → magic ≡ 1 → result ≡ 1 }
+{
+    if symlink != 0 { 1 } else if intel != 0 { 2 } else if arch == 0 { 3 } else if magic == 0 { 4 } else { 0 }
+}
+
+#[total]
+pub fn vm_source(cache: u64, download: u64, lan: u64) -> u64
+    ensures { cache ≡ 0 → download ≡ 0 → lan ≡ 0 → result ≡ 4 }
+    ensures { cache ≡ 0 → download ≡ 0 → lan ≡ 1 → result ≡ 3 }
+    ensures { cache ≡ 0 → download ≡ 1 → lan ≡ 0 → result ≡ 2 }
+    ensures { cache ≡ 0 → download ≡ 1 → lan ≡ 1 → result ≡ 2 }
+    ensures { cache ≡ 1 → download ≡ 0 → lan ≡ 0 → result ≡ 1 }
+    ensures { cache ≡ 1 → download ≡ 0 → lan ≡ 1 → result ≡ 1 }
+    ensures { cache ≡ 1 → download ≡ 1 → lan ≡ 0 → result ≡ 1 }
+    ensures { cache ≡ 1 → download ≡ 1 → lan ≡ 1 → result ≡ 1 }
+{
+    if cache != 0 { 1 } else if download != 0 { 2 } else if lan != 0 { 3 } else { 4 }
+}
+
+#[total]
+pub fn vm_inventory(existing: u64, paused: u64, running: u64) -> u64
+    ensures { existing ≡ 0 → paused ≡ 0 → running ≡ 0 → result ≡ 1 }
+    ensures { existing ≡ 0 → paused ≡ 0 → running ≡ 1 → result ≡ 1 }
+    ensures { existing ≡ 0 → paused ≡ 1 → running ≡ 0 → result ≡ 1 }
+    ensures { existing ≡ 0 → paused ≡ 1 → running ≡ 1 → result ≡ 1 }
+    ensures { existing ≡ 1 → paused ≡ 0 → running ≡ 0 → result ≡ 4 }
+    ensures { existing ≡ 1 → paused ≡ 0 → running ≡ 1 → result ≡ 3 }
+    ensures { existing ≡ 1 → paused ≡ 1 → running ≡ 0 → result ≡ 2 }
+    ensures { existing ≡ 1 → paused ≡ 1 → running ≡ 1 → result ≡ 2 }
+{
+    if existing == 0 { 1 } else if paused != 0 { 2 } else if running != 0 { 3 } else { 4 }
+}
+
+#[total]
+pub fn sim_action(present: u64, multiple: u64) -> u64
+    ensures { present ≡ 0 → multiple ≡ 0 → result ≡ 2 }
+    ensures { present ≡ 0 → multiple ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → multiple ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 1 → multiple ≡ 1 → result ≡ 0 }
+{
+    if multiple != 0 { 0 } else if present != 0 { 1 } else { 2 }
+}
+
+#[total]
+pub fn mobile_device(exists: u64, execute: u64, preferred: u64, fallback: u64) -> u64
+    ensures { exists ≡ 0 → execute ≡ 0 → preferred ≡ 0 → fallback ≡ 0 → result ≡ 2 }
+    ensures { exists ≡ 0 → execute ≡ 0 → preferred ≡ 0 → fallback ≡ 1 → result ≡ 2 }
+    ensures { exists ≡ 0 → execute ≡ 0 → preferred ≡ 1 → fallback ≡ 0 → result ≡ 2 }
+    ensures { exists ≡ 0 → execute ≡ 0 → preferred ≡ 1 → fallback ≡ 1 → result ≡ 2 }
+    ensures { exists ≡ 0 → execute ≡ 1 → preferred ≡ 0 → fallback ≡ 0 → result ≡ 0 }
+    ensures { exists ≡ 0 → execute ≡ 1 → preferred ≡ 0 → fallback ≡ 1 → result ≡ 3 }
+    ensures { exists ≡ 0 → execute ≡ 1 → preferred ≡ 1 → fallback ≡ 0 → result ≡ 2 }
+    ensures { exists ≡ 0 → execute ≡ 1 → preferred ≡ 1 → fallback ≡ 1 → result ≡ 2 }
+    ensures { exists ≡ 1 → execute ≡ 0 → preferred ≡ 0 → fallback ≡ 0 → result ≡ 1 }
+    ensures { exists ≡ 1 → execute ≡ 0 → preferred ≡ 0 → fallback ≡ 1 → result ≡ 1 }
+    ensures { exists ≡ 1 → execute ≡ 0 → preferred ≡ 1 → fallback ≡ 0 → result ≡ 1 }
+    ensures { exists ≡ 1 → execute ≡ 0 → preferred ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+    ensures { exists ≡ 1 → execute ≡ 1 → preferred ≡ 0 → fallback ≡ 0 → result ≡ 1 }
+    ensures { exists ≡ 1 → execute ≡ 1 → preferred ≡ 0 → fallback ≡ 1 → result ≡ 1 }
+    ensures { exists ≡ 1 → execute ≡ 1 → preferred ≡ 1 → fallback ≡ 0 → result ≡ 1 }
+    ensures { exists ≡ 1 → execute ≡ 1 → preferred ≡ 1 → fallback ≡ 1 → result ≡ 1 }
+{
+    if exists != 0 { 1 } else if execute == 0 || preferred != 0 { 2 } else if fallback != 0 { 3 } else { 0 }
+}
+
+#[total]
+pub fn runtime_format(ios: u64, regular: u64, directory: u64, dmg: u64, bundle: u64) -> u64
+    ensures { ios ≡ 0 → regular ≡ 0 → directory ≡ 0 → dmg ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 0 → directory ≡ 0 → dmg ≡ 0 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 0 → directory ≡ 0 → dmg ≡ 1 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 0 → directory ≡ 0 → dmg ≡ 1 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 0 → directory ≡ 1 → dmg ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 0 → directory ≡ 1 → dmg ≡ 0 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 0 → directory ≡ 1 → dmg ≡ 1 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 0 → directory ≡ 1 → dmg ≡ 1 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 1 → directory ≡ 0 → dmg ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 1 → directory ≡ 0 → dmg ≡ 0 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 1 → directory ≡ 0 → dmg ≡ 1 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 1 → directory ≡ 0 → dmg ≡ 1 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 1 → directory ≡ 1 → dmg ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 1 → directory ≡ 1 → dmg ≡ 0 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 1 → directory ≡ 1 → dmg ≡ 1 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 0 → regular ≡ 1 → directory ≡ 1 → dmg ≡ 1 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 0 → directory ≡ 0 → dmg ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 0 → directory ≡ 0 → dmg ≡ 0 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 0 → directory ≡ 0 → dmg ≡ 1 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 0 → directory ≡ 0 → dmg ≡ 1 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 0 → directory ≡ 1 → dmg ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 0 → directory ≡ 1 → dmg ≡ 0 → bundle ≡ 1 → result ≡ 2 }
+    ensures { ios ≡ 1 → regular ≡ 0 → directory ≡ 1 → dmg ≡ 1 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 0 → directory ≡ 1 → dmg ≡ 1 → bundle ≡ 1 → result ≡ 2 }
+    ensures { ios ≡ 1 → regular ≡ 1 → directory ≡ 0 → dmg ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 1 → directory ≡ 0 → dmg ≡ 0 → bundle ≡ 1 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 1 → directory ≡ 0 → dmg ≡ 1 → bundle ≡ 0 → result ≡ 1 }
+    ensures { ios ≡ 1 → regular ≡ 1 → directory ≡ 0 → dmg ≡ 1 → bundle ≡ 1 → result ≡ 1 }
+    ensures { ios ≡ 1 → regular ≡ 1 → directory ≡ 1 → dmg ≡ 0 → bundle ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 1 → regular ≡ 1 → directory ≡ 1 → dmg ≡ 0 → bundle ≡ 1 → result ≡ 2 }
+    ensures { ios ≡ 1 → regular ≡ 1 → directory ≡ 1 → dmg ≡ 1 → bundle ≡ 0 → result ≡ 1 }
+    ensures { ios ≡ 1 → regular ≡ 1 → directory ≡ 1 → dmg ≡ 1 → bundle ≡ 1 → result ≡ 1 }
+{
+    if ios == 0 { 0 } else if dmg == 1 && regular == 1 { 1 } else if bundle == 1 && directory == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn harmony_source(tools: u64, installer: u64, provided: u64) -> u64
+    ensures { tools ≡ 0 → installer ≡ 0 → provided ≡ 0 → result ≡ 1 }
+    ensures { tools ≡ 0 → installer ≡ 0 → provided ≡ 1 → result ≡ 1 }
+    ensures { tools ≡ 0 → installer ≡ 1 → provided ≡ 0 → result ≡ 4 }
+    ensures { tools ≡ 0 → installer ≡ 1 → provided ≡ 1 → result ≡ 2 }
+    ensures { tools ≡ 1 → installer ≡ 0 → provided ≡ 0 → result ≡ 3 }
+    ensures { tools ≡ 1 → installer ≡ 0 → provided ≡ 1 → result ≡ 2 }
+    ensures { tools ≡ 1 → installer ≡ 1 → provided ≡ 0 → result ≡ 3 }
+    ensures { tools ≡ 1 → installer ≡ 1 → provided ≡ 1 → result ≡ 2 }
+{
+    if tools == 0 && installer == 0 { 1 } else if provided != 0 { 2 } else if tools != 0 { 3 } else { 4 }
+}
+
+#[total]
+pub fn harmony_cli(supported: u64, list: u64, start: u64, create: u64) -> u64
+    ensures { supported ≡ 0 → list ≡ 0 → start ≡ 0 → create ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 0 → list ≡ 0 → start ≡ 0 → create ≡ 1 → result ≡ 0 }
+    ensures { supported ≡ 0 → list ≡ 0 → start ≡ 1 → create ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 0 → list ≡ 0 → start ≡ 1 → create ≡ 1 → result ≡ 0 }
+    ensures { supported ≡ 0 → list ≡ 1 → start ≡ 0 → create ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 0 → list ≡ 1 → start ≡ 0 → create ≡ 1 → result ≡ 0 }
+    ensures { supported ≡ 0 → list ≡ 1 → start ≡ 1 → create ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 0 → list ≡ 1 → start ≡ 1 → create ≡ 1 → result ≡ 0 }
+    ensures { supported ≡ 1 → list ≡ 0 → start ≡ 0 → create ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 1 → list ≡ 0 → start ≡ 0 → create ≡ 1 → result ≡ 0 }
+    ensures { supported ≡ 1 → list ≡ 0 → start ≡ 1 → create ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 1 → list ≡ 0 → start ≡ 1 → create ≡ 1 → result ≡ 0 }
+    ensures { supported ≡ 1 → list ≡ 1 → start ≡ 0 → create ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 1 → list ≡ 1 → start ≡ 0 → create ≡ 1 → result ≡ 0 }
+    ensures { supported ≡ 1 → list ≡ 1 → start ≡ 1 → create ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 1 → list ≡ 1 → start ≡ 1 → create ≡ 1 → result ≡ 1 }
+{
+    if supported == 1 && list == 1 && start == 1 && create == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn harmony_verify(app: u64) -> u64
+    ensures { app ≡ 0 → result ≡ 2 }
+    ensures { app ≡ 1 → result ≡ 1 }
+{
+    if app != 0 { 1 } else { 2 }
+}
+
+#[total]
+pub fn vm_iso(resolve: u64, local: u64, fetch: u64) -> u64
+    ensures { resolve ≡ 0 → local ≡ 0 → fetch ≡ 0 → result ≡ 5 }
+    ensures { resolve ≡ 0 → local ≡ 0 → fetch ≡ 1 → result ≡ 4 }
+    ensures { resolve ≡ 0 → local ≡ 1 → fetch ≡ 0 → result ≡ 3 }
+    ensures { resolve ≡ 0 → local ≡ 1 → fetch ≡ 1 → result ≡ 3 }
+    ensures { resolve ≡ 1 → local ≡ 0 → fetch ≡ 0 → result ≡ 2 }
+    ensures { resolve ≡ 1 → local ≡ 0 → fetch ≡ 1 → result ≡ 2 }
+    ensures { resolve ≡ 1 → local ≡ 1 → fetch ≡ 0 → result ≡ 1 }
+    ensures { resolve ≡ 1 → local ≡ 1 → fetch ≡ 1 → result ≡ 1 }
+{
+    if resolve != 0 && local != 0 { 1 } else if resolve != 0 { 2 } else if local != 0 { 3 } else if fetch != 0 { 4 } else { 5 }
+}
+
+#[total]
+pub fn vm_qualification(tool: u64, installed: u64, image: u64, required: u64) -> u64
+    ensures { tool ≡ 0 → installed ≡ 0 → image ≡ 0 → required ≡ 0 → result ≡ 0 }
+    ensures { tool ≡ 0 → installed ≡ 0 → image ≡ 0 → required ≡ 1 → result ≡ 0 }
+    ensures { tool ≡ 0 → installed ≡ 0 → image ≡ 1 → required ≡ 0 → result ≡ 0 }
+    ensures { tool ≡ 0 → installed ≡ 0 → image ≡ 1 → required ≡ 1 → result ≡ 0 }
+    ensures { tool ≡ 0 → installed ≡ 1 → image ≡ 0 → required ≡ 0 → result ≡ 0 }
+    ensures { tool ≡ 0 → installed ≡ 1 → image ≡ 0 → required ≡ 1 → result ≡ 0 }
+    ensures { tool ≡ 0 → installed ≡ 1 → image ≡ 1 → required ≡ 0 → result ≡ 0 }
+    ensures { tool ≡ 0 → installed ≡ 1 → image ≡ 1 → required ≡ 1 → result ≡ 0 }
+    ensures { tool ≡ 1 → installed ≡ 0 → image ≡ 0 → required ≡ 0 → result ≡ 2 }
+    ensures { tool ≡ 1 → installed ≡ 0 → image ≡ 0 → required ≡ 1 → result ≡ 0 }
+    ensures { tool ≡ 1 → installed ≡ 0 → image ≡ 1 → required ≡ 0 → result ≡ 2 }
+    ensures { tool ≡ 1 → installed ≡ 0 → image ≡ 1 → required ≡ 1 → result ≡ 2 }
+    ensures { tool ≡ 1 → installed ≡ 1 → image ≡ 0 → required ≡ 0 → result ≡ 1 }
+    ensures { tool ≡ 1 → installed ≡ 1 → image ≡ 0 → required ≡ 1 → result ≡ 1 }
+    ensures { tool ≡ 1 → installed ≡ 1 → image ≡ 1 → required ≡ 0 → result ≡ 1 }
+    ensures { tool ≡ 1 → installed ≡ 1 → image ≡ 1 → required ≡ 1 → result ≡ 1 }
+{
+    if tool == 0 { 0 } else if installed != 0 { 1 } else if required != 0 && image == 0 { 0 } else { 2 }
+}
+
+#[total]
+pub fn vm_proof(success: u64, fingerprint: u64) -> u64
+    ensures { success ≡ 0 → fingerprint ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 0 → fingerprint ≡ 1 → result ≡ 0 }
+    ensures { success ≡ 1 → fingerprint ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 1 → fingerprint ≡ 1 → result ≡ 1 }
+{
+    if success == 1 && fingerprint == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn vm_catalog(arm: u64, windows: u64, secure: u64, approved: u64) -> u64
+    ensures { arm ≡ 0 → windows ≡ 0 → secure ≡ 0 → approved ≡ 0 → result ≡ 0 }
+    ensures { arm ≡ 0 → windows ≡ 0 → secure ≡ 0 → approved ≡ 1 → result ≡ 0 }
+    ensures { arm ≡ 0 → windows ≡ 0 → secure ≡ 1 → approved ≡ 0 → result ≡ 0 }
+    ensures { arm ≡ 0 → windows ≡ 0 → secure ≡ 1 → approved ≡ 1 → result ≡ 0 }
+    ensures { arm ≡ 0 → windows ≡ 1 → secure ≡ 0 → approved ≡ 0 → result ≡ 0 }
+    ensures { arm ≡ 0 → windows ≡ 1 → secure ≡ 0 → approved ≡ 1 → result ≡ 0 }
+    ensures { arm ≡ 0 → windows ≡ 1 → secure ≡ 1 → approved ≡ 0 → result ≡ 0 }
+    ensures { arm ≡ 0 → windows ≡ 1 → secure ≡ 1 → approved ≡ 1 → result ≡ 0 }
+    ensures { arm ≡ 1 → windows ≡ 0 → secure ≡ 0 → approved ≡ 0 → result ≡ 0 }
+    ensures { arm ≡ 1 → windows ≡ 0 → secure ≡ 0 → approved ≡ 1 → result ≡ 0 }
+    ensures { arm ≡ 1 → windows ≡ 0 → secure ≡ 1 → approved ≡ 0 → result ≡ 0 }
+    ensures { arm ≡ 1 → windows ≡ 0 → secure ≡ 1 → approved ≡ 1 → result ≡ 0 }
+    ensures { arm ≡ 1 → windows ≡ 1 → secure ≡ 0 → approved ≡ 0 → result ≡ 2 }
+    ensures { arm ≡ 1 → windows ≡ 1 → secure ≡ 0 → approved ≡ 1 → result ≡ 2 }
+    ensures { arm ≡ 1 → windows ≡ 1 → secure ≡ 1 → approved ≡ 0 → result ≡ 2 }
+    ensures { arm ≡ 1 → windows ≡ 1 → secure ≡ 1 → approved ≡ 1 → result ≡ 1 }
+{
+    if arm == 0 || windows == 0 { 0 } else if secure == 0 || approved == 0 { 2 } else { 1 }
+}
+
+#[total]
+pub fn vm_watcher(images: u64, image: u64, checksum: u64) -> u64
+    ensures { images ≡ 0 → image ≡ 0 → checksum ≡ 0 → result ≡ 1 }
+    ensures { images ≡ 0 → image ≡ 0 → checksum ≡ 1 → result ≡ 1 }
+    ensures { images ≡ 0 → image ≡ 1 → checksum ≡ 0 → result ≡ 0 }
+    ensures { images ≡ 0 → image ≡ 1 → checksum ≡ 1 → result ≡ 0 }
+    ensures { images ≡ 1 → image ≡ 0 → checksum ≡ 0 → result ≡ 0 }
+    ensures { images ≡ 1 → image ≡ 0 → checksum ≡ 1 → result ≡ 0 }
+    ensures { images ≡ 1 → image ≡ 1 → checksum ≡ 0 → result ≡ 0 }
+    ensures { images ≡ 1 → image ≡ 1 → checksum ≡ 1 → result ≡ 1 }
+{
+    if images == 0 && image == 0 { 1 } else if images == 1 && image == 1 && checksum == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn vm_required(shared: u64, gnome: u64, kde: u64, native: u64) -> u64
+    ensures { shared ≡ 0 → gnome ≡ 0 → kde ≡ 0 → native ≡ 0 → result ≡ 0 }
+    ensures { shared ≡ 0 → gnome ≡ 0 → kde ≡ 0 → native ≡ 1 → result ≡ 0 }
+    ensures { shared ≡ 0 → gnome ≡ 0 → kde ≡ 1 → native ≡ 0 → result ≡ 0 }
+    ensures { shared ≡ 0 → gnome ≡ 0 → kde ≡ 1 → native ≡ 1 → result ≡ 0 }
+    ensures { shared ≡ 0 → gnome ≡ 1 → kde ≡ 0 → native ≡ 0 → result ≡ 0 }
+    ensures { shared ≡ 0 → gnome ≡ 1 → kde ≡ 0 → native ≡ 1 → result ≡ 0 }
+    ensures { shared ≡ 0 → gnome ≡ 1 → kde ≡ 1 → native ≡ 0 → result ≡ 0 }
+    ensures { shared ≡ 0 → gnome ≡ 1 → kde ≡ 1 → native ≡ 1 → result ≡ 0 }
+    ensures { shared ≡ 1 → gnome ≡ 0 → kde ≡ 0 → native ≡ 0 → result ≡ 1 }
+    ensures { shared ≡ 1 → gnome ≡ 0 → kde ≡ 0 → native ≡ 1 → result ≡ 1 }
+    ensures { shared ≡ 1 → gnome ≡ 0 → kde ≡ 1 → native ≡ 0 → result ≡ 0 }
+    ensures { shared ≡ 1 → gnome ≡ 0 → kde ≡ 1 → native ≡ 1 → result ≡ 1 }
+    ensures { shared ≡ 1 → gnome ≡ 1 → kde ≡ 0 → native ≡ 0 → result ≡ 0 }
+    ensures { shared ≡ 1 → gnome ≡ 1 → kde ≡ 0 → native ≡ 1 → result ≡ 1 }
+    ensures { shared ≡ 1 → gnome ≡ 1 → kde ≡ 1 → native ≡ 0 → result ≡ 0 }
+    ensures { shared ≡ 1 → gnome ≡ 1 → kde ≡ 1 → native ≡ 1 → result ≡ 1 }
+{
+    if shared == 0 { 0 } else if gnome == 0 && kde == 0 { 1 } else if native == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn vm_checkpoint(checkpoint: u64, supported: u64, name: u64, local: u64) -> u64
+    ensures { checkpoint ≡ 0 → supported ≡ 0 → name ≡ 0 → local ≡ 0 → result ≡ 1 }
+    ensures { checkpoint ≡ 0 → supported ≡ 0 → name ≡ 0 → local ≡ 1 → result ≡ 1 }
+    ensures { checkpoint ≡ 0 → supported ≡ 0 → name ≡ 1 → local ≡ 0 → result ≡ 1 }
+    ensures { checkpoint ≡ 0 → supported ≡ 0 → name ≡ 1 → local ≡ 1 → result ≡ 1 }
+    ensures { checkpoint ≡ 0 → supported ≡ 1 → name ≡ 0 → local ≡ 0 → result ≡ 1 }
+    ensures { checkpoint ≡ 0 → supported ≡ 1 → name ≡ 0 → local ≡ 1 → result ≡ 1 }
+    ensures { checkpoint ≡ 0 → supported ≡ 1 → name ≡ 1 → local ≡ 0 → result ≡ 1 }
+    ensures { checkpoint ≡ 0 → supported ≡ 1 → name ≡ 1 → local ≡ 1 → result ≡ 1 }
+    ensures { checkpoint ≡ 1 → supported ≡ 0 → name ≡ 0 → local ≡ 0 → result ≡ 0 }
+    ensures { checkpoint ≡ 1 → supported ≡ 0 → name ≡ 0 → local ≡ 1 → result ≡ 0 }
+    ensures { checkpoint ≡ 1 → supported ≡ 0 → name ≡ 1 → local ≡ 0 → result ≡ 0 }
+    ensures { checkpoint ≡ 1 → supported ≡ 0 → name ≡ 1 → local ≡ 1 → result ≡ 0 }
+    ensures { checkpoint ≡ 1 → supported ≡ 1 → name ≡ 0 → local ≡ 0 → result ≡ 2 }
+    ensures { checkpoint ≡ 1 → supported ≡ 1 → name ≡ 0 → local ≡ 1 → result ≡ 2 }
+    ensures { checkpoint ≡ 1 → supported ≡ 1 → name ≡ 1 → local ≡ 0 → result ≡ 2 }
+    ensures { checkpoint ≡ 1 → supported ≡ 1 → name ≡ 1 → local ≡ 1 → result ≡ 1 }
+{
+    if checkpoint == 0 { 1 } else if supported == 0 { 0 } else if name == 1 && local == 1 { 1 } else { 2 }
+}
+
+#[total]
+pub fn vm_can_start(existing: u64, running: u64, paused: u64) -> u64
+    ensures { existing ≡ 0 → running ≡ 0 → paused ≡ 0 → result ≡ 1 }
+    ensures { existing ≡ 0 → running ≡ 0 → paused ≡ 1 → result ≡ 1 }
+    ensures { existing ≡ 0 → running ≡ 1 → paused ≡ 0 → result ≡ 1 }
+    ensures { existing ≡ 0 → running ≡ 1 → paused ≡ 1 → result ≡ 1 }
+    ensures { existing ≡ 1 → running ≡ 0 → paused ≡ 0 → result ≡ 1 }
+    ensures { existing ≡ 1 → running ≡ 0 → paused ≡ 1 → result ≡ 0 }
+    ensures { existing ≡ 1 → running ≡ 1 → paused ≡ 0 → result ≡ 0 }
+    ensures { existing ≡ 1 → running ≡ 1 → paused ≡ 1 → result ≡ 0 }
+{
+    if existing == 0 { 1 } else if running == 1 || paused == 1 { 0 } else { 1 }
+}
+
+#[total]
+pub fn image_kind(directory: u64, packed: u64, raw: u64, optical: u64) -> u64
+    ensures { directory ≡ 0 → packed ≡ 0 → raw ≡ 0 → optical ≡ 0 → result ≡ 0 }
+    ensures { directory ≡ 0 → packed ≡ 0 → raw ≡ 0 → optical ≡ 1 → result ≡ 4 }
+    ensures { directory ≡ 0 → packed ≡ 0 → raw ≡ 1 → optical ≡ 0 → result ≡ 3 }
+    ensures { directory ≡ 0 → packed ≡ 0 → raw ≡ 1 → optical ≡ 1 → result ≡ 3 }
+    ensures { directory ≡ 0 → packed ≡ 1 → raw ≡ 0 → optical ≡ 0 → result ≡ 2 }
+    ensures { directory ≡ 0 → packed ≡ 1 → raw ≡ 0 → optical ≡ 1 → result ≡ 2 }
+    ensures { directory ≡ 0 → packed ≡ 1 → raw ≡ 1 → optical ≡ 0 → result ≡ 2 }
+    ensures { directory ≡ 0 → packed ≡ 1 → raw ≡ 1 → optical ≡ 1 → result ≡ 2 }
+    ensures { directory ≡ 1 → packed ≡ 0 → raw ≡ 0 → optical ≡ 0 → result ≡ 1 }
+    ensures { directory ≡ 1 → packed ≡ 0 → raw ≡ 0 → optical ≡ 1 → result ≡ 1 }
+    ensures { directory ≡ 1 → packed ≡ 0 → raw ≡ 1 → optical ≡ 0 → result ≡ 1 }
+    ensures { directory ≡ 1 → packed ≡ 0 → raw ≡ 1 → optical ≡ 1 → result ≡ 1 }
+    ensures { directory ≡ 1 → packed ≡ 1 → raw ≡ 0 → optical ≡ 0 → result ≡ 1 }
+    ensures { directory ≡ 1 → packed ≡ 1 → raw ≡ 0 → optical ≡ 1 → result ≡ 1 }
+    ensures { directory ≡ 1 → packed ≡ 1 → raw ≡ 1 → optical ≡ 0 → result ≡ 1 }
+    ensures { directory ≡ 1 → packed ≡ 1 → raw ≡ 1 → optical ≡ 1 → result ≡ 1 }
+{
+    if directory != 0 { 1 } else if packed != 0 { 2 } else if raw != 0 { 3 } else if optical != 0 { 4 } else { 0 }
+}
+
+#[total]
+pub fn image_stage(install: u64, download: u64, packed: u64, raw: u64, execute: u64) -> u64
+    ensures { install ≡ 0 → download ≡ 0 → packed ≡ 0 → raw ≡ 0 → execute ≡ 0 → result ≡ 5 }
+    ensures { install ≡ 0 → download ≡ 0 → packed ≡ 0 → raw ≡ 0 → execute ≡ 1 → result ≡ 5 }
+    ensures { install ≡ 0 → download ≡ 0 → packed ≡ 0 → raw ≡ 1 → execute ≡ 0 → result ≡ 5 }
+    ensures { install ≡ 0 → download ≡ 0 → packed ≡ 0 → raw ≡ 1 → execute ≡ 1 → result ≡ 4 }
+    ensures { install ≡ 0 → download ≡ 0 → packed ≡ 1 → raw ≡ 0 → execute ≡ 0 → result ≡ 3 }
+    ensures { install ≡ 0 → download ≡ 0 → packed ≡ 1 → raw ≡ 0 → execute ≡ 1 → result ≡ 3 }
+    ensures { install ≡ 0 → download ≡ 0 → packed ≡ 1 → raw ≡ 1 → execute ≡ 0 → result ≡ 3 }
+    ensures { install ≡ 0 → download ≡ 0 → packed ≡ 1 → raw ≡ 1 → execute ≡ 1 → result ≡ 3 }
+    ensures { install ≡ 0 → download ≡ 1 → packed ≡ 0 → raw ≡ 0 → execute ≡ 0 → result ≡ 5 }
+    ensures { install ≡ 0 → download ≡ 1 → packed ≡ 0 → raw ≡ 0 → execute ≡ 1 → result ≡ 5 }
+    ensures { install ≡ 0 → download ≡ 1 → packed ≡ 0 → raw ≡ 1 → execute ≡ 0 → result ≡ 5 }
+    ensures { install ≡ 0 → download ≡ 1 → packed ≡ 0 → raw ≡ 1 → execute ≡ 1 → result ≡ 4 }
+    ensures { install ≡ 0 → download ≡ 1 → packed ≡ 1 → raw ≡ 0 → execute ≡ 0 → result ≡ 3 }
+    ensures { install ≡ 0 → download ≡ 1 → packed ≡ 1 → raw ≡ 0 → execute ≡ 1 → result ≡ 3 }
+    ensures { install ≡ 0 → download ≡ 1 → packed ≡ 1 → raw ≡ 1 → execute ≡ 0 → result ≡ 3 }
+    ensures { install ≡ 0 → download ≡ 1 → packed ≡ 1 → raw ≡ 1 → execute ≡ 1 → result ≡ 3 }
+    ensures { install ≡ 1 → download ≡ 0 → packed ≡ 0 → raw ≡ 0 → execute ≡ 0 → result ≡ 2 }
+    ensures { install ≡ 1 → download ≡ 0 → packed ≡ 0 → raw ≡ 0 → execute ≡ 1 → result ≡ 2 }
+    ensures { install ≡ 1 → download ≡ 0 → packed ≡ 0 → raw ≡ 1 → execute ≡ 0 → result ≡ 2 }
+    ensures { install ≡ 1 → download ≡ 0 → packed ≡ 0 → raw ≡ 1 → execute ≡ 1 → result ≡ 2 }
+    ensures { install ≡ 1 → download ≡ 0 → packed ≡ 1 → raw ≡ 0 → execute ≡ 0 → result ≡ 2 }
+    ensures { install ≡ 1 → download ≡ 0 → packed ≡ 1 → raw ≡ 0 → execute ≡ 1 → result ≡ 2 }
+    ensures { install ≡ 1 → download ≡ 0 → packed ≡ 1 → raw ≡ 1 → execute ≡ 0 → result ≡ 2 }
+    ensures { install ≡ 1 → download ≡ 0 → packed ≡ 1 → raw ≡ 1 → execute ≡ 1 → result ≡ 2 }
+    ensures { install ≡ 1 → download ≡ 1 → packed ≡ 0 → raw ≡ 0 → execute ≡ 0 → result ≡ 1 }
+    ensures { install ≡ 1 → download ≡ 1 → packed ≡ 0 → raw ≡ 0 → execute ≡ 1 → result ≡ 1 }
+    ensures { install ≡ 1 → download ≡ 1 → packed ≡ 0 → raw ≡ 1 → execute ≡ 0 → result ≡ 1 }
+    ensures { install ≡ 1 → download ≡ 1 → packed ≡ 0 → raw ≡ 1 → execute ≡ 1 → result ≡ 1 }
+    ensures { install ≡ 1 → download ≡ 1 → packed ≡ 1 → raw ≡ 0 → execute ≡ 0 → result ≡ 1 }
+    ensures { install ≡ 1 → download ≡ 1 → packed ≡ 1 → raw ≡ 0 → execute ≡ 1 → result ≡ 1 }
+    ensures { install ≡ 1 → download ≡ 1 → packed ≡ 1 → raw ≡ 1 → execute ≡ 0 → result ≡ 1 }
+    ensures { install ≡ 1 → download ≡ 1 → packed ≡ 1 → raw ≡ 1 → execute ≡ 1 → result ≡ 1 }
+{
+    if install == 1 && download == 1 { 1 } else if install != 0 { 2 } else if packed != 0 { 3 } else if raw == 1 && execute == 1 { 4 } else { 5 }
+}
+
+#[total]
+pub fn image_unattend(tpm: u64, online: u64, account: u64) -> u64
+    ensures { tpm ≡ 0 → online ≡ 0 → account ≡ 0 → result ≡ 0 }
+    ensures { tpm ≡ 0 → online ≡ 0 → account ≡ 1 → result ≡ 0 }
+    ensures { tpm ≡ 0 → online ≡ 1 → account ≡ 0 → result ≡ 0 }
+    ensures { tpm ≡ 0 → online ≡ 1 → account ≡ 1 → result ≡ 0 }
+    ensures { tpm ≡ 1 → online ≡ 0 → account ≡ 0 → result ≡ 0 }
+    ensures { tpm ≡ 1 → online ≡ 0 → account ≡ 1 → result ≡ 0 }
+    ensures { tpm ≡ 1 → online ≡ 1 → account ≡ 0 → result ≡ 0 }
+    ensures { tpm ≡ 1 → online ≡ 1 → account ≡ 1 → result ≡ 1 }
+{
+    if tpm == 1 && online == 1 && account == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn image_produced(execute: u64, exists: u64) -> u64
+    ensures { execute ≡ 0 → exists ≡ 0 → result ≡ 1 }
+    ensures { execute ≡ 0 → exists ≡ 1 → result ≡ 1 }
+    ensures { execute ≡ 1 → exists ≡ 0 → result ≡ 0 }
+    ensures { execute ≡ 1 → exists ≡ 1 → result ≡ 1 }
+{
+    if execute == 0 || exists == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn image_golden(link: u64, sidecar: u64, agrees: u64) -> u64
+    ensures { link ≡ 0 → sidecar ≡ 0 → agrees ≡ 0 → result ≡ 2 }
+    ensures { link ≡ 0 → sidecar ≡ 0 → agrees ≡ 1 → result ≡ 2 }
+    ensures { link ≡ 0 → sidecar ≡ 1 → agrees ≡ 0 → result ≡ 3 }
+    ensures { link ≡ 0 → sidecar ≡ 1 → agrees ≡ 1 → result ≡ 0 }
+    ensures { link ≡ 1 → sidecar ≡ 0 → agrees ≡ 0 → result ≡ 1 }
+    ensures { link ≡ 1 → sidecar ≡ 0 → agrees ≡ 1 → result ≡ 1 }
+    ensures { link ≡ 1 → sidecar ≡ 1 → agrees ≡ 0 → result ≡ 1 }
+    ensures { link ≡ 1 → sidecar ≡ 1 → agrees ≡ 1 → result ≡ 1 }
+{
+    if link != 0 { 1 } else if sidecar == 0 { 2 } else if agrees == 0 { 3 } else { 0 }
+}
+
+#[total]
+pub fn image_copy(same: u64, present: u64) -> u64
+    ensures { same ≡ 0 → present ≡ 0 → result ≡ 2 }
+    ensures { same ≡ 0 → present ≡ 1 → result ≡ 1 }
+    ensures { same ≡ 1 → present ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → present ≡ 1 → result ≡ 0 }
+{
+    if same != 0 { 0 } else if present != 0 { 1 } else { 2 }
+}
+
+#[total]
+pub fn disk_admit(equal: u64, greater: u64) -> u64
+    ensures { equal ≡ 0 → greater ≡ 0 → result ≡ 0 }
+    ensures { equal ≡ 0 → greater ≡ 1 → result ≡ 1 }
+    ensures { equal ≡ 1 → greater ≡ 0 → result ≡ 1 }
+    ensures { equal ≡ 1 → greater ≡ 1 → result ≡ 1 }
+{
+    if equal == 1 || greater == 1 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -268,7 +1050,7 @@ fn main() {
         let complete: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let eligible = gate(unique, visible, enabled, gradable, rules, route, frame);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
             replay_status(closed, expired, frozen, identity), eligible, verdict(eligible, failed, complete),
             cell(closed,expired,frozen,allow,writer,identity,failed,complete),
             summary(unique,frozen,visible,failed,complete),
@@ -286,6 +1068,9 @@ fn main() {
             job_route(closed,writer,unique,visible),
             result_route(failed,closed,expired),
             submit(frozen,failed),
-            describe_gate(closed,expired,frozen), dry_error(identity,unique,enabled), provenance_route(visible,frame,rules));
+            describe_gate(closed,expired,frozen), dry_error(identity,unique,enabled), provenance_route(visible,frame,rules),
+            vm_signal(closed,expired,frozen,allow), pid_cleanup(expired,frozen), guest_setup(frozen,allow,writer,identity), vm_template(allow,writer,identity), backend(writer,identity,unique,visible,enabled), linux_isolation(identity,unique,visible,enabled), origin(unique,visible,enabled), portable_file(visible,enabled,gradable), digest_check(enabled,gradable,rules,route,frame), mobile_input(gradable,rules,route), android_image(rules,route,frame,failed), android_device(route,frame,failed,complete), ios_pin(frame,failed,complete), wda_cache(failed,complete), harmony_candidate(complete,closed,expired), harmony_portal(closed,expired), installation(expired,frozen,allow,writer,identity), lan_golden(frozen,allow,writer,identity), windows_import(allow,writer,identity,unique), vm_source(writer,identity,unique), vm_inventory(identity,unique,visible),
+            sim_action(closed,expired), mobile_device(expired,frozen,allow,writer), runtime_format(frozen,allow,writer,identity,unique), harmony_source(allow,writer,identity), harmony_cli(writer,identity,unique,visible), harmony_verify(identity), vm_iso(unique,visible,enabled), vm_qualification(visible,enabled,gradable,rules), vm_proof(enabled,gradable), vm_catalog(gradable,rules,route,frame), vm_watcher(rules,route,frame), vm_required(route,frame,failed,complete), vm_checkpoint(frame,failed,complete,closed), vm_can_start(failed,complete,closed),
+            image_kind(closed,expired,frozen,allow), image_stage(expired,frozen,allow,writer,identity), image_unattend(frozen,allow,writer), image_produced(allow,writer), image_golden(writer,identity,unique), image_copy(identity,unique), disk_admit(unique,visible));
     }
 }

@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 extension MobileProvisioning {
@@ -33,7 +34,13 @@ extension MobileProvisioning {
         // A checksum downloaded beside an installer cannot establish publisher
         // identity. Validate Huawei's Developer ID before running any new tool.
         let requirement = "=anchor apple generic and certificate leaf[subject.OU] = \"TZEA3TN37Q\""
-        for binary in tools.app.map({ [$0] }) ?? [tools.emulator, tools.hdc] {
+        let binaries: [URL]
+        if faber_provision_harmony_verify_v1(tools.app != nil) == 1, let app = tools.app {
+            binaries = [app]
+        } else {
+            binaries = [tools.emulator, tools.hdc]
+        }
+        for binary in binaries {
             try command("huawei-signature", "Verify Huawei Developer ID.", "/usr/bin/codesign",
                         ["--verify", "--deep", "--strict", "-R", requirement, binary.path],
                         remedy: "The selected DevEco tools failed Huawei signature validation.", failureCode: 5)
@@ -96,25 +103,23 @@ extension MobileProvisioning {
     private func image(in root: URL) -> HuaweiImage? {
         var candidates: [HuaweiImage] = []
         for os in children(root) where os.lastPathComponent.wholeMatch(of: /HarmonyOS-[0-9]+(\.[0-9]+){1,3}/) != nil {
-            for phone in children(os) where ["phone_arm", "phone_arm64"].contains(phone.lastPathComponent) {
+            for phone in children(os) where ProvisionText.harmonyPhone.accepts(phone.lastPathComponent) {
                 let system = phone.appending(path: "system.img")
                 let info = phone.appending(path: "info.json")
                 guard regular(system), regular(info), let bytes = try? Data(contentsOf: info),
                       let json = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                       let value = json["apiVersion"],
                       let apiLevel = Int(String(describing: value)),
-                      Self.supportedAPIRange.contains(apiLevel),
-                      let abi = json["abi"] as? String, ["arm", "arm64", "arm64-v8a"].contains(abi) else { continue }
+                      faber_provision_harmony_api_v1(apiLevel),
+                      let abi = json["abi"] as? String, ProvisionText.harmonyABI.accepts(abi) else { continue }
                 let label = os.lastPathComponent.replacingOccurrences(of: "-", with: " ")
                 candidates.append(HuaweiImage(system: system, osVersion: "\(label)(\(apiLevel))", apiLevel: apiLevel))
             }
         }
         guard !candidates.isEmpty else { return nil }
-        let preferred = candidates.filter { $0.apiLevel == preferredAPI }
-        let pool = preferred.isEmpty ? candidates : preferred
-        return pool.max { lhs, rhs in
-            if lhs.apiLevel != rhs.apiLevel { return lhs.apiLevel < rhs.apiLevel }
-            return lhs.osVersion.localizedStandardCompare(rhs.osVersion) == .orderedAscending
+        return candidates.max { lhs, rhs in
+            faber_provision_harmony_less_v1(lhs.apiLevel, rhs.apiLevel, preferredAPI,
+                lhs.osVersion.localizedStandardCompare(rhs.osVersion) == .orderedAscending)
         }
     }
 
@@ -142,8 +147,9 @@ extension MobileProvisioning {
     }
 
     private func portal(imageOnly: Bool) throws -> [URL] {
-        guard path == nil else {
-            if execute { throw Failure(3, guidance) }
+        let action = faber_provision_harmony_portal_v1(path != nil, execute)
+        if action == 1 || action == 2 {
+            if action == 1 { throw Failure(3, guidance) }
             step("missing-package", guidance)
             return []
         }
@@ -156,7 +162,7 @@ extension MobileProvisioning {
             try command("portal", "Open the official DevEco portal for user sign-in.", "/usr/bin/open", [HarmonyDownloads.portal])
         }
         step("fsevents", "Watch Downloads using FSEvents. \(guidance)")
-        guard execute else { return [] }
+        guard action == 3 else { return [] }
         let packages = try options.waitForDownload(owner.downloadsDirectory, options.watchSeconds, imageOnly)
         guard !packages.isEmpty else { throw Failure(3, guidance) }
         return packages
@@ -170,7 +176,7 @@ extension MobileProvisioning {
         // The installer and the image may finish in either order.
         let candidates = downloads + HarmonyDownloads.scan(owner.downloadsDirectory)
         if let zip = candidates.first(where: {
-            HarmonyDownloads.kind($0) == .image && ($0 == input || HarmonyDownloads.hasChecksum($0))
+            faber_provision_harmony_candidate_v1(HarmonyDownloads.kind($0) == .image, $0 == input, HarmonyDownloads.hasChecksum($0))
         }) {
             return try installImage(zip)
         }
@@ -184,7 +190,7 @@ extension MobileProvisioning {
                   record.releaseType.lowercased() == "release",
                   let match = record.osVersion.wholeMatch(of: /HarmonyOS [0-9]+(?:\.[0-9]+){1,3}\(([0-9]+)\)/),
                   let level = Int(match.1),
-                  Self.supportedAPIRange.contains(level) else { return nil }
+                  faber_provision_harmony_api_v1(level) else { return nil }
             return (record.osVersion, level)
         }
         let chosen = matchingCatalog.first(where: { $0.apiLevel == preferredAPI })
@@ -232,10 +238,11 @@ extension MobileProvisioning {
             }
         }
         step("scan", "Inspect installed DevEco Studio, Huawei SDK and Downloads for ARM64 packages.")
-        if tools == nil && !downloads.contains(where: { HarmonyDownloads.kind($0) != .image }) {
-            downloads = try portal(imageOnly: false)
-        } else if input == nil {
-            source = tools == nil ? "downloads" : "local"
+        switch faber_provision_harmony_source_v1(tools != nil, downloads.contains { HarmonyDownloads.kind($0) != .image }, input != nil) {
+        case 1: downloads = try portal(imageOnly: false)
+        case 3: source = "local"
+        case 4: source = "downloads"
+        default: break // Explicit import retains its source.
         }
         if !execute {
             if tools == nil { step("deveco-unpack", "Validate Huawei's signature, mount DMG or extract ZIP and install DevEco Studio 6.1+ ARM64.") }
@@ -248,8 +255,10 @@ extension MobileProvisioning {
             guard let tools else { throw Failure(3, guidance) }
             try verifyTools(tools)
             let help = try command("cli-proof", "Confirm headless DevEco 6.1+ CLI capabilities.", tools.emulator.path, ["-help"])
-            guard HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: help, sdkPackageVersion: packageVersion(tools)),
-                  ["-list", "-start", "-create"].allSatisfy({ help.localizedCaseInsensitiveContains($0) }) else {
+            guard faber_provision_harmony_cli_v1(
+                HarmonyOSLiveAdapter.isHeadlessCLISupported(versionOutput: help, sdkPackageVersion: packageVersion(tools)),
+                help.localizedCaseInsensitiveContains("-list"), help.localizedCaseInsensitiveContains("-start"),
+                help.localizedCaseInsensitiveContains("-create")) else {
                 throw Failure(5, guidance)
             }
             if selected == nil {
@@ -277,9 +286,8 @@ extension MobileProvisioning {
     /// DevEco Studio `Emulator -create` rejects hyphens (`-`) and other non-identifier characters
     /// with `Device create fail`. Restrict generated HVD names strictly to `[A-Za-z0-9_]`.
     static func sanitizeHVDName(_ raw: String) -> String {
-        let sanitized = String(raw.map { ch -> Character in
-            (ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_")) ? ch : "_"
-        })
-        return sanitized.isEmpty ? "faber_harmony" : sanitized
+        guard !raw.utf8.contains(0), let name = faber_provision_hvd_v1(raw) else { return "faber_harmony" }
+        defer { faber_provision_release_v1(name) }
+        return String(cString: name)
     }
 }

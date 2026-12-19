@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -7,9 +8,11 @@ enum LinuxDesktopTemplate {
     static let asset = "stacks/linux/faber-linux-desktop.yaml"
 
     static func profile(_ instance: String) -> LinuxDesktop? {
-        LinuxDesktop.allCases.first {
-            let base = "faber-linux-\($0.rawValue)"
-            return instance == base || instance == FaberRuntimeProfile.dev.vmNamePrefix + base
+        guard !instance.utf8.contains(0) else { return nil }
+        switch faber_provision_desktop_v1(instance, FaberRuntimeProfile.dev.vmNamePrefix) {
+        case 1: return .gnome
+        case 2: return .kde
+        default: return nil
         }
     }
 
@@ -27,10 +30,7 @@ enum LinuxDesktopTemplate {
     static func memoryGiB(ceilingBytes: UInt64 = ResourceGovernor.shared.ceilingBytes) -> Int {
         let baseline = ResourceGovernor.baselineBytes
         let overhead = ResourceGovernor.Reservation(platform: .linux, guestRAMBytes: 0).ramBytes
-        guard ceilingBytes > baseline else { return 1 }
-        let share = (ceilingBytes - baseline) / 2
-        guard share > overhead else { return 1 }
-        return min(4, max(1, Int((share - overhead) / ResourceGovernor.gib)))
+        return faber_provision_ram_v1(ceilingBytes, baseline, overhead)
     }
 
     /// Reuse the same package and service definitions on older, mount-free
@@ -53,13 +53,11 @@ enum LinuxDesktopTemplate {
 
     static func render(_ desktop: LinuxDesktop, from url: URL, memoryGiB: Int) throws -> String {
         let template = try String(contentsOf: url, encoding: .utf8)
-        guard template.contains("@FABER_DESKTOP@"), template.contains("/etc/faber-desktop"),
-              template.contains("mounts: []"), template.contains("forwardAgent: false") else {
+        guard !template.utf8.contains(0), let yaml = faber_provision_render_v1(template, desktop.rawValue, memoryGiB) else {
             throw LiveRuntimeError.ioFailed("Invalid isolated Linux desktop template.")
         }
-        return template
-            .replacingOccurrences(of: "@FABER_DESKTOP@", with: desktop.rawValue)
-            .replacingOccurrences(of: "memory: \"1GiB\"", with: "memory: \"\(memoryGiB)GiB\"")
+        defer { faber_provision_release_v1(yaml) }
+        return String(cString: yaml)
     }
 }
 
@@ -146,8 +144,10 @@ public struct LimaBackend: Sendable {
             let matches = guests.filter { $0.name == name }
             if namedResult && !guests.isEmpty && matches.isEmpty { throw unavailable }
             if let guest = matches.first {
-                guard matches.count == 1, ["running", "stopped", "paused"].contains(guest.status.lowercased()),
-                      guest.memory.map({ (1...1024 * ResourceGovernor.gib).contains($0) }) ?? true
+                guard faber_provision_guest_memory_v1(
+                    matches.count, ["running", "stopped", "paused"].contains(guest.status.lowercased()),
+                    guest.memory != nil, guest.memory ?? 0
+                )
                 else { throw unavailable }
                 return .init(state: guest.status.lowercased(), memoryBytes: guest.memory, vmType: guest.vmType)
             }
@@ -183,11 +183,12 @@ public struct LimaBackend: Sendable {
         var commands: [String] = []
 
         let desktop = LinuxDesktopTemplate.profile(vmName)
-        if existing == nil {
-            let templateRef = image?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let templateRef = image?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let choice = faber_provision_vm_template_v1(existing != nil, desktop != nil, templateRef?.isEmpty == false)
+        if choice != 0 {
             let resolvedTemplate: String = try {
                 if let desktop {
-                    guard templateRef?.isEmpty != false else {
+                    guard choice == 2 else {
                         throw LiveRuntimeError.invalidInput("Managed Linux desktop names require the Faber template. Use a different name with --image.")
                     }
                     guard let source = FaberPaths.resolveBundledAssetPath(relative: LinuxDesktopTemplate.asset) else {
@@ -198,7 +199,7 @@ public struct LimaBackend: Sendable {
                     try yaml.write(to: path, atomically: true, encoding: .utf8)
                     return path.path
                 }
-                if let templateRef, !templateRef.isEmpty {
+                if choice == 3, let templateRef {
                     return templateRef
                 }
                 if let bundledYAML = Self.resolveBundledLinuxTemplatePath() {
@@ -224,10 +225,12 @@ public struct LimaBackend: Sendable {
 
         if existing == nil {
             let created = try inventoryGuest(name: vmName, requireBackend: checkpointable)
-            if checkpointable && (created?.vmType != "qemu" || created?.memoryBytes == nil) {
+            let check = faber_provision_guest_setup_v1(checkpointable, created?.vmType == "qemu",
+                                                        created?.memoryBytes != nil, created?.memoryBytes == reservedRAM)
+            if check == 1 {
                 throw LiveRuntimeError.ioFailed("Lima did not confirm the requested QEMU guest and memory. Guest was not started.")
             }
-            if let measured = created?.memoryBytes, measured != reservedRAM {
+            if check == 2 {
                 throw LiveRuntimeError.ioFailed("Lima did not apply the requested RAM allocation. Guest was not started.")
             }
         }
@@ -241,7 +244,7 @@ public struct LimaBackend: Sendable {
         )
 
         let startSpec = try LinuxLiveAdapter(executor: executor).buildStartCommand(instance: vmName, host: nil)
-        if existing?.state != "running" {
+        if faber_provision_vm_can_start_v1(existing != nil, existing?.state == "running", existing?.state == "paused") {
             commands.append(startSpec.displayString)
             try executor.executeChecked(startSpec)
         }

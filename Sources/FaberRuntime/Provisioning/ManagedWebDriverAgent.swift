@@ -1,3 +1,4 @@
+import FaberRust
 import CryptoKit
 import Foundation
 
@@ -19,16 +20,18 @@ extension MobileProvisioning {
     func managedWebDriverAgent() throws -> URL {
         typealias WDA = ManagedWebDriverAgent
         let xcode = try command("wda-xcode", "Identify the selected Xcode.", "/usr/bin/xcodebuild", ["-version"])
-        guard xcode.hasPrefix("Xcode "), xcode.contains("Build version ") else {
+        guard ProvisionText.xcode.accepts(xcode) else {
             throw Failure(3, "Select a full Xcode installation to build WebDriverAgent.")
         }
         let key = SHA256.hash(data: Data((WDA.sha256 + xcode).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
         let output = directory.appending(path: "wda-\(key)")
-        if let plan = builtPlan(at: output) {
+        let plan = builtPlan(at: output)
+        let cache = faber_provision_wda_cache_v1(plan != nil, fm.fileExists(atPath: output.path))
+        if cache == 1, let plan {
             step("wda-cached", "Use the managed WebDriverAgent \(WDA.version) build for this Xcode.")
             return plan
         }
-        guard !fm.fileExists(atPath: output.path) else {
+        guard cache == 3 else {
             throw Failure(5, "The managed WebDriverAgent build is incomplete. Move aside \(output.lastPathComponent) and retry.")
         }
         let stage = directory.appending(path: ".wda-\(UUID().uuidString)")
@@ -58,9 +61,7 @@ extension MobileProvisioning {
         guard regular(buildFile), regular(schemeFile),
               let build = try? String(contentsOf: buildFile, encoding: .utf8),
               let scheme = try? String(contentsOf: schemeFile, encoding: .utf8),
-              build.contains("WebDriverAgentRunner.xctest"), scheme.contains("WebDriverAgentRunner.xctest"),
-              !["PBXShellScriptBuildPhase", "PBXBuildRule", "SwiftPackageReference", "shellScript", "scriptText",
-                "ExecutionAction", "PreActions", "PostActions"].contains(where: { build.contains($0) || scheme.contains($0) })
+              ProvisionText.project.accepts(build), ProvisionText.project.accepts(scheme)
         else { throw Failure(5, "The pinned WebDriverAgent project cannot be built without external scripts or packages.") }
         try fm.createDirectory(at: output, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         do {
@@ -90,13 +91,12 @@ extension MobileProvisioning {
         let products = root.appending(path: "Build/Products")
         guard (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return nil }
         return children(products).first { file in
-            guard file.pathExtension == "xctestrun", file.lastPathComponent.hasPrefix("WebDriverAgentRunner"),
-                  file.lastPathComponent.lowercased().contains("iphonesimulator"), regular(file),
+            guard ProvisionText.runner.accepts(file.lastPathComponent), regular(file),
                   let bytes = try? Data(contentsOf: file),
                   let plist = try? PropertyListSerialization.propertyList(from: bytes, format: nil),
                   let xml = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             else { return false }
-            return xml.range(of: Data("WebDriverAgentRunner.xctest".utf8)) != nil
+            return ProvisionText.runnerBundle.accepts(String(decoding: xml, as: UTF8.self))
         }
     }
 }
