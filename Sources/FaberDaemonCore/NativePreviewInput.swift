@@ -62,7 +62,11 @@ extension RuntimeSessions {
                 let owner = try windows.windowsGuest(forwardedHost: live.host)
                 guard faber_observe_input_owner_v1(info["vmName"] == owner.name, pid == String(owner.pid)) else { throw invalid }
             } else {
-                guard try matchesRunner(live) else { throw invalid }
+                // No input was sent. Preserve this preflight rejection through
+                // preview.input instead of reporting an ambiguous dispatch.
+                guard try matchesRunner(live) else {
+                    throw JSONRPCError.invalid("Input not sent. Select a Faber-managed Windows VM or the configured remote Windows runner. An unmanaged loopback endpoint cannot receive input.")
+                }
             }
         case .web: throw invalid
         }

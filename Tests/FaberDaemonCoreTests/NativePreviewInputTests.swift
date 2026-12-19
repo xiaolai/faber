@@ -111,6 +111,20 @@ struct NativePreviewInputTests {
         }
         try register(info)
         let tap = try ActRequest.Action(op: .tap, norm: [0.25, 1])
+        if platform == .windows {
+            let runner = host
+            host = "127.0.0.1"
+            try register(info)
+            do {
+                try send(tap)
+                Issue.record("Unmanaged loopback accepted input")
+            } catch let error as JSONRPCError {
+                #expect(error.code == -32602)
+                #expect(error.message.contains("Input not sent"))
+            }
+            host = runner
+            try register(info)
+        }
         #expect(throws: JSONRPCError.self) { try send(tap, width: 250) }
         #expect(throws: JSONRPCError.self) { try send(tap, epoch: session.epoch + 1) }
         #expect(driver.actions.withLock { $0.isEmpty })
