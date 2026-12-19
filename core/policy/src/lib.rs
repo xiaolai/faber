@@ -1,5 +1,6 @@
 //! The host measures pixels and renders messages. Policy sees only normalized measurements.
 pub mod host;
+pub mod native;
 pub mod operations;
 const LIMITS: [f64; 4] = [0.35, 0.60, 0.02, 2.5];
 

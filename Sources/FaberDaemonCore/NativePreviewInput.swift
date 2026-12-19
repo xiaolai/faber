@@ -2,6 +2,7 @@
 import FaberProtocol
 import FaberRuntime
 import Foundation
+import FaberRust
 
 extension RuntimeSessions {
     /// Called on the session's serialized RPC lane. Only a current, full display
@@ -25,10 +26,10 @@ extension RuntimeSessions {
     private func validateInputGuest(_ live: LiveSession, session: Session) throws {
         let invalid = JSONRPCError.offline("Preview input requires the original isolated guest and target.")
         let info = live.metadata
-        guard live.sessionId == session.session, live.status == "running",
-              live.platform.rawValue == session.platform.rawValue, info["targetId"] == session.targetId,
-              let device = live.device, !device.isEmpty, info["allowHostWindow"] != "1",
-              info["mode"] != "local-window" else { throw invalid }
+        guard let device = live.device,
+              faber_native_guest_v1(live.sessionId == session.session, live.status == "running",
+                  live.platform.rawValue == session.platform.rawValue && info["targetId"] == session.targetId,
+                  !device.isEmpty, info["allowHostWindow"] == "1", info["mode"] == "local-window") else { throw invalid }
         switch live.platform {
         case .ios:
             guard live.host == "local", UUID(uuidString: device) != nil, info["simulator"] == device else { throw invalid }
@@ -81,42 +82,31 @@ extension RuntimeSessions {
 extension PreviewInputRequest {
     func nativeAction(platform: LivePlatform, scale: Double) throws -> LiveInputAction {
         let invalid = JSONRPCError.invalid("Invalid direct input for this preview.")
-        guard action.ref == nil, action.target == nil, width > 0, height > 0,
-              scale.isFinite, scale > 0, platform != .web else { throw invalid }
-        let w = Double(width), h = Double(height)
-        func point(_ xy: [Double]) throws -> (Double, Double) {
-            guard (0..<w).contains(xy[0]), (0..<h).contains(xy[1]) else { throw invalid }
-            return (min(xy[0], w - 1) / scale, min(xy[1], h - 1) / scale)
+        guard let id = FaberPlatform(rawValue: platform.rawValue) else { throw invalid }
+        let point = action.xy ?? action.norm
+        let end = action.endXY ?? action.delta
+        let input = FaberMotion(op: action.op.wireTag, platform: ProjectTargetPolicy.platformID(id),
+            selector: action.ref != nil || action.target != nil, has_text: action.text?.isEmpty == false,
+            has_key: action.key != nil, duration: UInt64(action.durationMs ?? 0),
+            width: Int64(width), height: Int64(height), scale: scale, x: point?.first ?? .nan,
+            y: point?.last ?? .nan, ex: end?.first ?? .nan, ey: end?.last ?? .nan)
+        let plan = faber_native_motion_v1(input)
+        if plan.status == 2 {
+            throw JSONRPCError.invalid("This desktop driver does not support mouse wheel input.")
         }
-        func normalized() throws -> (Double, Double) {
-            guard let norm = action.norm else { throw invalid }
-            return (min(norm[0] * w, w - 1), min(norm[1] * h, h - 1))
-        }
-        switch action.op {
-        case .tap:
-            let (x, y) = try normalized()
-            return .tap(x: x / scale, y: y / scale, target: nil)
-        case .swipe:
-            guard let xy = action.xy, let end = action.endXY, (action.durationMs ?? 200) <= 30_000 else { throw invalid }
-            let (x, y) = try point(xy), (ex, ey) = try point(end)
-            return .swipe(x1: x, y1: y, x2: ex, y2: ey, durationMs: action.durationMs.map { Int($0) })
-        case .scroll:
-            guard [.ios, .android, .harmony].contains(platform) else {
-                throw JSONRPCError.invalid("This desktop driver does not support mouse wheel input.")
-            }
-            guard let delta = action.delta else { throw invalid }
-            let (x, y) = try normalized()
-            let ex = min(w - 1, max(0, x - delta[0])), ey = min(h - 1, max(0, y - delta[1]))
-            guard x != ex || y != ey else { throw invalid }
-            return .swipe(x1: x / scale, y1: y / scale, x2: ex / scale, y2: ey / scale, durationMs: 250)
-        case .type:
-            guard platform != .harmony, action.norm == nil, action.xy == nil,
-                  let text = action.text, !text.isEmpty else { throw invalid }
+        guard plan.status == 1 else { throw invalid }
+        switch plan.op {
+        case 1: return .tap(x: plan.x, y: plan.y, target: nil)
+        case 3:
+            return .swipe(x1: plan.x, y1: plan.y, x2: plan.ex, y2: plan.ey,
+                          durationMs: action.op == .swipe && action.durationMs == nil ? nil : Int(plan.duration))
+        case 4:
+            guard let text = action.text else { throw invalid }
             return .type(text: try RuntimeInputSanitizer.validateTextInput(text), target: nil)
-        case .key:
+        case 5:
             guard let key = action.key else { throw invalid }
             return .key(name: try RuntimeInputSanitizer.validateKeyName(key))
-        case .wait, .back: throw invalid
+        default: throw invalid
         }
     }
 }

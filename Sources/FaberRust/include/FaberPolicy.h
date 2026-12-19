@@ -56,3 +56,20 @@ uint64_t faber_log_advance_v1(uint64_t,uint64_t);
 // Borrowed static storage. Zero length ends the selected operation's list.
 typedef struct {const uint8_t *data; size_t len;} FaberProbeName;
 FaberProbeName faber_probe_name_v1(uint8_t platform,uint8_t operation,size_t index);
+bool faber_native_guest_v1(bool session,bool active,bool identity,bool device,bool host,bool mode);
+uint8_t faber_linux_stamp_v1(bool baseline,bool same,bool pending);
+uint8_t faber_route_observed_v1(bool clean,bool gradable,bool present,bool matches);
+uint8_t faber_route_request_v1(bool explicitRoute,bool launch,bool home,bool single);
+uint8_t faber_build_hook_v1(bool build,bool relative,bool inside,bool directory,bool executable,bool timed);
+typedef struct {
+    uint8_t op,platform;
+    bool selector,has_text,has_key;
+    uint64_t duration;
+    int64_t width,height;
+    double scale,x,y,ex,ey;
+} FaberMotion;
+typedef struct { uint8_t status,op; uint64_t duration; double x,y,ex,ey; } FaberMotionDispatch;
+FaberMotionDispatch faber_native_motion_v1(FaberMotion);
+uint8_t faber_linux_source_v1(const uint8_t *,size_t,bool,bool,bool);
+const char *faber_linux_scene_v1(size_t);
+uint8_t faber_linux_refresh_v1(bool changed,bool resumed,bool missing,bool prior);

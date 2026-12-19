@@ -1,6 +1,7 @@
 #if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import Foundation
 
@@ -44,8 +45,14 @@ extension DaemonRouter {
             throw JSONRPCError.offline("The target driver does not support isolated app termination.")
         case .launch, .route:
             let routes = manifest.routes.filter { $0.value.targets[request.targetId] != nil }
-            let fallback = routes["home"] != nil ? "home" : (routes.count == 1 ? routes.keys.first : nil)
-            guard let route = request.routeId ?? (request.op == .launch ? fallback : nil),
+            let chosen: String? = switch faber_route_request_v1(request.routeId != nil, request.op == .launch,
+                                                               routes["home"] != nil, routes.count == 1) {
+            case 1: request.routeId
+            case 2: "home"
+            case 3: routes.keys.first
+            default: nil
+            }
+            guard let route = chosen,
                   let binding = routes[route]?.targets[request.targetId] else {
                 throw JSONRPCError.invalid("Specify a declared route for this target.")
             }
@@ -62,30 +69,30 @@ extension DaemonRouter {
             var fields: [String: JSONValue] = ["session": .string(session.session), "routeId": .string(route)]
             fields["fixture"] = request.fixture.map(JSONValue.string)
             let (observation, _, unverified, _) = try applyTarget(fields, session: session.session)
-            guard unverified.isEmpty, observation.isGradable, let observed = observation.routeObserved,
-                  !observed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return receipt("target.set", 3, "Dispatched the route but could not verify it.", effect: "unverified")
+            let observed = observation.routeObserved
+            switch faber_route_observed_v1(unverified.isEmpty, observation.isGradable,
+                observed?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
+                observed == route || observed == binding.open) {
+            case 0: return receipt("target.set", 0, "Verified the declared route.", effect: "verified")
+            case 1: return receipt("target.set", 1, "The observed route did not match the request.", effect: "failed")
+            default: return receipt("target.set", 3, "Dispatched the route but could not verify it.", effect: "unverified")
             }
-            guard observed == route || observed == binding.open else {
-                return receipt("target.set", 1, "The observed route did not match the request.", effect: "failed")
-            }
-            return receipt("target.set", 0, "Verified the declared route.", effect: "verified")
         }
 
         guard let hook else { throw JSONRPCError.invalid("No matching command declared in the manifest.") }
-        guard hook.on == .build else {
-            throw JSONRPCError.offline("The target driver does not support target-side commands.")
-        }
         let root = file.deletingLastPathComponent()
         let cwd = hook.cwd ?? "."
         let directory = root.appendingPathComponent(cwd).standardizedFileURL.resolvingSymlinksInPath()
-        guard !cwd.hasPrefix("/"), !cwd.utf8.contains(0), directory.pathComponents.starts(with: root.pathComponents),
-              (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
-            throw JSONRPCError.invalid("The command working directory must be inside the project.")
-        }
-        guard let executable = hook.argv.first, !executable.contains("="), !hook.argv.contains(where: { $0.utf8.contains(0) }),
-              (1...3_600_000).contains(hook.timeoutMs) else {
-            throw JSONRPCError.invalid("Expected a valid executable, argv and a timeout of at most one hour.")
+        let executable = hook.argv.first ?? ""
+        switch faber_build_hook_v1(hook.on == .build, !cwd.hasPrefix("/") && !cwd.utf8.contains(0),
+            directory.pathComponents.starts(with: root.pathComponents),
+            (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+            !executable.isEmpty && !executable.contains("=") && !hook.argv.contains(where: { $0.utf8.contains(0) }),
+            (1...3_600_000).contains(hook.timeoutMs)) {
+        case 0: break
+        case 1: throw JSONRPCError.offline("The target driver does not support target-side commands.")
+        case 2: throw JSONRPCError.invalid("The command working directory must be inside the project.")
+        default: throw JSONRPCError.invalid("Expected a valid executable, argv and a timeout of at most one hour.")
         }
         let command = RuntimeCommandSpec(executable: executable, arguments: Array(hook.argv.dropFirst()),
                                          workingDirectory: directory.path)

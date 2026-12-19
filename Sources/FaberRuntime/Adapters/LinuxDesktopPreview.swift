@@ -1,3 +1,4 @@
+import FaberRust
 import CryptoKit
 import FaberProtocol
 import Foundation
@@ -16,6 +17,16 @@ public struct LinuxDesktopEvidence: Codable, Equatable, Sendable {
     public let width: Int
     public let height: Int
     public let pid: Int
+
+    package static let scenes: Set<String> = {
+        var scenes = Set<String>()
+        var index = 0
+        while let text = faber_linux_scene_v1(index) {
+            index += 1
+            scenes.insert(String(cString: text))
+        }
+        return scenes
+    }()
 
     public static func key(for projectRoot: URL) -> String {
         let path = projectRoot.standardizedFileURL.resolvingSymlinksInPath().path
@@ -39,20 +50,17 @@ public struct LinuxDesktopEvidence: Codable, Equatable, Sendable {
             let entries = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
             for file in entries {
                 let attrs = try file.resourceValues(forKeys: Set(keys))
-                guard attrs.isSymbolicLink != true else { continue }
                 let name = file.lastPathComponent
+                let bytes = Array(name.utf8)
                 let relative = directory + "/" + name
-                if attrs.isDirectory == true {
-                    if !["build", "testdata", "node_modules", "vendor"].contains(name) {
-                        try collect(relative)
-                    }
-                    continue
+                switch faber_linux_source_v1(bytes, bytes.count, attrs.isSymbolicLink == true,
+                    attrs.isDirectory == true, attrs.isRegularFile == true) {
+                case 1: try collect(relative)
+                case 2:
+                    needed.remove(relative)
+                    files.append(root.appendingPathComponent(relative))
+                default: continue
                 }
-                guard attrs.isRegularFile == true, !name.hasSuffix("_test.go"),
-                      ["go.mod", "go.sum", "version.json", "Makefile", "CMakeLists.txt"].contains(name)
-                        || ["go", "cpp", "h", "qml"].contains(file.pathExtension) else { continue }
-                needed.remove(relative)
-                files.append(root.appendingPathComponent(relative))
             }
         }
         for directory in ["core", client] {
@@ -119,9 +127,9 @@ extension LinuxLiveAdapter {
     }
 
     private static func validPreview(_ scene: String, _ theme: String, _ width: Int, _ height: Int) -> Bool {
-        ["populated", "empty", "error", "offline", "prefs", "narrow"].contains(scene)
+        LinuxDesktopEvidence.scenes.contains(scene)
             && ["system", "light", "dark"].contains(theme)
-            && (320...1440).contains(width) && (240...900).contains(height)
+            && faber_linux_viewport_v1(Int64(width), Int64(height))
     }
 
     private func copyDesktopSources(_ desktop: LinuxDesktop, root: URL, staging: URL) throws {

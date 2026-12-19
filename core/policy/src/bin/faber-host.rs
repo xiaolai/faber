@@ -1,4 +1,5 @@
 use faber_policy::host::*;
+use faber_policy::native::*;
 use faber_policy::operations::*;
 use std::io::{self, BufRead};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -39,6 +40,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             faber_mobile_match_v1(a, b, c, d, e, f) as u8,
             faber_log_sequence_v1(a as u64, b as u64, op.parse()?) as u8,
             faber_action_retry_v1(a),
+            faber_native_guest_v1(a, b, c, d, e, f) as u8,
+            gesture(op.parse()?, a, b, c, d),
+            faber_linux_stamp_v1(a, b, c),
+            source(a, b, c, d, e, f),
+            faber_route_observed_v1(a, b, c, d),
+            faber_route_request_v1(a, b, c, d),
+            faber_build_hook_v1(a, b, c, d, e, f),
         ];
         println!("{out:?}");
     }

@@ -3,6 +3,7 @@ import FaberCore
 import FaberProtocol
 import FaberRuntime
 import Foundation
+import FaberRust
 
 /// Build once per stable edit, even when the compiler rejects it. A subsequent
 /// change retries automatically. The first sample only establishes a baseline.
@@ -11,12 +12,17 @@ struct LinuxSourceStamp {
     private var pending: Int?
 
     mutating func changed(_ next: Int) -> Bool {
-        if applied == nil { applied = next }
-        guard applied != next else { pending = nil; return false }
-        guard pending == next else { pending = next; return false }
-        pending = nil
-        applied = next
-        return true
+        switch faber_linux_stamp_v1(applied != nil, applied == next, pending == next) {
+        case 1: pending = next
+        case 2:
+            pending = nil
+            applied = next
+            return true
+        default:
+            pending = nil
+            applied = next
+        }
+        return false
     }
 
     static func signature(root: URL, desktop: LinuxDesktop) throws -> Int {
@@ -65,11 +71,11 @@ final class LinuxSourceWatcher: @unchecked Sendable {
             do {
                 guard let value = signature else { throw JSONRPCError.offline("Missing Linux build inputs.") }
                 let resumed = unavailable.remove(id) != nil
-                guard stamps[id, default: LinuxSourceStamp()].changed(value) || resumed else { continue }
+                guard faber_linux_refresh_v1(stamps[id, default: LinuxSourceStamp()].changed(value), resumed, false, false) == 1 else { continue }
                 _ = try router.applyTarget(["session": .string(id)], session: id, rebuildLinux: true)
                 router.linuxRefreshErrors.withLock { $0[id] = nil }
             } catch {
-                if signature == nil, !unavailable.insert(id).inserted { continue }
+                if signature == nil, faber_linux_refresh_v1(false, false, true, !unavailable.insert(id).inserted) == 0 { continue }
                 router.linuxRefreshErrors.withLock {
                     $0[id] = signature == nil ? "Missing Linux build inputs." : "Preview refresh failed. Check the guest build log."
                 }

@@ -28,16 +28,7 @@ public struct ActRequest: Codable, Hashable, Sendable {
                 FaberActionPair(present: values != nil, count: values?.count ?? 0,
                                 x: values?.first ?? .nan, y: values?.last ?? .nan)
             }
-            let tag: UInt8 = switch op {
-            case .tap: 1
-            case .scroll: 2
-            case .swipe: 3
-            case .type: 4
-            case .key: 5
-            case .back: 6
-            case .wait: 7
-            }
-            let shape = FaberActionShape(op: tag, reference: ref != nil, valid_ref: ref.map(isElementRef) ?? false,
+            let shape = FaberActionShape(op: op.wireTag, reference: ref != nil, valid_ref: ref.map(isElementRef) ?? false,
                 target: target != nil, empty_target: target?.isEmpty == true, text: text != nil, key: key != nil,
                 empty_key: key?.isEmpty == true, duration: durationMs != nil,
                 norm: pair(norm), xy: pair(xy), end: pair(endXY), delta: pair(delta))
@@ -188,6 +179,20 @@ public struct AgentFailure: Error, LocalizedError, Codable, Hashable, Sendable {
               try c.decode(Dispatch.self, forKey: .dispatch) == dispatch,
               try c.decode(Effect.self, forKey: .effect) == effect else {
             throw AgentContractError.invalid("unsafe recovery policy for \(code.rawValue)")
+        }
+    }
+}
+
+extension ActRequest.Action.Operation {
+    package var wireTag: UInt8 {
+        switch self {
+        case .tap: 1
+        case .scroll: 2
+        case .swipe: 3
+        case .type: 4
+        case .key: 5
+        case .back: 6
+        case .wait: 7
         }
     }
 }

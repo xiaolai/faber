@@ -10,17 +10,9 @@ public struct PreviewInputRequest: Codable, Hashable, Sendable {
     public let action: ActRequest.Action
 
     public init(session: String, epoch: UInt64, width: Int, height: Int, action: ActRequest.Action) throws {
-        let op: UInt8 = switch action.op {
-        case .tap: 1
-        case .scroll: 2
-        case .swipe: 3
-        case .type: 4
-        case .key: 5
-        case .back, .wait: 0
-        }
         let input = FaberSurfaceInput(
             session: !session.isEmpty, selector: action.ref != nil || action.target != nil,
-            norm: action.norm != nil, xy: action.xy != nil, op: op,
+            norm: action.norm != nil, xy: action.xy != nil, op: action.op.wireTag,
             width: Int64(width), height: Int64(height), duration: UInt64(action.durationMs ?? 0),
             text: action.text?.utf8.count ?? 0, key: action.key?.utf8.count ?? 0,
             x: action.xy?.first ?? .nan, y: action.xy?.last ?? .nan,

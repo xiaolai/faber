@@ -47,11 +47,11 @@ struct LinuxPreview {
         return String(open.dropFirst(5))
     }
 
-    static let scenes: Set<String> = ["populated", "empty", "error", "offline", "prefs", "narrow"]
+    static let scenes = LinuxDesktopEvidence.scenes
 
     static func size(_ requested: [Int]?) throws -> [Int] {
-        let size = requested ?? [1120, 740]
-        guard size.count == 2, (320...1440).contains(size[0]), (240...900).contains(size[1]) else {
+        let size = requested ?? ProjectTargetPolicy(platform: .linux, posture: nil, profiled: true, foldableFlow: false).defaultViewport
+        guard WorkbenchWorkflow.validViewport(size) else {
             throw JSONRPCError.invalid("Use a Linux preview size between 320×240 and 1440×900.")
         }
         return size
