@@ -65,7 +65,28 @@ final class SQLStore {
         }
     }
 
+    enum OperationKind: UInt32 {
+        case sequence = 1, dispatch, finish, cancel, unknown, replay, reviewEvent, recordOperation, enqueue
+    }
+
+    func nextID(table: String, prefix: String) throws -> String {
+        guard let id = try service(.sequence, [table, prefix]).row.first ?? nil else {
+            throw SQLiteLedger.Failure.corruptRecord
+        }
+        return id
+    }
+
+    @discardableResult
+    func service(_ op: OperationKind, _ values: [String?]) throws -> (status: UInt32, row: [String?]) {
+        let (status, rows) = try invoke("", values, op)
+        return (status, rows.first ?? [])
+    }
+
     func query(_ sql: String, _ values: [String?]) throws -> [[String?]] {
+        try invoke(sql, values, nil).1
+    }
+
+    private func invoke(_ sql: String, _ values: [String?], _ op: OperationKind?) throws -> (UInt32, [[String?]]) {
         guard !sql.utf8.contains(0) else { throw failure("Invalid SQL") }
         var bytes = [UInt8]()
         let lengths: [Int32] = try values.map { value in
@@ -75,15 +96,21 @@ final class SQLStore {
             return length
         }
         let rows = Rows()
-        let ok = faber_sql_query_v1(handle, sql, bytes, bytes.count, lengths, lengths.count,
-                                    Unmanaged.passUnretained(rows).toOpaque()) { context, index, ptr, length in
+        let visit: FaberCell = { context, index, ptr, length in
             let rows = Unmanaged<Rows>.fromOpaque(context!).takeUnretainedValue()
             if index == 0 { rows.result.append([]) }
             let text = length < 0 ? nil : String(decoding: UnsafeBufferPointer(start: ptr, count: Int(length)), as: UTF8.self)
             rows.result[rows.result.count - 1].append(text)
         }
-        guard ok == 1 else { throw sqlError }
-        return rows.result
+        let context = Unmanaged.passUnretained(rows).toOpaque()
+        let status: UInt32
+        if let op {
+            status = faber_sql_service_v1(handle, op.rawValue, bytes, bytes.count, lengths, lengths.count, context, visit)
+        } else {
+            status = faber_sql_query_v1(handle, sql, bytes, bytes.count, lengths, lengths.count, context, visit)
+        }
+        guard status != 0 else { throw sqlError }
+        return (status, rows.result)
     }
 }
 

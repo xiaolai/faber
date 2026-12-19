@@ -356,7 +356,7 @@ extension SQLiteLedger {
                 }
                 sessionId = requestedSession
             } else {
-                sessionId = try nextSequenceIDLocked(prefix: "\(FaberRuntimeProfile.current.sessionPrefix)ds", table: "design_sessions", column: "id")
+                sessionId = try db.nextID(table: "design_sessions", prefix: "\(FaberRuntimeProfile.current.sessionPrefix)ds-")
             }
 
             let expiresAt = now + ttlMs
@@ -767,7 +767,7 @@ extension SQLiteLedger {
             }
 
             let nextRevision = baseRevision + 1
-            let evidenceId = try nextSequenceIDLocked(prefix: "ev", table: "design_evidence", column: "id")
+            let evidenceId = try db.nextID(table: "design_evidence", prefix: "ev-")
             let sceneDigest = request.sceneDigest ?? lease.sceneDigest
             let sourceDigest = request.sourceDigest ?? lease.sourceDigest
             let buildId = request.buildId ?? lease.buildId
@@ -1120,7 +1120,7 @@ extension SQLiteLedger {
                 lease = loaded
             } else {
                 // Create an internal logical run session for suite-level async jobs (e.g. web verify).
-                sessionId = try nextSequenceIDLocked(prefix: "\(FaberRuntimeProfile.current.sessionPrefix)ds", table: "design_sessions", column: "id")
+                sessionId = try db.nextID(table: "design_sessions", prefix: "\(FaberRuntimeProfile.current.sessionPrefix)ds-")
                 let ownerId = request.ownerId ?? "agent"
                 let writerId = request.writerId ?? "job-runner"
                 let expiresAt = now + deadlineMs
@@ -1152,7 +1152,7 @@ extension SQLiteLedger {
                 )
             }
 
-            let jobId = try nextSequenceIDLocked(prefix: "job", table: "design_jobs", column: "job_id")
+            let jobId = try db.nextID(table: "design_jobs", prefix: "job-")
             let deadline = now + deadlineMs
             let jobSnapshot = DesignJobSnapshot(
                 jobId: jobId,
@@ -1196,19 +1196,7 @@ extension SQLiteLedger {
                 receipt: acceptedReceipt,
                 now: now
             )
-            try query(
-                """
-                INSERT INTO design_jobs(
-                    job_id, project_id, operation_id, input_digest, state, deadline,
-                    cancel_requested, effect, result_digest, updated_at
-                ) VALUES (?, ?, ?, ?, 'queued', ?, 0, NULL, NULL, ?)
-                """,
-                [jobId, projectId, operationId, digest, String(deadline), String(now)]
-            )
-            try query(
-                "UPDATE design_ops SET job_id = ? WHERE project_id = ? AND operation_id = ?",
-                [jobId, projectId, operationId]
-            )
+            try db.service(.enqueue, [jobId, projectId, operationId, digest, String(deadline), String(now)])
             return acceptedReceipt
         }
     }
@@ -1218,97 +1206,20 @@ extension SQLiteLedger {
     /// Returns `false` if the job was cancelled, expired, or invalidated before dispatch.
     public func beginDesignJobExecution(jobId: String) throws -> Bool {
         try transaction {
-            let now = nowMs()
-            let nowStr = String(now)
-            let rows = try query(
-                """
-                SELECT j.state, j.cancel_requested, j.project_id, j.operation_id, j.deadline,
-                       o.session_id, o.receipt_json
-                  FROM design_jobs j
-                  JOIN design_ops o ON o.project_id = j.project_id AND o.operation_id = j.operation_id
-                 WHERE j.job_id = ?
-                """,
-                [jobId]
-            )
-            guard let row = rows.first,
-                  let rawState = row[0],
-                  let state = DesignJobState(rawValue: rawState),
-                  let projectId = row[2],
-                  let deadline = row[4].flatMap(Int64.init),
-                  let sessionId = row[5]
-            else {
-                throw DesignContractError.domain(code: .notFound, message: "Design job '\(jobId)' not found.", jobId: jobId)
+            // The host codec verifies payload shape and hashes the exact stored
+            // bytes. Rust binds this digest to the job and its active write lease.
+            let raw = try query("SELECT receipt_json FROM design_ops WHERE job_id=?", [jobId]).first?[0]
+            let digest = raw.flatMap { text -> String? in
+                let bytes = Data(text.utf8)
+                guard (try? JSONDecoder().decode(DesignReceipt.self, from: bytes)) != nil else { return nil }
+                return PureSwiftSHA256.hexDigest(of: bytes)
             }
-            if state != .queued || row[1] == "1" {
-                if state == .queued && row[1] == "1" {
-                    try query(
-                        "UPDATE design_jobs SET state = 'cancelled_before_dispatch', updated_at = ? WHERE job_id = ?",
-                        [nowStr, jobId]
-                    )
-                    try query(
-                        "UPDATE design_ops SET phase = 'cancelled_before_dispatch', updated_at = ? WHERE job_id = ?",
-                        [nowStr, jobId]
-                    )
-                }
-                return false
+            switch try db.service(.dispatch, [jobId, String(nowMs()), digest]).status {
+            case 1: return true
+            case 2: return false
+            case 3: throw DesignContractError.domain(code: .notFound, message: "Design job '\(jobId)' not found.", jobId: jobId)
+            default: throw Failure.corruptRecord
             }
-
-            func failBeforeDispatch(effect: String) throws -> Bool {
-                try query(
-                    "UPDATE design_jobs SET state = 'failed', effect = ?, updated_at = ? WHERE job_id = ? AND state = 'queued'",
-                    [effect, nowStr, jobId]
-                )
-                try query(
-                    "UPDATE design_ops SET phase = 'failed', updated_at = ? WHERE job_id = ?",
-                    [nowStr, jobId]
-                )
-                return false
-            }
-
-            // Re-validate job deadline before dispatch.
-            if deadline <= now {
-                return try failBeforeDispatch(effect: "deadline_expired")
-            }
-
-            // Re-validate bound session lease, writer, epoch, leaseGeneration, and revision inside the dispatch transaction.
-            let lease = try loadSessionLocked(projectId: projectId, sessionId: sessionId)
-            if lease.closed || lease.expiresAt <= now {
-                return try failBeforeDispatch(effect: "expired_lease")
-            }
-            if lease.frozen {
-                return try failBeforeDispatch(effect: "session_frozen")
-            }
-            guard let receiptJSON = row[6],
-                  let accepted = try? JSONDecoder().decode(DesignReceipt.self, from: Data(receiptJSON.utf8)),
-                  let expectedWriter = accepted.writerId,
-                  let expectedEpoch = accepted.epoch,
-                  let expectedGen = accepted.leaseGeneration,
-                  let expectedRev = accepted.revision
-            else {
-                return try failBeforeDispatch(effect: "corrupt_accepted_snapshot")
-            }
-            if expectedWriter != lease.writerId {
-                return try failBeforeDispatch(effect: "unauthorized")
-            }
-            if expectedEpoch != lease.epoch {
-                return try failBeforeDispatch(effect: "stale_base")
-            }
-            if expectedGen != lease.leaseGeneration {
-                return try failBeforeDispatch(effect: "stale_base")
-            }
-            if expectedRev != lease.revision {
-                return try failBeforeDispatch(effect: "stale_base")
-            }
-
-            try query(
-                "UPDATE design_jobs SET state = 'running', updated_at = ? WHERE job_id = ? AND state = 'queued'",
-                [nowStr, jobId]
-            )
-            try query(
-                "UPDATE design_ops SET phase = 'running', updated_at = ? WHERE job_id = ?",
-                [nowStr, jobId]
-            )
-            return true
         }
     }
 
@@ -1325,33 +1236,7 @@ extension SQLiteLedger {
             throw DesignContractError.domain(code: .invalidInput, message: "finishDesignJob requires a terminal state.", jobId: jobId)
         }
         return try transaction {
-            let now = String(nowMs())
-            let current = try loadJobLocked(jobId: jobId)
-            if current.state.isTerminal {
-                return current
-            }
-            try query(
-                """
-                UPDATE design_jobs
-                   SET state = ?, effect = COALESCE(?, effect), result_digest = COALESCE(?, result_digest), updated_at = ?
-                 WHERE job_id = ?
-                """,
-                [state.rawValue, effect, resultDigest, now, jobId]
-            )
-            try query(
-                "UPDATE design_ops SET phase = ?, updated_at = ? WHERE job_id = ?",
-                [state.rawValue, now, jobId]
-            )
-            if state == .outcomeUnknown {
-                try query(
-                    """
-                    UPDATE design_sessions
-                       SET frozen = 1, updated_at = ?
-                     WHERE id = (SELECT session_id FROM design_ops WHERE job_id = ? LIMIT 1)
-                    """,
-                    [now, jobId]
-                )
-            }
+            try db.service(.finish, [jobId, String(nowMs()), state.rawValue, effect, resultDigest])
             return try loadJobLocked(jobId: jobId)
         }
     }
@@ -1359,36 +1244,13 @@ extension SQLiteLedger {
     /// Marks an operation/session as `OUTCOME_UNKNOWN`, freezing dependent writes until reconciled.
     public func markDesignOutcomeUnknown(projectId: String, operationId: String) throws {
         try transaction {
-            let now = String(nowMs())
-            let rows = try query(
-                "SELECT session_id, job_id FROM design_ops WHERE project_id = ? AND operation_id = ?",
-                [projectId, operationId]
-            )
-            guard let row = rows.first, let sessionId = row[0] else {
+            if try db.service(.unknown, [projectId, operationId, String(nowMs())]).status == 3 {
                 throw DesignContractError.domain(
                     code: .notFound,
                     message: "Design operation '\(operationId)' not found for project '\(projectId)'.",
                     operationId: operationId
                 )
             }
-            try query(
-                "UPDATE design_ops SET phase = 'outcome_unknown', updated_at = ? WHERE project_id = ? AND operation_id = ?",
-                [now, projectId, operationId]
-            )
-            if let jobId = row[1] {
-                try query(
-                    """
-                    UPDATE design_jobs
-                       SET state = 'outcome_unknown', effect = 'unknown', updated_at = ?
-                     WHERE job_id = ? AND state NOT IN ('succeeded', 'failed', 'cancelled_before_dispatch', 'cancelled', 'outcome_unknown')
-                    """,
-                    [now, jobId]
-                )
-            }
-            try query(
-                "UPDATE design_sessions SET frozen = 1, updated_at = ? WHERE id = ? AND project_id = ?",
-                [now, sessionId, projectId]
-            )
         }
     }
 
@@ -1425,42 +1287,10 @@ extension SQLiteLedger {
                     jobId: jobId
                 )
             }
-            let opRows = try query(
-                "SELECT session_id FROM design_ops WHERE project_id = ? AND operation_id = ?",
-                [job.projectId, job.operationId]
-            )
-            guard let sessionId = opRows.first?[0] else {
-                throw Failure.corruptRecord
-            }
-
-            let nextState: DesignJobState
-            switch job.state {
-            case .queued:
-                nextState = .cancelledBeforeDispatch
-                try query(
-                    "UPDATE design_jobs SET state = 'cancelled_before_dispatch', cancel_requested = 1, updated_at = ? WHERE job_id = ?",
-                    [String(now), jobId]
-                )
-                try query(
-                    "UPDATE design_ops SET phase = 'cancelled_before_dispatch', updated_at = ? WHERE job_id = ?",
-                    [String(now), jobId]
-                )
-            case .running, .cancelling, .reconciling:
-                nextState = .cancelling
-                try query(
-                    "UPDATE design_jobs SET state = 'cancelling', cancel_requested = 1, updated_at = ? WHERE job_id = ?",
-                    [String(now), jobId]
-                )
-                try query(
-                    "UPDATE design_ops SET phase = 'cancelling', updated_at = ? WHERE job_id = ?",
-                    [String(now), jobId]
-                )
-            case .succeeded, .failed, .cancelledBeforeDispatch, .cancelled, .outcomeUnknown:
-                // Terminal state is immutable.
-                nextState = job.state
-            }
-
+            let result = try db.service(.cancel, [jobId, String(now), projectId])
+            guard result.status == 1, let sessionId = result.row.first ?? nil else { throw Failure.corruptRecord }
             let updatedJob = try loadJobLocked(jobId: jobId)
+            let nextState = updatedJob.state
             let receipt = DesignReceipt(
                 op: .cancel,
                 status: nextState.rawValue,
@@ -1858,15 +1688,10 @@ extension SQLiteLedger {
         operationId: String,
         requestDigest: String
     ) throws -> DesignReceipt? {
-        let rows = try query(
-            "SELECT request_digest, session_id, phase, receipt_json FROM design_ops WHERE project_id = ? AND operation_id = ?",
-            [projectId, operationId]
-        )
-        guard let row = rows.first else { return nil }
-        guard let storedDigest = row[0], let sessionId = row[1], let phase = row[2] else {
-            throw Failure.corruptRecord
-        }
-        guard storedDigest == requestDigest else {
+        let (status, row) = try db.service(.replay, [projectId, operationId, requestDigest])
+        if status == 3 { return nil }
+        guard row.count == 2, let sessionId = row[0] else { throw Failure.corruptRecord }
+        if status == 4 {
             throw DesignContractError.domain(
                 code: .idConflict,
                 message: "Operation ID '\(operationId)' was already used with a different request payload.",
@@ -1875,7 +1700,7 @@ extension SQLiteLedger {
                 session: sessionId
             )
         }
-        if phase == "outcome_unknown" {
+        if status == 5 {
             throw DesignContractError.domain(
                 code: .outcomeUnknown,
                 message: "Operation '\(operationId)' ended with OUTCOME_UNKNOWN; reconcile before retrying.",
@@ -1883,7 +1708,7 @@ extension SQLiteLedger {
                 session: sessionId
             )
         }
-        guard let receiptJSON = row[3],
+        guard status == 1, let receiptJSON = row[1],
               let receipt = try? JSONDecoder().decode(DesignReceipt.self, from: Data(receiptJSON.utf8))
         else {
             throw DesignContractError.domain(
@@ -1908,18 +1733,10 @@ extension SQLiteLedger {
     ) throws {
         let receiptJSON = try Self.json(receipt)
         let receiptDigest = PureSwiftSHA256.hexDigest(of: Data(receiptJSON.utf8))
-        try query(
-            """
-            INSERT INTO design_ops(
-                project_id, operation_id, request_digest, session_id,
-                phase, job_id, receipt_digest, receipt_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                projectId, operationId, requestDigest, sessionId,
-                phase, jobId, receiptDigest, receiptJSON, String(now),
-            ]
-        )
+        try db.service(.recordOperation, [
+            projectId, operationId, requestDigest, sessionId,
+            phase, jobId, receiptDigest, receiptJSON, String(now)
+        ])
     }
 
     private func loadSessionLocked(projectId: String?, sessionId: String) throws -> DesignLease {
@@ -2166,16 +1983,6 @@ extension SQLiteLedger {
         )
     }
 
-    private func nextSequenceIDLocked(prefix: String, table: String, column: String) throws -> String {
-        guard let row = try query("SELECT COALESCE(MAX(rowid), 0) FROM \(table)").first,
-              let raw = row[0], var seq = Int64(raw)
-        else {
-            throw Failure.corruptRecord
-        }
-        repeat { seq += 1 }
-        while try !query("SELECT 1 FROM \(table) WHERE \(column) = ?", ["\(prefix)-\(seq)"]).isEmpty
-        return "\(prefix)-\(seq)"
-    }
 }
 
 // MARK: - Non-Blocking Async Design Job Coordinator

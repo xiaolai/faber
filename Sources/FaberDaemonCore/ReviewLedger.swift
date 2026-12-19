@@ -105,10 +105,17 @@ extension SQLiteLedger {
         return cursor
     }
 
-    func insertReviewEvent(_ event: ReviewEvent) throws {
-        let rows = try query(ReviewStatement.appendEvent.sql(),
-                             [event.outputId, String(event.sequence), try Self.json(event)])
-        guard rows == [[String(event.sequence)]] else { throw Failure.corruptRecord }
+    func insertReviewEvent(_ event: ReviewEvent, profile: String? = nil, operation: String? = nil,
+                           digest: String? = nil, receipt: ReviewReceipt? = nil) throws {
+        var args: [String?] = [event.outputId, String(event.sequence), try Self.json(event)]
+        if let operation {
+            guard let profile, let digest, let receipt, receipt.outputId == event.outputId,
+                  receipt.cursor == event.sequence, receipt.events == [event] else { throw Failure.corruptRecord }
+            args += [profile, operation, digest, try Self.json(receipt)]
+        } else {
+            args += [nil, nil, nil, nil]
+        }
+        try db.service(.reviewEvent, args)
     }
 
     private func decodeEvents(_ rows: [[String?]], output: String, window: ReviewEventWindow) throws -> [ReviewEvent] {
@@ -154,13 +161,5 @@ extension SQLiteLedger {
         return (id, digest, receipt)
     }
 
-    func insertReviewOperation(profile: String, operation: String, digest: String,
-                               output: String, receipt: ReviewReceipt) throws {
-        guard receipt.outputId == output, receipt.events.count == 1, let event = receipt.events.first,
-              event.outputId == output, event.sequence == receipt.cursor else { throw Failure.corruptRecord }
-        let rows = try query(ReviewStatement.record.sql(),
-                             [profile, operation, digest, output, try Self.json(receipt), try Self.json(event)])
-        guard rows == [[operation]] else { throw Failure.corruptRecord }
-    }
 }
 #endif

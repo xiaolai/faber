@@ -144,13 +144,15 @@ struct ReviewEngine {
     func run(_ request: ReviewRequest, automatic: Bool = false) -> ReviewReceipt {
         do { try request.validate() } catch { return ReviewFailure.invalid.receipt }
         do {
-            if request.op.isReadOnly { return try read(request) }
+            let route = faber_review_route_v1(request.op.rawValue, automatic ? 1 : 0)
+            guard route != 0 else { throw ReviewFailure.invalid }
+            if route == 1 { return try read(request) }
             let digest = ArtifactStore.sha256(Data(try SQLiteLedger.json(request).utf8))
-            if request.op == .open || request.op == .observe {
+            if route == 2 {
                 return try capture(request, digest: digest, automatic: automatic)
             }
             return try transaction {
-                let source = try authorized(request.outputId, requireRoot: ![.stop, .unfollow, .revokeAccess].contains(request.op))
+                let source = try authorized(request.outputId, requireRoot: route != 4)
                 if let result = try replay(request, digest: digest) { return result }
                 return try mutate(request, digest: digest, source: source)
             }
@@ -172,7 +174,7 @@ struct ReviewEngine {
         guard let key = request.operationId,
               let (id, savedDigest, result) = try ledger.reviewReplay(profile: profile, operation: key) else { return nil }
         let source = try authorized(id)
-        let leased = result.issueId != nil && [.claim, .renew, .reply, .deliver].contains(request.op)
+        let leased = result.issueId != nil && faber_review_route_v1(request.op.rawValue, 0) == 5
         let issue = try result.issueId.flatMap { leased ? try ledger.reviewIssue($0, output: id) : nil }
         guard let generation = UInt64(exactly: result.generation ?? 0),
               let saved = UInt64(exactly: result.cursor),
@@ -293,11 +295,9 @@ struct ReviewEngine {
                                     note: result.ok ? request.note : result.message,
                                     agent: request.agent, digest: result.ok ? revision?.digest ?? request.digest : nil,
                                     code: result.ok ? nil : result.code)
-            try ledger.insertReviewEvent(event)
             receipt.events = [event]
-        }
-        if plan.saveOperation, let key = request.operationId {
-            try ledger.insertReviewOperation(profile: profile, operation: key, digest: digest, output: output.id, receipt: receipt)
+            try ledger.insertReviewEvent(event, profile: profile, operation: plan.saveOperation ? request.operationId : nil,
+                                         digest: digest, receipt: receipt)
         }
         return receipt
     }
