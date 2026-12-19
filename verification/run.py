@@ -10,6 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPTH = 8
+DOMAINS = ("visual", "policy", "resources", "workbench", "parity", "project", "evidence", "conformance")
 
 
 def digest(path):
@@ -48,11 +49,23 @@ def verify(upstream, artifacts):
         result = json.loads(run(sys.executable, "verification/differential/check.py",
                                 "--rust", rust, "--model", model, "--depth", str(DEPTH),
                                 "--counterexamples", artifacts))
+        domains = {}
+        for domain in DOMAINS:
+            directory = ROOT / "verification" / domain
+            binary = target / (domain + "-model")
+            cli = target / "release" / ("faber-" + domain)
+            subprocess.run(["bash", directory / "prove.sh", upstream, binary],
+                           cwd=ROOT, stdout=sys.stderr, check=True)
+            report = json.loads(run(sys.executable, directory / "check.py", "--model", binary,
+                                    "--rust", cli))
+            if report.get("ok") is not True:
+                sys.exit(f"Failed comparison for {domain}")
+            domains[domain] = dict(report, modelSha256=digest(binary), rustSha256=digest(cli))
         if not result.get("ok") or not result.get("transitions") or inputs != sources():
             sys.exit("Incomplete comparison or changed inputs")
-        return dict(schema="review-verification.v1", utc=datetime.now(timezone.utc).isoformat(),
+        return dict(schema="faber-verification.v2", utc=datetime.now(timezone.utc).isoformat(),
                     rattleCommit=pin, rustc=run("rustc", "--version"), depth=DEPTH,
-                    comparison=result, sources=inputs, modelSha256=digest(model), rustSha256=digest(rust))
+                    comparison=result, domains=domains, sources=inputs, modelSha256=digest(model), rustSha256=digest(rust))
 
 
 def main():
@@ -63,7 +76,7 @@ def main():
     args = parser.parse_args()
     if args.check_inputs:
         report = json.loads(args.check_inputs.read_text())
-        if report.get("schema") != "review-verification.v1" or report.get("sources") != sources():
+        if report.get("schema") != "faber-verification.v2" or report.get("sources") != sources():
             sys.exit("Verification inputs differ from the report")
         print("Verification inputs match")
     else:
