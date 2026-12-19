@@ -1290,14 +1290,14 @@
     "sha256": "465b40393d22843df10288fee5e86f9051c0235f188d44b18439e652535833a5"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Reuses guest pointer initialization for live input on the isolated preview seat.",
+    "reason": "Dispatches the nested Wayland keyboard transport only for managed desktops.",
     "role": "adapter",
-    "sha256": "4bbda32608c7b8421a71b9e7763a7c002d133a750b118ce7360d40ceb0472509"
+    "sha256": "137da210e2ffd760640ff5e5f44121c62f48fcaafb309f7ed22fe294ff1cc471"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Checks compositor ownership, process binding, project and scene without consulting AT-SPI for display.",
     "role": "adapter",
-    "sha256": "a9bf8a2978daf34de24a1a22c8edb8d21100e3a16e6573bdc43a003dd47eddac"
+    "sha256": "5f61f833d0206cf4f76596b5609ab315152a75140c32c3f61002c10e58775334"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
