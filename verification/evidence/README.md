@@ -1,7 +1,6 @@
 # Design leases and pin verification
 
-The Rust decisions use snapshot facts provided by the host. The Swift ledger
-owns authentication, project lookup, clock comparisons, SQL and error messages.
+The Rust decisions use snapshot facts provided by the host. The Swift ledger supplies decoded host inputs and error messages. Rust evaluates lease, dispatch, capture and query policies and executes database services.
 The pin adapter matches stable native identities, checks for a new snapshot,
 runs measurements only when eligible and records the resulting evidence.
 
@@ -13,7 +12,7 @@ unique_match visible enabled gradable has_rules same_route same_frame
 any_measured_rule_failed all_rules_positively_satisfied
 ```
 
-Send all fifteen flags on a single line. Each JSON array contains six integers.
+Send all fifteen flags on a single line. Each JSON array contains twenty integers.
 
 | Index | Decision | Values |
 | --- | --- | --- |
@@ -23,6 +22,17 @@ Send all fifteen flags on a single line. Each JSON array contains six integers.
 | 3 | Pin verdict | 0 needs review, 1 still failing, 2 cleared |
 | 4 | Matrix cell | 0 incomparable, 1 pass, 2 fail, 3 observed, 4 skipped |
 | 5 | Matrix run | 0 incomparable, 1 pass, 2 fail, 3 observed, 4 incomplete |
+| 6–7 | Matrix display and tally | Badge and count outcomes |
+| 8–9 | Operation exposure and receipt verification | 1 allowed |
+| 10 | Dispatch | 1 describe, 2 disabled, 3 preflight, 4 injected daemon, 5 injected coordinator, 6 daemon, 7 unavailable |
+| 11 | Required preflight fields | 0 invalid, 1 open, 2 close, 3 capture |
+| 12 | Status query | 0 invalid, 1 job, 2 session, 3 project, 4 missing |
+| 13 | Inclusive interval | 1 inside |
+| 14 | Frame source | 0 missing, 1 payload, 2 referenced, 3 test reference, 4 synthetic test |
+| 15–16 | Evidence eligibility and query scope | 1 allowed |
+| 17 | Async session | 0 invalid, 1 create, 2 explicit |
+| 18 | Result query | 0 invalid, 1 job, 2 target operation, 3 operation |
+| 19 | Executor result | 0 nonterminal, 1 terminal, 2 unknown |
 
 For exhaustive matrix comparisons, the harness also reads columns 1–6 and 14–15 as skip, missing, capture only, readable baseline, readable candidate, blocked, failed and passed. Columns 7, 3, 8, 14 and 15 supply nonempty, capture only, all observed, any failure and all complete for the run summary.
 
@@ -31,7 +41,7 @@ session before expiration. Skipped measurements cannot clear a pin. A known
 failure wins over conflicting positive evidence.
 
 The verification host builds the independent model with `prove.sh`. The
-six total functions have twenty-six postconditions. Run `check.py --model
+twenty total functions have eighty postconditions. Run `check.py --model
 MODEL --rust CLI` to compare all 32,768 Boolean inputs with both executables
 and a Python reference. These checks assume valid snapshot facts and do not
 establish end-to-end correctness of the host's measurements or transactions.

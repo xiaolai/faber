@@ -33,8 +33,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             closed, expired, frozen, allow, writer, identity, unique, failed, complete,
         );
         let count = matrix::tally(complete, unique, allow, writer);
+        let enabled_op = design::exposed(closed, expired, frozen, allow) as u8;
+        let verified = design::receipt_verified(enabled, failed, complete) as u8;
+        let action =
+            design::faber_design_dispatch_v1(closed, enabled, expired, visible, identity, writer);
+        let dry = design::preflight(design::DesignFields {
+            project: closed,
+            operation: expired,
+            writer,
+            session: identity,
+            epoch: unique,
+            generation: visible,
+            revision: enabled,
+            owner: gradable,
+        });
+        let status = design::faber_design_status_route_v1(rules, route, frame, failed);
+        let range = design::value_range(complete as _, failed as _, enabled as _) as u8;
+        let src = design::faber_design_frame_source_v1(frame, route, allow);
+        let admit_evidence = design::faber_design_evidence_allowed_v1(
+            complete, closed, expired, frozen, identity, visible,
+        ) as u8;
+        let scope = design::faber_design_query_scope_v1(rules, writer) as u8;
+        let job = design::faber_design_job_route_v1(closed, writer, unique, visible);
+        let result = design::faber_design_result_route_v1(failed, closed, expired);
+        let submit = design::faber_design_submit_v1(frozen, failed);
         println!(
-            "[{write},{replay},{},{verdict},{cell},{summary},{badge},{count}]",
+            "[{write},{replay},{},{verdict},{cell},{summary},{badge},{count},{enabled_op},{verified},{action},{dry},{status},{range},{src},{admit_evidence},{scope},{job},{result},{submit}]",
             u8::from(gate)
         );
     }

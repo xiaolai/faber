@@ -35,7 +35,23 @@ def reference(closed, expired, frozen, allow, writer, identity,
     elif not frozen and allow and writer and not unique:
         badge = 1 if complete and not failed else 2
     count = 0 if unique else (2 if not complete else int(allow and writer))
-    return [write, replay, gate, verdict, cell, summary if unique else 0, badge, count]
+    expose = int(bool((closed and frozen) or (expired and allow)))
+    action = next(i for i, valid in enumerate(
+        [closed, not enabled, expired, visible, identity, writer, True], 1) if valid)
+    dry = 0
+    if closed and expired and writer:
+        if gradable:
+            dry = 1
+        elif identity and unique and visible:
+            dry = 2 + enabled
+    status = next(i for i, valid in enumerate([rules, route, frame, failed, True]) if valid)
+    return [write, replay, gate, verdict, cell, summary if unique else 0, badge, count,
+            expose, int(enabled and not failed and not complete), action, dry, status,
+            int(failed <= complete <= enabled),
+            1 if frame else (2 + allow) if route else 4 * allow,
+            int(not complete or all((closed, expired, frozen, identity, visible))),
+            int(not rules or writer), 1 if not closed else 2 * writer * unique * visible,
+            1 if failed else 2 if closed else 3 if expired else 0, frozen * (1 + failed)]
 
 
 def compare(rows, model, rust):

@@ -1,5 +1,6 @@
 //! Decision codes for the design ledger and evidence-driven pin verification.
 //! The host supplies facts from a consistent snapshot and owns all I/O.
+pub mod design;
 pub mod matrix;
 #[repr(u32)]
 #[derive(Debug, PartialEq, Eq)]

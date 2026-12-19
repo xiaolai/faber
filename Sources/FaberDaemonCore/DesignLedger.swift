@@ -31,6 +31,14 @@ extension SQLiteLedger {
         return value
     }
 
+    private static func nextDesignActions(_ op: DesignOp, bound: Bool = false) -> [String] {
+        String(cString: faber_design_next_v1(op.rawValue, bound)).split(separator: "|").map(String.init)
+    }
+
+    private static func permitsScope(_ requested: String?, _ actual: String) -> Bool {
+        faber_design_query_scope_v1(requested != nil, requested == actual)
+    }
+
     private static func sessionStatus(_ decision: UInt32) -> String {
         switch decision {
         case 0, 4: "active"
@@ -194,136 +202,47 @@ extension SQLiteLedger {
         resourceBudget: DesignResourceBudgetMetadata? = nil
     ) throws -> DesignReceipt {
         try request.validateDryRun()
-        switch request.op {
-        case .describe:
-            return DesignReceipt(
-                op: .describe,
-                status: "dry_run",
-                verified: false,
-                exitCode: 0,
-                dryRun: true,
-                resourceBudget: resourceBudget
+        let fields = FaberDesignFields(
+            project: request.projectId != nil, operation: request.operationId != nil,
+            writer: request.writerId != nil, session: request.session != nil,
+            epoch: request.epoch != nil, generation: request.leaseGeneration != nil,
+            revision: request.baseRevision != nil, owner: request.ownerId != nil
+        )
+        let decision = faber_design_preflight_v1(request.op.rawValue, fields)
+        switch decision {
+        case 0:
+            let message: String
+            switch request.op {
+            case .open: message = "open requires projectId, operationId, ownerId, and writerId."
+            case .close: message = "close requires projectId, operationId, session, writerId, epoch, and leaseGeneration."
+            case .capture: message = "capture requires projectId, operationId, session, writerId, epoch, leaseGeneration, and baseRevision."
+            default: message = "\(request.op.rawValue) requires projectId and operationId."
+            }
+            throw DesignContractError.domain(code: .invalidInput, message: message)
+        case 6:
+            throw DesignContractError.domain(
+                code: .invalidInput,
+                message: "\(request.op.rawValue) with explicit session requires writerId, epoch, and leaseGeneration."
             )
-        case .open:
-            guard let projectId = request.projectId,
-                  let operationId = request.operationId,
-                  let ownerId = request.ownerId,
-                  let writerId = request.writerId
-            else {
-                throw DesignContractError.domain(
-                    code: .invalidInput,
-                    message: "open requires projectId, operationId, ownerId, and writerId."
-                )
-            }
+        case 4:
+            return DesignReceipt(op: .describe, status: "dry_run", verified: false, exitCode: 0,
+                                 dryRun: true, resourceBudget: resourceBudget)
+        case 1, 2, 3, 5:
             return DesignReceipt(
-                op: .open,
-                status: "dry_run",
-                verified: false,
-                exitCode: 0,
-                operationId: operationId,
-                session: request.session,
-                projectId: projectId,
-                targetId: request.targetId,
-                ownerId: ownerId,
-                writerId: writerId,
-                dryRun: true,
-                resourceBudget: resourceBudget
-            )
-        case .close:
-            guard let projectId = request.projectId,
-                  let operationId = request.operationId,
-                  let sessionId = request.session,
-                  let writerId = request.writerId,
-                  let epoch = request.epoch,
-                  let leaseGeneration = request.leaseGeneration
-            else {
-                throw DesignContractError.domain(
-                    code: .invalidInput,
-                    message: "close requires projectId, operationId, session, writerId, epoch, and leaseGeneration."
-                )
-            }
-            return DesignReceipt(
-                op: .close,
-                status: "dry_run",
-                verified: false,
-                exitCode: 0,
-                operationId: operationId,
-                session: sessionId,
-                projectId: projectId,
-                writerId: writerId,
-                epoch: epoch,
-                leaseGeneration: leaseGeneration,
-                dryRun: true,
-                resourceBudget: resourceBudget
-            )
-        case .capture:
-            guard let projectId = request.projectId,
-                  let operationId = request.operationId,
-                  let sessionId = request.session,
-                  let writerId = request.writerId,
-                  let epoch = request.epoch,
-                  let leaseGeneration = request.leaseGeneration,
-                  let baseRevision = request.baseRevision
-            else {
-                throw DesignContractError.domain(
-                    code: .invalidInput,
-                    message: "capture requires projectId, operationId, session, writerId, epoch, leaseGeneration, and baseRevision."
-                )
-            }
-            return DesignReceipt(
-                op: .capture,
-                status: "dry_run",
-                verified: false,
-                exitCode: 0,
-                operationId: operationId,
-                session: sessionId,
-                projectId: projectId,
-                writerId: writerId,
-                epoch: epoch,
-                leaseGeneration: leaseGeneration,
-                revision: baseRevision,
-                dryRun: true,
-                resourceBudget: resourceBudget
-            )
-        case .verify, .plan:
-            guard let projectId = request.projectId,
-                  let operationId = request.operationId
-            else {
-                throw DesignContractError.domain(
-                    code: .invalidInput,
-                    message: "\(request.op.rawValue) requires projectId and operationId."
-                )
-            }
-            if request.session != nil {
-                guard request.writerId != nil, request.epoch != nil, request.leaseGeneration != nil else {
-                    throw DesignContractError.domain(
-                        code: .invalidInput,
-                        message: "\(request.op.rawValue) with explicit session requires writerId, epoch, and leaseGeneration."
-                    )
-                }
-            }
-            return DesignReceipt(
-                op: request.op,
-                status: "dry_run",
-                verified: false,
-                exitCode: 0,
-                operationId: operationId,
-                session: request.session,
-                projectId: projectId,
-                writerId: request.writerId,
-                epoch: request.epoch,
-                leaseGeneration: request.leaseGeneration,
-                dryRun: true,
-                resourceBudget: resourceBudget
+                op: request.op, status: "dry_run", verified: false, exitCode: 0,
+                operationId: request.operationId, session: request.session, projectId: request.projectId,
+                targetId: decision == 1 ? request.targetId : nil,
+                ownerId: decision == 1 ? request.ownerId : nil, writerId: request.writerId,
+                epoch: decision == 1 ? nil : request.epoch,
+                leaseGeneration: decision == 1 ? nil : request.leaseGeneration,
+                revision: decision == 3 ? request.baseRevision : nil,
+                dryRun: true, resourceBudget: resourceBudget
             )
         default:
-            let code: DesignFailureCode = request.op.isEnabled(in: .macDesignEnabled) ? .invalidInput : .unsupported
             throw DesignContractError.domain(
-                code: code,
+                code: request.op.isEnabled(in: .macDesignEnabled) ? .invalidInput : .unsupported,
                 message: "Operation '\(request.op.rawValue)' does not support --dry-run.",
-                operationId: request.operationId,
-                session: request.session,
-                epoch: request.epoch
+                operationId: request.operationId, session: request.session, epoch: request.epoch
             )
         }
     }
@@ -376,7 +295,7 @@ extension SQLiteLedger {
                 revision: 0,
                 frozen: false,
                 expired: false,
-                next: boundSession == nil ? ["status", "renew", "close"] : ["capture", "status", "renew", "close"],
+                next: Self.nextDesignActions(.open, bound: boundSession != nil),
                 hint: boundSession == nil
                     ? "No live target bound. Start the manifest target and open a new design session with its project id and --target."
                     : nil
@@ -756,10 +675,13 @@ extension SQLiteLedger {
             let buildId = request.buildId ?? lease.buildId
             let store = artifactStore ?? defaultArtifactStoreLocked()
 
-            // Blocker 2: Production capture requires real decodable image bytes persisted in ArtifactStore,
+            // Production capture requires real decodable image bytes persisted in ArtifactStore,
             // re-verified on readback, and bound by session/project provenance + capture freshness.
             let frameDigest: String
-            if let frameData {
+            let frameSource = faber_design_frame_source_v1(
+                frameData != nil, request.frameDigest != nil, allowSyntheticForTesting
+            )
+            if frameSource == 1, let frameData {
                 guard !frameData.isEmpty else {
                     throw DesignContractError.domain(
                         code: .missingEvidence,
@@ -829,8 +751,8 @@ extension SQLiteLedger {
                     ]
                 )
                 frameDigest = storedDigest
-            } else if let requestedDigest = request.frameDigest {
-                if allowSyntheticForTesting {
+            } else if (frameSource == 2 || frameSource == 3), let requestedDigest = request.frameDigest {
+                if frameSource == 3 {
                     frameDigest = requestedDigest
                 } else {
                     guard let store else {
@@ -924,7 +846,7 @@ extension SQLiteLedger {
                     }
                     frameDigest = requestedDigest
                 }
-            } else if allowSyntheticForTesting {
+            } else if frameSource == 4 {
                 let syntheticBytes = Data("\(sessionId):\(nextRevision):\(operationId)".utf8)
                 if let store {
                     frameDigest = try store.put(syntheticBytes)
@@ -944,7 +866,7 @@ extension SQLiteLedger {
 
             let receiptDigest = request.receiptDigest ?? PureSwiftSHA256.hexDigest(of: Data("receipt:\(evidenceId):\(frameDigest)".utf8))
 
-            // Validate evidence invariants in Swift before hitting SQLite CHECK constraint.
+            // Validate evidence invariants through the Rust contract before hitting SQLite CHECK constraint.
             let evidence = try DesignEvidenceRecord(
                 id: evidenceId,
                 sessionId: sessionId,
@@ -993,7 +915,7 @@ extension SQLiteLedger {
                 evidence: evidence,
                 frozen: false,
                 expired: false,
-                next: ["status", "evidence", "capture"]
+                next: Self.nextDesignActions(.capture)
             )
             try recordOperationLocked(
                 projectId: projectId,
@@ -1038,8 +960,10 @@ extension SQLiteLedger {
             let deadline = try Self.advance(now, by: deadlineMs)
             let sessionId: String
             let lease: DesignLease
-            if let explicitSession = request.session {
-                guard let writerId = request.writerId,
+            let mode = faber_design_job_route_v1(request.session != nil, request.writerId != nil,
+                                                 request.epoch != nil, request.leaseGeneration != nil)
+            if mode != 1 {
+                guard mode == 2, let explicitSession = request.session, let writerId = request.writerId,
                       let epoch = request.epoch,
                       let leaseGeneration = request.leaseGeneration
                 else {
@@ -1047,7 +971,7 @@ extension SQLiteLedger {
                         code: .invalidInput,
                         message: "Async job with explicit session requires writerId, epoch, and leaseGeneration.",
                         operationId: operationId,
-                        session: explicitSession
+                        session: request.session
                     )
                 }
                 let loaded = try loadAndValidateLeaseLocked(
@@ -1117,7 +1041,7 @@ extension SQLiteLedger {
                 job: jobSnapshot,
                 frozen: false,
                 expired: false,
-                next: ["result", "status", "cancel"]
+                next: Self.nextDesignActions(.verify)
             )
 
             let receiptJSON = try Self.json(acceptedReceipt)
@@ -1207,7 +1131,7 @@ extension SQLiteLedger {
             }
             let now = nowMs()
             let job = try loadJobLocked(jobId: jobId)
-            guard job.projectId == projectId else {
+            guard Self.permitsScope(projectId, job.projectId) else {
                 throw DesignContractError.domain(
                     code: .unauthorized,
                     message: "Job '\(jobId)' does not belong to project '\(projectId)'.",
@@ -1219,18 +1143,19 @@ extension SQLiteLedger {
             guard result.status == 1, let sessionId = result.row.first ?? nil else { throw Failure.corruptRecord }
             let updatedJob = try loadJobLocked(jobId: jobId)
             let nextState = updatedJob.state
+            let unknown = faber_design_submit_v1(nextState.isTerminal, nextState == .outcomeUnknown) == 2
             let receipt = DesignReceipt(
                 op: .cancel,
                 status: nextState.rawValue,
                 verified: false,
-                exitCode: nextState == .outcomeUnknown ? 5 : 0,
+                exitCode: unknown ? 5 : 0,
                 operationId: operationId,
                 session: sessionId,
                 projectId: projectId,
                 jobId: jobId,
                 job: updatedJob,
-                code: nextState == .outcomeUnknown ? .outcomeUnknown : nil,
-                retry: nextState == .outcomeUnknown ? .reconcile : nil
+                code: unknown ? .outcomeUnknown : nil,
+                retry: unknown ? .reconcile : nil
             )
             try recordOperationLocked(
                 projectId: projectId,
@@ -1253,7 +1178,11 @@ extension SQLiteLedger {
             throw DesignContractError.domain(code: .invalidInput, message: "Expected op 'status'.")
         }
         try request.validateDryRun()
-        if request.operationId != nil || request.targetOperationId != nil || request.evidenceId != nil {
+        let route = faber_design_status_route_v1(
+            request.operationId != nil || request.targetOperationId != nil || request.evidenceId != nil,
+            request.jobId != nil, request.session != nil, request.projectId != nil
+        )
+        if route == 0 {
             throw DesignContractError.domain(
                 code: .invalidInput,
                 message: "status does not accept operationId, targetOperationId, or evidenceId; query by jobId, session, or projectId."
@@ -1264,9 +1193,9 @@ extension SQLiteLedger {
             let lease: DesignLease
             let resolvedJob: DesignJobSnapshot?
 
-            if let jobId = request.jobId {
+            if route == 1, let jobId = request.jobId {
                 let job = try loadJobLocked(jobId: jobId)
-                if let requestedProjectId = request.projectId, job.projectId != requestedProjectId {
+                if !Self.permitsScope(request.projectId, job.projectId), let requestedProjectId = request.projectId {
                     throw DesignContractError.domain(
                         code: .unauthorized,
                         message: "Job '\(jobId)' does not belong to project '\(requestedProjectId)'.",
@@ -1279,7 +1208,7 @@ extension SQLiteLedger {
                 guard let jobSessionId = opRows.first?[0] else {
                     throw Failure.corruptRecord
                 }
-                if let requestedSession = request.session, requestedSession != jobSessionId {
+                if !Self.permitsScope(request.session, jobSessionId), let requestedSession = request.session {
                     throw DesignContractError.domain(
                         code: .invalidInput,
                         message: "Ambiguous status query: job '\(jobId)' belongs to session '\(jobSessionId)', not '\(requestedSession)'.",
@@ -1290,9 +1219,9 @@ extension SQLiteLedger {
                 lease = try loadSessionLocked(projectId: job.projectId, sessionId: jobSessionId)
                 resolvedJob = job
             } else {
-                if let sessionId = request.session {
+                if route == 2, let sessionId = request.session {
                     lease = try loadSessionLocked(projectId: request.projectId, sessionId: sessionId)
-                } else if let projectId = request.projectId {
+                } else if route == 3, let projectId = request.projectId {
                     let rows = try query(.latestDesignSession,
                         [projectId]
                     )
@@ -1350,10 +1279,12 @@ extension SQLiteLedger {
         guard let projectId = request.projectId else {
             throw DesignContractError.domain(code: .invalidInput, message: "result requires projectId.")
         }
+        let mode = faber_design_result_route_v1(request.jobId != nil, request.targetOperationId != nil,
+                                                request.operationId != nil)
         return try lock.withLock {
-            if let jobId = request.jobId {
+            if mode == 1, let jobId = request.jobId {
                 let job = try loadJobLocked(jobId: jobId)
-                guard job.projectId == projectId else {
+                guard Self.permitsScope(projectId, job.projectId) else {
                     throw DesignContractError.domain(
                         code: .unauthorized,
                         message: "Job '\(jobId)' does not belong to project '\(projectId)'.",
@@ -1365,6 +1296,7 @@ extension SQLiteLedger {
                 )
                 let sessionId = opRows.first?[0]
                 let exitCode = faber_design_exit_v1(job.state.rawValue)
+                let unknown = faber_design_submit_v1(job.state.isTerminal, job.state == .outcomeUnknown) == 2
                 return DesignReceipt(
                     op: .result,
                     status: job.state.rawValue,
@@ -1375,12 +1307,12 @@ extension SQLiteLedger {
                     projectId: projectId,
                     jobId: job.jobId,
                     job: job,
-                    code: job.state == .outcomeUnknown ? .outcomeUnknown : nil,
-                    retry: job.state == .outcomeUnknown ? .reconcile : nil
+                    code: unknown ? .outcomeUnknown : nil,
+                    retry: unknown ? .reconcile : nil
                 )
             }
 
-            let lookupOpId = request.targetOperationId ?? request.operationId
+            let lookupOpId = mode == 2 ? request.targetOperationId : request.operationId
             guard let lookupOpId else {
                 throw DesignContractError.domain(
                     code: .invalidInput,
@@ -1400,6 +1332,7 @@ extension SQLiteLedger {
             if let jobId = row[2] {
                 let job = try loadJobLocked(jobId: jobId)
                 let exitCode = faber_design_exit_v1(job.state.rawValue)
+                let unknown = faber_design_submit_v1(job.state.isTerminal, job.state == .outcomeUnknown) == 2
                 return DesignReceipt(
                     op: .result,
                     status: job.state.rawValue,
@@ -1410,8 +1343,8 @@ extension SQLiteLedger {
                     projectId: projectId,
                     jobId: job.jobId,
                     job: job,
-                    code: job.state == .outcomeUnknown ? .outcomeUnknown : nil,
-                    retry: job.state == .outcomeUnknown ? .reconcile : nil
+                    code: unknown ? .outcomeUnknown : nil,
+                    retry: unknown ? .reconcile : nil
                 )
             }
             if phase == "outcome_unknown" {
@@ -1494,14 +1427,14 @@ extension SQLiteLedger {
                     )
                 }
                 let record = try decodeEvidenceRow(row)
-                if let requestedProjectId = request.projectId, requestedProjectId != authoritativeProjectId {
+                if !Self.permitsScope(request.projectId, authoritativeProjectId), let requestedProjectId = request.projectId {
                     throw DesignContractError.domain(
                         code: .unauthorized,
                         message: "Design evidence '\(evidenceId)' does not belong to project '\(requestedProjectId)'.",
                         session: record.sessionId
                     )
                 }
-                if let requestedSession = request.session, requestedSession != record.sessionId {
+                if !Self.permitsScope(request.session, record.sessionId), let requestedSession = request.session {
                     throw DesignContractError.domain(
                         code: .unauthorized,
                         message: "Design evidence '\(evidenceId)' does not belong to session '\(requestedSession)'.",
@@ -1528,7 +1461,7 @@ extension SQLiteLedger {
             }
             // Enforce authoritative session ownership & projectId isolation before returning items.
             let lease = try loadSessionLocked(projectId: request.projectId, sessionId: sessionId)
-            let limit = request.limit ?? 50
+            let limit = request.limit ?? Int(faber_design_constant_v1(5))
             let offset = request.offset ?? 0
             let rows = try query(.evidencePage,
                 [lease.session, lease.projectId, String(limit), String(offset)]
@@ -1873,7 +1806,7 @@ public final class DesignJobCoordinator: @unchecked Sendable {
                 let finalState = executor(jobId, request) {
                     (try? ledgerRef.isDesignJobCancelRequested(jobId: jobId)) ?? false
                 }
-                if finalState.isTerminal {
+                if faber_design_submit_v1(finalState.isTerminal, finalState == .outcomeUnknown) != 0 {
                     _ = try? ledgerRef.finishDesignJob(jobId: jobId, state: finalState)
                 } else {
                     _ = try? ledgerRef.finishDesignJob(

@@ -1,3 +1,4 @@
+import FaberRust
 import FaberDaemonCore
 import FaberProtocol
 import Foundation
@@ -412,8 +413,15 @@ enum DesignCommands {
         _ request: DesignRequest,
         profile: DesignBuildProfile = DesignCommands.activeProfile
     ) -> DesignReceipt {
+        let injected = daemonClientOverride
+        let local = coordinatorOverride
+        func route(online: Bool) -> UInt8 {
+            faber_design_dispatch_v1(request.op == .describe, request.op.isEnabled(in: profile),
+                                     request.dryRun == true, injected != nil, local != nil, online)
+        }
+        let action = route(online: false)
         // 1. Disallow untrusted client override of server build profile on describe.
-        if request.op == .describe {
+        if action == 1 {
             if let requestedProfile = request.profile, requestedProfile != profile {
                 return DesignReceipt(
                     op: .describe,
@@ -458,7 +466,7 @@ enum DesignCommands {
         }
 
         // 2. Enforce server-side profile enablement BEFORE opening SQLite or dispatching RPC.
-        guard request.op.isEnabled(in: profile) else {
+        if action == 2 {
             return DesignContractError.domain(
                 code: .unsupported,
                 message: "Operation '\(request.op.rawValue)' is disabled under profile '\(profile.rawValue)'.",
@@ -470,7 +478,7 @@ enum DesignCommands {
         }
 
         // 3. Blocker 1: Enforce zero-mutation dry-run BEFORE opening writable SQLite or invoking daemon writes.
-        if request.dryRun == true {
+        if action == 3 {
             do {
                 return try SQLiteLedger.preflightDryRun(
                     request,
@@ -496,11 +504,11 @@ enum DesignCommands {
 
         // 4. High 2a: faberd is the sole production writer for the design ledger.
         // Outside injected test `coordinatorOverride`, NEVER fall back to local writable SQLite.
-        if let daemonClient = daemonClientOverride {
+        if action == 4, let daemonClient = injected {
             return dispatchViaDaemon(daemonClient, request: request)
         }
 
-        if let coordinator = coordinatorOverride {
+        if action == 5, let coordinator = local {
             do {
                 let ledger = coordinator.ledger
 
@@ -551,7 +559,7 @@ enum DesignCommands {
             }
         }
 
-        guard FaberDaemonClient.isControlSocketPresent() else {
+        guard route(online: FaberDaemonClient.isControlSocketPresent()) == 6 else {
             return DesignContractError.domain(
                 code: .daemonUnavailable,
                 message: "faberd control socket is unavailable; design ledger operations require a running faberd daemon.",

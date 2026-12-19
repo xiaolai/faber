@@ -5,65 +5,34 @@ import Foundation
 // MARK: - Design Contract Constants & Validators
 
 public enum DesignContract {
-    public static let version: Int = 1
-    public static let maxSafeCounter: Int64 = 9_007_199_254_740_991
-    public static let defaultLeaseTTLMs: Int64 = 300_000       // 5 minutes
-    public static let maxLeaseTTLMs: Int64 = 1_800_000         // 30 minutes
-    public static let defaultJobDeadlineMs: Int64 = 600_000    // 10 minutes
+    public static let version = Int(faber_design_constant_v1(0))
+    public static let maxSafeCounter = faber_design_constant_v1(1)
+    public static let defaultLeaseTTLMs = faber_design_constant_v1(2)
+    public static let maxLeaseTTLMs = faber_design_constant_v1(3)
+    public static let defaultJobDeadlineMs = faber_design_constant_v1(4)
+    public static let defaultMCPProtocolVersion = String(cString: faber_design_protocol_v1(nil))
+    public static let legacyMCPProtocolVersion = "2025-03-26"
+    public static let supportedMCPProtocolVersions = [defaultMCPProtocolVersion, legacyMCPProtocolVersion]
 
-    public static let supportedMCPProtocolVersions: [String] = [
-        "2025-06-18",
-        "2025-03-26",
-    ]
-    public static let defaultMCPProtocolVersion: String = "2025-06-18"
-    public static let legacyMCPProtocolVersion: String = "2025-03-26"
-
-    /// Negotiates MCP protocol version per MCP 2025-06-18 lifecycle rules.
-    /// Returns the requested version only if actually supported by the server;
-    /// otherwise returns the server's latest supported version (`2025-06-18`).
     public static func negotiateMCPProtocolVersion(_ requested: String?) -> String {
-        guard let requested, !requested.isEmpty else {
-            return defaultMCPProtocolVersion
-        }
-        if supportedMCPProtocolVersions.contains(requested) {
-            return requested
-        }
-        return defaultMCPProtocolVersion
+        guard let requested, !requested.utf8.contains(0) else { return defaultMCPProtocolVersion }
+        return String(cString: faber_design_protocol_v1(requested))
     }
 
     public static func supportsStructuredOutput(for protocolVersion: String) -> Bool {
-        protocolVersion == "2025-06-18"
+        protocolVersion == defaultMCPProtocolVersion
     }
 
-    /// Matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$` from `20261218-0932-faber-local-design.schema.json`.
     public static func isValidID(_ value: String) -> Bool {
-        let bytes = Array(value.utf8)
-        guard !bytes.isEmpty, bytes.count <= 96 else { return false }
-        guard isASCIIAlphaNum(bytes[0]) else { return false }
-        for byte in bytes.dropFirst() {
-            if isASCIIAlphaNum(byte) || byte == 0x2E || byte == 0x5F || byte == 0x2D {
-                continue
-            }
-            return false
-        }
-        return true
+        faber_design_bytes_v1(Array(value.utf8), value.utf8.count, false)
     }
 
-    /// Matches `^[0-9a-f]{64}$` (lowercase SHA-256 hex digest).
     public static func isValidDigest(_ value: String) -> Bool {
-        let bytes = Array(value.utf8)
-        guard bytes.count == 64 else { return false }
-        for byte in bytes {
-            let isDigit = byte >= 0x30 && byte <= 0x39
-            let isLowerHex = byte >= 0x61 && byte <= 0x66
-            if !isDigit && !isLowerHex { return false }
-        }
-        return true
+        faber_design_bytes_v1(Array(value.utf8), value.utf8.count, true)
     }
 
-    /// Matches `0 <= value <= 9007199254740991` (JS safe integer ceiling).
     public static func isValidCounter(_ value: Int64) -> Bool {
-        value >= 0 && value <= maxSafeCounter
+        faber_design_number_v1(value, 0)
     }
 
     /// Computes a deterministic lowercase 64-char SHA-256 hex digest of any `Encodable` value
@@ -73,12 +42,6 @@ public enum DesignContract {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(value)
         return PureSwiftSHA256.hexDigest(of: data)
-    }
-
-    private static func isASCIIAlphaNum(_ byte: UInt8) -> Bool {
-        (byte >= 0x30 && byte <= 0x39)
-            || (byte >= 0x41 && byte <= 0x5A)
-            || (byte >= 0x61 && byte <= 0x7A)
     }
 }
 
@@ -123,176 +86,41 @@ public enum DesignOp: String, Codable, CaseIterable, Hashable, Sendable {
     case apply
     case revert
 
+    private func policy(_ profile: DesignBuildProfile = .macDesignEnabled) -> FaberDesignDescriptor {
+        faber_design_descriptor_v1(rawValue, profile.rawValue)
+    }
+
     public var toolGroup: DesignToolGroup {
-        switch self {
-        case .describe, .status, .result, .evidence:
-            return .read
-        case .open, .capture, .renew, .close, .cancel,
-             .restore, .preview, .compare, .discard, .plan, .verify:
-            return .run
-        case .apply, .revert:
-            return .source
-        }
+        DesignToolGroup(rawValue: String(cString: policy().group))!
     }
-
-    public var stage: String {
-        switch self {
-        case .describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel:
-            return "wi-002"
-        case .restore, .preview, .compare, .discard:
-            return "wi-003"
-        case .plan, .verify:
-            return "wi-005"
-        case .apply, .revert:
-            return "wi-005-source"
-        }
-    }
-
-    public var isWI002Enabled: Bool {
-        stage == "wi-002"
-    }
-
-    /// Single source of truth for operations enabled in each build profile.
-    /// Source-write operations (`apply`, `revert`) and unbacked async jobs (`verify`, `plan`)
-    /// remain disabled until backed by a real verified production executor that links
-    /// `jobId -> runId -> frozen A/B inputs -> per-cell evidence`.
+    public var stage: String { String(cString: policy().stage) }
+    public var isWI002Enabled: Bool { policy().current }
     public static func enabledOps(for profile: DesignBuildProfile) -> Set<DesignOp> {
-        switch profile {
-        case .macDesignDisabled:
-            return []
-        case .offlinePortable:
-            return [.describe]
-        case .macDesignPilot:
-            return [.describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel]
-        case .macDesignEnabled:
-            return [.describe, .status, .result, .evidence, .open, .capture, .renew, .close, .cancel]
-        }
+        Set(allCases.filter { $0.isEnabled(in: profile) })
     }
 
-    public func isEnabled(in profile: DesignBuildProfile) -> Bool {
-        Self.enabledOps(for: profile).contains(self)
-    }
+    public func isEnabled(in profile: DesignBuildProfile) -> Bool { policy(profile).enabled }
 
     public static func enabledToolGroups(for profile: DesignBuildProfile) -> [DesignToolGroup] {
-        let enabled = enabledOps(for: profile)
-        return DesignToolGroup.allCases.filter { group in
-            enabled.contains { $0.toolGroup == group }
-        }
+        let groups = Set(enabledOps(for: profile).map(\.toolGroup))
+        return DesignToolGroup.allCases.filter { groups.contains($0) }
     }
 
-    /// Operations that support `--dry-run` / `dryRun: true` zero-mutation preflight.
-    public var supportsDryRun: Bool {
-        switch self {
-        case .describe, .open, .close, .capture:
-            return true
-        case .status, .result, .evidence, .renew, .cancel,
-             .restore, .preview, .compare, .discard, .verify, .plan, .apply, .revert:
-            return false
-        }
-    }
-
-    public var isReadOnly: Bool {
-        toolGroup == .read
-    }
-
-    public var isIdempotent: Bool {
-        switch self {
-        case .describe, .status, .result, .evidence, .cancel:
-            return true
-        default:
-            return false
-        }
-    }
-
-    public var isDestructive: Bool {
-        switch self {
-        case .discard, .apply, .revert:
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// Short control-plane operations that must never block behind slow build/verify jobs.
-    public var isFastControlPath: Bool {
-        switch self {
-        case .describe, .status, .result, .evidence, .cancel:
-            return true
-        default:
-            return false
-        }
-    }
-
-    public var sensitivity: String {
-        switch self {
-        case .describe, .status, .result, .evidence:
-            return "none"
-        case .apply, .revert:
-            return "source-write"
-        default:
-            return "session"
-        }
-    }
-
-    public var defaultTimeoutMs: Int {
-        switch self {
-        case .describe, .status, .result, .evidence, .renew, .close, .cancel:
-            return 5_000
-        case .open, .restore, .capture, .preview, .compare, .discard:
-            return 30_000
-        case .plan, .verify, .apply, .revert:
-            return 600_000
-        }
-    }
-
+    public var supportsDryRun: Bool { policy().dryRun }
+    public var isReadOnly: Bool { policy().readOnly }
+    public var isIdempotent: Bool { policy().idempotent }
+    public var isDestructive: Bool { policy().destructive }
+    public var isFastControlPath: Bool { policy().fast }
+    public var sensitivity: String { String(cString: policy().sensitivity) }
+    public var defaultTimeoutMs: Int { policy().timeout }
     public var preconditions: [String] {
-        switch self {
-        case .describe:
-            return []
-        case .status:
-            return ["projectId or session"]
-        case .result:
-            return ["projectId", "jobId or operationId"]
-        case .evidence:
-            return ["session or evidenceId"]
-        case .open:
-            return ["projectId", "operationId", "ownerId", "writerId"]
-        case .capture:
-            return ["projectId", "operationId", "session", "writerId", "epoch", "leaseGeneration", "baseRevision",
-                    "running manifest target bound at open or a registered session frame"]
-        case .renew:
-            return ["projectId", "operationId", "session", "writerId", "epoch", "leaseGeneration"]
-        case .close:
-            return ["projectId", "operationId", "session", "writerId", "epoch", "leaseGeneration"]
-        case .cancel:
-            return ["projectId", "operationId", "jobId"]
-        case .restore:
-            return ["active session lease", "sceneDigest", "WI-003 runtime enabled"]
-        case .preview:
-            return ["active session lease", "baseRevision", "binding", "points", "WI-003/004 enabled"]
-        case .compare:
-            return ["active session lease", "immutable baseline and candidate captures", "WI-003/004 enabled"]
-        case .discard:
-            return ["active session lease", "WI-003/004 enabled"]
-        case .plan:
-            return ["active session lease", "candidate revision or patch digest", "WI-005 enabled"]
-        case .verify:
-            return ["projectId", "operationId", "suite or candidate patch", "WI-005/008 enabled"]
-        case .apply:
-            return ["verified cold receipt", "expectedSourceDigest", "explicit project write authorization"]
-        case .revert:
-            return ["original apply receipt", "current source digest", "explicit project write authorization"]
-        }
+        String(cString: policy().requirements).split(separator: "|").map(String.init)
     }
 
     public static func descriptors(for profile: DesignBuildProfile) -> [DesignOpDescriptor] {
-        switch profile {
-        case .macDesignDisabled:
-            return []
-        case .offlinePortable:
-            return [DesignOp.describe.descriptor(enabled: true)]
-        case .macDesignPilot, .macDesignEnabled:
-            return DesignOp.allCases.map { $0.descriptor(enabled: $0.isEnabled(in: profile)) }
+        allCases.compactMap { operation in
+            let policy = operation.policy(profile)
+            return policy.listed ? operation.descriptor(enabled: policy.enabled) : nil
         }
     }
 
@@ -373,48 +201,13 @@ public enum DesignFailureCode: String, Codable, CaseIterable, Hashable, Sendable
     case sessionFrozen = "SESSION_FROZEN"
     case daemonUnavailable = "DAEMON_UNAVAILABLE"
 
+    private var policy: FaberDesignFailure { faber_design_failure_v1(rawValue) }
+
     public var retryPolicy: DesignRetryPolicy {
-        switch self {
-        case .staleBase:
-            return .refresh
-        case .outcomeUnknown, .sessionFrozen:
-            return .reconcile
-        case .busy, .daemonUnavailable:
-            return .backoff
-        case .unsupported, .idConflict, .incomparable, .invalidInput,
-             .missingEvidence, .notFound, .unauthorized, .expiredLease:
-            return .never
-        }
+        DesignRetryPolicy(rawValue: String(cString: policy.retry))!
     }
-
-    /// Strict CLI exit-code mapping from WI-002 contract:
-    /// - 0: semantic success / async accepted
-    /// - 1: check failed / state conflict
-    /// - 2: input error
-    /// - 3: missing evidence / runtime environment / unsupported
-    /// - 5: runtime error / OUTCOME_UNKNOWN / SESSION_FROZEN
-    public var exitCode: Int32 {
-        switch self {
-        case .staleBase, .idConflict, .busy, .incomparable, .expiredLease, .unauthorized:
-            return 1
-        case .invalidInput:
-            return 2
-        case .missingEvidence, .unsupported, .notFound, .daemonUnavailable:
-            return 3
-        case .outcomeUnknown, .sessionFrozen:
-            return 5
-        }
-    }
-
-    /// Subset of error codes permitted by the pilot single-operation preview schema.
-    public var isPilotSchemaCode: Bool {
-        switch self {
-        case .staleBase, .outcomeUnknown, .unsupported, .idConflict, .busy, .incomparable:
-            return true
-        default:
-            return false
-        }
-    }
+    public var exitCode: Int32 { policy.code }
+    public var isPilotSchemaCode: Bool { policy.pilot }
 }
 
 public enum DesignContractError: Error, LocalizedError, Equatable, Sendable {
@@ -570,18 +363,17 @@ public struct DesignEvidenceRecord: Codable, Hashable, Sendable {
         verified: Bool,
         expired: Bool = false
     ) throws {
-        if verified {
-            guard kind == .cold,
-                  let r = receiptDigest, DesignContract.isValidDigest(r),
-                  let f = frameDigest, DesignContract.isValidDigest(f),
-                  let b = buildId, DesignContract.isValidID(b),
-                  let s = sceneDigest, DesignContract.isValidDigest(s)
-            else {
-                throw DesignContractError.domain(
-                    code: .invalidInput,
-                    message: "Only 'cold' evidence with non-null receiptDigest, frameDigest, buildId, and sceneDigest may set verified=true."
-                )
-            }
+        guard faber_design_evidence_allowed_v1(
+            verified, kind == .cold,
+            receiptDigest.map(DesignContract.isValidDigest) ?? false,
+            frameDigest.map(DesignContract.isValidDigest) ?? false,
+            buildId.map(DesignContract.isValidID) ?? false,
+            sceneDigest.map(DesignContract.isValidDigest) ?? false
+        ) else {
+            throw DesignContractError.domain(
+                code: .invalidInput,
+                message: "Only 'cold' evidence with non-null receiptDigest, frameDigest, buildId, and sceneDigest may set verified=true."
+            )
         }
         self.id = id
         self.sessionId = sessionId
@@ -980,13 +772,13 @@ public struct DesignRequest: Codable, Hashable, Sendable {
                 throw DesignContractError.domain(code: .invalidInput, message: "Counter \(name) out of safe integer range [0, \(DesignContract.maxSafeCounter)].")
             }
         }
-        if let ttlMs, ttlMs <= 0 || ttlMs > DesignContract.maxLeaseTTLMs {
+        if let ttlMs, !faber_design_number_v1(ttlMs, 1) {
             throw DesignContractError.domain(code: .invalidInput, message: "ttlMs must be in 1...\(DesignContract.maxLeaseTTLMs).")
         }
-        if let limit, !(1...500).contains(limit) {
+        if let limit, !faber_design_number_v1(Int64(limit), 2) {
             throw DesignContractError.domain(code: .invalidInput, message: "limit must be in 1...500.")
         }
-        if let offset, offset < 0 {
+        if let offset, !faber_design_number_v1(Int64(offset), 3) {
             throw DesignContractError.domain(code: .invalidInput, message: "offset must be >= 0.")
         }
         if dryRun == true, !op.supportsDryRun {
@@ -1284,12 +1076,7 @@ public struct DesignReceipt: Codable, Hashable, Sendable {
         hint: String? = nil
     ) {
         // Hard contract invariant: async acceptance and preview receipts are NEVER verified=true.
-        let safeVerified: Bool
-        if status == "accepted" || status == "previewed" || status == "error" || dryRun == true {
-            safeVerified = false
-        } else {
-            safeVerified = verified
-        }
+        let safeVerified = faber_design_verified_v1(verified, status, dryRun == true)
         self.version = version
         self.op = op
         self.status = status

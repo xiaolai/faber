@@ -17,3 +17,28 @@ FaberMatrixDecision faber_matrix_display_v1(FaberMatrixText,bool,bool,bool,bool)
 FaberMatrixDecision faber_matrix_assess_v1(bool,FaberMatrixText,FaberMatrixText,bool,uint8_t,bool,bool,bool,bool);
 FaberMatrixCounts faber_matrix_count_v1(FaberMatrixCounts,FaberMatrixText,bool,bool,bool,bool,bool);
 bool faber_evidence_viewport_v1(int64_t,int64_t,int64_t,int64_t,double);
+// Strings in design descriptors and failures are borrowed static UTF-8.
+typedef struct {
+    const char *group,*stage,*sensitivity,*requirements;
+    size_t timeout;
+    bool current,enabled,listed,dryRun,readOnly,idempotent,destructive,fast;
+} FaberDesignDescriptor;
+typedef struct {const char *retry; int32_t code; bool pilot;} FaberDesignFailure;
+typedef struct {bool project,operation,writer,session,epoch,generation,revision,owner;} FaberDesignFields;
+FaberDesignDescriptor faber_design_descriptor_v1(const char*,const char*);
+FaberDesignFailure faber_design_failure_v1(const char*);
+bool faber_design_bytes_v1(const uint8_t*,size_t,bool);
+int64_t faber_design_constant_v1(uint8_t);
+bool faber_design_number_v1(int64_t,uint8_t);
+bool faber_design_verified_v1(bool,const char*,bool);
+const char* faber_design_protocol_v1(const char*);
+uint8_t faber_design_preflight_v1(const char*,FaberDesignFields);
+uint8_t faber_design_status_route_v1(bool,bool,bool,bool);
+uint8_t faber_design_dispatch_v1(bool,bool,bool,bool,bool,bool);
+uint8_t faber_design_frame_source_v1(bool,bool,bool);
+bool faber_design_evidence_allowed_v1(bool,bool,bool,bool,bool,bool);
+bool faber_design_query_scope_v1(bool,bool);
+uint8_t faber_design_job_route_v1(bool,bool,bool,bool);
+uint8_t faber_design_result_route_v1(bool,bool,bool);
+uint8_t faber_design_submit_v1(bool,bool);
+const char *faber_design_next_v1(const char*,bool);
