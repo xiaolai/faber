@@ -366,6 +366,17 @@ final class NativeObservations: Sendable {
         }
     }
 
+    func sendPreviewInput(_ live: LiveSession, width: Int, height: Int,
+                          command: (Double) throws -> LiveInputAction) throws {
+        let source = driver(live)
+        let frame = try (source as? DesktopObservationDriver)?.frame(live, allowWindowFallback: false)
+            ?? source.frame(live)
+        guard try dimensions(frame) == [width, height] else {
+            throw JSONRPCError.offline("Preview size changed or the frame is cropped. Refresh the full guest display.")
+        }
+        try source.send(command(frame.scale), session: live)
+    }
+
     func preview(_ live: LiveSession) throws -> NativeFrame {
         let frame = try driver(live).frame(live)
         _ = try dimensions(frame)

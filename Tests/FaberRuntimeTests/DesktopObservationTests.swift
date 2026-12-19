@@ -144,6 +144,16 @@ struct DesktopObservationTests {
         #expect(guest.history.isEmpty)
     }
 
+    @Test("Direct input refuses a remote macOS window capture fallback")
+    func fullDisplayOnly() throws {
+        let guest = Guest([.init(exitCode: 1, stdoutString: "")])
+        let driver = DesktopObservationDriver(executor: guest)
+        let live = session(.macos, host: "runner.example.invalid", metadata: ["bundleId": "org.example.demo"])
+        #expect(throws: LiveRuntimeError.self) { try driver.frame(live, allowWindowFallback: false) }
+        #expect(guest.history.count == 1)
+        #expect(guest.history.first?.executable == "/usr/bin/ssh")
+    }
+
     @Test("Dropped input reply is never replayed and cannot echo text or guest diagnostics")
     func droppedReply() throws {
         let guest = Guest([.init(exitCode: 1, stdoutString: "", stderrString: "guest diagnostic")])

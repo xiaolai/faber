@@ -34,6 +34,12 @@ public struct DesktopObservationDriver: NativeObservationDriver {
     }
 
     public func frame(_ session: LiveSession) throws -> NativeFrame {
+        try frame(session, allowWindowFallback: true)
+    }
+
+    /// Remote screencapture may return a bundle window or Retina pixels without
+    /// a display origin. Only the guest helper guarantees display coordinates.
+    package func frame(_ session: LiveSession, allowWindowFallback: Bool) throws -> NativeFrame {
         let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
         guard meta.observationDriver == .desktop else { throw unsupported(session) }
         let command: RuntimeCommandSpec
@@ -47,6 +53,9 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                    guestOutput.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) {
                     png = guestOutput
                 } else {
+                    guard allowWindowFallback else {
+                        throw LiveRuntimeError.ioFailed("Direct input requires a full-display frame from the macOS guest helper.")
+                    }
                     let tempURL = FileManager.default.temporaryDirectory
                         .appendingPathComponent("faber-remote-macos-frame-\(UUID().uuidString).png")
                     defer { try? FileManager.default.removeItem(at: tempURL) }
