@@ -139,7 +139,11 @@ extension WorkbenchViewModel {
             console.retire()
             if projectContext == context, !console.notes.isEmpty {
                 previousConsoles[targetID, default: []].removeAll { $0.session == session && $0.epoch == epoch }
+                // Bound the UI cache. Earlier notes remain available in the journal.
                 previousConsoles[targetID, default: []].append(console)
+                if previousConsoles[targetID, default: []].count > 8 {
+                    previousConsoles[targetID]?.removeFirst()
+                }
             }
         }
         while !Task.isCancelled, consoles[targetID] === console {

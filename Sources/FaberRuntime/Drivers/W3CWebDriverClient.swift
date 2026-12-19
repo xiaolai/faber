@@ -1097,6 +1097,9 @@ public actor W3CWebDriverClient {
             }
         default: throw AgentContractError.invalid("Unsupported browser input.")
         }
+        guard try requireOwnedSession(sessionId) == session else {
+            throw WebBrowserIdentityError.protocolError("Browser session changed during input. Check the result before continuing.")
+        }
         return try await consoleFrame(sessionId: sessionId)
     }
 

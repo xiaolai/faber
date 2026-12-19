@@ -605,7 +605,8 @@ struct FaberWorkbenchStageView: View {
         guard press.modifiers.isEmpty, !viewModel.isBrowserCompareActive else { return .ignored }
         // Keep shortcut handling local to the popover or focused frozen surface.
         if viewModel.focusedConsole?.blocksInput == true { return .ignored }
-        if let source = viewModel.focusedGuestKeys, viewModel.previewInputSource(for: source.targetID) == source {
+        if let source = viewModel.focusedGuestKeys, source.targetID == viewModel.focusedTargetId,
+           viewModel.previewInputSource(for: source.targetID) == source {
             guard let action = PreviewInputSource.keyboard(press.key, characters: press.characters,
                                                           modifiers: press.modifiers) else { return .ignored }
             viewModel.enqueuePreviewInput(action, from: source)

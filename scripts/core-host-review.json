@@ -257,12 +257,12 @@
   "Sources/FaberApp/Workbench/ConsolePresentation.swift": {
     "reason": "Caches server state by tile and decodes server frames for display.",
     "role": "presentation",
-    "sha256": "045d2e29def61f8d922965ac4cbf0d493c5f7a95ddcb2abdb793573ced583b93"
+    "sha256": "6a81d7f0501d094c9ad07c07e98b3d93a38ecc4b456eff7718e49e029e864e7b"
   },
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Draws the frozen raster, selection and saved regions using SwiftUI.",
     "role": "presentation",
-    "sha256": "6a52707f63655c29d8dfef419ffb4d1eb026af5e128907991057916ee25e033f"
+    "sha256": "21c48e0a7cd56e88f210e9855e839c62cd44cc00e208d88821bd68ad8e0559be"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -272,7 +272,7 @@
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
     "reason": "Binds Annotate, Resume and keyboard shortcuts to the focused console.",
     "role": "presentation",
-    "sha256": "190d9825cedde76aae1fffe5065fea0b521d4aa31712f76e44852868fa289460"
+    "sha256": "7405c8c59a8e8845a2be4347446475cd315f61a245eb8b4deb29fd4b7fa674df"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer.",
@@ -422,7 +422,7 @@
   "Sources/FaberCLI/LiveCommands.swift": {
     "reason": "Includes the daemon console inventory without starting guests.",
     "role": "transport",
-    "sha256": "f6d9ca4be74646c9a29efd43edf409e5d52ed25ba2df930d2d01d8e2256b2d81"
+    "sha256": "62ee427335abd76cf69f763fb10d1c98a430aa948c6fd3e31e2fc982ba9596a1"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Translates validated pointer and keyboard requests to the owned WebDriver endpoint.",
     "role": "adapter",
-    "sha256": "3d42c954534d040afd378f0710c891f89cafd68a4b28c13f834b1aac9019b88a"
+    "sha256": "bc6e848b2defe7d16678141903f6f0f50429b135ea2303e21d8ab62b32f11ba8"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",

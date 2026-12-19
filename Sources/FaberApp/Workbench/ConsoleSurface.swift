@@ -19,6 +19,7 @@ extension View {
                     FrozenConsole(console: console, token: token, image: image, isFocused: viewModel.focusedTargetId == target.id)
                         .id(token)
                         .onAppear {
+                            viewModel.focusedGuestKeys = nil
                             viewModel.focusTarget(target.id)
                             viewModel.isPinModeEnabled = false
                             viewModel.pendingPinDraft = nil
