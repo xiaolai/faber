@@ -272,7 +272,7 @@ pub extern "C" fn faber_surface_input_v1(i: SurfaceInput) -> u8 {
         && (1..=65535).contains(&i.height);
     let inside = |x, y| (0.0..i.width as f64).contains(&x) && (0.0..i.height as f64).contains(&y);
     let bounded = match i.op {
-        2 => i.dx.abs() <= 65535. && i.dy.abs() <= 65535.,
+        2 => i.dx.abs() <= 65535. && i.dy.abs() <= 65535. && (i.dx != 0. || i.dy != 0.),
         3 => inside(i.x, i.y) && inside(i.end_x, i.end_y) && i.duration <= 5000,
         4 => (1..=4096).contains(&i.text),
         5 => (1..=64).contains(&i.key),

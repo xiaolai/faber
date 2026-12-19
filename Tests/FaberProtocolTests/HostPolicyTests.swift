@@ -38,6 +38,9 @@ import FaberProtocol
     }
     try submit(.init(op: .swipe, xy: [0, 0], endXY: [99, 39], durationMs: 5000))
     try submit(.init(op: .scroll, norm: [0.5, 0.5], delta: [-65535, 65535]))
+    let stationary = try ActRequest.Action(op: .scroll, norm: [0.5, 0.5], delta: [0, -0.0])
+    #expect(throws: AgentContractError.self) { try submit(stationary) }
+    try submit(.init(op: .scroll, norm: [0.5, 0.5], delta: [0, -1]))
     try submit(.init(op: .type, text: String(repeating: "é", count: 2048)))
     let outside = try ActRequest.Action(op: .swipe, xy: [0, 0], endXY: [100, 39])
     let oversized = try ActRequest.Action(op: .type, text: String(repeating: "é", count: 2049))
