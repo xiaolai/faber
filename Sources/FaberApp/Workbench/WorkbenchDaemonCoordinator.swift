@@ -404,6 +404,10 @@ extension WorkbenchViewModel {
         // Capture one request before the first await. Switching focus or receiving an
         // inspection from column A must not change what is sent to column B.
         let route = selectedScreenId
+        guard !scopeIds.isEmpty, manifest.routes.isEmpty || orderedRouteIDs.contains(route) else {
+            liveRuntimeGuidanceBanner = "Choose targets with a shared screen before applying this scenario."
+            return
+        }
         let appearance = selectedAppearance
         let fixture = selectedScenarioName.lowercased()
         let typeScale = selectedTypeScale.scaleMultiplier

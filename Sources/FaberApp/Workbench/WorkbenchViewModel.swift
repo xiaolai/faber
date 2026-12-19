@@ -45,7 +45,26 @@ final class WorkbenchViewModel {
     var isLiveFrameHeld: Bool = false
 
     // MARK: - Inspector Broadcast & Scenario Controls
-    var selectedScreenId: String = ""
+    private var preferredScreenID = ""
+    private var selectionScope: [String] = []
+    var selectedScreenId: String {
+        get {
+            if orderedRouteIDs.contains(preferredScreenID) { return preferredScreenID }
+            // Never substitute another route for an explicit invalid scenario.
+            if !preferredScreenID.isEmpty && selectionScope == targetIDsForScope() { return "" }
+            return defaultScreenID
+        }
+        set {
+            preferredScreenID = newValue
+            selectionScope = targetIDsForScope()
+        }
+    }
+
+    var canBroadcastSelectedScreen: Bool {
+        !targets.isEmpty && (manifest.routes.isEmpty || targets.allSatisfy {
+            manifest.routes[selectedScreenId]?.targets[$0.id] != nil
+        })
+    }
     var selectedLinuxViewport: [Int]?
     var selectedScenarioName: String = "Typical"
     var selectedAppearance: ScenarioAppearance = .light
@@ -296,9 +315,10 @@ final class WorkbenchViewModel {
     }
 
     var orderedRouteIDs: [String] {
-        let previews = linuxPreviewScope
+        let ids = targetIDsForScope()
+        guard !ids.isEmpty else { return [] }
         return manifest.routes.keys.filter { route in
-            previews.allSatisfy { manifest.routes[route]?.targets[$0.id] != nil }
+            ids.allSatisfy { manifest.routes[route]?.targets[$0] != nil }
         }.sorted()
     }
 

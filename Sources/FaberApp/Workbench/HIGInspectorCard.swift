@@ -40,6 +40,9 @@ struct HIGInspectorCard: View {
             VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
                 labeledRow("Screen") {
                     Picker("Screen", selection: $viewModel.selectedScreenId) {
+                        if viewModel.selectedScreenId.isEmpty {
+                            Text(viewModel.orderedRouteIDs.isEmpty ? "No shared screen" : "Select a screen").tag("")
+                        }
                         ForEach(viewModel.orderedRouteIDs, id: \.self) { routeId in
                             Text(viewModel.screenDisplayTitle(for: routeId)).tag(routeId)
                         }
@@ -77,14 +80,17 @@ struct HIGInspectorCard: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                        .disabled(viewModel.isApplyingScenario || (!viewModel.linuxPreviewScope.isEmpty
+                        .disabled(viewModel.isApplyingScenario || (!viewModel.manifest.routes.isEmpty
                             && !viewModel.orderedRouteIDs.contains(viewModel.selectedScreenId)))
 
                         Menu {
                             Button("Apply to All Targets (\(viewModel.allTargetsApplyEstimateCount))") {
+                                let screen = viewModel.selectedScreenId
                                 viewModel.applyScope = .allTargets
+                                viewModel.selectedScreenId = screen
                                 Task { await viewModel.applyScenarioToScope() }
                             }
+                            .disabled(viewModel.isApplyingScenario || !viewModel.canBroadcastSelectedScreen)
                         } label: {
                             Image(systemName: "ellipsis.circle")
                                 .contentShape(Rectangle())
