@@ -204,7 +204,7 @@ public struct TranslucencySpec: Codable, Equatable, Hashable, Sendable {
 
 /// Foreground artwork layer placed above the full-bleed background.
 public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
-    public static let validScaleRange: ClosedRange<Double> = 0.0...1.5
+    public static let validScaleRange: ClosedRange<Double> = faber_icon_bound_v1(4, false)...faber_icon_bound_v1(4, true)
 
     public var id: UUID
     public var name: String
@@ -315,8 +315,8 @@ public enum TrayTemplateStyle: String, Codable, CaseIterable, Sendable, Hashable
 
 /// First-class Tray / Menu Bar / Symbolic icon configuration for an `IconProject`.
 public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
-    public static let validScaleRange: ClosedRange<Double> = 0.50...0.96
-    public static let validAlphaThresholdRange: ClosedRange<Double> = 0.0...0.9
+    public static let validScaleRange: ClosedRange<Double> = faber_icon_bound_v1(2, false)...faber_icon_bound_v1(2, true)
+    public static let validAlphaThresholdRange: ClosedRange<Double> = faber_icon_bound_v1(3, false)...faber_icon_bound_v1(3, true)
 
     public var source: TrayIconSource
     /// Optical scale within the tray canvas (`0.50...0.96`, default `0.80` calibrated for trimmed ink).
@@ -508,28 +508,52 @@ public struct IconProject: Codable, Equatable, Sendable {
 
     /// Ordered top-to-bottom stack: all foreground layers (`0` = frontmost) followed by the background last.
     public var orderedLayers: [IconLayer] {
-        var stack = foregroundLayers.map(IconLayer.foreground)
-        stack.append(.background(name: "Background", spec: background))
-        return stack
+        (0...foregroundLayers.count).map { slot in
+            switch faber_icon_layer_role_v1(slot, foregroundLayers.count) {
+            case 1: .foreground(foregroundLayers[slot])
+            default: .background(name: "Background", spec: background)
+            }
+        }
     }
 
     /// Validates project metadata, canvas size, layer scales, opacity, and asset path safety.
     public func validate() -> [String] {
         var issues = IconPolicy.issues(schema: schemaVersion, name: name, targets: targets.count, canvas: canvasSize)
-        Self.validateBackground(background, label: "background", issues: &issues)
-        for (appearance, bgSpec) in appearanceBackgrounds.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-            Self.validateBackground(bgSpec, label: "appearanceBackgrounds.\(appearance.rawValue)", issues: &issues)
+        var backgrounds = [("background", background)]
+        for (appearance, spec) in appearanceBackgrounds.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            backgrounds.append(("appearanceBackgrounds.\(appearance.rawValue)", spec))
+        }
+        var inputs = backgrounds.map { Self.backgroundFacts($0.1) }
+        for layer in foregroundLayers {
+            inputs.append(FaberProjectCheck(
+                scale: layer.scale, x: layer.offsetX, y: layer.offsetY,
+                angle: layer.rotationDegrees, opacity: layer.opacity, kind: 4,
+                first: !layer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                second: AppleIconBundleCodec.isSafeAssetName(layer.assetPath)
+            ))
+        }
+        let trayPath: String?
+        if case .customAsset(let path) = trayIcon.source { trayPath = path } else { trayPath = nil }
+        inputs.append(FaberProjectCheck(
+            scale: trayIcon.scale, x: 0, y: 0, angle: 0, opacity: trayIcon.alphaThreshold,
+            kind: 5, first: trayPath.map(AppleIconBundleCodec.isSafeAssetName) ?? true, second: false
+        ))
+        var results = [UInt8](repeating: 0, count: inputs.count)
+        guard faber_icon_check_project_v1(inputs, inputs.count, &results), let tray = results.last else {
+            return issues + ["Icon document validation failed"]
+        }
+        for ((label, spec), mask) in zip(backgrounds, results) where mask != 0 {
+            Self.describeBackground(spec, label: label, mask: mask, issues: &issues)
         }
         for (index, layer) in foregroundLayers.enumerated() {
-            let metadata = faber_icon_metadata_v1(!layer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                AppleIconBundleCodec.isSafeAssetName(layer.assetPath))
+            let metadata = results[backgrounds.count + index]
             if metadata & 1 != 0 {
                 issues.append("foregroundLayers[\(index)].name must not be empty")
             }
             if metadata & 2 != 0 {
                 issues.append("foregroundLayers[\(index)].assetPath '\(layer.assetPath)' is invalid or contains path traversal")
             }
-            let issuesMask = IconPolicy.transformIssues(layer)
+            let issuesMask = metadata >> 2
             if issuesMask & 1 != 0 {
                 issues.append("foregroundLayers[\(index)].scale (\(layer.scale)) must be in \(ForegroundLayer.validScaleRange)")
             }
@@ -540,43 +564,56 @@ public struct IconProject: Codable, Equatable, Sendable {
                 issues.append("foregroundLayers[\(index)].opacity (\(layer.opacity)) must be in 0.0...1.0")
             }
         }
-        if case .customAsset(let trayAssetPath) = trayIcon.source {
-            if !AppleIconBundleCodec.isSafeAssetName(trayAssetPath) {
-                issues.append("trayIcon.source assetPath '\(trayAssetPath)' is invalid or contains path traversal")
-            }
+        if tray & 1 != 0, let trayAssetPath = trayPath {
+            issues.append("trayIcon.source assetPath '\(trayAssetPath)' is invalid or contains path traversal")
         }
-        if !faber_icon_valid_v1(2, trayIcon.scale) {
+        if tray & 2 != 0 {
             issues.append("trayIcon.scale (\(trayIcon.scale)) must be in \(TrayIconSpec.validScaleRange)")
         }
-        if !faber_icon_valid_v1(3, trayIcon.alphaThreshold) {
+        if tray & 4 != 0 {
             issues.append("trayIcon.alphaThreshold (\(trayIcon.alphaThreshold)) must be in \(TrayIconSpec.validAlphaThresholdRange)")
         }
         return issues
     }
 
-    private static func validateBackground(_ spec: BackgroundSpec, label: String, issues: inout [String]) {
+    private static func backgroundFacts(_ spec: BackgroundSpec) -> FaberProjectCheck {
+        var input = FaberProjectCheck()
         switch spec {
         case .solid(let color):
-            if !color.isValid {
-                issues.append("\(label) solid color channels must be finite and within 0.0...1.0")
-            }
-        case .gradient(let grad):
-            let mask = faber_icon_gradient_errors_v1(grad.startColor.isValid, grad.endColor.isValid, grad.angleDegrees)
+            input.kind = 1
+            input.first = color.isValid
+        case .gradient(let gradient):
+            input.kind = 2
+            input.first = gradient.startColor.isValid
+            input.second = gradient.endColor.isValid
+            input.angle = gradient.angleDegrees
+        case .proceduralMaterial:
+            break
+        case .fullBleedImage(let path):
+            input.kind = 3
+            input.first = AppleIconBundleCodec.isSafeAssetName(path)
+        }
+        return input
+    }
+
+    private static func describeBackground(_ spec: BackgroundSpec, label: String, mask: UInt8, issues: inout [String]) {
+        switch spec {
+        case .solid:
+            issues.append("\(label) solid color channels must be finite and within 0.0...1.0")
+        case .gradient:
             if mask & 1 != 0 {
                 issues.append("\(label) gradient startColor channels must be finite and within 0.0...1.0")
             }
             if mask & 2 != 0 {
                 issues.append("\(label) gradient endColor channels must be finite and within 0.0...1.0")
             }
-            if mask & 4 != 0 {
+            if mask & 8 != 0 {
                 issues.append("\(label) gradient angleDegrees must be finite")
             }
         case .proceduralMaterial:
             break
         case .fullBleedImage(let bgPath):
-            if !AppleIconBundleCodec.isSafeAssetName(bgPath) {
-                issues.append("\(label) assetPath '\(bgPath)' is invalid or contains path traversal")
-            }
+            issues.append("\(label) assetPath '\(bgPath)' is invalid or contains path traversal")
         }
     }
 }

@@ -176,3 +176,31 @@ uint8_t faber_icon_manual_v1(bool,bool);
 uint8_t faber_icon_direction_v1(bool,double);
 uint8_t faber_icon_overflow_kind_v1(uint8_t);
 double faber_icon_coverage16_v1(double,double);
+
+typedef struct {double red,green,blue,alpha,tint;} FaberIconEffects;
+FaberIconEffects faber_icon_effects_v1(uint8_t,double,double,double,double,bool);
+uint8_t faber_icon_mask_path_v1(uint8_t);
+uint8_t faber_icon_bg_source_v1(bool,bool);
+uint8_t faber_icon_layer_role_v1(size_t,size_t);
+bool faber_icon_admit_layer_v1(bool,bool,bool);
+bool faber_icon_audit_input_v1(bool,bool,bool);
+bool faber_icon_trim_frame_v1(bool,bool);
+bool faber_icon_flag_v1(FaberIconGenerations*,uint8_t,uint8_t);
+void faber_icon_mode_v1(FaberIconGenerations*,bool,bool);
+double faber_icon_bound_v1(uint8_t,bool);
+typedef struct {size_t foreground,reference,tiny,tray,corner; } FaberIconSampling;
+FaberIconSampling faber_icon_sampling_v1(void);
+typedef struct {const uint8_t *pixels; size_t count;} FaberIconSample;
+typedef struct {double coverage,survival,android,pwa,light,dark;} FaberIconAudit;
+FaberIconAudit faber_icon_audit_v1(FaberIconSample,FaberIconSample,FaberIconSample,FaberIconSample,FaberIconSample,FaberIconSample,uint8_t);
+uint32_t faber_icon_corner_alpha_v1(const uint8_t*,size_t);
+typedef struct {
+    double scale,x,y,angle,opacity;
+    uint8_t kind;
+    bool first,second;
+} FaberProjectCheck;
+// Kinds 0 material, 1 solid, 2 gradient, 3 image, 4 foreground, 5 tray.
+// Emits one diagnostic mask for each input, in document order.
+bool faber_icon_check_project_v1(const FaberProjectCheck*,size_t,uint8_t*);
+uint8_t faber_icon_document_slot_v1(uint8_t,bool,bool);
+uint8_t faber_icon_restore_asset_v1(bool,bool);

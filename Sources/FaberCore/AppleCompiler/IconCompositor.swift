@@ -83,7 +83,7 @@ public enum FullBleedMaskPlatform: String, CaseIterable, Identifiable, Sendable,
         }
     }
 
-    private var maskID: UInt8 {
+    fileprivate var maskID: UInt8 {
         switch self {
         case .appleSquircle: 1
         case .androidCircle: 2
@@ -216,12 +216,12 @@ public enum IconCompositor {
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size))
         context.interpolationQuality = .high
 
-        if foregroundOnly {
+        let explicitAppearanceBG = project.appearanceBackgrounds[appearance]
+        let source = faber_icon_bg_source_v1(foregroundOnly, explicitAppearanceBG != nil)
+        if source == 0 {
             context.clear(bounds)
         } else {
-            // 1. Render full-bleed background (honoring appearance override when present).
-            let explicitAppearanceBG = project.appearanceBackgrounds[appearance]
-            let effectiveBackground = explicitAppearanceBG ?? project.background
+            let effectiveBackground = source == 2 ? (explicitAppearanceBG ?? project.background) : project.background
             let bgImage = try renderBackgroundImage(
                 spec: effectiveBackground,
                 assets: assets,
@@ -301,15 +301,15 @@ public enum IconCompositor {
     ) -> CGPath {
         guard rect.width > 0, rect.height > 0 else { return CGMutablePath() }
         let side = min(rect.width, rect.height)
-        switch platform {
-        case .appleSquircle, .androidSquircle, .harmonyOS:
+        switch faber_icon_mask_path_v1(platform.maskID) {
+        case 1:
             return makeAppleSquirclePath(in: rect)
-        case .androidCircle:
+        case 2:
             return CGPath(ellipseIn: rect, transform: nil)
-        case .androidRoundedSquare:
+        case 3:
             let radius = side * platform.cornerRadiusRatio
             return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        case .androidTeardrop:
+        case 4:
             let largeRadius = side * platform.plan.corner
             let tightRadius = side * platform.plan.tight
             let minX = rect.minX
@@ -330,11 +330,11 @@ public enum IconCompositor {
             path.addArc(tangent1End: CGPoint(x: minX, y: minY), tangent2End: CGPoint(x: midX, y: minY), radius: largeRadius)
             path.closeSubpath()
             return path
-        case .windowsUnplated:
-            return CGPath(rect: rect, transform: nil)
-        case .webMaskable:
+        case 5:
             let circleRect = platform.safeZoneRect(in: rect)
             return CGPath(ellipseIn: circleRect, transform: nil)
+        default:
+            return CGPath(rect: rect, transform: nil)
         }
     }
 
@@ -857,37 +857,25 @@ public enum IconCompositor {
         guard let draw = IconDraw(layer, canvas: canvasSize, width: image.width, height: image.height) else { return }
         context.saveGState()
 
-        // Contact shadow cast onto underlying layers.
-        if layer.contactShadow.kind != .none && layer.contactShadow.opacity > 0.0 {
-            let shadowAlpha = CGFloat(min(max(layer.contactShadow.opacity, 0.0), 1.0))
-            let shadowColor: CGColor
-            switch layer.contactShadow.kind {
-            case .none:
-                shadowColor = CGColor(gray: 0.0, alpha: 0.0)
-            case .neutral:
-                shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, shadowAlpha])!
-            case .chromatic:
-                shadowColor = CGColor(
-                    colorSpace: colorSpace,
-                    components: [
-                        CGFloat(tintColor.red) * 0.4,
-                        CGFloat(tintColor.green) * 0.4,
-                        CGFloat(tintColor.blue) * 0.4,
-                        shadowAlpha,
-                    ]
-                )!
-            }
-            context.setShadow(
-                offset: CGSize(width: 0.0, height: draw.shadowOffset),
-                blur: draw.shadowBlur,
-                color: shadowColor
-            )
+        let kind: UInt8 = switch layer.contactShadow.kind {
+        case .none: 0
+        case .neutral: 1
+        case .chromatic: 2
+        }
+        let effects = faber_icon_effects_v1(kind, layer.contactShadow.opacity,
+                                            tintColor.red, tintColor.green, tintColor.blue,
+                                            appearance == .tinted)
+        if effects.alpha > 0 {
+            let color = CGColor(colorSpace: colorSpace,
+                                components: [effects.red, effects.green, effects.blue, effects.alpha])
+            context.setShadow(offset: CGSize(width: 0, height: draw.shadowOffset),
+                              blur: draw.shadowBlur, color: color)
         }
 
         draw.apply(to: context)
         let drawRect = draw.rect
 
-        if appearance == .tinted {
+        if effects.tint > 0 {
             // Render tinted silhouette accent while preserving alpha & contact shadow.
             context.beginTransparencyLayer(auxiliaryInfo: nil)
             context.draw(image, in: drawRect)
@@ -899,7 +887,7 @@ public enum IconCompositor {
                         CGFloat(tintColor.red),
                         CGFloat(tintColor.green),
                         CGFloat(tintColor.blue),
-                        0.75,
+                        effects.tint,
                     ]
                 )!
             )

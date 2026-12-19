@@ -371,3 +371,99 @@ mod tests {
         );
     }
 }
+#[no_mangle]
+pub extern "C" fn faber_icon_audit_input_v1(layers: bool, decoded: bool, ink: bool) -> bool {
+    layers && decoded && ink
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_trim_frame_v1(trim: bool, available: bool) -> bool {
+    trim && available
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Sample {
+    pixels: *const u8,
+    count: usize,
+}
+#[repr(C)]
+pub struct Sampling {
+    foreground: usize,
+    reference: usize,
+    tiny: usize,
+    tray: usize,
+    corner: usize,
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_sampling_v1() -> Sampling {
+    Sampling {
+        foreground: 256,
+        reference: N,
+        tiny: 16,
+        tray: 18,
+        corner: 64,
+    }
+}
+#[repr(C)]
+pub struct Audit {
+    coverage: f64,
+    survival: f64,
+    android: f64,
+    pwa: f64,
+    light: f64,
+    dark: f64,
+}
+/// # Safety
+/// All samples are optional, otherwise each must reference count bytes of borrowed premultiplied RGBA.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_audit_v1(
+    tiny: Sample,
+    high: Sample,
+    low: Sample,
+    fg: Sample,
+    light: Sample,
+    dark: Sample,
+    cut: u8,
+) -> Audit {
+    let tiny_side = faber_icon_sampling_v1().tiny;
+    let ink = if !tiny.pixels.is_null() && tiny.count == tiny_side * tiny_side * 4 {
+        let bytes = unsafe { std::slice::from_raw_parts(tiny.pixels, tiny.count) };
+        measure(bytes, tiny_side, tiny_side, cut)
+    } else {
+        Measurement::default()
+    };
+    let metric = |mode, a: Sample, b: Sample| unsafe {
+        faber_icon_metric_v1(mode, a.pixels, a.count, b.pixels, b.count)
+    };
+    let survival = metric(0, high, low);
+    let zones = unsafe { faber_icon_zones_v1(fg.pixels, fg.count, cut) };
+    Audit {
+        coverage: crate::host_input::faber_icon_coverage16_v1(ink.w as _, ink.h as _),
+        survival: if survival.is_finite() { survival } else { 1. },
+        android: zones.android,
+        pwa: zones.pwa,
+        light: metric(1, fg, light),
+        dark: metric(1, fg, dark),
+    }
+}
+/// # Safety
+/// The input must be readable for count bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_corner_alpha_v1(pixels: *const u8, count: usize) -> u32 {
+    let size = faber_icon_sampling_v1().corner;
+    if pixels.is_null() || count != size * size * 4 {
+        return u32::MAX;
+    }
+    let data = unsafe { std::slice::from_raw_parts(pixels, count) };
+    u32::from_be_bytes([0, size - 1, size * (size - 1), size * size - 1].map(|i| data[i * 4 + 3]))
+}
+#[test]
+fn audit_coverage() {
+    let tiny = [255; 16 * 16 * 4];
+    let sample = Sample {
+        pixels: tiny.as_ptr(),
+        count: tiny.len(),
+    };
+    let a = unsafe { faber_icon_audit_v1(sample, sample, sample, sample, sample, sample, 10) };
+    assert_eq!((a.coverage, a.survival, a.android, a.pwa), (1., 1., 0., 0.));
+    assert!(a.light.is_nan())
+}

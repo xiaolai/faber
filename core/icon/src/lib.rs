@@ -13,6 +13,7 @@ pub mod icon_discovery;
 pub mod icon_manifest;
 pub mod material;
 pub mod optics;
+pub mod project_checks;
 pub mod publication;
 pub mod rendition;
 pub mod session;

@@ -25,7 +25,8 @@ package final class IconWorkspace {
         self.neutral = neutral
         self.project = project
         self.assets = assets
-        selectedLayerID = project.foregroundLayers.first?.id
+        let slot = faber_icon_document_slot_v1(1, !project.foregroundLayers.isEmpty, false)
+        selectedLayerID = slot == 2 ? project.foregroundLayers.first?.id : nil
     }
 
     package var project: IconProject
@@ -33,10 +34,40 @@ package final class IconWorkspace {
     package var hiddenLayerIDs: Set<UUID> = []
     package var selectedLayerID: UUID?
     /// Tracks whether the user explicitly detached into Standalone Icon mode (no Workbench project link).
-    package var isStandaloneIconMode: Bool = false
+    package var isStandaloneIconMode: Bool {
+        get {
+            access(keyPath: \.isStandaloneIconMode)
+            return faber_icon_flag_v1(generations.handle, 0, 0)
+        }
+        set {
+            withMutation(keyPath: \.isStandaloneIconMode) {
+                _ = faber_icon_flag_v1(generations.handle, 0, newValue ? 2 : 1)
+            }
+        }
+    }
     /// Tracks manual Inspector edits so Workbench project sync does not overwrite user overrides.
-    package var hasManualProjectNameOverride: Bool = false
-    package var hasManualBundleIDOverride: Bool = false
+    package var hasManualProjectNameOverride: Bool {
+        get {
+            access(keyPath: \.hasManualProjectNameOverride)
+            return faber_icon_flag_v1(generations.handle, 1, 0)
+        }
+        set {
+            withMutation(keyPath: \.hasManualProjectNameOverride) {
+                _ = faber_icon_flag_v1(generations.handle, 1, newValue ? 2 : 1)
+            }
+        }
+    }
+    package var hasManualBundleIDOverride: Bool {
+        get {
+            access(keyPath: \.hasManualBundleIDOverride)
+            return faber_icon_flag_v1(generations.handle, 2, 0)
+        }
+        set {
+            withMutation(keyPath: \.hasManualBundleIDOverride) {
+                _ = faber_icon_flag_v1(generations.handle, 2, newValue ? 2 : 1)
+            }
+        }
+    }
     /// Linked Workbench project repository root, when synced with an opened project.
     package var linkedProjectURL: URL?
     /// Discovered per-platform app & tray icons in the currently linked project repository.
@@ -61,10 +92,8 @@ package final class IconWorkspace {
         let plan = faber_icon_link_v1(normalizedURL != nil, normalizedURL != linkedProjectURL,
             forceReloadIcons, activeProjectIconID != nil, hasManualProjectNameOverride,
             hasManualBundleIDOverride, bundleIdentifier?.isEmpty == false)
-        isStandaloneIconMode = false
+        switchMode(reset: plan.reset, standalone: false)
         if plan.reset {
-            hasManualProjectNameOverride = false
-            hasManualBundleIDOverride = false
             // A tray from another repository must never leak into the next export.
             project.trayIcon.source = .autoFromForeground
             activeTrayProjectIconID = nil
@@ -79,12 +108,20 @@ package final class IconWorkspace {
         return !faber_icon_fresh_v1(before, generation)
     }
 
+    private func switchMode(reset: Bool, standalone: Bool) {
+        withMutation(keyPath: \.isStandaloneIconMode) {
+            withMutation(keyPath: \.hasManualProjectNameOverride) {
+                withMutation(keyPath: \.hasManualBundleIDOverride) {
+                    faber_icon_mode_v1(generations.handle, reset, standalone)
+                }
+            }
+        }
+    }
+
     package func enterStandaloneIconMode() {
         statusMessage = nil
         linkedProjectURL = nil
-        isStandaloneIconMode = true
-        hasManualProjectNameOverride = false
-        hasManualBundleIDOverride = false
+        switchMode(reset: true, standalone: true)
         discoveredProjectIcons = []
         activeProjectIconID = nil
         activeTrayProjectIconID = nil
@@ -120,7 +157,7 @@ package final class IconWorkspace {
 
     /// Loads any discovered project icon (app icon or tray icon) into the Studio canvas.
     package func selectDiscoveredProjectIcon(_ icon: DiscoveredProjectIcon) {
-        if icon.isTray {
+        if faber_icon_document_slot_v1(3, false, icon.isTray) == 3 {
             applyDiscoveredTrayIcon(icon)
         } else {
             loadDiscoveredProjectIcon(icon, trayIcon: nil)
@@ -181,9 +218,6 @@ package final class IconWorkspace {
                 mergeTray(into: &nextAssets)
                 assets = nextAssets
                 project = reconstructed
-                hiddenLayerIDs = []
-                selectedLayerID = reconstructed.foregroundLayers.first?.id
-                sampledTextureName = nil
 
             default:
                 let rawData = try Data(contentsOf: icon.url)
@@ -229,12 +263,12 @@ package final class IconWorkspace {
                     foregroundLayers: [layer],
                     trayIcon: preservedTray
                 )
-                hiddenLayerIDs = []
-                selectedLayerID = layer.id
-                sampledTextureName = nil
-                lastSampledTextureAssetPath = nil
             }
 
+            let slot = faber_icon_document_slot_v1(1, !project.foregroundLayers.isEmpty, false)
+            hiddenLayerIDs = []
+            selectedLayerID = slot == 2 ? project.foregroundLayers.first?.id : nil
+            sampledTextureName = nil
             customTrayAssetName = preservedTrayAssetName
             activeProjectIconID = icon.id
 
@@ -481,8 +515,8 @@ extension IconWorkspace {
     }
 
     package func insert(_ layer: ForegroundLayer, payload: Data) {
-        guard !payload.isEmpty, IconPolicy.transformIssues(layer) == 0,
-              !project.foregroundLayers.contains(where: { $0.id == layer.id }),
+        let duplicate = project.foregroundLayers.contains { $0.id == layer.id }
+        guard faber_icon_admit_layer_v1(!payload.isEmpty, IconPolicy.transformIssues(layer) == 0, duplicate),
               project.applyLayers(.insert, payload: layer, selection: &selectedLayerID, hidden: &hiddenLayerIDs) else { return }
         assets[layer.assetPath] = payload
     }
@@ -569,17 +603,18 @@ extension IconWorkspace {
         project = snapshot.project
         assets = snapshot.assets
         hiddenLayerIDs = snapshot.hidden
-        selectedLayerID = project.foregroundLayers.first?.id
+        let slot = faber_icon_document_slot_v1(2, !project.foregroundLayers.isEmpty, false)
+        selectedLayerID = slot == 2 ? project.foregroundLayers.first?.id : nil
         activeProjectIconID = nil
         activeTrayProjectIconID = nil
-        sampledTextureName = nil
-        customTrayAssetName = nil
-        lastSampledTextureAssetPath = nil
-        if case .fullBleedImage(let path) = project.background {
-            lastSampledTextureAssetPath = path
-            sampledTextureName = path
-        }
-        if case .customAsset(let path) = project.trayIcon.source { customTrayAssetName = path }
+        let texture: String?
+        let tray: String?
+        if case .fullBleedImage(let path) = project.background { texture = path } else { texture = nil }
+        if case .customAsset(let path) = project.trayIcon.source { tray = path } else { tray = nil }
+        let restore = faber_icon_restore_asset_v1(texture != nil, tray != nil)
+        lastSampledTextureAssetPath = restore & 1 != 0 ? texture : nil
+        sampledTextureName = lastSampledTextureAssetPath
+        customTrayAssetName = restore & 2 != 0 ? tray : nil
         return true
     }
 }
@@ -617,7 +652,7 @@ private extension FaberIconImportPlan {
     }
 }
 
-/// Only this handle crosses the host boundary. Rust owns both mutable counters.
+/// The editor handle owns the document and render generations and metadata overrides.
 private final class WorkspaceGenerations {
     let handle = faber_icon_generations_v1()
     deinit { faber_icon_generations_free_v1(handle) }

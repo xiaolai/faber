@@ -80,12 +80,13 @@ public struct OpticalCraftReport: Codable, Equatable, Sendable {
     public static let emptyClean = OpticalCraftReport()
 }
 
-/// Pure CoreGraphics automated optical craft auditor checking:
+/// Native image sampling adapter for the Rust optical audit.
 /// 1. `16px` tiny-size legibility (ink bounding-box coverage `< 35%`).
 /// 2. `18pt` thin-stroke collapse (`> 40%` of high-res ink pixels dropping below `25%` alpha at `18×18`).
 /// 3. Android `66/108dp` Adaptive and W3C `80%` PWA Maskable safe-zone clipping.
 /// 4. Foreground-vs-background WCAG 2.1 relative luminance contrast (`< 2.5:1`) in Light & Dark modes.
 public enum OpticalCraftAuditor {
+    private static var sampling: FaberIconSampling { faber_icon_sampling_v1() }
     public static let minInkCoverage16px = faber_optical_limit_v1(0)
     public static let minStrokeSurvival18px = faber_optical_limit_v1(1)
     public static let maxSafeZoneOverflowRatio = faber_optical_limit_v1(2)
@@ -110,14 +111,14 @@ public enum OpticalCraftAuditor {
         project: IconProject,
         assets: [String: Data] = [:]
     ) -> OpticalCraftReport {
-        guard !project.foregroundLayers.isEmpty else {
+        guard faber_icon_audit_input_v1(!project.foregroundLayers.isEmpty, true, true) else {
             return .emptyClean
         }
 
         guard let foreground = try? TrayIconRenderer.renderForegroundStackFromMemory(
             layers: project.foregroundLayers,
             assets: assets,
-            canvasSize: 256
+            canvasSize: sampling.foreground
         ) else {
             return .emptyClean
         }
@@ -129,13 +130,13 @@ public enum OpticalCraftAuditor {
             project: backgroundOnlyProject,
             assets: assets,
             appearance: .defaultLight,
-            canvasSize: 128
+            canvasSize: sampling.reference
         )
         let darkBG = try? IconCompositor.renderFullBleed(
             project: backgroundOnlyProject,
             assets: assets,
             appearance: .dark,
-            canvasSize: 128
+            canvasSize: sampling.reference
         )
 
         var report = audit(
@@ -175,17 +176,18 @@ public enum OpticalCraftAuditor {
         traySpec: TrayIconSpec = .default
     ) -> OpticalCraftReport {
         let baseMeasurement = OpticalInkMetrics.measure(foreground)
-        guard !baseMeasurement.isEmpty else {
+        guard faber_icon_audit_input_v1(true, true, !baseMeasurement.isEmpty) else {
             return .emptyClean
         }
 
         var warnings: [OpticalCraftWarning] = []
 
-        let coverage16 = measure16pxInkBoxCoverage(foreground: foreground)
-        let survival18 = measure18pxStrokeSurvival(foreground: foreground, traySpec: traySpec)
-        let (androidOverflow, pwaOverflow) = measureSafeZoneOverflow(foreground: foreground)
-        let lightContrast = lightBackground.flatMap { measureContrastRatio(foreground: foreground, background: $0) }
-        let darkContrast = darkBackground.flatMap { measureContrastRatio(foreground: foreground, background: $0) }
+        let audit = measure(foreground, lightBackground, darkBackground, traySpec)
+        let coverage16 = audit.coverage
+        let survival18 = audit.survival
+        let (androidOverflow, pwaOverflow) = (audit.android, audit.pwa)
+        let lightContrast: Double? = audit.light.isFinite ? audit.light : nil
+        let darkContrast: Double? = audit.dark.isFinite ? audit.dark : nil
         let flags = checks(coverage: coverage16, survival: survival18,
                            android: androidOverflow, pwa: pwaOverflow, light: lightContrast, dark: darkContrast)
 
@@ -277,75 +279,44 @@ public enum OpticalCraftAuditor {
 
     // MARK: - Measurement Internals
 
-    private static func measure16pxInkBoxCoverage(foreground: CGImage) -> Double {
-        guard let down16 = rasterizeRGBA(foreground, width: 16, height: 16) else {
-            return 0.0
+    private static func measure(_ foreground: CGImage, _ light: CGImage?, _ dark: CGImage?,
+                                _ spec: TrayIconSpec) -> FaberIconAudit {
+        let trim = spec.opticalFit == .trimmedInk
+        let trimmed = trim ? OpticalInkMetrics.trimmedImage(foreground) : nil
+        let useTrim = faber_icon_trim_frame_v1(trim, trimmed != nil)
+        let framed = useTrim ? (trimmed?.0 ?? foreground) : foreground
+        let measurement = trimmed?.1 ?? OpticalInkMetrics.measure(foreground)
+
+        func placed(_ side: Int) -> [UInt8] {
+            let plan = OpticalInkMetrics.computePlacement(for: measurement, spec: spec, targetSize: side)
+            return rasterizePlaced(framed, canvasSize: side, drawRect: plan.drawRect)?.pixels ?? []
         }
-        let m16 = OpticalInkMetrics.measure(down16.image, trimAlphaThreshold: OpticalInkMetrics.defaultTrimAlphaThreshold)
-        guard !m16.isEmpty else { return 0.0 }
-        return faber_icon_coverage16_v1(m16.inkBounds.width, m16.inkBounds.height)
-    }
-
-    private static func measure18pxStrokeSurvival(
-        foreground: CGImage,
-        traySpec: TrayIconSpec
-    ) -> Double {
-        // Render the exact same tray framing at 128×128 (reference) and 18×18 (target).
-        let framedSource: CGImage
-        let placement128: OpticalTrayPlacement
-        let placement18: OpticalTrayPlacement
-
-        if traySpec.opticalFit == .trimmedInk,
-           let (trimmed, measurement) = OpticalInkMetrics.trimmedImage(foreground) {
-            framedSource = trimmed
-            placement128 = OpticalInkMetrics.computePlacement(for: measurement, spec: traySpec, targetSize: 128)
-            placement18 = OpticalInkMetrics.computePlacement(for: measurement, spec: traySpec, targetSize: 18)
-        } else {
-            framedSource = foreground
-            let measurement = OpticalInkMetrics.measure(foreground)
-            placement128 = OpticalInkMetrics.computePlacement(for: measurement, spec: traySpec, targetSize: 128)
-            placement18 = OpticalInkMetrics.computePlacement(for: measurement, spec: traySpec, targetSize: 18)
+        func canvas(_ image: CGImage?, _ side: Int) -> [UInt8] {
+            guard let image else { return [] }
+            return rasterizeRGBA(image, width: side, height: side)?.pixels ?? []
         }
 
-        guard let hiRes = rasterizePlaced(framedSource, canvasSize: 128, drawRect: placement128.drawRect),
-              let lowRes = rasterizePlaced(framedSource, canvasSize: 18, drawRect: placement18.drawRect)
-        else {
-            return 1.0
+        let images = [
+            canvas(foreground, sampling.tiny), placed(sampling.reference), placed(sampling.tray),
+            canvas(foreground, sampling.reference), canvas(light, sampling.reference), canvas(dark, sampling.reference)
+        ]
+        // Keep each borrowed pointer within its own buffer's lexical lifetime.
+        func borrow(_ samples: [FaberIconSample]) -> FaberIconAudit {
+            if samples.count == images.count {
+                return faber_icon_audit_v1(samples[0], samples[1], samples[2], samples[3], samples[4], samples[5],
+                                           OpticalInkMetrics.defaultTrimAlphaThreshold)
+            }
+            return images[samples.count].withUnsafeBufferPointer {
+                borrow(samples + [FaberIconSample(pixels: $0.baseAddress, count: $0.count)])
+            }
         }
-
-        return faber_icon_metric_v1(0, hiRes.pixels, hiRes.pixels.count, lowRes.pixels, lowRes.pixels.count)
-    }
-
-    private static func measureSafeZoneOverflow(foreground: CGImage) -> (android: Double, pwa: Double) {
-        let size = 128
-        guard let sampled = rasterizeRGBA(foreground, width: size, height: size) else {
-            return (0.0, 0.0)
-        }
-        let result = faber_icon_zones_v1(sampled.pixels, sampled.pixels.count, OpticalInkMetrics.defaultTrimAlphaThreshold)
-        return (result.android, result.pwa)
-    }
-
-    private static func measureContrastRatio(
-        foreground: CGImage,
-        background: CGImage
-    ) -> Double? {
-        let size = 128
-        guard let fg = rasterizeRGBA(foreground, width: size, height: size),
-              let bg = rasterizeRGBA(background, width: size, height: size)
-        else {
-            return nil
-        }
-
-        let ratio = faber_icon_metric_v1(1, fg.pixels, fg.pixels.count, bg.pixels, bg.pixels.count)
-        return ratio.isFinite ? ratio : nil
+        return borrow([])
     }
 
     private static func cornerAlpha(_ image: CGImage) -> UInt32 {
-        let size = 64
-        guard let sampled = rasterizeRGBA(image, width: size, height: size) else { return .max }
-        return [0, size - 1, size * (size - 1), size * size - 1].reduce(UInt32(0)) {
-            ($0 << 8) | UInt32(sampled.pixels[$1 * 4 + 3])
-        }
+        let size = sampling.corner
+        let pixels = rasterizeRGBA(image, width: size, height: size)?.pixels ?? []
+        return faber_icon_corner_alpha_v1(pixels, pixels.count)
     }
 
     private static func rasterizeRGBA(

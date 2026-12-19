@@ -143,6 +143,16 @@ pub unsafe extern "C" fn faber_icon_srgb_v1(bytes: *const u8, n: usize, out: *mu
     unsafe { out.copy_from_nonoverlapping(channels.as_ptr(), 4) };
     true
 }
+#[no_mangle]
+pub extern "C" fn faber_icon_bound_v1(kind: u8, upper: bool) -> f64 {
+    let limits = if kind == 4 { (0., 1.5) } else { bounds(kind) };
+    if upper {
+        limits.1
+    } else {
+        limits.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -216,3 +216,77 @@ fn dock_fit_requires_matching_ink_and_transparency() {
     pixels[4 * 22 + 3] = 128;
     assert!(!corners(&pixels));
 }
+
+#[no_mangle]
+pub extern "C" fn faber_icon_mask_path_v1(mask: u8) -> u8 {
+    match mask {
+        1 | 3 | 6 => 1,
+        2 => 2,
+        4 => 3,
+        5 => 4,
+        8 => 5,
+        _ => 0,
+    }
+}
+pub fn cast_shadow(kind: u8, positive: bool) -> u8 {
+    if positive && matches!(kind, 1 | 2) {
+        kind
+    } else {
+        0
+    }
+}
+#[repr(C)]
+pub struct Effects {
+    red: f64,
+    green: f64,
+    blue: f64,
+    alpha: f64,
+    tint: f64,
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_effects_v1(
+    kind: u8,
+    opacity: f64,
+    red: f64,
+    green: f64,
+    blue: f64,
+    tinted: bool,
+) -> Effects {
+    let shadow = cast_shadow(kind, opacity > 0.);
+    let scale = if shadow == 2 { 0.4 } else { 0. };
+    Effects {
+        red: red * scale,
+        green: green * scale,
+        blue: blue * scale,
+        alpha: if shadow == 0 { 0. } else { opacity.min(1.) },
+        tint: if tinted { 0.75 } else { 0. },
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_bg_source_v1(bare: bool, replacement: bool) -> u8 {
+    if bare {
+        0
+    } else if replacement {
+        2
+    } else {
+        1
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_layer_role_v1(slot: usize, total: usize) -> u8 {
+    use std::cmp::Ordering::*;
+    match slot.cmp(&total) {
+        Less => 1,
+        Equal => 2,
+        Greater => 0,
+    }
+}
+#[test]
+fn chromatic_shadow() {
+    let plan = faber_icon_effects_v1(2, 1.4, 1., 0., 0.5, true);
+    assert_eq!(
+        (plan.red, plan.green, plan.blue, plan.alpha, plan.tint),
+        (0.4, 0., 0.2, 1., 0.75)
+    );
+    assert_eq!(faber_icon_effects_v1(0, 1., 1., 1., 1., false).alpha, 0.);
+}

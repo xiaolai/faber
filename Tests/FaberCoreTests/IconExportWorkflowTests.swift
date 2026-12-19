@@ -156,3 +156,46 @@ extension IconWorkspaceTests {
         #expect(workspace.project.background == .solid(black))
     }
 }
+
+extension IconWorkspaceTests {
+    @Test func documentIssuesRemainOrderedAcrossRustBoundary() {
+        var color = SRGBColor(red: 1, green: 0, blue: 0)
+        color.red = .infinity
+        var layer = ForegroundLayer(name: " ", assetPath: "../icon.png")
+        layer.opacity = 2
+        layer.scale = -1
+        layer.offsetX = .nan
+        var tray = TrayIconSpec(source: .customAsset(assetPath: "../tray.png"))
+        tray.scale = .nan
+        tray.alphaThreshold = 1
+        let project = IconProject(
+            name: "Invalid",
+            background: .gradient(.init(startColor: color, endColor: color, angleDegrees: .infinity)),
+            foregroundLayers: [layer],
+            appearanceBackgrounds: [.dark: .fullBleedImage(assetPath: "../dark.png")],
+            trayIcon: tray
+        )
+        let issues = project.validate()
+        #expect(issues.count == 12)
+        let ordered = ["startColor", "endColor", "angleDegrees", "dark", ".name", ".assetPath", ".scale",
+                       "offsets", ".opacity", "trayIcon.source", "trayIcon.scale", "trayIcon.alphaThreshold"]
+        for (message, field) in zip(issues, ordered) {
+            #expect(message.contains(field))
+        }
+    }
+
+    @Test @MainActor func workspaceOverridesStayIsolatedAndResetOnDetach() {
+        func workspace() -> IconWorkspace {
+            IconWorkspace(project: IconProject(name: "Test"), assets: [:], neutral: .crispWhiteBase)
+        }
+        let a = workspace()
+        let b = workspace()
+        a.editMetadata("Hand Edited", bundle: false)
+        a.editMetadata("org.example.custom", bundle: true)
+        #expect(a.hasManualProjectNameOverride && a.hasManualBundleIDOverride)
+        #expect(!b.hasManualProjectNameOverride && !b.hasManualBundleIDOverride)
+        a.enterStandaloneIconMode()
+        #expect(!a.hasManualProjectNameOverride && !a.hasManualBundleIDOverride)
+        #expect(a.isStandaloneIconMode && !b.isStandaloneIconMode)
+    }
+}

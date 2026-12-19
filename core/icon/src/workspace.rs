@@ -19,6 +19,7 @@ pub fn async_job(current: bool, kind: u8, ok: bool) -> u8 {
 }
 #[derive(Default)]
 pub struct Generations {
+    flags: [bool; 3],
     document: u64,
     render: u64,
 }
@@ -101,4 +102,62 @@ fn obsolete_completions() {
         assert_eq!(faber_icon_completion_v1(clock, next, false, true, 2), 0);
         faber_icon_generations_free_v1(clock)
     }
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_admit_layer_v1(payload: bool, valid: bool, duplicate: bool) -> bool {
+    payload && valid && !duplicate
+}
+pub fn workspace_flag(flag: bool, reset: bool, standalone: bool) -> bool {
+    flag && !reset && !standalone
+}
+/// # Safety
+/// ptr must be a live editor handle used exclusively on its owning thread.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_mode_v1(ptr: *mut Generations, reset: bool, standalone: bool) {
+    if let Some(state) = unsafe { ptr.as_mut() } {
+        state.flags[0] = standalone;
+        for flag in &mut state.flags[1..] {
+            *flag = workspace_flag(*flag, reset, standalone)
+        }
+    }
+}
+/// # Safety
+/// ptr must be a live editor handle used exclusively on its owning thread.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_flag_v1(ptr: *mut Generations, index: u8, action: u8) -> bool {
+    let Some(flag) = unsafe { ptr.as_mut() }.and_then(|s| s.flags.get_mut(index as usize)) else {
+        return false;
+    };
+    match action {
+        1 => *flag = false,
+        2 => *flag = true,
+        _ => {}
+    }
+    *flag
+}
+#[test]
+fn detached_metadata() {
+    unsafe {
+        let ptr = faber_icon_generations_v1();
+        assert!(faber_icon_flag_v1(ptr, 1, 2));
+        faber_icon_mode_v1(ptr, false, false);
+        assert!(faber_icon_flag_v1(ptr, 1, 0));
+        faber_icon_mode_v1(ptr, false, true);
+        assert!(!faber_icon_flag_v1(ptr, 1, 0));
+        assert!(faber_icon_flag_v1(ptr, 0, 0));
+        faber_icon_generations_free_v1(ptr)
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_document_slot_v1(kind: u8, first: bool, tray: bool) -> u8 {
+    match kind {
+        1 | 2 => 1 + u8::from(first),
+        3 if tray => 3,
+        3 => 4,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_restore_asset_v1(full: bool, custom: bool) -> u8 {
+    u8::from(full) | (u8::from(custom) << 1)
 }
