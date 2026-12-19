@@ -799,7 +799,11 @@ extension SQLiteLedger {
                     let provRows = try query(.frameProvenance,
                         [requestedDigest]
                     )
-                    guard !provRows.isEmpty else {
+                    let facts: [UInt8] = provRows.map { row in
+                        (row[0] == projectId ? 1 : 0) | (row[1] == sessionId ? 2 : 0)
+                    }
+                    let choice = faber_design_choose_provenance_v1(facts, facts.count)
+                    guard choice.action != 0 else {
                         throw DesignContractError.domain(
                             code: .missingEvidence,
                             message: "Frame artifact '\(requestedDigest)' has no verified capture provenance for session '\(sessionId)'.",
@@ -808,16 +812,17 @@ extension SQLiteLedger {
                             epoch: lease.epoch
                         )
                     }
-                    guard let matching = provRows.first(where: { $0[1] == sessionId }) else {
-                        let anySameProject = provRows.contains { $0[0] == projectId }
+                    guard choice.action == 1 else {
                         throw DesignContractError.domain(
-                            code: anySameProject ? .missingEvidence : .unauthorized,
+                            code: choice.action == 2 ? .missingEvidence : .unauthorized,
                             message: "Frame artifact '\(requestedDigest)' was captured for a different session/project and cannot be attached to session '\(sessionId)'.",
                             operationId: operationId,
                             session: sessionId,
                             epoch: lease.epoch
                         )
                     }
+                    guard provRows.indices.contains(choice.index) else { throw Failure.corruptRecord }
+                    let matching = provRows[choice.index]
                     guard let provProject = matching[0],
                           let capturedAt = matching[2].flatMap(Int64.init),
                           let provExpiresAt = matching[3].flatMap(Int64.init)

@@ -26,7 +26,8 @@ def reference(delta, tolerance, masked, count, total, sparse):
     columns = min(delta, tolerance or (3 if delta <= 6 else 4))
     return [pixel, status, int(delta > tolerance), masked * sparse, columns,
             2 * (delta > 0) + (tolerance > 0), int(delta > 0 and not masked),
-            int(count <= total < count + delta)]
+            int(count <= total < count + delta),
+            2 if delta < tolerance else 1 if delta > tolerance else 3, masked * sparse]
 
 
 def compare(rows, model, rust):

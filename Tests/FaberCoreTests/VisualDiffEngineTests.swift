@@ -242,3 +242,28 @@ struct VisualDiffEngineTests {
         #expect(auditDiff.contactSheetPath != nil)
     }
 }
+
+extension VisualDiffEngineTests {
+    @Test func duplicateSidecarIDsUseFirstFrame() throws {
+        let root = try makeTempDir("duplicate-ids")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let png = try makeSolidPNG(width: 16, height: 16, background: (1, 1, 1))
+        let before = root.appendingPathComponent("a.png")
+        let after = root.appendingPathComponent("b.png")
+        try png.write(to: before)
+        try png.write(to: after)
+        let first = #"{"id":"header","x":0,"y":0,"width":10,"height":10}"#
+        let other = #"{"id":"header","x":9,"y":0,"width":10,"height":10}"#
+        try Data("[\(first),\(other)]".utf8).write(to: root.appendingPathComponent("a.json"))
+        try Data("[\(first)]".utf8).write(to: root.appendingPathComponent("b.json"))
+        let diff = try VisualDiffEngine.diffImages(beforeURL: before, afterURL: after)
+        #expect(diff.structuralDelta?.movedCount == 0)
+    }
+
+    @Test func baselineComponentRejectsEmbeddedNul() throws {
+        let store = VisualBaselineStore()
+        #expect(throws: VisualBaselineError.invalidComponent(field: "name", value: "a\0b")) {
+            try store.loadRecord(platform: "ios", name: "a\0b")
+        }
+    }
+}

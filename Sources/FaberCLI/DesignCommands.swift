@@ -422,7 +422,8 @@ enum DesignCommands {
         let action = route(online: false)
         // 1. Disallow untrusted client override of server build profile on describe.
         if action == 1 {
-            if let requestedProfile = request.profile, requestedProfile != profile {
+            let choice = faber_design_describe_v1(request.profile == nil || request.profile == profile, request.suite)
+            if choice == 1, let requestedProfile = request.profile {
                 return DesignReceipt(
                     op: .describe,
                     status: "error",
@@ -436,7 +437,7 @@ enum DesignCommands {
             var webSuite: DesignWebSuiteDescriptor?
             if let suite = request.suite {
                 let normalized = suite.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard normalized == DesignWebSuiteDescriptor.webDesktop.suite else {
+                guard choice == 3 else {
                     return DesignReceipt(
                         op: .describe,
                         status: "error",

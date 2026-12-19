@@ -389,6 +389,86 @@ pub unsafe extern "C" fn faber_design_next_v1(op: *const c_char, bound: bool) ->
     .as_ptr()
 }
 
+pub fn describe_gate(profile: bool, suite: bool, supported: bool) -> u8 {
+    if !profile {
+        1
+    } else if !suite {
+        0
+    } else if !supported {
+        2
+    } else {
+        3
+    }
+}
+/// # Safety
+/// Suite must be a valid borrowed C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn faber_design_describe_v1(profile: bool, suite: *const c_char) -> u8 {
+    describe_gate(
+        profile,
+        !suite.is_null(),
+        unsafe { text(suite) }.trim() == "web-desktop",
+    )
+}
+#[no_mangle]
+pub extern "C" fn faber_design_dry_error_v1(dry: bool, supported: bool, enabled: bool) -> u8 {
+    if !dry || supported {
+        0
+    } else if !enabled {
+        2
+    } else {
+        1
+    }
+}
+pub fn provenance_route(rows: bool, session: bool, project: bool) -> u8 {
+    if !rows {
+        0
+    } else if session {
+        1
+    } else if project {
+        2
+    } else {
+        3
+    }
+}
+#[repr(C)]
+pub struct ProvenanceChoice {
+    index: usize,
+    action: u8,
+}
+/// # Safety
+/// Facts must be readable for n entries. Each byte contains project and session equality bits.
+#[no_mangle]
+pub unsafe extern "C" fn faber_design_choose_provenance_v1(
+    facts: *const u8,
+    n: usize,
+) -> ProvenanceChoice {
+    let facts = if facts.is_null() || n > isize::MAX as usize {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(facts, n) }
+    };
+    let matching = facts.iter().position(|v| v & 2 != 0);
+    ProvenanceChoice {
+        index: matching.unwrap_or(0),
+        action: provenance_route(
+            !facts.is_empty(),
+            matching.is_some(),
+            facts.iter().any(|v| v & 1 != 0),
+        ),
+    }
+}
+#[test]
+fn selects_first_matching_session() {
+    let facts = [1, 0, 2, 3];
+    let choice = unsafe { faber_design_choose_provenance_v1(facts.as_ptr(), facts.len()) };
+    assert_eq!((choice.index, choice.action), (2, 1));
+    assert_eq!(
+        unsafe { faber_design_choose_provenance_v1(facts.as_ptr(), 2) }.action,
+        2
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

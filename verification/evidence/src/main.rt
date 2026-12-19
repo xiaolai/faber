@@ -215,6 +215,36 @@ pub fn submit(terminal: u64, unknown: u64) -> u64
     if terminal == 0 { 0 } else if unknown == 1 { 2 } else { 1 }
 }
 
+#[total]
+pub fn describe_gate(profile: u64, suite: u64, supported: u64) -> u64
+    ensures { profile ≡ 0 → result ≡ 1 }
+    ensures { profile ≡ 1 → suite ≡ 0 → result ≡ 0 }
+    ensures { profile ≡ 1 → suite ≡ 1 → supported ≡ 0 → result ≡ 2 }
+    ensures { profile ≡ 1 → suite ≡ 1 → supported ≡ 1 → result ≡ 3 }
+{
+    if profile == 0 { 1 } else if suite == 0 { 0 } else if supported == 0 { 2 } else { 3 }
+}
+
+#[total]
+pub fn dry_error(dry: u64, supported: u64, enabled: u64) -> u64
+    ensures { dry ≡ 0 → result ≡ 0 }
+    ensures { supported ≡ 1 → result ≡ 0 }
+    ensures { dry ≡ 1 → supported ≡ 0 → enabled ≡ 0 → result ≡ 2 }
+    ensures { dry ≡ 1 → supported ≡ 0 → enabled ≡ 1 → result ≡ 1 }
+{
+    if dry == 0 || supported != 0 { 0 } else if enabled == 0 { 2 } else { 1 }
+}
+
+#[total]
+pub fn provenance_route(rows: u64, session: u64, project: u64) -> u64
+    ensures { rows ≡ 0 → result ≡ 0 }
+    ensures { rows ≡ 1 → session ≡ 1 → result ≡ 1 }
+    ensures { rows ≡ 1 → session ≡ 0 → project ≡ 1 → result ≡ 2 }
+    ensures { rows ≡ 1 → session ≡ 0 → project ≡ 0 → result ≡ 3 }
+{
+    if rows == 0 { 0 } else if session != 0 { 1 } else if project != 0 { 2 } else { 3 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -238,7 +268,7 @@ fn main() {
         let complete: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let eligible = gate(unique, visible, enabled, gradable, rules, route, frame);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
             replay_status(closed, expired, frozen, identity), eligible, verdict(eligible, failed, complete),
             cell(closed,expired,frozen,allow,writer,identity,failed,complete),
             summary(unique,frozen,visible,failed,complete),
@@ -255,6 +285,7 @@ fn main() {
             query_scope(rules,writer),
             job_route(closed,writer,unique,visible),
             result_route(failed,closed,expired),
-            submit(frozen,failed));
+            submit(frozen,failed),
+            describe_gate(closed,expired,frozen), dry_error(identity,unique,enabled), provenance_route(visible,frame,rules));
     }
 }

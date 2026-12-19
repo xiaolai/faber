@@ -222,6 +222,84 @@ pub fn movement(pairs: &[Frame]) -> Movement {
     m.size = (m.size * 100.).round() / 100.;
     m
 }
+pub fn align_names(order: std::cmp::Ordering) -> u8 {
+    use std::cmp::Ordering::*;
+    match order {
+        Less => 2,
+        Greater => 1,
+        Equal => 3,
+    }
+}
+pub fn use_relative(parent: bool, descendant: bool) -> bool {
+    parent && descendant
+}
+pub fn label(path: &str, parent: &str) -> Option<String> {
+    let file = std::path::Path::new(path);
+    let relative = file
+        .strip_prefix(parent)
+        .ok()
+        .filter(|p| !p.as_os_str().is_empty());
+    let selected = if use_relative(!parent.is_empty(), relative.is_some()) {
+        relative?
+    } else {
+        std::path::Path::new(file.file_name()?)
+    };
+    Some(selected.with_extension("").to_str()?.replace('/', " / "))
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pair {
+    pub left: usize,
+    pub right: usize,
+    pub action: u8,
+}
+
+pub fn align(names: &[&[u8]], split: usize) -> Vec<Pair> {
+    fn ordered(names: &[&[u8]]) -> Vec<usize> {
+        let mut slots: Vec<_> = (0..names.len()).collect();
+        slots.sort_by_key(|&i| names[i]);
+        slots.dedup_by_key(|i| names[*i]);
+        slots
+    }
+    let (left, right) = names.split_at(split);
+    let mut a = ordered(left).into_iter().peekable();
+    let mut b = ordered(right).into_iter().peekable();
+    let mut pairs = Vec::with_capacity(names.len());
+    loop {
+        let action = match (a.peek(), b.peek()) {
+            (Some(&i), Some(&j)) => align_names(left[i].cmp(right[j])),
+            (Some(_), None) => 2,
+            (None, Some(_)) => 1,
+            (None, None) => break,
+        };
+        pairs.push(Pair {
+            left: if action & 2 != 0 {
+                a.next().unwrap()
+            } else {
+                usize::MAX
+            },
+            right: if action & 1 != 0 {
+                b.next().unwrap()
+            } else {
+                usize::MAX
+            },
+            action,
+        })
+    }
+    pairs
+}
+#[test]
+fn aligns_stable_first_occurrences() {
+    let pairs = align(&[b"removed", b"same", b"same", b"same", b"added"], 3);
+    assert_eq!(
+        pairs.iter().map(|p| p.action).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!((pairs[2].left, pairs[2].right), (1, 0));
+    assert_eq!(label("/x/a.b/c.png", "/x").as_deref(), Some("a.b / c"));
+    assert_eq!(label("/x/a.png", "/x/a").as_deref(), Some("a"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

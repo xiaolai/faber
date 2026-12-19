@@ -74,6 +74,24 @@ pub fn within(point: u64, origin: u64, length: u64) -> u64
     if point < origin { 0 } else if point - origin < length { 1 } else { 0 }
 }
 
+#[total]
+pub fn align_names(left: u64, right: u64) -> u64
+    ensures { left < right → result ≡ 2 }
+    ensures { right < left → result ≡ 1 }
+    ensures { left ≡ right → result ≡ 3 }
+{
+    if left < right { 2 } else if left > right { 1 } else { 3 }
+}
+
+#[total]
+pub fn use_relative(parent: u64, descendant: u64) -> u64
+    ensures { parent ≡ 0 → result ≡ 0 }
+    ensures { descendant ≡ 0 → result ≡ 0 }
+    ensures { parent ≡ 1 → descendant ≡ 1 → result ≡ 1 }
+{
+    if parent != 0 && descendant != 0 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -87,6 +105,7 @@ fn main() {
         let total: u64 = fields.next().unwrap().parse().unwrap();
         let sparse: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {}", classify(delta, tolerance, masked), coverage(evaluated, total, sparse), descending(delta, tolerance), accept(masked, sparse), columns(delta, tolerance), pairing(delta, tolerance), eligible(delta, masked), within(total, evaluated, delta));
+        println!("{} {} {} {} {} {} {} {} {} {}", classify(delta, tolerance, masked), coverage(evaluated, total, sparse), descending(delta, tolerance), accept(masked, sparse), columns(delta, tolerance), pairing(delta, tolerance), eligible(delta, masked), within(total, evaluated, delta),
+            align_names(delta,tolerance), use_relative(masked,sparse));
     }
 }

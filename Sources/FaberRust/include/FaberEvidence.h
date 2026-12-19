@@ -42,3 +42,7 @@ uint8_t faber_design_job_route_v1(bool,bool,bool,bool);
 uint8_t faber_design_result_route_v1(bool,bool,bool);
 uint8_t faber_design_submit_v1(bool,bool);
 const char *faber_design_next_v1(const char*,bool);
+uint8_t faber_design_describe_v1(bool,const char*);
+uint8_t faber_design_dry_error_v1(bool,bool,bool);
+typedef struct {size_t index; uint8_t action;} FaberProvenanceChoice;
+FaberProvenanceChoice faber_design_choose_provenance_v1(const uint8_t*,size_t);

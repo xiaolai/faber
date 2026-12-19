@@ -57,8 +57,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let job = design::faber_design_job_route_v1(closed, writer, unique, visible);
         let result = design::faber_design_result_route_v1(failed, closed, expired);
         let submit = design::faber_design_submit_v1(frozen, failed);
+        let describe = design::describe_gate(closed, expired, frozen);
+        let dry_error = design::faber_design_dry_error_v1(identity, unique, enabled);
+        let provenance = design::provenance_route(visible, frame, rules);
         println!(
-            "[{write},{replay},{},{verdict},{cell},{summary},{badge},{count},{enabled_op},{verified},{action},{dry},{status},{range},{src},{admit_evidence},{scope},{job},{result},{submit}]",
+            "[{write},{replay},{},{verdict},{cell},{summary},{badge},{count},{enabled_op},{verified},{action},{dry},{status},{range},{src},{admit_evidence},{scope},{job},{result},{submit},{describe},{dry_error},{provenance}]",
             u8::from(gate)
         );
     }

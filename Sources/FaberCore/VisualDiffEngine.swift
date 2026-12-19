@@ -578,8 +578,10 @@ public enum VisualDiffEngine {
 
         let pngsA = collectRelativePNGs(in: resolvedA)
         let pngsB = collectRelativePNGs(in: resolvedB)
-        let allNames = Set(pngsA.keys).union(pngsB.keys).sorted()
-        guard !allNames.isEmpty else {
+        let left = Array(pngsA.keys)
+        let right = Array(pngsB.keys)
+        let pairs = align(left, right)
+        guard !pairs.isEmpty else {
             throw VisualDiffError.noComparableImages(resolvedA.path, resolvedB.path)
         }
 
@@ -594,8 +596,9 @@ public enum VisualDiffEngine {
             try fm.createDirectory(at: outputPathURL, withIntermediateDirectories: true)
         }
 
-        for name in allNames {
-            switch faber_visual_pair_v1(pngsA[name] != nil, pngsB[name] != nil) {
+        for pair in pairs {
+            let name = pair.action == 1 ? right[pair.right] : left[pair.left]
+            switch pair.action {
             case 3:
                 guard let urlA = pngsA[name], let urlB = pngsB[name] else {
                     throw VisualDiffError.noComparableImages(resolvedA.path, resolvedB.path)
@@ -1132,23 +1135,38 @@ public enum VisualDiffEngine {
         return nil
     }
 
+    private static func align(_ left: [String], _ right: [String]) -> ArraySlice<FaberVisualPair> {
+        var lengths = [Int]()
+        var bytes = [UInt8]()
+        for name in left + right {
+            let normalized = name.precomposedStringWithCanonicalMapping.utf8
+            lengths.append(normalized.count)
+            bytes.append(contentsOf: normalized)
+        }
+        var pairs = [FaberVisualPair](repeating: .init(), count: lengths.count)
+        let count = faber_visual_align_v1(bytes, bytes.count, lengths, lengths.count, left.count, &pairs)
+        return pairs.prefix(count)
+    }
+
     private static func compareBoundsJSON(beforeURL: URL, afterURL: URL, source: String) -> StructuralBoundsDelta? {
         guard let beforeNodes = parseBoundsNodes(from: beforeURL),
               let afterNodes = parseBoundsNodes(from: afterURL) else {
             return nil
         }
 
-        let beforeMap = Dictionary(beforeNodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let afterMap = Dictionary(afterNodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-
-        let added = Set(afterMap.keys).subtracting(beforeMap.keys).sorted()
-        let removed = Set(beforeMap.keys).subtracting(afterMap.keys).sorted()
-
+        let pairs = align(beforeNodes.map(\.id), afterNodes.map(\.id))
+        var added = [String]()
+        var removed = [String]()
         var frames = [FaberVisualFrame]()
-        for (id, before) in beforeMap {
-            guard let after = afterMap[id] else { continue }
-            frames.append(before.frame)
-            frames.append(after.frame)
+        for pair in pairs {
+            switch pair.action {
+            case 1: added.append(afterNodes[pair.right].id)
+            case 2: removed.append(beforeNodes[pair.left].id)
+            case 3:
+                frames.append(beforeNodes[pair.left].frame)
+                frames.append(afterNodes[pair.right].frame)
+            default: return nil
+            }
         }
         let movement = faber_visual_movement_v1(frames, frames.count)
         return StructuralBoundsDelta(

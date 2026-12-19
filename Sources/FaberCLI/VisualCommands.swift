@@ -306,16 +306,10 @@ enum VisualCommands {
     }
 
     private static func deriveLabel(from url: URL, relativeTo root: URL? = nil) -> String {
-        if let root {
-            let base = root.standardizedFileURL.path
-            let full = url.standardizedFileURL.path
-            if full.hasPrefix(base + "/") {
-                let rel = String(full.dropFirst(base.count + 1))
-                let withoutExt = (rel as NSString).deletingPathExtension
-                return withoutExt.replacingOccurrences(of: "/", with: " / ")
-            }
-        }
-        return url.deletingPathExtension().lastPathComponent
+        let file = url.standardizedFileURL.path
+        guard let result = faber_visual_label_v1(file, root?.standardizedFileURL.path) else { return "" }
+        defer { faber_visual_release_v1(result) }
+        return String(cString: result)
     }
 
     private static func detectPlatform(from text: String) -> String? {

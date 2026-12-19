@@ -231,3 +231,49 @@ pub unsafe extern "C" fn faber_visual_release_v1(p: *mut c_char) {
         drop(unsafe { CString::from_raw(p) })
     }
 }
+/// # Safety
+/// Borrowed bytes and lengths must hold len and count elements. Output must
+/// be distinct and writable for count pairs.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_align_v1(
+    bytes: *const u8,
+    len: usize,
+    lengths: *const usize,
+    count: usize,
+    split: usize,
+    output: *mut Pair,
+) -> usize {
+    if count == 0
+        || split > count
+        || lengths.is_null()
+        || output.is_null()
+        || len > isize::MAX as usize
+        || count > isize::MAX as usize / std::mem::size_of::<Pair>()
+    {
+        return 0;
+    }
+    let mut bytes = unsafe { borrowed(bytes, len) };
+    let mut names = Vec::with_capacity(count);
+    for &size in unsafe { borrowed(lengths, count) } {
+        let Some((name, rest)) = bytes.split_at_checked(size) else {
+            return 0;
+        };
+        names.push(name);
+        bytes = rest;
+    }
+    if !bytes.is_empty() {
+        return 0;
+    }
+    let pairs = align(&names, split);
+    unsafe { std::ptr::copy_nonoverlapping(pairs.as_ptr(), output, pairs.len()) }
+    pairs.len()
+}
+/// # Safety
+/// Both arguments must be valid borrowed C strings or null.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_label_v1(
+    path: *const c_char,
+    parent: *const c_char,
+) -> *mut c_char {
+    owned(unsafe { label(string(path), string(parent)) })
+}

@@ -51,7 +51,10 @@ def reference(closed, expired, frozen, allow, writer, identity,
             1 if frame else (2 + allow) if route else 4 * allow,
             int(not complete or all((closed, expired, frozen, identity, visible))),
             int(not rules or writer), 1 if not closed else 2 * writer * unique * visible,
-            1 if failed else 2 if closed else 3 if expired else 0, frozen * (1 + failed)]
+            1 if failed else 2 if closed else 3 if expired else 0, frozen * (1 + failed),
+            1 if not closed else 0 if not expired else 2 + frozen,
+            0 if not identity or unique else 2 - enabled,
+            0 if not visible else 1 if frame else 3 - rules]
 
 
 def compare(rows, model, rust):

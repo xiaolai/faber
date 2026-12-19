@@ -12,7 +12,7 @@ unique_match visible enabled gradable has_rules same_route same_frame
 any_measured_rule_failed all_rules_positively_satisfied
 ```
 
-Send all fifteen flags on a single line. Each JSON array contains twenty integers.
+Send all fifteen flags on a single line. Each JSON array contains twenty-three integers.
 
 | Index | Decision | Values |
 | --- | --- | --- |
@@ -33,6 +33,9 @@ Send all fifteen flags on a single line. Each JSON array contains twenty integer
 | 17 | Async session | 0 invalid, 1 create, 2 explicit |
 | 18 | Result query | 0 invalid, 1 job, 2 target operation, 3 operation |
 | 19 | Executor result | 0 nonterminal, 1 terminal, 2 unknown |
+| 20 | Describe | 0 ordinary, 1 profile mismatch, 2 unknown suite, 3 desktop web suite |
+| 21 | Dry run rejection | 0 accepted, 1 invalid, 2 unsupported |
+| 22 | Provenance | 0 missing, 1 matching session, 2 project only, 3 unrelated |
 
 For exhaustive matrix comparisons, the harness also reads columns 1–6 and 14–15 as skip, missing, capture only, readable baseline, readable candidate, blocked, failed and passed. Columns 7, 3, 8, 14 and 15 supply nonempty, capture only, all observed, any failure and all complete for the run summary.
 
@@ -41,7 +44,7 @@ session before expiration. Skipped measurements cannot clear a pin. A known
 failure wins over conflicting positive evidence.
 
 The verification host builds the independent model with `prove.sh`. The
-twenty total functions have eighty postconditions. Run `check.py --model
+twenty-three total functions have ninety-two postconditions. Run `check.py --model
 MODEL --rust CLI` to compare all 32,768 Boolean inputs with both executables
 and a Python reference. These checks assume valid snapshot facts and do not
 establish end-to-end correctness of the host's measurements or transactions.

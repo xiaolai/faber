@@ -39,3 +39,8 @@ char *faber_visual_platform_v1(const char*);
 char *faber_visual_component_v1(const char*);
 char *faber_visual_baseline_v1(const char*,const char*,const char*,const char*,uint8_t);
 void faber_visual_release_v1(char*);
+// Borrowed packed UTF-8 names, first the left list, then the right list.
+// The result array holds up to count pairs. Absent indices are SIZE_MAX.
+typedef struct {size_t left,right; uint8_t action;} FaberVisualPair;
+size_t faber_visual_align_v1(const uint8_t*,size_t,const size_t*,size_t,size_t,FaberVisualPair*);
+char *faber_visual_label_v1(const char*,const char*);

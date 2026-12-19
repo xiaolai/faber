@@ -781,8 +781,9 @@ public struct DesignRequest: Codable, Hashable, Sendable {
         if let offset, !faber_design_number_v1(Int64(offset), 3) {
             throw DesignContractError.domain(code: .invalidInput, message: "offset must be >= 0.")
         }
-        if dryRun == true, !op.supportsDryRun {
-            if !op.isEnabled(in: .macDesignEnabled) {
+        let dryError = faber_design_dry_error_v1(dryRun == true, op.supportsDryRun, op.isEnabled(in: .macDesignEnabled))
+        if dryError != 0 {
+            if dryError == 2 {
                 throw DesignContractError.domain(
                     code: .unsupported,
                     message: "Operation '\(op.rawValue)' is disabled in this build and does not support --dry-run.",
@@ -875,9 +876,9 @@ public struct DesignRequest: Codable, Hashable, Sendable {
     }
 
     public func validateDryRun() throws {
-        guard dryRun == true else { return }
-        guard op.supportsDryRun else {
-            let code: DesignFailureCode = op.isEnabled(in: .macDesignEnabled) ? .invalidInput : .unsupported
+        let dryError = faber_design_dry_error_v1(dryRun == true, op.supportsDryRun, op.isEnabled(in: .macDesignEnabled))
+        if dryError != 0 {
+            let code: DesignFailureCode = dryError == 2 ? .unsupported : .invalidInput
             throw DesignContractError.domain(
                 code: code,
                 message: "Operation '\(op.rawValue)' does not support --dry-run.",
