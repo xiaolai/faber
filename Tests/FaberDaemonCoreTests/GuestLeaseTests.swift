@@ -159,38 +159,40 @@ struct GuestLeaseTests {
         #expect(scheduler.governor.usage.cloneGrowthBytes == 0)
     }
 
+    private func submitConcurrently(
+        count: Int, submit: @escaping @Sendable (Int) throws -> GuestLeaseDecision
+    ) async throws -> (admitted: Int, queued: Int) {
+        try await withThrowingTaskGroup(of: GuestLeaseDecision.self) { group in
+            for index in 0..<count {
+                group.addTask { try submit(index) }
+            }
+            var admitted = 0
+            var queued = 0
+            for try await decision in group {
+                switch decision {
+                case .admitted: admitted += 1
+                case .queued: queued += 1
+                case .unavailable, .rejected: break
+                }
+            }
+            return (admitted, queued)
+        }
+    }
+
     @Test func concurrentContentionAdmitsExactlyOneForegroundJob() async throws {
         let (scheduler, dir) = try makeScheduler(physicalRAMGiB: 64)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let admittedCount = Mutex<Int>(0)
-        let queuedCount = Mutex<Int>(0)
-
-        await withTaskGroup(of: Void.self) { group in
-            for idx in 0..<12 {
-                group.addTask {
-                    let req = GuestJobRequest(
-                        guest: "faber-macos",
-                        platform: idx % 2 == 0 ? .macos : .web,
-                        workloadKind: idx % 2 == 0 ? .native : .browserChrome,
-                        jobId: "concurrent-\(idx)"
-                    )
-                    if let decision = try? scheduler.submit(req) {
-                        switch decision {
-                        case .admitted:
-                            admittedCount.withLock { $0 += 1 }
-                        case .queued:
-                            queuedCount.withLock { $0 += 1 }
-                        case .unavailable, .rejected:
-                            break
-                        }
-                    }
-                }
-            }
+        let results = try await submitConcurrently(count: 12) { idx in
+            try scheduler.submit(GuestJobRequest(
+                guest: "faber-macos",
+                platform: idx % 2 == 0 ? .macos : .web,
+                workloadKind: idx % 2 == 0 ? .native : .browserChrome,
+                jobId: "concurrent-\(idx)"
+            ))
         }
-
-        #expect(admittedCount.withLock { $0 } == 1)
-        #expect(queuedCount.withLock { $0 } == 11)
+        #expect(results.admitted == 1)
+        #expect(results.queued == 11)
         #expect(scheduler.governor.usage.activeHeavyVMs == 1)
         #expect(scheduler.governor.usage.reservedBytes == 11 * gib)
     }
@@ -365,37 +367,20 @@ struct GuestLeaseTests {
             store: storeB
         )
 
-        let admitted = Mutex<[GuestLease]>([])
-        let queued = Mutex<[String]>([])
-
-        await withTaskGroup(of: Void.self) { group in
-            for idx in 0..<10 {
-                let scheduler = idx % 2 == 0 ? schedA : schedB
-                group.addTask {
-                    let req = GuestJobRequest(
-                        host: "local",
-                        guest: "faber-macos",
-                        platform: .macos,
-                        workloadKind: .native,
-                        jobId: "dual-job-\(idx)"
-                    )
-                    if let decision = try? scheduler.submit(req) {
-                        switch decision {
-                        case .admitted(let lease):
-                            admitted.withLock { $0.append(lease) }
-                        case .queued(let leaseId, _, _):
-                            queued.withLock { $0.append(leaseId) }
-                        case .unavailable, .rejected:
-                            break
-                        }
-                    }
-                }
-            }
+        let results = try await submitConcurrently(count: 10) { idx in
+            let scheduler = idx % 2 == 0 ? schedA : schedB
+            return try scheduler.submit(GuestJobRequest(
+                host: "local",
+                guest: "faber-macos",
+                platform: .macos,
+                workloadKind: .native,
+                jobId: "dual-job-\(idx)"
+            ))
         }
 
-        // DB-enforced unique active foreground lease guarantees AT MOST ONE admitted across both instances!
-        #expect(admitted.withLock { $0.count } == 1)
-        #expect(queued.withLock { $0.count } == 9)
+        // Both database connections contend for the same foreground lease.
+        #expect(results.admitted == 1)
+        #expect(results.queued == 9)
 
         // Direct store-level insert of a second foreground lease on the same (host, guest, boot_generation) MUST fail.
         let bootGen = try storeA.currentBootGeneration()
