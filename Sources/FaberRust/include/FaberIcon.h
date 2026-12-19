@@ -15,3 +15,12 @@ uint64_t faber_icon_rank_v1(uint64_t count, uint64_t selected, uint64_t destinat
 uint8_t faber_icon_commit_v1(const uint8_t *paths, size_t length, void *context,
                              uint8_t (*perform)(void *, size_t, uint8_t));
 size_t faber_icon_app_id_v1(const uint8_t *input, size_t length, uint8_t *output, size_t capacity);
+
+#include <stdbool.h>
+uint8_t faber_icon_authorize_v1(bool fixture, bool picker, uint64_t count, bool busy);
+uint8_t faber_icon_timing_v1(uint64_t runs, uint64_t pairs, uint64_t percent, bool disabled, bool metrics);
+uint8_t faber_icon_safety_v1(bool picker, bool write, bool isolated);
+bool faber_icon_fresh_v1(uint64_t previous, uint64_t now);
+bool faber_icon_spacing_v1(uint64_t points);
+typedef struct { uint8_t status; bool active; uint8_t appearance, selection; } FaberIconLaunch;
+FaberIconLaunch faber_icon_launch_v1(const char *scene, const char *appearance, const char *targets);

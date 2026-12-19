@@ -382,3 +382,50 @@ struct ExportSceneFixtureTests {
     #expect(throws: (any Error).self) { try parse("apple,apple") }
     #expect(throws: (any Error).self) { try parse("unknown") }
 }
+
+extension ExportSceneFixtureTests {
+    @Test func fixtureFailuresAreTyped() throws {
+        func parse(_ args: [String]) throws -> FaberDesignFixtureLaunchConfig {
+            try FaberDesignFixtureLaunchConfig.parseStrict(arguments: ["app"] + args, environment: [:])
+        }
+        #expect(throws: FaberDesignFixtureLaunchError.unknownSceneOrFixture("appearance")) {
+            try parse(["--design-scene", "appearance"])
+        }
+        let args = ["--design-scene", "export-sheet"]
+        #expect(throws: FaberDesignFixtureLaunchError.unknownAppearance("purple")) {
+            try parse(args + ["--design-fixture-appearance", "purple"])
+        }
+        #expect(throws: FaberDesignFixtureLaunchError.invalidSelection) {
+            try parse(args + ["--design-fixture-selection", "apple,apple"])
+        }
+        let config = try parse(args + ["--design-fixture-selection", "linux,web"])
+        #expect(config.selectedTargets == [.linux, .web])
+        #expect(IconFixturePolicy.launch(scene: "export-sheet\0bad", appearance: "", targets: nil).active == false)
+        #expect(!IconFixturePolicy.spacing(-4))
+        #expect(!IconFixturePolicy.current(.max, 0))
+    }
+}
+
+extension ExportSceneFixtureTests {
+    @Test @MainActor func fixtureAndBusyExportsStopBeforeFilesystemAccess() async throws {
+        let studio = makeIsolatedStarterViewModel()
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        await #expect(throws: StudioViewModel.ExportRequestError.emptySelection) {
+            try await studio.exportPlatforms([], to: destination, revealInFinder: false)
+        }
+        studio.isExporting = true
+        await #expect(throws: StudioViewModel.ExportRequestError.busy) {
+            try await studio.exportPlatforms([.web], to: destination, revealInFinder: false)
+        }
+        #expect(studio.isExporting)
+        studio.isExporting = false
+        let config = try FaberDesignFixtureLaunchConfig.parseStrict(
+            arguments: ["app", "--design-scene", "export-sheet"], environment: [:])
+        config.applyIfActive(to: studio)
+        await #expect(throws: ExportSceneFixtureError.realExportForbiddenInFixtureMode) {
+            try await studio.exportPlatforms([.web], to: destination, revealInFinder: false)
+        }
+        #expect(!studio.isExporting)
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+}

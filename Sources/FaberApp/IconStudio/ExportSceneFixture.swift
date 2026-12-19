@@ -44,7 +44,7 @@ struct ExportSheetSelectionState: Equatable, Sendable {
     }
 
     func isExportDisabled(isExporting: Bool) -> Bool {
-        selectedTargets.isEmpty || isExporting
+        IconFixturePolicy.authorization(fixture: false, picker: false, count: selectedTargets.count, busy: isExporting) != 0
     }
 
     static func headerSubtitle(projectName: String, appearance: IconAppearance) -> String {
@@ -70,7 +70,7 @@ struct ExportSheetSelectionState: Equatable, Sendable {
     /// Attempts to open the folder picker. Always blocked in fixture mode.
     @discardableResult
     mutating func requestFolderPicker() -> Bool {
-        guard !fixtureMode else {
+        guard IconFixturePolicy.authorization(fixture: fixtureMode, picker: true, count: selectedTargets.count, busy: false) == 0 else {
             isChoosingFolder = false
             exportError = ExportSceneFixtureError.unauthorizedFilePickerInFixtureMode.localizedDescription
             return false
@@ -81,13 +81,14 @@ struct ExportSheetSelectionState: Equatable, Sendable {
 
     /// Returns the authorized targets to export, or `nil` when blocked by fixture mode or empty selection.
     mutating func beginExportIfAuthorized() -> Set<PlatformTarget>? {
-        guard !fixtureMode else {
+        let decision = IconFixturePolicy.authorization(fixture: fixtureMode, picker: false, count: selectedTargets.count, busy: false)
+        if decision == 1 {
             isChoosingFolder = false
             exportResult = nil
             exportError = ExportSceneFixtureError.realExportForbiddenInFixtureMode.localizedDescription
             return nil
         }
-        guard !selectedTargets.isEmpty else {
+        guard decision == 0 else {
             return nil
         }
         exportError = nil
@@ -245,7 +246,8 @@ enum ExportSceneFixtureValidator {
 
         // Bounded spacing binding invariants (4, 8, 12 pt; never edit shared StudioMetrics)
         let binding = manifest.spacingBinding
-        guard binding.allowedPoints == [4, 8, 12] else {
+        guard binding.allowedPoints.count == 3, binding.allowedPoints.allSatisfy(IconFixturePolicy.spacing),
+              binding.allowedPoints == Array(Set(binding.allowedPoints)).sorted() else {
             throw ExportSceneFixtureError.invalidSpacingBinding("allowedPoints must be [4, 8, 12]")
         }
         guard binding.allowedPoints.contains(binding.defaultPoints) else {
@@ -259,14 +261,12 @@ enum ExportSceneFixtureValidator {
         }
 
         // Fixture safety invariants: no file picker, no real export, no Workbench Open Project shortcut
-        guard !manifest.safety.allowFilePicker else {
-            throw ExportSceneFixtureError.unsafeFixturePolicy("allowFilePicker must be false in fixture mode")
-        }
-        guard !manifest.safety.allowRealExport else {
-            throw ExportSceneFixtureError.unsafeFixturePolicy("allowRealExport must be false in fixture mode")
-        }
-        guard manifest.safety.forbidWorkbenchOpenProjectForStarter else {
-            throw ExportSceneFixtureError.unsafeFixturePolicy("forbidWorkbenchOpenProjectForStarter must be true")
+        switch IconFixturePolicy.safety(picker: manifest.safety.allowFilePicker,
+            write: manifest.safety.allowRealExport, isolated: manifest.safety.forbidWorkbenchOpenProjectForStarter) {
+        case 0: break
+        case 1: throw ExportSceneFixtureError.unsafeFixturePolicy("allowFilePicker must be false in fixture mode")
+        case 2: throw ExportSceneFixtureError.unsafeFixturePolicy("allowRealExport must be false in fixture mode")
+        default: throw ExportSceneFixtureError.unsafeFixturePolicy("forbidWorkbenchOpenProjectForStarter must be true")
         }
 
         // Expected states validation
@@ -293,13 +293,15 @@ enum ExportSceneFixtureValidator {
         guard !timing.baselineMethod.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ExportSceneFixtureError.invalidBaselineTimingSpec("baselineMethod must not be empty")
         }
-        guard timing.pairedRunsTarget >= 5, timing.minimumPilotPairs >= 1 else {
+        switch IconFixturePolicy.timing(runs: timing.pairedRunsTarget, pairs: timing.minimumPilotPairs,
+            percent: timing.medianReductionThresholdPercent, disabled: timing.animationsDisabled,
+            metrics: !timing.metrics.isEmpty) {
+        case 0: break
+        case 1:
             throw ExportSceneFixtureError.invalidBaselineTimingSpec("pairedRunsTarget must be >= 5 and minimumPilotPairs >= 1")
-        }
-        guard timing.animationsDisabled else {
+        case 2:
             throw ExportSceneFixtureError.invalidBaselineTimingSpec("animationsDisabled must be true")
-        }
-        guard !timing.metrics.isEmpty, timing.medianReductionThresholdPercent >= 30 else {
+        default:
             throw ExportSceneFixtureError.invalidBaselineTimingSpec("metrics must be non-empty and medianReductionThresholdPercent >= 30")
         }
     }

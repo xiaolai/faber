@@ -8,11 +8,13 @@ import UniformTypeIdentifiers
 enum FaberDesignFixtureLaunchError: Error, Equatable, LocalizedError {
     case unknownSceneOrFixture(String)
     case unknownAppearance(String)
+    case invalidSelection
 
     var errorDescription: String? {
         switch self {
         case .unknownSceneOrFixture(let raw):
             return "Unknown design scene/fixture '\(raw)'. Expected '\(FaberDesignFixtureLaunchConfig.canonicalExportSheetSceneID)'."
+        case .invalidSelection: return "Invalid design fixture selection."
         case .unknownAppearance(let raw):
             return "Unknown design fixture appearance '\(raw)'. Expected one of: default-light, light, dark, clear, tinted."
         }
@@ -25,20 +27,13 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
     static let canonicalExportSheetSceneID = "icon-studio.export-sheet"
     static let canonicalExportFixtureAppName = "Faber Export Fixture"
 
-    /// Accepted identifiers for the export-sheet scene, with canonical `icon-studio.export-sheet` first.
-    /// Any non-empty scene/fixture value outside this set is explicitly rejected via `validationError`.
-    static let exportSheetIdentifiers: Set<String> = [
-        canonicalExportSheetSceneID,
-        "studio.export-sheet",
-        "export-sheet",
-    ]
-
     let fixtureID: String?
     let canonicalSceneID: String?
     let syntheticAppName: String
     let appearance: IconAppearance
     let selectedTargets: Set<PlatformTarget>
-    let validationError: String?
+    let failure: FaberDesignFixtureLaunchError?
+    var validationError: String? { failure?.localizedDescription }
 
     var isExportSheetFixture: Bool {
         validationError == nil && canonicalSceneID == Self.canonicalExportSheetSceneID
@@ -56,12 +51,7 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
         environment: [String: String]
     ) throws -> FaberDesignFixtureLaunchConfig {
         let parsed = parse(arguments: arguments, environment: environment)
-        if let err = parsed.validationError {
-            if err.contains("appearance") {
-                throw FaberDesignFixtureLaunchError.unknownAppearance(err)
-            }
-            throw FaberDesignFixtureLaunchError.unknownSceneOrFixture(parsed.fixtureID ?? err)
-        }
+        if let error = parsed.failure { throw error }
         return parsed
     }
 
@@ -96,16 +86,6 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
         )?.trimmingCharacters(in: .whitespacesAndNewlines)
         let fixtureID = (rawFixture?.isEmpty == false) ? rawFixture : nil
 
-        var canonicalSceneID: String?
-        var validationError: String?
-        if let fixtureID {
-            if Self.exportSheetIdentifiers.contains(fixtureID.lowercased()) {
-                canonicalSceneID = Self.canonicalExportSheetSceneID
-            } else {
-                validationError = FaberDesignFixtureLaunchError.unknownSceneOrFixture(fixtureID).localizedDescription
-            }
-        }
-
         let rawAppName = (
             cliOption("--design-fixture-app-name")
                 ?? environment["FABER_DESIGN_FIXTURE_APP_NAME"]
@@ -117,40 +97,21 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
                 ?? environment["FABER_DESIGN_FIXTURE_APPEARANCE"]
         )?.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        let appearance: IconAppearance
-        if let rawAppearance, !rawAppearance.isEmpty {
-            switch rawAppearance {
-            case "default-light", "light":
-                appearance = .defaultLight
-            case "dark":
-                appearance = .dark
-            case "clear":
-                appearance = .clear
-            case "tinted":
-                appearance = .tinted
-            default:
-                appearance = .defaultLight
-                if validationError == nil {
-                    validationError = FaberDesignFixtureLaunchError.unknownAppearance(rawAppearance).localizedDescription
-                }
-            }
-        } else {
-            appearance = .defaultLight
-        }
-
-        var selection = Set(PlatformTarget.allCases)
-        if let raw = cliOption("--design-fixture-selection") {
-            let ids = raw == "none" ? [] : raw.components(separatedBy: ",")
-            selection = Set(ids.compactMap(PlatformTarget.init(rawValue:)))
-            if selection.count != ids.count { validationError = "Invalid design fixture selection." }
+        let plan = IconFixturePolicy.launch(scene: fixtureID?.lowercased() ?? "",
+            appearance: rawAppearance ?? "", targets: cliOption("--design-fixture-selection"))
+        let failure: FaberDesignFixtureLaunchError? = switch plan.status {
+        case 0: nil
+        case 2: .unknownAppearance(rawAppearance ?? "")
+        case 3: .invalidSelection
+        default: .unknownSceneOrFixture(fixtureID ?? "")
         }
         return FaberDesignFixtureLaunchConfig(
             fixtureID: fixtureID,
-            canonicalSceneID: canonicalSceneID,
+            canonicalSceneID: plan.active ? Self.canonicalExportSheetSceneID : nil,
             syntheticAppName: appName,
-            appearance: appearance,
-            selectedTargets: selection,
-            validationError: validationError
+            appearance: plan.appearance,
+            selectedTargets: plan.targets,
+            failure: failure
         )
     }
 
@@ -168,7 +129,7 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
         guard isExportSheetFixture else { return }
         studioViewModel.project.name = syntheticAppName
         studioViewModel.selectedAppearance = appearance
-        studioViewModel.isShowingExportSheet = true
+        studioViewModel.presentIsolatedExportFixture()
     }
 }
 

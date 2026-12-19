@@ -14,3 +14,12 @@ if [[ $rc != 1 ]] || ! grep -Fq 'error: `undo` has goals' "$scratch/check"; then
     exit 1
 fi
 grep -m3 -E 'undo|goal returns' "$scratch/check"
+cp "$here/src/main.rt" "$scratch/icon/src/main.rt"
+sed -i 's/if fixture != 0 { 1 }/if fixture != 0 { 0 }/' "$scratch/icon/src/main.rt"
+rc=0
+bash "$scratch/icon/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1 || rc=$?
+if [[ $rc != 1 ]] || ! grep -Fq 'error: `authorize` has goals' "$scratch/check"; then
+    tail -20 "$scratch/check" >&2
+    exit 1
+fi
+grep -F 'error: `authorize` has goals' "$scratch/check"

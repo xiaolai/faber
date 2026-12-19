@@ -326,7 +326,7 @@ final class StudioViewModel {
         let before = workspace.generation
         workspace.syncFromWorkbenchProject(name: name, bundleIdentifier: bundleIdentifier,
             projectURL: projectURL, forceReloadIcons: forceReloadIcons)
-        if workspace.generation != before { presentWorkspace() }
+        if !IconFixturePolicy.current(before, workspace.generation) { presentWorkspace() }
     }
 
     func enterStandaloneIconMode() {
@@ -449,7 +449,24 @@ final class StudioViewModel {
     var isSamplingBackground: Bool = false
     var isImportingCustomTray: Bool = false
     var isShowingExportSheet: Bool = false
+    private var isolatedExportFixture = false
     var isExporting: Bool = false
+
+    func presentIsolatedExportFixture() {
+        isolatedExportFixture = true
+        isShowingExportSheet = true
+    }
+
+    enum ExportRequestError: LocalizedError, Equatable {
+        case busy, emptySelection
+
+        var errorDescription: String? {
+            switch self {
+            case .busy: "An export is already in progress."
+            case .emptySelection: "Select at least one export platform."
+            }
+        }
+    }
     var lastExportSummary: StudioExportSummary?
 
     // MARK: - Private Pipeline Controls
@@ -745,7 +762,7 @@ final class StudioViewModel {
             }
             do {
                 let result = try await IconWorkspace.sampleTexture(from: url)
-                guard workspace.generation == generation else { return }
+                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
 
                 workspace.storeTexture(result.assetName, payload: result.pngData)
                 applyBackgroundTransition(
@@ -757,7 +774,7 @@ final class StudioViewModel {
                 )
                 statusMessage = "Sampled texture from \(result.displayName)"
             } catch {
-                guard workspace.generation == generation else { return }
+                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
                 errorMessage = "Background sampling failed: \(error.localizedDescription)"
                 statusMessage = nil
             }
@@ -778,13 +795,13 @@ final class StudioViewModel {
             }
             do {
                 let result = try await IconWorkspace.foreground(from: url)
-                guard workspace.generation == generation else { return }
+                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
 
                 workspace.insert(result.layer, payload: result.pngData)
                 statusMessage = cutoutSummary(for: result.layer.name, method: result.method)
                 scheduleLiveRender()
             } catch {
-                guard workspace.generation == generation else { return }
+                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
                 errorMessage = "Foreground import failed: \(error.localizedDescription)"
                 statusMessage = nil
             }
@@ -927,13 +944,13 @@ final class StudioViewModel {
             }
             do {
                 let result = try await IconWorkspace.tray(from: url)
-                guard workspace.generation == generation else { return }
+                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
 
                 workspace.setTray(result.assetName, payload: result.pngData, displayName: result.displayName)
                 statusMessage = "Loaded custom tray glyph: \(result.displayName)"
                 scheduleLiveRender()
             } catch {
-                guard workspace.generation == generation else { return }
+                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
                 errorMessage = "Custom tray import failed: \(error.localizedDescription)"
                 statusMessage = nil
             }
@@ -1031,6 +1048,14 @@ final class StudioViewModel {
         to outputDirectory: URL,
         revealInFinder: Bool = true
     ) async throws -> StudioExportSummary {
+        // Recheck at the effect boundary. A picker callback can outlive the original button state.
+        switch IconFixturePolicy.authorization(fixture: isolatedExportFixture, picker: false,
+            count: targets.count, busy: isExporting) {
+        case 0: break
+        case 1: throw ExportSceneFixtureError.realExportForbiddenInFixtureMode
+        case 2: throw ExportRequestError.busy
+        default: throw ExportRequestError.emptySelection
+        }
         let accessed = outputDirectory.startAccessingSecurityScopedResource()
         isExporting = true
         errorMessage = nil
