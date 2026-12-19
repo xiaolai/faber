@@ -498,8 +498,15 @@ struct TargetLifecycleWorkbenchTests {
         await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
         #expect(vm.pendingPinDraft == nil && !vm.targets[index].awaitingInputInspection)
         #expect(vm.lastPinFeedback?.contains("mock inspect skipped") == true)
-        vm.targets[index].lastError = nil
         bridge.suppliesLinuxInspection = true
+        vm.previewDispatch = Task { @MainActor [weak vm] in
+            vm?.targets[index].mediaTicket = UUID()
+        }
+        await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
+        #expect(vm.pendingPinDraft == nil && vm.lastPinFeedback?.contains("preview changed") == true)
+        #expect(bridge.inspectedEpochs.isEmpty)
+        vm.previewDispatch = nil
+        vm.lastPinFeedback = nil
         bridge.beforeInspectionReply = { [weak vm] in vm?.targets[index].epoch = 3 }
         await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
         #expect(vm.pendingPinDraft == nil && vm.lastPinFeedback?.contains("preview changed") == true)

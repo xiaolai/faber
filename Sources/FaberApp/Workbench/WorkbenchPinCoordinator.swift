@@ -54,7 +54,15 @@ extension WorkbenchViewModel {
         defer {
             if !placed, context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
                pendingPinDraft == nil {
-                lastPinFeedback = targetState(id: targetId)?.lastError ?? "The preview changed. Place the pin again."
+                let current = targetState(id: targetId)
+                if current?.mediaTicket != target.mediaTicket || current?.epoch != target.epoch ||
+                    current?.sessionId != session {
+                    lastPinFeedback = "The preview changed. Place the pin again."
+                } else if let error = current?.lastError, error != target.lastError {
+                    lastPinFeedback = error
+                } else {
+                    lastPinFeedback = "Could not inspect this scene. Wait for the preview and retry."
+                }
             }
         }
         await previewDispatch?.value
