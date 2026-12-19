@@ -147,9 +147,10 @@ extension DaemonRouter {
 
     func guestJobRequest(for request: SessionStart, charge: ResourceGovernor.Reservation) throws -> GuestJobRequest {
         let resolvedDevice = try (runtime as? RuntimeSessions)?.resolvedGuestDevice(for: request) ?? request.device
+        let remoteHost = (runtime as? RuntimeSessions)?.remoteSSHHost(for: request.platform)
         let canonical = GuestScheduler.canonicalGuestDescriptor(
             platform: request.platform,
-            host: "local",
+            host: remoteHost ?? "local",
             device: resolvedDevice,
             targetId: request.targetId
         )
@@ -159,7 +160,9 @@ extension DaemonRouter {
             platform: request.platform,
             workloadKind: canonical.workloadKind,
             jobId: request.targetId,
-            hostGuestRAMBytes: charge.platform == .web && !canonical.standaloneHostPlatform ? nil : configuredGuestRAMBytes(for: charge),
+            hostGuestRAMBytes: remoteHost != nil
+                ? nil
+                : (charge.platform == .web && !canonical.standaloneHostPlatform ? nil : configuredGuestRAMBytes(for: charge)),
             requiresExclusiveForeground: canonical.requiresExclusiveForeground,
             measured: false,
             standaloneHostPlatform: canonical.standaloneHostPlatform

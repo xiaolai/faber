@@ -1,0 +1,310 @@
+#if !FABER_APP_STORE
+import FaberProtocol
+import FaberRuntime
+import Foundation
+import Testing
+@testable import FaberDaemonCore
+
+@Suite("SSH runner support for macOS and Windows")
+struct SSHRunnerSupportTests {
+    private let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("faber-ssh-runner-tests-\(UUID().uuidString)")
+
+    private func cleanup() {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func writeSiblingRunners(in directory: URL, macHost: String? = nil, winHost: String? = nil) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var runners: [String: [String: Any]] = [:]
+        if let macHost {
+            runners["macos"] = [
+                "transport": "ssh",
+                "host": macHost,
+                "enabled": true,
+            ]
+        }
+        if let winHost {
+            runners["windows"] = [
+                "transport": "ssh",
+                "host": winHost,
+                "enabled": true,
+            ]
+        }
+        let doc: [String: Any] = [
+            "schemaVersion": "1.0",
+            "runners": runners,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: directory.appendingPathComponent("runners.json"), options: .atomic)
+    }
+
+    @Test func liveSessionManagerUsesSiblingRunnersWhenPresentAndFallsBackToDefaultWhenAbsent() throws {
+        defer { cleanup() }
+        let withSiblingDir = root.appendingPathComponent("with-sibling")
+        try writeSiblingRunners(
+            in: withSiblingDir,
+            macHost: "mac-sibling.example.com",
+            winHost: "win-sibling.example.com"
+        )
+        let siblingSessions = withSiblingDir.appendingPathComponent("live-sessions.json")
+        let siblingManager = LiveSessionManager(sessionsFileURL: siblingSessions)
+        #expect(try siblingManager.runnerRegistry.resolvedHost(for: .macos, explicitHost: nil) == "mac-sibling.example.com")
+        #expect(try siblingManager.runnerRegistry.resolvedHost(for: .windows, explicitHost: nil) == "win-sibling.example.com")
+        #expect(siblingManager.runnerRegistry.configURL == withSiblingDir.appendingPathComponent("runners.json").standardizedFileURL)
+
+        let withoutSiblingDir = root.appendingPathComponent("without-sibling")
+        try FileManager.default.createDirectory(at: withoutSiblingDir, withIntermediateDirectories: true)
+        let fallbackSessions = withoutSiblingDir.appendingPathComponent("live-sessions.json")
+        let fallbackManager = LiveSessionManager(sessionsFileURL: fallbackSessions)
+        let expectedDefaultURL = FaberPaths.envRunnersConfigURL?.standardizedFileURL
+            ?? RunnerProfileRegistry.defaultConfigURL.standardizedFileURL
+        #expect(fallbackManager.runnerRegistry.configURL == expectedDefaultURL)
+    }
+
+    @Test func runtimeSessionsResolvesRemoteSSHHostAndAvoidsLocalRAMReservation() throws {
+        defer { cleanup() }
+        let paths = DaemonPaths(rootURL: root)
+        let dbDir = paths.databaseURL.deletingLastPathComponent()
+        try writeSiblingRunners(
+            in: dbDir,
+            macHost: "mac-runner.example.com",
+            winHost: "win-runner.example.com"
+        )
+        let sessions = RuntimeSessions(paths: paths)
+        #expect(sessions.remoteSSHHost(for: .macos) == "mac-runner.example.com")
+        #expect(sessions.remoteSSHHost(for: .windows) == "win-runner.example.com")
+        #expect(sessions.remoteSSHHost(for: .linux) == nil)
+
+        let macRequest = SessionStart(
+            targetId: "mac-target",
+            platform: .macos,
+            device: nil,
+            posture: nil,
+            viewport: nil,
+            baseURL: nil,
+            bundleId: nil,
+            manifestPath: nil
+        )
+        let macReservation = try sessions.reservation(for: macRequest)
+        #expect(macReservation == ResourceGovernor.Reservation(platform: .macos, guestRAMBytes: 0))
+
+        let router = try DaemonRouter(
+            paths: paths,
+            runtime: sessions,
+            governor: .init(physicalRAM: 64 << 30, capacity: { _ in .max })
+        )
+        let job = try router.guestJobRequest(for: macRequest, charge: macReservation)
+        #expect(job.host == "mac-runner.example.com")
+        #expect(job.hostGuestRAMBytes == nil)
+    }
+
+    @Test func capabilityGateBypassesLocalDoctorChecksForRemoteSSHRunners() throws {
+        defer { cleanup() }
+        let paths = DaemonPaths(rootURL: root)
+        let dbDir = paths.databaseURL.deletingLastPathComponent()
+        try writeSiblingRunners(
+            in: dbDir,
+            macHost: "mac-runner.example.com",
+            winHost: "win-runner.example.com"
+        )
+        let sessions = RuntimeSessions(paths: paths)
+        let router = try DaemonRouter(
+            paths: paths,
+            runtime: sessions,
+            governor: .init(physicalRAM: 64 << 30, capacity: { _ in .max })
+        )
+
+        // Seed failing local doctor records so local capability gate would reject.
+        let macFailing = RuntimeCapability(
+            platform: .macos,
+            fingerprint: String(repeating: "a", count: 64),
+            checkedAt: "2026-12-19T00:00:00Z",
+            status: "INCOMPATIBLE",
+            passed: [],
+            quarantined: CanaryRequirements(.macos).all.sorted(),
+            remediation: "local tart missing"
+        )
+        let winFailing = RuntimeCapability(
+            platform: .windows,
+            fingerprint: String(repeating: "b", count: 64),
+            checkedAt: "2026-12-19T00:00:00Z",
+            status: "INCOMPATIBLE",
+            passed: [],
+            quarantined: CanaryRequirements(.windows).all.sorted(),
+            remediation: "local qemu missing"
+        )
+        try router.ledger.saveRuntimeCapability(macFailing)
+        try router.ledger.saveRuntimeCapability(winFailing)
+
+        // Start capability bypasses local tart/qemu checks when SSH host is configured.
+        try router.requireStartCapability(SessionStart(
+            targetId: "mac-app", platform: .macos, device: nil, posture: nil,
+            viewport: nil, baseURL: nil, bundleId: nil, manifestPath: nil
+        ))
+        try router.requireStartCapability(SessionStart(
+            targetId: "win-app", platform: .windows, device: nil, posture: nil,
+            viewport: nil, baseURL: nil, bundleId: nil, manifestPath: nil
+        ))
+
+        // Persist remote macOS, remote Windows, and local-QEMU Windows sessions.
+        let liveSessionsURL = dbDir.appendingPathComponent("live-sessions.json")
+        let remoteMacLive = LiveSession(
+            sessionId: "sess-mac-remote",
+            platform: .macos,
+            device: "mac-runner",
+            posture: nil,
+            host: "mac-runner.example.com",
+            status: "live",
+            startedAt: "2026-12-19T00:00:00Z",
+            metadata: ["mode": "remote-host"]
+        )
+        let remoteWinLive = LiveSession(
+            sessionId: "sess-win-remote",
+            platform: .windows,
+            device: "win-runner",
+            posture: nil,
+            host: "win-runner.example.com",
+            status: "live",
+            startedAt: "2026-12-19T00:00:00Z",
+            metadata: ["mode": "remote-host"]
+        )
+        let localQemuWinLive = LiveSession(
+            sessionId: "sess-win-local-qemu",
+            platform: .windows,
+            device: "faber-windows",
+            posture: nil,
+            host: "faber@127.0.0.1:2222",
+            status: "live",
+            startedAt: "2026-12-19T00:00:00Z",
+            metadata: ["vmName": "faber-windows", "vmPID": "4242"]
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode([remoteMacLive, remoteWinLive, localQemuWinLive]).write(to: liveSessionsURL, options: .atomic)
+
+        let macSession = Session(
+            session: "sess-mac-remote",
+            targetId: "mac-app",
+            platform: .macos,
+            device: "mac-runner",
+            posture: nil,
+            captureKind: .sampledPreview,
+            epoch: 1,
+            status: "live",
+            manifestPath: nil,
+            ramReservedBytes: 0,
+            diskReservedBytes: 0
+        )
+        let winRemoteSession = Session(
+            session: "sess-win-remote",
+            targetId: "win-app",
+            platform: .windows,
+            device: "win-runner",
+            posture: nil,
+            captureKind: .sampledPreview,
+            epoch: 1,
+            status: "live",
+            manifestPath: nil,
+            ramReservedBytes: 0,
+            diskReservedBytes: 0
+        )
+        let winLocalQemuSession = Session(
+            session: "sess-win-local-qemu",
+            targetId: "win-local",
+            platform: .windows,
+            device: "faber-windows",
+            posture: nil,
+            captureKind: .sampledPreview,
+            epoch: 1,
+            status: "live",
+            manifestPath: nil,
+            ramReservedBytes: 0,
+            diskReservedBytes: 0
+        )
+
+        for op in [CapabilityOperation.capture, .inspect, .act] {
+            try router.requireCapability(op, for: macSession, thenInspect: true)
+            try router.requireCapability(op, for: winRemoteSession, thenInspect: true)
+            #expect(throws: JSONRPCError.self) {
+                try router.requireCapability(op, for: winLocalQemuSession, thenInspect: false)
+            }
+        }
+    }
+
+    @Test func desktopObservationDriverSkipsObservedEvidenceForRemoteHostWithoutEnforceFlag() throws {
+        let driver = DesktopObservationDriver()
+        let remoteSession = LiveSession(
+            sessionId: "sess-mac-remote",
+            platform: .macos,
+            device: "mac-runner",
+            posture: nil,
+            host: "mac-runner.example.com",
+            status: "live",
+            startedAt: "2026-12-19T00:00:00Z",
+            metadata: ["mode": "remote-host"]
+        )
+        #expect(try driver.observedEvidence(remoteSession) == nil)
+    }
+
+    private struct FakeFontExecutor: RuntimeCommandExecutor {
+        let output: String
+        let exitCode: Int32
+
+        func execute(_ command: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            RuntimeCommandOutput(
+                exitCode: exitCode,
+                stdout: Data(output.utf8),
+                stderr: Data()
+            )
+        }
+    }
+
+    @Test func linuxPreviewProbeVerifiesNotoSansCJKSCForAuditOperation() throws {
+        defer { cleanup() }
+        let manifestURL = root.appendingPathComponent("faber.yaml")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifestYAML = """
+        version: 1
+        project: {id: demo, name: Demo}
+        targets:
+          linux-gnome:
+            platform: linux
+            desktop: gnome
+            app: linux/gnome/build/mochie-gnome
+            sourcePaths: [linux/gnome, core]
+            build: {on: target, argv: [make, -C, linux/gnome, build], timeoutMs: 300000}
+        """
+        try Data(manifestYAML.utf8).write(to: manifestURL)
+        let preview = try #require(try LinuxPreview(
+            path: manifestURL.path,
+            targetId: "linux-gnome",
+            device: LinuxDesktop.gnome.defaultDevice,
+            bundle: nil
+        ))
+        let live = LiveSession(
+            sessionId: "sess-linux-gnome",
+            platform: .linux,
+            device: LinuxDesktop.gnome.defaultDevice,
+            posture: .desktop,
+            host: "local",
+            status: "live",
+            startedAt: "2026-12-19T00:00:00Z",
+            metadata: [:]
+        )
+
+        try preview.probe(
+            .audit,
+            live: live,
+            executor: FakeFontExecutor(output: "DejaVu Sans\nNoto Sans CJK SC\n", exitCode: 0)
+        )
+        #expect(throws: JSONRPCError.self) {
+            try preview.probe(
+                .audit,
+                live: live,
+                executor: FakeFontExecutor(output: "DejaVu Sans\nLiberation Sans\n", exitCode: 0)
+            )
+        }
+    }
+}
+#endif

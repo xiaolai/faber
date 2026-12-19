@@ -37,7 +37,11 @@ public final class LiveSessionManager: Sendable {
             let siblingRunnersURL = sessionsFileURL
                 .deletingLastPathComponent()
                 .appendingPathComponent("runners.json", isDirectory: false)
-            resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault(from: siblingRunnersURL)
+            if FileManager.default.fileExists(atPath: siblingRunnersURL.path) {
+                resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault(from: siblingRunnersURL)
+            } else {
+                resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault()
+            }
         } else {
             resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault()
         }
