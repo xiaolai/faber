@@ -1142,9 +1142,35 @@ public actor W3CWebDriverClient {
         return (png, after)
     }
 
+    // Occluded Safari windows may suspend animation frames indefinitely.
+    // Release the session lane without inventing a settled observation.
+    private static let measuredCallback = """
+    const reply = arguments[arguments.length - 1];
+    let finished = false;
+    function done(value) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(deadline);
+      reply(value);
+    }
+    const deadline = setTimeout(() => done({faberFrameTimeout: true, hidden: document.hidden}), 2000);
+    """
+
+    private func measuredPage(_ session: W3CWebDriverSession, script: String, args: [Any]) async throws -> [String: Any] {
+        let raw = try await requestJSON(method: "POST", url: sessionURL(session, suffix: "execute/async"),
+                                        bodyObject: ["script": script, "args": args])
+        guard raw["faberFrameTimeout"] as? Bool != true else {
+            let hint = raw["hidden"] as? Bool == true
+                ? "Make the browser tab visible on the test desktop."
+                : "Wait for fonts and rendering to finish."
+            throw WebBrowserIdentityError.protocolError("No two rendered frames for inspection. " + hint)
+        }
+        return raw
+    }
+
     private func parityMeasurement(_ session: W3CWebDriverSession) async throws -> W3CParityMeasurement {
         let script = """
-        const done = arguments[arguments.length - 1];
+        \(Self.measuredCallback)
         Promise.resolve(document.fonts?.ready).then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
           if (document.readyState !== 'complete') return done(null);
           const page = \(ParityDOM.measure);
@@ -1152,8 +1178,7 @@ public actor W3CWebDriverClient {
                 theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'});
         })));
         """
-        let raw = try await requestJSON(method: "POST", url: sessionURL(session, suffix: "execute/async"),
-                                        bodyObject: ["script": script, "args": []])
+        let raw = try await measuredPage(session, script: script, args: [])
         guard let page = try? JSONDecoder().decode(W3CParityMeasurement.self, from: JSONSerialization.data(withJSONObject: raw)),
               !page.url.isEmpty, faber_parity_position_v1(0, 0, page.scroll) else {
             throw WebBrowserIdentityError.protocolError("WebDriver returned an incomplete page measurement.")
@@ -1197,7 +1222,7 @@ public actor W3CWebDriverClient {
         let script = """
         const selectors = arguments[0] || [];
         const includeIDs = arguments[1] === true;
-        const done = arguments[arguments.length - 1];
+        \(Self.measuredCallback)
         const sample = () => {
           const queried = includeIDs ? Array.from(document.querySelectorAll('[id]')).slice(0, 200)
             .filter(el => el.id).map(el => '#' + CSS.escape(el.id)) : selectors;
@@ -1259,11 +1284,7 @@ public actor W3CWebDriverClient {
           });
         });
         """
-        let raw = try await requestJSON(
-            method: "POST",
-            url: sessionURL(session, suffix: "execute/async"),
-            bodyObject: ["script": script, "args": [selectors, includeIdentifiedElements]]
-        )
+        let raw = try await measuredPage(session, script: script, args: [selectors, includeIdentifiedElements])
         let vp = raw["viewport"] as? [String: Any] ?? [:]
         let metrics = W3CViewportMetrics(
             innerWidth: (vp["innerWidth"] as? NSNumber)?.intValue ?? 0,

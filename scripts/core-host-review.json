@@ -1372,7 +1372,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Translates validated pointer and keyboard requests to the owned WebDriver endpoint.",
     "role": "adapter",
-    "sha256": "9dfbab87180c4bfc8157b549f2330447648ad2e7dc7623152c977734cd803160"
+    "sha256": "9c4a334acccd596f33d5701d3d7e7523cd820f746a3017dc9e3bc083ee56730a"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",

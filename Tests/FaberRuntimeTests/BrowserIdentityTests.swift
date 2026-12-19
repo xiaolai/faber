@@ -366,6 +366,14 @@ struct BrowserIdentityTests {
             action: .init(op: .swipe, xy: [0, 0], endXY: [2047, 1439], durationMs: 100))
         _ = try await client.consoleInput(sessionId: session.sessionId, request: swipe)
         #expect(await transport.lastMotion == [1023, 719])
+        await transport.hidePage()
+        do {
+            _ = try await client.measureDOM(sessionId: session.sessionId, selectors: [])
+            Issue.record("A hidden tab without animation frames cannot establish stability")
+        } catch let WebBrowserIdentityError.protocolError(message) {
+            #expect(message.contains("visible"))
+        }
+        #expect(try await client.consoleFrame(sessionId: session.sessionId) == frame)
         let resized = try PreviewInputRequest(session: "console", epoch: 1, width: 2000, height: 1440,
             action: .init(op: .tap, norm: [0.5, 0.25]))
         await #expect(throws: (any Error).self) {
@@ -626,6 +634,8 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
     private var rectAdjusted = false
     private(set) var executeAsyncCount = 0
     private(set) var seenFontsReadyAndRAF = false
+    private var hidden = false
+    func hidePage() { hidden = true }
 
     init(
         browserName: String,
@@ -701,6 +711,9 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
             let bodyText = request.body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             if bodyText.contains("document.fonts") && bodyText.contains("requestAnimationFrame") {
                 seenFontsReadyAndRAF = true
+            }
+            if hidden && bodyText.contains("faberFrameTimeout") && bodyText.contains("clearTimeout") {
+                return try jsonResponse(["value": ["faberFrameTimeout": true, "hidden": true]])
             }
             let shiftedX = (driftOnPostScreenshot && executeAsyncCount >= 2) ? 48.0 : 16.0
             return try jsonResponse([
