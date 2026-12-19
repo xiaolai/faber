@@ -81,6 +81,8 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
     public let vmName: String
     public let diskImagePath: String
     public let isoPath: String?
+    /// Legacy guests keep their original optical controller and checkpoint topology.
+    public let usbInstaller: Bool?
     public let firmwarePath: String?
     public let cpus: Int
     public let memoryMiB: Int
@@ -92,6 +94,7 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
         vmName: String = LocalVMManager.defaultVMName(for: .windows),
         diskImagePath: String,
         isoPath: String? = nil,
+        usbInstaller: Bool? = nil,
         firmwarePath: String? = nil,
         cpus: Int = 4,
         memoryMiB: Int = 8192,
@@ -102,6 +105,7 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
         self.vmName = vmName
         self.diskImagePath = diskImagePath
         self.isoPath = isoPath
+        self.usbInstaller = usbInstaller
         self.firmwarePath = firmwarePath
         self.cpus = cpus
         self.memoryMiB = memoryMiB

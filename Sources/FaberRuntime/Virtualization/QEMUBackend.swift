@@ -188,7 +188,11 @@ public struct QEMUBackend: Sendable {
             cleanedISO = cachedISO
         }
 
-        if qemuImg.available, !FileManager.default.fileExists(atPath: diskURL.path) {
+        let existingDisk = FileManager.default.fileExists(atPath: diskURL.path)
+        let previous = (try? Data(contentsOf: configURL)).flatMap {
+            try? JSONDecoder().decode(LocalWindowsVMConfig.self, from: $0)
+        }
+        if qemuImg.available, !existingDisk {
             let imgSpec = RuntimeCommandSpec(executable: "qemu-img", arguments: ["create", "-f", "qcow2", diskURL.path, "\(diskGiB)G"])
             commands.append(imgSpec.displayString)
             try executor.executeChecked(imgSpec)
@@ -196,6 +200,7 @@ public struct QEMUBackend: Sendable {
 
         let config = LocalWindowsVMConfig(
             vmName: vmName, diskImagePath: diskURL.path, isoPath: cleanedISO,
+            usbInstaller: existingDisk || previous != nil ? previous?.usbInstaller : true,
             firmwarePath: findAArch64UEFIFirmware(), cpus: cpus, memoryMiB: memoryGiB * 1024, sshPort: 2222
         )
         let encoder = JSONEncoder()
@@ -217,7 +222,11 @@ public struct QEMUBackend: Sendable {
             ]
             detail = "Initialized local QEMU+HVF Windows 11 ARM64 workspace at '\(dir.path)'; run 'faber vm setup windows' to auto-fetch the official Microsoft Windows 11 ARM64 ISO or pass '--iso'."
         } else {
-            nextSteps = ["faber vm start windows"]
+            nextSteps = config.usbInstaller == true ? [
+                "Place a trusted VirtIO ISO with signed ARM64 storage and network drivers at \(dir.appendingPathComponent("virtio-win.iso").path).",
+                "Windows 11 requires TPM 2.0 and Secure Boot support. Verify guest firmware before installation.",
+                "faber vm start windows"
+            ] : ["faber vm start windows"]
             detail = "Configured local QEMU+HVF Windows 11 ARM64 VM '\(vmName)' with disk '\(diskURL.path)' and ISO '\(cleanedISO!)'."
         }
 
@@ -272,7 +281,24 @@ public struct QEMUBackend: Sendable {
             args.insert(contentsOf: ["-bios", fw], at: 0)
         }
         if let iso = cfg.isoPath, FileManager.default.fileExists(atPath: iso) {
-            args.append(contentsOf: ["-cdrom", iso])
+            if cfg.usbInstaller == true {
+                // WinPE can boot a VirtIO optical drive but cannot read its media
+                // until a driver loads. Give each disc its own USB mass-storage device.
+                let drivers = winDir.appendingPathComponent("virtio-win.iso")
+                var media = [iso]
+                if let info = try? drivers.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                   info.isRegularFile == true, info.isSymbolicLink != true {
+                    media.append(drivers.path)
+                }
+                for (index, path) in media.enumerated() {
+                    let id = "install\(index)"
+                    let file = path.replacingOccurrences(of: ",", with: ",,")
+                    args += ["-drive", "if=none,id=\(id),file=\(file),format=raw,media=cdrom,readonly=on",
+                             "-device", "usb-storage,drive=\(id)"]
+                }
+            } else {
+                args += ["-cdrom", iso]
+            }
         }
         let pidURL = winDir.appendingPathComponent("\(vmName).pid", isDirectory: false)
         if let checkpoint { args += ["-loadvm", checkpoint] }
@@ -492,7 +518,10 @@ public struct QEMUBackend: Sendable {
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: windowsDirectory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]
         ) else { return nil }
-        return files.filter { $0.pathExtension.lowercased() == "iso" }
+        return files.filter {
+            $0.pathExtension.lowercased() == "iso" &&
+                !["virtio-win.iso", "faber-unattend.iso"].contains($0.lastPathComponent.lowercased())
+        }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }.first?.path
     }
 
