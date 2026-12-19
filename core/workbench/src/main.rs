@@ -71,6 +71,10 @@ fn main() -> ExitCode {
                     u8::from(faber_pin_commit_v1(d, s, x, a, b)),
                     faber_board_change_v1(a, b, c, x),
                     faber_scenario_gate_v1(d, s, x, a, b, c),
+                    faber_session_inspect_v1(nums[7] as u8, d, s, x),
+                    faber_session_result_v1(a, b, c, d, nums[5], nums[0]),
+                    faber_session_matrix_v1(a, b, c, nums[4] as u8, x),
+                    faber_session_step_v1(d, s, x, nums[5], nums[0], a),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }
