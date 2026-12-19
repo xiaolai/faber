@@ -1,3 +1,4 @@
+import FaberRust
 import FaberSpecRegistry
 import Foundation
 
@@ -181,17 +182,16 @@ public struct DesignDescribeReceipt: Codable, Equatable, Sendable {
 }
 
 public enum HostCapabilityEvaluator {
-    public static let portableSupportedOperations = [
-        "hig/list",
-        "design/describe",
-    ]
+    private static func catalog(_ group: UInt8) -> [String] {
+        var result = [String]()
+        while let text = faber_portable_catalog_v1(group, result.count) {
+            result.append(String(cString: text))
+        }
+        return result
+    }
 
-    public static let readOnlyOperations: Set<String> = [
-        "hig/list",
-        "design/describe",
-        "list",
-        "describe",
-    ]
+    public static let portableSupportedOperations = catalog(0)
+    public static let readOnlyOperations = Set(catalog(1))
 
     /// Evaluates host capabilities without launching any daemon, VM, browser, or network process.
     /// `observed` is always empty because `describe` performs zero target execution.
@@ -203,62 +203,20 @@ public enum HostCapabilityEvaluator {
         operation: String? = nil
     ) -> DesignDescribeReceipt {
         let entries: [CapabilityEntry]
-        if let target = normalizedNonEmpty(target)
-            ?? (normalizedNonEmpty(product) != nil || normalizedNonEmpty(operation) != nil ? "unspecified" : nil)
-        {
-            let resolvedProduct = normalizedNonEmpty(product) ?? defaultProduct(for: target)
-            let resolvedOperation = normalizedNonEmpty(operation) ?? "design/describe"
-            entries = [
-                evaluateSingle(
-                    environment: environment,
-                    target: target,
-                    product: resolvedProduct,
-                    operation: resolvedOperation
-                ),
-            ]
+        let requested = normalizedNonEmpty(target)
+        let product = normalizedNonEmpty(product)
+        let operation = normalizedNonEmpty(operation)
+        let query = faber_portable_query_v1(requested != nil, product != nil, operation != nil)
+        if query == 0 {
+            entries = zip(catalog(2), catalog(3)).map { target, operation in
+                evaluateSingle(environment: environment, target: target,
+                               product: defaultProduct(for: target), operation: operation)
+            }
         } else {
-            var defaultEntries: [CapabilityEntry] = [
-                evaluateSingle(
-                    environment: environment,
-                    target: "guidelines",
-                    product: "faber-guidelines",
-                    operation: "hig/list"
-                ),
-                evaluateSingle(
-                    environment: environment,
-                    target: "host",
-                    product: "faber-portable-probe",
-                    operation: "design/describe"
-                ),
-            ]
-            // Explicitly surface live execution targets as unavailable on offline portable hosts.
-            defaultEntries.append(contentsOf: [
-                evaluateSingle(
-                    environment: environment,
-                    target: "macos",
-                    product: "macos-native",
-                    operation: "design/open"
-                ),
-                evaluateSingle(
-                    environment: environment,
-                    target: "web-safari",
-                    product: "safari",
-                    operation: "design/verify"
-                ),
-                evaluateSingle(
-                    environment: environment,
-                    target: "web-chrome",
-                    product: "chrome",
-                    operation: "design/verify"
-                ),
-                evaluateSingle(
-                    environment: environment,
-                    target: "web-firefox",
-                    product: "firefox",
-                    operation: "design/verify"
-                ),
-            ])
-            entries = defaultEntries
+            let name = requested ?? "unspecified"
+            entries = [evaluateSingle(environment: environment, target: name,
+                                      product: product ?? defaultProduct(for: name),
+                                      operation: operation ?? portableSupportedOperations[1])]
         }
 
         return DesignDescribeReceipt(
@@ -287,9 +245,12 @@ public enum HostCapabilityEvaluator {
         let productLower = product.lowercased()
 
         // Pure offline read-only operations are always available in-process on every supported OS.
-        let isOfflineGuidelinesQuery = opLower == "hig/list"
-            || (opLower == "list" && (targetLower == "guidelines" || PlatformID.allCases.map(\.guidelinesKey).contains(targetLower) || targetLower == "harmonyos"))
-        if isOfflineGuidelinesQuery {
+        let safe = ![target, product, operation].contains { $0.utf8.contains(0) }
+        let result: UInt8 = safe ? faber_portable_probe_v1(targetLower, productLower, opLower,
+                                                          environment.executorOS == "macos",
+                                                          environment.supportsDaemon,
+                                                          environment.supportsLocalVM) : 4
+        if result == 1 {
             return CapabilityEntry(
                 controllerOS: environment.controllerOS,
                 controllerArch: environment.controllerArch,
@@ -305,9 +266,7 @@ public enum HostCapabilityEvaluator {
             )
         }
 
-        let isOfflineHostDescribe = (opLower == "design/describe" || opLower == "describe")
-            && (targetLower == "host" || targetLower == "guidelines" || targetLower == "unspecified")
-        if isOfflineHostDescribe {
+        if result == 2 {
             return CapabilityEntry(
                 controllerOS: environment.controllerOS,
                 controllerArch: environment.controllerArch,
@@ -324,19 +283,12 @@ public enum HostCapabilityEvaluator {
         }
 
         // Any live target or non-read-only operation fails closed when executor capabilities are absent.
-        let requiresMacOSExecutor = targetLower == "macos"
-            || targetLower == "ios"
-            || targetLower == "web-safari"
-            || productLower == "safari"
-            || productLower == "macos-native"
-            || productLower == "ios-native"
-
         let reason: String
         let remediation: String
-        if requiresMacOSExecutor && environment.executorOS != "macos" {
+        if result == 3 {
             reason = "Controller OS '\(environment.controllerOS)' / executor OS '\(environment.executorOS)' cannot execute Apple target '\(target)' ('\(product)') for operation '\(operation)'. No daemon, VM, or fallback browser was launched."
             remediation = "Run this operation on a macOS host with the full 'faber' CLI and a provisioned isolated macOS guest VM ('faber vm setup macos')."
-        } else if !environment.supportsDaemon || !environment.supportsLocalVM {
+        } else if result == 4 {
             reason = "Offline portable probe on '\(environment.executorOS)' does not launch host daemons, VMs, or live browsers; target '\(target)' ('\(product)') operation '\(operation)' is unavailable."
             remediation = "Use the full macOS 'faber' CLI with 'faberd' and an isolated guest environment ('faber doctor --json' to verify prerequisites)."
         } else {
@@ -367,19 +319,7 @@ public enum HostCapabilityEvaluator {
     }
 
     private static func defaultProduct(for target: String) -> String {
-        switch target.lowercased() {
-        case "web-safari": return "safari"
-        case "web-chrome": return "chrome"
-        case "web-firefox": return "firefox"
-        case "macos": return "macos-native"
-        case "ios": return "ios-native"
-        case "android": return "android-native"
-        case "windows": return "windows-native"
-        case "linux": return "linux-native"
-        case "harmony", "harmonyos": return "harmony-native"
-        case "guidelines": return "faber-guidelines"
-        case "host": return "faber-portable-probe"
-        default: return target
-        }
+        guard !target.utf8.contains(0), let value = faber_portable_product_v1(target.lowercased()) else { return target }
+        return String(cString: value)
     }
 }

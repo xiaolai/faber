@@ -63,4 +63,6 @@ mod tests {
     }
 }
 pub mod contour;
+pub mod portable;
+pub mod smoke;
 pub mod spec_registry;

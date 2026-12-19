@@ -190,10 +190,7 @@ pub unsafe extern "C" fn faber_inspect_token_v1(
     }
     let b = unsafe { std::slice::from_raw_parts(data, len) };
     if digest {
-        return web
-            && len == 64
-            && b.iter()
-                .all(|v| v.is_ascii_hexdigit() && !v.is_ascii_uppercase());
+        return web && crate::spec_registry::valid_digest(b);
     }
     element(b)
 }

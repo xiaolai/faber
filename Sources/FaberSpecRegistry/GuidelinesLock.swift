@@ -113,7 +113,7 @@ struct RegistryInputs {
 
     static func validDigest(_ value: String) -> Bool {
         let bytes = Array(value.utf8)
-        return faber_inspect_token_v1(bytes, bytes.count, true, true)
+        return faber_registry_digest_v1(bytes, bytes.count)
     }
 
     static func digest(_ data: Data) -> String {
@@ -124,16 +124,22 @@ struct RegistryInputs {
         let decoder = JSONDecoder()
         let lock = try Self.decodeLock(self.lock)
         let identity = GuidelinesPin(guidelinesRelease: lock.release, guidelinesSHA256: Self.digest(self.lock))
-        if let expected, expected != identity { throw GuidelinesLockError.unavailable(expected) }
-        guard lock.registrySHA256 == Self.digest(records) else {
+        let binding = faber_registry_binding_v1(expected != nil,
+                                                expected?.guidelinesRelease == identity.guidelinesRelease,
+                                                expected?.guidelinesSHA256 == identity.guidelinesSHA256,
+                                                lock.registrySHA256 == Self.digest(records))
+        if binding == 1, let expected { throw GuidelinesLockError.unavailable(expected) }
+        guard binding == 0 else {
             throw GuidelinesLockError.invalid("guidelines/registry.json")
         }
         var evidence = [lock.corpusSHA256, lock.verificationReceiptSHA256]
         var pins = [PlatformID: PlatformPinsLock]()
         for platform in PlatformID.allCases {
             guard let entry = lock.platforms[platform.guidelinesKey],
-                  let data = stacks[platform], Self.digest(data) == entry.stackLockSHA256,
-                  rules[platform].map(Self.digest) == entry.rulesSHA256 else {
+                  let data = stacks[platform],
+                  faber_registry_artifact_v1(Self.digest(data) == entry.stackLockSHA256,
+                                             entry.rulesSHA256 != nil, rules[platform] != nil,
+                                             rules[platform].map(Self.digest) == entry.rulesSHA256) else {
                 throw GuidelinesLockError.invalid("platforms.\(platform.guidelinesKey)")
             }
             let stack = try decoder.decode(PlatformPinsLock.self, from: data)

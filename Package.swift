@@ -53,7 +53,7 @@ let package = Package(
         ),
         .target(
             name: "FaberPortableCore",
-            dependencies: ["FaberSpecRegistry"],
+            dependencies: ["FaberRust", "FaberSpecRegistry"],
             path: "Sources/FaberPortableCore"
         ),
         .executableTarget(
@@ -94,6 +94,7 @@ let package = Package(
         .executableTarget(
             name: "FaberCLI",
             dependencies: [
+                "FaberRust",
                 "FaberSpecRegistry",
                 "FaberProtocol",
                 "FaberCore",

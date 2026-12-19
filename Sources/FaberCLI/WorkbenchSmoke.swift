@@ -1,3 +1,4 @@
+import FaberRust
 import FaberCore
 import FaberDaemonCore
 import FaberRuntime
@@ -87,14 +88,19 @@ struct WorkbenchSmoke {
     func output(id: String, path: String) throws -> CLIOutput {
         var steps: [Step] = []
         let planned = try? run(id: id, url: URL(fileURLWithPath: path).standardizedFileURL, steps: &steps)
-        let ok = InteractionPolicy.completed(planned: planned ?? 0,
-            received: steps.filter { $0.method == "audit.run" }.count,
-            problems: steps.filter { !$0.ok }.count, stopped: steps.last?.method == "session.stop")
+        let methods: [String: UInt8] = ["manifest": 1, "session.list": 2, "session.start": 3,
+                                        "media.subscribe": 4, "target.set": 5, "media.preview": 6,
+                                        "inspect": 7, "route.observed": 8, "audit.run": 9, "session.stop": 10]
+        let evidence = steps.map { step in
+            let route = step.routeId.map { planned?.routes[$0] ?? Int.max } ?? 0
+            return FaberSmokeEvidence(method: methods[step.method] ?? 0, ok: step.ok, route: route)
+        }
+        let ok = faber_smoke_trace_v1(evidence, evidence.count, planned?.routes.count ?? 0, planned?.web ?? false)
         let report = Report(targetId: id, ok: ok, steps: steps)
         return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: ok ? 0 : 3)
     }
 
-    private func run(id: String, url: URL, steps: inout [Step]) throws -> Int {
+    private func run(id: String, url: URL, steps: inout [Step]) throws -> (routes: [String: Int], web: Bool) {
         var route: String?
         var sequence = InteractionPolicy.Route()
         func record(_ method: String, _ ok: Bool, _ detail: String) {
@@ -199,10 +205,13 @@ struct WorkbenchSmoke {
                 let request = try InspectRequest(session: session, epoch: epoch, interactive: false, som: false,
                                                  timeoutMs: 5000, includeURLDigest: target.platform == .web ? true : nil)
                 let obs = try rpc("inspect", JSONValue(encoding: request), 30).decode(InspectObservation.self)
-                guard obs.session == session, obs.platform == target.platform, obs.epoch == epoch else {
+                let status = faber_smoke_observe_v1(obs.session == session, obs.epoch == epoch,
+                                                    obs.platform == target.platform, obs.isGradable,
+                                                    obs.frame.captureKind == .sampledPreview)
+                guard status != 0 else {
                     throw SmokeFailure("Inspection does not match session, platform or epoch \(epoch)")
                 }
-                record("inspect", obs.isGradable && obs.frame.captureKind != .sampledPreview,
+                record("inspect", status == 1,
                        "epoch=\(epoch) snapshot=\(obs.snapshot) \(obs.consistency.rawValue) \(obs.settle.rawValue) \(obs.frame.captureKind.rawValue)")
                 return obs
             }
@@ -241,22 +250,27 @@ struct WorkbenchSmoke {
                     throw SmokeFailure("Missing or stale target result")
                 }
                 let unverified = result.unverifiedSettings ?? []
-                record("target.set", InteractionPolicy.confirmed(identity: result.epoch > epoch,
-                       stable: result.status == "settled", observed: result.frameSha256.utf8.count == 64,
-                       matches: unverified.isEmpty && result.frameSha256.allSatisfy { $0.isASCII && $0.isHexDigit }),
+                let digest = Array(result.frameSha256.utf8)
+                let previous = routeFrames[result.frameSha256.lowercased()]
+                let confirmed = faber_smoke_confirm_v1(!existing.contains(session), result.epoch > epoch,
+                                                       result.status == "settled", unverified.isEmpty,
+                                                       faber_smoke_digest_v1(digest, digest.count),
+                                                       previous == nil || previous.flatMap { routes[$0]?.open } == binding.open)
+                record("target.set", confirmed,
                        "\(result.status) epoch=\(result.epoch) frame=\(result.frameSha256) unverified=\(unverified)")
                 return result
             }
             guard let result else { continue }
-            if let previous = routeFrames[result.frameSha256], routes[previous]?.open != binding.open {
+            if let previous = routeFrames[result.frameSha256.lowercased()], routes[previous]?.open != binding.open {
                 record("route.frame", false, "Identical frame for distinct destinations: \(previous) and \(key)")
             } else {
-                routeFrames[result.frameSha256] = key
+                routeFrames[result.frameSha256.lowercased()] = key
             }
             epoch = result.epoch
             check()
         }
-        return routes.count + 1
+        let identities = Dictionary(uniqueKeysWithValues: routes.keys.sorted().enumerated().map { ($1, $0 + 1) })
+        return (identities, target.platform == .web)
     }
 
     // Keep URLs, query parameters and fragments out of logs.

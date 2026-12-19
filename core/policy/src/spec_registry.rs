@@ -145,3 +145,51 @@ fn platform_permutations_and_failures() {
     assert!(faber_baseline_year_v1(u32::from_le_bytes(*b"2026")));
     assert!(!faber_baseline_year_v1(u32::from_le_bytes(*b"20a6")));
 }
+
+#[no_mangle]
+pub extern "C" fn faber_registry_archive_v1(valid: bool, bundled: bool, exists: bool) -> u8 {
+    match (valid, bundled, exists) {
+        (false, _, _) => 0,
+        (true, true, _) => 1,
+        (true, false, true) => 2,
+        _ => 3,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_registry_binding_v1(
+    expected: bool,
+    release: bool,
+    digest: bool,
+    records: bool,
+) -> u8 {
+    if expected && !(release && digest) {
+        1
+    } else if !records {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_registry_artifact_v1(
+    stack: bool,
+    declared: bool,
+    present: bool,
+    matching: bool,
+) -> bool {
+    stack && declared == present && (!declared || matching)
+}
+/// # Safety
+/// A non-null buffer must be readable for len bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_registry_digest_v1(data: *const u8, len: usize) -> bool {
+    if data.is_null() || len != 64 {
+        return false;
+    }
+    valid_digest(unsafe { std::slice::from_raw_parts(data, len) })
+}
+pub(crate) fn valid_digest(b: &[u8]) -> bool {
+    b.len() == 64
+        && b.iter()
+            .all(|v| v.is_ascii_hexdigit() && !v.is_ascii_uppercase())
+}

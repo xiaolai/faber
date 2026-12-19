@@ -1,3 +1,4 @@
+import FaberRust
 import FaberSpecRegistry
 import Foundation
 
@@ -111,29 +112,22 @@ public struct PortableGuidelinesStore: Sendable {
 
     public static func parsePlatform(_ raw: String) throws -> PlatformID {
         let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        switch normalized {
-        case "macos": return .macos
-        case "ios": return .ios
-        case "android": return .android
-        case "windows": return .windows
-        case "linux": return .linux
-        case "harmony", "harmonyos": return .harmonyos
-        case "web": return .web
-        default:
+        guard !normalized.utf8.contains(0), let key = faber_portable_platform_v1(normalized),
+              let platform = PlatformID(rawValue: String(cString: key)) else {
             throw PortableGuidelinesError.invalidPlatform(raw)
         }
+        return platform
     }
 
     public static func validatePagination(limit: Int?, offset: Int?) throws -> (limit: Int, offset: Int) {
-        let resolvedLimit = limit ?? 50
-        let resolvedOffset = offset ?? 0
-        guard (1...500).contains(resolvedLimit) else {
+        let plan = faber_portable_page_v1(limit != nil, Int64(limit ?? 0), Int64(offset ?? 0), 0)
+        if plan.status == 1 {
             throw PortableGuidelinesError.invalidPagination("Option 'limit' must be an integer in 1...500.")
         }
-        guard resolvedOffset >= 0 else {
+        if plan.status == 2 {
             throw PortableGuidelinesError.invalidPagination("Option 'offset' must be an integer >= 0.")
         }
-        return (resolvedLimit, resolvedOffset)
+        return (plan.limit, plan.offset)
     }
 
     /// Parses rules directly from the verified in-memory rule pack bytes.
@@ -143,7 +137,12 @@ public struct PortableGuidelinesStore: Sendable {
         if let platform {
             targets = [platform]
         } else {
-            targets = PlatformID.allCases.sorted { $0.guidelinesKey < $1.guidelinesKey }
+            targets = try PlatformID.allCases.indices.map { index in
+                guard let key = faber_portable_catalog_v1(4, index) else {
+                    throw PortableGuidelinesError.invalidPlatform(String(index))
+                }
+                return try Self.parsePlatform(String(cString: key))
+            }
         }
 
         var rules: [GuidelineRule] = []
@@ -169,10 +168,13 @@ public struct PortableGuidelinesStore: Sendable {
         } catch let error as PortableYAMLError {
             throw PortableGuidelinesError.invalidDocument(platform: platformKey, detail: error.localizedDescription)
         }
-        guard let doc = parsed.mapValue else {
+        let doc = parsed.mapValue
+        let items = doc?["rules"]?.arrayValue
+        let status = faber_portable_pack_v1(doc != nil, items != nil, true, true)
+        guard status != 1, let doc else {
             throw PortableGuidelinesError.invalidDocument(platform: platformKey, detail: "Root document must be a mapping.")
         }
-        guard let ruleList = doc["rules"]?.arrayValue else {
+        guard status == 0, let ruleList = items else {
             throw PortableGuidelinesError.invalidDocument(platform: platformKey, detail: "Missing 'rules' sequence.")
         }
 
@@ -180,7 +182,10 @@ public struct PortableGuidelinesStore: Sendable {
         var rules: [GuidelineRule] = []
         rules.reserveCapacity(ruleList.count)
         for (idx, item) in ruleList.enumerated() {
-            guard let m = item.mapValue, let id = m["id"]?.stringValue, !id.isEmpty else {
+            let fields = item.mapValue
+            let name = fields?["id"]?.stringValue
+            guard faber_portable_pack_v1(true, true, fields != nil, name?.isEmpty == false) == 0,
+                  let m = fields, let id = name else {
                 throw PortableGuidelinesError.invalidDocument(
                     platform: platformKey,
                     detail: "Rule entry at index \(idx) is missing a non-empty 'id'."
@@ -191,9 +196,9 @@ public struct PortableGuidelinesStore: Sendable {
                 GuidelineRule(
                     id: id,
                     platform: resolvedPlatform,
-                    tier: m["tier"]?.stringValue ?? "static",
-                    severity: m["severity"]?.stringValue ?? "error",
-                    confidence: m["confidence"]?.stringValue ?? "measured",
+                    tier: m["tier"]?.stringValue ?? String(cString: faber_portable_catalog_v1(5, 0)),
+                    severity: m["severity"]?.stringValue ?? String(cString: faber_portable_catalog_v1(5, 1)),
+                    confidence: m["confidence"]?.stringValue ?? String(cString: faber_portable_catalog_v1(5, 2)),
                     title: m["title"]?.stringValue ?? id,
                     description: m["description"]?.stringValue ?? "",
                     appliesWhen: m["applies_when"]?.stringValue ?? "",
@@ -219,9 +224,8 @@ public struct PortableGuidelinesStore: Sendable {
     ) throws -> PortableCompactHIGListReceipt {
         let (resolvedLimit, resolvedOffset) = try Self.validatePagination(limit: limit, offset: offset)
         let all = try loadRules(platform: platform)
-        let sliced = resolvedOffset < all.count
-            ? Array(all[resolvedOffset..<min(all.count, resolvedOffset + resolvedLimit)])
-            : []
+        let plan = faber_portable_page_v1(true, Int64(resolvedLimit), Int64(resolvedOffset), all.count)
+        let sliced = Array(all[plan.start..<plan.end])
         let compactRules = sliced.map {
             CompactGuidelineRule(id: $0.id, platform: $0.platform, severity: $0.severity, title: $0.title)
         }
@@ -230,7 +234,7 @@ public struct PortableGuidelinesStore: Sendable {
             count: compactRules.count,
             offset: resolvedOffset,
             limit: resolvedLimit,
-            truncated: resolvedOffset + compactRules.count < all.count,
+            truncated: plan.status == 3,
             rules: compactRules
         )
     }
@@ -242,15 +246,14 @@ public struct PortableGuidelinesStore: Sendable {
     ) throws -> PortableFullHIGListReceipt {
         let (resolvedLimit, resolvedOffset) = try Self.validatePagination(limit: limit, offset: offset)
         let all = try loadRules(platform: platform)
-        let sliced = resolvedOffset < all.count
-            ? Array(all[resolvedOffset..<min(all.count, resolvedOffset + resolvedLimit)])
-            : []
+        let plan = faber_portable_page_v1(true, Int64(resolvedLimit), Int64(resolvedOffset), all.count)
+        let sliced = Array(all[plan.start..<plan.end])
         return PortableFullHIGListReceipt(
             total: all.count,
             count: sliced.count,
             offset: resolvedOffset,
             limit: resolvedLimit,
-            truncated: resolvedOffset + sliced.count < all.count,
+            truncated: plan.status == 3,
             rules: sliced
         )
     }

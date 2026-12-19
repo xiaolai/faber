@@ -2,6 +2,8 @@ use faber_policy::contour::*;
 use faber_policy::host::*;
 use faber_policy::native::*;
 use faber_policy::operations::*;
+use faber_policy::portable::*;
+use faber_policy::smoke::*;
 use faber_policy::spec_registry::*;
 use std::io::{self, BufRead};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -64,6 +66,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             registry(a, b, c, d, e, f) as u8,
             contour(op.parse()?, a),
             perimeter(a, b),
+            faber_registry_archive_v1(a, b, c),
+            faber_registry_binding_v1(a, b, c, d),
+            faber_registry_artifact_v1(a, b, c, d) as u8,
+            portable(a, b, c, d, e, f),
+            faber_portable_query_v1(a, b, c),
+            page(a, b, c),
+            faber_portable_pack_v1(a, b, c, d),
+            faber_smoke_confirm_v1(a, b, c, d, e, f) as u8,
+            faber_smoke_observe_v1(a, b, c, d, e),
+            loopstep(op.parse()?, a, b),
         ];
         println!("{out:?}");
     }

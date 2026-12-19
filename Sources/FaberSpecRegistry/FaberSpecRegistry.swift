@@ -43,17 +43,15 @@ public struct FaberSpecRegistry: Sendable {
     }
 
     public static func resolve(pin: GuidelinesPin, objects: URL) throws -> Self {
-        if pin.guidelinesSHA256 == RegistryInputs.digest(RegistryInputs.bundled.lock) {
-            return try resolve(expected: pin)
+        let valid = RegistryInputs.validDigest(pin.guidelinesSHA256)
+        let bundled = pin.guidelinesSHA256 == RegistryInputs.digest(RegistryInputs.bundled.lock)
+        let exists = valid && !bundled && FileManager.default.fileExists(atPath: objects.appending(path: pin.guidelinesSHA256).path)
+        switch faber_registry_archive_v1(valid, bundled, exists) {
+        case 1: return try resolve(expected: pin)
+        case 2: return try Self(inputs: .archived(pin: pin, objects: objects), expected: pin)
+        case 3: throw GuidelinesLockError.unavailable(pin)
+        default: throw GuidelinesLockError.invalid("SHA-256 object name")
         }
-        guard RegistryInputs.validDigest(pin.guidelinesSHA256) else {
-            throw GuidelinesLockError.invalid("SHA-256 object name")
-        }
-        let manifestURL = objects.appending(path: pin.guidelinesSHA256)
-        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
-            throw GuidelinesLockError.unavailable(pin)
-        }
-        return try Self(inputs: .archived(pin: pin, objects: objects), expected: pin)
     }
 
     private init(inputs: RegistryInputs, expected: GuidelinesPin?) throws {
