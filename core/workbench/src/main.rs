@@ -118,6 +118,10 @@ fn main() -> ExitCode {
                     faber_workbench_linux_pair_v1(a, b, c),
                     faber_workbench_viewport_v1(a, b),
                     faber_workbench_option_v1(a, b) as u8,
+                    faber_workbench_frame_status_v1(a, b, c, s, x),
+                    faber_workbench_external_v1(a, b, c, s, x),
+                    faber_workbench_observed_v1(a, b, c),
+                    faber_workbench_outcome_v1(a, b, c),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

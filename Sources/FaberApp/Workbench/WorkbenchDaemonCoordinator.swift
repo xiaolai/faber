@@ -200,8 +200,7 @@ extension WorkbenchViewModel {
                     targets[idx].statusWord = .issues
                 case .preserve: break
                 case .asleep: targets[idx].statusWord = .asleep
-                case .sampled: targets[idx].statusWord = .sampled
-                case .live: targets[idx].statusWord = .live
+                case .sampled, .live: applyFrameStatus(at: idx)
                 }
             }
         }
@@ -263,7 +262,7 @@ extension WorkbenchViewModel {
                                                      sampled: targets[idx].captureKind == .sampledPreview)
         if restore != .keep {
             targets[idx].lastError = nil
-            targets[idx].statusWord = restore == .sampled ? .sampled : .live
+            applyFrameStatus(at: idx)
         }
         targets[idx].mediaError = nil
         let failed: @MainActor @Sendable (String) -> Void = { [weak self] message in
@@ -322,9 +321,18 @@ extension WorkbenchViewModel {
         targets[idx].captureKind = frame.header.captureKind
         targets[idx].isAsleep = false
         syncExternalLinuxFrameIfNeeded(at: idx)
-        if !targets[idx].isApplying && targets[idx].lastError == nil {
-            let isSampled = frame.header.captureKind == .sampledPreview || !targets[idx].unverifiedSettings.isEmpty
-            targets[idx].statusWord = isSampled ? .sampled : .live
+        applyFrameStatus(at: idx)
+    }
+
+    private func applyFrameStatus(at index: Int) {
+        let target = targets[index]
+        switch WorkbenchWorkflow.frameStatus(applying: target.isApplying, error: target.lastError != nil,
+            audit: target.auditReceipt, sampled: target.captureKind == .sampledPreview,
+            unverified: !target.unverifiedSettings.isEmpty) {
+        case .keep: break
+        case .issues: targets[index].statusWord = .issues
+        case .live: targets[index].statusWord = .live
+        case .sampled: targets[index].statusWord = .sampled
         }
     }
 
@@ -336,18 +344,27 @@ extension WorkbenchViewModel {
         let epoch = targets[idx].frameGeneration
         invalidateLinuxScene(at: idx, epoch: epoch)
         targets[idx].lastError = nil
+        let context = projectContext
         Task { @MainActor [weak self, daemonClient] in
             let sessions = try? await daemonClient.listSessions(targetId: id, platform: .linux)
-            guard let self, let index = self.targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }),
-                  self.targets[index].epoch == epoch, !self.targets[index].isApplying else { return }
-            guard let row = sessions?.first(where: { $0.session == sid && $0.targetId == id && $0.epoch == epoch }),
-                  self.matchesProject(row, target: self.targets[index]) else {
+            guard let self, let index = self.targets.firstIndex(where: { $0.id == id && $0.sessionId == sid })
+            else { return }
+            let row = sessions?.first(where: { $0.session == sid && $0.targetId == id && $0.epoch == epoch })
+            let effect = WorkbenchWorkflow.external(context: context == self.projectContext,
+                epoch: self.targets[index].epoch == epoch, applying: self.targets[index].isApplying,
+                matched: row.map { self.matchesProject($0, target: self.targets[index]) } == true,
+                error: row?.linuxRefreshError != nil)
+            switch effect {
+            case .ignore: return
+            case .mismatch:
                 self.targets[index].lastError = "Could not match the refreshed Linux preview. Reconnect the target."
                 self.targets[index].statusWord = .issues
                 return
+            case .metadata, .inspect:
+                guard let row else { return }
+                self.applyLinuxMetadata(row, at: index)
             }
-            self.applyLinuxMetadata(row, at: index)
-            guard row.linuxRefreshError == nil else { return }
+            guard effect == .inspect else { return }
             await self.refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: epoch)
         }
     }
@@ -939,7 +956,9 @@ extension WorkbenchViewModel {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
 
         let agentFailure = (error as? AgentFailure) ?? (error as? DaemonClientError)?.agentFailureValue
-        if let failure = agentFailure {
+        let outcome = WorkbenchWorkflow.outcome(remote: agentFailure != nil, transport: error is POSIXError,
+            ambiguous: (error as? DaemonClientError)?.isAmbiguousPostDispatchFailure == true)
+        if outcome == .remote, let failure = agentFailure {
             targets[idx].lastError = "\(failure.code.rawValue): \(failure.message)"
             if WorkbenchWorkflow.failure(remote: true, uncertain: failure.code == .outcomeUnknown).issues {
                 targets[idx].statusWord = .issues
@@ -963,7 +982,7 @@ extension WorkbenchViewModel {
             return
         }
 
-        let isAmbiguous = (error as? DaemonClientError)?.isAmbiguousPostDispatchFailure == true || (error is POSIXError)
+        let isAmbiguous = outcome == .uncertain
         targets[idx].lastError = error.localizedDescription
         targets[idx].statusWord = .issues
         FaberErrorLog.log(
@@ -994,10 +1013,11 @@ extension WorkbenchViewModel {
         targets[idx].latestObservation = observation
         if let observed = observation.routeObserved,
            let route = WorkbenchWorkflow.scene(observed, target: targetId, manifest: manifest) {
-            if targets[idx].desktop != nil {
-                targets[idx].appliedRouteID = route
-            } else if targetId == focusedTargetId {
-                selectedScreenId = route
+            switch WorkbenchWorkflow.observed(route: true, desktop: targets[idx].desktop != nil,
+                                              focused: targetId == focusedTargetId) {
+            case .target: targets[idx].appliedRouteID = route
+            case .focus: selectedScreenId = route
+            case .ignore: break
             }
         }
     }

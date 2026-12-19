@@ -247,3 +247,13 @@ extension WorkbenchWorkflowTests {
         #expect(WorkbenchWorkflow.viewport(chosen: [], current: nil, fallback: [1280, 800]) == [1280, 800])
     }
 }
+
+extension WorkbenchWorkflowTests {
+    @Test func externalSessionEpochAndObservation() {
+        #expect(WorkbenchWorkflow.external(context: false, epoch: true, applying: false, matched: true, error: false) == .ignore)
+        #expect(WorkbenchWorkflow.external(context: true, epoch: true, applying: false, matched: false, error: false) == .mismatch)
+        #expect(WorkbenchWorkflow.external(context: true, epoch: true, applying: false, matched: true, error: false) == .inspect)
+        #expect(WorkbenchWorkflow.observed(route: true, desktop: true, focused: true) == .target)
+        #expect(WorkbenchWorkflow.outcome(remote: false, transport: true, ambiguous: false) == .uncertain)
+    }
+}

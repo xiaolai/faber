@@ -371,7 +371,11 @@ struct TargetLifecycleWorkbenchTests {
         }
         vm.ingestMediaFrame(try frame(seq: 1, width: 2))
         #expect(vm.previewInputSource(for: "gtk") == nil)
+        let finding = try AuditFinding(ruleId: "linux.hit.minimum", tier: .runtime, severity: .error,
+            confidence: .measured, message: "Small target")
+        vm.updateAuditReceipt(try AuditReceipt(platform: .linux, findings: [finding]), for: "gtk")
         vm.ingestMediaFrame(try frame(seq: 2, width: 1))
+        #expect(vm.targetState(id: "gtk")?.statusWord == .issues)
         #expect(vm.targetState(id: "gtk")?.latestObservation == nil)
         let source = try #require(vm.previewInputSource(for: "gtk"))
         let tap = try ActRequest.Action(op: .tap, norm: [0.5, 0.25])

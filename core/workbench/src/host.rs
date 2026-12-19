@@ -398,6 +398,65 @@ pub extern "C" fn faber_workbench_option_v1(nonempty: bool, duplicate: bool) -> 
     nonempty && !duplicate
 }
 
+#[no_mangle]
+pub extern "C" fn faber_workbench_frame_status_v1(
+    applying: bool,
+    error: bool,
+    failed: bool,
+    sampled: bool,
+    unverified: bool,
+) -> u8 {
+    if applying || error {
+        0
+    } else if failed {
+        3
+    } else if sampled || unverified {
+        2
+    } else {
+        1
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_external_v1(
+    context: bool,
+    epoch: bool,
+    applying: bool,
+    matched: bool,
+    error: bool,
+) -> u8 {
+    if !context || !epoch || applying {
+        0
+    } else if !matched {
+        1
+    } else if error {
+        2
+    } else {
+        3
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_observed_v1(route: bool, desktop: bool, focused: bool) -> u8 {
+    if !route {
+        0
+    } else if desktop {
+        1
+    } else if focused {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_outcome_v1(remote: bool, transport: bool, ambiguous: bool) -> u8 {
+    if remote {
+        0
+    } else if transport || ambiguous {
+        2
+    } else {
+        1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

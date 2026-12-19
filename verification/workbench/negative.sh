@@ -32,3 +32,10 @@ if bash "$scratch/workbench/prove.sh" "$1" "$scratch/mutant" >"$scratch/log" 2>&
     exit 1
 fi
 grep -F 'error: `pin_transition` has goals' "$scratch/log"
+cp "$here/src/main.rt" "$scratch/workbench/src/main.rt"
+sed -i 's/else if failed != 0 {3}/else if failed != 0 {1}/' "$scratch/workbench/src/main.rt"
+if bash "$scratch/workbench/prove.sh" "$1" "$scratch/status" >"$scratch/log" 2>&1; then
+    echo "A new frame erased a failed audit" >&2
+    exit 1
+fi
+grep -F 'error: `frame_status` has goals' "$scratch/log"

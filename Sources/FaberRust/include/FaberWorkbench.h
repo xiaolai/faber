@@ -102,3 +102,7 @@ uint8_t faber_app_rank_v1(uint8_t platform, const uint8_t *data, size_t count);
 uint8_t faber_workbench_linux_pair_v1(bool gnome, bool kde, bool valid);
 uint8_t faber_workbench_viewport_v1(bool chosen, bool current);
 bool faber_workbench_option_v1(bool nonempty, bool duplicate);
+uint8_t faber_workbench_frame_status_v1(bool applying, bool error, bool failed, bool sampled, bool unverified);
+uint8_t faber_workbench_external_v1(bool context, bool epoch, bool applying, bool matched, bool error);
+uint8_t faber_workbench_observed_v1(bool route, bool desktop, bool focused);
+uint8_t faber_workbench_outcome_v1(bool remote, bool transport, bool ambiguous);

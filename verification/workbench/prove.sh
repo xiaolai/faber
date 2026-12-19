@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
-exec bash "$here/../prove-model.sh" "$here" workbench 55 208 "$@"
+exec bash "$here/../prove-model.sh" "$here" workbench 59 222 "$@"

@@ -259,3 +259,28 @@ extension WorkbenchWorkflow {
         faber_workbench_option_v1(valid, duplicate)
     }
 }
+
+extension WorkbenchWorkflow {
+    package enum FrameStatus: UInt8 { case keep, live, sampled, issues }
+    package static func frameStatus(applying: Bool, error: Bool, audit: AuditReceipt?,
+                                    sampled: Bool, unverified: Bool) -> FrameStatus {
+        FrameStatus(rawValue: faber_workbench_frame_status_v1(applying, error, audit?.status == .fail,
+                                                               sampled, unverified)) ?? .keep
+    }
+
+    package enum External: UInt8 { case ignore, mismatch, metadata, inspect }
+    package static func external(context: Bool, epoch: Bool, applying: Bool,
+                                 matched: Bool, error: Bool) -> External {
+        External(rawValue: faber_workbench_external_v1(context, epoch, applying, matched, error)) ?? .ignore
+    }
+
+    package enum Observed: UInt8 { case ignore, target, focus }
+    package static func observed(route: Bool, desktop: Bool, focused: Bool) -> Observed {
+        Observed(rawValue: faber_workbench_observed_v1(route, desktop, focused)) ?? .ignore
+    }
+
+    package enum Outcome: UInt8 { case remote, failed, uncertain }
+    package static func outcome(remote: Bool, transport: Bool, ambiguous: Bool) -> Outcome {
+        Outcome(rawValue: faber_workbench_outcome_v1(remote, transport, ambiguous)) ?? .uncertain
+    }
+}
