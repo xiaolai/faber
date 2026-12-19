@@ -17,6 +17,7 @@ public actor WebDriver: SurfaceDriver {
     // outstanding. Only the original completion may retire that write.
     private var pendingInputs: [String: UUID] = [:]
     private var ledger: [String: (fingerprint: SHA256.Digest, result: Stored)] = [:]
+    private var changes: [String: UUID] = [:]
     private var snapshotSerial = 0
     public private(set) var lastPills: [SetOfMarkRenderer.Pill] = []
 
@@ -27,22 +28,38 @@ public actor WebDriver: SurfaceDriver {
     }
 
     public func open(session: String, url: String, width: Int, height: Int, epoch: UInt64? = nil) async throws {
-        try await transport.open(session: session, url: url, width: width, height: height)
-        var state = sessions[session] ?? Session(epoch: 0, logs: LogRingBuffer())
-        state.epoch = epoch ?? (state.epoch + 1)
-        state.invalidateInput()
-        sessions[session] = state
+        try await change(session, epoch: epoch) {
+            try await transport.open(session: session, url: url, width: width, height: height)
+        }
     }
 
     public func navigate(session: String, url: String, width: Int, height: Int, theme: String? = nil, epoch: UInt64? = nil) async throws {
-        try await transport.navigate(session: session, url: url, width: width, height: height, theme: theme)
+        try await change(session, epoch: epoch) {
+            try await transport.navigate(session: session, url: url, width: width, height: height, theme: theme)
+        }
+    }
+
+    private func change(_ session: String, epoch: UInt64?, send: () async throws -> Void) async throws {
+        let prior = sessions[session]?.epoch
+        guard let next = BrowserRuntime.epoch(current: prior ?? 0, supplied: epoch) else {
+            throw AgentContractError.invalid("Web session epoch exhausted")
+        }
+        let token = UUID()
+        changes[session] = token
+        defer { if changes[session] == token { changes[session] = nil } }
+        try await send()
+        guard BrowserRuntime.current(known: changes[session] != nil, epoch: prior == sessions[session]?.epoch,
+                                     generation: changes[session] == token, latest: true) else {
+            throw AgentFailure(code: .staleRef, message: "Web session changed during navigation.")
+        }
         var state = sessions[session] ?? Session(epoch: 0, logs: LogRingBuffer())
-        state.epoch = epoch ?? (state.epoch + 1)
+        state.epoch = next
         state.invalidateInput()
         sessions[session] = state
     }
 
     public func close(session: String) async {
+        changes[session] = nil
         sessions.removeValue(forKey: session)
         await transport.close(session: session)
     }
@@ -92,7 +109,10 @@ public actor WebDriver: SurfaceDriver {
             throw AgentFailure(code: .staleRef, message: "epoch \(request.epoch) does not match \(current.epoch)")
         }
         let page = try await transport.snapshot(session: request.session)
-        guard var session = sessions[request.session], session.epoch == request.epoch else {
+        guard var session = sessions[request.session],
+              BrowserRuntime.current(known: changes[request.session] == nil, epoch: session.epoch == request.epoch,
+                                     generation: session.inputGeneration == current.inputGeneration,
+                                     latest: session.latest?.snapshot == current.latest?.snapshot) else {
             throw AgentFailure(code: .staleRef, message: "Web session changed during inspection.")
         }
         append(page, to: &session)
@@ -137,7 +157,7 @@ public actor WebDriver: SurfaceDriver {
         session.latest = binding
         let logs = try logPage(request.logs, session: session)
         sessions[request.session] = session
-        let settle: ActReceipt.Settle = page.quietFrames >= 2 ? .stable : .timeout
+        let settle: ActReceipt.Settle = BrowserRuntime.settled(page.quietFrames) ? .stable : .timeout
         return try InspectObservation(
             session: request.session,
             epoch: session.epoch,
@@ -198,17 +218,16 @@ public actor WebDriver: SurfaceDriver {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let fingerprint = SHA256.hash(data: try encoder.encode(request))
-        if let stored = ledger[request.actionId] {
-            // Match the daemon ledger without retaining request text. Never
-            // return another session's observation for a reused action ID.
-            guard fingerprint == stored.fingerprint else {
-                throw AgentFailure(code: .outcomeUnknown, message: "Action ID already used for another request.",
-                                   actionId: request.actionId)
-            }
-            switch stored.result {
-            case .receipt(let receipt): return receipt
-            case .failure(let failure): throw failure
-            }
+        let stored = ledger[request.actionId]
+        let plan = BrowserRuntime.record(present: stored != nil, matching: stored?.fingerprint == fingerprint,
+                                         receipt: stored?.result.isReceipt == true)
+        switch (plan, stored?.result) {
+        case (.dispatch, nil): break
+        case (.reuse, .receipt(let receipt)): return receipt
+        case (.failed, .failure(let failure)): throw failure
+        default:
+            throw AgentFailure(code: .outcomeUnknown, message: "Action ID already used for another request.",
+                               actionId: request.actionId)
         }
         func stale() -> AgentFailure {
             let failure = AgentFailure(code: .staleRef, message: "Web session, viewport or element changed. Inspect again.",
@@ -216,9 +235,10 @@ public actor WebDriver: SurfaceDriver {
             ledger[request.actionId] = (fingerprint, .failure(failure))
             return failure
         }
-        guard let current = sessions[request.session], current.epoch == request.epoch, canDispatch(request.session),
-              let binding = current.latest, binding.snapshot == request.snapshot,
-              binding.epoch == request.epoch, now() < binding.expiresAt else { throw stale() }
+        guard let current = sessions[request.session], let binding = current.latest,
+              BrowserRuntime.binding(present: changes[request.session] == nil, snapshot: binding.snapshot == request.snapshot,
+                  epoch: current.epoch == request.epoch && binding.epoch == request.epoch,
+                  fresh: now() < binding.expiresAt, ready: canDispatch(request.session)) else { throw stale() }
 
         // Reserve the ID before suspending. A lost reply or failed follow-up
         // inspection must never cause a second dispatch.
@@ -257,14 +277,17 @@ public actor WebDriver: SurfaceDriver {
             guard inside(center) else { throw stale() }
             point = center
         }
-        if point.map(inside) == false || action.endXY.map(inside) == false ||
-            (action.durationMs ?? 0) > min(request.timeoutMs, 30_000) {
+        switch BrowserRuntime.action(point: point.map(inside) != false, end: action.endXY.map(inside) != false,
+                                     budget: (action.durationMs ?? 0) <= min(request.timeoutMs, 30_000),
+                                     scroll: action.op == .scroll, located: point != nil) {
+        case .dispatch: break
+        case .center: point = [w / 2, h / 2]
+        case .reject:
             let rejected = try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
                 actionId: request.actionId, dispatch: .rejected, effect: .unverified, settle: .timeout)
             ledger[request.actionId] = (fingerprint, .receipt(rejected))
             return rejected
         }
-        if action.op == .scroll && point == nil { point = [w / 2, h / 2] }
         let resolvedAction = try ActRequest.Action(op: action.op, xy: point, endXY: action.endXY, delta: action.delta,
                                                   text: action.text, key: action.key, durationMs: action.durationMs)
         let token = reserveInput(request.session)
@@ -281,19 +304,14 @@ public actor WebDriver: SurfaceDriver {
         append(page, to: &session)
         sessions[request.session] = session
         let observed = route(from: page.href)
-        let effect: ActReceipt.Effect
-        if let expected = request.expect?.route {
-            if observed == nil {
-                effect = .unverified
-            } else if observed == expected {
-                effect = .verified
-            } else {
-                effect = .failed
-            }
-        } else {
-            effect = .verified
+        let expected = request.expect?.route
+        let effect: ActReceipt.Effect = switch BrowserRuntime.result(expected: expected != nil,
+            observed: observed != nil, same: observed == expected) {
+        case .verified: .verified
+        case .failed: .failed
+        case .unverified: .unverified
         }
-        let settle: ActReceipt.Settle = page.quietFrames >= 2 ? .stable : .timeout
+        let settle: ActReceipt.Settle = BrowserRuntime.settled(page.quietFrames) ? .stable : .timeout
         var observation: InspectObservation?
         if request.thenInspect == true {
             do {
@@ -341,9 +359,11 @@ public actor WebDriver: SurfaceDriver {
     private func route(from href: String) -> String? {
         let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return nil }
-        if let fragment = url.fragment, !fragment.isEmpty { return fragment }
-        let path = url.path
-        return path.isEmpty ? nil : path
+        switch BrowserRuntime.route(fragment: url.fragment?.isEmpty == false, path: !url.path.isEmpty) {
+        case .none: return nil
+        case .fragment: return url.fragment
+        case .path: return url.path
+        }
     }
 
     private func pixelSize(of png: Data) -> [Int]? {
@@ -352,14 +372,14 @@ public actor WebDriver: SurfaceDriver {
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int
         else { return nil }
-        guard (1...65535).contains(width), (1...65535).contains(height), width * height <= 33_554_432 else { return nil }
+        guard BrowserRuntime.validFrame(width: width, height: height) else { return nil }
         return [width, height]
     }
 
     // A second snapshot may have started before this dispatch. Invalidate it
     // even when the reply is lost and even if a reopened session reuses an epoch.
     private func canDispatch(_ id: String) -> Bool {
-        faber_transport_dispatch_v1(pendingInputs[id] == nil ? 0 : 1) == 1
+        faber_transport_dispatch_v1(pendingInputs[id] == nil && changes[id] == nil ? 0 : 1) == 1
     }
 
     private func reserveInput(_ id: String) -> UUID {
@@ -398,6 +418,11 @@ public actor WebDriver: SurfaceDriver {
     }
 
     private enum Stored {
+        var isReceipt: Bool {
+            if case .receipt = self { return true }
+            return false
+        }
+
         case receipt(ActReceipt)
         case failure(AgentFailure)
     }

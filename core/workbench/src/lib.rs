@@ -1,6 +1,8 @@
 //! Compare column admission and posture disclosure. The host owns target identity and UI.
 mod browser;
+mod runtime;
 pub use browser::*;
+pub use runtime::*;
 mod host;
 pub use host::*;
 mod pin;

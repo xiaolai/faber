@@ -11,25 +11,30 @@ public actor ParityPreviewDriver {
         throw WebTransportFault.unavailable("Playwright preview is excluded from the App Store build.")
         #else
         // Actor reentry during a helper request must not let a close erase a newer open.
-        guard inFlight.insert(command.session).inserted else {
+        let running = bridge?.isRunning == true
+        let plan = BrowserRuntime.helper(busy: inFlight.contains(command.session), running: running,
+            known: sessions.contains(command.session), opening: command.action == .open,
+            closing: command.action == .close)
+        guard plan != .busy else {
             throw WebTransportFault.unavailable("Preview session is busy. Retry after the current request finishes.")
         }
+        inFlight.insert(command.session)
         defer { inFlight.remove(command.session) }
-        if bridge?.isRunning != true {
+        if !running {
             bridge = nil
             sessions.removeAll()
-            if command.action == .close { return nil }
-            guard command.action == .open else { throw WebTransportFault.unavailable(Self.reopen) }
+        }
+        switch plan {
+        case .closed: return nil
+        case .missing, .busy: throw WebTransportFault.unavailable(Self.reopen)
+        case .launch:
             let launch = try override ?? Self.launch(environment: ProcessInfo.processInfo.environment)
             bridge = try PlaywrightBridge(launch: launch)
+            fallthrough
+        case .open: sessions.insert(command.session)
+        case .dispatch: break
         }
         guard let helper = bridge else { throw WebTransportFault.unavailable(Self.reopen) }
-        if command.action == .open {
-            sessions.insert(command.session)
-        } else if !sessions.contains(command.session) {
-            if command.action == .close { return nil }
-            throw WebTransportFault.unavailable(Self.reopen)
-        }
         defer {
             if helper === bridge && sessions.isEmpty { bridge = nil }
         }

@@ -361,6 +361,25 @@ public struct WebProductIdentityProof: Codable, Equatable, Sendable {
 /// Cross-checks driver handshake, guest process/bundle metadata, revision pins, and capability honesty.
 /// Never trusts User-Agent strings or platform-level doctor alone.
 public enum WebBrowserIdentityVerifier {
+    fileprivate static func requireDriver(_ product: WebBrowserProduct, _ guestBundle: WebGuestBundleInfo) throws {
+        switch BrowserRuntime.probe(driver: guestBundle.driverAvailable,
+                                    permission: product != .safari || guestBundle.safariWebDriverEnabled != false) {
+        case .ready: return
+        case .missing:
+            throw WebBrowserIdentityError.driverUnavailable(
+                product: product,
+                driver: product.driverName,
+                remediation: product.remediationHint
+            )
+        case .denied:
+            throw WebBrowserIdentityError.permissionRequired(
+                product: .safari,
+                reason: "Safari WebDriver remote automation is disabled in the isolated guest",
+                remediation: WebBrowserProduct.safari.remediationHint
+            )
+        }
+    }
+
     public static func verify(
         requested product: WebBrowserProduct,
         handshake: WebProductHandshake,
@@ -370,52 +389,37 @@ public enum WebBrowserIdentityVerifier {
         expectedDriverVersion: String? = nil
     ) throws -> WebProductIdentityProof {
         // 1. Driver binary availability & Safari guest permission check.
-        guard guestBundle.driverAvailable else {
-            throw WebBrowserIdentityError.driverUnavailable(
-                product: product,
-                driver: product.driverName,
-                remediation: product.remediationHint
-            )
-        }
-        if product == .safari, guestBundle.safariWebDriverEnabled == false {
-            throw WebBrowserIdentityError.permissionRequired(
-                product: .safari,
-                reason: "Safari WebDriver remote automation is disabled in the isolated guest",
-                remediation: WebBrowserProduct.safari.remediationHint
-            )
-        }
+        try WebBrowserIdentityVerifier.requireDriver(product, guestBundle)
 
         // 2. Reject Playwright / patched engines masquerading as formal branded browsers.
         let normalizedDriver = handshake.driverName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let normalizedBrowser = handshake.browserName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if handshake.isPlaywrightEngine || normalizedDriver == "playwright"
-            || normalizedBrowser == "chromium" || normalizedBrowser == "webkit" {
+        let bundleId = guestBundle.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let preview = handshake.isPlaywrightEngine || normalizedDriver == "playwright"
+            || normalizedBrowser == "chromium" || normalizedBrowser == "webkit"
+        switch BrowserRuntime.identity(preview: preview, driver: normalizedDriver == product.driverName,
+                                      browser: product.expectedWebDriverBrowserNames.contains(normalizedBrowser),
+                                      bundle: product.expectedBundleIdentifiers.contains(bundleId)) {
+        case .verified: break
+        case .preview:
             throw WebBrowserIdentityError.identityMismatch(
                 product: product,
                 reason: "Playwright or unbranded engine ('\(handshake.browserName)' via '\(handshake.driverName)') cannot satisfy formal \(product.displayName) verification.",
                 remediation: product.remediationHint
             )
-        }
-
-        // 3. Driver and browser name from WebDriver handshake must match requested product.
-        guard normalizedDriver == product.driverName else {
+        case .driver:
             throw WebBrowserIdentityError.identityMismatch(
                 product: product,
                 reason: "Expected driver '\(product.driverName)', but handshake reported '\(handshake.driverName)'.",
                 remediation: product.remediationHint
             )
-        }
-        guard product.expectedWebDriverBrowserNames.contains(normalizedBrowser) else {
+        case .browser:
             throw WebBrowserIdentityError.identityMismatch(
                 product: product,
                 reason: "Expected browser '\(product.productName)', but handshake reported '\(handshake.browserName)'.",
                 remediation: product.remediationHint
             )
-        }
-
-        // 4. Cross-check guest bundle identity (never trust UA string alone!).
-        let bundleId = guestBundle.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !bundleId.isEmpty, product.expectedBundleIdentifiers.contains(bundleId) else {
+        case .bundle:
             throw WebBrowserIdentityError.identityMismatch(
                 product: product,
                 reason: "Guest bundle identifier '\(bundleId.isEmpty ? "<missing>" : bundleId)' does not match \(product.displayName) (\(product.expectedBundleIdentifiers.sorted().joined(separator: ", "))). User-Agent strings alone are never accepted as product proof.",
@@ -426,49 +430,34 @@ public enum WebBrowserIdentityVerifier {
         // 5. Non-empty versions + strict revision drift check when expected versions are pinned.
         let browserVersion = handshake.browserVersion.trimmingCharacters(in: .whitespacesAndNewlines)
         let driverVersion = handshake.driverVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !browserVersion.isEmpty else {
-            throw WebBrowserIdentityError.versionDrift(
-                product: product,
-                expected: expectedBrowserVersion ?? "<non-empty>",
-                observed: "",
-                component: "browser"
-            )
-        }
-        guard !driverVersion.isEmpty else {
-            throw WebBrowserIdentityError.versionDrift(
-                product: product,
-                expected: expectedDriverVersion ?? "<non-empty>",
-                observed: "",
-                component: "driver"
-            )
-        }
-        if let expectedBrowserVersion, !expectedBrowserVersion.isEmpty, browserVersion != expectedBrowserVersion {
-            throw WebBrowserIdentityError.versionDrift(
-                product: product,
-                expected: expectedBrowserVersion,
-                observed: browserVersion,
-                component: "browser"
-            )
-        }
-        if let expectedDriverVersion, !expectedDriverVersion.isEmpty, driverVersion != expectedDriverVersion {
-            throw WebBrowserIdentityError.versionDrift(
-                product: product,
-                expected: expectedDriverVersion,
-                observed: driverVersion,
-                component: "driver"
-            )
+        let browserPin = LiveWallPolicy.setting(expectedBrowserVersion)
+        let driverPin = LiveWallPolicy.setting(expectedDriverVersion)
+        switch BrowserRuntime.revision(browser: !browserVersion.isEmpty, driver: !driverVersion.isEmpty,
+                                      browserMatch: browserPin == nil || browserPin == browserVersion,
+                                      driverMatch: driverPin == nil || driverPin == driverVersion) {
+        case .verified: break
+        case .missingBrowser, .browser:
+            throw WebBrowserIdentityError.versionDrift(product: product, expected: browserPin ?? "<non-empty>",
+                                                       observed: browserVersion, component: "browser")
+        case .missingDriver, .driver:
+            throw WebBrowserIdentityError.versionDrift(product: product, expected: driverPin ?? "<non-empty>",
+                                                       observed: driverVersion, component: "driver")
         }
 
         // 6. Capability honesty invariants:
         //    - screenshot-only MUST NOT be reported as continuous video
         //    - DOM inference MUST NOT be reported as system AX
-        if capabilities.captureMode == .screenshotOnly && capabilities.hasContinuousVideo {
+        switch BrowserRuntime.capability(screenshot: capabilities.captureMode == .screenshotOnly,
+                                         video: capabilities.hasContinuousVideo,
+                                         dom: capabilities.accessibilitySource == .domInferred,
+                                         system: capabilities.hasSystemAX) {
+        case .verified: break
+        case .video:
             throw WebBrowserIdentityError.capabilityViolation(
                 product: product,
                 reason: "screenshot-only capture mode cannot claim hasContinuousVideo=true."
             )
-        }
-        if capabilities.accessibilitySource == .domInferred && capabilities.hasSystemAX {
+        case .accessibility:
             throw WebBrowserIdentityError.capabilityViolation(
                 product: product,
                 reason: "dom-inferred accessibility cannot claim hasSystemAX=true."
@@ -696,20 +685,7 @@ public actor W3CWebDriverClient {
         extraCapabilities: [String: Any] = [:]
     ) async throws -> W3CWebDriverSession {
         try Self.validateLoopbackEndpoint(endpoint)
-        guard guestBundle.driverAvailable else {
-            throw WebBrowserIdentityError.driverUnavailable(
-                product: product,
-                driver: product.driverName,
-                remediation: product.remediationHint
-            )
-        }
-        if product == .safari, guestBundle.safariWebDriverEnabled == false {
-            throw WebBrowserIdentityError.permissionRequired(
-                product: .safari,
-                reason: "Safari WebDriver remote automation is disabled in the isolated guest",
-                remediation: WebBrowserProduct.safari.remediationHint
-            )
-        }
+        try WebBrowserIdentityVerifier.requireDriver(product, guestBundle)
 
         var alwaysMatch: [String: Any] = [
             "browserName": product.productName,
@@ -1018,31 +994,21 @@ public actor W3CWebDriverClient {
         maxAttempts: Int = 3
     ) async throws -> W3CViewportMetrics {
         let session = try requireOwnedSession(sessionId)
-        let attempts = max(1, maxAttempts)
+        var remaining = max(1, maxAttempts)
         var lastMetrics = try await measureViewport(session: session)
-        if lastMetrics.innerWidth == targetCSSWidth && lastMetrics.innerHeight == targetCSSHeight {
-            return lastMetrics
-        }
-
-        for _ in 0..<attempts {
-            let chromeWidth = max(0, lastMetrics.outerWidth - lastMetrics.innerWidth)
-            let chromeHeight = max(0, lastMetrics.outerHeight - lastMetrics.innerHeight)
-            let desiredOuterW = targetCSSWidth + chromeWidth
-            let desiredOuterH = targetCSSHeight + chromeHeight
-            _ = try await requestJSON(
-                method: "POST",
-                url: sessionURL(session, suffix: "window/rect"),
-                bodyObject: [
-                    "width": desiredOuterW,
-                    "height": desiredOuterH,
-                ]
-            )
-            lastMetrics = try await measureViewport(session: session)
-            if lastMetrics.innerWidth == targetCSSWidth && lastMetrics.innerHeight == targetCSSHeight {
-                return lastMetrics
+        calibration: while true {
+            switch BrowserRuntime.resize(css: (targetCSSWidth, targetCSSHeight),
+                inner: (lastMetrics.innerWidth, lastMetrics.innerHeight),
+                outer: (lastMetrics.outerWidth, lastMetrics.outerHeight), remaining: remaining) {
+            case .ready: return lastMetrics
+            case .unavailable: break calibration
+            case .set(let width, let height):
+                _ = try await requestJSON(method: "POST", url: sessionURL(session, suffix: "window/rect"),
+                                          bodyObject: ["width": width, "height": height])
+                remaining -= 1
+                lastMetrics = try await measureViewport(session: session)
             }
         }
-
         throw WebBrowserIdentityError.unreachableViewport(
             product: session.proof.product,
             requested: [targetCSSWidth, targetCSSHeight],
@@ -1112,14 +1078,13 @@ public actor W3CWebDriverClient {
         let pngData = try await screenshotPNG(session)
         // Post-screenshot stability re-check to prove geometry & viewport did not shift during capture.
         let post = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
-        let stableBeforeAndAfter = pre.stableAcrossTwoFrames
-            && post.stableAcrossTwoFrames
-            && pre.url == post.url
-            && pre.viewport == post.viewport
-            && pre.build == post.build && pre.scene == post.scene && pre.fixture == post.fixture
-            && pre.readyState == "complete" && post.readyState == "complete"
-            && pre.fontsStatus == post.fontsStatus && post.fontsStatus != "loading"
-            && Self.elementsGeometricallyStable(pre.elements, post.elements)
+        let stableBeforeAndAfter = BrowserRuntime.snapshot(
+            stable: pre.stableAcrossTwoFrames && post.stableAcrossTwoFrames,
+            location: pre.url == post.url && pre.viewport == post.viewport,
+            identity: pre.build == post.build && pre.scene == post.scene && pre.fixture == post.fixture,
+            ready: pre.readyState == "complete" && post.readyState == "complete"
+                && pre.fontsStatus == post.fontsStatus && post.fontsStatus != "loading",
+            geometry: Self.elementsGeometricallyStable(pre.elements, post.elements))
 
         markCapabilityProven(sessionId: sessionId, key: "screenshot", source: "webdriver-live-screenshot")
         return W3CScreenshotCapture(

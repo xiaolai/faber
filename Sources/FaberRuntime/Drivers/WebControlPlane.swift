@@ -84,10 +84,12 @@ public actor WebControlPlane {
 
     @discardableResult
     public func up(targetId: String, url: String, width: Int, height: Int, platform: FaberPlatform) async throws -> WebTargetSlot {
-        guard platform == .web else {
+        switch BrowserRuntime.admission(web: platform == .web, id: !targetId.isEmpty, url: !url.isEmpty,
+                                        viewport: width > 0 && height > 0) {
+        case .open: break
+        case .unsupported:
             throw ControlPlaneError.unavailable("Wave 1 admits the web driver only. \(platform.rawValue) stays offline until its guest driver lands.")
-        }
-        guard !targetId.isEmpty, !url.isEmpty, width > 0, height > 0 else {
+        case .invalid:
             throw ControlPlaneError.usage("target up needs an id, url, and a positive viewport")
         }
         let slot = WebTargetSlot(targetId: targetId, session: targetId, url: url, width: width,
@@ -143,8 +145,7 @@ public actor WebControlPlane {
 
     private func lookup(_ targetId: String, op: BrowserWorkflow.Operation,
                         expected: BrowserWorkflow.Effect) throws -> WebTargetSlot {
-        let preferred = op == .down ? latestSessionForTarget[targetId] : nil
-        let session = preferred ?? resolve(targetId) ?? targetId
+        let session = resolve(targetId, down: op == .down) ?? targetId
         let effect = BrowserWorkflow.step(op, known: slots[session] != nil, busy: busy.contains(session))
         if effect == .busy { throw ControlPlaneError.unavailable("Web target is busy") }
         guard effect == expected, let slot = slots[session] else {
@@ -260,8 +261,7 @@ public actor WebControlPlane {
         let desktop = DevicePosture.desktop.defaultViewport
         for id in manifest.matrix.keys.sorted() {
             guard let cell = manifest.matrix[id] else { continue }
-            let selected = (onlyScenarios.isEmpty || onlyScenarios.contains(id))
-                && (onlyTargets.isEmpty || onlyTargets.contains(cell.target))
+            let selected = BrowserRuntime.grid(scenarios: onlyScenarios, id: id, targets: onlyTargets, target: cell.target)
             let target = manifest.targets[cell.target]
             let route = manifest.routes[cell.route]?.targets[cell.target]?.open
             let plan = BrowserWorkflow.cell(selected: selected,
@@ -303,15 +303,25 @@ public actor WebControlPlane {
         try await driver.cookies(session: session)
     }
 
-    private func resolve(_ targetId: String) -> String? {
-        if slots[targetId] != nil { return targetId }
-        return latestSessionForTarget[targetId]
+    private func resolve(_ targetId: String, down: Bool = false) -> String? {
+        let latest = latestSessionForTarget[targetId]
+        switch BrowserRuntime.selector(operation: down, latest: latest != nil, direct: slots[targetId] != nil) {
+        case .missing: return nil
+        case .direct: return targetId
+        case .latest: return latest
+        }
     }
 
     public static func join(app: String, open: String) -> String {
-        if open.hasPrefix("http://") || open.hasPrefix("https://") { return open }
-        guard open.hasPrefix("/"), !open.hasPrefix("//"), var components = URLComponents(string: app),
-              let route = URLComponents(string: open) else { return app }
+        let base = URLComponents(string: app)
+        let relative = URLComponents(string: open)
+        switch BrowserRuntime.join(absolute: LiveWallPolicy.http(open), path: relative?.path.hasPrefix("/") == true
+                                    && open.hasPrefix("/") && !open.hasPrefix("//"), base: base != nil) {
+        case .absolute: return open
+        case .fallback: return app
+        case .relative: break
+        }
+        guard var components = base, let route = relative else { return app }
         components.percentEncodedPath = route.percentEncodedPath
         components.percentEncodedQuery = route.percentEncodedQuery ?? components.percentEncodedQuery
         components.percentEncodedFragment = route.percentEncodedFragment

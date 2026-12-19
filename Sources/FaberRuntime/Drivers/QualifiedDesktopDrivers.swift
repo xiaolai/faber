@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 /// Qualified desktop capture and control contract from RFC #2067.
@@ -65,10 +66,22 @@ public enum QualifiedDesktopDrivers {
 
     public static let windowsShutdown = "SIGTERM, then QMP quit, then poll kill(pid, 0) for 5s; SIGKILL and poll kill(pid, 0); unlink the pidfile only after ESRCH"
 
+    private static func gaps(capture: Bool, tree: Bool, captureIssue: String, treeIssue: String) -> [String] {
+        switch BrowserRuntime.desktop(capture: capture, tree: tree) {
+        case .qualified: []
+        case .capture: [captureIssue]
+        case .tree: [treeIssue]
+        case .both: [captureIssue, treeIssue]
+        }
+    }
+
     public static func qualifyMacOS(vmName: String = MacOSLiveAdapter.defaultVMName) throws -> DesktopDriverQualification {
         let clean = try RuntimeInputSanitizer.validateDeviceIdentifier(vmName)
         let capture = macosCaptureSpec(vmName: clean)
         let ax = macosAXSpec(vmName: clean)
+        let gaps = gaps(capture: capture.arguments.contains("screencapturekit"),
+                        tree: ax.arguments.contains("ax-tree"),
+                        captureIssue: "ScreenCaptureKit command is missing", treeIssue: "AX tree command is missing")
         return DesktopDriverQualification(
             platform: "macos",
             vmOwner: "tart",
@@ -79,8 +92,8 @@ public enum QualifiedDesktopDrivers {
             logTail: "log stream",
             shutdown: "tart stop \(clean)",
             refusesHostDesktop: true,
-            qualified: true,
-            gaps: [],
+            qualified: gaps.isEmpty,
+            gaps: gaps,
             captureCommand: capture.displayString,
             semanticCommand: ax.displayString
         )
@@ -93,9 +106,8 @@ public enum QualifiedDesktopDrivers {
         let clean = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
         let swayBound = capture.displayString.contains("grim") && capture.displayString.contains("faber-sway")
         let atspiBound = ax.displayString.contains("Atspi")
-        var gaps: [String] = []
-        if !swayBound { gaps.append("grim is not bound to the Sway guest session") }
-        if !atspiBound { gaps.append("AT-SPI2 tree command is missing") }
+        let gaps = gaps(capture: swayBound, tree: atspiBound, captureIssue: "grim is not bound to the Sway guest session",
+                        treeIssue: "AT-SPI2 tree command is missing")
         return DesktopDriverQualification(
             platform: "linux",
             vmOwner: "lima",
@@ -120,11 +132,9 @@ public enum QualifiedDesktopDrivers {
         let ax = try adapter.buildAXTreeCommand(host: nil)
         let captureText = powershellText(capture)
         let axText = powershellText(ax)
-        var gaps: [String] = []
-        if !captureText.contains("--backend") || !captureText.contains("wgc") {
-            gaps.append("capture command does not request WGC")
-        }
-        if !axText.contains("ax-tree") { gaps.append("UIA tree command is missing") }
+        let gaps = gaps(capture: captureText.contains("--backend") && captureText.contains("wgc"),
+                        tree: axText.contains("ax-tree"), captureIssue: "capture command does not request WGC",
+                        treeIssue: "UIA tree command is missing")
         return DesktopDriverQualification(
             platform: "windows",
             vmOwner: "qemu-hvf",

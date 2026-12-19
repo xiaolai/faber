@@ -915,6 +915,240 @@ pub fn draft_stage(draft:u64,target:u64,valid:u64,scenario:u64)->u64
     if draft != 1 {0} else if target == 1 && valid == 1 && scenario == 1 {2} else {1}
 }
 
+#[total]
+pub fn web_admit(web:u64,id:u64,url:u64,viewport:u64)->u64
+    ensures { web ≡ 0 → result ≡ 0 }
+    ensures { web ≡ 1 → id ≡ 0 → result ≡ 1 }
+    ensures { web ≡ 1 → url ≡ 0 → result ≡ 1 }
+    ensures { web ≡ 1 → viewport ≡ 0 → result ≡ 1 }
+    ensures { web ≡ 1 → id ≡ 1 → url ≡ 1 → viewport ≡ 1 → result ≡ 2 }
+{
+    if web != 1 {0} else if id != 1 || url != 1 || viewport != 1 {1} else {2}
+}
+
+#[total]
+pub fn web_join(absolute:u64,path:u64,base:u64)->u64
+    ensures { absolute ≡ 1 → result ≡ 1 }
+    ensures { absolute ≡ 0 → path ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 0 → base ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 0 → path ≡ 1 → base ≡ 1 → result ≡ 2 }
+{
+    if absolute == 1 {1} else if path == 1 && base == 1 {2} else {0}
+}
+
+#[total]
+pub fn web_selector(operation:u64,latest:u64,direct:u64)->u64
+    ensures { operation ≡ 1 → latest ≡ 1 → result ≡ 2 }
+    ensures { operation ≡ 0 → direct ≡ 1 → result ≡ 1 }
+    ensures { latest ≡ 0 → direct ≡ 1 → result ≡ 1 }
+    ensures { latest ≡ 0 → direct ≡ 0 → result ≡ 0 }
+    ensures { direct ≡ 0 → latest ≡ 1 → result ≡ 2 }
+{
+    if operation == 1 && latest == 1 {2} else if direct == 1 {1} else if latest == 1 {2} else {0}
+}
+
+#[total]
+pub fn web_result(expected:u64,observed:u64,same:u64)->u64
+    ensures { expected ≡ 0 → result ≡ 1 }
+    ensures { expected ≡ 1 → observed ≡ 0 → result ≡ 0 }
+    ensures { expected ≡ 1 → observed ≡ 1 → same ≡ 1 → result ≡ 1 }
+    ensures { expected ≡ 1 → observed ≡ 1 → same ≡ 0 → result ≡ 2 }
+{
+    if expected != 1 {1} else if observed != 1 {0} else if same == 1 {1} else {2}
+}
+
+#[total]
+pub fn web_action(point:u64,end:u64,budget:u64,scroll:u64,located:u64)->u64
+    ensures { point ≡ 0 → result ≡ 0 }
+    ensures { end ≡ 0 → result ≡ 0 }
+    ensures { budget ≡ 0 → result ≡ 0 }
+    ensures { point ≡ 1 → end ≡ 1 → budget ≡ 1 → scroll ≡ 1 → located ≡ 0 → result ≡ 2 }
+    ensures { point ≡ 1 → end ≡ 1 → budget ≡ 1 → scroll ≡ 0 → result ≡ 1 }
+    ensures { point ≡ 1 → end ≡ 1 → budget ≡ 1 → located ≡ 1 → result ≡ 1 }
+{
+    if point != 1 || end != 1 || budget != 1 {0} else if scroll == 1 && located != 1 {2} else {1}
+}
+
+#[total]
+pub fn web_route(fragment:u64,path:u64)->u64
+    ensures { fragment ≡ 1 → result ≡ 1 }
+    ensures { fragment ≡ 0 → path ≡ 0 → result ≡ 0 }
+    ensures { fragment ≡ 0 → path ≡ 1 → result ≡ 2 }
+{
+    if fragment == 1 {1} else if path == 1 {2} else {0}
+}
+
+#[total]
+pub fn web_probe(driver:u64,permission:u64)->u64
+    ensures { driver ≡ 0 → result ≡ 1 }
+    ensures { driver ≡ 1 → permission ≡ 0 → result ≡ 2 }
+    ensures { driver ≡ 1 → permission ≡ 1 → result ≡ 0 }
+{
+    if driver != 1 {1} else if permission != 1 {2} else {0}
+}
+
+#[total]
+pub fn web_identity(preview:u64,driver:u64,browser:u64,bundle:u64)->u64
+    ensures { preview ≡ 1 → result ≡ 1 }
+    ensures { preview ≡ 0 → driver ≡ 0 → result ≡ 2 }
+    ensures { preview ≡ 0 → driver ≡ 1 → browser ≡ 0 → result ≡ 3 }
+    ensures { preview ≡ 0 → driver ≡ 1 → browser ≡ 1 → bundle ≡ 0 → result ≡ 4 }
+    ensures { preview ≡ 0 → driver ≡ 1 → browser ≡ 1 → bundle ≡ 1 → result ≡ 0 }
+{
+    if preview == 1 {1} else if driver != 1 {2} else if browser != 1 {3} else if bundle != 1 {4} else {0}
+}
+
+#[total]
+pub fn web_revision(browser:u64,driver:u64,browser_match:u64,driver_match:u64)->u64
+    ensures { browser ≡ 0 → result ≡ 1 }
+    ensures { browser ≡ 1 → driver ≡ 0 → result ≡ 2 }
+    ensures { browser ≡ 1 → driver ≡ 1 → browser_match ≡ 0 → result ≡ 3 }
+    ensures { browser ≡ 1 → driver ≡ 1 → browser_match ≡ 1 → driver_match ≡ 0 → result ≡ 4 }
+    ensures { browser ≡ 1 → driver ≡ 1 → browser_match ≡ 1 → driver_match ≡ 1 → result ≡ 0 }
+{
+    if browser != 1 {1} else if driver != 1 {2} else if browser_match != 1 {3} else if driver_match != 1 {4} else {0}
+}
+
+#[total]
+pub fn web_capability(screenshot:u64,video:u64,dom:u64,system:u64)->u64
+    ensures { screenshot ≡ 1 → video ≡ 1 → result ≡ 1 }
+    ensures { screenshot ≡ 0 → dom ≡ 1 → system ≡ 1 → result ≡ 2 }
+    ensures { video ≡ 0 → dom ≡ 1 → system ≡ 1 → result ≡ 2 }
+    ensures { video ≡ 0 → system ≡ 0 → result ≡ 0 }
+    ensures { screenshot ≡ 0 → dom ≡ 0 → result ≡ 0 }
+{
+    if screenshot == 1 && video == 1 {1} else if dom == 1 && system == 1 {2} else {0}
+}
+
+#[total]
+pub fn web_desktop(capture:u64,tree:u64)->u64
+    ensures { capture ≡ 1 → tree ≡ 1 → result ≡ 0 }
+    ensures { capture ≡ 1 → tree ≡ 0 → result ≡ 2 }
+    ensures { capture ≡ 0 → tree ≡ 1 → result ≡ 1 }
+    ensures { capture ≡ 0 → tree ≡ 0 → result ≡ 3 }
+{
+    if capture == 1 {if tree == 1 {0} else {2}} else if tree == 1 {1} else {3}
+}
+
+#[total]
+pub fn web_helper(busy:u64,running:u64,known:u64,opening:u64,closing:u64)->u64
+    ensures { busy ≡ 1 → result ≡ 0 }
+    ensures { busy ≡ 0 → opening ≡ 1 → running ≡ 1 → result ≡ 3 }
+    ensures { busy ≡ 0 → opening ≡ 1 → running ≡ 0 → result ≡ 4 }
+    ensures { busy ≡ 0 → opening ≡ 0 → running ≡ 1 → known ≡ 1 → result ≡ 5 }
+    ensures { busy ≡ 0 → opening ≡ 0 → running ≡ 0 → closing ≡ 1 → result ≡ 1 }
+    ensures { busy ≡ 0 → opening ≡ 0 → known ≡ 0 → closing ≡ 1 → result ≡ 1 }
+    ensures { busy ≡ 0 → opening ≡ 0 → running ≡ 0 → closing ≡ 0 → result ≡ 2 }
+    ensures { busy ≡ 0 → opening ≡ 0 → known ≡ 0 → closing ≡ 0 → result ≡ 2 }
+{
+    if busy == 1 {0} else if opening == 1 {if running == 1 {3} else {4}} else if running == 1 && known == 1 {5} else if closing == 1 {1} else {2}
+}
+
+#[total]
+pub fn web_reply(success:u64,stale:u64,unknown:u64)->u64
+    ensures { success ≡ 1 → result ≡ 1 }
+    ensures { success ≡ 0 → stale ≡ 1 → result ≡ 2 }
+    ensures { success ≡ 0 → unknown ≡ 1 → result ≡ 2 }
+    ensures { success ≡ 0 → stale ≡ 0 → unknown ≡ 0 → result ≡ 0 }
+{
+    if success == 1 {1} else if stale == 1 || unknown == 1 {2} else {0}
+}
+
+#[total]
+pub fn web_current(known:u64,epoch:u64,generation:u64,latest:u64)->u64
+    ensures { known ≡ 0 → result ≡ 0 }
+    ensures { epoch ≡ 0 → result ≡ 0 }
+    ensures { generation ≡ 0 → result ≡ 0 }
+    ensures { latest ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 1 → epoch ≡ 1 → generation ≡ 1 → latest ≡ 1 → result ≡ 1 }
+{
+    if known == 1 && epoch == 1 && generation == 1 && latest == 1 {1} else {0}
+}
+
+#[total]
+pub fn web_snapshot(stable:u64,location:u64,identity:u64,ready:u64,geometry:u64)->u64
+    ensures { stable ≡ 0 → result ≡ 0 }
+    ensures { location ≡ 0 → result ≡ 0 }
+    ensures { identity ≡ 0 → result ≡ 0 }
+    ensures { ready ≡ 0 → result ≡ 0 }
+    ensures { geometry ≡ 0 → result ≡ 0 }
+    ensures { stable ≡ 1 → location ≡ 1 → identity ≡ 1 → ready ≡ 1 → geometry ≡ 1 → result ≡ 1 }
+{
+    if stable == 1 && location == 1 && identity == 1 && ready == 1 && geometry == 1 {1} else {0}
+}
+
+#[total]
+pub fn web_resize(valid:u64,matched:u64,attempts:u64)->u64
+    ensures { valid ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 1 → matched ≡ 1 → result ≡ 1 }
+    ensures { valid ≡ 1 → matched ≡ 0 → attempts ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 1 → matched ≡ 0 → attempts ≡ 1 → result ≡ 2 }
+{
+    if valid != 1 {0} else if matched == 1 {1} else if attempts == 1 {2} else {0}
+}
+
+#[total]
+pub fn web_record(present:u64,matching:u64,receipt:u64)->u64
+    ensures { present ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → matching ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 1 → matching ≡ 1 → receipt ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 1 → matching ≡ 1 → receipt ≡ 0 → result ≡ 3 }
+{
+    if present != 1 {0} else if matching != 1 {1} else if receipt == 1 {2} else {3}
+}
+
+#[total]
+pub fn web_frame(width:u64,height:u64,area:u64,scale:u64)->u64
+    ensures { width ≡ 0 → result ≡ 0 }
+    ensures { height ≡ 0 → result ≡ 0 }
+    ensures { area ≡ 0 → result ≡ 0 }
+    ensures { scale ≡ 0 → result ≡ 0 }
+    ensures { width ≡ 1 → height ≡ 1 → area ≡ 1 → scale ≡ 1 → result ≡ 1 }
+{
+    if width == 1 && height == 1 && area == 1 && scale == 1 {1} else {0}
+}
+
+#[total]
+pub fn web_settle(frames:u64)->u64
+    ensures { frames < 2 → result ≡ 0 }
+    ensures { 2 ≤ frames → result ≡ 1 }
+{
+    if frames < 2 {0} else {1}
+}
+
+#[total]
+pub fn web_epoch(current:u64,explicit:u64)->u64
+    ensures { explicit ≡ 1 → result ≡ 1 }
+    ensures { explicit ≡ 0 → current ≡ 18446744073709551615 → result ≡ 0 }
+    ensures { explicit ≡ 0 → current < 18446744073709551615 → result ≡ 2 }
+{
+    if explicit == 1 {1} else if current == 18446744073709551615 {0} else {2}
+}
+
+#[total]
+pub fn web_epoch_binding(present:u64,snapshot:u64,epoch:u64,fresh:u64,ready:u64)->u64
+    ensures { present ≡ 0 → result ≡ 0 }
+    ensures { snapshot ≡ 0 → result ≡ 0 }
+    ensures { epoch ≡ 0 → result ≡ 0 }
+    ensures { fresh ≡ 0 → result ≡ 0 }
+    ensures { ready ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → snapshot ≡ 1 → epoch ≡ 1 → fresh ≡ 1 → ready ≡ 1 → result ≡ 1 }
+{
+    if present == 1 && snapshot == 1 && epoch == 1 && fresh == 1 && ready == 1 {1} else {0}
+}
+
+#[total]
+pub fn web_grid(selected:u64,scenario:u64,filtered:u64,target:u64)->u64
+    ensures { selected ≡ 1 → scenario ≡ 0 → result ≡ 0 }
+    ensures { filtered ≡ 1 → target ≡ 0 → result ≡ 0 }
+    ensures { selected ≡ 0 → filtered ≡ 0 → result ≡ 1 }
+    ensures { scenario ≡ 1 → target ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 0 → target ≡ 1 → result ≡ 1 }
+    ensures { scenario ≡ 1 → filtered ≡ 0 → result ≡ 1 }
+{
+    if selected == 1 && scenario != 1 {0} else if filtered == 1 && target != 1 {0} else {1}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -934,7 +1168,7 @@ fn main() {
         let c:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let level = scope(platform, declared);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
            frame(duplicate,platform,declared,selected,current,count), queue(same,cross,count),
            commit(duplicate,same,cross,a,b), change(a,b,c,cross), scenario(duplicate,same,cross,a,b,c),
            inspect(current,duplicate,same,cross),result_step(a,b,c,duplicate,declared,count),
@@ -950,6 +1184,28 @@ fn main() {
            column_limit(count,a),comparison(a,b,count),sampled(count),initial_restore(a,b,c),
            change_status(a,b,c),dispatch_failure(a,b),sync_reply(a,b,c,same),idle_target(a,b,c),
            deliver_scroll(a,b,c,same),release_board(a,b,c,same,cross),driver_step(count,a,b),driver_capture(count,a,b,c,same),driver_evidence(a,b,c),driver_warning(a,b,c,same),monitor_delay(a,b),browser_preset_width(count),browser_preset_height(count),
-           dismiss_stage(a,b,c,same),diff_stage(a,b,c),restart_stage(a,b,c),draft_stage(a,b,c,same));
+           dismiss_stage(a,b,c,same),diff_stage(a,b,c),restart_stage(a,b,c),draft_stage(a,b,c,same),
+           web_admit(a,b,c,same),
+           web_join(a,b,c),
+           web_selector(a,b,c),
+           web_result(a,b,c),
+           web_action(a,b,c,same,cross),
+           web_route(a,b),
+           web_probe(a,b),
+           web_identity(a,b,c,same),
+           web_revision(a,b,c,same),
+           web_capability(a,b,c,same),
+           web_desktop(a,b),
+           web_helper(a,b,c,same,cross),
+           web_reply(a,b,c),
+           web_current(a,b,c,same),
+           web_snapshot(a,b,c,same,cross),
+           web_resize(a,b,c),
+           web_record(a,b,c),
+           web_frame(a,b,c,same),
+           web_settle(count),
+           web_epoch(count,a),
+           web_epoch_binding(a,b,c,same,cross),
+           web_grid(a,b,c,same));
     }
 }

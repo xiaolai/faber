@@ -5,6 +5,48 @@ import Testing
 
 @Suite("Browser workflow")
 struct BrowserWorkflowTests {
+    @Test func runtimeRepliesAndScopeAreFailClosed() {
+        #expect(BrowserRuntime.reply(success: false, stale: false, unknown: false) == .reject)
+        #expect(BrowserRuntime.reply(success: false, stale: true, unknown: false) == .typed)
+        #expect(BrowserRuntime.helper(busy: false, running: false, known: true, opening: false, closing: true) == .closed)
+        #expect(BrowserRuntime.helper(busy: true, running: true, known: true, opening: true, closing: false) == .busy)
+        #expect(BrowserRuntime.desktop(capture: false, tree: false) == .both)
+        #expect(BrowserRuntime.selector(operation: true, latest: true, direct: true) == .latest)
+        #expect(BrowserRuntime.selector(operation: false, latest: true, direct: true) == .direct)
+        #expect(BrowserRuntime.action(point: true, end: true, budget: false, scroll: true, located: false) == .reject)
+        #expect(BrowserRuntime.result(expected: true, observed: false, same: false) == .unverified)
+        #expect(WebControlPlane.join(app: "https://example.invalid", open: "//other.invalid") == "https://example.invalid")
+    }
+
+    @Test func viewportOverflowAndEpochExhaustionCannotDispatch() async throws {
+        #expect(BrowserRuntime.resize(css: (.max, 300), inner: (120, 100), outer: (140, 120), remaining: 1) == .unavailable)
+        #expect(BrowserRuntime.resize(css: (400, 300), inner: (120, 100), outer: (140, 120), remaining: 1) == .set(420, 320))
+        #expect(BrowserRuntime.epoch(current: .max, supplied: nil) == nil)
+        #expect(BrowserRuntime.epoch(current: .max, supplied: 1) == 1)
+        let transport = InMemoryWebTransport()
+        let driver = WebDriver(transport: transport, artifacts: FileManager.default.temporaryDirectory)
+        try await driver.open(session: "web", url: "https://example.invalid", width: 120, height: 100, epoch: .max)
+        await #expect(throws: AgentContractError.self) {
+            try await driver.navigate(session: "web", url: "https://example.invalid/b", width: 120, height: 100)
+        }
+        #expect(await driver.epoch(of: "web") == .max)
+    }
+
+    @Test func sameEpochReplacementRejectsEarlierSnapshot() async throws {
+        let transport = BrokenCapture()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let driver = WebDriver(transport: transport, artifacts: dir)
+        try await driver.open(session: "web", url: "https://example.invalid", width: 120, height: 100)
+        await transport.reopenWhenCapturing(driver)
+        do {
+            _ = try await driver.inspect(InspectRequest(session: "web", epoch: 1, som: false, timeoutMs: 1_000))
+            Issue.record("A capture from a replaced session was accepted.")
+        } catch let failure as AgentFailure {
+            #expect(failure.code == .staleRef)
+        }
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+    }
+
     @Test func closingReleasesDriverAndContext() async throws {
         let transport = InMemoryWebTransport()
         let plane = WebControlPlane(transport: transport, artifacts: FileManager.default.temporaryDirectory)
@@ -21,7 +63,14 @@ struct BrowserWorkflowTests {
         private(set) var closed: [String] = []
         func open(session: String, url: String, width: Int, height: Int) {}
         func close(session: String) async { closed.append(session) }
-        func snapshot(session: String) throws -> WebPageSnapshot { throw CancellationError() }
+        private weak var replacement: WebDriver?
+        func reopenWhenCapturing(_ driver: WebDriver) { replacement = driver }
+        func snapshot(session: String) async throws -> WebPageSnapshot {
+            guard let replacement else { throw CancellationError() }
+            try await replacement.open(session: session, url: "https://example.invalid/b", width: 120, height: 100, epoch: 1)
+            return WebPageSnapshot(nodes: [], png: InMemoryWebTransport.solidPNG(width: 120, height: 100),
+                                   href: "https://example.invalid", devicePixelRatio: 1, quietFrames: 2)
+        }
         func perform(session: String, action: ActRequest.Action) throws -> WebPageSnapshot { throw CancellationError() }
         func launches() -> Int { 0 }
         func dispatches() -> Int { 0 }

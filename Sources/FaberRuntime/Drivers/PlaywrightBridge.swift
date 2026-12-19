@@ -293,11 +293,13 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
                   let id = object["id"] as? Int,
                   let waiter = waiters.removeValue(forKey: id)
             else { continue }
-            if object["ok"] as? Bool == false,
-               !["OUTCOME_UNKNOWN", "STALE_REF"].contains(object["code"] as? String ?? "") {
+            let code = object["code"] as? String
+            switch BrowserRuntime.reply(success: object["ok"] as? Bool == true, stale: code == "STALE_REF",
+                                        unknown: code == "OUTCOME_UNKNOWN") {
+            case .reject:
                 let message = object["message"] as? String ?? "playwright helper failed"
                 waiter.resume(throwing: WebTransportFault.unavailable(SecretRedactor().redact(message)))
-            } else {
+            case .typed, .success:
                 waiter.resume(returning: lineData)
             }
         }
@@ -359,6 +361,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let px = properties[kCGImagePropertyPixelWidth] as? Int,
                   let py = properties[kCGImagePropertyPixelHeight] as? Int,
+                  BrowserRuntime.validFrame(width: px, height: py, scale: Double(px) / width),
                   abs(Double(px) / width * height - Double(py)) <= 1 else {
                 throw WebTransportFault.unavailable("Web capture does not match the viewport.")
             }
