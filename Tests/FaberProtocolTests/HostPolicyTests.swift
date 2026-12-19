@@ -7,9 +7,10 @@ import FaberProtocol
     }
     let links = [link("outer", 20), link("first", 5), link("tie", 5), link("outside", 3, 30),
                  link("empty", 0), link("text", 2, href: nil)]
-    let result = HostPolicy.links(links, width: 30, height: 30, x: 1, y: 1)
+    let result = HostPolicy.links(links, width: 30, height: 30, x: 0.1, y: 0.1)
     #expect(result.visible.map(\.key) == ["outer", "first", "tie"])
     #expect(result.selected?.key == "first")
+    #expect(HostPolicy.links(links, width: 30, height: 30, x: 1, y: 1).selected == nil)
     #expect(HostPolicy.links([], width: 30, height: 30).selected == nil)
 }
 
