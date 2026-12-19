@@ -1,3 +1,4 @@
+import FaberCore
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -73,7 +74,7 @@ enum WorkbenchMetrics {
     static let filmstripTileHeight: CGFloat = 84
     static let focusStageMinHeight: CGFloat = 360
     static let compareColumnMinWidth: CGFloat = 240
-    static let compareMaxInlineColumns: Int = 3
+    static let compareMaxInlineColumns = WorkbenchPolicy.inlineColumns
     static let reviewCellMinWidth: CGFloat = 216
     static let reviewCellPreviewHeight: CGFloat = 132
     static let badgeHorizontalPadding: CGFloat = 8
@@ -137,7 +138,7 @@ enum WorkbenchMetrics {
     static let copyFeedbackTimeoutNs: UInt64 = 2_000_000_000
     static let digestLineCount: Int = 3
     static let nativeOSCount: Int = 7
-    static let postureDisclosureCount: Int = 6
+    static let postureDisclosureCount = WorkbenchPolicy.fullPostureCount
 
     // MARK: - Typography Display Sizes
     static let microFontSize: CGFloat = 10

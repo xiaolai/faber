@@ -1,3 +1,4 @@
+import FaberCore
 import FaberProtocol
 import Foundation
 import Observation
@@ -183,16 +184,16 @@ final class WorkbenchViewModel {
         orderedCompareCandidates(for: .phone).map(\.platform.displayTitle).joined(separator: " · ")
     }
 
-    func disclosesPosture(for target: WorkbenchTargetState) -> Bool {
-        (target.platform == .android || target.platform == .harmony)
-            && target.declaredFoldablePostures.count == WorkbenchMetrics.postureDisclosureCount
+    private func postureScope(_ target: WorkbenchTargetState) -> WorkbenchPolicy.Scope {
+        WorkbenchPolicy.scope(platform: target.platform, declared: target.declaredFoldablePostures.count)
     }
 
-    /// Foldable Android and HarmonyOS disclose all six postures. Desktop is clamped on apply.
+    func disclosesPosture(for target: WorkbenchTargetState) -> Bool {
+        postureScope(target) == .broadcast
+    }
+
     func postureForBroadcast(to target: WorkbenchTargetState) -> FaberPosture? {
-        guard disclosesPosture(for: target) else { return nil }
-        if selectedPosture == .desktop { return target.posture ?? .phone }
-        return selectedPosture
+        WorkbenchPolicy.broadcast(scope: postureScope(target), selected: selectedPosture, current: target.posture)
     }
 
     // MARK: - Computed Projections
@@ -334,8 +335,7 @@ final class WorkbenchViewModel {
     /// Posture is disclosed strictly when focused target is Android or HarmonyOS and declares foldable postures.
     var shouldDisclosePostureControl: Bool {
         guard let target = focusedTarget else { return false }
-        guard target.platform == .android || target.platform == .harmony else { return false }
-        return !target.declaredFoldablePostures.isEmpty
+        return postureScope(target) != .hidden
     }
 
     var projectPins: [PinRecord] {
@@ -433,18 +433,19 @@ final class WorkbenchViewModel {
     @discardableResult
     func addCompareTarget(_ targetId: String) -> String? {
         guard let target = targetState(id: targetId) else { return nil }
-        if !allowCrossClassCompare && target.deviceClass != selectedDeviceClass {
+        switch WorkbenchPolicy.admission(
+            count: compareTargetIds.count, duplicate: compareTargetIds.contains(targetId),
+            sameClass: target.deviceClass == selectedDeviceClass, crossClass: allowCrossClassCompare
+        ) {
+        case .reject:
             return nil
-        }
-        if compareTargetIds.contains(targetId) {
+        case .append:
+            compareTargetIds.append(targetId)
             return nil
-        }
-        if compareTargetIds.count >= WorkbenchMetrics.compareMaxInlineColumns {
+        case .overflow:
             compareOverflowRequests.append(targetId)
             return targetId
         }
-        compareTargetIds.append(targetId)
-        return nil
     }
 
     func removeCompareTarget(_ targetId: String) {

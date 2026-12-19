@@ -1,0 +1,56 @@
+#[total]
+pub fn admission(count: u64, duplicate: u64, same: u64, cross: u64) -> u64
+    ensures { 0 < duplicate → result ≡ 0 }
+    ensures { same ≡ 0 → cross ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → count < 3 }
+    ensures { result ≡ 2 → 2 < count }
+    ensures { 0 < result → (duplicate ≡ 0) × ((same ≡ 1) ⊎ (cross ≡ 1)) }
+    ensures { duplicate ≡ 0 → (same ≡ 1) ⊎ (cross ≡ 1) → 0 < result }
+{
+    if (duplicate != 0) | ((same != 1) & (cross != 1)) { 0 }
+    else if count < 3 { 1 } else { 2 }
+}
+
+#[total]
+pub fn scope(platform: u64, declared: u64) -> u64
+    ensures { 0 < result → ((platform ≡ 1) ⊎ (platform ≡ 2)) × (0 < declared) }
+    ensures { result ≡ 2 → declared ≡ 6 }
+    ensures { (platform ≡ 1) ⊎ (platform ≡ 2) → declared ≡ 6 → result ≡ 2 }
+    ensures { result ≡ 1 → (declared < 6) ⊎ (6 < declared) }
+{
+    if ((platform != 1) & (platform != 2)) | (declared == 0) { 0 }
+    else if declared == 6 { 2 } else { 1 }
+}
+
+#[total]
+pub fn broadcast(level: u64, selected: u64, current: u64) -> u64
+    ensures { 0 < result → level ≡ 2 }
+    ensures { result < 7 }
+    ensures { level ≡ 2 → selected ≡ 1 → current ≡ 0 → result ≡ 2 }
+    ensures { level ≡ 2 → selected ≡ 1 → 0 < current → current < 7 → result ≡ current }
+    ensures { level ≡ 2 → 1 < selected → selected < 7 → current < 7 → result ≡ selected }
+{
+    if (level != 2) | (selected == 0) | (selected > 6) | (current > 6) { 0 }
+    else if selected != 1 { selected }
+    else if current == 0 { 2 } else { current }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let count: u64 = fields.next().unwrap().parse().unwrap();
+        let duplicate: u64 = fields.next().unwrap().parse().unwrap();
+        let same: u64 = fields.next().unwrap().parse().unwrap();
+        let cross: u64 = fields.next().unwrap().parse().unwrap();
+        let platform: u64 = fields.next().unwrap().parse().unwrap();
+        let declared: u64 = fields.next().unwrap().parse().unwrap();
+        let selected: u64 = fields.next().unwrap().parse().unwrap();
+        let current: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        let level = scope(platform, declared);
+        println!("{} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current));
+    }
+}

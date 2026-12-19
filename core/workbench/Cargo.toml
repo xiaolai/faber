@@ -1,0 +1,6 @@
+[package]
+name = "faber-workbench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Compare target admission and workbench capability decisions"

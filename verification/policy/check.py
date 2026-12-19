@@ -4,7 +4,7 @@ import json
 import math
 import struct
 import subprocess
-import sys
+import argparse
 
 
 def run(args, data):
@@ -35,4 +35,8 @@ def main(model, rust):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--rust", required=True)
+    args = parser.parse_args()
+    main(args.model, args.rust)

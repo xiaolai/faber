@@ -1,0 +1,22 @@
+# Compare and posture decisions
+
+Run `cargo run --frozen --manifest-path core/Cargo.toml -p faber-workbench -- --json` with eight
+unsigned integers per input line.
+
+```text
+count duplicate same_class cross_class platform declared selected current
+```
+
+The count is the number of existing columns. The next three fields are 0 or 1.
+Platform 1 means Android, 2 means HarmonyOS, 0 covers other platforms.
+Declared is the number of postures on the target. The host maps desktop, phone,
+tablet, folded, unfolded and half-open to 1 through 6. Current may be 0 for absent.
+
+A duplicate or an unapproved class mismatch yields admission 0. Admission 1
+appends a column and 2 opens an overflow window. Scope 0 hides posture controls,
+1 enables only the focused control and 2 also enables column controls and
+broadcast. Broadcast 0 means no action. Desktop requests retain the existing
+posture or use phone if absent. The host looks up the target before invoking
+the policy and applies the returned decision.
+
+For example, `3 0 1 0 1 6 1 4` gives `{"admission":2,"scope":2,"broadcast":4}`.

@@ -7,7 +7,7 @@ From the repository root, use a dedicated output directory and the pinned upstre
 out=$(mktemp -d)
 bash verification/policy/prove.sh "$RATTLE_SOURCE" "$out/optical"
 cargo build --manifest-path core/Cargo.toml --frozen --release -p faber-policy
-python3 verification/policy/check.py "$out/optical" core/target/release/faber-policy
+python3 verification/policy/check.py --model "$out/optical" --rust core/target/release/faber-policy
 ```
 
 The four total functions carry nine postconditions. The model compares the unsigned
