@@ -1,6 +1,4 @@
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 public struct AuditFinding: Codable, Hashable, Sendable {
     public enum Tier: String, Codable, Sendable { case `static`, runtime, rubric }
@@ -21,12 +19,8 @@ public struct AuditFinding: Codable, Hashable, Sendable {
     public let mutedReason, officialCitation, nativeFix: String?
 
     public var isBlocking: Bool {
-        #if FABER_RUST_CORE
         faber_audit_blocks_v1(confidence == .measured ? 1 : 0, tier == .rubric ? 1 : 0,
                               severity == .error ? 1 : 0, mutedReason == nil ? 0 : 1) == 1
-        #else
-        confidence == .measured && tier != .rubric && severity == .error && mutedReason == nil
-        #endif
     }
 
     public init(ruleId: String, tier: Tier, severity: Severity, confidence: Confidence, message: String,
@@ -97,7 +91,6 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
         self.findings = findings
         self.skipReason = skipReason
         self.rubric = rubric
-        #if FABER_RUST_CORE
         let code = faber_audit_result_v1(skipReason == nil ? 0 : 1, findings.contains(where: \.isBlocking) ? 1 : 0)
         switch code {
         case 0: status = .pass
@@ -106,15 +99,6 @@ public struct AuditReceipt: Codable, Hashable, Sendable {
         default: throw AgentContractError.invalid("unknown audit verdict")
         }
         exitCode = Int(code)
-        #else
-        if skipReason != nil {
-            (status, exitCode) = (.skipped, 3)
-        } else if findings.contains(where: \.isBlocking) {
-            (status, exitCode) = (.fail, 1)
-        } else {
-            (status, exitCode) = (.pass, 0)
-        }
-        #endif
     }
 
     public init(from decoder: Decoder) throws {

@@ -1,6 +1,4 @@
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 import FaberProtocol
 import FaberSpecRegistry
 import Foundation
@@ -464,7 +462,6 @@ extension InProcessStaticAuditor {
             }
         }
         let hasToolkitEvidence = evidence.keys.contains { desktop == .gnome || $0.hasPrefix("Kirigami.") }
-        #if FABER_RUST_CORE
         let code = faber_desktop_verdict_v1(UInt64(findings.count), hasToolkitEvidence ? 1 : 0)
         let verdict: AuditVerdict
         switch code {
@@ -474,10 +471,6 @@ extension InProcessStaticAuditor {
         default: throw DesktopSourceError("Unknown desktop source audit verdict")
         }
         let exitCode = Int(faber_desktop_exit_v1(code, strict ? 1 : 0))
-        #else
-        let verdict: AuditVerdict = !findings.isEmpty ? .fail : (hasToolkitEvidence ? .pass : .reviewRequired)
-        let exitCode = strict && verdict == .fail ? 1 : 0
-        #endif
         let scope = "Built-in \(desktop.title) source checks only. No visual verification or project guideline evaluation."
         return UnifiedAuditReceipt(
             verdict: verdict, exitCode: exitCode, platform: "linux", strict: strict,

@@ -1,7 +1,5 @@
 import Foundation
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 /// An optional desktop profile within the Linux platform.
 public enum LinuxDesktop: String, Codable, CaseIterable, Sendable {
@@ -203,7 +201,6 @@ extension FaberManifest {
 
     /// Referential and geometric constraints that JSON Schema cannot express.
     func validate() throws {
-        #if FABER_RUST_CORE
         // Codable supplies defaults and wire types. Normalize identifiers using
         // the same canonical equivalence as Swift dictionary lookup.
         let data = try JSONEncoder().encode(self)
@@ -219,79 +216,6 @@ extension FaberManifest {
             }
         }
         guard valid == 1 else { throw ManifestError(message) }
-        #else
-        guard version == Self.currentVersion else { throw ManifestError("Unsupported faber.yaml version \(version)") }
-        guard !project.id.isBlank, !project.name.isBlank else { throw ManifestError("A project needs an id and name") }
-        guard tokenPrefixes?.contains(where: \.isBlank) != true else {
-            throw ManifestError("token_prefixes entries must be non-blank")
-        }
-        guard exclude?.contains(where: \.isBlank) != true else {
-            throw ManifestError("exclude entries must be non-blank")
-        }
-        guard tokenFiles?.contains(where: \.isBlank) != true else {
-            throw ManifestError("token_files entries must be non-blank")
-        }
-        guard !targets.isEmpty else { throw ManifestError("At least one target is required") }
-        for (id, target) in targets {
-            guard !id.isBlank, id != "title", target.app?.isBlank != true,
-                  target.sourcePaths?.contains(where: \.isBlank) != true else {
-                throw ManifestError("Invalid id, app or source path in targets.\(id)")
-            }
-            guard ProjectTargetPolicy(platform: target.platform, posture: target.posture).validPosture else {
-                throw ManifestError("Invalid posture for targets.\(id)")
-            }
-            if let size = target.viewport, size.count != 2 || !size.allSatisfy({ (1...65535).contains($0) }) {
-                throw ManifestError("targets.\(id).viewport must contain two dimensions in 1...65535")
-            }
-        }
-        for (id, bindings) in fixtures {
-            guard !id.isBlank, !bindings.isEmpty, bindings.allSatisfy({ targets[$0.key] != nil && $0.value.ready?.isBlank != true }) else {
-                throw ManifestError("Invalid target or ready marker in fixtures.\(id)")
-            }
-        }
-        for (id, route) in routes {
-            guard !id.isBlank, !route.title.isBlank, !route.targets.isEmpty else { throw ManifestError("Invalid route \(id)") }
-            for (target, binding) in route.targets {
-                guard targets[target] != nil, !binding.open.isBlank, binding.ready?.isBlank != true,
-                      binding.fixtures?.keys.allSatisfy({ fixtures[$0]?[target] != nil }) != false else {
-                    throw ManifestError("Invalid binding in routes.\(id).\(target)")
-                }
-            }
-        }
-        for (id, steps) in flows {
-            guard !id.isBlank, !steps.isEmpty else { throw ManifestError("Empty flow or id in flows.\(id)") }
-            // A step can observe a route that has no direct open binding.
-            for step in steps {
-                guard !step.from.isBlank, !step.to.isBlank, step.expect?.route?.isBlank != true,
-                      (step.action.durationMs ?? 0) >= 0 else { throw ManifestError("Invalid step in flows.\(id)") }
-                let action = step.action
-                switch action.op {
-                case .tap where action.target?.isBlank != false && (action.x == nil || action.y == nil),
-                     .scroll where action.delta?.count != 2,
-                     .type where action.text?.isEmpty != false,
-                     .key where action.key?.isBlank != false,
-                     .posture where action.posture == nil,
-                     .swipe where [action.x, action.y, action.endX, action.endY].contains(nil):
-                    throw ManifestError("Missing \(action.op.rawValue) argument in flows.\(id)")
-                default: break
-                }
-            }
-        }
-        for (id, cell) in matrix {
-            guard !id.isBlank, targets[cell.target] != nil, routes[cell.route]?.targets[cell.target] != nil,
-                  (cell.textScale ?? 1) > 0, cell.locale?.isBlank != true,
-                  cell.fixture.map({ fixtures[$0]?[cell.target] != nil }) != false else {
-                throw ManifestError("Invalid target, route, fixture, scale or locale in matrix.\(id)")
-            }
-        }
-        for region in diff?.ignoreRegions ?? [] {
-            let r = region.rect
-            guard targets[region.target] != nil, routes[region.route]?.targets[region.target] != nil, !region.reason.isBlank,
-                  r.count == 4, r[0] >= 0, r[1] >= 0, r[2] > 0, r[3] > 0, r[0] + r[2] <= 1, r[1] + r[3] <= 1 else {
-                throw ManifestError("Invalid binding or normalized rectangle in diff.ignoreRegions for \(region.route)")
-            }
-        }
-        #endif
     }
 }
 

@@ -1,6 +1,5 @@
 #if !FABER_APP_STORE
 import Foundation
-#if FABER_RUST_CORE
 import FaberRust
 
 private final class ReviewTransactionPort {
@@ -22,14 +21,12 @@ private final class ReviewTransactionPort {
         }
     }
 }
-#endif
 
 extension SQLiteLedger {
     func reviewTransaction<T>(_ body: () throws -> T) throws -> T {
         try lock.withLock {
             let before = reviewActivity
             do {
-                #if FABER_RUST_CORE
                 return try withoutActuallyEscaping(body) { apply in
                     var value: T?
                     let port = ReviewTransactionPort { [self] step in
@@ -48,17 +45,6 @@ extension SQLiteLedger {
                     guard committed == 1, let value else { throw Failure.corruptRecord }
                     return value
                 }
-                #else
-                try query("BEGIN IMMEDIATE")
-                do {
-                    let value = try body()
-                    try query("COMMIT")
-                    return value
-                } catch {
-                    try query("ROLLBACK")
-                    throw error
-                }
-                #endif
             } catch {
                 reviewActivity = before
                 throw error

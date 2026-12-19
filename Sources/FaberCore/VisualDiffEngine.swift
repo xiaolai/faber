@@ -1,6 +1,4 @@
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 import CoreGraphics
 import CoreText
 import Foundation
@@ -401,7 +399,6 @@ public enum VisualDiffEngine {
         let afterRGBA = try renderRGBA(image: afterImage, canvasWidth: canvasWidth, canvasHeight: canvasHeight)
 
         let totalPixels = canvasWidth * canvasHeight
-        #if FABER_RUST_CORE
         var heatmapRGBA = [UInt8](repeating: 0, count: totalPixels * 4)
         let metrics = heatmapRGBA.withUnsafeMutableBufferPointer { buffer in
             compareRGBA(beforeRGBA, afterRGBA, canvasWidth, canvasHeight, ignoreRegions,
@@ -416,75 +413,9 @@ public enum VisualDiffEngine {
         }
         let pixelDiffRatio = Double(metrics.changed) / Double(metrics.evaluated)
         let rawSSIM = metrics.ssim
-        #else
-        var evaluatedPixels = 0
-        var diffPixels = 0
-        var heatmapRGBA = [UInt8](repeating: 0, count: totalPixels * 4)
-        let hasIgnore = !ignoreRegions.isEmpty
-
-        for py in 0..<canvasHeight {
-            let rowBase = py * canvasWidth
-            for px in 0..<canvasWidth {
-                let idx = rowBase + px
-                let offset = idx * 4
-
-                if hasIgnore && ignoreRegions.contains(where: { $0.contains(px: px, py: py) }) {
-                    // Cool slate-blue tint indicating an ignored dynamic region.
-                    heatmapRGBA[offset] = 48
-                    heatmapRGBA[offset + 1] = 62
-                    heatmapRGBA[offset + 2] = 84
-                    heatmapRGBA[offset + 3] = 255
-                    continue
-                }
-
-                evaluatedPixels += 1
-                let dr = abs(Int(beforeRGBA[offset]) - Int(afterRGBA[offset]))
-                let dg = abs(Int(beforeRGBA[offset + 1]) - Int(afterRGBA[offset + 1]))
-                let db = abs(Int(beforeRGBA[offset + 2]) - Int(afterRGBA[offset + 2]))
-                let da = abs(Int(beforeRGBA[offset + 3]) - Int(afterRGBA[offset + 3]))
-                let maxDelta = max(max(dr, dg), max(db, da))
-
-                if maxDelta > Int(channelTolerance) {
-                    diffPixels += 1
-                    // Vivid crimson/magenta highlight scaled by delta intensity.
-                    let intensity = min(1.0, max(0.45, Double(maxDelta) / 255.0))
-                    heatmapRGBA[offset] = 255
-                    heatmapRGBA[offset + 1] = UInt8(clamping: Int((1.0 - intensity) * 70.0))
-                    heatmapRGBA[offset + 2] = UInt8(clamping: Int(85.0 + (1.0 - intensity) * 60.0))
-                    heatmapRGBA[offset + 3] = 255
-                } else {
-                    // Dimmed grayscale backdrop of after image for spatial context.
-                    let red = 0.299 * Double(afterRGBA[offset])
-                    let green = 0.587 * Double(afterRGBA[offset + 1])
-                    let blue = 0.114 * Double(afterRGBA[offset + 2])
-                    let lum = Int(red + green + blue)
-                    let dimmed = UInt8(clamping: Int(Double(lum) * 0.28) + 14)
-                    heatmapRGBA[offset] = dimmed
-                    heatmapRGBA[offset + 1] = dimmed
-                    heatmapRGBA[offset + 2] = dimmed
-                    heatmapRGBA[offset + 3] = 255
-                }
-            }
-        }
-
-        guard evaluatedPixels > 0 else { throw VisualDiffError.fullyMaskedImage }
-        guard allowSparseCoverage || Double(evaluatedPixels) / Double(totalPixels) >= 0.10 else {
-            throw VisualDiffError.insufficientCoverage
-        }
-        let pixelDiffRatio = Double(diffPixels) / Double(evaluatedPixels)
-        #endif
         let roundedRatio = (pixelDiffRatio * 1_000_000.0).rounded() / 1_000_000.0
         let roundedPercent = (pixelDiffRatio * 10_000.0).rounded() / 100.0
 
-        #if !FABER_RUST_CORE
-        guard let rawSSIM = measuredSSIM(
-            beforeRGBA: beforeRGBA,
-            afterRGBA: afterRGBA,
-            width: canvasWidth,
-            height: canvasHeight,
-            ignoreRegions: ignoreRegions
-        ) else { throw VisualDiffError.fullyMaskedImage }
-        #endif
         let roundedSSIM = (rawSSIM * 1_000_000.0).rounded() / 1_000_000.0
 
         let hashBefore = try computeDHash64(image: beforeImage)
@@ -565,7 +496,6 @@ public enum VisualDiffEngine {
                      height: height, ignoreRegions: ignoreRegions) ?? 0
     }
 
-    #if FABER_RUST_CORE
     private static func measuredSSIM(
         beforeRGBA: [UInt8], afterRGBA: [UInt8], width: Int, height: Int, ignoreRegions: [IgnoreRegion]
     ) -> Double? {
@@ -593,105 +523,6 @@ public enum VisualDiffEngine {
                                     heatmap, tolerance, sparse ? 1 : 0)
         }
     }
-    #else
-    private static func measuredSSIM(
-        beforeRGBA: [UInt8], afterRGBA: [UInt8], width: Int, height: Int, ignoreRegions: [IgnoreRegion]
-    ) -> Double? {
-        guard width > 0, height > 0, width <= min(beforeRGBA.count, afterRGBA.count) / 4 / height
-        else { return nil }
-        let totalPixels = width * height
-
-        let c1 = 6.5025   // (0.01 * 255)^2
-        let c2 = 58.5225  // (0.03 * 255)^2
-
-        var ignoredMask = ignoreRegions.isEmpty ? [Bool]() : [Bool](repeating: false, count: totalPixels)
-        let hasIgnore = !ignoreRegions.isEmpty
-        if hasIgnore {
-            for py in 0..<height {
-                let rowBase = py * width
-                for px in 0..<width {
-                    if ignoreRegions.contains(where: { $0.contains(px: px, py: py) }) {
-                        ignoredMask[rowBase + px] = true
-                    }
-                }
-            }
-        }
-
-        let windowSize = min(8, min(width, height))
-        let stride: Int
-        if max(width, height) >= 512 {
-            stride = 4
-        } else if max(width, height) >= 128 {
-            stride = 2
-        } else {
-            stride = 1
-        }
-
-        var ssimSum = 0.0
-        var windowCount = 0
-
-        var y = 0
-        while y <= height - windowSize {
-            var x = 0
-            while x <= width - windowSize {
-                var sumAR = 0.0, sumBR = 0.0, sumAAR = 0.0, sumBBR = 0.0, sumABR = 0.0
-                var sumAG = 0.0, sumBG = 0.0, sumAAG = 0.0, sumBBG = 0.0, sumABG = 0.0
-                var sumABl = 0.0, sumBBl = 0.0, sumAABl = 0.0, sumBBBl = 0.0, sumABBl = 0.0
-                var count = 0
-
-                for wy in 0..<windowSize {
-                    let rowBase = (y + wy) * width + x
-                    for wx in 0..<windowSize {
-                        let idx = rowBase + wx
-                        if hasIgnore && ignoredMask[idx] {
-                            continue
-                        }
-                        let off = idx * 4
-                        let aR = Double(beforeRGBA[off])
-                        let aG = Double(beforeRGBA[off + 1])
-                        let aB = Double(beforeRGBA[off + 2])
-                        let bR = Double(afterRGBA[off])
-                        let bG = Double(afterRGBA[off + 1])
-                        let bB = Double(afterRGBA[off + 2])
-
-                        sumAR += aR; sumBR += bR; sumAAR += aR * aR; sumBBR += bR * bR; sumABR += aR * bR
-                        sumAG += aG; sumBG += bG; sumAAG += aG * aG; sumBBG += bG * bG; sumABG += aG * bG
-                        sumABl += aB; sumBBl += bB; sumAABl += aB * aB; sumBBBl += bB * bB; sumABBl += aB * bB
-                        count += 1
-                    }
-                }
-
-                if count > 0 {
-                    let invN = 1.0 / Double(count)
-
-                    func channelSSIM(_ sA: Double, _ sB: Double, _ sAA: Double, _ sBB: Double, _ sAB: Double) -> Double {
-                        let muA = sA * invN
-                        let muB = sB * invN
-                        let varA = max(0.0, sAA * invN - muA * muA)
-                        let varB = max(0.0, sBB * invN - muB * muB)
-                        let covAB = sAB * invN - muA * muB
-                        let num = (2.0 * muA * muB + c1) * (2.0 * covAB + c2)
-                        let den = (muA * muA + muB * muB + c1) * (varA + varB + c2)
-                        return den > 0.0 ? max(0.0, min(1.0, num / den)) : 1.0
-                    }
-
-                    let rSSIM = channelSSIM(sumAR, sumBR, sumAAR, sumBBR, sumABR)
-                    let gSSIM = channelSSIM(sumAG, sumBG, sumAAG, sumBBG, sumABG)
-                    let bSSIM = channelSSIM(sumABl, sumBBl, sumAABl, sumBBBl, sumABBl)
-                    ssimSum += (rSSIM + gSSIM + bSSIM) / 3.0
-                    windowCount += 1
-                }
-
-                x += stride
-            }
-            y += stride
-        }
-
-        guard windowCount > 0 else { return nil }
-        return max(0.0, min(1.0, ssimSum / Double(windowCount)))
-    }
-
-    #endif
 
     /// Compares two audit run directories (or two direct image files) and emits an aggregate `AuditDiffReceipt`.
     public static func diffAuditRuns(

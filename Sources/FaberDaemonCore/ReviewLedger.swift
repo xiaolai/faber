@@ -2,9 +2,7 @@
 import FaberProtocol
 import Foundation
 import SQLite3
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 /// An event page is valid only if every durable cursor and decoded event
 /// agrees with the contiguous range derived from this transaction's head.
@@ -13,21 +11,12 @@ private struct ReviewEventWindow {
 
     init(head: Int, position: Int, history: Bool) throws {
         guard head >= 0, position >= 0 else { throw SQLiteLedger.Failure.corruptRecord }
-        #if FABER_RUST_CORE
         let w = faber_review_window_v1(UInt64(head), UInt64(position), history ? 1 : 0)
         guard w.page != 0 else { throw ReviewFailure.conflict("Cursor is ahead of the review.") }
         first = Int(w.first)
         cursor = Int(w.cursor)
         count = Int(w.count)
         page = Int(w.page)
-        #else
-        guard history || position <= head else { throw ReviewFailure.conflict("Cursor is ahead of the review.") }
-        page = 100
-        let remaining = max(head - position, 0)
-        count = min(page, remaining)
-        cursor = history ? remaining : position + count
-        first = count == 0 ? 0 : cursor - count + 1
-        #endif
     }
 }
 
@@ -55,11 +44,7 @@ extension SQLiteLedger {
                              [profile, root])
         guard let raw = used.first?[0], let count = Int(raw) else { throw Failure.corruptRecord }
         guard bytes > 0, count >= 0 else { throw Failure.corruptRecord }
-        #if FABER_RUST_CORE
         guard faber_review_fits_v1(UInt64(count), UInt64(bytes)) == 1 else { return false }
-        #else
-        guard count <= 2 * 1024 * 1024 * 1024 - bytes else { return false }
-        #endif
         if commit {
             try query(ReviewStatement.charge.sql(), key + [String(bytes)])
         }
@@ -162,11 +147,7 @@ extension SQLiteLedger {
         receipt.issues = try issues.prefix(window.page).reversed().map { try reviewDecode($0[0]) }
         receipt.events = try decodeEvents(Array(events.prefix(window.page).reversed()), output: output, window: window)
         let largest = max(revisions.count, issues.count, events.count)
-        #if FABER_RUST_CORE
         let stride = Int(faber_review_page_v1(UInt64(largest)))
-        #else
-        let stride = largest > 100 ? 100 : 0
-        #endif
         guard offset >= 0, offset <= Int.max - stride else { throw Failure.corruptRecord }
         receipt.nextOffset = stride == 0 ? nil : offset + stride
     }

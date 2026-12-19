@@ -1,7 +1,5 @@
 import Foundation
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 public struct IconTargetOutput: Codable, Sendable {
     public let target: String
@@ -45,7 +43,6 @@ public enum IconExportWorkflow {
         var seen = Set<PlatformTarget>()
         let unique = targets.filter { seen.insert($0).inserted }
         var steps: [Effect] = []
-        #if FABER_RUST_CORE
         let ids = unique.reversed().reduce(UInt64(0)) { $0 << 4 | UInt64(IconPolicy.platformID($1)) }
         var packed = faber_icon_export_plan_v1(ids, previews ? 1 : 0)
         while packed != 0 {
@@ -54,35 +51,11 @@ public enum IconExportWorkflow {
             packed >>= 4
         }
         guard steps.last == .publish else { throw CocoaError(.coderInvalidValue) }
-        #else
-        if unique.contains(.apple) {
-            steps = [.icon, .car, .appSet, .legacy, .menu]
-            if previews { steps.append(.previews) }
-        }
-        let cross = unique.compactMap(ExportTarget.init(platformTarget:))
-        if !cross.isEmpty {
-            steps.append(cross.contains(.linux) || cross.contains(.windows) ? .traySource : .source)
-            for platform in cross {
-                switch platform {
-                case .android: steps.append(.android)
-                case .windows: steps.append(.windows)
-                case .linux: steps.append(.linux)
-                case .harmony: steps.append(.harmony)
-                case .web: steps.append(.web)
-                }
-            }
-        }
-        steps.append(.publish)
-        #endif
         return steps
     }
 
     static func canPublish(requireCar: Bool, carFailed: Bool, failed: Bool) -> Bool {
-        #if FABER_RUST_CORE
         faber_icon_publish_v1(requireCar ? 1 : 0, carFailed ? 1 : 0, failed ? 1 : 0) == 1
-        #else
-        !failed && !(requireCar && carFailed)
-        #endif
     }
 
     public static func export(

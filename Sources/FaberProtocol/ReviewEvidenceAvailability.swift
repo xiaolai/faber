@@ -1,7 +1,5 @@
 import Foundation
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 #if canImport(ImageIO)
 import ImageIO
 #endif
@@ -232,15 +230,8 @@ public enum ReviewEvidenceAvailability {
             && $0.hasReadableBefore && $0.hasReadableAfter }.count
         let incompleteCount = states.count - failCount - passCount
         let code: UInt8
-        #if FABER_RUST_CORE
         code = faber_matrix_summary_v1(!states.isEmpty, captureOnly, observed == states.count,
                                        failCount > 0, passCount == states.count)
-        #else
-        if states.isEmpty { code = 0 }
-        else if captureOnly { code = observed == states.count ? 3 : 4 }
-        else if failCount > 0 { code = 2 }
-        else { code = incompleteCount > 0 ? 0 : 1 }
-        #endif
         if states.isEmpty { return ("INCOMPARABLE", "0 cells — empty matrix cannot pass") }
         if code == 3 || code == 4 {
             return (code == 3 ? "OBSERVED" : "INCOMPLETE", "\(observed)/\(states.count) cells observed (capture-only, unverified)")

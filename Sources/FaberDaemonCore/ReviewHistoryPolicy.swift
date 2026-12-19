@@ -1,10 +1,7 @@
 #if !FABER_APP_STORE
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 import FaberProtocol
 
-#if FABER_RUST_CORE
 private extension ReviewOp {
     var historyCode: UInt32 {
         switch self {
@@ -19,7 +16,6 @@ private extension ReviewOp {
         }
     }
 }
-#endif
 
 /// Facts are collected in the commit transaction, including a fresh head read
 /// after the potentially slow file capture. Swift retains the opaque identifiers.
@@ -36,7 +32,6 @@ struct ReviewHistoryPlan {
         let prior = head?.sequence ?? 0
         guard prior >= 0 else { throw ReviewFailure.invalid }
         let conflict = ReviewFailure.conflict("The selected output changed during capture.")
-        #if FABER_RUST_CORE
         let plan = faber_review_history_v1(FaberHistoryInput(
             sequence: UInt64(prior), op: request.op.historyCode,
             following: current.following ? 1 : 0, foreground: current.foregroundOnly == true ? 1 : 0,
@@ -59,31 +54,6 @@ struct ReviewHistoryPlan {
         refreshActivity = plan.refresh_activity == 1
         insertRevision = plan.insert_revision == 1
         appendEvent = plan.append_event == 1
-        #else
-        guard sameHead, !automatic || current.following else { throw conflict }
-        if isNew, let failure { throw failure }
-        switch request.op {
-        case .open:
-            following = request.following ?? true
-            let persistent = !isNew && original.following && original.foregroundOnly != true
-            foreground = request.foreground == true && !persistent
-        case .follow:
-            following = true
-            foreground = request.foreground == true
-        case .observe:
-            following = current.following
-            foreground = current.foregroundOnly == true
-        default:
-            following = false
-            foreground = current.foregroundOnly == true
-        }
-        revoked = request.op == .revokeAccess
-        refreshActivity = following && foreground
-        insertRevision = capturedDigest != nil && !duplicate
-        guard !insertRevision || prior < Int.max else { throw ReviewFailure.invalid }
-        sequence = prior + (insertRevision ? 1 : 0)
-        appendEvent = !automatic || insertRevision || problemChanged
-        #endif
     }
 
     func apply(to output: inout ReviewOutput) {
@@ -97,20 +67,12 @@ struct ReviewReceiptPlan {
     let includeOutput, includeRevision, saveOperation: Bool
     init(_ op: ReviewOp, cursor: Int, append: Bool, automatic: Bool) throws {
         guard cursor >= 0 else { throw ReviewFailure.invalid }
-        #if FABER_RUST_CORE
         let plan = faber_review_receipt_v1(UInt64(cursor), op.historyCode, append ? 1 : 0, automatic ? 1 : 0)
         guard plan.status == FABER_HISTORY_OK, let next = Int(exactly: plan.cursor) else { throw ReviewFailure.invalid }
         self.cursor = next
         includeOutput = plan.include_output == 1
         includeRevision = plan.include_revision == 1
         saveOperation = plan.save_operation == 1
-        #else
-        guard !append || cursor < Int.max else { throw ReviewFailure.invalid }
-        self.cursor = cursor + (append ? 1 : 0)
-        includeOutput = op != .revokeAccess
-        includeRevision = op != .deliver && includeOutput
-        saveOperation = !automatic
-        #endif
     }
 }
 #endif

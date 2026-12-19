@@ -1,6 +1,4 @@
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 import FaberProtocol
 import FaberSpecRegistry
 import Foundation
@@ -2159,15 +2157,7 @@ extension SQLiteLedger {
         let identity = lease.epoch == epoch && lease.leaseGeneration == leaseGeneration
         let expired = lease.expiresAt <= now
         let decision: UInt32
-        #if FABER_RUST_CORE
         decision = faber_design_write_v1(lease.closed, expired, lease.frozen, allowFrozen, sameWriter, identity)
-        #else
-        if lease.closed || expired { decision = 1 }
-        else if lease.frozen && !allowFrozen { decision = 2 }
-        else if !sameWriter { decision = 3 }
-        else if !identity { decision = 4 }
-        else { decision = 0 }
-        #endif
         switch decision {
         case 0: return lease
         case 1:
@@ -2291,15 +2281,7 @@ extension SQLiteLedger {
         let isExpired = lease.closed || lease.expiresAt <= now
         let generationMatches = historical.epoch == lease.epoch && historical.leaseGeneration == lease.leaseGeneration
         let decision: UInt32
-        #if FABER_RUST_CORE
         decision = faber_design_replay_v1(lease.closed, lease.expiresAt <= now, lease.frozen, generationMatches)
-        #else
-        if lease.closed { decision = 1 }
-        else if lease.frozen { decision = 2 }
-        else if isExpired { decision = 3 }
-        else if !generationMatches { decision = 4 }
-        else { decision = 0 }
-        #endif
         let currentStatus: String
         switch decision {
         case 0, 4: currentStatus = "active"

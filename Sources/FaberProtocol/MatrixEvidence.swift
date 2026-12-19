@@ -1,7 +1,5 @@
 import Foundation
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 extension ReviewEvidenceAvailability {
     package struct Assessment: Equatable {
@@ -25,16 +23,7 @@ extension ReviewEvidenceAvailability {
         let fail = raw == "FAIL" || legacy == false
         let pass = raw == "PASS" || legacy == true
         let code: UInt8
-        #if FABER_RUST_CORE
         code = faber_matrix_cell_v1(skip, missing != nil, observed, before, after, blocked, fail, pass)
-        #else
-        if skip { code = 4 }
-        else if missing != nil { code = 0 }
-        else if observed && after { code = 3 }
-        else if observed || blocked || !before || !after { code = 0 }
-        else if fail { code = 2 }
-        else { code = pass ? 1 : 0 }
-        #endif
         switch code {
         case 1: return Assessment(status: "pass", reason: nil)
         case 2: return Assessment(status: "fail", reason: nil)

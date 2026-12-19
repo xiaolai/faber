@@ -1,8 +1,6 @@
 import CoreGraphics
 import Foundation
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 /// Severity level for an automated `OpticalCraftAuditor` diagnostic.
 public enum OpticalCraftSeverity: String, Codable, CaseIterable, Sendable, Hashable {
@@ -88,38 +86,19 @@ public struct OpticalCraftReport: Codable, Equatable, Sendable {
 /// 3. Android `66/108dp` Adaptive and W3C `80%` PWA Maskable safe-zone clipping.
 /// 4. Foreground-vs-background WCAG 2.1 relative luminance contrast (`< 2.5:1`) in Light & Dark modes.
 public enum OpticalCraftAuditor {
-    #if FABER_RUST_CORE
     public static let minInkCoverage16px = faber_optical_limit_v1(0)
     public static let minStrokeSurvival18px = faber_optical_limit_v1(1)
     public static let maxSafeZoneOverflowRatio = faber_optical_limit_v1(2)
     public static let minContrastRatio = faber_optical_limit_v1(3)
-    #else
-    public static let minInkCoverage16px: Double = 0.35
-    public static let minStrokeSurvival18px: Double = 0.60
-    public static let maxSafeZoneOverflowRatio: Double = 0.02
-    public static let minContrastRatio: Double = 2.5
-
-    #endif
 
     static func checks(coverage: Double, survival: Double, android: Double, pwa: Double,
                        light: Double?, dark: Double?) -> Set<OpticalCraftCheckID> {
-        #if FABER_RUST_CORE
         let bits = faber_optical_warnings_v1(coverage, survival, android, pwa, light ?? 0, dark ?? 0)
         let ids: [OpticalCraftCheckID] = [
             .tinySizeTooSmall, .thinStrokeCollapse, .androidSafeZoneClipping,
             .pwaMaskableSafeZoneClipping, .lowLightContrast, .lowDarkContrast
         ]
         return Set(ids.enumerated().compactMap { bits & (1 << $0.offset) == 0 ? nil : $0.element })
-        #else
-        var flags = Set<OpticalCraftCheckID>()
-        if coverage < minInkCoverage16px { flags.insert(.tinySizeTooSmall) }
-        if survival < minStrokeSurvival18px { flags.insert(.thinStrokeCollapse) }
-        if android > maxSafeZoneOverflowRatio { flags.insert(.androidSafeZoneClipping) }
-        if pwa > maxSafeZoneOverflowRatio { flags.insert(.pwaMaskableSafeZoneClipping) }
-        if let light, light < minContrastRatio { flags.insert(.lowLightContrast) }
-        if let dark, dark < minContrastRatio { flags.insert(.lowDarkContrast) }
-        return flags
-        #endif
     }
 
     private static var sRGBColorSpace: CGColorSpace {

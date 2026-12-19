@@ -1,8 +1,6 @@
 import Foundation
 import ImageIO
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 /// Snapshot policy and host file operations shared by document clients.
 public enum IconSession {
@@ -49,11 +47,7 @@ public enum IconSession {
     }
 
     public static func shouldRegisterUndo(from previous: BackgroundSpec, to next: BackgroundSpec, modeChanged: Bool) -> Bool {
-        #if FABER_RUST_CORE
         faber_icon_undo_v1(previous != next ? 1 : 0, modeChanged ? 1 : 0) == 1
-        #else
-        previous != next || modeChanged
-        #endif
     }
 
     public static func visible(_ project: IconProject, hiding hidden: Set<UUID>) -> IconProject {
@@ -66,11 +60,7 @@ public enum IconSession {
                             recovery: Bool, exporting: Bool, to directory: URL) throws {
         let fm = FileManager.default
         let exists = fm.fileExists(atPath: directory.path)
-        #if FABER_RUST_CORE
         let decision = faber_icon_save_v1(recovery ? 1 : 0, exporting ? 1 : 0, exists ? 1 : 0)
-        #else
-        let decision = !recovery ? 1 : exporting ? 3 : exists ? 4 : 2
-        #endif
         let live: Bool
         switch decision {
         case 1: live = true
@@ -121,11 +111,7 @@ public enum IconSession {
         let data = try SafeFileIO.readRegularFile(relativePath: "faber.json", under: directory)
         let snapshot = try JSONDecoder().decode(PendingUpdateStudioSnapshot.self, from: data)
         let same = snapshot.savedByPID == ProcessInfo.processInfo.processIdentifier
-        #if FABER_RUST_CORE
         guard faber_icon_restore_v1(same ? 1 : 0, allowSamePIDForTesting ? 1 : 0) == 5 else { return nil }
-        #else
-        guard allowSamePIDForTesting || !same else { return nil }
-        #endif
         var assets: [String: Data] = [:]
         for name in referencedAssetNames(in: snapshot.project) {
             guard AppleIconBundleCodec.isSafeAssetName(name) else { throw SafeFileIOError.unsafePath(name) }

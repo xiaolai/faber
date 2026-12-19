@@ -1,6 +1,4 @@
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 import Foundation
 
 /// Output returned by invoking a local developer toolchain command.
@@ -197,20 +195,12 @@ public struct SpecFreshnessAuditor: Sendable {
         let sdk = macSDKVersion.flatMap { Double($0.split(separator: ".").prefix(2).joined(separator: ".")) }
         let belowFloor = sdk.map { $0 < expectedMinMacOSSDK } ?? false
         let status: FreshnessStatus
-        #if FABER_RUST_CORE
         switch faber_spec_freshness_v1(anyAppleToolAvailable ? 1 : 0, actoolOut.succeeded ? 1 : 0,
                                       sdk == nil ? 0 : 1, belowFloor ? 1 : 0) {
         case 0: status = .fresh
         case 1: status = .stale
         default: status = .unavailable
         }
-        #else
-        if !anyAppleToolAvailable {
-            status = .unavailable
-        } else {
-            status = !actoolOut.succeeded || sdk == nil || belowFloor ? .stale : .fresh
-        }
-        #endif
         if status == .unavailable {
             warnings.append("No Apple Xcode/SDK tools available via \(xcrunPath); spec freshness check fell back to unavailable.")
             return SpecFreshnessReport(

@@ -1,9 +1,7 @@
 #if !FABER_APP_STORE
 import CoreGraphics
 import FaberCore
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 import FaberProtocol
 import Foundation
 
@@ -201,13 +199,8 @@ extension DaemonRouter {
         let route = before.routeObserved != nil && before.routeObserved == after.routeObserved
         let frame = before.frame.clean.px == after.frame.clean.px && before.frame.toPx == after.frame.toPx
         let eligible: Bool
-        #if FABER_RUST_CORE
         eligible = faber_pin_gate_v1(node != nil, node?.visible != false, node?.enabled == true,
                                      after.isGradable, !pin.measuredRuleIds.isEmpty, route, frame)
-        #else
-        eligible = node != nil && node?.visible != false && node?.enabled == true &&
-            after.isGradable && !pin.measuredRuleIds.isEmpty && route && frame
-        #endif
         var failed = false
         var complete = false
         if eligible, let node {

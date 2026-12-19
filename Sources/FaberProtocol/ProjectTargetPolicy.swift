@@ -1,6 +1,4 @@
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 extension FaberManifest {
     package var hasFoldableFlow: Bool {
@@ -17,7 +15,6 @@ package struct ProjectTargetPolicy: Sendable {
     package let disclosedPostures: [FaberPosture]
     package let defaultViewport: [Int]
 
-    #if FABER_RUST_CORE
     private static func platformID(_ value: FaberPlatform) -> UInt8 {
         switch value {
         case .macos: 1
@@ -41,7 +38,6 @@ package struct ProjectTargetPolicy: Sendable {
         case .halfOpen: 6
         }
     }
-    #endif
 
     fileprivate static func isFoldable(_ posture: FaberPosture?) -> Bool {
         switch posture {
@@ -51,24 +47,11 @@ package struct ProjectTargetPolicy: Sendable {
     }
 
     package static func rank(_ platform: FaberPlatform) -> Int {
-        #if FABER_RUST_CORE
         Int(faber_project_rank_v1(platformID(platform)))
-        #else
-        switch platform {
-        case .macos: 0
-        case .ios: 1
-        case .android: 2
-        case .harmony: 3
-        case .windows: 4
-        case .linux: 5
-        case .web: 6
-        }
-        #endif
     }
 
     package init(platform: FaberPlatform, posture: FaberPosture?,
                  profiled: Bool = false, foldableFlow: Bool = false) {
-        #if FABER_RUST_CORE
         let p = Self.platformID(platform)
         let s = Self.postureID(posture)
         validPosture = faber_project_posture_v1(p, s) == 1
@@ -76,24 +59,6 @@ package struct ProjectTargetPolicy: Sendable {
         let kind = faber_project_kind_v1(p, s, profiled ? 1 : 0)
         isPhone = kind == 1
         defaultViewport = [Int(faber_project_dimension_v1(kind, 0)), Int(faber_project_dimension_v1(kind, 1))]
-        #else
-        let foldable = (platform == .android || platform == .harmony) && (Self.isFoldable(posture) || foldableFlow)
-        switch platform {
-        case .macos, .windows, .linux:
-            validPosture = posture == nil || posture == .desktop
-            isPhone = false
-        case .ios:
-            validPosture = posture == nil || posture == .phone || posture == .tablet
-            isPhone = true
-        case .android, .harmony:
-            validPosture = posture != .desktop
-            isPhone = true
-        case .web:
-            validPosture = !Self.isFoldable(posture)
-            isPhone = posture != nil && posture != .desktop
-        }
-        defaultViewport = platform == .linux && profiled ? [1120, 740] : isPhone ? [390, 844] : [1440, 900]
-        #endif
         disclosedPostures = foldable ? [.phone, .tablet, .folded, .halfOpen, .unfolded, .desktop] : []
     }
 }

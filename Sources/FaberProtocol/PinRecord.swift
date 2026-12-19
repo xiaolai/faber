@@ -1,6 +1,4 @@
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 /// The confirmed selection and its reproducible agent brief. A nil node pins an area.
 /// A verification result never changes the human-controlled resolution status.
@@ -119,16 +117,11 @@ extension PinRecord {
     }
 
     package static func verdict(eligible: Bool, failed: Bool, complete: Bool) -> Verification {
-        #if FABER_RUST_CORE
         switch faber_pin_verdict_v1(eligible, failed, complete) {
         case 1: return .stillFailing
         case 2: return .cleared
         default: return .needsALook
         }
-        #else
-        guard eligible else { return .needsALook }
-        return failed ? .stillFailing : complete ? .cleared : .needsALook
-        #endif
     }
 
     /// A cached audit can identify an outstanding finding. Only a fresh,

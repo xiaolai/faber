@@ -1,6 +1,4 @@
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 /// Value adapter for the shared reducer. Re-evaluate after each await.
 struct ReviewSessionPolicy {
@@ -40,7 +38,6 @@ struct ReviewSessionPolicy {
          denied: Bool = false,
          ok: Bool = false,
          gap: Bool = false) {
-        #if FABER_RUST_CORE
         let p = faber_review_session_v1(
             FaberReviewSessionState(
                 revoked: revoked ? 1 : 0,
@@ -80,24 +77,5 @@ struct ReviewSessionPolicy {
         remove = p.remove == 1
         accept = p.accept == 1
         opened = p.opened == 1
-        #else
-        preview = !revoked && !opening && !online
-        enable = preview && connectedBuild
-        leave = !busy && !draft
-        select = leave && !revoked
-        pin = !revoked && online && hasFrame && !busy
-        save = pin && note
-        reuse = save && sameMark
-        changeAccess = select && online
-        keepHold = !revoked && newer
-        useHeld = !revoked && held
-        self.earlier = !revoked && earlier && online
-        install = !revoked && !cancelled && !draft && selected
-        reload = !revoked && (moved || expired)
-        remove = !revoked && denied
-        accept = !revoked && !denied && ok
-        acceptPage = accept && !moved
-        opened = opening && (accept || (!revoked && gap && !denied))
-        #endif
     }
 }

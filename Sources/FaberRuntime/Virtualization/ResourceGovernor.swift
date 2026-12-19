@@ -2,9 +2,7 @@ import Dispatch
 import FaberProtocol
 import Foundation
 import Synchronization
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 
 /// Admission is atomic, including starts that are still waiting for a driver.
 /// The owner releases a reservation only after observing the guest's exit.
@@ -842,7 +840,6 @@ public final class ResourceGovernor: Sendable {
         case allow = 0, pressure, slots, memory, unknownDisk, disk
     }
 
-    #if FABER_RUST_CORE
     private static func pressureCode(_ pressure: Pressure) -> UInt8 {
         switch pressure {
         case .normal: 0
@@ -850,28 +847,18 @@ public final class ResourceGovernor: Sendable {
         case .critical: 2
         }
     }
-    #endif
 
     // Keep the lock, inventory and volume probes in Swift. The preflight flow
     // checks disk first and queues shortages, whereas direct admission refuses.
     private func hostDecision(_ current: Usage, heavy: Bool, adding ram: UInt64,
                               checkDisk: Bool = false, available: UInt64? = nil,
                               required: UInt64 = 0) -> HostDecision {
-        #if FABER_RUST_CORE
         let code = faber_admission_v1(
             Self.pressureCode(current.pressure), heavy ? 1 : 0,
             UInt64(current.activeHeavyVMs), UInt64(current.maxActiveHeavyVMs),
             current.reservedBytes, ram, current.memoryCeilingBytes,
             checkDisk ? (available == nil ? 1 : 2) : 0, available ?? 0, required)
         return HostDecision(rawValue: code) ?? .pressure
-        #else
-        if current.pressure == .critical { return .pressure }
-        if heavy && current.activeHeavyVMs >= current.maxActiveHeavyVMs { return .slots }
-        if current.reservedBytes.addingSaturated(ram) > current.memoryCeilingBytes { return .memory }
-        if checkDisk && available == nil { return .unknownDisk }
-        if let available, available < required { return .disk }
-        return .allow
-        #endif
     }
 
     private func check(_ state: Inventory, adding ram: UInt64, heavy: Bool, growth: UInt64, at url: URL?,
@@ -976,7 +963,6 @@ public final class ResourceGovernor: Sendable {
     public func pressureChanged(_ pressure: Pressure) -> Eviction? {
         inventory.withLock { state in
             state.pressure = pressure
-            #if FABER_RUST_CORE
             let code = Self.pressureCode(pressure)
             // Flip the sign bit to encode signed priorities in unsigned sort order.
             func rank(_ priority: Int) -> UInt64 {
@@ -990,17 +976,6 @@ public final class ResourceGovernor: Sendable {
                 faber_evict_before_v1(code, rank(lhs.value.priority), lhs.value.lastUse,
                                       rank(rhs.value.priority), rhs.value.lastUse) == 1
             }
-            #else
-            guard pressure != .normal else { return nil }
-            let candidate = state.entries.filter {
-                $0.value.background && $0.value.state != .suspended && $0.value.reservation.platform != .web
-            }.min { lhs, rhs in
-                if pressure == .critical, lhs.value.priority != rhs.value.priority {
-                    return lhs.value.priority < rhs.value.priority
-                }
-                return lhs.value.lastUse < rhs.value.lastUse
-            }
-            #endif
             return candidate.map { Eviction(id: $0.key, pressure: pressure, lastUse: $0.value.lastUse) }
         }
     }

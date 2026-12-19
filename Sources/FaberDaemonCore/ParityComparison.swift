@@ -1,7 +1,5 @@
 #if !FABER_APP_STORE
-#if FABER_RUST_CORE
 import FaberRust
-#endif
 import FaberProtocol
 import Foundation
 
@@ -17,14 +15,7 @@ enum ParityComparison {
 
     private static func hint(history: Bool, prior: Bool, clipped: Bool, missing: Bool,
                              control: Bool, sameTag: Bool) -> Hint {
-        #if FABER_RUST_CORE
         return Hint(rawValue: faber_parity_hint_v1(history, prior, clipped, missing, control, sameTag)) ?? .none
-        #else
-        if !history && clipped { return .clipped }
-        if missing { return control ? .absent : .none }
-        if history && prior != clipped { return clipped ? .clipped : .restored }
-        return !clipped && sameTag ? .compare : .none
-        #endif
     }
 
     static func findings(_ columns: [ParityColumn], previous: [ParityColumn]) -> [String] {
@@ -108,11 +99,7 @@ enum ParityComparison {
         for (property, path) in geometry {
             let values = items.map { $0[keyPath: path] }
             guard let low = values.min(), let high = values.max() else { continue }
-            #if FABER_RUST_CORE
             guard faber_parity_geometry_v1(high - low) else { continue }
-            #else
-            guard high - low > 2 else { continue }
-            #endif
             changes.append(.init(property: property, values: values.map(cssPixels)))
             break
         }
@@ -136,11 +123,7 @@ enum ParityComparison {
             return number
         }
         guard pixels.count == values.count, let low = pixels.min(), let high = pixels.max() else { return true }
-        #if FABER_RUST_CORE
         return faber_parity_style_v1(high - low)
-        #else
-        return high - low > 0.01
-        #endif
     }
 
     private static func cssPixels(_ value: Double) -> String {
@@ -161,11 +144,7 @@ enum ParityComparison {
 
     static func scrollAligned(_ lhs: Double, _ rhs: Double) -> Bool {
         // Match the preview driver's inclusive 1% tolerance after floating-point subtraction.
-        #if FABER_RUST_CORE
         return faber_parity_scroll_v1(lhs - rhs)
-        #else
-        return abs(lhs - rhs) <= 0.01 + Double.ulpOfOne
-        #endif
     }
 
     private static func comparable(_ lhs: ParityColumn, _ rhs: ParityColumn) -> Bool {
