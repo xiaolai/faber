@@ -1,0 +1,16 @@
+[package]
+name = "faber-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Static ABI for Faber desktop hosts"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+faber-review-core = { path = "../review" }
+faber-policy = { path = "../policy" }
+faber-visual = { path = "../visual" }
