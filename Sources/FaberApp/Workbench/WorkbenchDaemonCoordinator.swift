@@ -734,13 +734,13 @@ extension WorkbenchViewModel {
     }
 
     func restartTarget(_ targetId: String) async {
-        if targetState(id: targetId)?.sessionId != nil {
-            await stopTarget(targetId, restart: true)
-            return
+        let target = targetState(id: targetId)
+        switch WorkbenchWorkflow.restart(present: target != nil, busy: target?.isBusy == true,
+                                         session: target?.sessionId != nil) {
+        case .ignore: break
+        case .stopFirst: await stopTarget(targetId, restart: true)
+        case .start: await startTarget(targetId)
         }
-        guard let target = targetState(id: targetId),
-              WorkbenchWorkflow.allows(.restart, busy: target.isBusy, session: target.sessionId != nil) else { return }
-        await startTarget(targetId)
     }
 
     func provisionTarget(_ targetId: String) async {

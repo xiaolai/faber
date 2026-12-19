@@ -301,6 +301,21 @@ struct TargetLifecycleWorkbenchTests {
         #expect(reopened.targets.map(\.id) == model.targets.map(\.id))
     }
 
+    @Test("A changed scenario or removed target invalidates a pending pin")
+    func pinCannotMigrateBetweenScenarios() throws {
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: MockTargetLifecycleBridge(),
+                                    userDefaults: makeIsolatedDefaults())
+        _ = try #require(vm.beginSmartPin(targetId: "webDesktop", normalizedX: 0.4, normalizedY: 0.2))
+        vm.selectedScenarioName += " changed"
+        #expect(vm.confirmPendingPin() == nil)
+        #expect(vm.pendingPinDraft == nil)
+        _ = try #require(vm.beginSmartPin(targetId: "webDesktop", normalizedX: 0.4, normalizedY: 0.2))
+        vm.targets.removeAll()
+        #expect(vm.confirmPendingPin() == nil)
+        #expect(vm.pendingPinDraft == nil)
+        #expect(vm.pins.isEmpty)
+    }
+
     @Test("Resolution during pins.add follows the assigned daemon ID exactly once")
     func pinResolutionDuringAdd() async throws {
         let bridge = MockTargetLifecycleBridge()

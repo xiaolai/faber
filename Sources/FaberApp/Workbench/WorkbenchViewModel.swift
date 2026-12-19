@@ -448,19 +448,13 @@ final class WorkbenchViewModel {
 
     /// `Esc` clears active transient controls in priority order: popover -> pin mode -> overlay -> diff.
     func clearTransientState() {
-        if pendingPinDraft != nil {
-            pendingPinDraft = nil
-            return
-        }
-        if isPinModeEnabled {
-            isPinModeEnabled = false
-            return
-        }
-        if inspectionOverlay != .off {
-            inspectionOverlay = .off
-            return
-        }
-        if activeDiffState != nil {
+        switch WorkbenchWorkflow.dismiss(draft: pendingPinDraft != nil, pin: isPinModeEnabled,
+                                         overlay: inspectionOverlay != .off, diff: activeDiffState != nil) {
+        case .none: break
+        case .draft: pendingPinDraft = nil
+        case .pin: isPinModeEnabled = false
+        case .overlay: inspectionOverlay = .off
+        case .diff:
             activeDiffState = nil
             isLiveFrameHeld = false
             reviewKeepsDiffInline = false
@@ -469,23 +463,23 @@ final class WorkbenchViewModel {
 
     // MARK: - Review & Diff Actions
 
-    /// Stays on Review and opens Split Wipe, Onion-Skin, Heatmap, and Structural Bounds inline.
-    func previewReviewDiff(_ cellId: String) {
-        guard let cell = reviewCells.first(where: { $0.id == cellId }) else { return }
-        activeDiffState = DiffComparisonState(cell: cell)
-        reviewKeepsDiffInline = true
-        activeLens = .review
-    }
+    func previewReviewDiff(_ cellId: String) { showReviewDiff(cellId, inline: true) }
+    func openReviewCellInDiff(_ cellId: String) { showReviewDiff(cellId, inline: false) }
 
-    func openReviewCellInDiff(_ cellId: String) {
-        guard let cell = reviewCells.first(where: { $0.id == cellId }) else { return }
-        focusTarget(cell.targetId)
-        selectedScreenId = cell.screenId
-        selectedScenarioName = cell.scenarioName
-        selectedAppearance = cell.appearance
-        isLiveFrameHeld = true
-        reviewKeepsDiffInline = false
-        activeLens = .focus
+    private func showReviewDiff(_ cellId: String, inline: Bool) {
+        let cell = reviewCells.first(where: { $0.id == cellId })
+        let plan = WorkbenchWorkflow.diff(found: cell != nil, inline: inline,
+            target: cell.flatMap { targetState(id: $0.targetId) } != nil)
+        guard plan != .none, let cell else { return }
+        if plan == .focus {
+            focusTarget(cell.targetId)
+            selectedScreenId = cell.screenId
+            selectedScenarioName = cell.scenarioName
+            selectedAppearance = cell.appearance
+            isLiveFrameHeld = true
+        }
+        reviewKeepsDiffInline = plan == .inline
+        activeLens = plan == .inline ? .review : .focus
         activeDiffState = DiffComparisonState(cell: cell)
     }
 

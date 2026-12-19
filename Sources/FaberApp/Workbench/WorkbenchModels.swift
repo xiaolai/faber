@@ -339,6 +339,7 @@ struct PendingPinDraft: Equatable, Sendable {
     let sessionId: String?
     let epoch: UInt64
     let screenID: String
+    let scenario: PinRecord.Scenario
     let nx: Double
     let ny: Double
     let candidateNodes: [InspectNode]

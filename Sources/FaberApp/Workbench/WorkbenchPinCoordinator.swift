@@ -31,6 +31,14 @@ extension WorkbenchViewModel {
         }
     }
 
+    private func pinScenario(for target: WorkbenchTargetState) -> PinRecord.Scenario {
+        PinRecord.Scenario(
+            name: selectedScenarioName, appearance: selectedAppearance.displayName,
+            type: selectedTypeScale.displayName, locale: selectedLocale, viewport: target.viewport,
+            posture: disclosesPosture(for: target) ? selectedPosture : target.posture
+        )
+    }
+
     @discardableResult
     func beginSmartPin(targetId: String, normalizedX: Double, normalizedY: Double) -> PendingPinDraft? {
         guard let target = targetState(id: targetId), WorkbenchWorkflow.pinAllowed(
@@ -41,6 +49,7 @@ extension WorkbenchViewModel {
             sessionId: target.sessionId,
             epoch: target.epoch,
             screenID: pinScreen(for: target),
+            scenario: pinScenario(for: target),
             nx: selection.nx,
             ny: selection.ny,
             candidateNodes: selection.nodes,
@@ -53,24 +62,23 @@ extension WorkbenchViewModel {
 
     @discardableResult
     func confirmPendingPin() -> PinRecord? {
-        guard let draft = pendingPinDraft,
-              let target = targetState(id: draft.targetId) else {
-            return nil
-        }
-        guard WorkbenchWorkflow.pinAllowed(applying: target.isApplying, missingScene: target.needsPreviewScene,
-            session: draft.sessionId == target.sessionId, epoch: draft.epoch == target.epoch,
-            screen: draft.screenID == pinScreen(for: target)) else {
+        let draft = pendingPinDraft
+        let target = draft.flatMap { targetState(id: $0.targetId) }
+        let valid = target.map {
+            WorkbenchWorkflow.pinAllowed(applying: $0.isApplying, missingScene: $0.needsPreviewScene,
+                session: draft?.sessionId == $0.sessionId, epoch: draft?.epoch == $0.epoch,
+                screen: draft?.screenID == pinScreen(for: $0))
+        } ?? false
+        let plan = WorkbenchWorkflow.confirm(draft: draft != nil, target: target != nil,
+            valid: valid, sameScenario: draft?.scenario == target.map { pinScenario(for: $0) })
+        if plan == .stale {
             pendingPinDraft = nil
             lastPinFeedback = "The preview changed. Place the pin again."
-            return nil
         }
+        guard plan == .commit, let draft, let target else { return nil }
         let chosenNode = draft.selectedNode
         let measuredRules = WorkbenchWorkflow.pinRuleIDs(node: chosenNode, audit: target.auditReceipt)
-        let scenario = PinRecord.Scenario(
-            name: selectedScenarioName, appearance: selectedAppearance.displayName,
-            type: selectedTypeScale.displayName, locale: selectedLocale, viewport: target.viewport,
-            posture: disclosesPosture(for: target) ? selectedPosture : target.posture
-        )
+        let scenario = draft.scenario
         do {
             let record = try PinRecord.assemble(
                 id: "pin-\(String(UUID().uuidString.prefix(8)).lowercased())",

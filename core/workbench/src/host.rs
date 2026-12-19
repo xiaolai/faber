@@ -659,6 +659,60 @@ pub extern "C" fn faber_workbench_idle_v1(asleep: bool, frame: bool, error: bool
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_workbench_dismiss_v1(
+    draft: bool,
+    pin: bool,
+    overlay: bool,
+    diff: bool,
+) -> u8 {
+    if draft {
+        1
+    } else if pin {
+        2
+    } else if overlay {
+        3
+    } else if diff {
+        4
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_workbench_diff_v1(found: bool, inline: bool, target: bool) -> u8 {
+    if !found {
+        0
+    } else if inline || !target {
+        1
+    } else {
+        2
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_workbench_restart_v1(present: bool, busy: bool, session: bool) -> u8 {
+    if !present || busy {
+        0
+    } else {
+        1 + u8::from(session)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_workbench_draft_v1(
+    draft: bool,
+    target: bool,
+    valid: bool,
+    scenario: bool,
+) -> u8 {
+    if !draft {
+        0
+    } else {
+        1 + u8::from(target && valid && scenario)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -872,6 +872,49 @@ pub fn browser_preset_height(preset:u64)->u64
     if preset == 0 {900} else if preset == 1 {1024} else if preset == 2 {844} else {0}
 }
 
+#[total]
+pub fn dismiss_stage(draft:u64,pin:u64,overlay:u64,diff:u64)->u64
+    ensures { draft ≡ 1 → result ≡ 1 }
+    ensures { draft ≡ 0 → pin ≡ 1 → result ≡ 2 }
+    ensures { draft ≡ 0 → pin ≡ 0 → overlay ≡ 1 → result ≡ 3 }
+    ensures { draft ≡ 0 → pin ≡ 0 → overlay ≡ 0 → diff ≡ 1 → result ≡ 4 }
+    ensures { draft ≡ 0 → pin ≡ 0 → overlay ≡ 0 → diff ≡ 0 → result ≡ 0 }
+{
+    if draft == 1 {1} else if pin == 1 {2} else if overlay == 1 {3} else if diff == 1 {4} else {0}
+}
+
+#[total]
+pub fn diff_stage(found:u64,inline_cell:u64,target:u64)->u64
+    ensures { found ≡ 0 → result ≡ 0 }
+    ensures { found ≡ 1 → inline_cell ≡ 1 → result ≡ 1 }
+    ensures { found ≡ 1 → inline_cell ≡ 0 → target ≡ 1 → result ≡ 2 }
+    ensures { found ≡ 1 → inline_cell ≡ 0 → target ≡ 0 → result ≡ 1 }
+{
+    if found != 1 {0} else if inline_cell == 1 || target != 1 {1} else {2}
+}
+
+#[total]
+pub fn restart_stage(present:u64,busy:u64,session:u64)->u64
+    ensures { present ≡ 0 → result ≡ 0 }
+    ensures { busy ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → busy ≡ 0 → session ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 1 → busy ≡ 0 → session ≡ 0 → result ≡ 1 }
+{
+    if present != 1 || busy == 1 {0} else if session == 1 {2} else {1}
+}
+
+#[total]
+pub fn draft_stage(draft:u64,target:u64,valid:u64,scenario:u64)->u64
+    ensures { draft ≡ 0 → result ≡ 0 }
+    ensures { draft ≡ 1 → target ≡ 0 → result ≡ 1 }
+    ensures { draft ≡ 1 → valid ≡ 0 → result ≡ 1 }
+    ensures { draft ≡ 1 → scenario ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 2 → (target ≡ 1) × (scenario ≡ 1) × (valid ≡ 1) }
+    ensures { draft ≡ 1 → target ≡ 1 → valid ≡ 1 → scenario ≡ 1 → result ≡ 2 }
+{
+    if draft != 1 {0} else if target == 1 && valid == 1 && scenario == 1 {2} else {1}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -891,7 +934,7 @@ fn main() {
         let c:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let level = scope(platform, declared);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
            frame(duplicate,platform,declared,selected,current,count), queue(same,cross,count),
            commit(duplicate,same,cross,a,b), change(a,b,c,cross), scenario(duplicate,same,cross,a,b,c),
            inspect(current,duplicate,same,cross),result_step(a,b,c,duplicate,declared,count),
@@ -906,6 +949,7 @@ fn main() {
            pin_stage(a,b,c,same,cross),pin_rebase(a,b,c,same,cross),pin_projection(a,b,c),
            column_limit(count,a),comparison(a,b,count),sampled(count),initial_restore(a,b,c),
            change_status(a,b,c),dispatch_failure(a,b),sync_reply(a,b,c,same),idle_target(a,b,c),
-           deliver_scroll(a,b,c,same),release_board(a,b,c,same,cross),driver_step(count,a,b),driver_capture(count,a,b,c,same),driver_evidence(a,b,c),driver_warning(a,b,c,same),monitor_delay(a,b),browser_preset_width(count),browser_preset_height(count));
+           deliver_scroll(a,b,c,same),release_board(a,b,c,same,cross),driver_step(count,a,b),driver_capture(count,a,b,c,same),driver_evidence(a,b,c),driver_warning(a,b,c,same),monitor_delay(a,b),browser_preset_width(count),browser_preset_height(count),
+           dismiss_stage(a,b,c,same),diff_stage(a,b,c),restart_stage(a,b,c),draft_stage(a,b,c,same));
     }
 }

@@ -75,6 +75,8 @@ def main(model, rust):
                                 a*b*c*{0:1,1:1,2:2,3:3*s,4:4}.get(n,0), a*b*c,
                                 1-a+2*(1-b)+4*c*(1-s), 1200*(1-a)*b,
                                 {0:1440,1:768,2:390}.get(n,0), {0:900,1:1024,2:844}.get(n,0)])
+        expected_policy.extend([1 if a else 2 if b else 3 if c else 4*s,
+                                a*(1+(1-b)*c),a*(1-b)*(1+c),a*(1+b*c*s)])
         if policy != expected_policy:
             raise ValueError((row, policy, expected_policy))
         if json.loads(got) != dict(admission=admission, scope=scope, broadcast=broadcast, policy=policy):

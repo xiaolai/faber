@@ -134,3 +134,7 @@ uint8_t faber_driver_step_v1(uint64_t action, bool exists, bool endpoint);
 uint8_t faber_driver_capture_v1(uint64_t action, bool verified, bool version, bool same, bool scroll);
 bool faber_driver_evidence_v1(bool width, bool height, bool pixels);
 uint8_t faber_driver_warning_v1(bool system_theme, bool system_locale, bool scroll, bool aligned);
+uint8_t faber_workbench_dismiss_v1(bool draft, bool pin, bool overlay, bool diff);
+uint8_t faber_workbench_diff_v1(bool found, bool inline_cell, bool target);
+uint8_t faber_workbench_restart_v1(bool present, bool busy, bool session);
+uint8_t faber_workbench_draft_v1(bool draft, bool target, bool valid, bool scenario);

@@ -1,6 +1,26 @@
 import FaberRust
 
 extension WorkbenchWorkflow {
+    package enum Dismiss: UInt8 { case none, draft, pin, overlay, diff }
+    package static func dismiss(draft: Bool, pin: Bool, overlay: Bool, diff: Bool) -> Dismiss {
+        Dismiss(rawValue: faber_workbench_dismiss_v1(draft, pin, overlay, diff)) ?? .none
+    }
+
+    package enum Diff: UInt8 { case none, inline, focus }
+    package static func diff(found: Bool, inline: Bool, target: Bool) -> Diff {
+        Diff(rawValue: faber_workbench_diff_v1(found, inline, target)) ?? .none
+    }
+
+    package enum Restart: UInt8 { case ignore, start, stopFirst }
+    package static func restart(present: Bool, busy: Bool, session: Bool) -> Restart {
+        Restart(rawValue: faber_workbench_restart_v1(present, busy, session)) ?? .ignore
+    }
+
+    package enum Confirm: UInt8 { case ignore, stale, commit }
+    package static func confirm(draft: Bool, target: Bool, valid: Bool, sameScenario: Bool) -> Confirm {
+        Confirm(rawValue: faber_workbench_draft_v1(draft, target, valid, sameScenario)) ?? .ignore
+    }
+
     package static func acceptPinReply(current: Bool, identity: Bool, pending: Bool, present: Bool) -> Bool {
         faber_pin_reply_v1(current, identity, pending, present)
     }

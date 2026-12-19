@@ -148,6 +148,10 @@ fn main() -> ExitCode {
                     faber_board_delay_v1(a, b),
                     faber_board_width_v1(nums[0]),
                     faber_board_height_v1(nums[0]),
+                    faber_workbench_dismiss_v1(a, b, c, s) as u64,
+                    faber_workbench_diff_v1(a, b, c) as u64,
+                    faber_workbench_restart_v1(a, b, c) as u64,
+                    faber_workbench_draft_v1(a, b, c, s) as u64,
                 ]);
                 format!(r#","policy":{policy:?}"#)
             }
